@@ -123,6 +123,8 @@ namespace gnubase::engine
 
 		// The source frames where one of the changes starts or ends.
 		std::vector<double> breaks() const;
+		// The frames of the rendered audio where one of the changes starts or ends.
+		std::vector<double> renderedBreaks() const;
 		bool sameChanges(const OfflineFrames& other) const;
 
 		// Whether a rendered file length frames long is these processes': conforming rounds the source's and the

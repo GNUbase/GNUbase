@@ -3,6 +3,7 @@
 // into a new file, and removing them plays the original again, bit for bit.
 #include "engine/analysis/analysis.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -161,6 +162,29 @@ namespace
 		const test::AudioDiff diff = test::compareAudio(actual, expected, tolerance);
 		INFO(diff.report);
 		return diff.equal;
+	}
+
+	std::vector<engine::dsp::WarpPoint> warpPointsOf(const Json& warp, int64_t length)
+	{
+		std::vector<engine::dsp::WarpPoint> points{{0.0, 0.0}};
+		for (const Json& marker : warp.at("markers"))
+			points.push_back({marker.at("position").get<double>(), marker.at("target").get<double>()});
+		points.push_back({static_cast<double>(length), static_cast<double>(length)});
+		return points;
+	}
+
+	void checkSameWarp(const Json& warp, int64_t length, const Json& expected, int64_t expectedLength)
+	{
+		CHECK(warp.at("tempo") == Catch::Approx(expected.at("tempo").get<double>()));
+		CHECK(warp.at("gridStart") == expected.at("gridStart"));
+		CHECK(warp.at("beats") == expected.at("beats"));
+		const auto actual = warpPointsOf(warp, length);
+		const auto before = warpPointsOf(expected, expectedLength);
+		for (int i = 1; i < 8; ++i)
+		{
+			const double frame = static_cast<double>(expectedLength) * static_cast<double>(i) / 8.0;
+			CHECK(std::abs(engine::dsp::warpTarget(actual, frame) - engine::dsp::warpTarget(before, frame)) <= 1.0);
+		}
 	}
 }
 
@@ -2179,6 +2203,77 @@ TEST_CASE("a plugin process's tail extends the rendered clip and its events", "[
 	CHECK(h.item("audioEvents", h.event).at("length") == g_frames + 1400);
 	CHECK(grown.samples.at(g_frames - 1000) == Catch::Approx(shortAudio.samples.at(g_frames - 1000)).margin(1e-6F));
 	CHECK(grown.samples.at(g_frames - 1) == Catch::Approx(shortAudio.samples.at(g_frames - 1)).margin(1e-6F));
+}
+
+TEST_CASE("a plugin tail past the clip's end keeps the warp and grid in front of it", "[integration]")
+{
+	const test::Audio audio = sine(192000); // 4 s: eight beats at 120 BPM
+	Fixture f(audio);
+	const int64_t frames = static_cast<int64_t>(audio.frames());
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}, {"gridStart", 24000}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 96000}, {"target", 100800}});
+	f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 1}, {"frame", 48600}});
+	const Json warpBefore = f.clipJson().at("warp");
+	REQUIRE(!warpBefore.at("markers").empty());
+	REQUIRE(!warpBefore.at("beats").empty());
+
+	f.add("plugin", {{"plugin", "builtin:gainPan"}, {"tail", 2000.0}});
+	const int64_t tail = 96000; // 2 s at 48 kHz
+	const Json warp = f.clipJson().at("warp");
+	CHECK(warp.at("tempo") == Catch::Approx(120.0));
+	CHECK(warp.at("gridStart") == 24000);
+	CHECK(warp.at("beats") == warpBefore.at("beats"));
+	CHECK(warp.at("markers").at(0) == warpBefore.at("markers").at(0));
+	CHECK(warp.at("markers").at(1) == Json{{"position", frames}, {"target", frames}});
+	const test::Audio out = f.played();
+	REQUIRE(out.frames() == static_cast<size_t>(frames + tail));
+	for (int64_t i = 0; i < frames; i += 211)
+		CHECK(out.samples.at(static_cast<size_t>(i)) ==
+			Catch::Approx(audio.samples.at(static_cast<size_t>(i))).margin(1e-6F));
+	CHECK(f.item("audioEvents", f.event).at("length") == frames + tail);
+
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("warp") == warpBefore);
+}
+
+TEST_CASE("bypassing and moving Insert Silence keeps the tempo and timing outside it", "[integration]")
+{
+	const test::Audio audio = sine(96000); // 2 s
+	Fixture f(audio);
+	const int64_t frames = static_cast<int64_t>(audio.frames());
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 20000}, {"target", 24000}});
+	const Json warpBefore = f.clipJson().at("warp");
+
+	f.run(
+		"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 30000}, {"end", 30150}});
+	const int64_t silence = f.processId(0);
+	const int64_t insertedLength = frames + 150;
+	REQUIRE(f.played().frames() == static_cast<size_t>(insertedLength));
+	const Json insertedWarp = f.clipJson().at("warp");
+	CHECK(insertedWarp.at("tempo") == Catch::Approx(120.0));
+	CHECK(insertedWarp.at("gridStart") == 0);
+
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", true}});
+	{
+		const Json warp = f.clipJson().at("warp");
+		CHECK(warp.at("tempo") == Catch::Approx(120.0));
+		CHECK(warp.at("gridStart") == 0);
+		const auto before = warpPointsOf(warpBefore, frames);
+		const auto bypassed = warpPointsOf(warp, frames);
+		for (double frame : {1000.0, 20000.0, 50000.0, 90000.0})
+			CHECK(std::abs(engine::dsp::warpTarget(bypassed, frame) - engine::dsp::warpTarget(before, frame)) <= 1.0);
+	}
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", false}});
+	checkSameWarp(f.clipJson().at("warp"), insertedLength, insertedWarp, insertedLength);
+
+	f.run(
+		"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 60000}, {"end", 60100}});
+	const Json beforeMove = f.clipJson().at("warp");
+	const int64_t movedLength = frames + 250;
+	f.run("clip.moveProcess", {{"clip", f.clip}, {"process", silence}, {"index", 1}});
+	checkSameWarp(f.clipJson().at("warp"), movedLength, beforeMove, movedLength);
 }
 
 TEST_CASE("a process whose plug-in isn't installed can be bypassed, and another process added", "[integration]")

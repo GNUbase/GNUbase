@@ -31,10 +31,12 @@ own lock, part and track count.
 Resample, Time Stretch, Pitch Shift without time correction and the sample editor's Cut, Delete, Insert Silence and
 Paste processes make the clip longer or shorter, which moves the audio behind them. A plug-in effect's tail mixes with
 the audio behind its section and grows the clip only by the frames that go past its end; events that end at the clip's
-end grow with it. What lies on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which
-the sample editor's edits use too): the offsets and lengths of all events that play the clip, their fades, volume curves
-and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its position and
-at least one frame; events after it on the track stay where they are. Quantize origins go.
+end grow with it, and the audio in front of the old end keeps its warp, definition grid and markers, with a marker added
+at the old end when the clip has markers so the new part follows one to one. What lies on the clip follows the audio
+(`replaceClipMedia`, `src/engine/document/clipframes.h`, which the sample editor's edits use too): the offsets and
+lengths of all events that play the clip, their fades, volume curves and snap points, and the clip's regions, hitpoints,
+fades, snap point and warp markers. An event keeps its position and at least one frame; events after it on the track
+stay where they are. Quantize origins go.
 
 The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`, on the heard map `heardMap`): a warp marker's
 position is a frame of the audio, but its target is where that audio plays, so targets move with the section as the
@@ -295,10 +297,11 @@ clip: a new version or all copies with undo and redo, sampler tracks and drum pa
 checks sample editor Cut, Delete, Insert Silence, Paste and Draw as processes: after other processes, bypassed, removed
 and restored bit for bit, saved and loaded, with the paste media kept in the pool and refused by `media.remove`; edits
 inside and across inserted silence, a section that an earlier process took away, processes next to inserted silence when
-it is bypassed, removed or moved behind, envelope points inside inserted silence rendered, saved and conformed, deleting
-a whole clip or a section with events, and conforming sections between source frames without rounding. It also checks
-plug-in effects as processes, through a built-in effect and one in a host process: parameters on top of a saved state,
-saving and loading, latency compensation, a tail mixed with the audio behind its section and growing the clip only past
-its end, bypassing a process whose plug-in isn't installed, the event's part of the clip by default and `extend`, and
-the refusals, including missing or instrument plug-ins, bad settings, a tail on a built-in process, `extend` without an
-event or with a start, and a tail with `extend`.
+it is bypassed, removed or moved behind, Insert Silence in a warped clip keeping its tempo and timing outside the
+silence when bypassed or moved, envelope points inside inserted silence rendered, saved and conformed, deleting a whole
+clip or a section with events, and conforming sections between source frames without rounding. It also checks plug-in
+effects as processes, through a built-in effect and one in a host process: parameters on top of a saved state, saving
+and loading, latency compensation, a tail mixed with the audio behind its section and growing the clip only past its
+end while the warp and grid in front of the old end stay, bypassing a process whose plug-in isn't installed, the
+event's part of the clip by default and `extend`, and the refusals, including missing or instrument plug-ins, bad
+settings, a tail on a built-in process, `extend` without an event or with a start, and a tail with `extend`.

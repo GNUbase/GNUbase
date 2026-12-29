@@ -1495,11 +1495,13 @@ namespace gnubase::engine
 				id = replaceClipMedia(project, model, context, {old.id, event, played, &moves},
 					[&](Clip& clip)
 					{
-						std::vector<double> breaks;
-						for (const OfflineFrames* frames : {&before, &after})
-							for (const double frame : frames->breaks())
-								if (frame < static_cast<double>(source.length))
-									breaks.push_back(before.fromSource(frame));
+						std::vector<double> breaks = before.renderedBreaks();
+						for (const double frame : after.breaks())
+							if (frame < static_cast<double>(source.length))
+								breaks.push_back(before.fromSource(frame));
+						for (const double frame : after.renderedBreaks())
+							if (frame < static_cast<double>(oldLength))
+								breaks.push_back(before.fromSource(after.toSource(frame)));
 						moveWarp(clip.warp, at, breaks, oldLength, after.length, source.sampleRate);
 						setStack(clip);
 					});
@@ -1865,6 +1867,40 @@ namespace gnubase::engine
 		for (size_t i = 0; i < changes.size(); ++i)
 			for (const time::Samples frame : {changes[i].start, changes[i].end})
 				frames.push_back(toSource(static_cast<double>(frame), i));
+		return frames;
+	}
+
+	std::vector<double> OfflineFrames::renderedBreaks() const
+	{
+		const auto forward = [this](double frame, size_t first)
+		{
+			for (size_t j = first; j < changes.size(); ++j)
+			{
+				const Change& change = changes[j];
+				const auto start = static_cast<double>(change.start);
+				if (change.insertion())
+				{
+					if (frame >= start)
+						frame += static_cast<double>(change.length);
+					continue;
+				}
+				const auto end = static_cast<double>(change.end);
+				if (frame >= end)
+					frame += static_cast<double>(change.length) - (end - start);
+				else if (frame > start)
+					frame = start + ((frame - start) * change.ratio());
+			}
+			return frame;
+		};
+		std::vector<double> frames;
+		for (size_t i = 0; i < changes.size(); ++i)
+		{
+			const auto start = static_cast<double>(changes[i].start);
+			const auto end = start + static_cast<double>(changes[i].length);
+			frames.push_back(forward(start, i + 1));
+			if (end != start)
+				frames.push_back(forward(end, i + 1));
+		}
 		return frames;
 	}
 
