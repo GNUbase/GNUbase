@@ -36,8 +36,8 @@ the project or its undo history.
   bends and terminators; the curve outside runs to and from them, without added points, as with a move. Their distances
   are kept in the time base they were copied in, beats or time, also on a track of the other one. Volume and send level
   keep decibels; between other parameters a value keeps its place between the minimum and the maximum. A step curve's
-  points go onto a step curve only, a ramp's onto a ramp only, and a trim curve's onto a volume lane's trim curve. A
-  paste past the longest project's end is refused.
+  points go onto a step curve only, a ramp's onto a ramp only, and a trim curve's onto a track's volume lane's trim
+  curve, not onto a bus's lane. A paste past the longest project's end is refused.
 - **`automationPoint.duplicate`** `{lane, points: [{id, position, value, ...}], trim?}` adds copies of points with
   those changes, replacing the points where they land, without the clipboard.
 
@@ -157,9 +157,10 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
   one undo step with `automationPoint.set` on the release. A click on the handle adds no point, and a double click on
   it makes the segment linear again. There is none on a step, from a terminator, and between points less than 20 dp
   apart or whose values are less than 4 dp apart (almost level).
-- **Trim curve** (p. 888): while Trim is on for all tracks or for the lane's track, a volume lane's automation track has
-  the trim curve in its middle, a level line at 0 dB as long as it has no points, and every tool, the event editor, the
-  Bézier handle, Delete and the info line edit it instead of the lane's points. It shows as many dB as the lane, half of
+- **Trim curve** (p. 888): while Trim is on for all tracks or for the lane's track, a track's volume lane's automation
+  track has the trim curve in its middle, a level line at 0 dB as long as it has no points, and every tool, the event
+  editor, the Bézier handle, Delete and the info line edit it instead of the lane's points; a bus's volume lane has no
+  trim curve, and the trim edit commands refuse it. It shows as many dB as the lane, half of
   them up and half down (33 dB either way with a maximum of 6 dB), so that it and the curve it plays move alike; a
   larger change shows at the edge and keeps its value when its point moves in time only. With the Object Selection
   tool a drag of the curve itself, off its points and the Bézier handle, moves all of it up or down in one undo step, as

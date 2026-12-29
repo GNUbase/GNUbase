@@ -950,24 +950,26 @@ namespace gnubase::engine
 		return automation;
 	}
 
-	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus)
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume)
 	{
-		// The channel's strip lanes, direct routing switches and plugin lanes are the bus's: it has no fader, panner or
-		// sends to automate.
+		// The channel's volume, strip lanes, direct routing switches and plugin lanes are the bus's: it has no panner,
+		// mute or sends to automate.
 		RenderChannel channel;
 		channel.format = bus.format;
+		channel.volume = volumeGain(bus.volume);
 		channel.sections = bus.sections;
 		channel.automation = bus.automation;
 		channel.slots = bus.slots;
 		for (int slot = 0; slot < static_cast<int>(g_maxDirectRoutes); ++slot)
 			channel.directRoutes.push_back({slot, {}, ((bus.directRouting.actives >> slot) & 1) != 0});
-		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 0.0);
+		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, maxVolume);
 		automation->lanes.erase(std::remove_if(automation->lanes.begin(), automation->lanes.end(),
 									[](const PlayedLane& lane)
 									{
 										return lane.kind != PlayedLane::Kind::Strip &&
 											lane.kind != PlayedLane::Kind::Plugin &&
-											lane.target.type != AutomationTargetType::DirectRoute;
+											lane.target.type != AutomationTargetType::DirectRoute &&
+											lane.target.type != AutomationTargetType::Volume;
 									}),
 			automation->lanes.end());
 		return automation;
@@ -1939,11 +1941,10 @@ namespace gnubase::engine
 		}
 	}
 
-	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition,
-		StripPart part, std::vector<const void*> plugins, std::vector<ObjectId> slots)
-		: m_state(std::move(state)), m_volume(volume), m_lookAhead(lookAhead), m_meterPosition(meterPosition),
-		  m_part(part), m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)),
-		  m_slots(std::move(slots))
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead, MeterPosition meterPosition, StripPart part,
+		std::vector<const void*> plugins, std::vector<ObjectId> slots)
+		: m_state(std::move(state)), m_lookAhead(lookAhead), m_meterPosition(meterPosition), m_part(part),
+		  m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)), m_slots(std::move(slots))
 	{
 		m_processors.insert(m_processors.begin(), nullptr);
 	}
@@ -1979,18 +1980,30 @@ namespace gnubase::engine
 		if (m_part == StripPart::Source)
 			return;
 		ParameterRamp& fader = m_state->busVolume;
-		if (!m_set)
-		{
-			fader.set(volumeGain(m_volume), context.transport.playing && fader.value >= 0.0 ? m_smoothing : 0);
-			m_set = true;
-		}
 		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames);
-		for (uint32_t frame = 0; frame < context.frames; ++frame)
+		uint32_t position = 0;
+		const auto apply = [&](uint32_t until) noexcept
 		{
-			const auto gain = static_cast<float>(fader.next());
-			for (int c = 0; c < context.channels; ++c)
-				context.audio[c][frame] *= gain;
-		}
+			until = std::min(until, context.frames);
+			for (uint32_t frame = position; frame < until; ++frame)
+			{
+				const auto gain = static_cast<float>(fader.next());
+				for (int c = 0; c < context.channels; ++c)
+					context.audio[c][frame] *= gain;
+			}
+			position = until;
+		};
+		for (const graph::ProcessEvent& event : events)
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter == ChannelFader::Volume)
+			{
+				const uint32_t offset = std::min(event.offset, context.frames);
+				if (offset > position)
+					apply(offset);
+				// A bus's fader change while stopped jumps to its value: only playback glides it, unlike a channel's
+				// fader, which glides there too.
+				fader.set(event.parameterValue, context.transport.playing ? event.ramp : 0);
+			}
+		apply(context.frames);
 		if (m_metered && m_meterPosition != MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
 	}

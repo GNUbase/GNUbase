@@ -112,7 +112,12 @@ local function showFields(document)
 			field(gnubase.ui.translate{id = "studioSetup.midiOutput"},
 				widgets.portSelect("mackie-output", setup.midiPorts, device.output, false, change)) ..
 			'<div class="remote-row">' .. checkbox('id="mackie-auto-select"' .. change, device.autoSelect) ..
-			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.autoSelect"}) .. "</span></div>" ..
+			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.autoSelect"}) .. "</span>" ..
+			checkbox('id="mackie-relay-click"' .. change, device.relayClick) ..
+			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.relayClick"}) .. "</span></div>" ..
+			field(gnubase.ui.translate{id = "studioSetup.smartSwitchDelay"},
+				'<input type="text" id="mackie-smart-switch" value="' .. escape(device.smartSwitchDelay or 0) .. '"' ..
+					change .. "/>") ..
 			'<div class="remote-row"><span class="label">' ..
 			escape(gnubase.ui.translate{id = "studioSetup.userCommands"}) .. '</span><div id="mackie-button-field"/>' ..
 			'<div id="mackie-category-field"/><div id="mackie-command-field"/></div>'
@@ -197,6 +202,8 @@ function mackie.fieldsChanged(document)
 	local input = document:GetElementById("mackie-input")
 	local output = document:GetElementById("mackie-output")
 	local autoSelect = document:GetElementById("mackie-auto-select")
+	local relayClick = document:GetElementById("mackie-relay-click")
+	local smartSwitch = document:GetElementById("mackie-smart-switch")
 	if name ~= nil then
 		device.name = valueOf(name) or device.name
 	end
@@ -208,6 +215,13 @@ function mackie.fieldsChanged(document)
 	end
 	if autoSelect ~= nil then
 		device.autoSelect = checked(autoSelect)
+	end
+	if relayClick ~= nil then
+		device.relayClick = checked(relayClick)
+	end
+	if smartSwitch ~= nil then
+		local delay = valueOf(smartSwitch)
+		device.smartSwitchDelay = math.tointeger(tonumber(delay)) or delay
 	end
 	mackie.dirty = true
 end
@@ -262,7 +276,7 @@ function mackie.add(document)
 	local devices = mackie.state.devices
 	devices[#devices + 1] = {id = 0, name = gnubase.ui.translate{id = "studioSetup.mackieDeviceName",
 		arguments = {number = tostring(#devices + 1)}}, input = "", output = "", autoSelect = false,
-		commands = {}}
+		relayClick = false, smartSwitchDelay = 0, commands = {}}
 	mackie.selected, mackie.dirty = #devices, true
 	-- Not the whole page: its buttons are what runs this, and replacing them would end the handler.
 	showDevices(document)
@@ -301,10 +315,20 @@ function mackie.apply(document, errors)
 		return true
 	end
 	local count = #errors
+	local function inRange(value, first, last)
+		return math.type(value) == "integer" and value >= first and value <= last
+	end
+	for _, device in ipairs(mackie.state.devices) do
+		if not inRange(device.smartSwitchDelay or 0, 0, 10000) then
+			errors[#errors + 1] = gnubase.ui.translate{id = "studioSetup.smartSwitchDelayInvalid"}
+			return false
+		end
+	end
 	for _, device in ipairs(mackie.state.devices) do
 		if device.id == 0 then
 			local ok, result = pcall(gnubase.mackieControl.add,
 				{name = device.name, input = device.input, output = device.output, autoSelect = device.autoSelect,
+					relayClick = device.relayClick, smartSwitchDelay = device.smartSwitchDelay,
 					commands = device.commands})
 			if not ok then
 				errors[#errors + 1] = tostring(result)
@@ -334,6 +358,12 @@ function mackie.apply(document, errors)
 			end
 			if current.autoSelect ~= device.autoSelect then
 				changes.autoSelect = device.autoSelect
+			end
+			if current.relayClick ~= device.relayClick then
+				changes.relayClick = device.relayClick
+			end
+			if current.smartSwitchDelay ~= device.smartSwitchDelay then
+				changes.smartSwitchDelay = device.smartSwitchDelay
 			end
 			if setup.generic.keyOf(current.commands) ~= setup.generic.keyOf(device.commands) then
 				changes.commands = device.commands

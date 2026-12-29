@@ -157,10 +157,11 @@ namespace gnubase::engine
 	// curves. maxVolume is the project's, in dB.
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
-	// What an input or output bus's automation plays (#2339): a lane for each parameter of its strip's sections and for
-	// each direct routing switch (#108), with the bus's settings as static values and the points of its lanes, and one
-	// for each parameter of the plugins in its slots (#2911), which have static values only.
-	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
+	// What an input or output bus's automation plays (#2339): a lane for its volume, for each parameter of its strip's
+	// sections and for each direct routing switch (#108), with the bus's settings as static values and the points of
+	// its lanes, and one for each parameter of the plugins in its slots (#2911), which have static values only.
+	// maxVolume is the project's, in dB.
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume);
 
 	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
 	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
@@ -1022,7 +1023,7 @@ namespace gnubase::engine
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead = false,
+		BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead = false,
 			MeterPosition meterPosition = MeterPosition::PostPanner, StripPart part = StripPart::Whole,
 			std::vector<const void*> plugins = {}, std::vector<ObjectId> slots = {});
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -1050,7 +1051,6 @@ namespace gnubase::engine
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
-		double m_volume = 0.0; // dB
 		bool m_lookAhead = false;
 		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
@@ -1061,7 +1061,6 @@ namespace gnubase::engine
 		std::vector<ObjectId> m_slots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
-		bool m_set = false;
 		std::shared_ptr<PreFaderTap> m_switches; // see tapSwitches; none without automated switches
 		bool m_chaseSwitches = true;             // until the first block, whose tap needs the switches' values
 	};
