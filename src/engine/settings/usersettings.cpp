@@ -1612,6 +1612,12 @@ namespace gnubase::engine::settings
 												{"key", {{"type", "string"}}},
 												{"favorite", {{"type", "boolean"}}}}}}}}}},
 					Json::object()},
+				{"plugins.allowWindowResize",
+					"The plugins whose editor window the user may resize, by plugin id (plugin.setAllowWindowResize, "
+					"the reference manual's Allow Window to be Resized, pp. 565, 988): while one is on, its host "
+					"process runs the editor without per-monitor DPI awareness, so the OS scales its window as a "
+					"whole, also when the editor would take a scale. Restored when GNUbase starts.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}}}, Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",

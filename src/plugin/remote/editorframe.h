@@ -28,6 +28,9 @@ namespace gnubase::plugin::remote
 		virtual void frameScaled(double scale) = 0;
 		// A key press or release that the editor doesn't use.
 		virtual void frameKey(const KeyEvent& key) = 0;
+		// The frame window's outer rectangle on the desktop, in its pixels, changed: it moved, the user or the editor
+		// resized it, or its borders or scale changed.
+		virtual void frameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
 
 	protected:
 		~EditorFrameListener() = default;
@@ -46,6 +49,8 @@ namespace gnubase::plugin::remote
 
 		// The parent for the editor's view.
 		virtual WindowHandle window() const = 0;
+		// The frame window's outer rectangle on the desktop, in its pixels; false where the host has no frames.
+		virtual bool bounds(EditorBounds& /*bounds*/) const { return false; }
 		// Tells the listener nothing: only the user's changes are reported.
 		virtual void setSize(uint32_t width, uint32_t height) = 0;
 		// Whether the user can drag its border.

@@ -25,6 +25,7 @@ namespace gnubase::pluginhost
 {
 	namespace
 	{
+		using plugin::EditorBounds;
 		using plugin::WindowApi;
 		using plugin::WindowHandle;
 		using plugin::remote::EditorFrame;
@@ -395,6 +396,21 @@ namespace gnubase::pluginhost
 				return {WindowApi::Win32, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_window)), {}};
 			}
 
+			bool bounds(EditorBounds& result) const override
+			{
+				if (m_docked)
+					return false;
+				const ThreadDpi dpi(true);
+				RECT outer = {};
+				if (GetWindowRect(m_window, &outer) == FALSE || outer.right <= outer.left || outer.bottom <= outer.top)
+					return false;
+				result.x = outer.left;
+				result.y = outer.top;
+				result.width = static_cast<uint32_t>(outer.right - outer.left);
+				result.height = static_cast<uint32_t>(outer.bottom - outer.top);
+				return true;
+			}
+
 			double scale() const override
 			{
 				const ThreadDpi aware(true);
@@ -415,6 +431,7 @@ namespace gnubase::pluginhost
 					return false;
 				destroy(std::exchange(m_window, window));
 				m_scales = scales;
+				m_haveBounds = false;
 				return true;
 			}
 
@@ -459,6 +476,8 @@ namespace gnubase::pluginhost
 					return;
 				}
 				SetWindowPos(m_window, nullptr, 0, 0, 0, 0, g_keep | SWP_NOZORDER | SWP_SHOWWINDOW);
+				m_haveBounds = false;
+				notifyBounds();
 			}
 
 			void hide() override
@@ -628,6 +647,31 @@ namespace gnubase::pluginhost
 					m_setting = before;
 				}
 				m_listener.frameScaled(scale);
+				notifyBounds();
+			}
+
+			// Tells the plug-in's stub where the frame is, so that GNUbase's editor header follows it.
+			void notifyBounds()
+			{
+				if (m_docked || IsWindowVisible(m_window) == FALSE)
+					return;
+				const ThreadDpi dpi(true);
+				RECT outer = {};
+				if (GetWindowRect(m_window, &outer) == FALSE || outer.right <= outer.left || outer.bottom <= outer.top)
+					return;
+				const int32_t x = outer.left;
+				const int32_t y = outer.top;
+				const uint32_t width = static_cast<uint32_t>(outer.right - outer.left);
+				const uint32_t height = static_cast<uint32_t>(outer.bottom - outer.top);
+				if (m_haveBounds && x == m_reportedX && y == m_reportedY && width == m_reportedWidth &&
+					height == m_reportedHeight)
+					return;
+				m_haveBounds = true;
+				m_reportedX = x;
+				m_reportedY = y;
+				m_reportedWidth = width;
+				m_reportedHeight = height;
+				m_listener.frameMoved(x, y, width, height);
 			}
 
 			// Whether the message needs nothing more. The frame may be gone after WM_TIMER.
@@ -656,12 +700,19 @@ namespace gnubase::pluginhost
 					if (HWND view = GetWindow(m_window, GW_CHILD); view != nullptr)
 						SetFocus(view);
 					return true;
+				case WM_MOVE:
+					notifyBounds();
+					return false;
 				case WM_SIZING:
 					adjust(wParam, *reinterpret_cast<RECT*>(lParam));
 					return true;
 				case WM_SIZE:
-					if (!m_setting && wParam != SIZE_MINIMIZED)
-						m_listener.frameResized(LOWORD(lParam), HIWORD(lParam));
+					if (wParam != SIZE_MINIMIZED)
+					{
+						if (!m_setting)
+							m_listener.frameResized(LOWORD(lParam), HIWORD(lParam));
+						notifyBounds();
+					}
 					return true;
 				// Windows runs a loop of its own while the user moves or resizes the window or has its menu open.
 				case WM_ENTERSIZEMOVE:
@@ -713,6 +764,11 @@ namespace gnubase::pluginhost
 			bool m_setting = false; // the size changes by a call, not by the user
 			bool m_docked = false;  // over an area of the desktop
 			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
+			bool m_haveBounds = false;
+			int32_t m_reportedX = 0;
+			int32_t m_reportedY = 0;
+			uint32_t m_reportedWidth = 0;
+			uint32_t m_reportedHeight = 0;
 			KeyState m_keyState;
 		};
 

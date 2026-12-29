@@ -61,7 +61,8 @@ namespace gnubase::plugin::remote
 
 		// What a plugin instance asks of the engine. Called on the plugin control thread; must be quick, must not block
 		// and must not send requests, whose replies that thread reads.
-		using Listener = std::function<void(Notification notification, uint32_t detail, uint32_t extra)>;
+		using Listener = std::function<void(
+			Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3)>;
 		// A question of a plugin instance (isQuestion) and its id for answer(). Called like Listener, so it leaves the
 		// answer to another thread.
 		using QuestionListener = std::function<void(Message type, uint32_t question, std::vector<uint8_t> body)>;

@@ -176,8 +176,9 @@ namespace gnubase::plugin::remote
 		binding.instance = binding.host->newInstance();
 		// The listener keeps no reference to the connection, which owns it.
 		binding.host->listen(
-			binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
-			{ notified(notification, detail, extra); },
+			binding.instance,
+			[this](Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3)
+			{ notified(notification, detail, extra, extra2, extra3); },
 			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
 				Message type, uint32_t id, std::vector<uint8_t> body)
 			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
@@ -494,7 +495,8 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
+	void RemotePlugin::notified(
+		Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3)
 	{
 		m_textSerial.fetch_add(1, std::memory_order_acq_rel); // whatever changed, a text may show it
 		if (notification == Notification::RequestRestart)
@@ -519,6 +521,13 @@ namespace gnubase::plugin::remote
 		else if (notification == Notification::GuiClosed)
 		{
 			m_guiClosed.store(static_cast<uint8_t>(detail != 0 ? 2 : 1), std::memory_order_release);
+		}
+		else if (notification == Notification::GuiFrameBounds)
+		{
+			m_frameX.store(static_cast<int32_t>(detail), std::memory_order_relaxed);
+			m_frameY.store(static_cast<int32_t>(extra), std::memory_order_relaxed);
+			m_frameWidth.store(extra2, std::memory_order_relaxed);
+			m_frameHeight.store(extra3, std::memory_order_relaxed);
 		}
 		else if (notification == Notification::GuiKeyUnhandled)
 		{
@@ -748,6 +757,15 @@ namespace gnubase::plugin::remote
 			if (const uint8_t closed = m_guiClosed.exchange(0, std::memory_order_acq_rel);
 				closed != 0 && m_hostGui != nullptr)
 				m_hostGui->guiClosed(closed == uint8_t{2});
+		}
+		if (has(Notification::GuiFrameBounds))
+		{
+			const int32_t x = m_frameX.load(std::memory_order_relaxed);
+			const int32_t y = m_frameY.load(std::memory_order_relaxed);
+			const uint32_t width = m_frameWidth.load(std::memory_order_relaxed);
+			const uint32_t height = m_frameHeight.load(std::memory_order_relaxed);
+			if (m_hostGui != nullptr)
+				m_hostGui->guiFrameMoved(x, y, width, height);
 		}
 		if (has(Notification::GuiKeyUnhandled))
 		{
@@ -982,6 +1000,8 @@ namespace gnubase::plugin::remote
 			return has(Gui::extensionId()) ? static_cast<GuiCapture*>(this) : nullptr;
 		if (id == GuiDock::extensionId())
 			return has(Gui::extensionId()) ? static_cast<GuiDock*>(this) : nullptr;
+		if (id == GuiFrame::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiFrame*>(this) : nullptr;
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -2079,6 +2099,39 @@ namespace gnubase::plugin::remote
 		const HostConnection::Reply reply = call(*binding(), Message::GuiDock, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiSetAllowWindowResize(bool allow)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiSetAllowWindowResize");
+		if (!has(Gui::extensionId()))
+			return false;
+		Writer writer;
+		writer.u8(allow ? 1 : 0);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::GuiSetAllowWindowResize, writer.data(), m_deadlines.query);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiFrameBounds(EditorBounds& bounds) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiFrameBounds");
+		if (!has(Gui::extensionId()))
+			return false;
+		const HostConnection::Reply reply = call(*binding(), Message::GuiFrameBounds, {}, m_deadlines.query);
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		const bool framed = reader.u8() != 0;
+		const int32_t x = static_cast<int32_t>(reader.u32());
+		const int32_t y = static_cast<int32_t>(reader.u32());
+		const uint32_t width = reader.u32();
+		const uint32_t height = reader.u32();
+		if (!reader.ok() || !framed || width == 0 || height == 0)
+			return false;
+		bounds = {x, y, width, height};
+		return true;
 	}
 
 	void RemotePlugin::trackInfoChanged()

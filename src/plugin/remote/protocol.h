@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 14;
+	inline constexpr uint32_t g_protocolVersion = 15;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -71,6 +71,8 @@ namespace gnubase::plugin::remote
 		OpenAudioSource = 39,     // AudioSource; Reply: 1 if the plugin took it, 0 if not. Only while inactive
 		HostMenuClosed = 40,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
 		GuiDock = 41,             // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
+		GuiSetAllowWindowResize = 42, // allow; Reply: 1 if the plugin process took it, 0 if not
+		GuiFrameBounds = 43, // Reply: 1 if there is a frame window, then x (i32), y (i32), width, height; else 0
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -132,9 +134,10 @@ namespace gnubase::plugin::remote
 		GuiKeyUnhandled = 13,  // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
 		ParamFlush = 14,       // HostParams::requestParamFlush while the plugin doesn't process
 		NoteNamesChanged = 15, // HostNoteNames::noteNamesChanged
+		GuiFrameBounds = 16,   // HostGui::guiFrameMoved; detail: x (i32), extra: y (i32), more: width, height
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::NoteNamesChanged);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiFrameBounds);
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.

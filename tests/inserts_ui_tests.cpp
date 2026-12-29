@@ -12,6 +12,14 @@
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1053,6 +1061,28 @@ namespace
 	void waitForGainPlugin(test::UiApp& app)
 	{
 		waitForTestPlugin(app, "test:gain");
+	}
+
+	// The open plugin editor header's window, or none.
+	std::optional<ui::WindowId> pluginEditorHeader(test::UiApp& app)
+	{
+		for (ui::Window* window : app.shell().windows())
+		{
+			Rml::Context& context = window->context();
+			for (int index = 0; index < context.GetNumDocuments(); ++index)
+				if (context.GetDocument(index)->GetId() == "plugin-editor-header")
+					return window->id();
+		}
+		return std::nullopt;
+	}
+
+	std::string headerText(test::UiApp& app, ui::WindowId window, const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		REQUIRE(found.size() == 1);
+		if (found[0].contains("children") && !found[0].at("children").empty())
+			return found[0].at("children")[0].value("text", std::string());
+		return found[0].value("text", std::string());
 	}
 }
 #endif
@@ -2565,5 +2595,361 @@ TEST_CASE("the effect's side-chain controls and routing panel are translated in 
 	audit(dialog);
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	Json waitEditorOpen(test::UiApp& app, uint64_t slotId)
+	{
+		const Json opened = app.call("plugin.openEditor", {{"slot", slotId}});
+		const uint64_t job = opened.at("job").at("id").get<uint64_t>();
+		Json editor;
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json status = app.call("job.get", {{"job", job}}).at("job");
+				if (status.at("state") == "running")
+					return false;
+				REQUIRE(status.at("state") == "done");
+				editor = status.at("result");
+				return true;
+			},
+			std::chrono::seconds(30)));
+		return editor;
+	}
+
+	void auditHeaderWindow(test::UiApp& app, const Window window, const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	}
+}
+
+TEST_CASE("the plugin editor's header follows its editor and offers its controls", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
+
+	// The header opens in a slim window above the editor's frame, as wide as it, once the editor is open.
+	const Json editor = waitEditorOpen(app, slotId);
+	REQUIRE(editor.contains("frame"));
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = *pluginEditorHeader(app);
+	const ui::Rect bounds = app.shell().bounds(header);
+	const Json frame = editor.at("frame");
+	CHECK(bounds.x == frame.at("x").get<int>());
+	CHECK(bounds.y + bounds.height == frame.at("y").get<int>());
+	CHECK(bounds.width == frame.at("width").get<int>());
+	CHECK(bounds.height == 32);
+#ifdef _WIN32
+	// A move of the editor's frame moves the header with it.
+	const Json pluginHosts = app.call("pluginhost.get");
+	std::vector<DWORD> hostProcesses;
+	for (const Json& host : pluginHosts.at("hosts"))
+		hostProcesses.push_back(host.at("process").get<DWORD>());
+	struct Search
+	{
+		const wchar_t* title;
+		const std::vector<DWORD>& processes;
+		HWND found = nullptr;
+	} search{L"GNUbase Test Gain", hostProcesses};
+	EnumWindows(
+		[](HWND window, LPARAM data) -> BOOL
+		{
+			auto& wanted = *reinterpret_cast<Search*>(data);
+			wchar_t type[64] = {};
+			wchar_t title[128] = {};
+			DWORD process = 0;
+			GetClassNameW(window, type, 64);
+			GetWindowTextW(window, title, 128);
+			GetWindowThreadProcessId(window, &process);
+			if (std::wstring(type) == L"GNUbasePluginEditor" && std::wstring(title) == wanted.title &&
+				std::find(wanted.processes.begin(), wanted.processes.end(), process) != wanted.processes.end())
+			{
+				wanted.found = window;
+				return FALSE;
+			}
+			return TRUE;
+		},
+		reinterpret_cast<LPARAM>(&search));
+	HWND frameWindow = search.found;
+	REQUIRE(frameWindow != nullptr);
+	REQUIRE(SetWindowPos(frameWindow, nullptr, frame.at("x").get<int>() + 50, frame.at("y").get<int>() + 40, 0, 0,
+		SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const ui::Rect moved = app.shell().bounds(header);
+			return moved.x == frame.at("x").get<int>() + 50 && moved.y + moved.height == frame.at("y").get<int>() + 40;
+		}));
+#endif
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// Activate, bypass and automation, as the slot has them.
+	CHECK(element(app, header, "#plugin-header-active").at("attributes").contains("checked"));
+	CHECK(!element(app, header, "#plugin-header-bypass").at("attributes").contains("checked"));
+	CHECK(has(element(app, header, "#plugin-header-sidechain"), "hidden"));
+	CHECK(element(app, header, "#plugin-header-write").at("attributes").contains("disabled"));
+	click(app, header, "#plugin-header-bypass");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel)[0].at("bypass") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, header, "#plugin-header-bypass").at("attributes").contains("checked"); }));
+	click(app, header, "#plugin-header-bypass");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel)[0].at("bypass") == false; }));
+	click(app, header, "#plugin-header-active");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel)[0].at("active") == false; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, header, "#plugin-header-active").at("attributes").contains("checked"); }));
+	click(app, header, "#plugin-header-active");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel)[0].at("active") == true; }));
+
+	// A/B settings switch and show which bank is active.
+	click(app, header, "#plugin-header-ab");
+	REQUIRE(app.waitUntil(
+		[&] { return slotsOf(app, guitar.channel)[0].at("settingsB") == true; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "B"; }));
+	click(app, header, "#plugin-header-ab");
+	REQUIRE(app.waitUntil(
+		[&] { return slotsOf(app, guitar.channel)[0].value("settingsB", false) == false; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "A"; }));
+
+	// Previous and next program load the factory presets, and the field names the current one.
+	click(app, header, "#plugin-header-step-next");
+	REQUIRE(app.waitUntil(
+		[&] { return headerText(app, header, "#plugin-header-preset") == "Unity"; }, std::chrono::seconds(30)));
+	click(app, header, "#plugin-header-step-next");
+	REQUIRE(app.waitUntil(
+		[&] { return headerText(app, header, "#plugin-header-preset") == "Loud"; }, std::chrono::seconds(30)));
+
+	// The Preset Management menu lists the presets, loads one and saves and removes user presets.
+	const std::string presetMenu = "#plugin-header-preset-menu";
+	click(app, header, "#plugin-header-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, presetMenu + ".open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, presetMenu + " menuitem.plugin-header-preset-item").size() == 3; }));
+	click(app, header,
+		presetMenu + R"( menuitem.plugin-header-preset-item[preset-source="plugin"][preset-name="Unity"])");
+	REQUIRE(app.waitUntil(
+		[&] { return headerText(app, header, "#plugin-header-preset") == "Unity"; }, std::chrono::seconds(30)));
+	click(app, header, "#plugin-header-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, presetMenu + ".open").size() == 1; }));
+	click(app, header, presetMenu + " .plugin-header-preset-save");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#plugin-preset-save-dialog").size() == 1; }));
+	CHECK(element(app, std::nullopt, "#plugin-preset-save-ok").at("attributes").contains("disabled"));
+	click(app, std::nullopt, "#plugin-preset-save-name");
+	app.ui().text(std::nullopt, "Stage");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json ok = elements(app, std::nullopt, "#plugin-preset-save-ok");
+			return ok.size() == 1 && !ok[0].at("attributes").contains("disabled");
+		}));
+	click(app, std::nullopt, "#plugin-preset-save-ok");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::any_of(list.begin(), list.end(),
+				[](const Json& preset) { return preset.at("source") == "user" && preset.at("name") == "Stage"; });
+		},
+		std::chrono::seconds(30)));
+	click(app, header, "#plugin-header-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, presetMenu + ".open").size() == 1; }));
+	const std::string removeStage = presetMenu + R"( menuitem.plugin-header-preset-remove[preset-name="Stage"])";
+	REQUIRE(app.waitUntil([&] { return elements(app, header, removeStage).size() == 1; }));
+	app.ui().move(header, {presetMenu + " .plugin-header-preset-delete", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return element(app, header, removeStage).at("visible").get<bool>(); }));
+	click(app, header, removeStage);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::none_of(list.begin(), list.end(),
+				[](const Json& preset) { return preset.at("source") == "user" && preset.at("name") == "Stage"; });
+		}));
+
+	// The Functions menu's Allow Window to be Resized keeps the setting per plugin and shows it checked.
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
+	const std::string allowItem = "#plugin-header-functions-menu #plugin-header-allow-resize";
+	CHECK(!has(element(app, header, allowItem), "checked"));
+	click(app, header, allowItem);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("settings.get", {{"key", "plugins.allowWindowResize"}}).at("value") ==
+				Json{{"test:gain", true}};
+		}));
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, header, allowItem), "checked"); }));
+	app.ui().key(header, "Escape");
+
+	// Window > Hide Plug-in Windows hides the header with the editor and shows it again.
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }));
+	// Close All Plug-in Windows closes it with the editor.
+	app.keys().run("window.closePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+}
+
+TEST_CASE("the plugin editor's header switches side-chaining and opens its routing panel", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "sidechain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:sidechain");
+	app.appUi().showProject();
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.sideChainRouting", {{"slot", slotId}}).at("inputs").size() == 1; },
+			std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = *pluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json button = elements(app, header, "#plugin-header-sidechain");
+			return button.size() == 1 && !has(button[0], "hidden");
+		},
+		std::chrono::seconds(30)));
+	click(app, header, "#plugin-header-sidechain");
+	REQUIRE(app.waitUntil([&]
+		{ return app.call("plugin.get", {{"slot", slotId}}).at("slot").value("sideChainEnabled", false) == true; }));
+	click(app, header, "#plugin-header-sidechain-routing");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#sidechain-routing-dialog").size() == 1; }));
+	click(app, std::nullopt, "#sidechain-routing-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#sidechain-routing-dialog").empty(); }));
+}
+
+TEST_CASE("the plugin editor's header is the instrument header for a hosted instrument's own editor", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "synth.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:synth");
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "instrument"}, {"name", "Lead"}, {"instrument", "test:synth"}});
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	engine::Client client(app.engine());
+	app.call("audio.updatePlugins");
+	test::waitForInstrument(client, channel);
+	waitEditorOpen(app, channel);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = *pluginEditorHeader(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
+	// An instrument has no bypass, and its active switch toggles the instrument's active state.
+	CHECK(has(element(app, header, "#plugin-header-bypass"), "hidden"));
+	CHECK(element(app, header, "#plugin-header-active").at("attributes").contains("checked"));
+	click(app, header, "#plugin-header-active");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("channels"))
+				if (each.at("id") == channel)
+					return each.at("instrumentActive") == false;
+			return false;
+		}));
+	click(app, header, "#plugin-header-active");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("channels"))
+				if (each.at("id") == channel)
+					return each.at("instrumentActive") == true;
+			return false;
+		}));
+	app.call("plugin.closeEditor", {{"slot", channel}});
+	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+}
+
+TEST_CASE("the plugin editor's header has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 800}, true);
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = *pluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, "#plugin-header-preset").size() == 1; }, std::chrono::seconds(30)));
+	app.shell().step(std::chrono::milliseconds(0));
+	auditHeaderWindow(app, header, "#plugin-editor-header");
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
+	auditHeaderWindow(app, header, "#plugin-header-functions-menu");
+	app.ui().key(header, "Escape");
+	click(app, header, "#plugin-header-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-preset-menu.open").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, header, "#plugin-header-preset-menu menuitem.plugin-header-preset-item").size() == 3;
+		}));
+	auditHeaderWindow(app, header, "#plugin-header-preset-menu");
+	click(app, header, "#plugin-header-preset-menu .plugin-header-preset-save");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#plugin-preset-save-dialog").size() == 1; }));
+	auditHeaderWindow(app, std::nullopt, "#plugin-preset-save-dialog");
+	click(app, std::nullopt, "#plugin-preset-save-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#plugin-preset-save-dialog").empty(); }));
 }
 #endif

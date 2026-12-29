@@ -281,8 +281,9 @@ namespace gnubase::engine
 			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
-		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale)
-			{ return m_audio->openSlotEditor(slot, floating, scale); },
+		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale,
+									   bool allowWindowResize)
+			{ return m_audio->openSlotEditor(slot, floating, scale, allowWindowResize); },
 			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
 			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
@@ -925,6 +926,11 @@ namespace gnubase::engine
 					context.emit("plugin.editorKey",
 						{{"slot", event.slot}, {"scancode", event.scancode}, {"character", event.character},
 							{"modifiers", event.modifiers}, {"down", event.down}, {"repeat", event.repeat}});
+					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Frame:
+					context.emit("plugin.editorFrame",
+						{{"slot", event.slot}, {"x", event.x}, {"y", event.y}, {"width", event.width},
+							{"height", event.height}});
 					break;
 				}
 			}

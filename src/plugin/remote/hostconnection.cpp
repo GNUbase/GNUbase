@@ -266,12 +266,14 @@ namespace gnubase::plugin::remote
 			const uint32_t notification = notifyReader.u32();
 			const uint32_t detail = notifyReader.u32();
 			const uint32_t extra = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
+			const uint32_t extra2 = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
+			const uint32_t extra3 = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
 			// Notifications of a newer minor version are ignored.
 			if (!notifyReader.ok() || notification < 1 || notification > g_lastNotification)
 				return;
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
-				found->second.first(static_cast<Notification>(notification), detail, extra);
+				found->second.first(static_cast<Notification>(notification), detail, extra, extra2, extra3);
 		}
 		else if (isQuestion(message.type) && !message.tooLarge && message.body.size() <= g_maxQuestion)
 		{

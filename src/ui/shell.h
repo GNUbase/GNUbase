@@ -115,7 +115,9 @@ namespace gnubase::ui
 
 		// Where the window is on the desktop, and moving it there (onto a connected monitor if it isn't on one).
 		Rect bounds(WindowId id) const { return m_windows.bounds(id); }
-		void setBounds(WindowId id, const Rect& bounds);
+		// reachable false moves the window to the bounds as they are, also where no monitor shows them, e.g. a header
+		// glued to a plugin editor's frame.
+		void setBounds(WindowId id, const Rect& bounds, bool reachable = true);
 		// Whether an area of the desktop over the window can't be seen (WindowSystem::covered).
 		bool covered(WindowId id, const Rect& area) const { return m_windows.covered(id, area); }
 		// The connected monitors, the primary one first.

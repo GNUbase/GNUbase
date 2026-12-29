@@ -123,6 +123,20 @@ namespace gnubase::app
 			std::function<void()> m_reload;
 		};
 
+		// The frame window's outer rectangle of an editor event (plugin.editorOpened or plugin.editorFrame), if it has
+		// one.
+		std::optional<ui::Rect> editorFrameOf(const engine::Json& data)
+		{
+			const engine::Json frame = data.value("frame", engine::Json());
+			if (frame.is_object())
+				return ui::Rect{
+					frame.value("x", 0), frame.value("y", 0), frame.value("width", 0), frame.value("height", 0)};
+			if (data.contains("x") && data.contains("y") && data.contains("width") && data.contains("height"))
+				return ui::Rect{
+					data.value("x", 0), data.value("y", 0), data.value("width", 0), data.value("height", 0)};
+			return std::nullopt;
+		}
+
 		// GNUbase's fonts, which documents need, then the themes.
 		ui::Themes fontsAndThemes(const std::filesystem::path& resources)
 		{
@@ -1088,6 +1102,70 @@ namespace gnubase::app
 			m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", true}}, [](const engine::Result&) {});
 	}
 
+	ui::Rect AppUi::pluginEditorHeaderBounds(const ui::Rect& frame) const
+	{
+		const std::vector<ui::Display> displays = m_shell.displays();
+		const ui::Display* display = ui::displayOf(frame, displays);
+		const float scale = (display != nullptr ? display->scale : 1.0F) * m_shell.uiScale();
+		const int height = std::max(1, static_cast<int>(std::lround(32.0F * scale)));
+		const int width = std::max(frame.width, 1);
+		const int x = frame.x;
+		int y = frame.y - height;
+		if (display != nullptr && y < display->bounds.y)
+			y = frame.y + frame.height; // no room above it: below the frame
+		return {x, y, width, height};
+	}
+
+	void AppUi::updatePluginEditorHeader(uint64_t slot)
+	{
+		const auto found = m_pluginEditorHeaders.find(slot);
+		if (found == m_pluginEditorHeaders.end())
+			return;
+		PluginEditorHeader& header = found->second;
+		const bool wanted = m_openPluginEditors.count(slot) != 0 && header.shown && !header.floating &&
+			header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0;
+		if (!wanted)
+		{
+			if (header.window != 0)
+			{
+				if (m_shell.find(header.window) != nullptr)
+					m_shell.close(header.window);
+				header.window = 0;
+			}
+			return;
+		}
+		const ui::Rect bounds = pluginEditorHeaderBounds(*header.frame);
+		if (header.window != 0 && m_shell.find(header.window) == nullptr)
+			header.window = 0; // the user closed it
+		if (header.window == 0)
+		{
+			ui::WindowSpec spec;
+			spec.title = m_strings.text("pluginHeader.title");
+			spec.bounds = bounds;
+			spec.place = false;
+			spec.borderless = true;
+			spec.utility = true;
+			spec.focusable = false;
+			spec.hidden = m_hidden;
+			const ui::Window& window = m_shell.open(spec);
+			Rml::ElementDocument* document =
+				window.context().LoadDocument((m_resources / "ui" / "plugin-editor-header.rml").generic_u8string());
+			if (document == nullptr)
+			{
+				m_shell.close(window.id());
+				return;
+			}
+			document->SetAttribute("slot", std::to_string(slot));
+			document->SetAttribute("window", std::to_string(window.id()));
+			document->Show();
+			header.window = window.id();
+			return;
+		}
+		const ui::Rect current = m_shell.bounds(header.window);
+		if (!(current == bounds))
+			m_shell.setBounds(header.window, bounds, false);
+	}
+
 	void AppUi::editorKey(const engine::Json& data)
 	{
 		const uint32_t modifiers = data.at("modifiers").get<uint32_t>();
@@ -1137,15 +1215,23 @@ namespace gnubase::app
 				  ++m_resets;
 				  m_pluginsTried = false;
 				  m_openPluginEditors.clear();
+				  std::vector<ui::WindowId> headers;
+				  for (const auto& [slot, header] :
+					  std::exchange(m_pluginEditorHeaders, std::map<uint64_t, PluginEditorHeader>{}))
+					  if (header.window != 0)
+						  headers.push_back(header.window);
 				  m_editorJobs.clear();
 				  m_pluginWindowsHidden = false;
 				  // The modulators' control panels go with their project. Later in the step: they listen to this event.
 				  m_shell.post(
-					  [this]
+					  [this, headers = std::move(headers)]
 					  {
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
+						  for (const ui::WindowId header : headers)
+							  if (m_shell.find(header) != nullptr)
+								  m_shell.close(header);
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
@@ -1158,10 +1244,60 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened", [this](const engine::Event& event)
-			  { m_openPluginEditors.insert(event.data.at("slot").get<uint64_t>()); })),
-		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed", [this](const engine::Event& event)
-			  { m_openPluginEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened",
+			  [this](const engine::Event& event)
+			  {
+				  const engine::Json& data = event.data;
+				  const uint64_t slot = data.at("slot").get<uint64_t>();
+				  m_openPluginEditors.insert(slot);
+				  PluginEditorHeader& header = m_pluginEditorHeaders[slot];
+				  header.floating = data.value("floating", false);
+				  header.shown = data.value("shown", true);
+				  header.frame = editorFrameOf(data);
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  m_openPluginEditors.erase(slot);
+				  ui::WindowId window = 0;
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+				  {
+					  window = found->second.window;
+					  m_pluginEditorHeaders.erase(found);
+				  }
+				  m_shell.post(
+					  [this, window]
+					  {
+						  if (window != 0 && m_shell.find(window) != nullptr)
+							  m_shell.close(window);
+					  });
+			  })),
+		  m_pluginEditorShown(m_binding.on("plugin.editorShown",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+					  found->second.shown = true;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorHidden(m_binding.on("plugin.editorHidden",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+					  found->second.shown = false;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorFrame(m_binding.on("plugin.editorFrame",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const std::optional<ui::Rect> frame = editorFrameOf(event.data))
+					  m_pluginEditorHeaders[slot].frame = frame;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
 		  m_editInstrumentJobFinished(m_binding.on(
@@ -2505,28 +2641,80 @@ namespace gnubase::app
 		// "cue-value.rml", mode = "sends", slot = "1", all = "false"} shows resources/ui/cue-value.rml in the window of
 		// the document that called it, with the table's other members as the document's attributes for its Lua, each a
 		// string, a number or a boolean. The name is a file in resources/ui, not a path.
+		const auto openNamedDialog = [this](const char* caller, ui::Window& window, const engine::Json& parameters)
+		{
+			if (!parameters.is_object() || !parameters.contains("name") || !parameters.at("name").is_string())
+				throw std::invalid_argument(std::string(caller) + " needs a table with a string name");
+			const std::string name = parameters.at("name").get<std::string>();
+			if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
+				throw std::invalid_argument(
+					std::string(caller) + "'s name is a file in resources/ui, not a path: " + name);
+			std::vector<std::pair<std::string, std::string>> attributes;
+			for (const auto& item : parameters.items())
+			{
+				if (item.key() == "name")
+					continue;
+				const engine::Json& value = item.value();
+				if (!value.is_string() && !value.is_number() && !value.is_boolean())
+					throw std::invalid_argument(std::string(caller) +
+						" takes a name and string, number or boolean attributes, not " + item.key() +
+						" of another type");
+				attributes.emplace_back(item.key(), value.is_string() ? value.get<std::string>() : value.dump());
+			}
+			openDialog(window, name.c_str(), attributes);
+		};
 		m_lua.addFunction("ui.openDialog",
+			[this, openNamedDialog](const engine::Json& parameters)
+			{
+				openNamedDialog("ui.openDialog", callingWindow(), parameters);
+				return engine::Json::object();
+			});
+		// The same in the project window, for a dialog that a small window such as the plugin editor's header opens.
+		m_lua.addFunction("ui.openMainDialog",
+			[this, openNamedDialog](const engine::Json& parameters)
+			{
+				openNamedDialog("ui.openMainDialog", m_main, parameters);
+				return engine::Json::object();
+			});
+		// Switch to Generic Editor (reference manual p. 565): closes the plugin's own editor and opens its generic
+		// control panel instead, the channel settings window's insert controller panel or the instrument panel.
+		m_lua.addFunction("ui.switchToGenericEditor",
 			[this](const engine::Json& parameters)
 			{
-				if (!parameters.is_object() || !parameters.contains("name") || !parameters.at("name").is_string())
-					throw std::invalid_argument("ui.openDialog needs a table with a string name");
-				const std::string name = parameters.at("name").get<std::string>();
-				if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
-					throw std::invalid_argument("ui.openDialog's name is a file in resources/ui, not a path: " + name);
-				std::vector<std::pair<std::string, std::string>> attributes;
-				for (const auto& item : parameters.items())
-				{
-					if (item.key() == "name")
-						continue;
-					const engine::Json& value = item.value();
-					if (!value.is_string() && !value.is_number() && !value.is_boolean())
-						throw std::invalid_argument(
-							"ui.openDialog takes a name and string, number or boolean attributes, "
-							"not " +
-							item.key() + " of another type");
-					attributes.emplace_back(item.key(), value.is_string() ? value.get<std::string>() : value.dump());
-				}
-				openDialog(callingWindow(), name.c_str(), attributes);
+				const uint64_t slot = parameters.at("slot").get<uint64_t>();
+				m_shell.post(
+					[this, slot]
+					{
+						if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+							return;
+						const engine::Json& project = m_eventDisplay->project();
+						bool instrument = false;
+						bool found = false;
+						uint64_t effectOf = 0;
+						for (const engine::Json& each : project.value("slots", engine::Json::array()))
+							if (each.value("id", uint64_t{0}) == slot)
+							{
+								const uint64_t channel = each.value("channel", uint64_t{0});
+								for (const engine::Json& track : project.value("tracks", engine::Json::array()))
+									if (track.value("channel", uint64_t{0}) == channel)
+										effectOf = track.value("id", uint64_t{0});
+								found = true;
+								break;
+							}
+						if (!found)
+							for (const engine::Json& each : project.value("channels", engine::Json::array()))
+								if (each.value("id", uint64_t{0}) == slot &&
+									!each.value("instrument", std::string()).empty())
+								{
+									instrument = true;
+									found = true;
+									break;
+								}
+						if (!found || (effectOf == 0 && !instrument))
+							return;
+						m_binding.send("plugin.closeEditor", {{"slot", slot}}, [](const engine::Result&) {});
+						openGenericPanel(slot, instrument ? 0 : effectOf);
+					});
 				return engine::Json::object();
 			});
 		// The ADM authoring window's Export ADM File (reference manual pp. 850, 1547, docs/features/object-audio.md):

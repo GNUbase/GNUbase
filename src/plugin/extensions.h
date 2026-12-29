@@ -599,6 +599,10 @@ namespace gnubase::plugin
 		// A key press or release the editor didn't handle. The host runs the key command bound to it, so space starts
 		// playback while an editor has the focus.
 		virtual void guiKeyUnhandled(const KeyEvent& key) = 0;
+		// The outer rectangle of the editor's frame window on the desktop, in its pixels, when the user or the system
+		// moved or resized it (docs/features/plugin-editor-windows.md). A host process reports it; only the engine's
+		// HostGui receives it, and a plugin doesn't ask for it.
+		virtual void guiFrameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) {}
 
 	protected:
 		~HostGui() = default;
@@ -635,6 +639,20 @@ namespace gnubase::plugin
 		uint32_t height = 0;
 	};
 
+	// The outer rectangle of an editor's frame window on the desktop, in its pixels.
+	struct EditorBounds
+	{
+		int32_t x = 0;
+		int32_t y = 0;
+		uint32_t width = 0;
+		uint32_t height = 0;
+	};
+
+	inline bool operator==(const EditorBounds& a, const EditorBounds& b)
+	{
+		return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+	}
+
 	inline bool operator==(const EditorArea& a, const EditorArea& b)
 	{
 		return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
@@ -655,6 +673,26 @@ namespace gnubase::plugin
 
 	protected:
 		~GuiDock() = default;
+	};
+
+	// The frame window of an editor in the plugin's host process (docs/features/plugin-editor-windows.md): the
+	// per-plugin setting Allow Window to be Resized (reference manual pp. 565, 988) and the frame's bounds for
+	// GNUbase's editor header. Plugin processes provide it; a plugin itself doesn't.
+	class GuiFrame
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.gui-frame"; }
+
+		// [main] Allows or disallows resizing the editor's window by the user, before the editor is created or shown.
+		// While it is on, the host process runs the editor without per-monitor DPI awareness, so the OS scales its
+		// frame as a whole, also when the editor would take a scale. False if the plugin process can't.
+		virtual bool guiSetAllowWindowResize(bool allow) = 0;
+		// [main] The frame window's outer rectangle on the desktop, in its pixels. False without a frame window: a
+		// floating editor, or a system without frames.
+		virtual bool guiFrameBounds(EditorBounds& bounds) const = 0;
+
+	protected:
+		~GuiFrame() = default;
 	};
 
 	// ---- Timers and file descriptors ----

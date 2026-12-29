@@ -420,6 +420,18 @@ namespace gnubase::app
 		void editInstrument(uint64_t channel);
 		bool isHostedInstrument(uint64_t channel) const;
 		void editorJobEnded(const engine::Json& job);
+		// The header of a plugin editor in a frame window of its host process (plugin-editor-header.rml, #69,
+		// docs/features/plugin-editor-windows.md): it opens with the editor, follows its frame, hides with the editor
+		// and closes with it.
+		struct PluginEditorHeader
+		{
+			bool floating = false;
+			bool shown = true;
+			std::optional<ui::Rect> frame; // the frame window's outer rectangle
+			ui::WindowId window = 0;       // its window, while open and shown
+		};
+		void updatePluginEditorHeader(uint64_t slot);
+		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// Opens a hosted plugin's own editor, or its generic control panel if it has none or can't open it: the
 		// instrument's of the channel slot, or with effectOf, a track, the insert effect's.
 		void openEditor(uint64_t slot, uint64_t effectOf);
@@ -893,6 +905,9 @@ namespace gnubase::app
 		ui::Subscription m_audioFallbackEvent;        // audio.fallback
 		ui::Subscription m_pluginEditorOpened;        // plugin.editorOpened
 		ui::Subscription m_pluginEditorClosed;        // plugin.editorClosed
+		ui::Subscription m_pluginEditorShown;         // plugin.editorShown
+		ui::Subscription m_pluginEditorHidden;        // plugin.editorHidden
+		ui::Subscription m_pluginEditorFrame;         // plugin.editorFrame
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
@@ -1130,7 +1145,8 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
-		std::set<uint64_t> m_openPluginEditors; // slots whose plugin's own editor is open
+		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
+		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
 		std::map<uint64_t, std::pair<uint64_t, uint64_t>> m_editorJobs;
 		// What fills the project window again when live reload loads its document again: the app lets go of what

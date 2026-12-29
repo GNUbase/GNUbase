@@ -1353,6 +1353,12 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		CHECK(openedEvent->at("width") == 640);
 		CHECK(openedEvent->at("height") == 480);
 		CHECK(openedEvent->at("canResize") == true);
+#ifdef _WIN32
+		if (floating)
+			CHECK(!openedEvent->contains("frame"));
+		else
+			CHECK(openedEvent->contains("frame"));
+#endif
 		const Json openDone = test::waitForJob(client, openJob);
 		INFO(openDone.dump());
 		REQUIRE(openDone.at("state") == "done");

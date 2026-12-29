@@ -1,0 +1,485 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The header of a plugin editor in a frame window of its host process (#69, reference manual pp. 563-565, 982-983,
+     docs/features/plugin-editor-windows.md): a slim window glued over the frame, with activate and bypass, automation
+     read and write, A/B settings, side-chain, presets and the functions menu. The `slot` and `window` attributes are
+     set before it shows. -->
+<rml>
+<head>
+	<title>Plugin Editor</title>
+	<script>
+		PluginEditorHeader = PluginEditorHeader or {}
+		local headers = PluginEditorHeader
+		local events = {"project.reset", "plugin.changed", "channel.changed", "bus.changed", "plugin.added",
+			"plugin.removed", "plugin.presetsChanged", "settings.changed", "automationLane.added",
+			"automationLane.changed", "automationLane.removed", "job.finished", "track.removed"}
+
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+
+		local function translate(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function state(document)
+			local key = document:GetAttribute("window")
+			return key ~= nil and headers[tostring(key)] or nil
+		end
+
+		local function byId(document, id)
+			return document:GetElementById(id)
+		end
+
+		local function checked(element, on)
+			if not element then return end
+			if on then
+				if not element:HasAttribute("checked") then element:SetAttribute("checked", "") end
+			elseif element:HasAttribute("checked") then
+				element:RemoveAttribute("checked")
+			end
+		end
+
+		local function setClass(element, name, on)
+			if not element then return end
+			if element:IsClassSet(name) ~= on then element:SetClass(name, on) end
+		end
+
+		local function setDisabled(element, disabled)
+			if not element then return end
+			if disabled then
+				if not element:HasAttribute("disabled") then element:SetAttribute("disabled", "") end
+			elseif element:HasAttribute("disabled") then
+				element:RemoveAttribute("disabled")
+			end
+		end
+
+		local function call(st, command, parameters, result)
+			local ok, answer = pcall(command, parameters)
+			if ok then
+				st.setMessage("")
+				return true, answer
+			end
+			st.setMessage(tostring(answer))
+			return false, answer
+		end
+
+		-- Finds the slot, its channel (or bus) and track as project.get has them, or nil when they are gone.
+		local function locate(slot)
+			local project = gnubase.project.get()
+			local insertSlot, channelId, instrument, plugin = nil, nil, false, nil
+			for _, each in ipairs(project.slots or {}) do
+				if each.id == slot then
+					insertSlot, channelId, plugin = each, each.channel, each.plugin
+					break
+				end
+			end
+			if not insertSlot then
+				for _, each in ipairs(project.channels or {}) do
+					if each.id == slot and each.instrument and each.instrument ~= "" then
+						channelId, instrument, plugin = each.id, true, each.instrument
+						break
+					end
+				end
+			end
+			if not channelId then return nil end
+			local channel, bus = nil, false
+			for _, each in ipairs(project.channels or {}) do
+				if each.id == channelId then channel = each; break end
+			end
+			if not channel then
+				for _, each in ipairs(project.busses or {}) do
+					if each.id == channelId then channel = each; bus = true; break end
+				end
+			end
+			if not channel then return nil end
+			local track = nil
+			for _, each in ipairs(project.tracks or {}) do
+				if each.channel == channelId then track = each.id; break end
+			end
+			return {slot = insertSlot, channel = channel, bus = bus, track = track, instrument = instrument, plugin = plugin}
+		end
+
+		local function refreshPresets(st)
+			if not st.located then return end
+			local ok, listed = pcall(gnubase.plugin.presets, {slot = st.slot})
+			local presets = ok and (listed.presets or {}) or {}
+			st.presets = presets
+			local current = nil
+			for _, preset in ipairs(presets) do
+				if preset.current then current = preset; break end
+			end
+			local field = byId(st.document, "plugin-header-preset")
+			if field then
+				if current then
+					field.inner_rml = '<span data-i18n-user="">' .. escape(current.name or "") .. "</span>"
+				else
+					field.inner_rml = escape(translate("inserts.noPreset"))
+				end
+			end
+			local items = {}
+			for index, preset in ipairs(presets) do
+				items[#items + 1] = '<menuitem class="plugin-header-preset-item" preset-index="' .. index ..
+					'" preset-source="' .. escape(preset.source or "") .. '" preset-name="' ..
+					escape(preset.name or "") .. '" onclick="PluginEditorHeader.loadPreset(document, element)">' ..
+					'<span data-i18n-user="">' .. escape(preset.name or "") .. "</span></menuitem>"
+			end
+			if #presets > 0 then items[#items + 1] = "<menuseparator/>" end
+			items[#items + 1] = '<menuitem class="plugin-header-preset-save"' ..
+				' onclick="PluginEditorHeader.presetSave(document, false)">' ..
+				escape(translate("pluginHeader.savePreset")) .. "</menuitem>"
+			items[#items + 1] = '<menuitem class="plugin-header-preset-default"' ..
+				' onclick="PluginEditorHeader.presetSave(document, true)">' ..
+				escape(translate("pluginHeader.defaultPreset")) .. "</menuitem>"
+			local removable = {}
+			for index, preset in ipairs(presets) do
+				if preset.source == "user" then
+					removable[#removable + 1] = '<menuitem class="plugin-header-preset-remove" preset-index="' ..
+						index .. '" preset-name="' .. escape(preset.name or "") ..
+						'" onclick="PluginEditorHeader.removePreset(document, element)"><span data-i18n-user="">' ..
+						escape(preset.name or "") .. "</span></menuitem>"
+				end
+			end
+			items[#items + 1] = '<menuitem class="plugin-header-preset-delete" id="plugin-header-delete-preset"' ..
+				' submenu="delete"' .. (#removable == 0 and ' disabled=""' or "") .. ">" ..
+				escape(translate("pluginHeader.deletePreset")) .. "<menu>" .. table.concat(removable) ..
+				"</menu></menuitem>"
+			local menu = byId(st.document, "plugin-header-preset-menu")
+			if menu then menu.inner_rml = table.concat(items) end
+		end
+
+		local function refresh(document)
+			local st = state(document)
+			if not st then return end
+			local found = locate(st.slot)
+			if not found then
+				gnubase.ui.close{window = st.window}
+				return
+			end
+			st.located = found
+			local channel, slot = found.channel, found.slot
+			local active = found.instrument and channel.instrumentActive ~= false or (slot ~= nil and slot.active ~= false)
+			checked(byId(document, "plugin-header-active"), active)
+			local bypass = byId(document, "plugin-header-bypass")
+			setClass(bypass, "hidden", found.instrument)
+			checked(bypass, not found.instrument and slot ~= nil and slot.bypass == true)
+			local settingsB = found.instrument and channel.settingsB == true or (slot ~= nil and slot.settingsB == true)
+			byId(document, "plugin-header-ab").inner_rml =
+				escape(translate(settingsB and "pluginHeader.settingsB" or "pluginHeader.settingsA"))
+			local applicable, enabled = false, false
+			local okInfo, info = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
+			if okInfo then
+				applicable = #(info.inputs or {}) > 0
+				enabled = info.enabled == true
+			end
+			st.sideChainApplicable, st.sideChainEnabled = applicable, enabled
+			local sideChain = byId(document, "plugin-header-sidechain")
+			setClass(sideChain, "hidden", not applicable)
+			setClass(byId(document, "plugin-header-sidechain-routing"), "hidden", not applicable)
+			setClass(byId(document, "plugin-header-sidechain-menu"), "hidden", not applicable)
+			if applicable then checked(sideChain, enabled) end
+			local lanes = {}
+			local okLanes, listed = false, nil
+			if found.track then
+				okLanes, listed = pcall(gnubase.automationLane.list, {track = found.track})
+			elseif found.bus then
+				okLanes, listed = pcall(gnubase.automationLane.list, {bus = channel.id})
+			end
+			local pluginLanes = {}
+			if okLanes then
+				for _, lane in ipairs(listed.lanes or {}) do
+					local target = lane.target or {}
+					if found.instrument and target.type == "instrument" then
+						pluginLanes[#pluginLanes + 1] = lane
+					elseif not found.instrument and target.type == "plugin" and target.slot == st.slot then
+						pluginLanes[#pluginLanes + 1] = lane
+					end
+				end
+			end
+			st.lanes = pluginLanes
+			local reading, writing = true, false
+			for _, lane in ipairs(pluginLanes) do
+				reading = reading and lane.read == true
+				writing = writing or lane.write == true
+			end
+			checked(byId(document, "plugin-header-read"), #pluginLanes > 0 and reading)
+			checked(byId(document, "plugin-header-write"), writing)
+			setDisabled(byId(document, "plugin-header-write"), #pluginLanes == 0)
+			local okSetting, setting = pcall(gnubase.settings.get, {key = "plugins.allowWindowResize"})
+			local allowed = okSetting and type(setting.value) == "table" and setting.value[found.plugin] == true
+			st.allowWindowResize = allowed
+			local allowItem = byId(document, "plugin-header-allow-resize")
+			if allowItem then setClass(allowItem, "checked", allowed) end
+			refreshPresets(st)
+		end
+
+		local function close(st)
+			gnubase.ui.close{window = st.window}
+		end
+
+		function PluginEditorHeader.loadPreset(document, element)
+			local st = state(document)
+			if not st or not st.presets then return end
+			local preset = st.presets[tonumber(element:GetAttribute("preset-index") or "0")]
+			if not preset then return end
+			local parameters = {slot = st.slot, name = preset.name or ""}
+			if preset.source == "user" then
+				parameters.source = "user"
+			else
+				parameters.source = "plugin"
+				parameters.location = preset.location or ""
+				parameters.key = preset.key or ""
+				parameters.category = preset.category or ""
+			end
+			call(st, gnubase.plugin.loadPreset, parameters)
+		end
+
+		function PluginEditorHeader.removePreset(document, element)
+			local st = state(document)
+			if not st or not st.presets then return end
+			local preset = st.presets[tonumber(element:GetAttribute("preset-index") or "0")]
+			if not preset then return end
+			if call(st, gnubase.plugin.removePreset, {slot = st.slot, name = preset.name}) then refreshPresets(st) end
+		end
+
+		function PluginEditorHeader.presetSave(document, asDefault)
+			local st = state(document)
+			if not st then return end
+			call(st, gnubase.ui.openMainDialog, {name = "plugin-preset-save.rml", slot = st.slot,
+				default = asDefault and "true" or "false"})
+		end
+
+		function PluginEditorHeader.openPresets(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			local parameters = {name = "instrument-presets.rml"}
+			if st.located.instrument then parameters.channel = st.located.channel.id
+			else parameters.slot = st.slot end
+			call(st, gnubase.ui.openMainDialog, parameters)
+		end
+
+		function PluginEditorHeader.activate(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			local found = st.located
+			local active = found.instrument and found.channel.instrumentActive ~= false or
+				(found.slot ~= nil and found.slot.active ~= false)
+			if found.instrument then
+				call(st, gnubase.instrument.setActive, {channel = found.channel.id, active = not active})
+			else
+				call(st, gnubase.plugin.set, {slot = st.slot, active = not active})
+			end
+			refresh(document)
+		end
+
+		function PluginEditorHeader.bypass(document)
+			local st = state(document)
+			if not st or not st.located or not st.located.slot then return end
+			call(st, gnubase.plugin.set, {slot = st.slot, bypass = not (st.located.slot.bypass == true)})
+			refresh(document)
+		end
+
+		function PluginEditorHeader.switchSettings(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			call(st, gnubase.plugin.compare, {slot = st.slot})
+		end
+
+		function PluginEditorHeader.applySettings(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			call(st, gnubase.plugin.applyCompare, {slot = st.slot})
+		end
+
+		function PluginEditorHeader.toggleSideChain(document)
+			local st = state(document)
+			if not st or not st.sideChainApplicable then return end
+			local enabled = not st.sideChainEnabled
+			if st.located.instrument then
+				call(st, gnubase.instrument.setSideChain, {channel = st.located.channel.id, sideChainEnabled = enabled})
+			else
+				call(st, gnubase.plugin.set, {slot = st.slot, sideChainEnabled = enabled})
+			end
+			refresh(document)
+		end
+
+		function PluginEditorHeader.sideChainRouting(document)
+			local st = state(document)
+			if not st or not st.sideChainApplicable or not st.located then return end
+			call(st, gnubase.ui.openMainDialog, {name = "sidechain-routing.rml", slot = st.slot,
+				instrument = st.located.instrument and "true" or "false"})
+		end
+
+		function PluginEditorHeader.automation(document, flag)
+			local st = state(document)
+			if not st then return end
+			local button = byId(document, "plugin-header-" .. flag)
+			local on = button and button:HasAttribute("checked")
+			local commands = {}
+			for _, lane in ipairs(st.lanes or {}) do
+				local parameters = {lane = lane.id}
+				parameters[flag] = not on
+				commands[#commands + 1] = {command = "automationLane.set", parameters = parameters}
+			end
+			if #commands > 0 then
+				call(st, gnubase.history.transaction,
+					{description = translate("undo.dialog.pluginAutomation"), commands = commands})
+			end
+			refresh(document)
+		end
+
+		function PluginEditorHeader.step(document, direction)
+			local st = state(document)
+			if not st or not st.located then return end
+			call(st, gnubase.plugin.stepPreset, {slot = st.slot, direction = direction})
+		end
+
+		function PluginEditorHeader.copySettings(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			call(st, gnubase.plugin.copySettings, {slot = st.slot})
+		end
+
+		function PluginEditorHeader.pasteSettings(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			call(st, gnubase.plugin.pasteSettings, {slot = st.slot})
+		end
+
+		function PluginEditorHeader.allowResize(document)
+			local st = state(document)
+			if not st or not st.located then return end
+			if call(st, gnubase.plugin.setAllowWindowResize, {slot = st.slot, allow = not st.allowWindowResize}) then
+				refresh(document)
+			end
+		end
+
+		function PluginEditorHeader.genericEditor(document)
+			local st = state(document)
+			if not st then return end
+			call(st, gnubase.ui.switchToGenericEditor, {slot = st.slot})
+		end
+
+		function PluginEditorHeader.open(document)
+			local key = document:GetAttribute("window")
+			if not key then return end
+			key = tostring(key)
+			if headers[key] then return end
+			local st = {document = document, window = tonumber(key), presets = {}, lanes = {}}
+			st.slot = tonumber(document:GetAttribute("slot") or "0")
+			st.setMessage = function(text)
+				local message = byId(document, "plugin-header-message")
+				if message then message.inner_rml = text ~= "" and escape(text) or "" end
+			end
+			headers[key] = st
+			if not st.slot or st.slot == 0 then
+				headers[key] = nil
+				close(st)
+				return
+			end
+			if not locate(st.slot) then
+				headers[key] = nil
+				close(st)
+				return
+			end
+			st.follow = function(event)
+				if event.name == "project.reset" then
+					close(st)
+					return
+				end
+				if event.name == "settings.changed" then
+					local values = event.data.values or {}
+					if values["plugins.allowWindowResize"] ~= nil then refresh(document) end
+					return
+				end
+				if event.name == "plugin.changed" then
+					local slot = event.data.slot
+					local id = type(slot) == "table" and slot.id or slot
+					if id == st.slot then refresh(document) end
+					return
+				end
+				if event.name == "channel.changed" then
+					local changed = event.data.channel or {}
+					if st.located and changed.id == st.located.channel.id then refresh(document) end
+					return
+				end
+				if event.name == "bus.changed" then
+					local changed = event.data.bus or {}
+					if st.located and st.located.bus and changed.id == st.located.channel.id then refresh(document) end
+					return
+				end
+				if event.name == "plugin.presetsChanged" then
+					if st.located and event.data.plugin == st.located.plugin then refreshPresets(st) end
+					return
+				end
+				refresh(document)
+			end
+			refresh(document)
+			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+		end
+
+		function PluginEditorHeader.close(document)
+			local key = document:GetAttribute("window")
+			if not key then return end
+			key = tostring(key)
+			local st = headers[key]
+			if st and st.follow then
+				for _, name in ipairs(events) do gnubase.off(name, st.follow) end
+			end
+			headers[key] = nil
+		end
+	</script>
+</head>
+<body class="panel-window plugin-editor-header" id="plugin-editor-header" data-i18n-help="help.dialog.pluginEditorHeader"
+	onshow="PluginEditorHeader.open(document)" onunload="PluginEditorHeader.close(document)"
+	data-i18n-document-title="pluginHeader.title">
+	<div class="toolbar">
+		<button id="plugin-header-active" data-i18n-title="pluginHeader.activateTip"
+			data-i18n="pluginHeader.activate" onclick="PluginEditorHeader.activate(document)"/>
+		<button id="plugin-header-bypass" class="hidden" data-i18n-title="pluginHeader.bypassTip"
+			data-i18n="pluginHeader.bypass" onclick="PluginEditorHeader.bypass(document)"/>
+		<button id="plugin-header-read" data-i18n-title="pluginHeader.readTip" data-i18n="pluginHeader.read"
+			onclick="PluginEditorHeader.automation(document, 'read')"/>
+		<button id="plugin-header-write" data-i18n-title="pluginHeader.writeTip" data-i18n="pluginHeader.write"
+			onclick="PluginEditorHeader.automation(document, 'write')"/>
+		<button id="plugin-header-ab" data-i18n-title="pluginHeader.switchSettingsTip"
+			data-i18n="pluginHeader.settingsA" onclick="PluginEditorHeader.switchSettings(document)"/>
+		<button id="plugin-header-ab-apply" data-i18n-title="pluginHeader.applySettingsTip"
+			data-i18n="pluginHeader.applyToB" onclick="PluginEditorHeader.applySettings(document)"/>
+		<button id="plugin-header-sidechain" class="hidden" data-i18n-title="pluginHeader.sideChainTip"
+			data-i18n="pluginHeader.sideChain" onclick="PluginEditorHeader.toggleSideChain(document)"/>
+		<button id="plugin-header-sidechain-routing" class="hidden" data-i18n-title="pluginHeader.sideChainRouting"
+			data-i18n="pluginHeader.sideChainRoutingShort" onclick="PluginEditorHeader.sideChainRouting(document)"/>
+		<button id="plugin-header-preset" class="plugin-header-preset" data-i18n-title="pluginHeader.presetsTip"
+			onclick="PluginEditorHeader.openPresets(document)"/>
+		<button id="plugin-header-step-previous" data-i18n-title="pluginHeader.previousProgram"
+			onclick="PluginEditorHeader.step(document, -1)">&lt;</button>
+		<button id="plugin-header-step-next" data-i18n-title="pluginHeader.nextProgram"
+			onclick="PluginEditorHeader.step(document, 1)">&gt;</button>
+		<button id="plugin-header-presets" menu="plugin-header-preset-menu"
+			data-i18n-title="pluginHeader.presetsTip" data-i18n="pluginHeader.presetsLabel"/>
+		<button id="plugin-header-functions" menu="plugin-header-functions-menu" data-i18n="pluginHeader.functions"/>
+		<span id="plugin-header-message" data-i18n-user=""/>
+	</div>
+	<menu id="plugin-header-preset-menu"/>
+	<menu id="plugin-header-functions-menu">
+		<menuitem class="plugin-header-open-presets" onclick="PluginEditorHeader.openPresets(document)"
+			data-i18n="pluginHeader.presetBrowser"/>
+		<menuitem class="plugin-header-copy-settings" onclick="PluginEditorHeader.copySettings(document)"
+			data-i18n="pluginHeader.copySettings"/>
+		<menuitem class="plugin-header-paste-settings" onclick="PluginEditorHeader.pasteSettings(document)"
+			data-i18n="pluginHeader.pasteSettings"/>
+		<menuseparator/>
+		<menuitem class="plugin-header-switch-settings" onclick="PluginEditorHeader.switchSettings(document)"
+			data-i18n="pluginHeader.switchSettings"/>
+		<menuitem class="plugin-header-apply-settings" onclick="PluginEditorHeader.applySettings(document)"
+			data-i18n="pluginHeader.applySettings"/>
+		<menuitem id="plugin-header-sidechain-menu" class="hidden" onclick="PluginEditorHeader.toggleSideChain(document)"
+			data-i18n="pluginHeader.sideChainToggle"/>
+		<menuseparator/>
+		<menuitem id="plugin-header-allow-resize" onclick="PluginEditorHeader.allowResize(document)"
+			data-i18n="pluginHeader.allowResize"/>
+		<menuitem class="plugin-header-generic-editor" onclick="PluginEditorHeader.genericEditor(document)"
+			data-i18n="pluginHeader.genericEditor"/>
+	</menu>
+</body>
+</rml>

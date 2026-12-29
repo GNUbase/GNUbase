@@ -119,6 +119,7 @@ namespace gnubase::plugin::remote
 							   public ParamTextQuery,
 							   public GuiCapture,
 							   public GuiDock,
+							   public GuiFrame,
 							   public State,
 							   public Presets,
 							   public Latency,
@@ -203,6 +204,9 @@ namespace gnubase::plugin::remote
 		bool guiCapture(EditorImage& image, std::string& error) const override;
 		// GuiDock: the same frame window, over an area of the desktop.
 		bool guiDock(const EditorArea* area) override;
+		// GuiFrame: Allow Window to be Resized, and the frame window's outer rectangle on the desktop.
+		bool guiSetAllowWindowResize(bool allow) override;
+		bool guiFrameBounds(EditorBounds& bounds) const override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;
@@ -347,7 +351,7 @@ namespace gnubase::plugin::remote
 		void publish(Binding* binding);
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
-		void notified(Notification notification, uint32_t detail, uint32_t extra);
+		void notified(Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3);
 		void wake(); // calls m_onNotification
 		// A question of an instance about the engine's menus, until refresh() answers it.
 		struct Question
@@ -533,6 +537,11 @@ namespace gnubase::plugin::remote
 		// meaning none; the closed state is 0 none, 1 closed, 2 closed and destroyed.
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
+		// The frame window's outer rectangle, from Notification::GuiFrameBounds, until refresh.
+		std::atomic<int32_t> m_frameX{0};
+		std::atomic<int32_t> m_frameY{0};
+		std::atomic<uint32_t> m_frameWidth{0};
+		std::atomic<uint32_t> m_frameHeight{0};
 		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
 
 		std::vector<Question> m_questions; // guarded by m_mutex

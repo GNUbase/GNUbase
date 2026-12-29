@@ -149,7 +149,8 @@ namespace gnubase::engine::plugins
 			bool shown = true;
 			bool changed = false;
 			std::string error;
-			bool docked = false; // its frame covers the area it was opened with or docked to
+			bool docked = false;                       // its frame covers the area it was opened with or docked to
+			std::optional<plugin::EditorBounds> frame; // its frame window's outer rectangle, when it has one
 		};
 		struct PendingEditor
 		{
@@ -264,8 +265,8 @@ namespace gnubase::engine::plugins
 		// [command thread] Starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
 		// With an area, a new editor opens docked over it (plugin::GuiDock) if it can.
-		PendingEditor openEditor(
-			uint64_t slot, bool floating, double scale, const std::optional<plugin::EditorArea>& area = std::nullopt);
+		PendingEditor openEditor(uint64_t slot, bool floating, double scale,
+			const std::optional<plugin::EditorArea>& area = std::nullopt, bool allowWindowResize = false);
 		// [command thread] Starts docking the slot's open editor over an area, or without one making it a window of
 		// its own again, on the plugin job thread. Nothing happens if it can't.
 		void dockEditor(uint64_t slot, const std::optional<plugin::EditorArea>& area);
@@ -285,6 +286,7 @@ namespace gnubase::engine::plugins
 				Hidden,
 				Closed,
 				Key,
+				Frame,
 			};
 
 			Kind kind = Kind::Closed;
@@ -296,6 +298,8 @@ namespace gnubase::engine::plugins
 			uint32_t modifiers = 0;
 			bool down = true;
 			bool repeat = false;
+			int32_t x = 0; // the frame window's outer rectangle of a Frame event, in desktop pixels
+			int32_t y = 0;
 		};
 
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,

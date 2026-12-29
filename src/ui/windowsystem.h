@@ -31,6 +31,10 @@ namespace gnubase::ui
 		Size size{1280, 800};       // in dp, on the primary monitor at the UI scale; used if bounds is empty
 		std::optional<Rect> bounds; // where to open it, e.g. from a workspace (#163); centred on the primary otherwise
 		bool hidden = false;        // tests and offscreen screenshots
+		bool place = true;          // false keeps bounds as they are, also where no monitor is reachable
+		bool borderless = false;    // no title bar or borders, e.g. the plugin editor's header
+		bool utility = false;       // a tool window, not listed in the task bar
+		bool focusable = true;      // false: clicks don't take the keyboard focus, e.g. the plugin editor's header
 	};
 
 	// A key pressed with the modifiers held, as RmlUi has them: Rml::Input::KeyModifier flags. Two compare by key and

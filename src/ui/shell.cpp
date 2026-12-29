@@ -87,7 +87,7 @@ namespace gnubase::ui
 		WindowSpec placed = spec;
 		if (spec.bounds)
 		{
-			placed.bounds = place(*spec.bounds, displays);
+			placed.bounds = spec.place ? place(*spec.bounds, displays) : *spec.bounds;
 		}
 		else
 		{
@@ -201,12 +201,12 @@ namespace gnubase::ui
 		return result;
 	}
 
-	void Shell::setBounds(WindowId id, const Rect& bounds)
+	void Shell::setBounds(WindowId id, const Rect& bounds, bool reachable)
 	{
 		Window* window = find(id);
 		if (window == nullptr)
 			return;
-		m_windows.setBounds(id, place(bounds, m_windows.displays()));
+		m_windows.setBounds(id, reachable ? place(bounds, m_windows.displays()) : bounds);
 		refresh(*window);
 	}
 

@@ -87,6 +87,13 @@ namespace gnubase::plugin::remote
 			{
 				pending.detail = m_notePortRescan.exchange(0, std::memory_order_acq_rel);
 			}
+			else if (pending.notification == Notification::GuiFrameBounds)
+			{
+				pending.detail = static_cast<uint32_t>(m_frameX.load(std::memory_order_relaxed));
+				pending.extra = static_cast<uint32_t>(m_frameY.load(std::memory_order_relaxed));
+				pending.extra2 = m_frameWidth.load(std::memory_order_relaxed);
+				pending.extra3 = m_frameHeight.load(std::memory_order_relaxed);
+			}
 			notifications.push_back(pending);
 		}
 		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel); resize != 0)
@@ -171,6 +178,7 @@ namespace gnubase::plugin::remote
 		m_scale = 1.0;
 		m_scales = false;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
+		m_sentFrame.reset();
 		m_floating = std::move(watcher);
 		if (m_floating)
 			m_floating->created();
@@ -206,7 +214,10 @@ namespace gnubase::plugin::remote
 		if (m_floating)
 			m_floating->shown();
 		if (m_frame)
+		{
 			m_frame->show();
+			reportFrameBounds();
+		}
 		return true;
 	}
 
@@ -214,7 +225,11 @@ namespace gnubase::plugin::remote
 	{
 		m_scale = scale;
 		const double whole = m_frame ? scale * m_frame->scale() : scale;
-		const bool taken = gui.guiSetScale(whole);
+		// Allow Window to be Resized runs the editor without per-monitor DPI awareness, so the OS scales its frame as a
+		// whole, also when the editor would take a scale (reference manual p. 565).
+		const double given = m_allowWindowResize ? 1.0 : whole;
+		const bool took = gui.guiSetScale(given);
+		const bool taken = took && !m_allowWindowResize;
 		m_scales = taken;
 		if (!m_frame || m_framed || !m_frame->setScales(taken))
 			return taken;
@@ -222,7 +237,7 @@ namespace gnubase::plugin::remote
 		// is made again as the frame is. If that fails, it can't be shown.
 		gui.guiDestroy();
 		const std::shared_ptr<void> context = editorContext();
-		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(whole);
+		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(given);
 	}
 
 	void PluginStub::fitFrame(const Gui& gui)
@@ -231,6 +246,31 @@ namespace gnubase::plugin::remote
 		uint32_t height = 0;
 		if (m_frame && !m_docked && gui.guiSize(width, height))
 			m_frame->setSize(width, height);
+	}
+
+	void PluginStub::reportFrameBounds()
+	{
+		if (!m_frame || !m_framed || m_docked)
+			return;
+		EditorBounds bounds;
+		if (m_frame->bounds(bounds))
+			notifyFrameBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+	}
+
+	void PluginStub::notifyFrameBounds(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept
+	{
+		if (!m_frame || !m_framed || m_docked || width == 0 || height == 0)
+			return;
+		const EditorBounds bounds{x, y, width, height};
+		if (m_sentFrame && *m_sentFrame == bounds)
+			return;
+		m_sentFrame = bounds;
+		m_frameX.store(x, std::memory_order_relaxed);
+		m_frameY.store(y, std::memory_order_relaxed);
+		m_frameWidth.store(width, std::memory_order_relaxed);
+		m_frameHeight.store(height, std::memory_order_relaxed);
+		m_notifications.fetch_or(
+			uint32_t{1} << static_cast<uint32_t>(Notification::GuiFrameBounds), std::memory_order_release);
 	}
 
 	bool PluginStub::dockEditor(Gui& gui, const EditorArea* area)
@@ -256,6 +296,7 @@ namespace gnubase::plugin::remote
 			static_cast<void>(gui.guiAdjustSize(width, height));
 			static_cast<void>(gui.guiSetSize(width, height));
 		}
+		reportFrameBounds();
 		return true;
 	}
 
@@ -677,6 +718,7 @@ namespace gnubase::plugin::remote
 			}
 			gui->guiDestroy();
 			m_frame = nullptr;
+			m_sentFrame.reset();
 			m_floating.reset();
 			m_hostMenu = 0; // the editor's popup goes with it
 			return true;
@@ -783,6 +825,30 @@ namespace gnubase::plugin::remote
 			if (type == Message::GuiHide && m_frame)
 				m_frame->hide();
 			reply.u8(result ? 1 : 0);
+			return true;
+		}
+		case Message::GuiSetAllowWindowResize:
+		{
+			const uint8_t allow = request.u8();
+			if (request.remaining() != 0)
+			{
+				error = "invalid allow";
+				return false;
+			}
+			m_allowWindowResize = allow != 0;
+			m_sentFrame.reset();
+			reply.u8(1);
+			return true;
+		}
+		case Message::GuiFrameBounds:
+		{
+			EditorBounds bounds;
+			const bool framed = m_frame && m_framed && !m_docked && m_frame->bounds(bounds);
+			reply.u8(framed ? 1 : 0);
+			reply.u32(static_cast<uint32_t>(bounds.x));
+			reply.u32(static_cast<uint32_t>(bounds.y));
+			reply.u32(bounds.width);
+			reply.u32(bounds.height);
 			return true;
 		}
 		case Message::GuiCapture:
