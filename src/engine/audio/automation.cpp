@@ -1879,7 +1879,8 @@ namespace gnubase::engine
 				const uint32_t offset = std::min(event.offset, context.frames);
 				if (offset > position)
 					apply(offset);
-				fader.set(event.parameterValue, event.ramp);
+				// A fader change while stopped jumps to its value, as a fader's does: only playback glides.
+				fader.set(event.parameterValue, context.transport.playing ? event.ramp : 0);
 			}
 		apply(context.frames);
 		if (m_metered && m_meterPosition != MeterPosition::Input)
