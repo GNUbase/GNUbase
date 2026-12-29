@@ -77,12 +77,12 @@ namespace gnubase::engine
 			{
 				const std::optional<std::vector<uint8_t>> bytes = readResource();
 				if (!bytes.has_value())
-					return std::shared_ptr<const BuiltIn>();
+					return {};
 				const std::vector<uint8_t>& data = *bytes;
 				if (data.size() < g_headerSize || std::memcmp(data.data(), g_magic, sizeof(g_magic)) != 0)
 				{
 					logging::error("The built-in HRTF set is damaged");
-					return std::shared_ptr<const BuiltIn>();
+					return {};
 				}
 				const uint32_t rate = readUint32(data.data() + 8);
 				const uint32_t taps = readUint32(data.data() + 12);
@@ -91,22 +91,26 @@ namespace gnubase::engine
 				if (rate != g_sourceRate || taps != g_sourceTaps || ears != g_ears || orders != g_orders)
 				{
 					logging::error("The built-in HRTF set has an unexpected format");
-					return std::shared_ptr<const BuiltIn>();
+					return {};
 				}
 				size_t components = 0;
 				for (uint32_t order = 1; order <= g_orders; ++order)
-					components += (order + 1) * (order + 1);
+				{
+					const size_t width = static_cast<size_t>(order + 1);
+					components += width * width;
+				}
 				const size_t expected = g_headerSize + (components * g_ears * g_sourceTaps * sizeof(float));
 				if (data.size() != expected)
 				{
 					logging::error("The built-in HRTF set is incomplete");
-					return std::shared_ptr<const BuiltIn>();
+					return {};
 				}
 				auto result = std::make_shared<BuiltIn>();
 				const uint8_t* at = data.data() + g_headerSize;
 				for (uint32_t order = 1; order <= g_orders; ++order)
 				{
-					const size_t count = (order + 1) * (order + 1) * g_ears * g_sourceTaps;
+					const size_t width = static_cast<size_t>(order + 1);
+					const size_t count = width * width * g_ears * g_sourceTaps;
 					std::vector<float>& values = result->order[order];
 					values.resize(count);
 					for (size_t i = 0; i < count; ++i)
@@ -123,7 +127,7 @@ namespace gnubase::engine
 		// One sample of the source filter at a fractional position, zero past its ends.
 		float at(const std::vector<float>& source, size_t offset, double position)
 		{
-			const size_t index = static_cast<size_t>(position);
+			const auto index = static_cast<size_t>(position);
 			if (index >= g_sourceTaps)
 				return 0.0f;
 			const double fraction = position - static_cast<double>(index);
@@ -153,7 +157,7 @@ namespace gnubase::engine
 		const size_t taps =
 			static_cast<size_t>(std::max<int64_t>(1, std::llround(g_sourceTaps * sampleRate / g_sourceRate)));
 		const double step = static_cast<double>(g_sourceRate) / sampleRate;
-		const float scale = static_cast<float>(step);
+		const auto scale = static_cast<float>(step);
 		auto filters = std::make_shared<BinauralFilters>();
 		filters->components = components;
 		filters->taps = taps;

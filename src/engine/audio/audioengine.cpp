@@ -3366,7 +3366,7 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}},
+						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
