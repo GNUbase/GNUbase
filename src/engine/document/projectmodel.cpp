@@ -3226,7 +3226,7 @@ namespace gnubase::engine
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
 				const bool panEdit = item.contains("pan") || item.contains("panLeft") || item.contains("panRight") ||
-					item.contains("panner");
+					item.contains("panner") || item.contains("surround");
 				require(!item.value("linkPan", send.linkPan) || !panEdit,
 					"a linked send panner cannot be edited; unlink it first");
 				Json settings = toJson(send);
@@ -3256,6 +3256,15 @@ namespace gnubase::engine
 					require(send.pan >= -1.0 && send.pan <= 1.0, "pan must be from -1 to 1");
 				}
 				send.preFader = item.value("preFader", send.preFader);
+				if (item.contains("surround"))
+					try
+					{
+						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
+					}
+					catch (const std::invalid_argument& error)
+					{
+						throw CommandError(error.what());
+					}
 			}
 		}
 
@@ -3401,6 +3410,9 @@ namespace gnubase::engine
 					settings["panner"] = item.at("panner");
 				if (item.contains("linkPan"))
 					settings["linkPan"] = item.at("linkPan");
+				if (item.contains("surround") && !followsPan)
+					settings["surround"] =
+						absolute ? pannerSurroundToJson(after.sends[index].surround) : item.at("surround");
 				readSendPanning(send, settings);
 			}
 		}
@@ -3530,6 +3542,16 @@ namespace gnubase::engine
 													g_minChannelVolume, project.maxVolume);
 					if (item.contains("pan"))
 						send.pan = absolute ? now.pan : std::clamp(send.pan + now.pan - then.pan, -1.0, 1.0);
+					if (item.contains("surround"))
+					{
+						Json settings = pannerSurroundToJson(send.surround);
+						const Json& given = item.at("surround");
+						if (!given.is_object())
+							throw CommandError("cue send surround must be an object");
+						for (const auto& [key, value] : given.items())
+							settings[key] = value;
+						readPannerSurround(settings, send.surround, "cue send surround");
+					}
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
@@ -9117,11 +9139,19 @@ namespace gnubase::engine
 			{"description",
 				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
 				"change. Not automatable."}};
-		const Json sendsSchema =
-			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
-										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
-										 {"panLeft", numberSchema}, {"panRight", numberSchema},
-										 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})}},
+		Json pannerSurroundSchema = Json::object();
+		for (const processors::ParameterInfo& info : stripParameters())
+			if (isSurroundPan(info.id) && !isSurroundDecoder(info.id))
+			{
+				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
+				pannerSurroundSchema[field.key] =
+					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
+			}
+		const Json sendsSchema = arraySchema(
+			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+							 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
+							 {"panLeft", numberSchema}, {"panRight", numberSchema}, {"linkPan", booleanSchema},
+							 {"panner", enumSchema({"balance", "combined"})}, {"surround", pannerSurroundSchema}},
 				{"send"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
@@ -9747,15 +9777,19 @@ namespace gnubase::engine
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
 				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
-				"combined), panLeft/panRight (-1 to 1) and linkPan (default false). Linked panners follow the "
+				"combined), panLeft/panRight (-1 to 1), linkPan (default false) and, for a destination wider than "
+				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
+				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround). Linked panners "
+				"follow the "
 				"channel's "
 				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
 				"to 8) "
-				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1) and preFader (before "
+				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1), preFader (before "
 				"the "
-				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
+				"fader and the mute button, after the strip's sections, default after the fader) and, for a surround "
+				"cue mix, its own surround panner settings in surround (as a send's). A cue send starts "
 				"off, "
 				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
 				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
@@ -9850,7 +9884,8 @@ namespace gnubase::engine
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
-												 {"pan", numberSchema}, {"preFader", booleanSchema}},
+												 {"pan", numberSchema}, {"preFader", booleanSchema},
+												 {"surround", pannerSurroundSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",

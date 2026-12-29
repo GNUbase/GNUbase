@@ -174,8 +174,8 @@ namespace gnubase::engine
 	};
 
 	Panner pannerFor(ChannelFormat channel, ChannelFormat destination);
-	// A send's or cue send's panner: as pannerFor, but None instead of Surround and Decoder, as sends have no surround
-	// panner or Ambisonics decoder yet.
+	// A send's or cue send's panner: as pannerFor, but None instead of Decoder, as sends have no Ambisonics decoder.
+	// Mono and stereo sends into a wider destination have the surround panner.
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination);
 	// What a channel with the panner outputs if it is wider than the channel: stereo for Mono, the destination's format
 	// for Surround, else None.

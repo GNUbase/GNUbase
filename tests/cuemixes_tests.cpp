@@ -205,6 +205,38 @@ TEST_CASE("a mono channel's cue send pans with the project's pan law", "[integra
 	checkGain(mono.output(3, 1000), 0.0);
 }
 
+TEST_CASE("cue sends to a surround cue mix pan in the room", "[integration]")
+{
+	Cues mono(8, "mono");
+	mono.addCue({"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}, "5.1");
+	mono.set(cueSends(
+		Json::array({{{"cue", 1}, {"on", true}, {"pan", -1.0}, {"surround", Json::object({{"front", -1.0}})}}})));
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	checkGain(mono.output(6, 1000), 1.0); // Ls
+	for (const int channel : {2, 3, 4, 5, 7})
+		checkGain(mono.output(channel, 1000), 0.0);
+
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"surround", Json::object({{"front", 1.0}, {"rotation", 30.0}})}}})));
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	checkGain(mono.output(2, 500, 1500), 1.0, 1500); // L
+	checkGain(mono.output(6, 500, 1500), 0.0, 1500);
+
+	const Json channel = channelOf(mono.client, mono.track);
+	CHECK(channel.at("cueSends")[0].at("surround").at("front") == 1.0);
+	CHECK(channel.at("cueSends")[0].at("surround").at("rotation") == 30.0);
+	const Json saved = run(mono.client, "project.get");
+	const Project roundTrip = projectFromJson(toJson(projectFromJson(saved)));
+	const CueSend& send = roundTrip.channels.at(mono.track).cueSends[0];
+	CHECK(send.surround.front == 1.0);
+	CHECK(send.surround.rotation == 30.0);
+	CHECK(send.pan == -1.0);
+	run(mono.client, "history.undo");
+	CHECK(channelOf(mono.client, mono.track).at("cueSends")[0].at("surround").at("front") == -1.0);
+	CHECK_THAT(reject(mono.client, "channel.set",
+				   {{"channel", mono.track}, {"cueSends", {{{"cue", 1}, {"surround", {{"height", 2.0}}}}}}}),
+		ContainsSubstring("height"));
+}
+
 TEST_CASE("cue.set clears ports that no longer fit a new format", "[integration]")
 {
 	Engine engine;

@@ -50,6 +50,12 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   then between the rows from the rear to the front, then in each row from left to right; every setting keeps the power
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
+- **Surround panners on sends and cue sends** (p. 831). A mono or stereo send or cue send whose destination is wider
+  than stereo has the surround panner, with the same settings in its own `surround` object (left-right is the send's
+  `pan`; without settings a mono send starts on C and a stereo one on L and R). Its node puts out the destination's
+  format, so the destination adds it directly; sends from wider channels are converted as before. A linked send panner
+  follows the channel's pan values with its own surround settings. Speaker solo, mute and disable on send panners are
+  not there yet.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -147,16 +153,16 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area
-in the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag
-stops at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and
-right channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the
-engine's panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation
-patterns (pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the
-channel panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its
-use as an insert effect (pp. 831-836). In Ambisonics: field size and distance in the panner (p. 857), binaural
-decoding with head-related transfer functions, built in and from SOFA files, head tracking and its window, OSC input
-and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder and the decoder as an
+The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area in
+the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag stops
+at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
+channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
+panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
+819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
+panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836); speaker solo,
+mute and disable on send panners (p. 829). In Ambisonics: field size and distance in the panner (p. 857), binaural
+decoding with head-related transfer functions, built in and from SOFA files, head tracking and its window, OSC input and
+devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder and the decoder as an
 insert effect, and remote control of a 360-degree video player (pp. 858-869).
 
 ## Checks
@@ -193,3 +199,6 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   the output, and the extended display hiding Bottom-Top Pan and Height Divergence.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.
+- `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination (C, Ls and L), saved, loaded, undone and
+  refused out of range, and `sendPannerFor`'s choices. `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix
+  at Ls then L with its own surround settings, the project round-trip, undo and refused values.

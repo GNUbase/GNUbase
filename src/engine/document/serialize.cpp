@@ -1031,9 +1031,12 @@ namespace gnubase::engine
 
 	Json toJson(const Send& send)
 	{
-		return {{"destination", send.destination}, {"on", send.on}, {"level", send.level}, {"preFader", send.preFader},
-			{"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
+		Json json = {{"destination", send.destination}, {"on", send.on}, {"level", send.level},
+			{"preFader", send.preFader}, {"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
 			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
+		if (!(send.surround == SurroundPan{}))
+			json["surround"] = pannerSurroundToJson(send.surround);
+		return json;
 	}
 
 	Json toJson(const CueMix& cue)
@@ -1101,8 +1104,11 @@ namespace gnubase::engine
 			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
 			{
 				const CueSend& send = channel.cueSends[slot];
-				cueSends.push_back({{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
-					{"preFader", send.preFader}});
+				Json item = {{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
+					{"preFader", send.preFader}};
+				if (!(send.surround == SurroundPan{}))
+					item["surround"] = pannerSurroundToJson(send.surround);
+				cueSends.push_back(std::move(item));
 			}
 		}
 		json["cueSends"] = std::move(cueSends);
@@ -2962,6 +2968,34 @@ namespace gnubase::engine
 		}
 	}
 
+	Json pannerSurroundToJson(const SurroundPan& settings)
+	{
+		Json json = Json::object();
+		for (size_t i = 0; i < 11 && i < g_surroundFields.size(); ++i)
+		{
+			const SurroundField& field = g_surroundFields[i];
+			json[field.key] = settings.*field.member;
+		}
+		return json;
+	}
+
+	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		for (size_t i = 0; i < 11 && i < g_surroundFields.size(); ++i)
+		{
+			const SurroundField& field = g_surroundFields[i];
+			if (!json.contains(field.key))
+				continue;
+			const processors::ParameterInfo* info =
+				findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i));
+			const double low = info != nullptr ? info->minimum : -180.0;
+			const double high = info != nullptr ? info->maximum : 180.0;
+			settings.*field.member = checkedNumber(json.at(field.key), low, high, name + "." + field.key);
+		}
+	}
+
 	void readSendPanning(Send& send, const Json& json)
 	{
 		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
@@ -2975,6 +3009,8 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+		if (json.contains("surround"))
+			readPannerSurround(json.at("surround"), send.surround, "send surround");
 	}
 
 	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
@@ -3781,6 +3817,9 @@ namespace gnubase::engine
 					name + " cue send " + std::to_string(cue) + " level", warnings);
 				parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
 				parsed.preFader = send.value("preFader", false);
+				if (send.contains("surround"))
+					readPannerSurround(
+						send.at("surround"), parsed.surround, name + " cue send " + std::to_string(cue) + " surround");
 			}
 		}
 

@@ -882,6 +882,7 @@ namespace gnubase::engine
 		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
 		{
 			m_settings = settings;
+			m_surround = settings.surround;
 			m_panning = std::move(panning);
 			m_positions = settings.linkPan ? std::move(positions) : nullptr;
 		}
@@ -892,6 +893,7 @@ namespace gnubase::engine
 
 	private:
 		RenderSend m_settings;
+		SurroundPan m_surround;
 		Panning m_panning;
 		std::shared_ptr<PreFaderTap> m_positions;
 		uint32_t m_smoothing = 0;
@@ -941,7 +943,7 @@ namespace gnubase::engine
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
@@ -952,6 +954,7 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_tap;
 		Panning m_panning;
 		double m_pan = 0.0;
+		SurroundPan m_surround;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
