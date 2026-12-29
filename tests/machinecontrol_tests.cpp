@@ -328,7 +328,7 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 		return commands;
 	};
 	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"motion", nullptr},
-		{"recording", false}, {"armed", Json::array()}};
+		{"recording", nullptr}, {"armed", Json::array()}};
 	CHECK(run(client, "sync.machine") == off);
 	CHECK_THAT(client.call("sync.setMachine", {{"online", true}}).error, ContainsSubstring("not connected"));
 	CHECK_THAT(client.call("sync.setMachine", {{"armed", {"1"}}}).error, ContainsSubstring("not connected"));
@@ -367,17 +367,39 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 		}));
 	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
 	Setup::send(*deck, Setup::mmc(8, {0x01, 0x20, 0x00, 0x01, 0x02, 0x00}, 0x07));
+	Setup::send(*deck, Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00}, 0x07));
+	run(client, "audio.render", {{"frames", 3 * 4096}});
+	const Json answered = gnubase::test::waitForEvent(client, "sync.machineChanged",
+		[](const Json& data)
+		{
+			return data.at("connected") == true;
+		}).value_or(off);
+	CHECK(answered.at("timecode") == "01:02:03:04");
+	CHECK(answered.at("motion") == nullptr);
+	CHECK(answered.at("recording") == nullptr);
+	// With the motion tally and record status too, all of them are known.
 	Setup::send(*deck,
 		Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0x48, 0x03, 0x02, 0x7F, 0x11, 0x4D, 0x01, 0x01}, 0x07));
 	run(client, "audio.render", {{"frames", 3 * 4096}});
 	const Json changed = gnubase::test::waitForEvent(client, "sync.machineChanged",
 		[](const Json& data)
 		{
-			return data.at("connected") == true;
+			return data.at("motion") == "play";
 		}).value_or(off);
 	CHECK(changed.at("timecode") == "01:02:03:04");
 	CHECK(changed.at("motion") == "play");
 	CHECK(changed.at("recording") == true);
+	// Rehearsing (4) and record pause (6) are not recording; recording (1) is.
+	for (const auto& [status, recording] : {std::pair{0x04, false}, std::pair{0x01, true}, std::pair{0x06, false}})
+	{
+		INFO(static_cast<int>(status));
+		Setup::send(*deck, Setup::mmc(7, {0x4D, 0x01, static_cast<uint8_t>(status)}, 0x07));
+		run(client, "audio.render", {{"frames", 3 * 4096}});
+		CHECK(gnubase::test::waitForEvent(
+				  client, "sync.machineChanged", [&](const Json& data) { return data.at("recording") == recording; })
+				  .value_or(off)
+				  .at("recording") == recording);
+	}
 	// A later response with only the motion tally and record status changes those and keeps the timecode.
 	Setup::send(*deck, Setup::mmc(7, {0x48, 0x03, 0x01, 0x7F, 0x11, 0x4D, 0x01, 0x00}, 0x07));
 	run(client, "audio.render", {{"frames", 3 * 4096}});
@@ -388,7 +410,7 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 	CHECK(setup.wait([&] { return run(client, "sync.machine").at("connected") == false; }));
 	CHECK(run(client, "sync.machine").at("online") == true);
 	CHECK(run(client, "sync.machine").at("motion") == nullptr);
-	CHECK(run(client, "sync.machine").at("recording") == false);
+	CHECK(run(client, "sync.machine").at("recording") == nullptr);
 
 	// Fewer tracks disarm those beyond them, and another device ID is another machine.
 	run(client, "sync.setMachine", {{"armed", {"2", "9"}}});
@@ -428,7 +450,7 @@ TEST_CASE("the MMC Master Panel's machine is offline once its output is gone", "
 	}
 	setup.backend->removeLoopback("Other"); // within the second that an answer counts
 	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"motion", nullptr},
-		{"recording", false}, {"armed", Json::array()}};
+		{"recording", nullptr}, {"armed", Json::array()}};
 	CHECK(setup.wait([&] { return run(client, "sync.machine").at("online") == false; }));
 	CHECK(run(client, "sync.machine") == off);
 	CHECK(gnubase::test::waitForEvent(

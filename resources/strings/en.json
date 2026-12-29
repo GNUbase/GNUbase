@@ -1456,6 +1456,7 @@
 	"mmcMaster.onlineTip": "Use the transport buttons to control the machine",
 	"mmcMaster.record": "The machine's record status",
 	"mmcMaster.recording": "Recording",
+	"mmcMaster.recordUnknown": "Unknown",
 	"mmcMaster.time": "The machine's timecode",
 	"mmcMaster.title": "MMC Master Panel",
 	"omf.atAbsoluteTime": "Import at Absolute Time",

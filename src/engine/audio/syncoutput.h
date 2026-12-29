@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,7 +36,8 @@ namespace gnubase::engine
 		bool alwaysSendStart = false;     // Start instead of Continue where playback starts after the project start
 		bool clockInStop = false;         // MIDI clock goes on, at the cursor's tempo, while the transport stands
 		bool clockFollowsPosition = true; // MIDI Clock Follows Project Position: the Song Position Pointer follows
-		bool mtcFollowsTime = true;       // MIDI Timecode Follows Project Time: MTC carries the project's time
+		bool mtcFollowsTime =
+			true; // MIDI Timecode Follows Project Time: with it off, jumps while playing don't move MTC
 	};
 
 	// MIDI clock and MIDI timecode (quarter frames) for one block, at the frames they fall on. Audio thread; nothing
@@ -61,17 +63,14 @@ namespace gnubase::engine
 
 		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
 		// position if it ran — and if the cursor moved while stopped, so that a locate positions a receiver that
-		// stands still — and the next block that plays starts the clock and MTC afresh. With options.mtcFollowsTime
-		// off, mtc() gets no full frame.
-		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime,
-			SyncOptions options = {}) noexcept;
+		// stands still — and the next block that plays starts the clock and MTC afresh.
+		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
 
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
 			const SyncOptions& options) noexcept;
-		void playMtc(
-			const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate, double startTime) noexcept;
-		void playMtcFree(uint32_t frames, double sampleRate, time::FrameRate rate) noexcept;
+		void playMtc(const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate, double startTime,
+			const SyncOptions& options) noexcept;
 
 		audio::MidiBuffer m_clock;
 		audio::MidiBuffer m_mtc;
@@ -89,8 +88,6 @@ namespace gnubase::engine
 		int64_t m_mtcAt = 0;        // the samples m_quarterFrame fell on in the last block
 		time::FrameRate m_mtcRate;  // the frame rate MTC runs at
 		int64_t m_stoppedAt = -1;   // the cursor while stopped, -1 while playing: a locate there sends the full frame
-		int64_t m_freeSamples = 0;  // free-running MTC: samples played since playback started
-		int64_t m_freeQuarter = 0;  // free-running MTC: the next quarter frame from 00:00:00:00
 	};
 
 	// The project synchronization setup (reference manual pp. 1507-1512): sync.get and sync.set, the generator that
@@ -242,6 +239,6 @@ namespace gnubase::engine
 		bool m_machineConnected = false;                         // it answered within the timeout
 		std::string m_machineTimecode;                           // empty while it didn't answer with one
 		std::string m_machineMotion;                             // its Motion Control Tally state, empty while none
-		bool m_machineRecording = false;                         // its Record Status: recording is on
+		std::optional<bool> m_machineRecording;                  // its Record Status, empty while none
 	};
 }

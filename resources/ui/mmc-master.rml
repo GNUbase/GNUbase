@@ -117,8 +117,9 @@
 				translate(machine.connected and "mmcMaster.connected" or "mmcMaster.offline")
 			document:GetElementById("mmc-motion-state").inner_rml = machine.connected and
 				translate(machine.motion and motionIds[machine.motion] or "mmcMaster.motionUnknown") or "--"
-			document:GetElementById("mmc-record-state").inner_rml = machine.connected and
-				translate(machine.recording and "mmcMaster.recording" or "mmcMaster.notRecording") or "--"
+			local record = machine.recording == nil and "mmcMaster.recordUnknown" or
+				(machine.recording and "mmcMaster.recording" or "mmcMaster.notRecording")
+			document:GetElementById("mmc-record-state").inner_rml = machine.connected and translate(record) or "--"
 		end
 
 		-- A button for each of the machine's audio tracks, four to a column, and for the video recorders' others.

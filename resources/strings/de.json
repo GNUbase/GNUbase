@@ -251,6 +251,7 @@
 	"mmcMaster.notRecording": "Keine Aufnahme",
 	"mmcMaster.record": "Aufnahmestatus der Maschine",
 	"mmcMaster.recording": "Aufnahme",
+	"mmcMaster.recordUnknown": "Unbekannt",
 	"panelWindow.dock": "Andocken",
 	"panelWindow.dockTip": "Bereich in seiner Zone andocken",
 	"panelWindow.title": "Bereich",

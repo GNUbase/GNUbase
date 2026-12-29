@@ -296,12 +296,22 @@ TEST_CASE("the MMC Master Panel arms a machine's tracks and controls its transpo
 		[&]
 		{
 			audio::MidiMessage message;
+			message.size = 11; // its timecode alone: motion state and record status unknown
+			message.bytes = {0xF0, 0x7F, 0x07, 0x07, 0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0xF7};
+			tape->send(message, hostTime() - 1000000000);
+			return text("#mmc-time") == "01:02:03:04" && text("#mmc-status") == "Connected";
+		}));
+	CHECK(text("#mmc-motion-state") == "Unknown");
+	CHECK(text("#mmc-record-state") == "Unknown");
+	CHECK(app.waitUntil(
+		[&]
+		{
+			audio::MidiMessage message;
 			message.size = 19;
 			message.bytes = {0xF0, 0x7F, 0x07, 0x07, 0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0x48, 0x03, 0x02, 0x7F, 0x11,
 				0x4D, 0x01, 0x01, 0xF7};
 			tape->send(message, hostTime() - 1000000000);
-			return text("#mmc-time") == "01:02:03:04" && text("#mmc-status") == "Connected" &&
-				text("#mmc-motion-state") == "Playing" && text("#mmc-record-state") == "Recording";
+			return text("#mmc-motion-state") == "Playing" && text("#mmc-record-state") == "Recording";
 		}));
 	CHECK(app.waitUntil([&] { return text("#mmc-status") == "Offline"; })); // it answers no more
 	CHECK(text("#mmc-motion-state") == "--");

@@ -87,17 +87,16 @@ namespace gnubase::engine
 			return (at + g_sixteenth - 1) / g_sixteenth;
 		}
 
-		// Adds MTC's quarter frame of the timecode at quarter to buffer.
-		void addMtcQuarter(
-			audio::MidiBuffer& buffer, uint32_t offset, int64_t quarter, time::FrameRate counted, int code) noexcept
+		// The clock whose tick index is the first at or after position.
+		int64_t clockFrom(int64_t position, const time::TempoMap& tempo, double sampleRate) noexcept
 		{
-			const int64_t piece = quarter % 8;
-			const time::Timecode timecode = time::fromFrameNumber((quarter - piece) / 4, counted);
-			const int hours = timecode.hours % 24;
-			const std::array<int, 8> values = {timecode.frames & 0xF, timecode.frames >> 4, timecode.seconds & 0xF,
-				timecode.seconds >> 4, timecode.minutes & 0xF, timecode.minutes >> 4, hours & 0xF,
-				(hours >> 4) | (code << 1)};
-			add(buffer, offset, 0xF1, 2, static_cast<uint8_t>((piece << 4) | values.at(static_cast<size_t>(piece))));
+			const time::Ticks at = std::max<time::Ticks>(tempo.toTicks(position, sampleRate), 0);
+			int64_t tick = (at + g_clockTicks - 1) / g_clockTicks;
+			while (tempo.toSamples(tick * g_clockTicks, sampleRate) < position)
+				++tick;
+			while (tick > 0 && tempo.toSamples((tick - 1) * g_clockTicks, sampleRate) >= position)
+				--tick;
+			return tick;
 		}
 
 		// The name of an MMC Motion Control Tally state, as sync.machine reports it, or no name for another code.
@@ -229,22 +228,19 @@ namespace gnubase::engine
 	{
 	}
 
-	void SyncGenerator::stop(
-		time::Samples position, double sampleRate, time::FrameRate rate, double startTime, SyncOptions options) noexcept
+	void SyncGenerator::stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept
 	{
 		m_clock.clear();
 		m_mtc.clear();
 		if (m_clockRunning)
 			add(m_clock, 0, 0xFC); // Stop
 		// A cursor that moved while stopped gets the full frame too: it positions a receiver that stands still.
-		if (options.mtcFollowsTime && (m_mtcRunning || (m_stoppedAt >= 0 && position != m_stoppedAt)))
+		if (m_mtcRunning || (m_stoppedAt >= 0 && position != m_stoppedAt))
 			addMtcFull(m_mtc, 0, position, sampleRate, rate, startTime);
 		m_stoppedAt = position;
 		m_clockRunning = false;
 		m_mtcRunning = false;
 		m_stopPhase = 0.0;
-		m_freeSamples = 0;
-		m_freeQuarter = 0;
 	}
 
 	void SyncGenerator::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
@@ -253,7 +249,7 @@ namespace gnubase::engine
 		if (!transport.playing)
 		{
 			const double phase = m_stopPhase;
-			stop(transport.position, sampleRate, rate, startTime, options);
+			stop(transport.position, sampleRate, rate, startTime);
 			if (!options.clockInStop)
 				return;
 			const double interval = sampleRate * 60.0 / (std::max(transport.tempo, time::g_minBpm) * 24.0);
@@ -266,13 +262,10 @@ namespace gnubase::engine
 		m_mtc.clear();
 		m_stopPhase = 0.0;
 		m_stoppedAt = -1; // while playing, any stop position is a move from none
-		if (!options.mtcFollowsTime)
-			playMtcFree(frames, sampleRate, rate);
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			playClock(transport.segments[s], tempo, sampleRate, options);
-			if (options.mtcFollowsTime)
-				playMtc(transport.segments[s], sampleRate, rate, startTime);
+			playMtc(transport.segments[s], sampleRate, rate, startTime, options);
 		}
 	}
 
@@ -305,13 +298,16 @@ namespace gnubase::engine
 					static_cast<uint8_t>(pointer >> 7));
 				add(m_clock, segment.offset, sixteenth == 0 || options.alwaysSendStart ? 0xFA : 0xFB);
 				m_clockStarted = true;
+				m_clockTick = sixteenth * 6;
 			}
 			else if (!m_clockRunning) // a start, not a locate while playing: the clock stays where it is
 			{
 				add(m_clock, segment.offset, !m_clockStarted || options.alwaysSendStart ? 0xFA : 0xFB);
 				m_clockStarted = true;
+				m_clockTick = sixteenth * 6;
 			}
-			m_clockTick = sixteenth * 6;
+			else // a jump while playing: go on with the first clock at or after the new position
+				m_clockTick = clockFrom(begin, tempo, sampleRate);
 			m_clockFirst = m_clockTick;
 			m_clockRunning = true;
 		}
@@ -328,36 +324,16 @@ namespace gnubase::engine
 		m_clockNext = end;
 	}
 
-	void SyncGenerator::playMtcFree(uint32_t frames, double sampleRate, time::FrameRate rate) noexcept
+	void SyncGenerator::playMtc(const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate,
+		double startTime, const SyncOptions& options) noexcept
 	{
 		// MTC counts 24, 25 or 30 frames: 50 and 60 fps send every other frame.
 		const time::FrameRate counted = countedRate(rate);
 		const int code = mtcRateCode(counted);
 		const double perSecond =
 			counted.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
-		const int64_t begin = m_freeSamples;
-		const int64_t end = begin + frames;
-		for (;; ++m_freeQuarter)
-		{
-			const int64_t at = std::llround(static_cast<double>(m_freeQuarter) / perSecond * sampleRate);
-			if (at >= end)
-				break;
-			if (at >= begin)
-				addMtcQuarter(m_mtc, static_cast<uint32_t>(at - begin), m_freeQuarter, counted, code);
-		}
-		m_freeSamples = end;
-		m_mtcRunning = true;
-	}
-
-	void SyncGenerator::playMtc(
-		const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate, double startTime) noexcept
-	{
-		// MTC counts 24, 25 or 30 frames: 50 and 60 fps send every other frame.
-		const time::FrameRate counted = countedRate(rate);
-		const int code = mtcRateCode(counted);
-		const double perSecond =
-			counted.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
-		const int64_t begin = segment.position;
+		// With MIDI Timecode Follows Project Time off, a jump while playing doesn't move the timecode.
+		const int64_t begin = !m_mtcRunning || options.mtcFollowsTime ? segment.position : m_mtcNext;
 		const int64_t end = begin + segment.frames;
 		const auto sampleOf = [&](int64_t quarter)
 		{ return std::llround(((static_cast<double>(quarter) / perSecond) - startTime) * sampleRate); };
@@ -395,8 +371,14 @@ namespace gnubase::engine
 				m_mtcAt = at;
 				break;
 			}
-			addMtcQuarter(m_mtc, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)),
-				m_quarterFrame, counted, code);
+			const int64_t piece = m_quarterFrame % 8;
+			const time::Timecode timecode = time::fromFrameNumber((m_quarterFrame - piece) / 4, counted);
+			const int hours = timecode.hours % 24;
+			const std::array<int, 8> values = {timecode.frames & 0xF, timecode.frames >> 4, timecode.seconds & 0xF,
+				timecode.seconds >> 4, timecode.minutes & 0xF, timecode.minutes >> 4, hours & 0xF,
+				(hours >> 4) | (code << 1)};
+			add(m_mtc, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)), 0xF1, 2,
+				static_cast<uint8_t>((piece << 4) | values.at(static_cast<size_t>(piece))));
 		}
 		m_mtcNext = end;
 	}
@@ -431,13 +413,15 @@ namespace gnubase::engine
 				"sixteenth and Continue, or Start from the project start or with alwaysSendStart, then 24 clocks per "
 				"quarter note that follow the tempo, and Stop where playback stops; sendInStop: the clock goes on at "
 				"the cursor's tempo while the transport stands; followsProjectPosition: with it off the clock sends "
-				"no Song Position Pointer, starts at the receiver's own start and ignores a locate while playing. "
+				"no Song Position Pointer, starts at the receiver's own start and ignores a locate while playing, "
+				"going on with the first clock at or after the new position. "
 				"mtc: ports, the ports that get MIDI timecode as "
 				"quarter frames while playing, at the project's frame rate (50 and 60 fps as 25 and 30, 23.976 as "
 				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with MTC's "
 				"full-frame SysEx of the position, and on a stop they end with it, so a receiver that stands still is "
-				"positioned; with followsProjectTime off they count from 00:00:00:00 when playback starts, ignoring "
-				"the project's start time and locates, and send no full frames. Up to 16 ports each, each once; a "
+				"positioned; with followsProjectTime off, a start still carries the project's time and position with "
+				"its full frame, but a locate or cycle while playing sends no full frame and the quarter frames go on "
+				"evenly until the stop. Up to 16 ports each, each once; a "
 				"change while playing sends Stop to the clock ports "
 				"and starts afresh. machineControl: with active on and externalSync on, the transport commands go to "
 				"the machine control output (output, a MIDI output port key, backend/out/id) as MIDI machine control "
@@ -663,7 +647,7 @@ namespace gnubase::engine
 		if (m_config.update())
 		{
 			// New settings: Stop to the ports that had the clock, and the ports that have it now start afresh.
-			m_generator.stop(transport.position, sampleRate, rate, startTime, previous.options);
+			m_generator.stop(transport.position, sampleRate, rate, startTime);
 			for (size_t i = 0; i < previous.clockCount; ++i)
 				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		}
@@ -999,7 +983,7 @@ namespace gnubase::engine
 		m_machineConnected = false;
 		m_machineTimecode.clear();
 		m_machineMotion.clear();
-		m_machineRecording = false;
+		m_machineRecording.reset();
 	}
 
 	void SyncOutput::applyMachineResponse(CommandContext& context, const std::vector<uint8_t>& message)
@@ -1045,9 +1029,9 @@ namespace gnubase::engine
 					m_machineMotion = motion != nullptr ? motion : "";
 					answered = true;
 				}
-				else if (field == 0x4D && count >= 1) // Record Status: activity in bits 0-3
+				else if (field == 0x4D && count >= 1) // Record Status: activity in bits 0-3, 1 recording
 				{
-					m_machineRecording = (message[at] & 0x0F) != 0;
+					m_machineRecording = (message[at] & 0x0F) == 0x01;
 					answered = true;
 				}
 				at += count;
@@ -1080,7 +1064,8 @@ namespace gnubase::engine
 		return {{"online", m_machineOnline.load(std::memory_order_relaxed)}, {"connected", m_machineConnected},
 			{"timecode", m_machineTimecode.empty() ? Json(nullptr) : Json(m_machineTimecode)},
 			{"motion", m_machineMotion.empty() ? Json(nullptr) : Json(m_machineMotion)},
-			{"recording", m_machineRecording}, {"armed", std::move(armed)}};
+			{"recording", m_machineRecording.has_value() ? Json(*m_machineRecording) : Json(nullptr)},
+			{"armed", std::move(armed)}};
 	}
 
 	void SyncOutput::sendToMachine(std::initializer_list<uint8_t> command)
@@ -1150,7 +1135,7 @@ namespace gnubase::engine
 	{
 		const Json result = Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 			"online": {"type": "boolean"}, "connected": {"type": "boolean"}, "timecode": {"type": ["string", "null"]},
-			"motion": {"type": ["string", "null"]}, "recording": {"type": "boolean"},
+			"motion": {"type": ["string", "null"]}, "recording": {"type": ["boolean", "null"]},
 			"armed": {"type": "array", "items": {"type": "string"}}},
 			"required": ["online", "connected", "timecode", "motion", "recording", "armed"]})");
 		m_engine->registerCommand(
@@ -1159,8 +1144,8 @@ namespace gnubase::engine
 				"machineControl, reference manual p. 1512): online, whether sync.machineCommand controls it; "
 				"connected, whether it answers, with its timecode (null while it doesn't), its motion state (stop, "
 				"play, fastForward, rewind, pause, eject, variablePlay, search, shuttle or step, null while it "
-				"didn't answer with one) and recording, whether it records; and armed, its tracks "
-				"armed for recording with sync.setMachine.",
+				"didn't answer with one) and recording, whether it records (null while it didn't answer with its "
+				"Record Status); and armed, its tracks armed for recording with sync.setMachine.",
 				CommandInfo{}.parameters, result, true},
 			[this](CommandContext&) { return machine(); });
 		m_engine->registerCommand(
