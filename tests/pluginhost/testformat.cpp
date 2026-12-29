@@ -854,6 +854,54 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 0.0);
 		}
 
+		// test:reportedlatency, only in this format: an effect that passes its input through and reports the latency
+		// its parameter had when it was activated, whatever number that is. It delays nothing and allocates nothing by
+		// it, so it can report more than any host takes.
+		class ReportedLatency final : public testplugins::TestPlugin
+		{
+		public:
+			ReportedLatency() : TestPlugin({latencyParam()}) {}
+
+			void activate(double sampleRate, uint32_t maxFrames) override
+			{
+				TestPlugin::activate(sampleRate, maxFrames);
+				double samples = 0.0;
+				paramValue(g_latencyInstrumentId, samples);
+				m_latency = static_cast<uint32_t>(samples);
+			}
+
+			uint32_t latency() const override { return m_latency; }
+
+		private:
+			static testplugins::ParamInfo latencyParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = g_latencyInstrumentId;
+				info.name = "Latency";
+				info.minValue = 0.0;
+				info.maxValue = 4294967295.0;
+				info.defaultValue = 64.0;
+				info.stepped = true;
+				info.unit = "samples";
+				return info;
+			}
+
+			uint32_t m_latency = 0;
+		};
+
+		const testplugins::Descriptor& reportedLatencyDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.reportedlatency",
+				"GNUbase Test Reported Latency", "Reports the latency its parameter says, without delaying anything",
+				false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createReportedLatency(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ReportedLatency>();
+		}
+
 		// test:gateinstrument, only in this format: an instrument that lets its side-chain input through only while a
 		// note is held.
 		class GateInstrument final : public testplugins::TestPlugin
@@ -1471,6 +1519,7 @@ namespace gnubase::testformat
 				true, false, {}, true, {false, false, false}},
 			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, true, {false, true, false}},
+			Entry{"reportedlatency", reportedLatencyDescriptor, createReportedLatency},
 			// 0xffffffff + 2 + 1 channels: 2 for a sum of 32 bits.
 			Entry{"wrapports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0, true,
 				false, {}, true, {true, false, false}, 0.0, 0xffffffff},

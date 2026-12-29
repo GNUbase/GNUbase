@@ -610,6 +610,13 @@ namespace gnubase::engine::graph
 		// while the last nodes of a narrow part of the graph run. The audio thread stays until every node is done.
 		constexpr auto g_idleSpin = std::chrono::microseconds(50);
 
+		// A path's latency with a processor's own: added in 64 bits and no more than g_maxPathLatency, so that many
+		// large latencies in a row never wrap around to a small one, which the delay lines would then be sized by.
+		uint32_t addLatency(uint32_t path, uint32_t own)
+		{
+			return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{path} + own, g_maxPathLatency));
+		}
+
 		// How long what ran ahead fades out where playback stops or goes elsewhere, in seconds.
 		constexpr double g_restartFade = 0.005;
 
@@ -1023,7 +1030,8 @@ namespace gnubase::engine::graph
 			uint32_t after = 0;
 			for (const int receiver : node.receivers)
 				after = std::max(after, toOutput[static_cast<size_t>(receiver)]);
-			toOutput[static_cast<size_t>(*index)] = after + (node.processor != nullptr ? node.processor->latency() : 0);
+			toOutput[static_cast<size_t>(*index)] =
+				addLatency(after, node.processor != nullptr ? node.processor->latency() : 0);
 		}
 		const auto inputFloor = [this, &toOutput](size_t index, uint32_t outputFloor)
 		{ return m_nodes[index].toDevice && outputFloor > toOutput[index] ? outputFloor - toOutput[index] : 0; };
@@ -1047,7 +1055,7 @@ namespace gnubase::engine::graph
 					for (const SideChainSource& source : bus.inputs)
 						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
 				node.inputLatency = latency;
-				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
+				node.pathLatency = addLatency(latency, node.processor != nullptr ? node.processor->latency() : 0);
 			}
 		};
 		computeLatencies(0);

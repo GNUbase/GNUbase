@@ -435,6 +435,12 @@ namespace gnubase::plugin::remote
 				descriptor.id, channelsOf(info.inputs), channelsOf(info.outputs), g_maxPluginChannels);
 			return false;
 		}
+		if (info.latency > g_maxPluginLatency)
+		{
+			logging::warning("The plugin {} reports a latency of {} samples, more than the {} a plugin can have",
+				descriptor.id, info.latency, g_maxPluginLatency);
+			return false;
+		}
 		return true;
 	}
 

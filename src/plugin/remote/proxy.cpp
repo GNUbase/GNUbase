@@ -341,7 +341,7 @@ namespace gnubase::plugin::remote
 		{
 			if (reply.late) // it may still activate: deactivate it again
 				binding.host->post(Message::Deactivate, binding.instance, {}, m_deadlines.query);
-			else if (reply.ok) // active there, with ports that no plugin can have: deactivate it again
+			else if (reply.ok) // active there, with ports or a latency that no plugin can have: deactivate it again
 				call(binding, Message::Deactivate, {}, m_deadlines.job);
 			error = reply.ok ? "the plugin host sent invalid plugin info" : reply.error;
 			binding.audio = ipc::Connection();

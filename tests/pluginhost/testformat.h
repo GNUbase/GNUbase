@@ -38,7 +38,8 @@
 // in id order and whose state load changes that list to another such order; test:toowide, whose ports have more
 // channels than the engine takes; test:wrapports, an instrument whose outputs have 0xffffffff, 2 and 1 channels, 2 for
 // a host that adds them in 32 bits; test:wrapactiveports, whose outputs have 2, 2 and 1 channels until it is
-// activated and 0xffffffff, 2 and 4 then, 5 both times in 32 bits; and
+// activated and 0xffffffff, 2 and 4 then, 5 both times in 32 bits; test:reportedlatency, an effect that reports
+// whatever latency its Latency (id 1, up to 0xffffffff) had when it was activated and delays nothing; and
 // test:switchcrash, an instrument with further outputs (test:multioutput) that crashes when one is switched while its
 // Latency (id 1) is 1.
 //

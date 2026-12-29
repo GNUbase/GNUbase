@@ -4525,6 +4525,36 @@ TEST_CASE("plugin infos with empty names round-trip, however many parameters the
 	CHECK(!plugin::remote::read(truncated, partial));
 }
 
+TEST_CASE("plugin infos with a latency above the limit are refused, whatever their tail", "[unit]")
+{
+	// What a host process may send: an info as written, with any number in it.
+	const auto reads = [](uint32_t latency, uint32_t tail)
+	{
+		plugin::remote::PluginInfo info;
+		info.descriptor.id = "test:gain";
+		info.latency = latency;
+		info.tail = tail;
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, info);
+		plugin::remote::Reader reader(writer.data());
+		plugin::remote::PluginInfo read;
+		const bool ok = plugin::remote::read(reader, read);
+		CHECK((!ok || (read.latency == latency && read.tail == tail)));
+		return ok;
+	};
+	constexpr uint32_t most = std::numeric_limits<uint32_t>::max();
+	CHECK(reads(0, 0));
+	CHECK(reads(plugin::g_maxPluginLatency, 0));
+	CHECK(!reads(plugin::g_maxPluginLatency + 1, 0));
+	// Within a block of 2^32: a ring of the latency and a block would have a 32-bit length of nearly nothing.
+	CHECK(!reads(most - 255, 0));
+	CHECK(!reads(most, 0));
+	// The tail is a time and never a size: every number is one, the endless tail being the largest.
+	CHECK(reads(64, plugin::g_infiniteTail));
+	CHECK(reads(64, plugin::g_infiniteTail - 1));
+	CHECK(!reads(most, plugin::g_infiniteTail));
+}
+
 TEST_CASE("plugin infos whose ports have more channels than an audio connection are refused", "[unit]")
 {
 	const auto ports = [](const std::vector<uint32_t>& channels)

@@ -347,7 +347,8 @@ namespace gnubase::plugin::remote
 	uint64_t channelsOf(const std::vector<AudioPortInfo>& ports);
 
 	// read() refuses an info the engine can't size its buffers by: a port or a direction with more than
-	// g_maxPluginChannels channels.
+	// g_maxPluginChannels channels, or a latency above g_maxPluginLatency. The tail is a time and never a size, so
+	// every value of it is taken (g_infiniteTail is the largest).
 	void write(Writer& writer, const PluginInfo& info);
 	bool read(Reader& reader, PluginInfo& info);
 

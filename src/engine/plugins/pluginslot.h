@@ -430,8 +430,8 @@ namespace gnubase::engine::plugins
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
 		std::vector<float> m_dry;
-		uint32_t m_dryLength = 0; // latency + maxFrames
-		uint32_t m_dryWrite = 0;
+		size_t m_dryLength = 0; // latency + maxFrames
+		size_t m_dryWrite = 0;
 		uint32_t m_delay = 0;    // the plugin's latency when it was activated
 		bool m_bypassed = false; // the last block's bypass
 		uint32_t m_maxFrames = 0;

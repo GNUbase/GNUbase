@@ -1187,12 +1187,24 @@ namespace gnubase::engine::plugins
 			activateSideChain();
 			m_active = m_plugin->activate(sampleRate, 1, maxFrames);
 		}
+		// A latency that no plugin can have is a bug of the plugin: a host process's is refused where it is read
+		// (plugin/remote/protocol.cpp), so this is for whatever gets here another way. The ring below and the graph's
+		// delay lines are sized by the latency, so the plugin stays inactive, which shows, instead of playing with
+		// another latency than it reports, which nobody would notice.
+		if (m_active && m_latency != nullptr && m_latency->latency() > plugin::g_maxPluginLatency)
+		{
+			logging::warning("The plugin {} reports a latency of {} samples, more than the {} a plugin can have: it is "
+							 "not activated",
+				m_plugin->descriptor().id, m_latency->latency(), plugin::g_maxPluginLatency);
+			deactivate();
+		}
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);
 		capturePorts();
 		m_delay = m_active && m_latency != nullptr ? m_latency->latency() : 0;
-		m_dryLength = m_delay + maxFrames;
+		// In size_t: the latency is g_maxPluginLatency at most, but the length is never left to wrap around.
+		m_dryLength = size_t{m_delay} + maxFrames;
 		m_dry.assign(size_t{g_maxAudioChannels} * m_dryLength, 0.0f);
 		m_dryWrite = 0;
 		m_maxFrames = maxFrames;
@@ -1666,13 +1678,13 @@ namespace gnubase::engine::plugins
 		const bool fits = context.frames <= m_maxFrames;
 		const bool dry = (bypass || crossfade) && fits;
 		// Every block's input goes into the ring, so a bypass that starts has the delayed input at hand.
-		const uint32_t written = m_dryWrite;
+		const size_t written = m_dryWrite;
 		if (fits)
 		{
 			for (int c = 0; c < dryChannels; ++c)
 			{
 				float* ring = m_dry.data() + (static_cast<size_t>(c) * m_dryLength);
-				const uint32_t first = std::min(context.frames, m_dryLength - written);
+				const size_t first = std::min<size_t>(context.frames, m_dryLength - written);
 				std::memcpy(ring + written, context.audio[c], first * sizeof(float));
 				std::memcpy(ring, context.audio[c] + first, (context.frames - first) * sizeof(float));
 			}
@@ -1768,12 +1780,12 @@ namespace gnubase::engine::plugins
 		if (!dry)
 			return;
 		// The delayed input instead, or a crossfade to or from it over the block.
-		const uint32_t start = (written + m_dryLength - m_delay) % m_dryLength;
+		const size_t start = (written + m_dryLength - m_delay) % m_dryLength;
 		for (int c = 0; c < dryChannels; ++c)
 		{
 			const float* ring = m_dry.data() + (static_cast<size_t>(c) * m_dryLength);
 			float* samples = context.audio[c];
-			uint32_t read = start;
+			size_t read = start;
 			for (uint32_t i = 0; i < context.frames; ++i)
 			{
 				const float input = ring[read];

@@ -64,6 +64,11 @@ namespace gnubase::engine::graph
 	// it steady for a node that stays. A node whose place can change under a rebuild names one itself, as a send does.
 	inline constexpr uint32_t g_autoIdentity = UINT32_MAX;
 
+	// The longest path latency a graph has, in samples: about six hours at 48 kHz. The latencies along a path are
+	// added in 64 bits and stop here, so no number of processors wraps a path latency around to a short one, and a
+	// path latency plus a block or a device latency, or a difference of two, fits a 32-bit number, signed or not.
+	inline constexpr uint32_t g_maxPathLatency = uint32_t{1} << 30;
+
 	struct NodeDesc
 	{
 		NodeKind kind = NodeKind::Channel;
@@ -274,7 +279,7 @@ namespace gnubase::engine::graph
 
 		// Samples of delay on the longest path from the graph's sources to the node's output. Every output bus that
 		// plays on the device (NodeDesc::toDevice) has the longest of them, so the device's outputs line up with each
-		// other; a child bus feeds its parent and keeps its own path latency.
+		// other; a child bus feeds its parent and keeps its own path latency. g_maxPathLatency at most.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
 		// How late the node's inputs are, which its processor delays further: the longest path into it.

@@ -331,12 +331,18 @@ namespace gnubase::plugin
 
 	// ---- Latency, tail, rendering ----
 
+	// The most frames of latency a plugin can have: 2^23, just under three minutes at 48 kHz and 44 seconds at 192 kHz,
+	// far beyond the few seconds of the longest look-ahead and linear-phase plugins. A larger number is a bug of the
+	// plugin or of its host process, or garbage, and the plugin is not activated with it: the engine sizes the delay
+	// lines that compensate a latency by it, so the number must not be able to exhaust the memory or wrap a size.
+	inline constexpr uint32_t g_maxPluginLatency = uint32_t{1} << 23;
+
 	class Latency
 	{
 	public:
 		static constexpr std::string_view extensionId() { return "gnubase.latency"; }
 
-		// [main, active] The frames of delay the plugin adds to its outputs.
+		// [main, active] The frames of delay the plugin adds to its outputs, g_maxPluginLatency at most.
 		virtual uint32_t latency() const = 0;
 
 	protected:
