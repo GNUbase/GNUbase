@@ -94,7 +94,8 @@ Processes (`src/app/appextensions.cpp`):
 
 - An item for each installed extension (`ui::ExtensionsMenu`) activates it for the events and opens its editor. An event
   whose clip others play too gets a new version of it, so that only the selected events change. The engine decides that
-  (`sharedCopies: newVersion`), as inactive track versions and sampler tracks count too.
+  (`sharedCopies: newVersion`), as inactive track versions and sampler tracks count too. The events get it one after the
+  other, and the editor opens when all have it: an edit in it would make the next event's job fail.
 - Open Extension Editor, Make Extension Permanent and Remove Extension from Selected Events, with the key commands
   `audio.openExtension`, `audio.makeExtensionPermanent` and `audio.removeExtension`. Making it permanent changes the clip
   for every event that plays it (p. 705), unless the extension is also that of a track that plays the clip: then the
