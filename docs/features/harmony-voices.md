@@ -48,7 +48,19 @@ semitones from its audio's pitch; where a voice's pitch lies further off, the sh
 that the voice keeps its note of the chord: a D5 over a C chord gives the bass a C, C4 rather than D3. Before the first
 chord event, under an undefined chord and while the chord track is muted, the intervals without a chord track count.
 
-The voices' segments are copies, so they don't follow later changes of the chord track or of the original.
+### Following the chord track
+
+Each voice track follows the chord track in Single Voice mode with its voice, soprano to bass, with the chord track's
+voicings, so that the voices change when the chords change (reference manual pp. 690, 1340). Each note then plays at the
+voice's note of the chord where its segment starts, moved by whole semitones to keep the singer's intonation and by
+octaves to stay within the 24 semitones the stretcher moves; the segments' stored pitches stay as generated. Turning the
+track's follow off, or muting the chord track, plays the stored segments.
+
+An audio track follows the chord track only in Single Voice mode (`chord.follow`, p. 1340): each event plays its clip's
+pitch segments at the voice's note of the chord where the segment starts, keeping the singer's intonation and the
+segment's curve edits ([chord-track.md](chord-track.md)). In the Inspector's Chords section, audio tracks offer Off and
+Single Voice, with the voice, This Track's Voicings and master; Live Input stays on MIDI and instrument tracks. An
+original track follows when it is set to Single Voice, so its detected segments change with the chords too.
 
 ### The tracks
 
@@ -80,16 +92,18 @@ The dialog stays open while the job runs, shows how far it is, and closes when i
 noise, a line with legato, a pause and vibrato split into its notes, slides between notes and alone, the four voices
 without a chord track with their tracks, names, channel settings, clips sharing the source file and segments with their
 shifts and curves, a render through the segments, one undo step, the voices over a chord progression on a stereo file of
-another sample rate and with a muted chord track, a note too far from its voice's pitch moving by octaves to the voice's
-note of the chord, under an undefined chord, with Shift Chords and with a slide into the next chord, over a stretched
-clip, over the part of a clip that an event plays, tracks with versions, the refusals, and jobs that are cancelled or
-that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its dialog, its options in the
-command, what it keeps, the voices' segments in the sample editor afterwards, a failure's message and Cancel.
-`tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
+another sample rate and with a muted chord track, the voices following later chord changes in Single Voice mode, an
+audio track's pitch segments following Single Voice over a chord change, muted and under an undefined chord, a note too
+far from its voice's pitch moving by octaves to the voice's note of the chord, under an undefined chord, with Shift
+Chords and with a slide into the next chord, over a stretched clip, over the part of a clip that an event plays, tracks
+with versions, the refusals, and jobs that are cancelled or that the project changes under.
+`tests/harmonyvoices_ui_tests.cpp`: the menu item and its dialog, its options in the command, what it keeps, the voices'
+segments in the sample editor afterwards, a failure's message and Cancel. `tests/chordtrack_tests.cpp` checks audio
+tracks following only in Single Voice, their settings saved and loaded, and `tests/chordtrack_ui_tests.cpp` the
+Inspector's Single Voice for an audio track. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
 
 ## Not yet
 
-- Audio tracks that follow the chord track in Single Voice mode, so that a voice changes with its chords (#183).
 - The sample editor shows one event, so Open Sample Editor after Completion opens the first voice, not all of them with
   the original (p. 691).
 - Notes shorter than about 90 ms go to their neighbours, and a note held over a chord change keeps the pitch of the

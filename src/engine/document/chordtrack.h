@@ -40,7 +40,13 @@ namespace gnubase::engine
 	public:
 		ChordFollower(const Project& project, ObjectId track);
 		bool active() const { return !m_mode.empty(); }
+		bool singleVoice() const { return m_mode == "singleVoice"; }
 		int pitch(int pitch, time::Ticks at) const;
+		// What an audio clip's pitch segment plays with Single Voice follow (#184, reference manual p. 1340): its
+		// played pitch (its pitch and shift) moves by whole semitones to the voice's note of the chord at `at`, keeping
+		// its intonation in cents and within the pitch shift range by octaves. Its own shift while no chord plays
+		// there.
+		double playedShift(double segmentPitch, double shift, time::Ticks at) const;
 
 	private:
 		std::string m_mode; // empty while the track doesn't follow
@@ -49,6 +55,18 @@ namespace gnubase::engine
 		Progression m_from;
 		Progression m_to;
 	};
+
+	// The pitch segments of a clip as an audio event plays them while its track follows the chord track in Single
+	// Voice mode (#184): each segment's played pitch moved to the voice's note of the chord where it starts. Empty
+	// while the track doesn't follow in Single Voice mode or the clip has no pitch segments.
+	std::vector<ClipPitchSegment> followedPitchSegments(
+		const Project& project, const Clip& clip, const AudioEvent& event, const ChordFollower& follower);
+
+	// Whether the project has a chord track.
+	bool hasChordTrack(const Project& project);
+	// Sets a track to follow the chord track in Single Voice mode with the chord track's voicings, as Follow Directly
+	// does (#184, reference manual p. 1340): voice 0 soprano to 3 bass.
+	void followInSingleVoice(Project& project, ObjectId track, int voice);
 
 	// What the chord track plays (#933): Live Input of the tracks that have it, and with Acoustic Feedback the chord
 	// events' voicings on the audition track. Adds them to the snapshot's channels.

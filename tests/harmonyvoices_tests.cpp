@@ -2,6 +2,7 @@
 // Harmony voices from monophonic audio (#184, docs/features/harmony-voices.md): the notes found in audio, the pitch
 // segments that make the voices, and event.generateHarmonyVoices with and without a chord track.
 #include "engine/analysis/pitch.h"
+#include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
@@ -398,6 +399,128 @@ TEST_CASE("harmony voices follow the voices of the chord track's voicings", "[in
 	const std::vector<double> plainPitches = f.playedPitches(plainEvent.at("clip").get<int64_t>());
 	REQUIRE(plainPitches.size() == 3);
 	CHECK(plainPitches.at(1) == Approx(67.0).margin(0.25));
+}
+
+TEST_CASE("the harmony voices follow the chord track in Single Voice mode", "[integration]")
+{
+	const std::vector<float> audio = sing({{62.0, 1.0}});
+	Fixture f(audio);
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "F"}});
+	const Json made = f.generate({{"voices", 2}});
+	const std::vector<std::string> voices = {"soprano", "alto"};
+	const Json follow = f.call("chord.get").at("follow");
+	REQUIRE(follow.size() == 2);
+	for (size_t i = 0; i < voices.size(); ++i)
+	{
+		INFO(voices[i]);
+		Json entry;
+		for (const Json& each : follow)
+			if (each.at("track") == made.at("tracks").at(i))
+				entry = each;
+		REQUIRE(!entry.is_null());
+		CHECK(entry.at("mode") == "singleVoice");
+		CHECK(entry.at("voice") == voices[i]);
+		CHECK(entry.at("voicings") == "chordTrack");
+		CHECK(entry.at("master") == 0);
+		CHECK(entry.at("liveInput") == "off");
+		REQUIRE(entry.at("source").size() == 2);
+		CHECK(entry.at("source").at(0).at("chord") == "C");
+	}
+	const Json soprano = f.item("audioEvents", made.at("events").at(0));
+	const Json alto = f.item("audioEvents", made.at("events").at(1));
+	const auto playedShift = [&](const Json& event)
+	{
+		const auto snapshot = f.engine.renderSnapshots().acquire();
+		for (const engine::RenderMedia& media : snapshot.media)
+			if (media.id == static_cast<engine::ObjectId>(event.at("id").get<int64_t>()))
+				for (const engine::dsp::PitchPoint& point : media.pitch)
+					if (point.semitones != 0.0)
+						return point.semitones;
+		return 0.0;
+	};
+	const Json chords = f.call("chord.get").at("events");
+	const auto voicePitch = [](const Json& chord, size_t voice)
+	{
+		const std::vector<int> pitches = chord.at("pitches").get<std::vector<int>>();
+		return pitches.at(pitches.size() - 1 - voice);
+	};
+	// The stored segments keep the pitches as generated.
+	for (const auto& [event, voice] : {std::pair{soprano, size_t{0}}, std::pair{alto, size_t{1}}})
+	{
+		INFO(voice);
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", event.at("clip")}}).at("segments");
+		REQUIRE(segments.size() == 1);
+		CHECK(segments.at(0).at("pitch").get<double>() + segments.at(0).at("shift").get<double>() ==
+			Approx(voicePitch(chords.at(0), voice)).margin(0.25));
+		CHECK(playedShift(event) == Approx(voicePitch(chords.at(0), voice) - 62.0).margin(0.25));
+	}
+	// Changing a chord changes what the voices play.
+	f.call("chord.set", {{"events", {{{"event", chords.at(0).at("id")}, {"chord", "Am"}}}}});
+	const Json changed = f.call("chord.get").at("events");
+	CHECK(playedShift(soprano) == Approx(voicePitch(changed.at(0), 0) - 62.0).margin(0.25));
+	CHECK(playedShift(alto) == Approx(voicePitch(changed.at(0), 1) - 62.0).margin(0.25));
+}
+
+TEST_CASE("an audio track follows the chord track in Single Voice mode", "[integration]")
+{
+	// The event starts at 1 s, with a C note and then a D note a quarter note later.
+	Fixture f(sing({{60.0, 0.5}, {64.0, 0.5}}));
+	f.call("clip.setPitchSegments",
+		{{"clip", f.clip},
+			{"segments",
+				{{{"start", 0}, {"end", 24000}, {"pitch", 60.0}},
+					{{"start", 24000}, {"end", 48000}, {"pitch", 64.0}}}}});
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", 3 * time::g_ticksPerQuarter}, {"chord", "F"}}); // 1.5 s: the second note
+	const Json chords = f.call("chord.get").at("events");
+	const auto top = [](const Json& chord) { return chord.at("pitches").back().get<int>(); };
+	const auto pitched = [&]
+	{
+		const auto snapshot = f.engine.renderSnapshots().acquire();
+		for (const engine::RenderMedia& media : snapshot.media)
+			if (media.id == static_cast<engine::ObjectId>(f.event))
+				return media.pitch;
+		return std::vector<engine::dsp::PitchPoint>();
+	};
+	CHECK(pitched().empty()); // nothing follows yet
+	f.call("chord.follow", {{"track", f.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	const std::vector<engine::dsp::PitchPoint> points = pitched();
+	REQUIRE(points.size() == 3);
+	CHECK(points.at(0).target == Approx(0.0));
+	CHECK(points.at(0).semitones == Approx(top(chords.at(0)) - 60.0).margin(0.05));
+	CHECK(points.at(1).target == Approx(24000.0));
+	CHECK(points.at(1).semitones == Approx(top(chords.at(1)) - 64.0).margin(0.05));
+	CHECK(points.at(2).target == Approx(48000.0));
+	CHECK(points.at(2).semitones == 0.0);
+	// The stored segments stay as they are.
+	const Json segments = f.call("clip.getPitchSegments", {{"clip", f.clip}}).at("segments");
+	REQUIRE(segments.size() == 2);
+	CHECK(segments.at(0).at("shift") == 0.0);
+	CHECK(segments.at(1).at("shift") == 0.0);
+	// A muted chord track leaves the notes as they are.
+	f.call("chord.setTrack", {{"mute", true}});
+	CHECK(pitched().empty());
+	f.call("chord.setTrack", {{"mute", false}});
+	// Changing a chord changes the note that plays; the bass stays within the stretcher's range by octaves.
+	f.call("chord.set", {{"events", {{{"event", chords.at(0).at("id")}, {"chord", "D"}}}}});
+	const Json changed = f.call("chord.get").at("events");
+	CHECK(pitched().at(0).semitones == Approx(top(changed.at(0)) - 60.0).margin(0.05));
+	f.call("chord.follow", {{"track", f.track}, {"voice", "bass"}});
+	const int bass = changed.at(0).at("pitches").front().get<int>();
+	double expected = bass - 60.0;
+	while (expected > 24.0)
+		expected -= 12.0;
+	while (expected < -24.0)
+		expected += 12.0;
+	CHECK(pitched().at(0).semitones == Approx(expected).margin(0.05));
+	// Under an undefined chord the note keeps its own pitch, while the note under the next chord follows.
+	f.call("chord.set", {{"events", {{{"event", changed.at(0).at("id")}, {"chord", "X"}}}}});
+	const Json undefined = f.call("chord.get").at("events");
+	const std::vector<engine::dsp::PitchPoint> left = pitched();
+	REQUIRE(left.size() == 2);
+	CHECK(left.at(0).target == Approx(24000.0));
+	CHECK(left.at(0).semitones == Approx(undefined.at(1).at("pitches").front().get<int>() - 64.0).margin(0.05));
 }
 
 TEST_CASE("a voice moves a note by octaves when its pitch of the chord is beyond 24 semitones", "[integration]")

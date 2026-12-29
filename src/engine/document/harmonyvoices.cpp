@@ -183,6 +183,7 @@ namespace gnubase::engine
 			for (const Json& voice : voices)
 				names.push_back(voice.at("name").get<std::string>());
 			const std::vector<ObjectId> tracks = emptyCopies(model, project, source.track, names, context);
+			const bool chords = hasChordTrack(project);
 			Json events = Json::array();
 			Json clips = Json::array();
 			for (size_t i = 0; i < tracks.size(); ++i)
@@ -216,6 +217,14 @@ namespace gnubase::engine
 				context.emit("audioEvent.added", {{"event", audioEventJson(project, event)}});
 				events.push_back(event.id);
 				clips.push_back(clip.id);
+			}
+			// The voices follow the chord track in Single Voice mode with their voice, so that they change with its
+			// chords (reference manual pp. 690, 1340).
+			if (chords)
+			{
+				for (size_t i = 0; i < tracks.size(); ++i)
+					followInSingleVoice(project, tracks[i], static_cast<int>(i));
+				context.emit("chord.changed", chordJson(project));
 			}
 			return {{"tracks", tracks}, {"events", std::move(events)}, {"clips", std::move(clips)}};
 		}
@@ -272,9 +281,11 @@ namespace gnubase::engine
 				"percent the notes play level and two notes with a slide between them meet in a step. What is between "
 				"the notes, such as breath and consonants, and the timing stay as they are. A cancellable job, whose "
 				"result has the new tracks, "
-				"events and clips. One undo step. Fails for an event in an audio part, on a frozen track or without "
-				"notes, and if the project changes while the job runs. Emits clip.added, track.added and "
-				"audioEvent.added. Not usable inside history.transaction.",
+				"events and clips. The voice tracks follow the chord track in Single Voice mode with their voice, "
+				"soprano to bass, with the chord track's voicings, so that they change with its chords. One undo "
+				"step. Fails for an event in an audio part, on a frozen track or without notes, and if the project "
+				"changes while the job runs. Emits clip.added, track.added, audioEvent.added and chord.changed. Not "
+				"usable inside history.transaction.",
 				objectSchema(
 					{{"event", integer}, {"voices", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mostVoices}}},
 						{"reduceVibrato", {{"type", "number"}, {"minimum", 0}, {"maximum", 100}}}},

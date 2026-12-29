@@ -733,13 +733,14 @@ namespace gnubase::engine
 		// An event of a warped clip, or one that global transposition or its clip's pitch edits shift, plays a file of
 		// its own (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve
 		// where its audio plays. ponytail: its own fades keep their length in clip frames, whatever the stretch there.
-		void warpEvent(const Project& project, const AudioEvent& event, std::vector<dsp::WarpPoint> map,
-			std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot, RenderAudioEvent& render)
+		void warpEvent(const Project& project, const AudioEvent& event, const Clip& pitched,
+			std::vector<dsp::WarpPoint> map, std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot,
+			RenderAudioEvent& render)
 		{
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				playedAlgorithm(clip, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
+				playedAlgorithm(pitched, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -2402,6 +2403,11 @@ namespace gnubase::engine
 		markSilent(project, std::move(feeds), unsilenced, *snapshot);
 		markLayers(project, channelIndex, *snapshot);
 
+		// What each track's notes and pitch segments play as it follows the chord track, made once per track, not once
+		// per part or event.
+		std::map<ObjectId, ChordFollower> followers;
+		const auto follower = [&](ObjectId track) -> const ChordFollower&
+		{ return followers.try_emplace(track, project, track).first->second; };
 		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
@@ -2418,15 +2424,19 @@ namespace gnubase::engine
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
-			const bool pitchEdits = playsPitchEdits(clip, event);
+			Clip pitched;
+			if (const ChordFollower& chordFollower = follower(event.track); chordFollower.singleVoice())
+				pitched.pitchSegments = followedPitchSegments(project, clip, event, chordFollower);
+			const Clip& playedClip = pitched.pitchSegments.empty() ? clip : pitched;
+			const bool pitchEdits = playsPitchEdits(playedClip, event);
 			if (warped(clip) || pitchEdits || mayShift(project, event))
 			{
 				std::vector<dsp::WarpPoint> map = playedMap(project, event);
 				std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
 				if (pitchEdits)
-					pitch = withPitchEdits(clip, map, pitch);
+					pitch = withPitchEdits(playedClip, map, pitch);
 				if (warped(clip) || !pitch.empty())
-					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
+					warpEvent(project, event, playedClip, std::move(map), std::move(pitch), *snapshot, render);
 			}
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
@@ -2444,10 +2454,6 @@ namespace gnubase::engine
 				std::any_of(sends.slots.begin(), sends.slots.end(),
 					[](const midi::EffectSlot& slot) { return slot.on && !slot.effect.empty(); });
 		};
-		// What each track's notes play as it follows the chord track, made once per track, not once per part.
-		std::map<ObjectId, ChordFollower> followers;
-		const auto follower = [&](ObjectId track) -> const ChordFollower&
-		{ return followers.try_emplace(track, project, track).first->second; };
 		// The part as it plays, where that isn't as it is.
 		const auto playedPart = [&project](const MidiPart& part) -> std::optional<MidiPart>
 		{

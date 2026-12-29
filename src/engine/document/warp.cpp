@@ -6,6 +6,7 @@
 
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -1315,11 +1316,29 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
+				// A clip's pitch segments as the track's Single Voice follow plays them (#184).
+				const auto pitchedClip = [&project](const AudioEvent& event)
+				{
+					const Clip& source = project.clips.at(event.clip);
+					Clip pitched;
+					if (const ChordFollower chordFollower(project, event.track); chordFollower.singleVoice())
+						pitched.pitchSegments = followedPitchSegments(project, source, event, chordFollower);
+					return pitched;
+				};
 				std::vector<ObjectId> events;
 				for (const ObjectId id : eventList(project, parameters))
-					if (const AudioEvent& event = project.audioEvents.at(id);
-						warped(project.clips.at(event.clip)) || playsPitchEdits(project.clips.at(event.clip), event))
+				{
+					const AudioEvent& event = project.audioEvents.at(id);
+					const Clip& clip = project.clips.at(event.clip);
+					bool pitched = playsPitchEdits(clip, event);
+					if (!pitched && !clip.pitchSegments.empty())
+					{
+						if (const Clip followed = pitchedClip(event); !followed.pitchSegments.empty())
+							pitched = playsPitchEdits(followed, event);
+					}
+					if (warped(clip) || pitched)
 						events.push_back(id);
+				}
 				require(!events.empty(), "none of the events plays a warped clip or pitch edits");
 				const fs::path folder = writeFolder();
 				require(!folder.empty(), "there is no folder to flatten into: save the project first");
@@ -1330,9 +1349,11 @@ namespace gnubase::engine
 				{
 					AudioEvent& event = project.audioEvents.at(id);
 					const Clip& source = project.clips.at(event.clip);
+					Clip followed = pitchedClip(event);
+					const Clip& playedSource = followed.pitchSegments.empty() ? source : followed;
 					const std::vector<dsp::WarpPoint> map = playedMap(project, event);
-					const dsp::StretchAlgorithm algorithm =
-						playedAlgorithm(source, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
+					const dsp::StretchAlgorithm algorithm = playedAlgorithm(
+						playedSource, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
 					ClipWarp warp = source.warp;
 					warp.preset = dsp::toString(algorithm.preset);
 					checkRatios(warp, mediaOf(project, source).length, realtimeLimits(source.warp));
@@ -1346,8 +1367,8 @@ namespace gnubase::engine
 						});
 					try
 					{
-						const AudioFileInfo info = renderWarped(
-							mediaOf(project, source), source, map, algorithm, withPitchEdits(source, map, {}), path);
+						const AudioFileInfo info = renderWarped(mediaOf(project, source), source, map, algorithm,
+							withPitchEdits(playedSource, map, {}), path);
 						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
 							std::nullopt};
 					}
