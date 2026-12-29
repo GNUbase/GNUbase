@@ -1979,7 +1979,7 @@ namespace gnubase::engine::graph
 		link.eventsTail.store(read, std::memory_order_release);
 	}
 
-	void CompiledGraph::pushEvents(const Chain& chain, uint64_t head) const noexcept
+	void CompiledGraph::pushEvents(const Chain& chain, uint64_t head) noexcept
 	{
 		PrefetchChain& link = *chain.desc.chain;
 		// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
@@ -2171,7 +2171,7 @@ namespace gnubase::engine::graph
 	}
 
 	void CompiledGraph::mixInto(const float* const* source, int sourceChannels, const std::vector<Tap>& taps,
-		const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) const noexcept
+		const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) noexcept
 	{
 		DelayState* state = delay.state.get();
 		if (state != nullptr && state->frames == 0 && state->origin != nullptr && state->originFrames > 0 &&

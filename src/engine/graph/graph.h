@@ -576,11 +576,11 @@ namespace gnubase::engine::graph
 		void beginChain(Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
 		void endChain(Chain& chain, uint32_t frames) const noexcept;
 		// Adds the events a processed part of a block made to the chain's event ring.
-		void pushEvents(const Chain& chain, uint64_t head) const noexcept;
+		static void pushEvents(const Chain& chain, uint64_t head) noexcept;
 		// Audio thread: fills the prefetched nodes' buffers and events from their links for the next frames frames.
 		void pullLinks(uint32_t frames) const noexcept;
-		void mixInto(const float* const* source, int sourceChannels, const std::vector<Tap>& taps,
-			const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) const noexcept;
+		static void mixInto(const float* const* source, int sourceChannels, const std::vector<Tap>& taps,
+			const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) noexcept;
 		// Finds the delay line of a previous graph for the same node and input, if it has one. Command thread.
 		std::shared_ptr<const DelayState> findDelay(const DelayKey& key) const;
 		void assignIdentities();

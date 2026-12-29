@@ -352,7 +352,7 @@ namespace gnubase::engine
 				units[static_cast<size_t>(to)].blocked = true;
 		}
 		// A unit can run ahead when it is eligible, nothing live feeds it, and every unit it reads can run ahead.
-		std::vector<char> can(units.size(), 0);
+		std::vector<bool> can(units.size(), false);
 		for (size_t u = 0; u < units.size(); ++u)
 			can[u] = units[u].eligible && !units[u].blocked;
 		for (bool changed = true; changed;)
@@ -360,24 +360,24 @@ namespace gnubase::engine
 			changed = false;
 			for (size_t u = 0; u < units.size(); ++u)
 			{
-				if (can[u] == 0)
+				if (!can[u])
 					continue;
 				for (const int dep : units[u].deps)
-					if (dep < 0 || dep >= static_cast<int>(can.size()) || can[static_cast<size_t>(dep)] == 0)
+					if (dep < 0 || dep >= static_cast<int>(can.size()) || !can[static_cast<size_t>(dep)])
 					{
-						can[u] = 0;
+						can[u] = false;
 						changed = true;
 						break;
 					}
 			}
 		}
 		// Only units with something to process start running ahead; the units that feed them run ahead with them.
-		std::vector<char> needed(units.size(), 0);
+		std::vector<bool> needed(units.size(), false);
 		std::vector<int> pending;
 		for (size_t u = 0; u < units.size(); ++u)
-			if (can[u] != 0 && units[u].gain)
+			if (can[u] && units[u].gain)
 			{
-				needed[u] = 1;
+				needed[u] = true;
 				pending.push_back(static_cast<int>(u));
 			}
 		while (!pending.empty())
@@ -385,15 +385,15 @@ namespace gnubase::engine
 			const int u = pending.back();
 			pending.pop_back();
 			for (const int dep : units[static_cast<size_t>(u)].deps)
-				if (dep >= 0 && dep < static_cast<int>(can.size()) && can[static_cast<size_t>(dep)] != 0 &&
-					needed[static_cast<size_t>(dep)] == 0)
+				if (dep >= 0 && dep < static_cast<int>(can.size()) && can[static_cast<size_t>(dep)] &&
+					!needed[static_cast<size_t>(dep)])
 				{
-					needed[static_cast<size_t>(dep)] = 1;
+					needed[static_cast<size_t>(dep)] = true;
 					pending.push_back(dep);
 				}
 		}
 		for (size_t u = 0; u < units.size(); ++u)
-			units[u].ahead = can[u] != 0 && needed[u] != 0;
+			units[u].ahead = can[u] && needed[u];
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
 		for (const Unit& unit : units)
