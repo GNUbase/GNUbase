@@ -1056,7 +1056,9 @@ namespace gnubase::engine
 			{
 			}
 			else
+			{
 				break;
+			}
 		}
 		if (!answered)
 			return;
