@@ -79,7 +79,8 @@ namespace gnubase::pluginhost::ara
 	{
 		bool validMusicalContent(const plugin::MusicalContent& content)
 		{
-			if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch))
+			if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch) ||
+				!std::isfinite(content.startSeconds))
 				return false;
 			for (size_t i = 0; i < content.tempo.size(); ++i)
 			{
@@ -334,6 +335,7 @@ namespace gnubase::pluginhost::ara
 		void notifyDocumentDataChanged() noexcept override { m_edited = true; }
 
 		void setMusicalContent(const plugin::MusicalContent& content) { m_musical = content; }
+		bool hasMusicalContent() const { return !m_musical.tempo.empty(); }
 
 		// ContentAccessControllerInterface
 		bool isMusicalContextContentAvailable(
@@ -371,8 +373,9 @@ namespace gnubase::pluginhost::ara
 				{
 				case ARA::kARAContentTypeTempoEntries:
 					reader->kind = ContentReader::Kind::Tempo;
+					// The region is at 0 s on the plugin's timeline, which is the clip's first frame at startSeconds.
 					for (const plugin::MusicalTempoEntry& entry : m_musical.tempo)
-						reader->tempo.push_back({entry.seconds, entry.quarters});
+						reader->tempo.push_back({entry.seconds - m_musical.startSeconds, entry.quarters});
 					break;
 				case ARA::kARAContentTypeBarSignatures:
 					reader->kind = ContentReader::Kind::Bars;
@@ -477,14 +480,14 @@ namespace gnubase::pluginhost::ara
 		{
 			plugin::PlaybackRequest play;
 			play.action = plugin::PlaybackAction::SetPosition;
-			play.position = timePosition;
+			play.position = timePosition + m_musical.startSeconds;
 			request(play);
 		}
 		void requestSetCycleRange(ARA::ARATimePosition startTime, ARA::ARATimeDuration duration) noexcept override
 		{
 			plugin::PlaybackRequest play;
 			play.action = plugin::PlaybackAction::SetCycleRange;
-			play.position = startTime;
+			play.position = startTime + m_musical.startSeconds;
 			play.duration = duration;
 			request(play);
 		}
@@ -679,8 +682,13 @@ namespace gnubase::pluginhost::ara
 		m_controller->beginEditing();
 		const bool restored =
 			m_controller->restoreObjectsFromArchive(refTo<ARA::ARAArchiveReaderHostRef>(&archive), nullptr);
+		// Restoring edits can replace the plugin's musical context with the one in the archive: give it the project's
+		// again in the same editing session.
+		if (m_host->hasMusicalContent())
+			m_controller->updateMusicalContextContent(
+				m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
 		m_controller->endEditing();
-		// What the plugin reports about the restored edits is no edit.
+		// What the plugin reports about the restored edits and the content is no edit.
 		m_controller->notifyModelUpdates();
 		static_cast<void>(m_host->takeEdited());
 		return restored;
@@ -690,10 +698,17 @@ namespace gnubase::pluginhost::ara
 	{
 		if (!m_controller || m_context == nullptr || !validMusicalContent(content))
 			return false;
+		// First pass on what the plugin reported before: that was a real edit, not one of the content below.
+		m_controller->notifyModelUpdates();
+		if (m_host->takeEdited())
+			m_host->announceEdited();
 		m_host->setMusicalContent(content);
 		m_controller->beginEditing();
 		m_controller->updateMusicalContextContent(m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
 		m_controller->endEditing();
+		// What the plugin reports about new content is no edit.
+		m_controller->notifyModelUpdates();
+		static_cast<void>(m_host->takeEdited());
 		return true;
 	}
 

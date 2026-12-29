@@ -74,7 +74,8 @@ namespace gnubase::app
 			return; // one after the other: a running job fails when the project changes
 		const Json& project = m_eventDisplay->project();
 		const std::vector<const Json*> clips = processClips(target);
-		m_extensionRun = {window.id(), {}, 0, 0, 0, !plugin.empty(), false};
+		m_extensionRun = {
+			window.id(), {}, 0, 0, 0, target.events.empty() ? 0 : target.events.front(), !plugin.empty(), false};
 		for (const Json& event : project.at("audioEvents"))
 		{
 			const auto id = event.at("id").get<uint64_t>();
@@ -107,7 +108,7 @@ namespace gnubase::app
 		{
 			run.job = 0;
 			if (run.open && run.clip != 0)
-				openExtension(run.window, 0, run.clip);
+				openExtension(run.window, run.event, run.clip);
 			return;
 		}
 		const Json& step = run.steps[run.next++];
@@ -170,6 +171,7 @@ namespace gnubase::app
 			if (const Json* audio = find(m_eventDisplay->project(), "audioEvents", event))
 				clip = audio->at("clip").get<uint64_t>();
 		m_wantedExtension = clip;
+		m_wantedExtensionEvent = event;
 		m_extensionAnswers = 0; // the next step looks for it
 		showExtensionPanel();
 	}
@@ -312,13 +314,27 @@ namespace gnubase::app
 		};
 		if (m_wantedExtension != 0)
 			if (ui::SelectedExtension wanted = of(m_wantedExtension); wanted.clip != 0)
+			{
+				wanted.event = m_wantedExtensionEvent;
+				if (wanted.event == 0)
+					for (const Json& event : project.at("audioEvents"))
+						if (event.at("clip") == wanted.clip &&
+							std::binary_search(events.begin(), events.end(), event.at("id").get<uint64_t>()))
+						{
+							wanted.event = event.at("id").get<uint64_t>();
+							break;
+						}
 				return wanted;
+			}
 		if (!events.empty())
 		{
 			for (const Json& event : project.at("audioEvents"))
 				if (std::binary_search(events.begin(), events.end(), event.at("id").get<uint64_t>()))
 					if (ui::SelectedExtension found = of(event.at("clip")); found.clip != 0)
+					{
+						found.event = event.at("id").get<uint64_t>();
 						return found;
+					}
 			return {};
 		}
 		for (const uint64_t id : m_extensionTracks)
@@ -332,7 +348,11 @@ namespace gnubase::app
 					(first == nullptr || event.at("position") < first->at("position")))
 					first = &event;
 			if (first != nullptr)
-				return of(first->at("clip"));
+			{
+				ui::SelectedExtension found = of(first->at("clip"));
+				found.event = first->at("id").get<uint64_t>();
+				return found;
+			}
 		}
 		return {};
 	}
@@ -388,7 +408,10 @@ namespace gnubase::app
 		if (selected || tracks != m_extensionTracks || m_eventDisplay->answers() != m_extensionAnswers)
 		{
 			if (selected || tracks != m_extensionTracks)
+			{
 				m_wantedExtension = 0;
+				m_wantedExtensionEvent = 0;
+			}
 			m_extensionEvents = events;
 			m_extensionTracks = std::move(tracks);
 			m_extensionAnswers = m_eventDisplay->answers();
@@ -429,7 +452,17 @@ namespace gnubase::app
 				for (const Json* clip : processClips(target))
 					if (extended(*clip))
 					{
-						openExtension(window.id(), 0, clip->at("id").get<uint64_t>());
+						uint64_t event = 0;
+						if (m_eventDisplay && m_eventDisplay->project().is_object())
+							for (const Json& each : m_eventDisplay->project().at("audioEvents"))
+								if (each.at("clip") == clip->at("id") &&
+									std::find(target.events.begin(), target.events.end(),
+										each.at("id").get<uint64_t>()) != target.events.end())
+								{
+									event = each.at("id").get<uint64_t>();
+									break;
+								}
+						openExtension(window.id(), event, clip->at("id").get<uint64_t>());
 						return;
 					}
 			});
@@ -446,6 +479,7 @@ namespace gnubase::app
 				// Ids of the project before, which the new one may use for other things.
 				m_leftExtension.clear();
 				m_wantedExtension = 0;
+				m_wantedExtensionEvent = 0;
 			}));
 	}
 }

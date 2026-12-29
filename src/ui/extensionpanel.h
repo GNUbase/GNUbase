@@ -25,10 +25,12 @@ namespace Rml
 // 704-708).
 namespace gnubase::ui
 {
-	// What the selection says about extensions: the clip whose editor to show, 0 for none, and its extension.
+	// What the selection says about extensions: the clip whose editor to show, 0 for none, its extension and the
+	// selected event that plays it, or 0 for none.
 	struct SelectedExtension
 	{
 		uint64_t clip = 0;
+		uint64_t event = 0;
 		std::string plugin;
 		std::string name;
 	};

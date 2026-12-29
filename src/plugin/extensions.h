@@ -972,11 +972,14 @@ namespace gnubase::plugin
 		std::vector<MusicalKeySignature> keys;
 		std::vector<MusicalChord> chords;
 		float concertPitch = 440.0f;
+		// The project time in seconds where the audio's first frame plays: the clip's place in the project, so that
+		// the musical context lines up with the audio where the event plays it.
+		double startSeconds = 0.0;
 
 		bool operator==(const MusicalContent& other) const
 		{
 			return tempo == other.tempo && bars == other.bars && keys == other.keys && chords == other.chords &&
-				concertPitch == other.concertPitch;
+				concertPitch == other.concertPitch && startSeconds == other.startSeconds;
 		}
 		bool operator!=(const MusicalContent& other) const { return !(*this == other); }
 	};

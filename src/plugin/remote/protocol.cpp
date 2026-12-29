@@ -640,6 +640,7 @@ namespace gnubase::plugin::remote
 			writer.f64(chord.quarters);
 		}
 		writer.f64(content.concertPitch);
+		writer.f64(content.startSeconds);
 	}
 
 	bool read(Reader& reader, MusicalContent& content)
@@ -689,7 +690,8 @@ namespace gnubase::plugin::remote
 			chord.quarters = reader.f64();
 		}
 		content.concertPitch = static_cast<float>(reader.f64());
-		return reader.ok() && content.concertPitch > 0.0f;
+		content.startSeconds = reader.f64();
+		return reader.ok() && content.concertPitch > 0.0f && std::isfinite(content.startSeconds);
 	}
 
 	void write(Writer& writer, const PlaybackRequest& request)

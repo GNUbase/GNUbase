@@ -16,8 +16,10 @@
 namespace gnubase::pluginhost::ara
 {
 	// The host's side of ARA 2 for one plugin instance (docs/features/extensions.md), for the CLAP and VST3 adapters:
-	// a document with one audio source, an audio file, and one modification of it, which one region plays from the
-	// project's start. The instance is the document's playback renderer, editor renderer and editor view.
+	// a document with one audio source, an audio file, and one modification of it, which one region plays at 0 s on
+	// the plugin's timeline. Musical content's startSeconds is where that sits in the project: the plugin sees the
+	// tempo entries at times from there and its position and cycle requests come back in project time. The instance is
+	// the document's playback renderer, editor renderer and editor view.
 	//
 	// Every method runs on the main thread. The plugin reads the file from any thread.
 	class Document

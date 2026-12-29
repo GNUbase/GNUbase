@@ -120,7 +120,7 @@ namespace gnubase::ui
 		m_dismissed = false;
 		m_job = 0;
 		m_placed.reset(); // an editor that was open already isn't there yet
-		Json parameters = {{"clip", m_shown.clip}};
+		Json parameters = m_shown.event != 0 ? Json{{"event", m_shown.event}} : Json{{"clip", m_shown.clip}};
 		if (!m_separate)
 			parameters["area"] = areaJson(area);
 		m_binding.send("extension.openEditor", std::move(parameters),
