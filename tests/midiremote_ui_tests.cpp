@@ -388,10 +388,9 @@ TEST_CASE("the MIDI Remote surface fits its extent in any unit and Fit shows all
 	};
 	const auto same = [](const Json& a, const Json& b)
 	{
-		for (const char* key : {"x", "y", "width", "height"})
-			if (std::abs(a.at(key).get<double>() - b.at(key).get<double>()) > 1.0)
-				return false;
-		return true;
+		const auto close = [&a, &b](const char* key)
+		{ return std::abs(a.at(key).get<double>() - b.at(key).get<double>()) <= 1.0; };
+		return close("x") && close("y") && close("width") && close("height");
 	};
 	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Millimetres"; }));
 	window.step();
@@ -425,6 +424,7 @@ TEST_CASE("the MIDI Remote surface fits its extent in any unit and Fit shows all
 
 	// Small controls keep inside their places, so the gap and the minimum size don't make them overlap.
 	std::vector<Json> controls;
+	controls.reserve(60);
 	for (int i = 0; i < 60; ++i)
 		controls.push_back(placedControl("Tiny " + std::to_string(i), "knob", "cc", 7 + (i % 100),
 			static_cast<double>(i) / 60.0, 0.0, 1.0 / 60.0, 1.0));
@@ -516,7 +516,7 @@ TEST_CASE("an open MIDI Remote mapping page list keeps its options while a contr
 			Rml::ElementFormControlSelect* select = pageList();
 			return select != nullptr && select->IsSelectBoxVisible();
 		}));
-	Rml::Element* const first = pageList()->GetOption(0);
+	const Rml::Element* const first = pageList()->GetOption(0);
 	REQUIRE(first != nullptr);
 	window.call("controllerSurface.remoteInput",
 		{{"surface", "Acme/Mini"}, {"events", Json::array({message(0xB0, 0, 7, 64)})}});
