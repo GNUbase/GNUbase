@@ -864,7 +864,77 @@ TEST_CASE("a monitor's downmix preset sets the levels of the downmixed channels"
 	studio.plays({{7, left(downmix)}, {8, left(downmix)}});
 }
 
-TEST_CASE("the control room's speaker solos and monitor downmix presets survive a restart", "[integration]")
+TEST_CASE("a monitor's downmix preset plays its output configuration on the monitor's own speakers", "[integration]")
+{
+	SurroundStudio studio("5.1", 6);
+	const double mid = std::sqrt(0.5);
+	const double folded = 1.0 + mid + mid + 0.5;
+	Json room = studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"format", "stereo"}}}});
+	CHECK(room.at("monitors")[0].at("format") == "5.1");
+	CHECK(room.at("monitors")[0].at("ports").size() == 6);
+	CHECK(room.at("monitors")[0].at("downmix").at("format") == "stereo");
+	studio.plays({{1, 1.0}, {2, 1.0}, {3, 1.0}, {4, 1.0}, {5, 1.0}, {6, 1.0}, {7, folded}, {8, folded}, {9, 0.0},
+		{10, 0.0}, {11, 0.0}, {12, 0.0}});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -6.0}}}});
+	studio.plays({{7, folded * gain(-6.0)}, {8, folded * gain(-6.0)}, {9, 0.0}});
+}
+
+TEST_CASE("downmix levels and speaker solos glide over a block without building a graph", "[integration]")
+{
+	SurroundStudio studio("5.1", 6);
+	const uint64_t builds = studio.engine.graphBuilds();
+	for (int step = 1; step <= 4; ++step)
+		studio.setChannel(
+			{{"type", "monitor"}, {"number", 1}, {"downmix", {{"centerLevel", -3.0 * step}}}, {"save", false}});
+	studio.set({{"soloLeftRight", true}});
+	studio.set({{"soloLfe", true}});
+	studio.set({{"soloLfe", false}, {"soloLeftRight", false}});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"centerLevel", 0.0}}}, {"save", true}});
+	CHECK(studio.engine.graphBuilds() == builds);
+	studio.render();
+	studio.render();
+	const auto atPeak = [&studio]
+	{
+		for (int guard = 0; guard < 30 && std::abs(Studio::sine(studio.end, studio.end + 1)[0]) <= 0.45; ++guard)
+			studio.render();
+	};
+	// A downmix level step glides from the last block's gain to the new one across the block.
+	atPeak();
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -144.0}}}});
+	studio.render();
+	int64_t start = studio.end - g_block;
+	const double wet = Studio::sine(start, start + 1)[0];
+	const double downmixWet = studio.capture(7, start, start + 1)[0];
+	const double downmixExpected = wet * (1.0 + ((gain(-144.0) - 1.0) / static_cast<double>(g_block)));
+	CHECK(std::abs(downmixWet - downmixExpected) < 1e-5);
+	CHECK(std::abs(downmixWet) > 0.1);
+
+	// A solo changes the whole matrix, so it fades from the old matrix to the new one over a block.
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", 0.0}}}});
+	studio.render();
+	studio.render();
+	atPeak();
+	studio.set({{"soloLfe", true}});
+	studio.render();
+	start = studio.end - g_block;
+	const double soloWet = studio.capture(11, start, start + 1)[0];
+	const double soloExpected =
+		Studio::sine(start, start + 1)[0] * (1.0 + ((0.0 - 1.0) / static_cast<double>(g_block)));
+	CHECK(std::abs(soloWet - soloExpected) < 1e-5);
+	CHECK(std::abs(soloWet) > 0.1);
+}
+
+TEST_CASE("the speaker solos leave out speakers the stereo main mix does not have", "[integration]")
+{
+	Studio studio;
+	const double mix = gain(-6.0);
+	REQUIRE(studio.set({{"soloLfe", true}, {"soloSurround", true}}).at("soloLfe") == true);
+	studio.plays({{3, mix}});
+	studio.set({{"soloLfe", false}, {"soloSurround", false}});
+	studio.plays({{3, mix}});
+}
+
+TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos last for the session", "[integration]")
 {
 	const gnubase::test::TempDir dir;
 	{
@@ -877,6 +947,7 @@ TEST_CASE("the control room's speaker solos and monitor downmix presets survive 
 		run(client, "controlRoom.addChannel", {{"type", "monitor"}});
 		run(client, "controlRoom.addChannel", {{"type", "phones"}});
 		Json room = run(client, "controlRoom.get");
+		CHECK(room.at("monitors")[0].at("downmix").at("format") == "stereo");
 		CHECK(room.at("monitors")[0].at("downmix").at("centerLevel") == 0.0);
 		CHECK(room.at("monitors")[0].at("downmix").at("lfeLevel") == 0.0);
 		CHECK(room.at("monitors")[0].at("downmix").at("surroundLevel") == 0.0);
@@ -896,19 +967,26 @@ TEST_CASE("the control room's speaker solos and monitor downmix presets survive 
 		const Json old = run(client, "controlRoom.get");
 		CHECK(old.at("enabled") == true);
 		CHECK(old.at("soloLeftRight") == false);
+		CHECK(old.at("monitors")[0].at("downmix").at("format") == "stereo");
 		CHECK(old.at("monitors")[0].at("downmix").at("gain") == 0.0);
 
 		run(client, "controlRoom.set", {{"soloSurround", true}, {"soloCenter", true}});
 		run(client, "controlRoom.setChannel",
 			{{"type", "monitor"},
-				{"downmix", {{"centerLevel", -4.5}, {"lfeLevel", -6.0}, {"surroundLevel", -9.0}, {"gain", -1.0}}}});
+				{"downmix",
+					{{"format", "mono"}, {"centerLevel", -4.5}, {"lfeLevel", -6.0}, {"surroundLevel", -9.0},
+						{"gain", -1.0}}}});
 	}
 	Engine engine(gnubase::audio::makeBackends(), dir.path());
 	Client client(engine);
 	const Json room = run(client, "controlRoom.get");
-	CHECK(room.at("soloSurround") == true);
-	CHECK(room.at("soloCenter") == true);
-	CHECK(room.at("soloFront") == false);
+	for (const char* field :
+		{"soloLeftRight", "soloFront", "soloSurround", "soloLfe", "soloCenter", "soloSurroundFront"})
+		CHECK(room.at(field) == false);
+	const Json stored = run(client, "settings.get", {{"key", "audio.controlRoom"}}).at("value");
+	CHECK(!stored.contains("soloSurround"));
+	CHECK(!stored.contains("soloCenter"));
+	CHECK(room.at("monitors")[0].at("downmix").at("format") == "mono");
 	CHECK(room.at("monitors")[0].at("downmix").at("centerLevel") == -4.5);
 	CHECK(room.at("monitors")[0].at("downmix").at("lfeLevel") == -6.0);
 	CHECK(room.at("monitors")[0].at("downmix").at("surroundLevel") == -9.0);
