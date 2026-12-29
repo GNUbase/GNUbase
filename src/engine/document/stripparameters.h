@@ -80,6 +80,11 @@ namespace gnubase::engine
 		}
 	};
 
+	// The number of the surround panner's settings before the Ambisonics decoder's in g_surroundFields: the panner's
+	// fields, from StripParameter::SurroundFront to StripParameter::SurroundSourceSize.
+	inline constexpr size_t g_pannerFieldCount =
+		static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
+
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
 	// then the gate, the compressor and the limiter, then the surround panner, which busses don't have. Each one's id
 	// is its ParameterInfo::id. A band type's values are bell, shelf and cut.

@@ -120,6 +120,55 @@ namespace gnubase::engine
 			}
 		}
 
+		bool pannerRampsGliding(const PannerRamps& ramps) noexcept
+		{
+			return std::any_of(ramps.pan.begin(), ramps.pan.end(),
+					   [](const ParameterRamp& ramp) { return ramp.length != 0; }) ||
+				std::any_of(ramps.surround.begin(), ramps.surround.end(),
+					[](const ParameterRamp& ramp) { return ramp.length != 0; });
+		}
+
+		void setPannerRamps(PannerRamps& ramps, double pan, double panLeft, double panRight,
+			const SurroundPan& surround, uint32_t smoothing, bool fresh) noexcept
+		{
+			const std::array<double, 3> values{pan, panLeft, panRight};
+			const uint32_t length = fresh ? 0 : smoothing;
+			for (size_t c = 0; c < ramps.pan.size(); ++c)
+				if (fresh || ramps.pan[c].target != values[c])
+					ramps.pan[c].set(values[c], length);
+			for (size_t field = 0; field < g_pannerFieldCount; ++field)
+			{
+				const double value = surround.*g_surroundFields[field].member;
+				if (fresh || ramps.surround[field].target != value)
+					ramps.surround[field].set(value, length);
+			}
+		}
+
+		// Applies a send's or cue send's panner ramps to frames begin to end. Bypassed, the surround panner plays as
+		// the channel's does: pan at the center and the default surround settings.
+		void applySendPanner(const graph::ProcessContext& context, const Panning& panning, PannerRamps& ramps,
+			uint32_t begin, uint32_t end) noexcept
+		{
+			const double pan = ramps.pan[0].next();
+			const double panLeft = ramps.pan[1].next();
+			const double panRight = ramps.pan[2].next();
+			SurroundPan settings;
+			for (size_t field = 0; field < g_pannerFieldCount; ++field)
+				settings.*g_surroundFields[field].member = ramps.surround[field].next();
+			if (panning.panner == Panner::Surround)
+			{
+				SurroundGains gains{};
+				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
+					panning.bypass ? SurroundPan{} : settings, gains,
+					panning.bypass ? SpeakerStates{} : panning.speakers);
+				applySurround(context, panning.output, begin, end, 1.0, gains);
+			}
+			else
+			{
+				applyGains(context, panning, begin, end, 1.0, pan, panLeft, panRight);
+			}
+		}
+
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
@@ -1639,6 +1688,9 @@ namespace gnubase::engine
 				const std::array<double, 3> values{pan, panLeft, panRight};
 				for (size_t c = 0; c < values.size(); ++c)
 					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					std::fill_n(positions->channel(static_cast<int>(3 + field)) + i, until - i,
+						static_cast<float>(settings.*g_surroundFields[field].member));
 			}
 			if (decoder)
 			{
@@ -1962,45 +2014,43 @@ namespace gnubase::engine
 				: m_settings.preFader;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
 		auto& ramps = m_state->sendPanners[m_number][m_slot].ramps;
-		const std::array<double, 3> targets{m_settings.pan, m_settings.panLeft, m_settings.panRight};
-		for (size_t c = 0; c < ramps.size(); ++c)
-			if (stored.load(std::memory_order_relaxed) < 0.0f || ramps[c].target != targets[c])
-				ramps[c].set(targets[c], stored.load(std::memory_order_relaxed) < 0.0f ? 0 : m_smoothing);
+		const bool fresh = stored.load(std::memory_order_relaxed) < 0.0f;
+		if (!m_positions)
+			setPannerRamps(ramps, m_settings.pan, m_settings.panLeft, m_settings.panRight, m_settings.surround,
+				m_smoothing, fresh);
 		const graph::ProcessContext raw{context.audio, m_tap ? m_tap->channels() : context.channels, context.frames,
 			context.eventsIn, context.eventsOut, context.transport};
 		const int outputChannels =
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
+		const auto positionsMatch = [&](uint32_t at) noexcept
+		{
+			for (size_t c = 0; c < ramps.pan.size(); ++c)
+				if (m_positions->channel(static_cast<int>(c))[at] != static_cast<float>(ramps.pan[c].value))
+					return false;
+			for (size_t field = 0; field < g_pannerFieldCount; ++field)
+				if (m_positions->channel(static_cast<int>(3 + field))[at] !=
+					static_cast<float>(ramps.surround[field].value))
+					return false;
+			return true;
+		};
 		for (uint32_t frame = 0; frame < context.frames;)
 		{
 			uint32_t until = frame + 1;
 			if (m_positions)
 			{
-				for (size_t c = 0; c < ramps.size(); ++c)
-					ramps[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
+				for (size_t c = 0; c < ramps.pan.size(); ++c)
+					ramps.pan[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					ramps.surround[field].set(m_positions->channel(static_cast<int>(3 + field))[frame], 0);
 				// Constant linked positions need the panning gains only once per run, not once per sample.
-				while (until < context.frames && m_positions->channel(0)[until] == ramps[0].value &&
-					m_positions->channel(1)[until] == ramps[1].value &&
-					m_positions->channel(2)[until] == ramps[2].value)
+				while (until < context.frames && positionsMatch(until))
 					++until;
 			}
-			else if (std::none_of(
-						 ramps.begin(), ramps.end(), [](const ParameterRamp& ramp) { return ramp.length != 0; }))
+			else if (!pannerRampsGliding(ramps))
 			{
 				until = context.frames;
 			}
-			const double pan = ramps[0].next();
-			const double panLeft = ramps[1].next();
-			const double panRight = ramps[2].next();
-			if (m_panning.panner == Panner::Surround)
-			{
-				SurroundGains gains{};
-				surroundGains(m_panning.output, raw.channels, pan, m_surround, gains);
-				applySurround(raw, m_panning.output, frame, until, 1.0, gains);
-			}
-			else
-			{
-				applyGains(raw, m_panning, frame, until, 1.0, pan, panLeft, panRight);
-			}
+			applySendPanner(raw, m_panning, ramps, frame, until);
 			frame = until;
 		}
 		const bool fadeIn = m_fromSilence ||
@@ -2035,6 +2085,11 @@ namespace gnubase::engine
 	{
 	}
 
+	void CueSendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
+	}
+
 	void CueSendStrip::process(const graph::ProcessContext& context) noexcept
 	{
 		if (m_tap)
@@ -2044,19 +2099,20 @@ namespace gnubase::engine
 			return;
 		std::atomic<float>& stored = m_state->cueSends[m_slot].gain;
 		float gain = stored.load(std::memory_order_relaxed);
+		auto& ramps = m_state->cueSends[m_slot].panners;
+		const bool fresh = gain < 0.0f;
+		setPannerRamps(ramps, m_pan, -1.0, 1.0, m_surround, m_smoothing, fresh);
 		const int outputChannels =
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
 		ChannelStrip::glide(context, outputChannels, gain, m_gain);
 		stored.store(gain, std::memory_order_relaxed);
-		if (m_panning.panner == Panner::Surround)
+		if (m_panning.panner == Panner::None)
+			return;
+		for (uint32_t frame = 0; frame < context.frames;)
 		{
-			SurroundGains gains{};
-			surroundGains(m_panning.output, context.channels, m_pan, m_surround, gains);
-			applySurround(context, m_panning.output, 0, context.frames, 1.0, gains);
-		}
-		else if (m_panning.panner != Panner::None)
-		{
-			applyGains(context, m_panning, 0, context.frames, 1.0, m_pan, -1.0, 1.0);
+			const uint32_t until = pannerRampsGliding(ramps) ? frame + 1 : context.frames;
+			applySendPanner(context, m_panning, ramps, frame, until);
+			frame = until;
 		}
 	}
 

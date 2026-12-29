@@ -3354,7 +3354,7 @@ namespace gnubase::engine
 					post = fader->tapPostFader(channelCount(channel.format));
 				if (!positions)
 				{
-					positions = std::make_shared<PreFaderTap>(3);
+					positions = std::make_shared<PreFaderTap>(static_cast<int>(g_pannerPositionChannels));
 					fader->tapSendPans(positions);
 				}
 				controls();

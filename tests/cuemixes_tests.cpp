@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -220,6 +221,13 @@ TEST_CASE("cue sends to a surround cue mix pan in the room", "[integration]")
 	run(mono.client, "audio.render", {{"frames", 1000}});
 	checkGain(mono.output(2, 500, 1500), 1.0, 1500); // L
 	checkGain(mono.output(6, 500, 1500), 0.0, 1500);
+	const std::vector<float> left = mono.output(2, 2000, 0);
+	const std::vector<float> rear = mono.output(6, 2000, 0);
+	double most = 0.0;
+	for (size_t i = 1; i < left.size(); ++i)
+		most = std::max({most, static_cast<double>(std::abs(left[i] - left[i - 1])),
+			static_cast<double>(std::abs(rear[i] - rear[i - 1]))});
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 
 	const Json channel = channelOf(mono.client, mono.track);
 	CHECK(channel.at("cueSends")[0].at("surround").at("front") == 1.0);
@@ -235,6 +243,28 @@ TEST_CASE("cue sends to a surround cue mix pan in the room", "[integration]")
 	CHECK_THAT(reject(mono.client, "channel.set",
 				   {{"channel", mono.track}, {"cueSends", {{{"cue", 1}, {"surround", {{"height", 2.0}}}}}}}),
 		ContainsSubstring("height"));
+	CHECK_THAT(reject(mono.client, "channel.set",
+				   {{"channel", mono.track}, {"cueSends", {{{"cue", 1}, {"surround", {{"bogus", 1.0}}}}}}}),
+		ContainsSubstring("surround.bogus is not allowed"));
+}
+
+TEST_CASE("a cue send's pan change glides", "[integration]")
+{
+	Cues cues(4);
+	cues.addCue({"Output 3", "Output 4"});
+	cues.set(cueSends({{{"cue", 1}, {"on", true}, {"pan", -1.0}}}));
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	cues.set(cueSends({{{"cue", 1}, {"pan", 1.0}}}));
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	const std::vector<float> left = cues.output(2, 2000, 0);
+	const std::vector<float> right = cues.output(3, 2000, 0);
+	double most = 0.0;
+	for (size_t i = 1; i < left.size(); ++i)
+		most = std::max({most, static_cast<double>(std::abs(left[i] - left[i - 1])),
+			static_cast<double>(std::abs(right[i] - right[i - 1]))});
+	checkGain(cues.output(2, 300, 1600), 0.0, 1600);
+	checkGain(cues.output(3, 300, 1600), 1.0, 1600);
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
 TEST_CASE("cue.set clears ports that no longer fit a new format", "[integration]")

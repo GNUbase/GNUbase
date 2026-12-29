@@ -22,20 +22,21 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   has the surround panner instead of the stereo one: its left-right position is the send's `pan`, and its own `surround`
   object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe and
   sourceSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a mono
-  send on C and a stereo one on L and R. channel.set sends changes these fields. A linked send follows the channel pan
-  values and stereo panner mode, including its pan automation and bypass; its own settings, including its surround
-  settings, are retained for unlinking. Setting pan, panLeft, panRight, panner or surround while the send remains linked
-  fails with a clear error: unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on
-  by as much as they moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan
-  and surround settings as they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit
-  and keeps its settings); the send's level, On and position keep going on as before
-  ([link-groups.md](link-groups.md)). Send pan edits never change the dry channel. Native projects, frozen channel state
-  and mixer snapshots preserve the settings; standard XML exports normalized send Pan with the effective channel pan
-  when linked, centered when that panner is bypassed. XML imports send Pan unlinked, or centered if absent; link state
-  and combined left/right settings stay in the native entry. The Audio preferences page exposes Activate Link Panners
-  for New Tracks (audio.linkSendPanners, initially false): it defaults all sixteen links of new audio, instrument, group
-  and effect tracks without changing existing tracks. Older native files without send pan fields load post-fader sends
-  linked, retaining their channel pan, and pre-fader sends unlinked.
+  send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
+  while they are their defaults. A linked send follows the channel's pan values, stereo panner mode, surround settings
+  and bypass, including their automation; its own settings, including its surround settings, are retained for unlinking.
+  Setting pan, panLeft, panRight, panner or surround while the send remains linked fails with a clear error: unlink
+  first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they moved,
+  stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan and surround settings as
+  they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings);
+  the send's level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never
+  change the dry channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML
+  exports normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML
+  imports send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native
+  entry. The Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially
+  false): it defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing
+  tracks. Older native files without send pan fields load post-fader sends linked, retaining their channel pan, and
+  pre-fader sends unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
@@ -158,12 +159,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   carries its path latency. Pre-fader sends tap after the strip sections, before volume and mute. Post-fader sends tap
   immediately after volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). This
   changes older projects with post-fader inserts: those inserts no longer feed their sends. The dry path is unchanged.
-  Each send applies its own panner and gain; linked panners read the channel pan values from a separate buffer written
-  by the fader every block, without re-sending automation or instrument events. Mono panning produces stereo; stereo
-  offers balance or combined panning; a mono or stereo send into a wider destination has the surround panner, whose
-  node puts out the destination's format, so the destination adds it directly. Sends whose formats differ without the
-  surround panner are converted when the destination sums its inputs, in fixed node order. Independent pan changes
-  glide over 5 ms, retaining their ramps across graph rebuilds.
+  Each send applies its own panner and gain; linked panners read the channel pan and surround values from a separate
+  buffer written by the fader every block, without re-sending automation or instrument events. Mono panning produces
+  stereo; stereo offers balance or combined panning; a mono or stereo send into a wider destination has the surround
+  panner, whose node puts out the destination's format, so the destination adds it directly. Sends whose formats differ
+  without the surround panner are converted when the destination sums its inputs, in fixed node order. Independent pan
+  and surround changes glide over 5 ms, retaining their ramps across graph rebuilds; cue send pan and surround changes
+  glide the same way.
 - **Gains.** `SendStrip` scales the audio by the send's gain from the render snapshot (0 while it is off), gliding from
   the gain of the last block over one block, so switching a send on or changing its level doesn't click; the channel's
   state keeps the gain across graph rebuilds. Each send number has two gains there, so that a send that gets another

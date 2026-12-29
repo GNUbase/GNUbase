@@ -9139,14 +9139,15 @@ namespace gnubase::engine
 			{"description",
 				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
 				"change. Not automatable."}};
-		Json pannerSurroundSchema = Json::object();
+		Json pannerSurroundFields = Json::object();
 		for (const processors::ParameterInfo& info : stripParameters())
 			if (isSurroundPan(info.id) && !isSurroundDecoder(info.id))
 			{
 				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-				pannerSurroundSchema[field.key] =
+				pannerSurroundFields[field.key] =
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
+		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
 		const Json sendsSchema = arraySchema(
 			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 							 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
@@ -9779,18 +9780,20 @@ namespace gnubase::engine
 				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
 				"combined), panLeft/panRight (-1 to 1), linkPan (default false) and, for a destination wider than "
 				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
-				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround). Linked panners "
-				"follow the "
-				"channel's "
-				"pan values and mode; setting pan, panLeft, panRight, panner or surround while linked fails: unlink "
-				"first. "
+				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround; project.get "
+				"leaves "
+				"surround out while they are the defaults). Linked panners follow the channel's pan values, mode, "
+				"surround settings and bypass; setting pan, panLeft, panRight, panner or surround while linked fails: "
+				"unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
 				"to 8) "
 				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1), preFader (before "
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader) and, for a surround "
-				"cue mix, its own surround panner settings in surround (as a send's). A cue send starts "
+				"cue mix, its own surround panner settings in surround (as a send's; project.get leaves surround out "
+				"while "
+				"they are the defaults). A cue send starts "
 				"off, "
 				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
 				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "

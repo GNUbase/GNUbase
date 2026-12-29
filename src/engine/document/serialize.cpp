@@ -2971,7 +2971,7 @@ namespace gnubase::engine
 	Json pannerSurroundToJson(const SurroundPan& settings)
 	{
 		Json json = Json::object();
-		for (size_t i = 0; i < 11; ++i)
+		for (size_t i = 0; i < g_pannerFieldCount; ++i)
 		{
 			const SurroundField& field = g_surroundFields[i];
 			json[field.key] = settings.*field.member;
@@ -2983,7 +2983,7 @@ namespace gnubase::engine
 	{
 		if (!json.is_object())
 			throw std::invalid_argument(name + " must be an object");
-		for (size_t i = 0; i < 11; ++i)
+		for (size_t i = 0; i < g_pannerFieldCount; ++i)
 		{
 			const SurroundField& field = g_surroundFields[i];
 			if (!json.contains(field.key))
