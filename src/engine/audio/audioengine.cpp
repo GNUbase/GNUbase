@@ -1194,6 +1194,7 @@ namespace gnubase::engine
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
+				m_settings.value("audio.externalInstruments") != m_externalInstruments ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
 				(prefetching && !hadPrefetch) ||
@@ -1533,6 +1534,7 @@ namespace gnubase::engine
 		m_listenGains = listenGains();
 		m_deviceOutputs = deviceOutputs();
 		m_externalEffects = m_settings.value("audio.externalEffects");
+		m_externalInstruments = m_settings.value("audio.externalInstruments");
 		m_externalRoundTrip = deviceRoundTrip();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
@@ -1648,6 +1650,7 @@ namespace gnubase::engine
 		attachSlots(snapshot, desc);
 		std::vector<ExternalEffect*> external = externalSlots(desc); // before attachStrips wraps the slots
 		attachMidi(snapshot, desc, generation);
+		std::vector<ExternalInstrument*> externalInstruments = externalInstrumentSlots();
 		attachStrips(snapshot, desc, going);
 		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
@@ -1712,6 +1715,7 @@ namespace gnubase::engine
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
 		program->externalSlots = std::move(external);
+		program->externalInstruments = std::move(externalInstruments);
 		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
 		program->signatures = snapshot.signatures;
@@ -1919,6 +1923,20 @@ namespace gnubase::engine
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
 	{
+		if (channel.type == TrackType::Instrument)
+		{
+			const std::optional<std::string> name = externalInstrumentName(channel.instrument);
+			if (!name)
+				return {};
+			const auto instrument = m_externalInstruments.find(*name);
+			if (instrument == m_externalInstruments.end())
+				return {};
+			const std::string port = instrument->value("midiDevice", std::string());
+			if (port.empty())
+				return {};
+			const auto output = m_deviceOutputs.find(port);
+			return output == m_deviceOutputs.end() ? std::string() : output->second;
+		}
 		const auto device = m_deviceOutputs.find(channel.device);
 		if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
 			channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
@@ -1976,7 +1994,8 @@ namespace gnubase::engine
 		};
 		for (const RenderChannel& channel : snapshot.channels)
 		{
-			const int node = program.graph.find(channel.id);
+			const int sourceNodeIndex = sourceNode(channel.id);
+			const int node = sourceNodeIndex >= 0 ? sourceNodeIndex : program.graph.find(channel.id);
 			const std::string own = midiOutputPort(channel);
 			attach(channel.id, node, own, nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
@@ -2081,6 +2100,8 @@ namespace gnubase::engine
 				std::string reason = "failed";
 				if (externalEffectName(slot.plugin))
 					reason = "externalEffect";
+				else if (externalInstrumentName(slot.plugin))
+					reason = "externalInstrument";
 				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
 					reason = "safeMode";
 				else if (problem.unknown || status == "unavailable")
@@ -2387,7 +2408,8 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			if (channel.instrumentSlot)
-				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true,
+					nullptr, externalInstrumentSetup(channel.instrumentSlot->plugin)});
 			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
 			{
@@ -2730,6 +2752,7 @@ namespace gnubase::engine
 					sampler->setModulationValues(channel.instrumentParameters, tempo);
 				}
 				instrument.sources = from;
+				instrument.channel->playsToPort(!midiOutputPort(channel).empty());
 				processor = instrument.channel;
 				// Its drum sounds on an output of their own leave for it before its instrument gets them.
 				if (const auto sounds = soundEvents.find(channel.id); sounds != soundEvents.end())
@@ -4146,6 +4169,8 @@ namespace gnubase::engine
 		transport.generation = program.generation;
 		for (ExternalEffect* effect : program.externalSlots)
 			effect->setInputs(block.inputs, format.inputChannels);
+		for (ExternalInstrument* instrument : program.externalInstruments)
+			instrument->setInputs(block.inputs, format.inputChannels);
 		m_prefetch->begin(program.graph, transport, block.frames, program.sampleRate);
 		program.graph.process(block.frames, transport, m_workers.get());
 		// Where external sync or Ableton Link may move playback, nothing runs ahead.
@@ -4985,7 +5010,9 @@ namespace gnubase::engine
 		m_midiLatency.store(
 			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
 			std::memory_order_relaxed);
-		if (m_programs && !m_programs->latest().externalSlots.empty() && deviceRoundTrip() != m_externalRoundTrip)
+		if (m_programs &&
+			(!m_programs->latest().externalSlots.empty() || !m_programs->latest().externalInstruments.empty()) &&
+			deviceRoundTrip() != m_externalRoundTrip)
 			rebuild();
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
@@ -6194,6 +6221,7 @@ namespace gnubase::engine
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
 		registerExternalEffectCommands(engine);
+		registerExternalInstrumentCommands(engine);
 	}
 
 	void AudioEngine::sent(bool accepted)

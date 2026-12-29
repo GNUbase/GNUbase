@@ -25,6 +25,7 @@
 namespace gnubase::engine
 {
 	struct ExternalEffectSetup;
+	struct ExternalInstrumentSetup;
 }
 
 namespace gnubase::engine::plugins
@@ -59,6 +60,8 @@ namespace gnubase::engine::plugins
 			// For a slot with an external effect (#1867) that is set up: how it meets the device; a change makes a new
 			// instance. Without it such a slot is unavailable.
 			std::shared_ptr<const ExternalEffectSetup> external = nullptr;
+			// The same for an instrument track whose instrument is an external instrument that is set up.
+			std::shared_ptr<const ExternalInstrumentSetup> externalInstrument = nullptr;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is

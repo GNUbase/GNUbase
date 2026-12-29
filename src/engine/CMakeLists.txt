@@ -302,6 +302,7 @@ add_library(gnubase-engine STATIC
 	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
+	audio/externalinstruments.cpp audio/externalinstruments.h
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
 	audio/linksession.cpp audio/linksession.h
