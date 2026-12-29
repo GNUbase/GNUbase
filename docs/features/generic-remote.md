@@ -57,9 +57,11 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   `maxValue`. `pickup` holds an absolute change back until the control reaches the parameter's value from the side it
   started on. `toggle` switches the parameter between its minimum and maximum on each message; `pushButton` ignores
   messages with value 0, so a button's release doesn't act (with both, press and release together make one toggle,
-  p. 1093). A command assignment runs its command for each message, or only for those with a value other than 0 with
-  `pushButton`. `notAutomated` sets the parameter without writing automation (`parameter.set` with `automate` false,
-  p. 1093).
+  p. 1093). `relative`, `toggle` and `pickup` start from what the screen and the feedback show: the value that the
+  automation plays (`ProjectModel::playedValue`, and `midiFaderPosition` for a MIDI track's volume and pan), or else the
+  parameter's own; linked channels move from there too. A command assignment runs its command for each message, or only
+  for those with a value other than 0 with `pushButton`. `notAutomated` sets the parameter without writing automation
+  (`parameter.set` with `automate` false, p. 1093).
 - **Lights sent back** (#3084). A device that sends back what it receives doesn't run a command again when its light
   goes on: for 100 ms after a value other than 0 went to a command's control, one message with that same value is
   ignored for each light sent, by all controls with that status, channel and address. Any other message of that control
@@ -121,6 +123,9 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   the setup that Apply and OK send whole; Learn, Import and Export send it first, since the engine learns into its own
   setup and exports that. While the engine doesn't have the copy, because a number is wrong or the engine refused it,
   the page keeps it, so that it can be corrected.
+- **Controller surfaces** ([controller-surfaces.md](controller-surfaces.md)) are the other way to use a MIDI controller:
+  a Lua script describes the device, and its controls have mapping pages. They follow the focused track of
+  `genericRemote.focus` too.
 - **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
   protocols (the Mackie Control's devices, channel set, faders, V-pots, channel and transport buttons are in
   [mackie-control.md](mackie-control.md)). Transmit shows nothing for Control Room functions.

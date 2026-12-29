@@ -319,6 +319,12 @@ namespace gnubase::ui
 		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
+		// The strip's processing and send sections, empty, with their controls' markup by section in contents. A
+		// section gets them in fillSections once it is shown: RmlUi updates, styles and lays out hidden elements too,
+		// so controls nobody sees would cost every frame time (#3177). sectionsWait tells whether a shown one waits.
+		std::string stripSections(const MixerChannel& channel, std::map<std::string, std::string>& contents) const;
+		bool sectionsWait() const;
+		void fillSections(Rml::Element& strip, const MixerChannel& channel);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
 		// A strip's fader and one of its toggles, as the automation plays them if it does.
 		void showFader(Rml::Element& strip, const MixerChannel& channel);
@@ -545,7 +551,8 @@ namespace gnubase::ui
 		int m_historyDragTo = 0;
 		float m_historyMouse = 0.0F;
 		std::vector<float> m_historyMiddles;
-		std::map<uint64_t, Rml::Element*> m_stripOf; // by channel id, while m_strips lives
+		std::map<uint64_t, Rml::Element*> m_stripOf;          // by channel id, while m_strips lives
+		std::map<uint64_t, std::set<std::string>> m_unfilled; // the sections still without controls, by channel id
 		MeterReader& m_meterReader;
 		std::shared_ptr<std::vector<uint64_t>> m_metered; // the channels whose strips have meters
 		bool m_loading = false;

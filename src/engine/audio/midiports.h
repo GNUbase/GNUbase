@@ -3,6 +3,7 @@
 
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/events.h"
+#include "engine/midi/controllersurfaces.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/mpeoutput.h"
 #include "engine/schema.h"
@@ -210,6 +211,8 @@ namespace gnubase::engine
 									// (#194) and the Mackie Control devices (#194) any channel message, then with
 									// controller and value as its two data bytes
 			bool mackie = false;    // it came from a Mackie Control device's input (#194)
+			bool surface = false;   // it came from a controller surface's input (#193)
+			bool remote = false;    // the quick controls' or the generic remote's input takes it
 		};
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the track quick
 		// controls' remote control, or "" for none. Lists and opens the port, also when it is hidden.
@@ -221,6 +224,8 @@ namespace gnubase::engine
 		// Command thread: the same for the Mackie Control devices, which get every channel message of their inputs
 		// (#194); the keys are the devices' inputs, "" for none, in the devices' order.
 		void setMackieControlInputs(const std::vector<std::string>& keys);
+		// Command thread: the same for the controller surfaces (#193), at most as many as m_controllerSurfacePorts.
+		void setControllerSurfaceInputs(const std::vector<std::string>& keys);
 		// Command thread: the next message that came in on a remote input, a control change of the quick controls' or
 		// every channel message of the generic remote's. False if there is none.
 		bool takeRemoteControl(RemoteControlEvent& event) { return m_remoteControls.tryPop(event); }
@@ -402,7 +407,8 @@ namespace gnubase::engine
 		bool sendControl(const Json& parameters);
 		bool setParameter(const std::string& name, const Json& device, const std::string& node,
 			const std::string& parameter, int value);
-		bool recall(const std::string& name, const std::string& snapshotName);
+		// The snapshot of the folder (empty for the top level) and name; throws if there is none.
+		bool recall(const std::string& name, const std::string& folder, const std::string& snapshotName);
 		// The values that the device, or one node and those below it, has now, as a snapshot without a name.
 		Json snapshot(const std::string& name, const std::string& node) const;
 
@@ -508,6 +514,9 @@ namespace gnubase::engine
 		// Command thread: the Mackie Control devices' input keys (#194); audio thread: their chordPadPortHashes.
 		std::vector<std::string> m_mackieControlKeys;
 		std::array<std::atomic<uint64_t>, 8> m_mackieControlPorts{};
+		// The same of the controller surfaces (#193).
+		std::vector<std::string> m_controllerSurfaceKeys;
+		std::array<std::atomic<uint64_t>, midi::g_maxControllerSurfaces> m_controllerSurfacePorts{};
 		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // remote messages, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.

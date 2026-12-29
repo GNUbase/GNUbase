@@ -584,6 +584,12 @@ namespace gnubase::engine
 			m_remoteFeedback.push_back(std::move(send));
 		}
 		void sendRemoteFeedback(CommandContext& context) const;
+		// The track that the remote controls' functions of the focused track act on (genericRemote.focus), 0 for none.
+		// It may be gone.
+		void setRemoteFocus(ObjectId track) { m_remoteFocus = track; }
+		ObjectId remoteFocus() const { return m_remoteFocus; }
+		// What the automation plays of a channel's parameter, as automation.values last announced it, or nothing.
+		std::optional<double> playedValue(ObjectId channel, const Json& target) const;
 		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
 		// automation.values last announced it, else the static value. named is the parameter's target as
 		// parameter.list names it; nothing for one the channel lacks, such as a MIDI channel's volume and pan.
@@ -1021,6 +1027,7 @@ namespace gnubase::engine
 		std::function<bool(const std::string&, const audio::MidiMessage&)> m_midiOutput; // setMidiOutput
 		std::function<bool(const std::string&)> m_mediaTagCheck;                         // setMediaTagCheck
 		std::vector<std::function<void(CommandContext&)>> m_remoteFeedback;              // addRemoteFeedback
+		ObjectId m_remoteFocus = 0;                                                      // setRemoteFocus
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -1137,6 +1144,9 @@ namespace gnubase::engine
 		// when nothing changed, true when a lane did.
 		std::optional<bool> applyPluginChanges(
 			Project& project, CommandContext& context, const Json& parameters, const Json& transport);
+		// The same for one parameter of the slot, with its changes.
+		std::optional<bool> applyParameterChanges(Project& project, CommandContext& context, ObjectId slotId,
+			uint32_t parameter, const Json& changes, const Json& transport);
 		// Applies the plugin changes that waited on the audio thread, before a stop or jump punches the passes out, so
 		// that they join the pass that command ends (#70). transport is the state to punch a pass out by; returns
 		// whether any lane changed. Does nothing and returns false without new changes.

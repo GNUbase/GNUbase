@@ -953,6 +953,7 @@ namespace gnubase::engine
 		m_layerDirect = {};
 		m_layerFed = {};
 		m_fedPedals = {};
+		m_layerPedals = {};
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -1448,6 +1449,16 @@ namespace gnubase::engine
 							 const RunningEffect& running, const graph::EventBuffer& in, graph::EventBuffer& to)
 		{ return runEffect(running, in, to, context.frames, context.transport); };
 		graph::EventBuffer* played = &m_own;
+		// The key switches go past the inserts, which would make chords of them or arpeggiate them.
+		const bool switches = sequence.inputCount < sequence.insertCount &&
+			std::any_of(m_own.begin(), m_own.end(), [](const graph::ProcessEvent& event) { return event.keySwitch; });
+		if (switches)
+		{
+			m_chainA.clear();
+			m_chainA.merge(m_own);
+			m_chainA.removeIf([](const graph::ProcessEvent& event) { return event.keySwitch; });
+			played = &m_chainA;
+		}
 		bool changes = false; // an insert started to fail or processes again: those after it start afresh
 		for (size_t i = sequence.inputCount; i < sequence.insertCount; ++i)
 		{
@@ -1455,6 +1466,16 @@ namespace gnubase::engine
 			if (changes)
 				sequence.effects[i].effect->startAfresh();
 			changes = run(sequence.effects[i], *played, to) || changes;
+			played = &to;
+		}
+		if (switches)
+		{
+			// Before the notes at one sample, as in m_own.
+			graph::EventBuffer& to = played == &m_chainA ? m_chainB : m_chainA;
+			to.clear();
+			to.merge(m_own);
+			to.removeIf([](const graph::ProcessEvent& event) { return !event.keySwitch; });
+			to.merge(*played);
 			played = &to;
 		}
 		if (changes)
@@ -1631,7 +1652,8 @@ namespace gnubase::engine
 
 		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
 		// A chase still to send in the old sequence is found again in the new one, its parameters left out (#2331).
-		const bool rechase = sequenceChanged && m_chasePending;
+		// So are the values that a layer didn't get while its source was muted, the pedals above all.
+		const bool rechase = sequenceChanged && (m_chasePending || (m_layerMuted && !sequence.layerMuted));
 		// A routed MIDI track's chase goes to its strip alone (MidiSequence::chaseIntoStrip), at the jump's offset,
 		// or the rest of it that didn't fit at the start of the next block.
 		m_stripChase->clear();
@@ -2407,6 +2429,7 @@ namespace gnubase::engine
 			{
 				graph::ProcessEvent note = noteEvent(graph::ProcessEvent::Type::NoteOn,
 					static_cast<uint16_t>((channel * 128) + (output.data1 % 128)), offset);
+				note.keySwitch = true;
 				note.velocity = midi::velocityFromMidi1(static_cast<uint8_t>(output.data2));
 				send(note);
 				note.type = graph::ProcessEvent::Type::NoteOff;
@@ -2447,11 +2470,14 @@ namespace gnubase::engine
 	graph::ProcessEvent MidiSequencer::soundingEvent(
 		graph::ProcessEvent::Type type, uint16_t index, uint32_t offset) const noexcept
 	{
-		if (index < g_notes)
-			return noteEvent(type, index, offset);
-		const RoutedNote& note = m_routed[index - g_notes];
-		graph::ProcessEvent event = noteEvent(type, static_cast<uint16_t>((note.channel * 128) + note.pitch), offset);
-		event.output = note.output;
+		graph::ProcessEvent event = noteEvent(type, index < g_notes ? index : uint16_t{0}, offset);
+		if (index >= g_notes)
+		{
+			const RoutedNote& note = m_routed[index - g_notes];
+			event = noteEvent(type, static_cast<uint16_t>((note.channel * 128) + note.pitch), offset);
+			event.output = note.output;
+		}
+		event.keySwitch = m_keySwitches[index];
 		return event;
 	}
 
@@ -2474,6 +2500,8 @@ namespace gnubase::engine
 			return false;
 		if (note.output != 0)
 			m_routed[index - g_notes] = {note.output, note.pitch, note.channel};
+		m_keySwitches[index] = note.keySwitch;
+		m_layeredNotes[index] = note.layered;
 		graph::ProcessEvent event = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
 		event.velocity = note.velocity;
 		event.attributeType = note.attributeType;
@@ -2582,6 +2610,19 @@ namespace gnubase::engine
 			m_sounding[kept++] = index;
 		}
 		m_soundingCount = kept;
+	}
+
+	void MidiSequencer::endLayered(uint32_t offset, graph::EventBuffer& out) noexcept
+	{
+		for (size_t i = 0; i < m_soundingCount;)
+		{
+			const uint16_t index = m_sounding[i];
+			if (m_layeredNotes[index] && noteOff(index, offset, out)) // removes it from m_sounding
+				continue;
+			if (m_layeredNotes[index])
+				m_ends[index] = g_now; // no room: in the next block
+			++i;
+		}
 	}
 
 	InstrumentChannel::InstrumentChannel(
@@ -2770,8 +2811,24 @@ namespace gnubase::engine
 			{
 				releaseLayer(m_layerPlayed, m_input);
 				sequence.feeder->m_jumps = m_jumps; // it plays on where this one is, without a jump to chase after
+				// After the mute button it chases what went on meanwhile (playOwn's rechase).
+				sequence.feeder->m_chasePending = m_layerMuted && !sequence.layerMuted;
 			}
 		}
+		if (sequence.layerMuted)
+		{
+			// The source's button mutes its automation lanes too, which leave the pedals as they are: those go up once,
+			// past the inserts as the lanes play them. The chase then sends where the layer's own parts have them.
+			m_direct.nextSource();
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (size_t control = 0; control < m_layerPedals.size(); ++control)
+					if ((m_layerPedals.at(control) & (1U << channel)) != 0)
+					{
+						m_direct.addEnd(controlAtRest(control, channel, 0));
+						m_chasePending = true;
+					}
+		}
+		m_layerPedals = sequence.layerPedals;
 		if (m_layerSource == nullptr)
 			return;
 		if (!sequence.feeder) // else what is played into the source comes through it
@@ -2799,6 +2856,17 @@ namespace gnubase::engine
 			releaseLayer(m_layerFed, out); // the one that goes can't end them
 			m_fedBy = sequence.feeder.get();
 			m_fedMuted = false;
+		}
+		m_layerMuted = sequence.layerMuted;
+		if (m_layerMuted)
+		{
+			// The source's button mutes it: what its parts hold here goes, as on a MIDI track's strip.
+			out.nextSource();
+			endLayered(0, out);
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (size_t control = 0; control < m_fedPedals.at(channel).size(); ++control)
+					if (std::exchange(m_fedPedals.at(channel).at(control), 0U) != 0)
+						out.addEnd(controlAtRest(control, channel, 0));
 		}
 		if (!sequence.feeder)
 			return;
@@ -2843,7 +2911,12 @@ namespace gnubase::engine
 				return;
 			m_fedMuted = muted;
 			if (muted)
+			{
 				releaseLayerNotes(m_layerFed, offset, out);
+				// Those from before the feeder came. ponytail: one whose own end is in this block, after the mute,
+				// has its note-off there already, so it ends up to a block late.
+				endLayered(offset, out);
+			}
 			for (uint8_t channel = 0; channel < 16; ++channel)
 				for (size_t control = 0; control < m_fedPedals.at(channel).size(); ++control)
 					if (const uint32_t value = m_fedPedals.at(channel).at(control); midi::controllerToMidi1(value) != 0)

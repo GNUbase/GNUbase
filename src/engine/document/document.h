@@ -1595,6 +1595,19 @@ namespace gnubase::engine
 			std::tie(b.active, b.changeVelocities, b.volume, b.controller, b.levels);
 	}
 
+	// An audio track's extension (docs/features/extensions.md, reference manual p. 706): the plugin's id and name, or
+	// empty for none.
+	struct TrackExtension
+	{
+		std::string plugin;
+		std::string name;
+	};
+
+	inline bool operator==(const TrackExtension& a, const TrackExtension& b)
+	{
+		return a.plugin == b.plugin && a.name == b.name;
+	}
+
 	struct Track
 	{
 		ObjectId id = 0;
@@ -1671,6 +1684,9 @@ namespace gnubase::engine
 		// with a group channel uses the channel's buttons instead.
 		bool mute = false;
 		bool solo = false;
+		// Audio tracks: the extension that each of their events has (#185). Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		TrackExtension extension = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -2943,6 +2959,14 @@ namespace gnubase::engine
 	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
 	time::Samples delaySamples(const Project& project, const Channel& channel);
 
+	// The tick that plays delay samples after another one, or before it if delay is negative: at any tempo the same
+	// time later. It can lie before the project's start, where nothing plays.
+	time::Ticks delayedTicks(const Project& project, time::Ticks tick, time::Samples delay);
+
+	// By how many samples a delay moves a note that starts at a tick: not to before the project's start, where the
+	// note plays with its whole length.
+	time::Samples noteDelay(const Project& project, time::Ticks start, time::Samples delay);
+
 	// The project's video tracks (#198), in track list order from top to bottom.
 	std::vector<ObjectId> videoTracks(const Project& project);
 
@@ -3577,12 +3601,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

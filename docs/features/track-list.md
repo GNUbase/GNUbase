@@ -315,7 +315,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   with one `trackLayout.set` when they changed: they are the project's, like the heights, and every set that changes
   something advances the project's revision, which makes it count as modified (#991). A set that fails, such as one
   that names a track another client removed before the list heard of it, changes nothing in the project, and the list
-  reads `trackLayout.get` again and shows what the project has (#1131). The list also hears of the fold states that
+  reads `trackLayout.get` again and shows what the project has (#1131). While a set of its own is on its way, the list
+  keeps its folders as they are: an event from before that set would take the later change back (#3191). The list also hears of the fold states that
   undo and redo bring back with a track (`trackLayout.changed`, #1131).
 - **Another project** (#491): the list follows `trackLayout.changed` and, on `project.reset` (`project.new`,
   `project.load`), takes the new project's heights and folded folders from `trackLayout.get` and drops the old ones,
@@ -416,6 +417,11 @@ The dialog's static text, its Lua-built control names and preset entries and the
 controls the track list and the preview draw come from the string table ([localization.md](localization.md))
 (`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
 data and every track type in pseudo mode.
+
+The track list's rows, controls, automation rows, menus and meters take their text from the string table
+([localization.md](localization.md)): the track, version, preset, marker, chain, instrument, program, port, device and
+parameter names stay user data, and the undo step names come from `undo.*`. `tests/tracklist_tests.cpp` audits them in
+pseudo mode.
 
 ## Not yet
 

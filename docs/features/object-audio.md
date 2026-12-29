@@ -6,15 +6,19 @@ objects is in [surround.md](surround.md), the render behind the export in [mixdo
 
 ## Object structure
 
-The project keeps the ADM object structure (`AdmStructure` in `src/engine/document/document.h`): one bed at most and
-up to 128 audio objects, in the order they were added (pp. 837, 839), with the object groups available. Each item is an
+The project keeps the ADM object structure (`AdmStructure` in `src/engine/document/document.h`): one bed at most and up
+to 128 audio objects, in the order they were added (pp. 837, 839), with the object groups available. Each item is an
 `AdmObject`: `id` (the item's id in the project), `bed` (true for the bed), `name`, `track` (its source track, any
 audio, group or instrument track, or 0 for none), `group` (one of the structure's groups, or empty for none) and
 `objectId` (the ID a renderer uses, from 1 to 128, unique in the structure). The default groups are Dialog, Music,
-Effects and Narration (p. 852). An item's source track must be an audio, group or instrument track with a channel,
-and no two items share one. Adding items gives them the lowest free object ID; objects are named `Object N`, one more
-than the number of audio objects, skipping a name in use, and the bed is `Bed`. Edits are undo steps, saved with the
-project in `gnubase.json` (`adm`), and announce `adm.changed` with the whole structure, which `project.get` has too.
+Effects and Narration (p. 852). An item's source track must be an audio, group or instrument track with a channel, and
+no two items share one. Adding items gives them the lowest free object ID that leaves out the inputs the other items
+take and has room for the item's own source: the bed takes one input per speaker of its format, a stereo source two and
+a mono one (pp. 837, 844). Changing an item's source moves its ID to the lowest one where its inputs fit if they no
+longer do. An ID set by hand checks only that it is free; the export refuses inputs that overlap or pass 128, also after
+a source track's format changes. Objects are named `Object N`, one more than the number of audio objects, skipping a
+name in use, and the bed is `Bed`. Edits are undo steps, saved with the project in `gnubase.json` (`adm`), and announce
+`adm.changed` with the whole structure, which `project.get` has too.
 
 The commands, in `src/engine/document/admstructure.cpp`:
 
@@ -41,9 +45,19 @@ usable get the lowest free ones, and entries over the limit or without a free ID
 sample rate, as a cancellable job. It renders with `mixdown.export`'s private render: the bed as it plays, and the
 objects from its render point `fader`, after the fader and the mute and before the panner. A bed is stereo, LRC, 5.0,
 5.1, 7.0, 7.1, 7.0.2 or 7.1.2 (p. 839). Each mono object takes a file channel after the bed's; a stereo channel becomes
-two objects, `<name> L` and `<name> R`, each with its own position. There can be 128 (p. 837). An object whose channel
-plays into the bed is refused, since the file would have it twice, and so is one with a plugin in a post-fader slot
-that is active and not bypassed, since the file would lack it. The file's folder is created if needed.
+two objects, `<name> L` and `<name> R`, each with its own position. There can be 128 objects (p. 837), and the bed and
+objects together take at most 128 renderer inputs (p. 838): the bed one per speaker and each object one per file
+channel, so a ten-channel bed leaves 118 objects. An object whose channel plays into the bed is refused, since the file
+would have it twice, and so is one with a plugin in a post-fader slot that is active and not bypassed, since the file
+would lack it. The file's folder is created if needed.
+
+With `structure` true, no `bed` or `objects` are given, and the bed and objects of the object structure saved with the
+project are exported from their source tracks and names. Each item's `objectId` is the renderer input of its first
+channel (p. 837): the bed takes one input per speaker of its format and a stereo source two, the inputs after the object
+ID, as each channel of a source track has an individual object ID (p. 844). The bed's channels come first in the file,
+then the objects in object ID order; without the structure, renderer inputs are numbered from 1 in file order. An item
+without a source track is refused, and so are renderer inputs that pass 128 or overlap another item's. Everything
+`adm.export` refuses for its parameters is refused here too.
 
 Positions are the room of the surround panner, ADM's cartesian one, so `pan`, `front` and `height`, with a stereo
 channel's `width` and `rotation`, are the object's X, Y and Z. They follow their automation in blocks of 10 ms, between
@@ -52,8 +66,9 @@ for many objects. A step in the automation so takes up to 10 ms. `panBypass` put
 
 The `axml` chunk (`src/engine/audio/admdocument.h`) has the Audio Definition Model of ITU-R BS.2076-2: a programme with
 one content, an audio object for the bed (type DirectSpeakers, with BS.2051's speaker labels) and for each object (type
-Objects), with their pack, channel, stream and track formats, all defined in the file. The `chna` chunk (BS.2088) ties
-each file channel to its track, format and pack. Files over 4 GB are RF64, as other exports.
+Objects), with their pack, channel, stream and track formats, all defined in the file. Each audio object's ID is `AO_`
+plus 0x1000 and its renderer input in hex, so the inputs follow the structure's object IDs. The `chna` chunk (BS.2088)
+ties each file channel to its track, format and pack. Files over 4 GB are RF64, as other exports.
 
 ## ADM authoring window
 
@@ -71,17 +86,22 @@ value again, even when making the rows again removes the focused row. The engine
 refuses. The script follows `adm.get`, `adm.changed`, `project.reset` and track events, including `track.moved` and
 `track.reordered`, keeping the rows and their fields in place when only values change so a focused field stays, and
 refilling a row's lists only when its tracks, their names, their order or the groups change. Track and group names in
-the lists are marked `data-i18n-user`.
+the lists are marked `data-i18n-user`. Export ADM File opens the OS's save dialog for a `.wav` file and runs
+`adm.export` with `structure` true for the saved object structure, showing a refusal of the command in the message; a
+job that fails later shows its progress with Cancel and its error in the project window.
 
 ## Checks
 
 - `tests/adm_tests.cpp`: the object structure's commands, refusals, events, undo and redo, groups, names, source tracks,
   saving and loading, a removed source track, the 128-object and object-ID limits, a loaded structure's repairs, a bed
-  and mono and stereo objects exported with their audio, `chna` entries, ids that all refer to something, speaker
-  labels and positions, automated positions in blocks that meet, joining blocks, and what is refused.
+  and mono and stereo objects exported with their audio, `chna` entries, ids that all refer to something, speaker labels
+  and positions, automated positions in blocks that meet, joining blocks, what is refused, the 128 renderer-input limit
+  for the bed and objects together, automatic object IDs that leave room for beds and stereo sources, an object ID
+  moving when its source becomes wider, and exporting the saved structure with the object IDs of its renderer inputs and
+  its refusals.
 - `tests/adm_ui_tests.cpp`: the ADM authoring window opened by `window.admAuthoring`, with Create Objects from Selected
   Tracks and Apply Source Track Name, Source Track, Object Group and Object ID choices with a refused ID's message,
-  through the UI automation API.
+  Export ADM File with the OS's save dialog and a refused structure's message, through the UI automation API.
 - `tests/lua/ui/adm.lua`: the window's list adding, renaming and removing objects and the bed, a name typed letter by
   letter and undone once, an empty name refused, an object ID of two digits whose first digit is in use, a focused Name
   or Object ID field following an undo elsewhere without setting its old value again, also when the rows are made again
@@ -93,6 +113,6 @@ The setup assistant (pp. 840–842); importing ADM files (p. 1547); the renderer
 trims, downmix and binaural settings and their metadata (pp. 845–852); object size, zones and speaker snap (p. 854),
 also in the exported metadata; objects from surround channels (p. 845); external renderers over object busses, the
 object bus column and auto-connect; the Open/Close Source Track Panner column, the Object Group Editor dialog and the
-Settings dialogs (pp. 851–853); Export ADM File in the window and exporting the saved object structure, including how
-beds and stereo sources, which take several renderer inputs, are numbered, as `adm.export` still takes its bed and
-objects parameters.
+Settings dialogs (pp. 851–853); multi-objects from sources with more than two channels (p. 844); the object groups and
+other window settings in the ADM file; choosing a source track doesn't take its signal out of the bed (p. 838), so an
+object whose track still plays into the bed's group is refused at the export.

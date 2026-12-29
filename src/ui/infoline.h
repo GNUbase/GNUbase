@@ -5,6 +5,7 @@
 #include "ui/clickpatterneditor.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/extensionchoices.h"
 #include "ui/markers.h"
 #include "ui/timeformat.h"
 #include "ui/widgetutils.h"
@@ -39,8 +40,9 @@ namespace gnubase::ui
 	// Fills an element with the info line of the event display's selected events and parts: the first one's name,
 	// start, end and length in the ruler's time format (<textdisplay field="start">), an audio event's volume
 	// (<valuefield field="volume">) and whether its phase is inverted (button[field=invertPhase]), and mute and lock
-	// (toggle buttons), a MIDI part's or an audio event's transpose
-	// (with what the project root key adds, rootKeyTranspose, in brackets), a MIDI part's velocity, the root key
+	// (toggle buttons), an audio event's extension (<select field="extension">, #185), a MIDI part's or an audio
+	// event's transpose (with what the project root key adds, rootKeyTranspose, in brackets), a MIDI part's velocity,
+	// the root key
 	// (<select field="rootKey">) and Global Transpose (a toggle button, checked for Independent) of a MIDI part, an
 	// audio event or an audio part's events, from event.get. The element has the class empty without a selection and
 	// multiple with more than one selected. Edits go to every selected event or part as one undo step
@@ -84,6 +86,13 @@ namespace gnubase::ui
 		void followSignatures(std::function<std::vector<int64_t>()> selection)
 		{
 			m_signatureSource = std::move(selection);
+		}
+
+		// What a choice in the Extension field runs (pp. 703-705): with a plugin's id, "" for No Extension or
+		// g_permanentExtension for Make Extension Permanent.
+		void setExtension(std::function<void(const std::string& choice)> choose)
+		{
+			m_chooseExtension = std::move(choose);
 		}
 
 	private:
@@ -139,6 +148,7 @@ namespace gnubase::ui
 		// Shows the selection's values in the fields; changes the fields send meanwhile are no edits.
 		void show();
 		void showFields();
+		void showExtension(uint64_t event);
 		// Edits the selected events; gesture is the value field's (ValueControl), 0 for others.
 		void edit(const std::string& field, const std::string& text, float number, int gesture = 0);
 		void showMarkers();
@@ -253,5 +263,7 @@ namespace gnubase::ui
 		bool m_showsSignatures = false;                         // the time signature events' selection changed last
 		ClickPatternEditor m_clickEditor{m_binding, m_strings}; // on the event shown's own pattern
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+		std::function<void(const std::string& choice)> m_chooseExtension;
+		ExtensionChoices m_extensions{m_binding, [this] { m_loads = 0; }}; // update shows them
 	};
 }

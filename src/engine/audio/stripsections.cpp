@@ -184,7 +184,7 @@ namespace gnubase::engine
 			if (id == StripParameter::PreGain)
 				m_gain.set(event.parameterValue, event.ramp);
 			else
-				setStripValue(m_values, id, event.parameterValue);
+				setStripValue(pre ? m_preValues : m_postValues, id, event.parameterValue);
 		}
 		if (at < frames)
 			render(at, frames);
@@ -192,7 +192,7 @@ namespace gnubase::engine
 
 	void StripSections::applyPre() noexcept
 	{
-		const ChannelSections& settings = m_values;
+		const ChannelSections& settings = m_preValues;
 		if (!m_freshPre && samePre(settings, m_appliedPre))
 			return;
 		const ChannelSections& old = m_appliedPre;
@@ -211,7 +211,7 @@ namespace gnubase::engine
 
 	void StripSections::applyPost() noexcept
 	{
-		const ChannelSections& settings = m_values;
+		const ChannelSections& settings = m_postValues;
 		if (!m_freshPost && samePost(settings, m_appliedPost))
 			return;
 		const ChannelSections& old = m_appliedPost;
@@ -312,7 +312,7 @@ namespace gnubase::engine
 			[&](uint32_t begin, uint32_t end)
 			{
 				applyPost();
-				const ChannelSections& settings = m_values;
+				const ChannelSections& settings = m_postValues;
 				crossfade(m_gate, m_gateWet, audio, channels, begin, end, measureFrom);
 				crossfade(m_compressor, m_compressorWet, audio, channels, begin, end, measureFrom);
 				if (settings.gate.on)
@@ -336,7 +336,7 @@ namespace gnubase::engine
 			});
 		// A module that is off at the block's end has no reading.
 		const std::array<bool, StripModuleCount> on = {
-			m_values.gate.on, m_values.compressor.on, m_values.limiter.on && lookAhead};
+			m_postValues.gate.on, m_postValues.compressor.on, m_postValues.limiter.on && lookAhead};
 		for (size_t i = 0; i < on.size(); ++i)
 			if (!on[i])
 				reductions[i] = -1.0f;

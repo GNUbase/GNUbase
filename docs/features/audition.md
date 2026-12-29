@@ -90,10 +90,11 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 
 ## How it plays
 
-- Straight to the main mix's device ports, past the track's channel: its fader, pan, mute and effects don't apply,
-  as the reference has it without a control room (p. 252). A mono clip plays on every channel of the main mix, the
-  other clips one to one. With the control room ([control-room.md](control-room.md)) its monitors
-  play them; its own audition level comes later.
+- Straight to the main mix's device ports, past the track's channel: its fader, pan, mute and effects don't apply, as
+  the reference has it without a control room (p. 252). A mono clip plays on every channel of the main mix, the other
+  clips one to one. With the control room ([control-room.md](control-room.md)) its monitors play them, or its phones
+  channel when Use Phones Channel as Preview Channel (`audio.controlRoomPhonesPreview`) is on; its own audition level
+  comes later.
 - **Without the transport.** Auditioning never starts, stops or moves it; while the transport plays, both sound.
 - A media file plays as a playlist of its own: one entry with the whole file from the project's sample 0, so that
   positions in its frames are converted to the project's sample rate, at which it plays.
@@ -130,8 +131,9 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in
-  the middle of a block, and not before or without an end; an audition that replaced one before its end not ended by
-  the first's end; several tracks played together, sample by sample, and the errors of `tracks`.
+  the middle of a block, and not before or without an end, and also with no output bus; an audition that replaced one
+  before its end not ended by the first's end; several tracks played together, sample by sample, and the errors of
+  `tracks`.
 - `tests/audioparteditor_ui_tests.cpp`: the Audition button unchecking when its section has played, and playing the
   tracks of the events selected on two tracks.
 - `tests/playback_tests.cpp`: auditioning on the dummy device plays exactly the track's samples from the position, and

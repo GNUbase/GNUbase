@@ -839,6 +839,20 @@ namespace gnubase::engine::settings
 					"what "
 					"each of them plays at which level.",
 					controlRoomSchema(), Json::object()},
+				{"audio.controlRoomExclusiveMonitorPorts",
+					"Exclusive Device Ports for Monitor Channels (reference manual pp. 521, 1625): while on, monitor "
+					"channels cannot share their device ports with each other, as they otherwise can; setting a port "
+					"takes it from the other control room channels, monitors included.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPhonesPreview",
+					"Use Phones Channel as Preview Channel (reference manual pp. 522, 1625): while on and the control "
+					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
+					"of the control room channel's monitors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomShowVolume",
+					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
+					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
+					Json{{"type", "boolean"}}, true, true},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",
@@ -887,6 +901,13 @@ namespace gnubase::engine::settings
 					"back once the lost device returns. With default, a device that the windowed app can't open when "
 					"it starts gives way to its backend's default device too, instead of the dummy device.",
 					Json{{"type", "string"}, {"enum", {"none", "default", "dummy"}}}, "none"},
+				{"audio.prefetch",
+					"Anticipative processing (reference manual pp. 1591-1592): off, or how far ahead of the device "
+					"the inserts of audio tracks that aren't monitored or record-enabled are processed, on threads of "
+					"their own. The higher the level, the fewer dropouts, but the later a changed parameter is heard: "
+					"by 2, 4, 8 and 16 blocks of 512 frames at 48 kHz (audio.get's prefetch has the latencies). "
+					"extra is for big projects with many heavy plugins. A new level applies while playing.",
+					Json{{"type", "string"}, {"enum", {"off", "low", "normal", "high", "extra"}}}, "off"},
 				{"audio.preRecordSeconds",
 					"Audio pre-record: how many seconds of input from before recording starts go into the files of "
 					"record-enabled audio tracks, 0 to 60 (0: none). The events start where recording started; "
@@ -1309,6 +1330,10 @@ namespace gnubase::engine::settings
 				{"midi.exportAutomation",
 					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
 					"MIDI controller events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportDelay",
+					"Export includes Delay (reference manual p. 1612): File > Export > MIDI File writes the events "
+					"where the tracks' delays play them.",
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.exportInspectorPatch",
 					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "

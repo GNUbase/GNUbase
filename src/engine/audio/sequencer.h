@@ -251,6 +251,8 @@ namespace gnubase::engine
 		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
 		std::shared_ptr<const MidiSequencer> layerSource;
 		InstrumentLayer layer;
+		bool layerMuted = false;                  // RenderChannel::layerMuted
+		std::array<uint16_t, 3> layerPedals = {}; // RenderChannel::layerPedals
 		// Such a layer whose source's parts play through its MIDI inserts or a mute lane (RenderChannel::layerFeed):
 		// what the source plays, which setSequence hands to feeder, a sequencer that plays it for this layer alone,
 		// and the points of the mute lane, or none. What feeder plays, the source's input among it, passes the filter
@@ -575,6 +577,9 @@ namespace gnubase::engine
 		// events, whose key switches come first at a sample.
 		void takeFeed(
 			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
+		// Ends the notes that the source's parts started in the layer's own sequence and that still sound, where the
+		// source mutes.
+		void endLayered(uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Keeps the value of a pedal that the source's parts play in m_fedPedals; other events change nothing.
 		void followPedal(const graph::ProcessEvent& event) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
@@ -674,6 +679,9 @@ namespace gnubase::engine
 		// release phase (#1515).
 		std::array<int64_t, g_notes> m_ended{};
 		size_t m_soundingCount = 0;
+		// What the notes in m_sounding are: key switches, and those that a layered instrument's source plays.
+		std::bitset<2 * g_notes> m_keySwitches;
+		std::bitset<2 * g_notes> m_layeredNotes;
 		TransportJumps m_jumps;      // while stopped, its cursor is the position whose controller events were sent last
 		uint64_t m_pass = 0;         // the current cycle pass, for play probability and velocity variance (#128)
 		bool m_chaseNotes = false;   // whether the last jump has yet to chase the notes
@@ -694,6 +702,8 @@ namespace gnubase::engine
 		std::array<std::array<uint32_t, 3>, 16> m_fedPedals{};
 		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
 		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
+		bool m_layerMuted = false;               // MidiSequence::layerMuted of the last block
+		std::array<uint16_t, 3> m_layerPedals{}; // MidiSequence::layerPedals of the last block
 		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
 		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
 		graph::EventBuffer m_feedOut;            // what the feeder played in the block

@@ -911,6 +911,8 @@ namespace gnubase::engine::detail
 				return done;
 			}
 
+			bool padded() const override { return m_padded; }
+
 		protected:
 			bool seekTo(time::Samples frame) override
 			{
@@ -959,7 +961,8 @@ namespace gnubase::engine::detail
 			const float* decode(size_t index, NeAACDecFrameInfo& frame)
 			{
 				frame = {};
-				if (!readUnit(index) || m_bytes.empty())
+				m_unitRead = readUnit(index);
+				if (!m_unitRead || m_bytes.empty())
 					return nullptr;
 				return static_cast<const float*>(NeAACDecDecode(
 					m_decoder.get(), &frame, m_bytes.data(), static_cast<unsigned long>(m_bytes.size())));
@@ -975,7 +978,8 @@ namespace gnubase::engine::detail
 			}
 
 			// Decodes the next block into the buffer, minus the frames still to be dropped. A block that doesn't
-			// decode is silent, so that damage in one block doesn't cost the rest of the file.
+			// decode is silent, so that damage in one block doesn't cost the rest of the file. So is one that can't be
+			// read, but padded() tells of it if any of it plays.
 			bool decodeNext()
 			{
 				if (m_unit >= m_stream.units.size())
@@ -996,6 +1000,7 @@ namespace gnubase::engine::detail
 				m_bufferFrames = m_unitFrames;
 				m_bufferPos = std::min(m_drop, m_bufferFrames);
 				m_drop -= m_bufferPos;
+				m_padded = m_padded || (!m_unitRead && m_bufferPos < m_bufferFrames);
 				return true;
 			}
 
@@ -1009,6 +1014,7 @@ namespace gnubase::engine::detail
 				m_bufferFrames = 0;
 				m_bufferPos = 0;
 				m_position = frame;
+				m_padded = false;
 			}
 
 			File m_file;
@@ -1026,6 +1032,8 @@ namespace gnubase::engine::detail
 			size_t m_drop = 0; // frames still to drop from the decoded blocks
 			int64_t m_skip = 0;
 			int64_t m_position = 0;
+			bool m_unitRead = true; // decode() could read its block
+			bool m_padded = false;  // since the last seek, a block that couldn't be read played as silence
 		};
 	}
 

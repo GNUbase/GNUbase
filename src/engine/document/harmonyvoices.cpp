@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Harmony voices from monophonic audio (#184, reference manual pp. 690-691). A job finds the notes of an audio event,
-// renders a copy of its clip for each voice with the notes moved to the voice's pitches, and event.applyHarmonyVoices
-// puts the copies on new tracks, as one undo step. docs/features/harmony-voices.md describes it.
+// gives each voice a copy of its clip with the notes as pitch segments at the voice's pitches, and
+// event.applyHarmonyVoices puts them on new tracks, as one undo step. docs/features/harmony-voices.md describes it.
 #include "engine/document/harmonyvoices.h"
 
 #include "engine/analysis/pitch.h"
-#include "engine/audiofile/audiofile.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
-#include "engine/dsp/pitchvoice.h"
+#include "engine/dsp/timestretch.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
-#include "engine/media/backup.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <memory>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +29,6 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		constexpr size_t g_block = 65536;
 		constexpr int g_mostVoices = 4;
 
 		struct Voice
@@ -57,26 +55,7 @@ namespace gnubase::engine
 			int voices = 1;
 			double reduceVibrato = 0.0;                           // 0 to 1
 			std::vector<std::pair<double, midi::Harmony>> chords; // the clip frame each plays from, in order
-			std::filesystem::path folder;
 			Json revision;
-		};
-
-		// The files a job wrote, removed again unless it finished.
-		struct Files
-		{
-			std::vector<std::filesystem::path> paths;
-			bool keep = false;
-
-			Files() = default;
-			Files(const Files&) = delete;
-			Files& operator=(const Files&) = delete;
-			~Files()
-			{
-				std::error_code ignored;
-				if (!keep)
-					for (const std::filesystem::path& path : paths)
-						std::filesystem::remove(path, ignored);
-			}
 		};
 
 		// The chord track's chords by the clip frame they play from under an event; none while it is muted.
@@ -113,96 +92,40 @@ namespace gnubase::engine
 			return midi::followPitch(pitch, "singleVoice", *harmony, *harmony, voice) - pitch;
 		}
 
-		dsp::Channels readRange(const Task& task, JobContext& job)
+		// The shift a voice moves a note: a shift further off than a segment can move goes by octaves until it fits, so
+		// that the voice keeps its note of the chord.
+		double fittedShift(const Task& task, int voice, const analysis::PitchSegment& note)
 		{
-			const auto reader = AudioFileReader::open(task.media.path);
-			reader->seek(task.start);
-			const auto channels = static_cast<size_t>(task.media.channels);
-			const auto frames = static_cast<size_t>(task.end - task.start);
-			dsp::Channels audio(channels, std::vector<float>(frames));
-			std::vector<float> buffer(g_block * channels);
-			for (size_t at = 0; at < frames;)
-			{
-				job.checkCancelled();
-				const size_t count = reader->read(buffer.data(), std::min(g_block, frames - at));
-				require(count != 0, "the audio file ends before the event does");
-				for (size_t i = 0; i < count; ++i)
-					for (size_t c = 0; c < channels; ++c)
-						audio[c][at + i] = buffer[(i * channels) + c];
-				at += count;
-			}
-			return audio;
-		}
-
-		// The clip's whole file with the event's section replaced, so that the clip's regions, hitpoints and warp fit
-		// it. ponytail: a short event of a long file copies all of it; the clip processes (#141) do as well.
-		void writeVoice(
-			const Task& task, const dsp::Channels& section, const std::filesystem::path& path, JobContext& job)
-		{
-			const auto reader = AudioFileReader::open(task.media.path);
-			WriteOptions options;
-			options.sampleFormat = SampleFormat::Float32;
-			options.sampleRate = task.media.sampleRate;
-			options.channels = task.media.channels;
-			const auto writer = AudioFileWriter::create(path.u8string(), options);
-			const auto channels = static_cast<size_t>(task.media.channels);
-			std::vector<float> buffer(g_block * channels);
-			for (time::Samples at = 0; at < task.media.length;)
-			{
-				job.checkCancelled();
-				const size_t count = reader->read(
-					buffer.data(), static_cast<size_t>(std::min<time::Samples>(g_block, task.media.length - at)));
-				require(count != 0, "the audio file is shorter than its clip");
-				const time::Samples last = std::min(task.end, at + static_cast<time::Samples>(count));
-				for (time::Samples frame = std::max(at, task.start); frame < last; ++frame)
-					for (size_t c = 0; c < channels; ++c)
-						buffer[(static_cast<size_t>(frame - at) * channels) + c] =
-							section[c][static_cast<size_t>(frame - task.start)];
-				writer->write(buffer.data(), count);
-				at += static_cast<time::Samples>(count);
-			}
-			writer->close();
+			double shift = shiftOf(task, voice, note);
+			while (shift > dsp::g_maxRealtimePitchSemitones)
+				shift -= 12.0;
+			while (shift < -dsp::g_maxRealtimePitchSemitones)
+				shift += 12.0;
+			return shift;
 		}
 
 		Json generate(const Task& task, JobContext& job)
 		{
-			const auto checkCancelled = [&job] { job.checkCancelled(); };
-			job.progress(0.0, task.media.path);
-			dsp::Channels audio = readRange(task, job);
-			std::vector<float> mono = audio.front();
-			for (size_t c = 1; c < audio.size(); ++c)
-				for (size_t i = 0; i < mono.size(); ++i)
-					mono[i] += audio[c][i];
-			const analysis::PitchCurve curve = analysis::pitchCurve(mono, task.media.sampleRate, checkCancelled);
-			const std::vector<analysis::PitchSegment> notes = analysis::pitchSegments(curve, task.end - task.start);
-			require(!notes.empty(), "no notes found in the audio event: harmony voices need monophonic audio");
-			audio = dsp::reduceVibrato(audio, curve, notes, task.reduceVibrato, checkCancelled);
-			job.progress(0.1, task.media.path);
+			const std::vector<DetectedNote> found = detectNotes(task.media, task.start, task.end, job);
+			require(!found.empty(), "no notes found in the audio event: harmony voices need monophonic audio");
 
-			Files files;
-			std::filesystem::create_directories(task.folder);
 			Json voices = Json::array();
 			for (int voice = 0; voice < task.voices; ++voice)
 			{
 				const std::string name = g_voices.at(static_cast<size_t>(voice)).name;
-				std::vector<dsp::ShiftedNote> shifted;
-				shifted.reserve(notes.size());
-				for (const analysis::PitchSegment& note : notes)
-					shifted.push_back({note.start, note.end,
-						std::clamp(shiftOf(task, voice, note), -dsp::g_maxPitchSemitones, dsp::g_maxPitchSemitones)});
-				const auto progress = [&](double part)
-				{ job.progress(0.1 + (0.85 * (voice + part) / task.voices), name); };
-				const dsp::Channels section =
-					dsp::shiftNotes(audio, task.media.sampleRate, shifted, checkCancelled, progress);
-				files.paths.push_back(createFreeFile(task.folder, name + ".wav"));
-				writeVoice(task, section, files.paths.back(), job);
-				voices.push_back({{"name", name}, {"path", files.paths.back().u8string()}});
+				Json segments = Json::array();
+				for (const DetectedNote& detected : found)
+				{
+					ClipPitchSegment segment = detected.segment;
+					segment.shift = fittedShift(task, voice, detected.note);
+					segment.straighten = task.reduceVibrato;
+					segments.push_back(toJson(segment));
+				}
+				voices.push_back({{"name", name}, {"segments", std::move(segments)}});
 			}
 			job.checkCancelled();
-			Json result = job.command("event.applyHarmonyVoices",
+			return job.command("event.applyHarmonyVoices",
 				{{"event", task.event}, {"revision", task.revision}, {"voices", std::move(voices)}});
-			files.keep = true;
-			return result;
 		}
 
 		// Takes a track's objects out of a map of the project.
@@ -254,7 +177,7 @@ namespace gnubase::engine
 				"project changed meanwhile; generate the harmony voices again");
 			const AudioEvent source = project.audioEvents.at(parameters.at("event").get<ObjectId>());
 			const Clip sourceClip = project.clips.at(source.clip);
-			const MediaFile sourceMedia = project.media.at(sourceClip.media);
+			const time::Samples length = project.media.at(sourceClip.media).length;
 			const Json& voices = parameters.at("voices");
 			std::vector<std::string> names;
 			for (const Json& voice : voices)
@@ -264,21 +187,14 @@ namespace gnubase::engine
 			Json clips = Json::array();
 			for (size_t i = 0; i < tracks.size(); ++i)
 			{
-				MediaFile media = sourceMedia;
-				media.id = project.newId();
-				media.path = voices.at(i).at("path").get<std::string>();
-				project.media[media.id] = media;
-				context.emit("media.added", {{"media", toJson(media)}});
-
 				Clip clip = sourceClip;
 				clip.id = project.newId();
 				clip.name = sourceClip.name + " " + names[i];
-				clip.media = media.id;
-				clip.sourceMedia = 0; // the voice's file has the clip's processing in it
-				clip.processes.clear();
-				clip.pitchSegments.clear(); // of the notes before the voice moved them
 				for (ClipRegion& region : clip.regions)
 					region.id = project.newId();
+				clip.pitchSegments = pitchSegmentsFromJson(voices.at(i).at("segments"), length);
+				require(clip.pitchSegments.size() == voices.at(i).at("segments").size(),
+					"the voice's pitch segments don't fit the clip");
 				project.clips[clip.id] = clip;
 				context.emit("clip.added", {{"clip", toJson(project, clip)}});
 
@@ -314,14 +230,24 @@ namespace gnubase::engine
 	void registerHarmonyVoiceCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
+		const Json number = {{"type", "number"}};
+		const Json text = {{"type", "string"}};
 		const Json ids = {{"type", "array"}, {"items", integer}};
+		const Json segmentSchema = objectSchema({{"start", integer}, {"end", integer}, {"pitch", number},
+													{"curve", text}, {"shift", number}, {"straighten", number}},
+			{"start", "end", "pitch"});
+		const Json voicesSchema = {{"type", "array"},
+			{"items",
+				objectSchema({{"name", text}, {"segments", {{"type", "array"}, {"items", segmentSchema}}}},
+					{"name", "segments"})}};
 
 		model.addEdit(engine,
 			{"event.applyHarmonyVoices", 1,
-				"Internal harmony voices job edit: puts the rendered voices of an audio event on new tracks at "
-				"revision. "
-				"Engine-posted work only; clients use event.generateHarmonyVoices.",
-				objectSchema({{"event", integer}, {"revision", integer}, {"voices", {{"type", "array"}}}},
+				"Internal harmony voices job edit: puts copies of an audio event and its clip on new tracks at "
+				"revision, "
+				"each clip with the voice's pitch segments. Engine-posted work only; clients use "
+				"event.generateHarmonyVoices.",
+				objectSchema({{"event", integer}, {"revision", integer}, {"voices", voicesSchema}},
 					{"event", "revision", "voices"}),
 				objectSchema({{"tracks", ids}, {"events", ids}, {"clips", ids}}, {"tracks", "events", "clips"}), false},
 			"Generate harmony voices",
@@ -330,24 +256,25 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"event.generateHarmonyVoices", 1,
 				"Generate Harmony Voices (reference manual pp. 690-691): finds the notes of an audio event with "
-				"monophonic "
-				"audio and makes 1 to 4 harmony voices of it (voices, default 4): soprano, alto, tenor and bass, in "
-				"this "
-				"order. Each is a copy of the event, with its notes moved, on a new track named after the voice, a "
-				"copy of "
-				"the event's track without its other events, right below it. Where the chord track has a chord, each "
-				"note "
-				"moves to the voice's pitch in the voicing of the chord playing at the note's start; before the first "
-				"chord, "
-				"under an undefined one, and with no or a muted chord track, soprano is 3 semitones above the "
-				"original, and "
-				"alto, tenor and bass are 3, 6 and 9 semitones below it. reduceVibrato (0 to 100 percent, default 0) "
-				"flattens the notes' vibrato. What is between the notes, such as breath and consonants, and the timing "
-				"stay as they are. Renders one 32-bit float WAV file per voice in the media folder (the folder of "
-				"recordings for a project without a file: save it first if there is none) as a cancellable job, whose "
-				"result has the new tracks, events and clips. One undo step. Fails for an event in an audio part, on a "
-				"frozen track or without notes, and if the project changes while the job runs. Emits media.added, "
-				"clip.added, track.added and audioEvent.added. Not usable inside history.transaction.",
+				"monophonic audio and makes 1 to 4 harmony voices of it (voices, default 4): soprano, alto, tenor and "
+				"bass, in this order. Each voice is a copy of the event on a new track named after the voice, a copy "
+				"of "
+				"the event's track without its other events, right below it, playing a copy of the event's clip with "
+				"its notes as pitch segments at the voice's pitches (see clip.getPitchSegments and the other pitch "
+				"edits): they stay editable in the sample editor, and the clip shares the original's media file, so "
+				"nothing is rendered. Where the chord track has a chord, each note moves to the voice's pitch in the "
+				"voicing of the chord playing at the note's start; a shift of more than 24 semitones, the most a "
+				"pitch segment can move, goes by octaves until it fits, so that the voice keeps its note of the chord. "
+				"Before the first chord, under an undefined one, and with no or a muted chord track, soprano is 3 "
+				"semitones above the original, and alto, tenor and bass are 3, 6 and 9 semitones below it. "
+				"reduceVibrato (0 to 100 percent, default 0) straightens the notes' pitch curves, taking that much of "
+				"their vibrato out; it straightens whole segments, the slides at their ends included, so at 100 "
+				"percent the notes play level and two notes with a slide between them meet in a step. What is between "
+				"the notes, such as breath and consonants, and the timing stay as they are. A cancellable job, whose "
+				"result has the new tracks, "
+				"events and clips. One undo step. Fails for an event in an audio part, on a frozen track or without "
+				"notes, and if the project changes while the job runs. Emits clip.added, track.added and "
+				"audioEvent.added. Not usable inside history.transaction.",
 				objectSchema(
 					{{"event", integer}, {"voices", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mostVoices}}},
 						{"reduceVibrato", {{"type", "number"}, {"minimum", 0}, {"maximum", 100}}}},
@@ -371,8 +298,6 @@ namespace gnubase::engine
 				task.voices = parameters.value("voices", g_mostVoices);
 				task.reduceVibrato = parameters.value("reduceVibrato", 0.0) / 100.0;
 				task.chords = chordsUnder(project, event);
-				task.folder = model.writeFolder();
-				require(!task.folder.empty(), "there is no folder for the harmony voices: save the project first");
 				task.revision = context.call("project.revision").at("revision");
 				return engine.startJob("event.generateHarmonyVoices",
 					[task = std::move(task)](JobContext& job) { return generate(task, job); });
