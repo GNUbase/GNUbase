@@ -284,8 +284,8 @@ while the mouse keeps the snap grid (p. 258).
   the preview goes, and no later project asks it again. Escape cancels the drag: the events show their size again,
   the release sends nothing, and the key commands don't get the Escape. A part's notes show as the answer has them,
   moved with the start by sizing that moves the contents. An audio event whose clip a time stretch would copy names
-  the clip it plays now, as the copy isn't there yet. Every step copies the whole project, on the command thread
-  and in the display.
+  the clip it plays now, as the copy isn't there yet. The command thread still copies the whole project for every
+  step (fine for now); the display puts only the previewed events in place of the project's while it reads them (#799).
 - **Slipping the content** (pp. 273-274, #2905) by dragging with the tool modifier Slip Event Content
   (`select.slipContent`, Ctrl or Cmd and Alt by default) shows the content where the release leaves it through
   `event.previewSlip`, as resizing does through `event.previewResize`, and is one `event.slip`, one undo step. With
