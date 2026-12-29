@@ -58,7 +58,7 @@ namespace gnubase::ui
 		void showProject(const engine::Json& project);
 		void ensureParameters(uint64_t channel);
 		const engine::Json* surface() const;
-		const engine::Json* pageOf(const engine::Json& shown) const;
+		static const engine::Json* pageOf(const engine::Json& shown);
 		const engine::Json* mappingOf(const engine::Json& shown, const std::string& control) const;
 		std::string describeMapping(const engine::Json* mapping);
 		std::string parameterName(const engine::Json& target);

@@ -314,7 +314,7 @@ TEST_CASE("the MIDI Remote tab shows the controller surfaces with the info line"
 
 	// Reload Scripts sends the engine command, and Open Script Folder opens the controllers folder.
 	bool reloaded = false;
-	ui::Subscription reload = window.app.appUi().binding().on(
+	const ui::Subscription reload = window.app.appUi().binding().on(
 		"controllerSurface.reload", [&reloaded](const engine::Event&) { reloaded = true; });
 	window.click(".midi-remote-info-line [action=reloadScripts]");
 	REQUIRE(window.app.waitUntil([&] { return reloaded; }));

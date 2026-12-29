@@ -80,7 +80,7 @@ namespace gnubase::ui
 
 		std::string percentage(double value)
 		{
-			return std::to_string(static_cast<long>(std::lround(value * 100.0))) + "%";
+			return std::to_string(std::lround(value * 100.0)) + "%";
 		}
 
 		std::string mappingKey(const Json* mapping)
@@ -260,8 +260,8 @@ namespace gnubase::ui
 
 	double MidiRemotePanel::dpRatio() const
 	{
-		Rml::Element* root = m_root.get();
-		Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		const Rml::Element* root = m_root.get();
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
 		return context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0;
 	}
 
@@ -350,7 +350,7 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	const Json* MidiRemotePanel::pageOf(const Json& shown) const
+	const Json* MidiRemotePanel::pageOf(const Json& shown)
 	{
 		const std::string active = shown.value("page", std::string());
 		for (const Json& page : shown.at("pages"))
@@ -400,7 +400,7 @@ namespace gnubase::ui
 	std::string MidiRemotePanel::parameterName(const Json& target)
 	{
 		const Json& parameterTarget = target.at("target");
-		const std::string fallback = parameterTarget.value("type", std::string());
+		std::string fallback = parameterTarget.value("type", std::string());
 		const auto channel = target.find("channel");
 		if (channel != target.end() && channel->is_number_integer())
 		{
@@ -689,8 +689,8 @@ namespace gnubase::ui
 		Rml::Element* inner = canvas->QuerySelector(".midi-surface");
 		if (inner == nullptr)
 			return;
-		inner->SetProperty(Rml::PropertyId::Width, dp((layout.maxX - layout.minX) * scale + 2.0 * g_padding));
-		inner->SetProperty(Rml::PropertyId::Height, dp((layout.maxY - layout.minY) * scale + 2.0 * g_padding));
+		inner->SetProperty(Rml::PropertyId::Width, dp(((layout.maxX - layout.minX) * scale) + (2.0 * g_padding)));
+		inner->SetProperty(Rml::PropertyId::Height, dp(((layout.maxY - layout.minY) * scale) + (2.0 * g_padding)));
 		std::map<std::string, const Place*> byName;
 		for (size_t i = 0; i < controls.size(); ++i)
 			byName[controls.at(i).value("name", std::string())] = &layout.places.at(i);
@@ -702,10 +702,10 @@ namespace gnubase::ui
 			if (found == byName.end())
 				continue;
 			const Place& place = *found->second;
-			element->SetProperty(Rml::PropertyId::Left, dp((place.x - layout.minX) * scale + g_padding));
-			element->SetProperty(Rml::PropertyId::Top, dp((place.y - layout.minY) * scale + g_padding));
-			element->SetProperty(Rml::PropertyId::Width, dp(std::max(place.width * scale - g_gap, 12.0)));
-			element->SetProperty(Rml::PropertyId::Height, dp(std::max(place.height * scale - g_gap, 12.0)));
+			element->SetProperty(Rml::PropertyId::Left, dp(((place.x - layout.minX) * scale) + g_padding));
+			element->SetProperty(Rml::PropertyId::Top, dp(((place.y - layout.minY) * scale) + g_padding));
+			element->SetProperty(Rml::PropertyId::Width, dp(std::max((place.width * scale) - g_gap, 12.0)));
+			element->SetProperty(Rml::PropertyId::Height, dp(std::max((place.height * scale) - g_gap, 12.0)));
 		}
 	}
 
@@ -797,8 +797,8 @@ namespace gnubase::ui
 			return;
 		const Layout layout = layoutOf(shown->at("controls"));
 		const double ratio = dpRatio();
-		const double width = canvas->GetClientWidth() / ratio - 2.0 * g_padding;
-		const double height = canvas->GetClientHeight() / ratio - 2.0 * g_padding;
+		const double width = (canvas->GetClientWidth() / ratio) - (2.0 * g_padding);
+		const double height = (canvas->GetClientHeight() / ratio) - (2.0 * g_padding);
 		if (width <= 0.0 || height <= 0.0)
 			return;
 		const double unit = std::min(width / (layout.maxX - layout.minX), height / (layout.maxY - layout.minY));
@@ -839,7 +839,7 @@ namespace gnubase::ui
 			}
 		if (control == nullptr)
 			return;
-		const std::string name = control->GetAttribute<Rml::String>("control", "");
+		const auto name = control->GetAttribute<Rml::String>("control", "");
 		if (name.empty() || (m_hoveredSurface == m_selected && m_hoveredControl == name))
 			return;
 		if (Rml::Element* canvas = find(".midi-surface-canvas"))
@@ -866,7 +866,7 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Click:
 		{
-			for (Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
+			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 			{
 				if (const auto surfaceId = up->GetAttribute<Rml::String>("surface", ""); !surfaceId.empty())
 				{
