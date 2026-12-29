@@ -229,8 +229,8 @@ namespace gnubase::engine
 					sums[0] += c[tap] * h[tap];
 			}
 			float total = 0.0f;
-			for (size_t lane = 0; lane < lanes; ++lane)
-				total += sums[lane];
+			for (const float value : sums)
+				total += value;
 			*ears[ear] = total;
 		}
 	}
