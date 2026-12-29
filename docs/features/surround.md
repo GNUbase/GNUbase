@@ -139,6 +139,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   along with the rear view (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and
   the knobs when the project was read or changed or the channel's output changes, and follows the automation's pan and
   surround values as the mixer's miniatures do.
+- **Joystick** (p. 831, [joystick.md](joystick.md)). While its trigger is held, a connected joystick moves the channel
+  that was focused when the trigger was pressed: its surround panner's left-right pan and rear-front pan through
+  `joystick.input`, one undo step per trigger press, and the focus changing meanwhile keeps it on that channel; the
+  Studio Setup page Joysticks deactivates it.
 - **Speaker buttons** (p. 829). Around the pan area in the panner window and the inspector's miniature, one per
   destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
   Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click
@@ -157,10 +161,10 @@ channels of a stereo source independently in the pan area (p. 823, which needs p
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the channel panner
 (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert
-effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the panner (p. 857), binaural
-decoding with head-related transfer functions, built in and from SOFA files, the Head Tracking window's UI and tracking
-devices other than the OSC server, head-locked signals, the Control Room's automatic decoder and the decoder as an
-insert effect, and remote control of a 360-degree video player (pp. 858-869).
+effect (pp. 831-836). In Ambisonics: field size and distance in the panner (p. 857), binaural decoding with head-related
+transfer functions, built in and from SOFA files, the Head Tracking window's UI and tracking devices other than the OSC
+server, head-locked signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote
+control of a 360-degree video player (pp. 858-869).
 
 ## Checks
 

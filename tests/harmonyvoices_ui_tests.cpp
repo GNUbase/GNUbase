@@ -9,6 +9,7 @@
 #include "ui/sampleeditor.h"
 #include "uiapp.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <string>
 #include <vector>
 
+using Catch::Approx;
 using namespace gnubase;
 using engine::Json;
 
@@ -140,12 +142,35 @@ TEST_CASE("Audio > Generate Harmony Voices makes the voices that its dialog asks
 	f.click("#harmony-voices-ok");
 	f.waitClosed();
 	CHECK(f.tracks() == 3); // the original's and two voices
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("event") != 0; }));
+	const uint64_t opened = f.app.call("sampleEditor.get").at("event").get<uint64_t>();
 	const Json project = f.app.call("project.get");
-	const Json voice = project.at("audioEvents").at(2);
+	Json voice;
+	for (const Json& each : project.at("audioEvents"))
+		if (each.at("id") == opened)
+			voice = each;
+	REQUIRE(!voice.is_null());
 	CHECK(voice.at("track") != f.track);
 	CHECK(pitchRange((f.dir.path() / "lead.wav").u8string()) > 1.2);
-	CHECK(pitchRange(f.mediaPath(voice)) < 0.4); // without its vibrato
-	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("event") == voice.at("id"); }));
+	CHECK(f.mediaPath(voice) == (f.dir.path() / "lead.wav").u8string());
+	const Json segments =
+		f.app.call("clip.getPitchSegments", {{"clip", voice.at("clip").get<uint64_t>()}}).at("segments");
+	REQUIRE(!segments.empty());
+	for (const Json& segment : segments)
+	{
+		INFO(segment.dump());
+		CHECK(segment.at("shift").get<double>() == Approx(3.0).margin(0.05)); // soprano
+		CHECK(segment.at("straighten").get<double>() == Approx(1.0));         // without its vibrato
+	}
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.appUi().sampleEditorWindow() != nullptr && f.app.appUi().sampleEditorWindow()->scale() > 0.0;
+		}));
+	const auto window = f.app.appUi().sampleEditorWindowId();
+	f.app.ui().click(window, {"#se-edit-pitch", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.app.ui().dom(window, ".se-pitch-segment", 0).at("elements").size() == 1; }));
 	f.app.call("history.undo");
 	CHECK(f.tracks() == 1);
 

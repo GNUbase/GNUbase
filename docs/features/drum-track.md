@@ -70,7 +70,8 @@ How it plays:
   noise comes from a generator of its own, seeded by the pad, so every render is the same (rule 6).
 - Samples are read between frames (linear) at the sample's own rate whatever the project's, unchanged at no tuning.
   They load as a sampler's do (#1122): the sample loader reads them on its own thread, a pad plays its sample before,
-  or nothing, until it is read, and offline renders wait for them ([sampler-track.md](sampler-track.md)).
+  or nothing, until it is read, and offline renders wait for them and fail naming a sample that couldn't be read
+  (#3222, [sampler-track.md](sampler-track.md)).
 - The 2432 pad parameters are more than the 1024 events of a block, so the automation player has lanes only for the
   pad parameters that have automation and for the global ones. The others reach the drum machine with its samples
   (`DrumMachine::setPadValues`, a lock-free snapshot), whenever the channel's values change. Events for a pad

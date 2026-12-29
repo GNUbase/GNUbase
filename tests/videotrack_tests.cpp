@@ -48,11 +48,14 @@ namespace
 		return object.at("id").get<ObjectId>();
 	}
 
+	// Without those of the peak files, which a thread of the engine makes, or fails to for these made-up movies,
+	// whenever it gets to it.
 	std::vector<std::string> eventNames(Client& client)
 	{
 		std::vector<std::string> names;
 		while (const auto message = client.poll())
-			if (const auto* event = std::get_if<Event>(&*message))
+			if (const auto* event = std::get_if<Event>(&*message);
+				event != nullptr && event->name.rfind("media.peaks", 0) != 0)
 				names.push_back(event->name);
 		return names;
 	}

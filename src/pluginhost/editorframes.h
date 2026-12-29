@@ -25,8 +25,9 @@ namespace gnubase::pluginhost
 		EditorFrames(EditorFrames&&) = delete;
 		EditorFrames& operator=(EditorFrames&&) = delete;
 
-		// The frames must go before the EditorFrames.
+		// The frames and floating editors' windows must go before the EditorFrames.
 		const plugin::remote::EditorFrameFactory& factory() const { return m_factory; }
+		const plugin::remote::FloatingEditorFactory& floatingFactory() const { return m_floatingFactory; }
 
 		// Handles the window messages that wait: those of the frames, and of the windows plugins opened themselves. On
 		// macOS it runs the main run loop, for the blocks, timers and sources of plugins. Never waits. Then calls
@@ -34,6 +35,7 @@ namespace gnubase::pluginhost
 		static void pump(const std::function<void()>& serve);
 
 	private:
-		plugin::remote::EditorFrameFactory m_factory; // empty where the host has no frames
+		plugin::remote::EditorFrameFactory m_factory;            // empty where the host has no frames
+		plugin::remote::FloatingEditorFactory m_floatingFactory; // empty where floating editors' keys aren't found
 	};
 }

@@ -122,7 +122,7 @@ namespace gnubase::plugin::remote
 
 	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
 	{
-		if (m_frame && width != 0 && height != 0)
+		if (m_frame && !m_docked && width != 0 && height != 0)
 			m_frame->setSize(width, height);
 		m_guiResize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
 		return true;
@@ -160,11 +160,20 @@ namespace gnubase::plugin::remote
 
 	bool PluginStub::createEditor(Gui& gui, WindowApi api, bool floating)
 	{
+		// Before the plugin makes its window, so that the watcher knows it as a new one.
+		std::unique_ptr<FloatingEditor> watcher;
+		if (floating && m_floatingFactory)
+			watcher = m_floatingFactory(api, *this);
 		if (!gui.guiCreate(api, floating))
 			return false;
 		m_framed = false;
+		m_docked = false;
 		m_scale = 1.0;
+		m_scales = false;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
+		m_floating = std::move(watcher);
+		if (m_floating)
+			m_floating->created();
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
 #else
@@ -183,14 +192,19 @@ namespace gnubase::plugin::remote
 		if (m_frame && !m_framed)
 		{
 			// As late as this, so that the editor knows its scale before it gets its window, which has its size.
-			m_frame->setResizable(gui.guiCanResize());
+			if (!m_docked)
+				m_frame->setResizable(gui.guiCanResize());
 			fitFrame(gui);
 			if (!gui.guiSetParent(m_frame->window()))
 				return false;
 			m_framed = true;
 		}
+		if (m_floating)
+			m_floating->beforeShow();
 		if (!gui.guiShow())
 			return false;
+		if (m_floating)
+			m_floating->shown();
 		if (m_frame)
 			m_frame->show();
 		return true;
@@ -201,6 +215,7 @@ namespace gnubase::plugin::remote
 		m_scale = scale;
 		const double whole = m_frame ? scale * m_frame->scale() : scale;
 		const bool taken = gui.guiSetScale(whole);
+		m_scales = taken;
 		if (!m_frame || m_framed || !m_frame->setScales(taken))
 			return taken;
 		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
@@ -214,8 +229,34 @@ namespace gnubase::plugin::remote
 	{
 		uint32_t width = 0;
 		uint32_t height = 0;
-		if (m_frame && gui.guiSize(width, height))
+		if (m_frame && !m_docked && gui.guiSize(width, height))
 			m_frame->setSize(width, height);
+	}
+
+	bool PluginStub::dockEditor(Gui& gui, const EditorArea* area)
+	{
+		uint32_t width = 0;
+		uint32_t height = 0;
+		// Before the frame moves: on a monitor with another scale the editor gets that, and the frame keeps its size.
+		const bool before = std::exchange(m_docked, area != nullptr);
+		if (!m_frame || !m_frame->dock(area, width, height))
+		{
+			m_docked = before;
+			return false;
+		}
+		if (m_scales && !m_framed) // frameScaled is for a shown one
+			static_cast<void>(gui.guiSetScale(m_scale * m_frame->scale()));
+		if (!m_docked)
+		{
+			m_frame->setResizable(gui.guiCanResize());
+			fitFrame(gui);
+		}
+		else if (gui.guiCanResize() && width != 0 && height != 0)
+		{
+			static_cast<void>(gui.guiAdjustSize(width, height));
+			static_cast<void>(gui.guiSetSize(width, height));
+		}
+		return true;
 	}
 
 	void PluginStub::frameAdjustSize(uint32_t& width, uint32_t& height)
@@ -636,6 +677,7 @@ namespace gnubase::plugin::remote
 			}
 			gui->guiDestroy();
 			m_frame = nullptr;
+			m_floating.reset();
 			m_hostMenu = 0; // the editor's popup goes with it
 			return true;
 		}
@@ -759,6 +801,23 @@ namespace gnubase::plugin::remote
 			reply.u32(image.width);
 			reply.u32(image.height);
 			reply.bytes(image.pixels.data(), image.pixels.size());
+			return true;
+		}
+		case Message::GuiDock:
+		{
+			auto* gui = gnubase::plugin::extension<Gui>(plugin);
+			const bool docked = request.u8() != 0;
+			EditorArea area;
+			area.x = static_cast<int32_t>(request.u32());
+			area.y = static_cast<int32_t>(request.u32());
+			area.width = request.u32();
+			area.height = request.u32();
+			if (gui == nullptr || !request.ok())
+			{
+				error = gui == nullptr ? "the plugin has no editor" : "invalid area";
+				return false;
+			}
+			reply.u8(dockEditor(*gui, docked ? &area : nullptr) ? 1 : 0);
 			return true;
 		}
 		case Message::ParamToText:

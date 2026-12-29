@@ -365,6 +365,7 @@ add_library(gnubase-engine STATIC
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/joystick.cpp document/joystick.h
 	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
@@ -402,6 +403,7 @@ add_library(gnubase-engine STATIC
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
+	document/trackextensions.cpp
 	document/trackpresets.cpp document/trackpresets.h
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
@@ -419,7 +421,6 @@ add_library(gnubase-engine STATIC
 	dsp/dsp.h
 	dsp/dynamics.cpp dsp/dynamics.h
 	dsp/equalizer.cpp dsp/equalizer.h
-	dsp/pitchvoice.cpp dsp/pitchvoice.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/spectralstretch.cpp dsp/spectralstretch.h
 	dsp/timestretch.cpp dsp/timestretch.h

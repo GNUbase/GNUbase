@@ -3,22 +3,22 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/extensionchoices.h"
 #include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
 #include <functional>
-#include <memory>
 #include <string>
-#include <vector>
 
 namespace Rml
 {
 	class Element;
 }
 
-// The Audio menu's Extensions submenu (docs/features/extensions.md, reference manual pp. 703-704).
+// The Extensions submenus of the Audio menu and of an event's context menu (docs/features/extensions.md, reference
+// manual pp. 703-704).
 namespace gnubase::ui
 {
 	// Adds an item for each plugin that can be an extension after the menu's own ones, by name (user data):
@@ -38,15 +38,12 @@ namespace gnubase::ui
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
-		void request();
-		void show(const engine::Json& plugins);
+		void show();
 
-		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		std::function<void(const std::string& plugin)> m_choose;
 		Rml::ObserverPtr<Rml::Element> m_menu;
-		int m_fixed = 0; // the menu's own items
-		std::vector<Subscription> m_subscriptions;
-		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
+		int m_fixed = 0;            // the menu's own items
+		ExtensionChoices m_choices; // last: it reports to the others
 	};
 }

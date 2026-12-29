@@ -1144,6 +1144,9 @@ namespace gnubase::engine
 		// when nothing changed, true when a lane did.
 		std::optional<bool> applyPluginChanges(
 			Project& project, CommandContext& context, const Json& parameters, const Json& transport);
+		// The same for one parameter of the slot, with its changes.
+		std::optional<bool> applyParameterChanges(Project& project, CommandContext& context, ObjectId slotId,
+			uint32_t parameter, const Json& changes, const Json& transport);
 		// Applies the plugin changes that waited on the audio thread, before a stop or jump punches the passes out, so
 		// that they join the pass that command ends (#70). transport is the state to punch a pass out by; returns
 		// whether any lane changed. Does nothing and returns false without new changes.

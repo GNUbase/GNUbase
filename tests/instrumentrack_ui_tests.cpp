@@ -2212,6 +2212,94 @@ TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrume
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
 }
+TEST_CASE("the instrument panel sets a hosted instrument's side-chain and opens the routing panel", "[ui]")
+{
+	// Reference manual pp. 987-988, 996-997.
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "sidechaininstrument");
+	const Json lead =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Lead"}, {"instrument", "test:sidechaininstrument"}});
+	const Json kick = app.call("track.add", {{"type", "audio"}, {"name", "Kick"}});
+	const uint64_t channel = lead.at("channel").at("id").get<uint64_t>();
+	const uint64_t kickChannel = kick.at("channel").at("id").get<uint64_t>();
+	const auto routing = [&] { return app.call("plugin.sideChainRouting", {{"slot", channel}}); };
+	const auto channelJson = [&]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each;
+		return Json::object();
+	};
+	REQUIRE(app.waitUntil([&] { return routing().at("inputs").size() == 1; }, std::chrono::seconds(30)));
+	open(app);
+	rightClick(app, row(lead) + " .instrument-edit");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#instrument-editor-menu.open #instrument-generic-editor").size() == 1; }));
+	click(app, "#instrument-editor-menu.open #instrument-generic-editor");
+	ui::WindowId window{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, Json(channel));
+			if (!found.has_value())
+				return false;
+			window = *found;
+			return true;
+		}));
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = elements(app, selector, window);
+		if (found.size() != 1)
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	const std::string toggle = "#instrument-sidechain";
+	const std::string setup = "#instrument-sidechain-routing";
+	REQUIRE(app.waitUntil([&] { return visible(toggle); }));
+	CHECK(visible(setup));
+	CHECK(visible("#instrument-sidechain-menu"));
+	CHECK(!elements(app, toggle, window)[0].at("attributes").contains("checked"));
+
+	// The panel's switch activates side-chaining and the context menu's item deactivates it.
+	click(app, toggle, window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, toggle, window)[0].at("attributes").contains("checked"); }));
+	click(app, "#instrument-functions", window);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#instrument-settings-menu.open", window).empty(); }));
+	click(app, "#instrument-sidechain-menu", window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == false; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, toggle, window)[0].at("attributes").contains("checked"); }));
+
+	// Set up Side-Chain Routing opens the panel for the instrument and adds a source.
+	click(app, setup, window);
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).size() == 1; }));
+	const std::string add = dialog + " #sidechain-add";
+	choose(app, add, std::to_string(kickChannel), window);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sources = channelJson().value("instrumentSideChain", Json::array());
+			return sources.size() == 1 && sources.at(0).at("channel") == kickChannel;
+		}));
+	const std::string sourceRow = dialog + " .sidechain-row[type=source]";
+	REQUIRE(app.waitUntil([&] { return elements(app, sourceRow, window).size() == 1; }));
+	CHECK(elements(app, sourceRow + " .sidechain-row-name", window)[0].at("text") == "Kick");
+	// The panel's switch also switches the instrument's side-chain on again.
+	click(app, dialog + " #sidechain-enabled", window);
+	REQUIRE(app.waitUntil([&] { return channelJson().at("instrumentSideChainEnabled") == true; }));
+	click(app, dialog + " button[result=cancel]", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).empty(); }));
+
+	// With the source added and side-chaining on, the routing panel lists it again.
+	click(app, setup, window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog + " .sidechain-row[type=source]", window).size() == 1; }));
+	click(app, dialog + " button[result=cancel]", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, dialog, window).empty(); }));
+}
+
 #endif
 
 TEST_CASE("rack input options and the panel's event received indicator light while an instrument receives MIDI", "[ui]")
