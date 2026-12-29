@@ -36,6 +36,29 @@ namespace
 		size_t deviceReports = 0;
 	};
 
+	// Keeps only the devices whose id is one of the test's virtual joysticks, by the GUIDs of the SDL instance ids they
+	// were attached with, so that other joysticks SDL finds on the machine don't count, and counts the reports that
+	// changed them.
+	void recordDevices(
+		Received& received, const std::vector<std::string>& guids, const std::vector<JoystickDeviceInfo>& reported)
+	{
+		std::vector<JoystickDeviceInfo> own;
+		for (const JoystickDeviceInfo& device : reported)
+			for (const std::string& guid : guids)
+				if (device.id == guid || device.id.rfind(guid + "#", 0) == 0)
+				{
+					own.push_back(device);
+					break;
+				}
+		if (own.size() == received.devices.size() &&
+			std::equal(own.begin(), own.end(), received.devices.begin(),
+				[](const JoystickDeviceInfo& a, const JoystickDeviceInfo& b)
+				{ return a.id == b.id && a.name == b.name; }))
+			return;
+		received.devices = std::move(own);
+		++received.deviceReports;
+	}
+
 	// A virtual joystick with two axes and one trigger button, reported by SDL like a connected device.
 	struct VirtualStick
 	{
@@ -84,7 +107,7 @@ namespace
 		std::string guid() const
 		{
 			char text[33] = {};
-			SDL_GUIDToString(SDL_GetJoystickGUID(handle), text, static_cast<int>(sizeof(text)));
+			SDL_GUIDToString(SDL_GetJoystickGUIDForID(instance), text, static_cast<int>(sizeof(text)));
 			return text;
 		}
 
@@ -96,15 +119,13 @@ namespace
 TEST_CASE("JoystickInput reads the front axis and the trigger press and release", "[unit]")
 {
 	Received received;
-	JoystickInput input(
-		[&](const std::vector<JoystickDeviceInfo>& devices)
-		{
-			received.devices = devices;
-			++received.deviceReports;
-		},
+	std::vector<std::string> guids;
+	JoystickInput input([&](const std::vector<JoystickDeviceInfo>& devices)
+		{ recordDevices(received, guids, devices); },
 		[&](const std::string& device, double pan, double front, bool trigger)
 		{ received.inputs.push_back({device, pan, front, trigger}); });
 	const VirtualStick stick("Flight Stick");
+	guids.push_back(stick.guid());
 	input.poll();
 	REQUIRE(received.devices.size() == 1);
 	CHECK(received.devices[0].name == "Flight Stick");
@@ -153,15 +174,13 @@ TEST_CASE("JoystickInput reads the front axis and the trigger press and release"
 TEST_CASE("JoystickInput releases the trigger of a joystick pulled out while held", "[unit]")
 {
 	Received received;
-	JoystickInput input(
-		[&](const std::vector<JoystickDeviceInfo>& devices)
-		{
-			received.devices = devices;
-			++received.deviceReports;
-		},
+	std::vector<std::string> guids;
+	JoystickInput input([&](const std::vector<JoystickDeviceInfo>& devices)
+		{ recordDevices(received, guids, devices); },
 		[&](const std::string& device, double pan, double front, bool trigger)
 		{ received.inputs.push_back({device, pan, front, trigger}); });
 	VirtualStick stick("Flight Stick");
+	guids.push_back(stick.guid());
 	input.poll();
 	REQUIRE(received.devices.size() == 1);
 	const std::string id = received.devices[0].id;
@@ -185,15 +204,12 @@ TEST_CASE("JoystickInput releases the trigger of a joystick pulled out while hel
 TEST_CASE("JoystickInput gives two equal joysticks different ids", "[unit]")
 {
 	Received received;
-	JoystickInput input(
-		[&](const std::vector<JoystickDeviceInfo>& devices)
-		{
-			received.devices = devices;
-			++received.deviceReports;
-		},
-		[&](const std::string&, double, double, bool) {});
+	std::vector<std::string> guids;
+	JoystickInput input([&](const std::vector<JoystickDeviceInfo>& devices)
+		{ recordDevices(received, guids, devices); }, [&](const std::string&, double, double, bool) {});
 	const VirtualStick first("Twin Stick");
 	const VirtualStick second("Twin Stick");
+	guids.push_back(first.guid());
 	input.poll();
 	REQUIRE(received.devices.size() == 2);
 	std::vector<std::string> ids;
