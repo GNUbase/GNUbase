@@ -9141,7 +9141,8 @@ namespace gnubase::engine
 				"change. Not automatable."}};
 		Json pannerSurroundFields = Json::object();
 		for (const processors::ParameterInfo& info : stripParameters())
-			if (isSurroundPan(info.id) && !isSurroundDecoder(info.id))
+			if (isSurroundPan(info.id) &&
+				static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount)
 			{
 				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
 				pannerSurroundFields[field.key] =

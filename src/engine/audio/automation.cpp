@@ -1688,9 +1688,12 @@ namespace gnubase::engine
 				const std::array<double, 3> values{pan, panLeft, panRight};
 				for (size_t c = 0; c < values.size(); ++c)
 					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
+				// A channel without the surround panner has no lanes for its settings: its linked sends get the
+				// defaults.
+				const SurroundPan shown = surround ? settings : SurroundPan{};
 				for (size_t field = 0; field < g_pannerFieldCount; ++field)
 					std::fill_n(positions->channel(static_cast<int>(3 + field)) + i, until - i,
-						static_cast<float>(settings.*g_surroundFields[field].member));
+						static_cast<float>(shown.*g_surroundFields[field].member));
 			}
 			if (decoder)
 			{
@@ -2027,10 +2030,11 @@ namespace gnubase::engine
 			for (size_t c = 0; c < ramps.pan.size(); ++c)
 				if (m_positions->channel(static_cast<int>(c))[at] != static_cast<float>(ramps.pan[c].value))
 					return false;
-			for (size_t field = 0; field < g_pannerFieldCount; ++field)
-				if (m_positions->channel(static_cast<int>(3 + field))[at] !=
-					static_cast<float>(ramps.surround[field].value))
-					return false;
+			if (m_panning.panner == Panner::Surround)
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					if (m_positions->channel(static_cast<int>(3 + field))[at] !=
+						static_cast<float>(ramps.surround[field].value))
+						return false;
 			return true;
 		};
 		for (uint32_t frame = 0; frame < context.frames;)

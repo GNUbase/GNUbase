@@ -50,14 +50,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   then between the rows from the rear to the front, then in each row from left to right; every setting keeps the power
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
-- **Surround panners on sends and cue sends.** A mono or stereo send or cue send whose destination is wider than
-  stereo has the surround panner, with the same settings in its own `surround` object (left-right is the send's `pan`;
-  without settings a mono send starts on C and a stereo one on L and R). Its node puts out the destination's format, so
-  the destination adds it directly; sends from wider channels are converted as before. A linked send panner follows the
-  channel's pan values, surround settings and bypass. The reference has no panner on a cue send: where the formats
-  differ it puts its format converter in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own
-  addition. Changes glide over 5 ms, kept across graph rebuilds. Speaker solo, mute and disable on send panners are not
-  there yet.
+- **Surround panners on sends and cue sends.** A mono or stereo send or cue send whose destination is wider than stereo
+  has the surround panner, with the same settings in its own `surround` object (left-right is the send's `pan`; without
+  settings a mono send starts on C and a stereo one on L and R). Its node puts out the destination's format, so the
+  destination adds it directly; sends from wider channels are converted as before. A linked send panner follows the
+  channel's pan values, surround settings and bypass; a channel without the surround panner gives its linked sends only
+  its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format converter
+  in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. Changes glide over 5 ms, kept
+  across graph rebuilds. Speaker solo, mute and disable on send panners are not there yet.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -203,7 +203,8 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.
 - `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination (C, Ls and L), saved, loaded, undone and
   refused out of range, unknown surround fields refused by the schema, and `sendPannerFor`'s choices; linked sends
-  following the channel's room position, front automation and bypass, and a send's surround change gliding over 5 ms.
-  `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix at Ls then L with its own surround settings, the
-  project round-trip, undo and refused values, unknown surround fields refused, and pan and surround changes gliding
-  over 5 ms.
+  following the channel's room position, front automation and bypass, a channel without the surround panner giving them
+  the default surround settings after its output changes and in a new session, the send schemas taking only the panner
+  fields, and a send's surround change gliding over 5 ms. `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix
+  at Ls then L with its own surround settings, the project round-trip, undo and refused values, unknown surround fields
+  refused, and pan and surround changes gliding over 5 ms.

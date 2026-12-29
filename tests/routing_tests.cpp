@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -125,6 +126,24 @@ namespace
 		}
 	}
 
+	std::vector<double> speakerLevels(Client& client, int64_t start, int64_t frames = 2177)
+	{
+		const double full = 0.5 / std::sqrt(2.0);
+		std::vector<double> result;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples =
+				run(client, "audio.capture", {{"channel", 2 + c}, {"start", start}, {"frames", frames}})
+					.at("samples")
+					.get<std::vector<float>>();
+			double sum = 0.0;
+			for (const float sample : samples)
+				sum += static_cast<double>(sample) * sample;
+			result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
+		}
+		return result;
+	}
+
 	// A mono track with the surround panner on a 5.1 output bus, sending to a 5.1 effect channel on the same bus. Its
 	// fader is silent, so only the send plays on the bus.
 	class SurroundSend
@@ -178,20 +197,7 @@ namespace
 		{
 			if (start < 0)
 				start = end - frames;
-			const double full = 0.5 / std::sqrt(2.0);
-			std::vector<double> result;
-			for (int c = 0; c < 6; ++c)
-			{
-				const std::vector<float> samples =
-					run(client, "audio.capture", {{"channel", 2 + c}, {"start", start}, {"frames", frames}})
-						.at("samples")
-						.get<std::vector<float>>();
-				double sum = 0.0;
-				for (const float sample : samples)
-					sum += static_cast<double>(sample) * sample;
-				result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
-			}
-			return result;
+			return speakerLevels(client, start, frames);
 		}
 
 		Engine engine;
@@ -373,6 +379,35 @@ TEST_CASE("linked surround send panners follow the channel's room position and b
 	checkLevels(mixer.levels(), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0}); // C, with pan 0 and the default surround settings
 }
 
+TEST_CASE("a channel without the surround panner gives its linked send the default surround settings",
+	"[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, front -1
+	const Json busses = run(mixer.client, "project.get").at("busses");
+	ObjectId stereo = 0;
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "output" && bus.at("format") == "stereo")
+			stereo = bus.at("id").get<ObjectId>();
+	REQUIRE(stereo != 0);
+	mixer.set({{"output", stereo}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}); // L: pan -1 at the default front
+	// A new session starts from the defaults too and plays the same.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "linked-send-stereo-channel.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", file}});
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.render", {{"frames", 3000}});
+	checkLevels(speakerLevels(client, 3000 - 2177), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+}
+
 TEST_CASE("linked surround send panners follow the channel's surround automation", "[integration][send-panners]")
 {
 	SurroundSend mixer(true);
@@ -417,6 +452,27 @@ TEST_CASE("a send's surround panner change while playing glides", "[integration]
 		most = std::max({most, static_cast<double>(std::abs(left[i] - left[i - 1])),
 			static_cast<double>(std::abs(rear[i] - rear[i - 1]))});
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
+}
+
+TEST_CASE("send schemas take only the surround panner fields", "[unit]")
+{
+	Engine engine;
+	const std::vector<CommandInfo> commands = engine.commands();
+	const auto command = std::find_if(
+		commands.begin(), commands.end(), [](const CommandInfo& info) { return info.name == "channel.set"; });
+	REQUIRE(command != commands.end());
+	std::set<std::string> pannerFields;
+	for (size_t field = 0; field < g_pannerFieldCount; ++field)
+		pannerFields.insert(g_surroundFields[field].key);
+	const Json& properties = command->parameters.at("properties");
+	for (const Json* schema : {&properties.at("sends").at("items").at("properties").at("surround"),
+			 &properties.at("cueSends").at("items").at("properties").at("surround")})
+	{
+		std::set<std::string> fields;
+		for (auto field = schema->at("properties").begin(); field != schema->at("properties").end(); ++field)
+			fields.insert(field.key());
+		CHECK(fields == pannerFields);
+	}
 }
 
 TEST_CASE("send panners choose the surround panner only for room destinations", "[unit]")
