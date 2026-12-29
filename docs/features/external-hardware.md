@@ -19,10 +19,11 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   instrument of a track of the project is it) and `missingPorts` (return ports the open device doesn't have, which stay
   silent), and `missing` names the ones tracks play but that aren't set up. The instrument track plays one with
   `channel.set instrument` `externalInstrument:<name>`: the track's MIDI goes to the MIDI device's output port, and what
-  comes in on the return ports becomes the track's audio, converted like an external effect's return. Its latency is the
-  device's round trip plus its delay, so delay compensation lines it up with the other tracks, and the gain glides. A
-  project whose instrument isn't set up keeps it: the track's instrument is `unavailable` and silent, `plugin.problems`
-  gives the reason `externalInstrument`, and setting one up with that name connects it again.
+  comes in on the return ports becomes the track's audio, converted like an external effect's return. Two tracks that
+  play the same external instrument each get the whole return, so it sounds twice. Its latency is the device's round
+  trip plus its delay, so delay compensation lines it up with the other tracks, and the gain glides. A project whose
+  instrument isn't set up keeps it: the track's instrument is `unavailable` and silent, `plugin.problems` gives the
+  reason `externalInstrument`, and setting one up with that name connects it again.
 - **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51, [routing.md](routing.md))
   sets them up: Add External Effect asks for a name, the send and return configurations and the MIDI device to associate
   (pp. 46, 48), and each effect's row has a Device Port selector per send and return channel, value fields for the delay
@@ -94,6 +95,9 @@ itself outputs the device's return inputs with its return gain, and reports the 
   frozen, and still plays through it. Rendering in real time over the device is left.
 - The External Instruments page of the Audio Connections, its favorites, and choosing an external instrument in the
   instrument selectors; MIDI device patches for an external instrument track.
+- Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
+- Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
+  own.
 - One view for each piece of hardware with its ports and sync.
 - The MIDI Device pop-up's Create Device and MIDI Device Manager commands (p. 38), and creating a device from Add
   External Effect (p. 46).

@@ -3282,7 +3282,7 @@ namespace gnubase::engine
 		if (m_instrument)
 			m_instrument->process({context.audio, context.channels, context.frames, m_events, context.eventsOut,
 				context.transport, context.sideChain, context.sideChainCount});
-		if (m_playsToPort && !m_events.empty())
+		if (m_playsToPort.load(std::memory_order_relaxed) && !m_events.empty())
 		{
 			context.eventsOut.nextSource();
 			for (const graph::ProcessEvent& event : m_events)
