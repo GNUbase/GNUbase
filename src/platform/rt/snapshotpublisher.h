@@ -85,6 +85,12 @@ namespace gnubase::rt
 			}
 		}
 
+		// Reader: the snapshot it acquired last and hasn't released, or none. Real-time safe.
+		const T* held() const { return m_inUse.load(); }
+
+		// Reader: whether acquire would give another snapshot than held. Real-time safe.
+		bool stale() const { return m_latest.load() != m_inUse.load(); }
+
 		// Reader: no longer uses its snapshot, so the writer may free it. Real-time safe.
 		void release() { m_inUse.store(nullptr); }
 

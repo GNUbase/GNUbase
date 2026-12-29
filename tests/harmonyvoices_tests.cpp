@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Harmony voices from monophonic audio (#184, docs/features/harmony-voices.md): the notes found in audio, moving them,
-// and event.generateHarmonyVoices with and without a chord track.
+// Harmony voices from monophonic audio (#184, docs/features/harmony-voices.md): the notes found in audio, the pitch
+// segments that make the voices, and event.generateHarmonyVoices with and without a chord track.
 #include "engine/analysis/pitch.h"
-#include "engine/dsp/pitchvoice.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
@@ -18,7 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <stdexcept>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -126,7 +125,7 @@ namespace
 			FAIL("no item " << id << " in " << list);
 		}
 
-		// The first channel of what an event's clip plays.
+		// The first channel of the media file that an event's clip plays.
 		std::vector<float> played(const Json& id)
 		{
 			const Json media = item("clips", item("audioEvents", id).at("clip")).at("media");
@@ -135,6 +134,30 @@ namespace
 			for (size_t i = 0; i < audio.samples.size(); i += static_cast<size_t>(audio.channels))
 				first.push_back(audio.samples[i]);
 			return first;
+		}
+
+		// What the project plays from a position for frames, on the first channel.
+		std::vector<float> render(int64_t position, int64_t frames)
+		{
+			call("audio.setDevice", {{"blockSize", 256}, {"inputChannels", 0}, {"captureSeconds", 8}});
+			call("transport.stop");
+			call("transport.locate", {{"position", position}});
+			call("transport.play");
+			call("audio.render", {{"frames", frames}});
+			call("transport.stop");
+			return call("audio.capture", {{"start", 0}, {"frames", frames}, {"channel", 0}})
+				.at("samples")
+				.get<std::vector<float>>();
+		}
+
+		// The pitch each segment of a clip's plays at.
+		std::vector<double> playedPitches(int64_t id)
+		{
+			std::vector<double> pitches;
+			const Json result = call("clip.getPitchSegments", {{"clip", id}});
+			for (const Json& segment : result.at("segments"))
+				pitches.push_back(segment.at("pitch").get<double>() + segment.at("shift").get<double>());
+			return pitches;
 		}
 
 		size_t renderedFiles() const
@@ -205,14 +228,14 @@ TEST_CASE("a sung line splits into its notes, vibrato and all", "[unit]")
 	CHECK(notes[0].end == notes[1].start); // legato: no gap
 }
 
-TEST_CASE("notes with a slide between them meet in it, and all of it is shifted", "[unit]")
+TEST_CASE("notes with a slide between them meet in it", "[unit]")
 {
 	for (const Tone& slide : {Tone{64.0, 0.12, 0.0, 60.0}, Tone{67.0, 0.15, 0.0, 60.0}, Tone{60.0, 0.2, 0.0, 72.0}})
 	{
 		INFO(slide.from << " to " << slide.pitch);
 		const std::vector<float> audio = sing({{slide.from, 0.5}, slide, {slide.pitch, 0.5}});
-		const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
-		const auto notes = engine::analysis::pitchSegments(curve, static_cast<int64_t>(audio.size()));
+		const auto notes = engine::analysis::pitchSegments(
+			engine::analysis::pitchCurve(audio, g_rate), static_cast<int64_t>(audio.size()));
 		REQUIRE(notes.size() == 2);
 		CHECK(notes[0].pitch == Approx(slide.from).margin(0.1));
 		CHECK(notes[1].pitch == Approx(slide.pitch).margin(0.1));
@@ -220,23 +243,6 @@ TEST_CASE("notes with a slide between them meet in it, and all of it is shifted"
 		CHECK(static_cast<double>(notes[0].end) / g_rate == Approx(0.5 + (slide.seconds / 2.0)).margin(0.03));
 		CHECK(notes[0].steadyEnd < notes[0].end);
 		CHECK(notes[1].steadyStart > notes[1].start);
-
-		// Reducing the vibrato leaves the slide and the notes' pitches alone.
-		const std::vector<float> flat = engine::dsp::reduceVibrato({audio}, curve, notes, 1.0).front();
-		CHECK(std::equal(audio.begin() + notes[0].steadyEnd, audio.begin() + notes[1].steadyStart,
-			flat.begin() + notes[0].steadyEnd));
-		CHECK(pitchAt(flat, 0.25) == Approx(slide.from).margin(0.1));
-
-		const std::vector<float> shifted = engine::dsp::shiftNotes(
-			{audio}, g_rate, {{notes[0].start, notes[0].end, -7.0}, {notes[1].start, notes[1].end, -6.0}})
-											   .front();
-		const engine::analysis::PitchCurve moved = engine::analysis::pitchCurve(shifted, g_rate);
-		REQUIRE(moved.notes.size() == curve.notes.size());
-		double least = 100.0; // how far the pitch is from the original's at least, where there is one
-		for (size_t i = 0; i < curve.notes.size(); ++i)
-			if (curve.notes[i] != 0.0 && moved.notes[i] != 0.0)
-				least = std::min(least, std::abs(curve.notes[i] - moved.notes[i]));
-		CHECK(least > 4.0);
 	}
 }
 
@@ -252,52 +258,12 @@ TEST_CASE("a sound that slides all the way is one note", "[unit]")
 		CHECK(notes[i].start == notes[i - 1].end);
 }
 
-TEST_CASE("reducing vibrato flattens a note and keeps its place", "[unit]")
-{
-	const std::vector<float> audio = sing({{0.0, 0.1}, {64.0, 1.0, 0.7}, {0.0, 0.1}});
-	const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
-	const auto notes = engine::analysis::pitchSegments(curve, static_cast<int64_t>(audio.size()));
-	REQUIRE(notes.size() == 1);
-	const auto reduced = [&](double amount)
-	{ return engine::dsp::reduceVibrato({audio}, curve, notes, amount).front(); };
-	CHECK(reduced(0.0) == audio);
-	CHECK(deviation(audio, 0.2, 1.0, 64.0) > 0.6);
-	CHECK(deviation(reduced(0.5), 0.2, 1.0, 64.0) == Approx(0.35).margin(0.12));
-	const std::vector<float> flat = reduced(1.0);
-	CHECK(flat.size() == audio.size());
-	CHECK(deviation(flat, 0.2, 1.0, 64.0) < 0.2);
-	CHECK(std::equal(audio.begin(), audio.begin() + notes[0].start, flat.begin()));
-
-	// It can be cancelled in the middle of a note.
-	int calls = 0;
-	const auto cancel = [&calls]
-	{
-		if (++calls == 5)
-			throw std::runtime_error("cancelled");
-	};
-	CHECK_THROWS_AS(engine::dsp::reduceVibrato({audio}, curve, notes, 1.0, cancel), std::runtime_error);
-}
-
-TEST_CASE("shifting notes moves them alone", "[unit]")
-{
-	const std::vector<float> audio = sing({{60.0, 0.5}, {64.0, 0.5}, {67.0, 0.5}});
-	const std::vector<engine::dsp::ShiftedNote> notes = {{0, 24000, 4.0}, {24000, 48000, -7.0}, {48000, 72000, 0.0}};
-	double done = 0.0;
-	const std::vector<float> shifted =
-		engine::dsp::shiftNotes({audio}, g_rate, notes, {}, [&done](double part) { done = part; }).front();
-	REQUIRE(shifted.size() == audio.size());
-	CHECK(done == 1.0);
-	CHECK(pitchAt(shifted, 0.25) == Approx(64.0).margin(0.1));
-	CHECK(pitchAt(shifted, 0.75) == Approx(57.0).margin(0.1));
-	CHECK(std::equal(audio.begin() + 48200, audio.end(), shifted.begin() + 48200)); // beyond the crossfade
-}
-
 TEST_CASE("without a chord track the four voices are 3 semitones above and 3, 6 and 9 below", "[integration]")
 {
 	const std::vector<float> audio = sing({{0.0, 0.2}, {60.0, 0.5}, {64.0, 0.5}, {0.0, 0.2}});
 	Fixture f(audio);
 	f.addEvent(480000, 4800); // stays on the original track alone
-	f.call("channel.set", {{"channel", f.item("tracks", f.track).at("channel")}, {"volume", 0.5}});
+	f.call("channel.set", {{"channel", f.item("tracks", f.track).at("channel").get<int64_t>()}, {"volume", 0.5}});
 	const Json before = f.call("project.get");
 	const Json made = f.generate();
 
@@ -311,6 +277,10 @@ TEST_CASE("without a chord track the four voices are 3 semitones above and 3, 6 
 	for (size_t i = 0; i < 4; ++i)
 		CHECK(project.at("tracks").at(i + 1).at("id") == made.at("tracks").at(i));
 	CHECK(project.at("audioEvents").size() == before.at("audioEvents").size() + 4);
+	CHECK(project.at("media") == before.at("media")); // the voices share the original file
+	CHECK(f.renderedFiles() == 0);
+	const Json sourceClip = f.item("clips", f.clip);
+	CHECK(f.call("clip.getPitchSegments", {{"clip", f.clip}}).at("segments").empty());
 	for (size_t i = 0; i < names.size(); ++i)
 	{
 		INFO(names[i]);
@@ -322,18 +292,71 @@ TEST_CASE("without a chord track the four voices are 3 semitones above and 3, 6 
 		CHECK(event.at("position") == 48000);
 		CHECK(event.at("length") == audio.size());
 		CHECK(event.at("clip") == made.at("clips").at(i));
-		CHECK(f.item("clips", event.at("clip")).at("name") == "Lead " + names[i]);
-		const std::vector<float> voice = f.played(event.at("id"));
-		REQUIRE(voice.size() == audio.size());
-		CHECK(pitchAt(voice, 0.45) == Approx(60.0 + semitones[i]).margin(0.1));
-		CHECK(pitchAt(voice, 0.95) == Approx(64.0 + semitones[i]).margin(0.1));
-		CHECK(std::equal(audio.begin(), audio.begin() + 7200, voice.begin())); // the pause before the first note
+		const Json clip = f.item("clips", event.at("clip"));
+		CHECK(clip.at("name") == "Lead " + names[i]);
+		CHECK(clip.at("media") == sourceClip.at("media"));
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", clip.at("id").get<int64_t>()}}).at("segments");
+		REQUIRE(segments.size() == 2);
+		CHECK(segments.at(0).at("pitch") == Approx(60.0).margin(0.2));
+		CHECK(segments.at(1).at("pitch") == Approx(64.0).margin(0.2));
+		for (const Json& segment : segments)
+		{
+			INFO(segment.dump());
+			CHECK(segment.at("shift") == Approx(semitones[i]).margin(0.05));
+			CHECK(segment.at("straighten") == 0.0);
+			CHECK(!segment.at("curve").get<std::string>().empty());
+		}
 	}
 	CHECK(f.played(f.event) == audio);
 
 	f.call("history.undo"); // one step
-	CHECK(f.call("project.get").at("tracks") == before.at("tracks"));
-	CHECK(f.call("project.get").at("audioEvents") == before.at("audioEvents"));
+	const Json undone = f.call("project.get");
+	CHECK(undone.at("tracks") == before.at("tracks"));
+	CHECK(undone.at("audioEvents") == before.at("audioEvents"));
+	CHECK(undone.at("clips") == before.at("clips"));
+	CHECK(undone.at("media") == before.at("media"));
+}
+
+TEST_CASE("harmony voices play through the source audio with their segments", "[integration]")
+{
+	const std::vector<float> audio = sing({{60.0, 0.5}, {64.0, 1.0, 0.7}});
+	Fixture f(audio);
+	const Json made = f.generate({{"voices", 1}, {"reduceVibrato", 100}});
+	const Json voice = f.item("audioEvents", made.at("events").at(0));
+	const Json clip = f.item("clips", voice.at("clip"));
+	const Json segments = f.call("clip.getPitchSegments", {{"clip", clip.at("id").get<int64_t>()}}).at("segments");
+	REQUIRE(segments.size() == 2);
+	CHECK(segments.at(0).at("pitch") == Approx(60.0).margin(0.2));
+	CHECK(segments.at(1).at("pitch") == Approx(64.0).margin(0.2));
+	for (const Json& segment : segments)
+	{
+		INFO(segment.dump());
+		CHECK(segment.at("shift") == Approx(3.0).margin(0.05));
+		CHECK(segment.at("straighten") == Approx(1.0));
+	}
+	const Json project = f.call("project.get");
+	for (const Json& track : project.at("tracks"))
+		f.call("channel.set", {{"channel", track.at("channel")}, {"mute", track.at("id") != voice.at("track")}});
+	const std::vector<float> played = f.render(48000, static_cast<int64_t>(audio.size()));
+	REQUIRE(played.size() == audio.size());
+	CHECK(pitchAt(played, 0.25) == Approx(63.0).margin(0.15));
+	CHECK(deviation(played, 0.7, 1.3, 67.0) < 0.3);
+	CHECK(f.played(f.event) == audio); // the source file stays as it is
+}
+
+TEST_CASE("harmony voices' pitch segments are edited on their own", "[integration]")
+{
+	const std::vector<float> audio = sing({{60.0, 0.5}});
+	Fixture f(audio);
+	const Json made = f.generate({{"voices", 2}});
+	const Json soprano = f.item("audioEvents", made.at("events").at(0));
+	const Json alto = f.item("audioEvents", made.at("events").at(1));
+	const int64_t sopranoClip = soprano.at("clip").get<int64_t>();
+	const int64_t altoClip = alto.at("clip").get<int64_t>();
+	f.call("clip.movePitchSegments", {{"clip", sopranoClip}, {"semitones", 5}});
+	CHECK(f.playedPitches(sopranoClip).at(0) == Approx(68.0).margin(0.3));
+	CHECK(f.playedPitches(altoClip).at(0) == Approx(57.0).margin(0.3));
+	CHECK(f.call("clip.getPitchSegments", {{"clip", f.clip}}).at("segments").empty());
 }
 
 TEST_CASE("harmony voices follow the voices of the chord track's voicings", "[integration]")
@@ -353,22 +376,54 @@ TEST_CASE("harmony voices follow the voices of the chord track's voicings", "[in
 	for (size_t voice = 0; voice < 4; ++voice)
 	{
 		INFO(voice);
-		const std::vector<float> audio = f.played(made.at("events").at(voice));
-		CHECK(pitchAt(audio, 0.5, 44100.0) == Approx(62.0 + semitones[voice]).margin(0.1)); // before the first chord
+		const Json event = f.item("audioEvents", made.at("events").at(voice));
+		const std::vector<double> pitches = f.playedPitches(event.at("clip").get<int64_t>());
+		REQUIRE(pitches.size() == 3);
+		CHECK(pitches.at(0) == Approx(62.0 + semitones[voice]).margin(0.25)); // before the first chord
 		for (size_t chord = 0; chord < 2; ++chord)
 		{
 			INFO(chord);
-			const auto pitches = chords.at(chord).at("pitches").get<std::vector<int>>(); // from the lowest up
-			const int expected =
-				voice == 3 ? pitches.front() : pitches.at(pitches.size() - 1 - std::min(voice, pitches.size() - 1));
-			CHECK(pitchAt(audio, 1.5 + static_cast<double>(chord), 44100.0) == Approx(expected).margin(0.15));
+			const auto chordPitches = chords.at(chord).at("pitches").get<std::vector<int>>(); // from the lowest up
+			const int expected = voice == 3
+				? chordPitches.front()
+				: chordPitches.at(chordPitches.size() - 1 - std::min(voice, chordPitches.size() - 1));
+			CHECK(pitches.at(chord + 1) == Approx(expected).margin(0.25));
 		}
 	}
 
 	// A muted chord track leads nothing.
 	f.call("chord.setTrack", {{"mute", true}});
 	const Json plain = f.generate({{"voices", 1}});
-	CHECK(pitchAt(f.played(plain.at("events").at(0)), 1.5, 44100.0) == Approx(67.0).margin(0.1));
+	const Json plainEvent = f.item("audioEvents", plain.at("events").at(0));
+	const std::vector<double> plainPitches = f.playedPitches(plainEvent.at("clip").get<int64_t>());
+	REQUIRE(plainPitches.size() == 3);
+	CHECK(plainPitches.at(1) == Approx(67.0).margin(0.25));
+}
+
+TEST_CASE("a voice moves a note by octaves when its pitch of the chord is beyond 24 semitones", "[integration]")
+{
+	{
+		Fixture f(sing({{74.0, 1.0}})); // D5 over C: the bass's C3 is -26 semitones
+		f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+		const Json made = f.generate();
+		const Json bass = f.item("audioEvents", made.at("events").at(3));
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", bass.at("clip")}}).at("segments");
+		REQUIRE(segments.size() == 1);
+		CHECK(segments.at(0).at("shift") == Approx(-14.0).margin(0.05)); // C4, not D3: a C
+		CHECK(segments.at(0).at("pitch").get<double>() + segments.at(0).at("shift").get<double>() ==
+			Approx(60.0).margin(0.25));
+	}
+	{
+		Fixture f(sing({{45.0, 1.0}})); // A2 over F: the soprano's C5 is +27 semitones
+		f.call("chord.add", {{"position", 0}, {"chord", "F"}});
+		const Json made = f.generate({{"voices", 1}});
+		const Json soprano = f.item("audioEvents", made.at("events").at(0));
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", soprano.at("clip")}}).at("segments");
+		REQUIRE(segments.size() == 1);
+		CHECK(segments.at(0).at("shift") == Approx(15.0).margin(0.05)); // C4, not A4: a C
+		CHECK(segments.at(0).at("pitch").get<double>() + segments.at(0).at("shift").get<double>() ==
+			Approx(60.0).margin(0.25));
+	}
 }
 
 TEST_CASE("harmony voices take the fixed intervals under an undefined chord", "[integration]")
@@ -382,9 +437,13 @@ TEST_CASE("harmony voices take the fixed intervals under an undefined chord", "[
 	for (size_t voice = 0; voice < 4; ++voice)
 	{
 		INFO(voice);
-		CHECK(pitchAt(f.played(made.at("events").at(voice)), 1.5) == Approx(64.0 + semitones[voice]).margin(0.1));
+		const Json event = f.item("audioEvents", made.at("events").at(voice));
+		const std::vector<double> pitches = f.playedPitches(event.at("clip").get<int64_t>());
+		REQUIRE(pitches.size() == 2);
+		CHECK(pitches.at(1) == Approx(64.0 + semitones[voice]).margin(0.25));
+		if (voice == 3)
+			CHECK(pitches.at(0) == Approx(lowest.get<int>()).margin(0.25));
 	}
-	CHECK(pitchAt(f.played(made.at("events").at(3)), 0.5) == Approx(lowest.get<int>()).margin(0.1));
 }
 
 TEST_CASE("harmony voices follow Shift Chords", "[integration]")
@@ -400,8 +459,10 @@ TEST_CASE("harmony voices follow Shift Chords", "[integration]")
 		if (chord == 1)
 			f.call("chord.setTrack", {{"shiftChords", -time::g_ticksPerQuarter / 2}});
 		const Json made = f.generate({{"voices", 1}});
-		CHECK(pitchAt(f.played(made.at("events").at(0)), 1.5) ==
-			Approx(chords.at(chord).at("pitches").back().get<int>()).margin(0.1));
+		const Json event = f.item("audioEvents", made.at("events").at(0));
+		const std::vector<double> pitches = f.playedPitches(event.at("clip").get<int64_t>());
+		REQUIRE(pitches.size() == 2);
+		CHECK(pitches.at(1) == Approx(chords.at(chord).at("pitches").back().get<int>()).margin(0.25));
 	}
 }
 
@@ -412,9 +473,12 @@ TEST_CASE("a note that the singer slides to takes the chord where its pitch is r
 	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "F"}});
 	const Json chords = f.call("chord.get").at("events");
 	REQUIRE(chords.at(0).at("pitches").back() != chords.at(1).at("pitches").back());
-	const std::vector<float> audio = f.played(f.generate({{"voices", 1}}).at("events").at(0));
-	CHECK(pitchAt(audio, 0.4) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.1));
-	CHECK(pitchAt(audio, 1.5) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.1));
+	const Json made = f.generate({{"voices", 1}});
+	const Json event = f.item("audioEvents", made.at("events").at(0));
+	const std::vector<double> pitches = f.playedPitches(event.at("clip").get<int64_t>());
+	REQUIRE(pitches.size() == 2);
+	CHECK(pitches.at(0) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.25));
+	CHECK(pitches.at(1) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.25));
 }
 
 TEST_CASE("harmony voices of a stretched event follow the chords where its notes play", "[integration]")
@@ -428,13 +492,17 @@ TEST_CASE("harmony voices of a stretched event follow the chords where its notes
 	const Json chords = f.call("chord.get").at("events");
 	REQUIRE(chords.at(0).at("pitches").back() != chords.at(1).at("pitches").back());
 	const Json made = f.generate({{"voices", 1}});
-	const std::vector<float> audio = f.played(made.at("events").at(0));
-	CHECK(pitchAt(audio, 0.25) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.1));
-	CHECK(pitchAt(audio, 0.75) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.1));
-	CHECK(f.item("clips", made.at("clips").at(0)).at("warp") == f.item("clips", f.clip).at("warp"));
+	const Json event = f.item("audioEvents", made.at("events").at(0));
+	const std::vector<double> pitches = f.playedPitches(event.at("clip").get<int64_t>());
+	REQUIRE(pitches.size() == 2);
+	CHECK(pitches.at(0) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.25));
+	CHECK(pitches.at(1) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.25));
+	const Json clip = f.item("clips", made.at("clips").at(0));
+	CHECK(clip.at("warp") == f.item("clips", f.clip).at("warp"));
+	CHECK(clip.at("media") == f.item("clips", f.clip).at("media"));
 	// The original's pitch edits aren't the voice's, whose notes are others.
 	CHECK(f.call("clip.getPitchSegments", {{"clip", f.clip}}).at("segments").size() == 1);
-	CHECK(f.call("clip.getPitchSegments", {{"clip", made.at("clips").at(0)}}).at("segments").empty());
+	CHECK(f.call("clip.getPitchSegments", {{"clip", clip.at("id").get<int64_t>()}}).at("segments").size() == 2);
 }
 
 TEST_CASE("harmony voices take the event's part of the clip and reduce its vibrato", "[integration]")
@@ -444,11 +512,35 @@ TEST_CASE("harmony voices take the event's part of the clip and reduce its vibra
 	f.call("event.resize", {{"events", {f.event}}, {"edge", "start"}, {"delta", 24000}});
 	const Json made = f.generate({{"voices", 2}, {"reduceVibrato", 100}});
 	REQUIRE(made.at("tracks").size() == 2);
-	const std::vector<float> alto = f.played(made.at("events").at(1));
-	REQUIRE(alto.size() == audio.size());
-	CHECK(std::equal(audio.begin(), audio.begin() + 24000, alto.begin())); // the clip outside the event
-	CHECK(deviation(alto, 0.7, 1.3, 61.0) < 0.2);
-	CHECK(f.item("audioEvents", made.at("events").at(1)).at("offset") == 24000);
+	const Json altoEvent = f.item("audioEvents", made.at("events").at(1));
+	CHECK(altoEvent.at("offset") == 24000);
+	const Json clip = f.item("clips", altoEvent.at("clip"));
+	CHECK(clip.at("media") == f.item("clips", f.clip).at("media"));
+	const Json segments = f.call("clip.getPitchSegments", {{"clip", clip.at("id").get<int64_t>()}}).at("segments");
+	REQUIRE(!segments.empty());
+	bool vibrato = false;
+	for (const Json& segment : segments)
+	{
+		INFO(segment.dump());
+		CHECK(segment.at("start").get<int64_t>() >= 24000);
+		CHECK(segment.at("end").get<int64_t>() <= 72000);
+		CHECK(segment.at("shift") == Approx(-3.0).margin(0.05));
+		CHECK(segment.at("straighten") == Approx(1.0));
+		const std::string curve = segment.at("curve").get<std::string>();
+		CHECK(!curve.empty());
+		std::istringstream values(curve);
+		int most = 0;
+		for (int cents = 0; values >> cents;)
+			most = std::max(most, std::abs(cents));
+		if (segment.at("pitch").get<double>() > 63.0)
+		{
+			CHECK(segment.at("pitch") == Approx(64.0).margin(0.2));
+			CHECK(most > 30); // the vibrato that straighten takes out
+			vibrato = true;
+		}
+	}
+	CHECK(vibrato);
+	CHECK(f.played(f.event) == audio); // the clip outside the event stays as it is
 }
 
 TEST_CASE("generating harmony voices refuses what doesn't fit", "[integration]")

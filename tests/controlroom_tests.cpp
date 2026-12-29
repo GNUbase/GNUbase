@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <utility>
@@ -737,4 +738,101 @@ TEST_CASE(
 	CHECK(room.at("phones")[0].at("clickLevel") == -12.0);
 	CHECK(room.at("cues").at("3").at("click") == true);
 	CHECK(run(client, "settings.get", {{"key", "ui.talkHold"}}).at("value") == 2.0);
+}
+
+TEST_CASE("Exclusive Device Ports for Monitor Channels keeps monitors from sharing their ports", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"outputChannels", 4}});
+	run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 1", "Output 2"}}});
+	run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 1", "Output 3"}}});
+	Json room = run(client, "controlRoom.get");
+	CHECK(room.at("monitors")[0].at("ports") == Json{"Output 1", "Output 2"});
+	CHECK(room.at("monitors")[1].at("ports") == Json{"Output 1", "Output 3"});
+
+	run(client, "settings.set", {{"key", "audio.controlRoomExclusiveMonitorPorts"}, {"value", true}});
+	room = run(
+		client, "controlRoom.setChannel", {{"type", "monitor"}, {"number", 2}, {"ports", {"Output 2", "Output 3"}}});
+	CHECK(room.at("monitors")[0].at("ports") == Json{"Output 1", ""});
+	CHECK(room.at("monitors")[1].at("ports") == Json{"Output 2", "Output 3"});
+
+	// Off again, monitors share their ports as before.
+	run(client, "settings.set", {{"key", "audio.controlRoomExclusiveMonitorPorts"}, {"value", false}});
+	run(client, "controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"ports", {"Output 1", "Output 2"}}});
+	room = run(
+		client, "controlRoom.setChannel", {{"type", "monitor"}, {"number", 2}, {"ports", {"Output 1", "Output 3"}}});
+	CHECK(room.at("monitors")[0].at("ports") == Json{"Output 1", "Output 2"});
+	CHECK(room.at("monitors")[1].at("ports") == Json{"Output 1", "Output 3"});
+}
+
+TEST_CASE("auditions and previews play on the phones channel when Use Phones Channel as Preview Channel is on",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", g_block}, {"inputChannels", 0}, {"outputChannels", 8}, {"captureSeconds", 1.0}});
+	gnubase::test::Audio audio;
+	audio.channels = 2;
+	audio.sampleRate = 48000;
+	audio.samples.assign(static_cast<size_t>(2000) * 2, 0.25F);
+	const std::filesystem::path file = dir.path() / "preview.wav";
+	gnubase::test::writeWav(file, audio);
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 2000}, {"volume", 0.0}});
+	run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	run(client, "controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 5", "Output 6"}}});
+	run(client, "controlRoom.set", {{"enabled", true}});
+
+	int64_t end = 0;
+	const auto render = [&]
+	{
+		run(client, "audio.render", {{"frames", g_block}});
+		end += g_block;
+	};
+	const auto plays = [&](int output, float expected)
+	{
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", output - 1}, {"start", end - g_block}, {"frames", g_block}})
+				.at("samples")
+				.get<std::vector<float>>();
+		for (const float sample : samples)
+			CHECK(sample == expected);
+	};
+	render();
+	render(); // settle the control room
+	run(client, "audition.start", {{"track", track}, {"position", 0}});
+	render();
+	render();
+	plays(3, 0.25F);
+	plays(4, 0.25F);
+	plays(5, 0.0F);
+	plays(6, 0.0F);
+	run(client, "audition.stop");
+	render();
+	render();
+
+	// Use Phones Channel as Preview Channel: the phones play the audition instead of the monitors.
+	run(client, "settings.set", {{"key", "audio.controlRoomPhonesPreview"}, {"value", true}});
+	render();
+	render();
+	run(client, "audition.start", {{"track", track}, {"position", 0}});
+	render();
+	render();
+	plays(1, 0.0F);
+	plays(2, 0.0F);
+	plays(3, 0.0F);
+	plays(4, 0.0F);
+	plays(5, 0.25F);
+	plays(6, 0.25F);
+	run(client, "audition.stop");
 }

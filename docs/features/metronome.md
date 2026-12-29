@@ -214,16 +214,12 @@ project's signature events and `metronome.get` patterns.
 
 ## Grid line emphasis
 
-Use Metronome Click Pattern Level for Grid Line Emphasis in the project window ruler's context menu (reference manual
-p. 320) turns the snap setting `clickPatternEmphasis` on or off. While it is on, the event display draws the grid lines
-that fall on a metronome click in the brightness of the click's accent, from the same patterns the metronome plays:
-the signature event's own, the signature's or the default one ([snap.md](snap.md)). Muted clicks and lines between
-clicks stay plain. `engine::metronome::patternTable` compiles the project's patterns for the audio thread and the
-display alike.
-
-## Still to do
-
-Grid line emphasis in the key and drum editors' rulers (p. 320), which comes with those editors' rulers.
+Use Metronome Click Pattern Level for Grid Line Emphasis in the project window's, key editor's and drum editor's ruler
+  context menus (reference manual p. 320) turns the snap setting `clickPatternEmphasis` on or off. While it is on, the
+  event display and the key and drum editors' note display and controller lanes draw the grid lines that fall on a
+  metronome click in the brightness of the click's accent, from the same patterns the metronome plays: the signature
+  event's own, the signature's or the default one ([snap.md](snap.md)). Muted clicks and lines between clicks stay
+  plain. `engine::metronome::patternTable` compiles the project's patterns for the audio thread and the display alike.
 
 ## Checks
 
@@ -258,11 +254,14 @@ sounds/history/transport, project replacement and the panel editor. Optional-sec
 Pattern hidden and shown at widths of 800, 900 and 1000 pixels.
 
 A transport pattern test edits a signature event's own pattern in one undo step, leaving the project-wide patterns,
-shows it again after an undo and a metronome settings change, and closes the editor when the cursor reaches an event without one. `tests/eventediting_tests.cpp` checks grid line
-emphasis with the default pattern, a project pattern with a muted click on the beat and quantize grids, a signature
-event's own pattern and turning it off; `tests/uiapp_tests.cpp` the ruler context menu's item, also following another
-client, without an undo step; `tests/snap_tests.cpp` the setting saved with the project and refused when it isn't a
-boolean.
+  shows it again after an undo and a metronome settings change, and closes the editor when the cursor reaches an event
+  without one. `tests/eventediting_tests.cpp` checks grid line emphasis with the default pattern, a project pattern with
+  a muted click on the beat and quantize grids, a signature event's own pattern and turning it off;
+  `tests/uiapp_tests.cpp` the ruler context menu's item, also following another client, without an undo step;
+  `tests/editortimeline_ui_tests.cpp` the key and drum editors' ruler menu item and grid line emphasis in their note
+  display and controller lanes, from the default pattern, a pattern with a muted click, another client's change and the
+  rows of their own snaps; `tests/snap_tests.cpp` the setting saved with the project and refused when it isn't a
+  boolean.
 
 Signature track Inspector and info line tests open the Click Pattern Editor on an event from its pattern row and
 from the info line, edit the event's own pattern in one undo step, keep the project-wide patterns, follow undo, show

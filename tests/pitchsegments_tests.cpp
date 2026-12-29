@@ -335,6 +335,240 @@ TEST_CASE("pitch segments move by semitones with the snap mode, and quantize to 
 		ContainsSubstring("no pitch segment at 17"));
 }
 
+TEST_CASE("pitch segments split, glue and delete, recalculating their pitch", "[integration]")
+{
+	Fixture line;
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	const auto start = [&](size_t index) { return line.segments().at(index).at("start").get<int64_t>(); };
+	const int64_t firstStart = start(0);
+	const int64_t firstEnd = found[0].at("end").get<int64_t>();
+	const int64_t at = firstStart + ((firstEnd - firstStart) / 2);
+
+	// Split makes two notes of the selected one, each with the median pitch of its part; the edits stay.
+	line.call(
+		"clip.movePitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"semitones", 2}, {"snap", "off"}});
+	line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"at", at}});
+	Json segments = line.segments();
+	REQUIRE(segments.size() == 4);
+	CHECK(segments[0].at("start") == firstStart);
+	CHECK(segments[0].at("end") == at);
+	CHECK(segments[1].at("start") == at);
+	CHECK(segments[1].at("end") == firstEnd);
+	for (size_t i = 0; i < 2; ++i)
+	{
+		CHECK(segments[i].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+		CHECK(segments[i].at("shift") == 2.0);
+		CHECK(!segments[i].at("curve").get<std::string>().empty());
+	}
+	CHECK(line.call("history.get").at("steps").back().at("action") == "Split pitch");
+	line.call("history.undo");
+	CHECK(line.segments().size() == 3);
+	line.call("history.undo");
+	CHECK(line.segments() == found);
+	line.call("history.redo");
+	line.call("history.redo");
+
+	// Gluing selected segments to the next or the previous joins them, back into the original note here.
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"direction", "next"}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == firstStart);
+	CHECK(segments[0].at("end") == firstEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+	CHECK(segments[0].at("shift") == 2.0);
+	CHECK(line.call("history.get").at("steps").back().at("action") == "Glue pitch");
+	line.call("history.undo");
+	CHECK(line.segments().size() == 4);
+
+	const int64_t secondStart = start(1);
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {secondStart}}, {"direction", "previous"}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == firstStart);
+	CHECK(segments[0].at("end") == firstEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+	line.call("history.undo");
+	CHECK(line.segments().size() == 4);
+
+	// Several contiguous selected segments glue into one, spanning the gaps between them.
+	const Json beforeAll = line.segments();
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {start(0), start(1), start(2), start(3)}}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 1);
+	CHECK(segments[0].at("start") == firstStart);
+	CHECK(segments[0].at("end") == beforeAll[3].at("end"));
+	CHECK(segments[0].at("shift") == 2.0);
+	line.call("history.undo");
+	CHECK(line.segments() == beforeAll);
+
+	// A selection that skips a segment doesn't glue.
+	CHECK_THAT(line.fails("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {start(0), start(2)}}}),
+		ContainsSubstring("contiguous"));
+	CHECK_THAT(line.fails("clip.gluePitchSegments",
+				   {{"clip", line.clip}, {"segments", {firstStart}}, {"direction", "previous"}}),
+		ContainsSubstring("no pitch segment before"));
+	CHECK_THAT(line.fails("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {start(3)}}}),
+		ContainsSubstring("no pitch segment after"));
+
+	// Splitting needs a frame strictly inside a chosen segment.
+	CHECK_THAT(
+		line.fails("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"at", firstStart}}),
+		ContainsSubstring("contains frame"));
+	CHECK_THAT(
+		line.fails("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {start(2)}}, {"at", firstStart + 1}}),
+		ContainsSubstring("contains frame"));
+
+	// Delete takes the selected segments away, or all of them.
+	const Json beforeDelete = line.segments();
+	line.call("clip.deletePitchSegments", {{"clip", line.clip}, {"segments", {start(1)}}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == beforeDelete[0].at("start"));
+	CHECK(segments[1].at("start") == beforeDelete[2].at("start"));
+	CHECK(line.call("history.get").at("steps").back().at("action") == "Delete pitch");
+	line.call("history.undo");
+	CHECK(line.segments() == beforeDelete);
+	line.call("clip.deletePitchSegments", {{"clip", line.clip}});
+	CHECK(line.segments().empty());
+	line.call("history.undo");
+	CHECK(line.segments() == beforeDelete);
+}
+
+TEST_CASE(
+	"pitch segment starts and ends move within their neighbours and the clip, recalculating pitch", "[integration]")
+{
+	Fixture line;
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	const int64_t firstStart = found[0].at("start").get<int64_t>();
+	const int64_t firstEnd = found[0].at("end").get<int64_t>();
+	const int64_t secondStart = found[1].at("start").get<int64_t>();
+	const int64_t lastEnd = found[2].at("end").get<int64_t>();
+	const auto length = static_cast<int64_t>(line.audio.size());
+	const auto resize = [&](Json more)
+	{
+		more["clip"] = line.clip;
+		line.call("clip.resizePitchSegments", more);
+	};
+
+	// Trimming the start keeps the end and recalculates the pitch of what is left.
+	resize({{"segments", {firstStart}}, {"start", firstStart + 4800}});
+	Json segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == firstStart + 4800);
+	CHECK(segments[0].at("end") == firstEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+	CHECK(!segments[0].at("curve").get<std::string>().empty());
+	CHECK(line.call("history.get").at("steps").back().at("action") == "Resize pitch");
+	line.call("history.undo");
+	CHECK(line.segments() == found);
+
+	// The end stops at the next segment's start, the start at the previous segment's end.
+	const int64_t lastStart = found[2].at("start").get<int64_t>();
+	const int64_t secondEnd = found[1].at("end").get<int64_t>();
+	resize({{"segments", {secondStart}}, {"end", lastStart + 4800}});
+	CHECK(line.segments().at(1).at("end") == lastStart);
+	line.call("history.undo");
+	resize({{"segments", {lastStart}}, {"start", secondEnd - 4800}});
+	CHECK(line.segments().at(2).at("start") == secondEnd);
+	line.call("history.undo");
+
+	// And the end stops at the clip's end; the edits stay.
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {found[2].at("start")}}, {"semitones", -2}, {"snap", "off"}});
+	resize({{"segments", {found[2].at("start")}}, {"end", length + 4800}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[2].at("end") == length);
+	CHECK(segments[2].at("shift") == -2.0);
+	line.call("history.undo");
+	CHECK(line.segments().at(2).at("end") == lastEnd);
+	line.call("history.undo");
+
+	CHECK_THAT(line.fails("clip.resizePitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}}),
+		ContainsSubstring("start or end"));
+	CHECK_THAT(
+		line.fails("clip.resizePitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"start", firstEnd}}),
+		ContainsSubstring("start must be before end"));
+	CHECK_THAT(line.fails("clip.resizePitchSegments",
+				   {{"clip", line.clip}, {"segments", {firstStart, secondStart}}, {"start", firstStart + 4800}}),
+		ContainsSubstring("one pitch segment"));
+}
+
+TEST_CASE("pitch is recalculated from the stored curves across notes, not from the audio", "[integration]")
+{
+	const auto curveValues = [](const Json& segment)
+	{
+		const std::string text = segment.at("curve").get<std::string>();
+		return text.empty() ? size_t{0} : static_cast<size_t>(std::count(text.begin(), text.end(), ' ')) + 1;
+	};
+	const auto expectedValues = [](int64_t length)
+	{
+		const auto steps = static_cast<size_t>(std::max(1L, std::lround(static_cast<double>(length) / g_rate / 0.01)));
+		return steps + 1;
+	};
+
+	Fixture line;
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	const int64_t cStart = found[0].at("start").get<int64_t>();
+	const int64_t boundary = found[0].at("end").get<int64_t>();
+	REQUIRE(found[1].at("start") == boundary);
+	const int64_t dEnd = found[1].at("end").get<int64_t>();
+
+	// Gluing the C and the D makes one note whose pitch is the median across both and whose curve spans both.
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}});
+	Json segments = line.segments();
+	REQUIRE(segments.size() == 2);
+	CHECK(segments[0].at("start") == cStart);
+	CHECK(segments[0].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(61.19).margin(0.1));
+	CHECK(curveValues(segments[0]) == expectedValues(dEnd - cStart));
+
+	// Splitting them where they meet gives the two notes their own pitches back.
+	line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {cStart}}, {"at", boundary}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == cStart);
+	CHECK(segments[0].at("end") == boundary);
+	CHECK(segments[1].at("start") == boundary);
+	CHECK(segments[1].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+	CHECK(segments[1].at("pitch").get<double>() == Approx(62.0).margin(0.2));
+	CHECK(curveValues(segments[0]) == expectedValues(boundary - cStart));
+	CHECK(curveValues(segments[1]) == expectedValues(dEnd - boundary));
+
+	// Gluing them again and moving the start into the D gives the pitch of the D.
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}});
+	const int64_t intoD = boundary + ((dEnd - boundary) / 2);
+	line.call("clip.resizePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}, {"start", intoD}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 2);
+	CHECK(segments[0].at("start") == intoD);
+	CHECK(segments[0].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(62.0).margin(0.2));
+	CHECK(curveValues(segments[0]) == expectedValues(dEnd - intoD));
+
+	// When the two have different edits, gluing keeps the first's.
+	Fixture edited;
+	const Json notes = edited.detect();
+	REQUIRE(notes.size() == 3);
+	const int64_t first = notes[0].at("start").get<int64_t>();
+	const int64_t second = notes[1].at("start").get<int64_t>();
+	edited.call(
+		"clip.movePitchSegments", {{"clip", edited.clip}, {"segments", {second}}, {"semitones", -3}, {"snap", "off"}});
+	edited.call("clip.straightenPitchSegments", {{"clip", edited.clip}, {"segments", {second}}, {"amount", 50}});
+	edited.call(
+		"clip.movePitchSegments", {{"clip", edited.clip}, {"segments", {first}}, {"semitones", 2}, {"snap", "off"}});
+	edited.call("clip.straightenPitchSegments", {{"clip", edited.clip}, {"segments", {first}}, {"amount", 25}});
+	edited.call("clip.gluePitchSegments", {{"clip", edited.clip}, {"segments", {first}}});
+	const Json merged = edited.segments();
+	REQUIRE(merged.size() == 2);
+	CHECK(merged[0].at("shift") == 2.0);
+	CHECK(merged[0].at("straighten") == 0.25);
+}
+
 TEST_CASE("pitch edits play in tune and in time, the same on any number of threads", "[integration]")
 {
 	Fixture line;

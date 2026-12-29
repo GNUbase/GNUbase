@@ -169,9 +169,21 @@ namespace gnubase::engine
 		using OpenFile = std::function<std::unique_ptr<AudioFileReader>(const std::string& path)>;
 		void setOpenFile(OpenFile open);
 
-		// Any thread but the audio thread: positions voices for the playback path from cue.position on. Call it when
-		// playback is about to start, after a locate, and regularly while playing.
-		void cue(const Cue& cue);
+		// A channel whose source may read ahead of the audio thread (#1866): where in the project it has got to, for
+		// any thread, or -1 if that isn't known, how many frames ahead that may be at most, and how many frames past
+		// it the source may have read already, for a block that is still being processed.
+		struct ReadAhead
+		{
+			std::function<time::Samples()> position;
+			time::Samples most = 0;
+			time::Samples block = 0;
+		};
+		// Command thread: those channels. While playing, cue goes on for them from where they have got to.
+		void setReadAhead(std::map<ObjectId, ReadAhead> channels);
+
+		// Any thread but the audio thread: positions voices for the playback path from the cue's position on. Call it
+		// when playback is about to start, after a locate, and regularly while playing.
+		void cue(const Cue& everyTrack);
 
 		// Any thread but the audio thread: waits until every voice's buffer is full, or the timeout passes. Offline
 		// rendering waits before each block, so it never drops out and renders the same every time.
@@ -218,14 +230,23 @@ namespace gnubase::engine
 			uint64_t cues = 0;                      // command side
 		};
 
-		// Audio thread, around every block.
-		void beginBlock() noexcept;
-		void endBlock() noexcept;
+		// Audio thread, around every block. While other threads may read voices between and during the blocks (#1866),
+		// the voices stay as they are: a block takes the newest ones only with renew, when none of those threads is at
+		// work, and gives them up only without keep.
+		void beginBlock(bool renew = true) noexcept;
+		void endBlock(bool keep = false) noexcept;
+		// Audio thread: whether a cue has changed the voices since the block that keeps them.
+		bool stale() const noexcept { return m_tables.stale(); }
 
-		// Audio thread, between beginBlock and endBlock: a voice of the channel's that reads media from frame, or
-		// else the one that will soonest within the next frames (lead says after how many), or none.
+		// Audio or prefetch thread, between beginBlock and endBlock or while they keep the voices: a voice of the
+		// channel's that reads media from frame, or else the one that will soonest within the next frames (lead says
+		// after how many), or none.
 		Voice* take(
 			ObjectId channel, ObjectId media, time::Samples frame, time::Samples frames, time::Samples& lead) noexcept;
+		// As take, but only looks: whether more than others voices of the channel's have media ready to read from a
+		// frame from first to last.
+		bool canRead(
+			ObjectId channel, ObjectId media, time::Samples first, time::Samples last, size_t others) const noexcept;
 		void missed(time::Samples frames) noexcept; // frames played as silence for want of a voice
 		uint64_t block() const noexcept { return m_block.load(std::memory_order_relaxed); }
 
@@ -273,6 +294,7 @@ namespace gnubase::engine
 		std::map<ObjectId, Warp> m_warps;
 		std::set<ObjectId> m_unreadable; // media that failed to open, not retried until the tracks change
 		double m_sampleRate = 48000.0;
+		std::map<ObjectId, ReadAhead> m_readAhead;
 		OpenFile m_openFile = &AudioFileReader::open;
 		std::unique_ptr<DiskStreamer> m_streamer; // started with the first voice
 		bool m_abandonReads = false;
@@ -287,7 +309,7 @@ namespace gnubase::engine
 		rt::SnapshotPublisher<VoiceTable> m_tables;
 		std::atomic<uint64_t> m_block{0};
 		std::atomic<uint64_t> m_missedFrames{0};
-		const VoiceTable* m_table = nullptr; // audio thread, during a block
+		const VoiceTable* m_table = nullptr; // the audio thread's, during a block or as long as endBlock keeps it
 	};
 
 	// Plays an audio track's playlist into its channel node, on top of the node's input.
@@ -297,6 +319,8 @@ namespace gnubase::engine
 		TrackPlayer(std::shared_ptr<const Playlist> playlist, ObjectId channel, Playback& playback);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+		// Whether every entry in the block has a voice.
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override;
 
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;

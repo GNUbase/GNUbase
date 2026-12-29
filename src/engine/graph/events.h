@@ -203,6 +203,13 @@ namespace gnubase::engine::graph
 			}
 		}
 
+		// Moves all the events later by frames.
+		void delay(uint32_t frames) noexcept
+		{
+			for (size_t i = 0; i < m_size; ++i)
+				m_events[i].offset += frames;
+		}
+
 		size_t size() const { return m_size; }
 		bool empty() const { return m_size == 0; }
 		size_t capacity() const { return m_events.size(); }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ui/frametimes.h"
 #include "ui/renderer.h"
 #include "ui/windowsystem.h"
 
@@ -295,6 +296,9 @@ namespace gnubase::ui
 		// next event.
 		std::optional<std::chrono::milliseconds> idleTimeout() const;
 
+		// How long the last steps that drew a window took, for ui::Automation (#3177).
+		FrameTimes& frameTimes() { return m_frameTimes; }
+
 	private:
 		using Clock = std::chrono::steady_clock;
 
@@ -365,6 +369,8 @@ namespace gnubase::ui
 			Point dropped;       // where, in that window's pixels
 		};
 		std::optional<Drag> m_drag;
+		FrameTimes m_frameTimes;
+		double m_updating = 0.0; // milliseconds that update() took in this step
 		std::function<void(WindowId)> m_raise;
 	};
 }

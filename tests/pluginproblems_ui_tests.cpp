@@ -95,8 +95,10 @@ TEST_CASE("a project with plugins that aren't installed opens with one notice an
 	CHECK_THAT(title(app, row + " .insert-name"), ContainsSubstring(text("it isn't installed on this computer")));
 	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
-	const std::string strip =
-		".mixer-channel[channel=" + std::to_string(missing.effectChannel) + "] .insert.not-loaded";
+	const std::string channel = ".mixer-channel[channel=" + std::to_string(missing.effectChannel) + "]";
+	REQUIRE(app.waitUntil([&] { return shown(app, channel, app.appUi().mixerWindow(1)); }));
+	app.appUi().docking().setSectionHidden("mixer1", "channel", "inserts", false);
+	const std::string strip = channel + " .insert.not-loaded";
 	REQUIRE(app.waitUntil([&] { return elements(app, strip, app.appUi().mixerWindow(1)).size() == 1; }));
 	app.keys().run("window.instrumentRack", Json::object(), app.main(), nullptr);
 	const std::string entry = "#instrument-" + std::to_string(missing.instrumentTrack) + ".not-loaded .instrument-type";

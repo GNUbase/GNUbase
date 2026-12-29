@@ -1,8 +1,78 @@
-# Prefetch links and levels
+# Anticipative processing: insert chains, levels and prefetch links
 
-Step 1 of [anticipative processing](../anticipative-processing.md) (#192, #1866): the processing graph can run part of
-itself ahead of the device. Nothing in the engine turns it on yet: the audio engine describes every node as live,
-which is today's behavior. The setting, the prefetch threads and the transport handshake are the next steps.
+[Anticipative processing](../anticipative-processing.md) (#192, #1866, reference manual pp. 1591-1592) computes what
+nothing live reaches ahead of the audio device. The audio engine does it for the inserts of audio tracks, in real time
+and on threads of its own. The processing graph can also run any part of itself ahead in larger blocks, which nothing
+in the engine uses yet ([Prefetch links](#prefetch-links)).
+
+## Insert chains
+
+- **The setting.** `audio.prefetch` (`settings.set`; in Studio Setup, Audio System, Anticipative Processing) is `off`,
+  the default, or a level: `low`, `normal`, `high` or `extra`, which run 2, 4, 8 or 16 blocks of 512 frames at 48 kHz
+  ahead, scaled with the sample rate and at least two of the device's blocks. Extra (#1866) is for big projects with
+  many heavy plugins. `audio.get` has them in `prefetch`: the `level`, its `latency` in frames, the `latencies` of all
+  levels, on how many `channels` inserts may run ahead, and the `dropouts`.
+- **What runs ahead.** A chain is an audio track's source node (its events, the automation, the pre section) and its
+  pre-fader inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's
+  block. The fader's automation events, also those of a moved fader or the mute button, come from the source node, so
+  they travel with the audio and are heard as late as the chain is ahead. A track keeps its chain in the device's block
+  while it monitors or is record-enabled, a channel or an output bus plays into it, with which its clips are lined up,
+  one of its insert editors is open, it has modulators, a side-chain input, a
+  split insert, an external effect, an insert after the fader, whose automation comes from the source node in the same
+  block, or automation of its sends or direct routes, or while meters measure the input (`meter.position`). Automation
+  in a write mode doesn't keep it there yet, so moves that a plugin makes itself while its editor is closed are
+  recorded early by what the chain is ahead. Instrument tracks, groups and busses aren't processed ahead yet.
+- **The same blocks.** Chains run in blocks of the device's own size, along the transport as it goes on from the
+  current block (`Transport::steadyFrames`). So a plugin gets exactly the blocks it would get without prefetching, and
+  the output is bit-identical, whatever the level, the number of threads and how far they got. Changes of a parameter
+  or an edit are heard as much later as the chain is ahead.
+- **Whatever isn't there is processed in the block.** `CompiledGraph::process` plays a chain's frames from its ring
+  (`PrefetchChain`) if they are there. If not, it processes the chain in the block, on the audio thread and its
+  workers, as without prefetching, and the threads run ahead again from there. So playback starts at once, without
+  waiting for a lead, and a start costs what it costs without prefetching. Nothing runs ahead while playback stands, in
+  arranger mode, or while external sync or Ableton Link may move it. A cycle jump, a punch and a planned stop end what
+  can run ahead: the lead shrinks towards them and grows again after them.
+- **A stop or a locate** applies at once (`PrefetchStream::begin` finds that playback isn't where the chains expected
+  it, also while none is ahead, as a thread may just be processing the next block along the old timeline): what ran
+  ahead fades out over 5 ms, or a block if that is shorter, into what plays now. The inserts can't take back what they
+  have processed, so the tail of a reverb goes on from up to the latency later.
+- **Going live.** A track that starts monitoring gets a new graph at once. Its chain first plays out what ran ahead,
+  then goes on in the device's blocks from exactly there: nothing is lost or played twice, and the input is heard
+  after at most the latency. The same happens as the setting goes off or the last insert goes, for which the track
+  keeps its source node (`graph::describe`'s `sources`) until a graph after that.
+- **Waiting.** When a thread is processing exactly the frames a block needs, the block waits for it: it takes no
+  longer than processing them itself would. After half the block's duration it gives up and plays silence for the
+  chain, counted in `dropouts`, and the chain starts again where playback is.
+- **Threads.** `PrefetchThreads` are as many as process the graph (`audio.setProcessing`), with real-time priority
+  below theirs: the "Audio" task on Windows, the user-interactive quality of service on macOS, SCHED_FIFO's lowest
+  priority on Linux. Each takes the chain that is furthest behind. They follow the real-time rules and sleep between
+  the device's blocks; the audio thread wakes them after each. `audio.performance` measures the device's block, so
+  what they do isn't in its load.
+- **New graphs, voices and timelines** (`PrefetchStream`). While the threads have a graph, the audio thread keeps it
+  between the blocks. It takes a new program, the disk streams' new voices, or a new timeline only at a moment when no
+  thread is at work: it asks them to pause, plays on with what it has, and tries again in the next block. It never
+  waits for that. A timeline is for one epoch: after a stop or a locate, a thread that was already past the check for
+  the pause finds the old one and leaves the chain alone. The rings belong to the engine, so a new graph goes on with
+  what ran ahead. A new level needs no graph: the rings have room for the highest one.
+- **Disk streams.** A chain only runs ahead where its track's voices are ready (`Processor::readyAhead`), and stops
+  before an event whose voice isn't there yet, as just after a start or a locate. It goes on once the voice is there,
+  or in the device's block, so it needs its voices no sooner than without prefetching. The cue thread cues each such
+  track from where its chain has got to (`Playback::setReadAhead`, `PrefetchStream::readTo`), the others from the
+  cursor. That is where the chain's last finished block ended, and the block it is processing has read on from there
+  already, so a voice that is a block further stays where it is too, however long the block takes. Each event keeps
+  one voice that way, the one read last: the voices of earlier events that play the same part of the clip are free.
+- **Offline.** `audio.render`, exports and previews process chains in the blocks: how far ahead of a stop a thread got
+  must not show in a file.
+- **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without
+  chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, and plays edits,
+  level changes, a track that goes live, a locate and a stop on a running device (`Engine::waitForPrefetch` makes
+  blocks wait as long as it takes, so that the tests don't depend on the machine's load). The `[benchmark]` test plays
+  an insert that stalls for longer than High's lead: Extra has fewer dropouts.
+
+## Prefetch links
+
+Step 1 of the design note, for nodes of any kind in blocks longer than the device's, offline on one thread. It is
+apart from the insert chains above, and nothing in the engine turns it on.
 
 - **Live and prefetched nodes.** `NodeDesc::live` says a node must run in the device's block. With a
   `GraphDesc::prefetch` setup, every node that is not live, and that no live node sends to by audio, side-chain or
@@ -48,8 +118,8 @@ which is today's behavior. The setting, the prefetch threads and the transport h
 - **Flushing.** `flushPrefetch()` starts the links at the frames that play next, for a locate; the caller fills them
   again.
 - **Levels.** `prefetchFor(level, sampleRate)` gives the block and the number of blocks: 2, 4, 8 and 16 blocks of 512
-  frames at 48 kHz, scaled with the sample rate, for Low, Normal, High and Extra. Extra (#1866) is for big projects
-  with many heavy plugins: twice High, with the latency it adds in `PrefetchDesc::latency()`.
+  frames at 48 kHz, scaled with the sample rate, for Low, Normal, High and Extra, with the latency in
+  `PrefetchDesc::latency()`. The insert chains use the latency.
 - **Real-time rules.** `process`, `prefetch` and `flushPrefetch` neither allocate nor lock. Both sides share the
   nodes' buffers, so they run on one thread for now; a prefetch thread of its own needs buffers of its own first
   (step 2).

@@ -93,6 +93,10 @@ presets to preferences and clients can tell them from the settings that have a p
     `midi.recordCatchRange`, `midi.retrospectiveEvents`), and ASIO Latency Compensation Active by Default
     (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
     `tests/preferences_tests.cpp`).
+  - VST: Control Room ([control-room.md](control-room.md), pp. 1624–1625): Show Control Room Volume in Transport Panel
+    (`audio.controlRoomShowVolume`, on by default), Use Phones Channel as Preview Channel
+    (`audio.controlRoomPhonesPreview`) and Exclusive Device Ports for Monitor Channels
+    (`audio.controlRoomExclusiveMonitorPorts`).
   - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
     which makes Space play or stop the selected pool clip, or the audio file selected in the
     [media rack](media-rack.md), locally instead of toggling playback ([pool.md](pool.md)), and
