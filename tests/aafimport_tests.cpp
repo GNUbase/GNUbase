@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
 
+#include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
 
@@ -1244,6 +1245,123 @@ TEST_CASE("aafFile.import moves the project's start back and shifts the timeline
 	const Json undoneChords = run(client, "chord.get");
 	CHECK(undoneChords.at("events")[0].at("position") == 4 * beat);
 	CHECK(undoneChords.at("follow")[0].at("source")[0].at("position") == 4 * beat);
+}
+
+TEST_CASE("aafFile.import shifts an inactive tempo map by the active tempo map's distance", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	constexpr gnubase::time::Ticks beat = gnubase::time::g_ticksPerQuarter;
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}, {"length", 60.0}});
+	// Fixed tempo mode at 120 BPM, with an inactive tempo track that starts at 60 and has an event at beat 8.
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", 8 * beat}, {"bpm", 90.0}, {"ramp", false}});
+	const ObjectId midiTrack = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const Json part =
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 8 * beat}, {"length", 2 * beat}}).at("part");
+	REQUIRE(run(client, "project.get").at("tempoTrackActive") == false);
+
+	// 100 s at the active 120 BPM are 200 beats, for the part and the inactive tempo event alike.
+	constexpr gnubase::time::Ticks shift = 200 * beat;
+	run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	const Json moved = run(client, "project.get");
+	CHECK(byId(moved.at("midiParts"), part.at("id")).at("position") == 8 * beat + shift);
+	const Json expectedTempo = Json::array({{{"position", 0}, {"bpm", 60.0}, {"ramp", false}},
+		{{"position", 8 * beat + shift}, {"bpm", 90.0}, {"ramp", false}}});
+	CHECK(moved.at("tempoTrack") == expectedTempo);
+}
+
+TEST_CASE("aafFile.import refuses to move the start while a track is frozen", "[integration]")
+{
+	const test::TempDir dir; // outlives the engine, which plays the freeze file
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	writeFile(dir.path() / "existing.wav", 96000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}});
+	const ObjectId audioTrack = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"name", "Drums"}})
+									.at("track")
+									.at("id")
+									.get<ObjectId>();
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "existing.wav")}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 0}, {"offset", 0}, {"length", 24000}});
+	run(client, "project.save", {{"path", utf8(dir.path() / "song.dawproject")}, {"embedMedia", false}});
+	const Json job = run(client, "track.freeze", {{"tracks", {audioTrack}}, {"tail", 0}});
+	REQUIRE(gnubase::test::waitForJob(client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+
+	const Json before = run(client, "project.get");
+	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
+		ContainsSubstring("Drums is frozen: unfreeze it"));
+	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE("aafFile.import refuses to move the start while recording or counting in", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}});
+	run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const Json before = run(client, "project.get");
+
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("recording") == true);
+	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
+		ContainsSubstring("stop recording first"));
+	CHECK(run(client, "project.get") == before);
+	CHECK(run(client, "transport.get").at("recording") == true);
+	run(client, "transport.stop");
+
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}}}});
+	const Json beforeCountIn = run(client, "project.get");
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("countingIn") == true);
+	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
+		ContainsSubstring("stop recording first"));
+	CHECK(run(client, "project.get") == beforeCountIn);
+	run(client, "transport.stop");
 }
 
 TEST_CASE("aafFile.import reads pull-down from the timecode slot's edit rate, as the OMF reader does", "[integration]")

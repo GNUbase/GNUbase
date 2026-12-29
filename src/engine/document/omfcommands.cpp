@@ -299,8 +299,7 @@ namespace gnubase::engine
 				project.tempo = shifted;
 				tempoMoved = true;
 			}
-			const time::TempoMap otherShifted(
-				shiftedTempo(project.otherTempo, tempoTicks(project.otherTempo, seconds)));
+			const time::TempoMap otherShifted(shiftedTempo(project.otherTempo, ticks));
 			if (otherShifted != project.otherTempo)
 			{
 				project.otherTempo = otherShifted;
@@ -391,6 +390,12 @@ namespace gnubase::engine
 				if (earliest && frames(*earliest - project.setup.startTime, project.sampleRate) < 0)
 				{
 					require(*earliest >= 0.0, "the file's timecode lies before 00:00:00:00");
+					const Json transport = context.call("transport.get");
+					require(!transport.at("recording").get<bool>() && !transport.at("countingIn").get<bool>(),
+						"stop recording first");
+					for (const auto& entry : project.trackById)
+						require(!entry.second.frozen,
+							entry.second.name + " is frozen: unfreeze it to move the project's start");
 					const double shift = project.setup.startTime - *earliest;
 					tickShift = tempoTicks(tempoBefore, shift);
 					shiftTimeline(project, shift, context);

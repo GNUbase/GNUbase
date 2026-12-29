@@ -70,9 +70,13 @@ chord tracks and the tracks' chord-follow sources, the tempo events in both temp
 Linear positions move by that time in samples and musical ones by the ticks it takes at the first tempo of the active
 tempo map. A tempo ramp that starts at the first tempo event gets a point where the prepended time ends so that the
 ramp keeps its length and shape, and time signature events, which sit on bar lines, move by the nearest whole number of
-bars. The project's length grows by the same time so that its end keeps its timecode, and further where the imported
-events reach past it. The transport's cursor, locators and unlocked punch points move with the content too; as every
-transport change, they are not part of undo. OMF import still refuses a timecode before the project's start.
+bars. Musical content leaves the bar lines when the shift isn't a whole number of bars, since keeping the content's
+timecode at the fixed tempo leaves no other way. The project's length grows by the same time so that its end keeps its
+timecode, and further where the imported events reach past it. The transport's cursor, locators and unlocked punch
+points move with the content too; as every transport change, they are not part of undo. A frozen track's freeze file
+plays from the project's start whatever its events do, so the import is refused with the track's name while a track is
+frozen; it is refused too while recording or counting in ("stop recording first"), since takes keep the sample where
+they began. OMF import still refuses a timecode before the project's start.
 
 ## Reading the file
 
@@ -162,10 +166,11 @@ shares of the group's duration), and imports them through the engine: the tracks
 embedded media and media found next to the file, fades, a dissolve crossfade, a constant gain as the event's volume and
 a varying gain as its volume curve, a nested scope, the older data definitions, placement at the file's timecode and
 relative to the project's start, a timecode before the project's start moving the start back and shifting the project's
-content and undo, `tracks`, `importAllMedia`, `videoMarkers`, the undo step, and refusals (not an AAF file, a missing
-file, a video track, a missing media file, leaving nothing behind). It also reads `tests/data/pyaaf2-mix.aaf` (made with
-pyaaf2), which has two tracks, an embedded and a referenced media file, a gain with a curve, a dissolve and a 30 fps
-timecode, and checks the container itself: a stream of many sectors read back whole, and a directory whose links form a
-ring, which the walk ends. The export's tests import what it wrote, check that every weak reference names a definition
-the file has, and on Windows open the whole container with the system's own reader. An exported file that another
-application can't read is a bug to report with the file.
+content, both tempo maps and undo, refusing a frozen track and a running or counting-in recording, `tracks`,
+`importAllMedia`, `videoMarkers`, the undo step, and refusals (not an AAF file, a missing file, a video track, a missing
+media file, leaving nothing behind). It also reads `tests/data/pyaaf2-mix.aaf` (made with pyaaf2), which has two tracks,
+an embedded and a referenced media file, a gain with a curve, a dissolve and a 30 fps timecode, and checks the container
+itself: a stream of many sectors read back whole, and a directory whose links form a ring, which the walk ends. The
+export's tests import what it wrote, check that every weak reference names a definition the file has, and on Windows
+open the whole container with the system's own reader. An exported file that another application can't read is a bug to
+report with the file.
