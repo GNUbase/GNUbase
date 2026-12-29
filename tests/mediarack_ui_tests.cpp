@@ -225,7 +225,7 @@ namespace
 			for (const Json& each : shown.at("channels"))
 				if (each.at("id") == channel)
 					return each;
-			return Json();
+			return {};
 		}
 
 		// The id a media rack row of the kind shows, as the rack takes it: built-in instruments without "builtin:".

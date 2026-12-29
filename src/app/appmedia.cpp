@@ -192,7 +192,7 @@ namespace gnubase::app
 		if (at.x < 0.0F || at.y < 0.0F || at.x >= static_cast<float>(size.width) ||
 			at.y >= static_cast<float>(size.height))
 			return;
-		Rml::Element* target = window->context().GetElementAtPoint(at);
+		const Rml::Element* target = window->context().GetElementAtPoint(at);
 		if (target == nullptr)
 			return;
 		// Files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so on.
@@ -200,7 +200,7 @@ namespace gnubase::app
 			ui::dropFiles(*window, {static_cast<int>(at.x), static_cast<int>(at.y)}, files);
 
 		// What the rest is dropped on: the inspector, a mixer strip, or the track list or event display.
-		Rml::Element* const inspectorRoot = target->Closest(".inspector");
+		const Rml::Element* const inspectorRoot = target->Closest(".inspector");
 		const Rml::Element* strip = inspectorRoot == nullptr ? target->Closest(".mixer-channel") : nullptr;
 		const Rml::Element* section = target->Closest("[section]");
 		const std::string sectionName =
