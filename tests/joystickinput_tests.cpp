@@ -49,47 +49,47 @@ namespace
 			desc.naxes = 2;
 			desc.nbuttons = 1;
 			desc.name = name;
-			m_instance = SDL_AttachVirtualJoystick(&desc);
-			REQUIRE(m_instance != 0);
-			m_handle = SDL_OpenJoystick(m_instance);
-			REQUIRE(m_handle != nullptr);
+			instance = SDL_AttachVirtualJoystick(&desc);
+			REQUIRE(instance != 0);
+			handle = SDL_OpenJoystick(instance);
+			REQUIRE(handle != nullptr);
 		}
 
 		~VirtualStick()
 		{
-			if (m_handle != nullptr)
-				SDL_CloseJoystick(m_handle);
-			if (m_instance != 0)
-				SDL_DetachVirtualJoystick(m_instance);
+			if (handle != nullptr)
+				SDL_CloseJoystick(handle);
+			if (instance != 0)
+				SDL_DetachVirtualJoystick(instance);
 		}
 
-		void axis(int which, Sint16 value)
+		void axis(int which, Sint16 value) const
 		{
-			REQUIRE(SDL_SetJoystickVirtualAxis(m_handle, which, value));
+			REQUIRE(SDL_SetJoystickVirtualAxis(handle, which, value));
 			SDL_UpdateJoysticks();
 		}
 
-		void button(int which, bool down)
+		void button(int which, bool down) const
 		{
-			REQUIRE(SDL_SetJoystickVirtualButton(m_handle, which, down));
+			REQUIRE(SDL_SetJoystickVirtualButton(handle, which, down));
 			SDL_UpdateJoysticks();
 		}
 
 		void detach()
 		{
-			REQUIRE(SDL_DetachVirtualJoystick(m_instance));
-			m_instance = 0;
+			REQUIRE(SDL_DetachVirtualJoystick(instance));
+			instance = 0;
 		}
 
 		std::string guid() const
 		{
 			char text[33] = {};
-			SDL_GUIDToString(SDL_GetJoystickGUID(m_handle), text, static_cast<int>(sizeof(text)));
+			SDL_GUIDToString(SDL_GetJoystickGUID(handle), text, static_cast<int>(sizeof(text)));
 			return text;
 		}
 
-		SDL_JoystickID m_instance = 0;
-		SDL_Joystick* m_handle = nullptr;
+		SDL_JoystickID instance = 0;
+		SDL_Joystick* handle = nullptr;
 	};
 }
 
@@ -192,8 +192,8 @@ TEST_CASE("JoystickInput gives two equal joysticks different ids", "[unit]")
 			++received.deviceReports;
 		},
 		[&](const std::string&, double, double, bool) {});
-	VirtualStick first("Twin Stick");
-	VirtualStick second("Twin Stick");
+	const VirtualStick first("Twin Stick");
+	const VirtualStick second("Twin Stick");
 	input.poll();
 	REQUIRE(received.devices.size() == 2);
 	std::vector<std::string> ids;
