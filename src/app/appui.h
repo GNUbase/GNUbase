@@ -24,6 +24,7 @@
 #include "ui/meterpanel.h"
 #include "ui/midieditor.h"
 #include "ui/midievents.h"
+#include "ui/midiremotepanel.h"
 #include "ui/mixer.h"
 #include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"

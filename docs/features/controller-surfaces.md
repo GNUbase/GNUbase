@@ -116,10 +116,35 @@ that the script no longer has is kept for when it comes back.
   that moved last (Last Touched Control, p. 1017); `controllerSurface.failed` when a mapped command fails;
   `controllerSurface.uiCommand` for the app; and `controllerSurface.reload` for what runs the scripts.
 
+## The MIDI Remote tab
+
+The project window's lower zone has a MIDI Remote tab, `ui::MidiRemotePanel` in `src/ui/midiremotepanel.cpp`
+(reference manual pp. 1014-1018, `resources/styles/midiremote.rcss`). It follows `controllerSurface.list` and the
+`controllerSurface.*` events:
+
+- **The surface.** The selected controller's controls are drawn at the places that their `x`, `y`, `width` and `height`
+  give them, or in a grid when the script gives none, each with its name and the function that the active mapping page
+  maps to it. A control that moved is marked, and so is the one under the mouse. A mapping with a parameter target
+  shows the channel and the parameter's name, a command the command's description and a page its number or Next Page
+  and Previous Page.
+- **The controllers overview** lists every surface with whether its input is connected. Clicking one shows its surface;
+  Previous and Next cycle through them. The indicator between them lights while another controller sends MIDI data.
+- **The info line** has the overview button, the controllers, the mapping page's Previous and Next buttons and its
+  selector, Zoom Out, Zoom In and Fit (also with H and G while the tab has the keyboard focus), the Last Touched Control
+  and Last Hovered Control fields, Reload Scripts, Open Script Folder, Show Surface Element Rectangles and Open in
+  Separate Window. Last Touched Control follows the surface's `touched` control and Last Hovered Control the control
+  that the mouse last entered; both show the mapped function and, for a mapped parameter over a channel, its value from
+  `parameter.get`. Show Surface Element Rectangles adds each control's place to its tile.
+- **Scripting tools.** Reload Scripts sends `controllerSurface.reload`; Open Script Folder opens the folder that
+  `controllerSurface.list` names with the OS; Open in Separate Window floats the panel as any docking panel does.
+
 ## Not yet
 
-- The user interface: the surfaces in the lower zone, the mapping assistant with the functions browser and Pick for
-  mapping, the surface editor with its MIDI learn, the controller manager and the script messages in a console.
+- The mapping assistant: control and function learn, the functions browser, Pick for mapping in context menus, the
+  mapping list and its configuration (pp. 1033-1038).
+- The info line's buttons for the controller manager, the surface editor and the MIDI Remote script console, the
+  surface editor with its MIDI learn, the controller manager with its saved settings and deleted scripts, and the
+  script console with script messages and the ports in use (pp. 1016-1018, 1020-1032, 1041-1047).
 - Focus quick controls with their focus setup and lock (pp. 1039-1041), and banks of channels that a button moves on.
 - Mappings that are saved with the project (Project scope, p. 1038).
 - Import and export of a script with its mappings and setup information (pp. 1021, 1045), deleting scripts, and scripts
@@ -134,4 +159,6 @@ that the script no longer has is kept for when it comes back.
 across runs and changed scripts, the modes and ranges, every message and relative mode, pages, commands, failures and
 the focused track, the ports with their detection, input and feedback on dummy MIDI ports, and scripts: several in the
 folder, a failing one, the sandbox and a reload. `tests/studiosetup_tests.cpp` checks that the app runs a surface's UI
-command.
+command. `tests/midiremote_ui_tests.cpp` covers the MIDI Remote tab: the surface's controls and mappings, the info
+line's controller and page selection, the overview, the last touched and hovered controls, zoom, the scripting tools,
+opening it in a separate window, and that it has no untranslated text in pseudo mode.

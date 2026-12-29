@@ -206,6 +206,7 @@ add_executable(gnubase-tests
 	midioutput_tests.cpp
 	midipatches_tests.cpp
 	midirecording_tests.cpp
+	midiremote_ui_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
 	missingfiles_ui_tests.cpp
