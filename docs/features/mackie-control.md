@@ -145,7 +145,9 @@ page is `resources/ui/mackie-control.lua`.
   its names at once. `mackieControl.refresh` sends the time display and the levels each time, and the rest only when a
   value leaves the display or the display text that waited after a meter mode change is due; it sets the end of that
   wait to its own now plus 600 ms. The engine posts it about 25 times a second while a device has an output, a held
-  button winds or the jog wheel started playback (and never otherwise).
+  button winds or the jog wheel started playback (and never otherwise). At most one `mackieControl.refresh` waits on the
+  command thread at a time (#3243): while one waits, the cue thread leaves out the next ones, and the one run that
+  follows brings the display up to date, also while the cursor winds on by the time that has passed.
 
 ## Not yet
 
@@ -177,13 +179,14 @@ fader 0 and ring 0, whatever its volume and pan are; a refused button losing non
 Auto Select; one movement as one undo step; the displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes;
 clicks and the display while automation plays another value than the static one; FLIP, also with a plugin parameter in
 Hz, and MOTORS; the transport section with the wheel, the locators, the markers, winding (which ends with the device)
-and the time display, also while the engine plays by itself; the master section; the user commands; the master fader
-following the main mix bus's volume lane and returning to its static value when the lane stops reading; the level meters
-and SIGNAL LEDs, the meter levels sent again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the
-display text held back after a meter mode change, a reset and a device that comes back, with no mode sent on a channel
-set shift; Relay Click setting the device's relay click; Smart Switch Delay for commands that switch something; the
-all-sends page of SHIFT and LAST; the cue sends page of SHIFT and SENDS; SCRUB's jog mode, counting from the wheel's
-last place while it moves and from the cursor otherwise, and stopping at the wheel's place; a device with only an input
-winding and ending its jog playback. All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the
-page: add, set ports, name, Enable Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove
-and OK, opens the mixer with the MIXER button and opens and closes the channel settings window with EDIT.
+and the time display, also while the engine plays by itself, with at most one `mackieControl.refresh` waiting while the
+command thread is held (#3243); the master section; the user commands; the master fader following the main mix bus's
+volume lane and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter
+levels sent again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back
+after a meter mode change, a reset and a device that comes back, with no mode sent on a channel set shift; Relay Click
+setting the device's relay click; Smart Switch Delay for commands that switch something; the all-sends page of SHIFT and
+LAST; the cue sends page of SHIFT and SENDS; SCRUB's jog mode, counting from the wheel's last place while it moves and
+from the cursor otherwise, and stopping at the wheel's place; a device with only an input winding and ending its jog
+playback. All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports, name,
+Enable Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the mixer with
+the MIXER button and opens and closes the channel settings window with EDIT.
