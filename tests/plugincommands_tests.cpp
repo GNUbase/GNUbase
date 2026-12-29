@@ -3,6 +3,7 @@
 // plugin.get, the parameters of the plugins in them, and how they are saved.
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/dynamics.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -1318,4 +1319,131 @@ TEST_CASE("the audio engine renders a project with a side-chain from another cha
 						  .at(0)
 						  .at("peak");
 	CHECK(peak.get<double>() > 0.1);
+}
+
+TEST_CASE("a built-in effect's side-chain input takes its signal from another channel", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const gnubase::test::TempDir dir;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+
+	// A track that plays a constant sample level for the whole export.
+	const auto addConstant = [&](const char* name, float level)
+	{
+		const TestTrack track = addTrack(client, "audio");
+		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.assign(4800, level);
+		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+		return track;
+	};
+
+	// The peak of the export's last 10 ms, once the effect has settled.
+	const auto exportedPeak = [&](const char* name)
+	{
+		const Json started = run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 2400},
+				{"sampleFormat", "float32"}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		const size_t frames = static_cast<size_t>(reader->info().frames);
+		const size_t channels = static_cast<size_t>(reader->info().channels);
+		std::vector<float> samples(frames * channels);
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		const size_t first = frames > 480 ? frames - 480 : 0;
+		float peak = 0.0f;
+		for (size_t frame = first; frame < frames; ++frame)
+			for (size_t c = 0; c < channels; ++c)
+				peak = std::max(peak, std::abs(samples[(frame * channels) + c]));
+		return peak;
+	};
+
+	const auto setParameter = [&](ObjectId channel, ObjectId slot, uint32_t parameter, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", channel}, {"target", pluginTarget(slot, parameter)}, {"value", value}});
+	};
+
+	SECTION("the compressor's detector follows the side-chain signal")
+	{
+		const TestTrack source = addConstant("source", 0.5f);            // -6 dB
+		const TestTrack destination = addConstant("destination", 0.01f); // -40 dB, below the threshold
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:compressor");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Compressor::Threshold, -30.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Ratio, 20.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Knee, 0.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Attack, 1.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Release, 10.0);
+		setParameter(destination.channel, slot, dsp::Compressor::Makeup, 0.0);
+
+		const Json routing = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+		REQUIRE(routing.at("inputs").size() == 1);
+		CHECK(routing.at("inputs").at(0).at("input") == 0);
+		CHECK(routing.at("inputs").at(0).at("name") == "Side-chain In");
+		CHECK(routing.at("inputs").at(0).at("channels") == 2);
+		CHECK(routing.at("enabled") == false);
+
+		// Without a side-chain the quiet main signal passes uncompressed.
+		const float plain = exportedPeak("compressor-plain");
+		CHECK(plain > 0.009);
+		CHECK(plain < 0.011);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const Json routed = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+		CHECK(routed.at("enabled") == true);
+		REQUIRE(routed.at("routes").size() == 1);
+		CHECK(routed.at("routes").at(0).at("type") == "source");
+		CHECK(routed.at("routes").at(0).at("channel") == source.channel);
+		// The loud side-chain drives the gain reduction of the quiet destination signal.
+		const float compressed = exportedPeak("compressor-sidechain");
+		CHECK(compressed < 0.002);
+		CHECK(compressed > 0.0003);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		CHECK(run(client, "plugin.sideChainRouting", {{"slot", slot}}).at("enabled") == false);
+		const float disabled = exportedPeak("compressor-off");
+		CHECK(disabled > 0.009);
+		CHECK(disabled < 0.011);
+	}
+
+	SECTION("the gate opens by its side-chain signal")
+	{
+		const TestTrack source = addConstant("gate-source", 0.5f);
+		const TestTrack destination = addConstant("gate-destination", 0.01f); // below the gate threshold
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:gate");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Gate::Threshold, -30.0);
+		setParameter(destination.channel, slot, dsp::Gate::Range, -80.0);
+		setParameter(destination.channel, slot, dsp::Gate::Attack, 0.1);
+		setParameter(destination.channel, slot, dsp::Gate::Hold, 0.0);
+		setParameter(destination.channel, slot, dsp::Gate::Release, 10.0);
+
+		const float closed = exportedPeak("gate-closed");
+		CHECK(closed < 1e-4);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float open = exportedPeak("gate-open");
+		CHECK(open > 0.009);
+		CHECK(open < 0.011);
+
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		CHECK(exportedPeak("gate-off") < 1e-4);
+	}
 }

@@ -534,6 +534,77 @@ TEST_CASE("the gate opens above its threshold, closes to its range, and holds", 
 	}
 }
 
+TEST_CASE("a side-chain input drives the compressor's and gate's detection", "[unit]")
+{
+	SECTION("the compressor detects the side-chain signal instead of its main input")
+	{
+		const uint32_t frames = 24000;
+		dsp::Compressor compressor;
+		compressor.prepare(g_sampleRate, g_block);
+		compressor.setParameter(dsp::Compressor::Threshold, -30.0);
+		compressor.setParameter(dsp::Compressor::Ratio, 20.0);
+		compressor.setParameter(dsp::Compressor::Knee, 0.0);
+		compressor.setParameter(dsp::Compressor::Attack, 1.0);
+		compressor.setParameter(dsp::Compressor::Release, 10.0);
+		compressor.setParameter(dsp::Compressor::Makeup, 0.0);
+		std::vector<float> main(2 * frames, 0.01f);           // -40 dB, below the threshold
+		const std::vector<float> sideChain(2 * frames, 0.5f); // -6 dB, above the threshold
+		float* channels[] = {main.data(), main.data() + frames};
+		const float* sideChannels[] = {sideChain.data(), sideChain.data() + frames};
+		compressor.process(channels, 2, 0, frames, 0, sideChannels, 2);
+		const double levelDb = 20.0 * std::log10(0.5);
+		const double target = dsp::Compressor::curve(levelDb, -30.0, 20.0, 0.0) - levelDb;
+		CHECK_THAT(20.0 * std::log10(main[frames - 1] / 0.01), WithinAbs(target, 0.01));
+		CHECK(main[frames - 1] == main[2 * frames - 1]);
+
+		// A silent side-chain leaves a loud main signal uncompressed: the side-chain is what the detector hears.
+		dsp::Compressor other;
+		other.prepare(g_sampleRate, g_block);
+		other.setParameter(dsp::Compressor::Threshold, -30.0);
+		other.setParameter(dsp::Compressor::Ratio, 20.0);
+		other.setParameter(dsp::Compressor::Knee, 0.0);
+		other.setParameter(dsp::Compressor::Attack, 1.0);
+		other.setParameter(dsp::Compressor::Release, 10.0);
+		std::vector<float> loud(2 * frames, 0.5f);
+		const std::vector<float> silence(2 * frames, 0.0f);
+		float* loudChannels[] = {loud.data(), loud.data() + frames};
+		const float* silenceChannels[] = {silence.data(), silence.data() + frames};
+		other.process(loudChannels, 2, 0, frames, 0, silenceChannels, 2);
+		CHECK_THAT(20.0 * std::log10(loud[frames - 1] / 0.5), WithinAbs(0.0, 0.01));
+	}
+
+	SECTION("the gate opens and closes by the side-chain signal")
+	{
+		const uint32_t frames = 24000;
+		dsp::Gate gate;
+		gate.prepare(g_sampleRate, g_block);
+		gate.setParameter(dsp::Gate::Threshold, -30.0);
+		gate.setParameter(dsp::Gate::Range, -80.0);
+		gate.setParameter(dsp::Gate::Attack, 0.1);
+		gate.setParameter(dsp::Gate::Hold, 0.0);
+		gate.setParameter(dsp::Gate::Release, 10.0);
+		std::vector<float> main(2 * frames, 0.01f); // -40 dB, below the threshold
+		std::vector<float> sideChain(2 * frames, 0.5f);
+		float* channels[] = {main.data(), main.data() + frames};
+		const float* sideChannels[] = {sideChain.data(), sideChain.data() + frames};
+		gate.process(channels, 2, 0, frames, 0, sideChannels, 2);
+		CHECK_THAT(main[frames - 1], WithinAbs(0.01, 1e-4));
+
+		// Without a side-chain the quiet main signal keeps the gate closed.
+		dsp::Gate closed;
+		closed.prepare(g_sampleRate, g_block);
+		closed.setParameter(dsp::Gate::Threshold, -30.0);
+		closed.setParameter(dsp::Gate::Range, -80.0);
+		closed.setParameter(dsp::Gate::Attack, 0.1);
+		closed.setParameter(dsp::Gate::Hold, 0.0);
+		closed.setParameter(dsp::Gate::Release, 10.0);
+		std::vector<float> quiet(2 * frames, 0.01f);
+		float* quietChannels[] = {quiet.data(), quiet.data() + frames};
+		closed.process(quietChannels, 2, 0, frames);
+		CHECK(quiet[frames - 1] < 1e-5);
+	}
+}
+
 TEST_CASE("the limiter never exceeds its ceiling and reports its look-ahead as latency", "[unit]")
 {
 	using dsp::Limiter;
