@@ -223,8 +223,6 @@
 	"help.sideChainClose": "Schließt das Fenster Side-Chain Routing und behält die Verbindungen, wie sie sind.",
 	"help.sideChainEnabled": "Schaltet die Sidechain-Eingänge des Plug-ins ein oder aus und behält ihre Verbindungen.",
 	"help.sideChainInput": "Wählt den Sidechain-Eingang, dessen Verbindungen das Fenster auflistet.",
-	"help.trackControl.showFrameNumbers": "Zeigt die Framenummer jedes Vorschaubilds auf den Events der Videospur an.",
-	"help.trackControl.showThumbnails": "Zeigt die Vorschaubilder des Videos auf den Events der Videospur an.",
 	"help.mixer.decoder": "Der Ambisonics-Dekoder: die Spiegelungen des Schallfelds nach links/rechts, vorn/hinten und oben/unten, die LFE- und Ausgangspegel sowie Richtung, Größe und Pegel außerhalb des Front-Fokus-Sektors, mit Folge Kopf.",
 	"help.videoFollowsEditing": "Schaltet „Video folgt der Bearbeitung“ ein oder aus, sodass das Video der Bearbeitungsposition folgt.",
 	"help.videoPlayer": "Das Video-Player-Fenster zeigt das Video, das am Projektcursor wiedergegeben wird, und den Timecode des Frames, wenn die Videoeinstellungen (video.get) es vorsehen; Rechtsklick in den Bildbereich öffnet die Fenstergröße und den Modus des Seitenverhältnisses.",
