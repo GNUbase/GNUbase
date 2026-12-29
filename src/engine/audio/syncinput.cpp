@@ -36,6 +36,7 @@ namespace gnubase::engine
 
 	void SyncFollower::reset() noexcept
 	{
+		m_ltc.reset();
 		m_nibbles = {};
 		m_piece = -1;
 		m_run = 0;
@@ -85,6 +86,41 @@ namespace gnubase::engine
 		m_quarter = quarter;
 		m_known = true;
 		m_code = code;
+	}
+
+	void SyncFollower::receiveFrame(
+		const time::Timecode& timecode, int code, int64_t at, time::FrameRate projectRate) noexcept
+	{
+		// Its end is where the next frame begins.
+		const int64_t quarter = (time::toFrameNumber(timecode, rateOf(code, projectRate)) + 1) * 4;
+		m_run = m_known && quarter == m_quarter + 4 && code == m_code ? m_run + 4 : 4;
+		m_quarter = quarter;
+		m_known = true;
+		m_code = code;
+		m_last = at;
+	}
+
+	time::Samples SyncFollower::followLtc(const float* samples, double deviceRate, int64_t blockStart, uint32_t frames,
+		uint32_t inputLatency, uint32_t latency, bool playing, time::Samples position, double sampleRate,
+		time::FrameRate projectRate, double startTime, const FollowOptions& options) noexcept
+	{
+		if (blockStart < m_block) // a newly opened device counts its frames from 0 again
+			reset();
+		m_block = blockStart;
+		m_chase.takeAnswers();
+		bool received = false;
+		for (uint32_t i = 0; samples != nullptr && i < frames; ++i)
+		{
+			if (!m_ltc.push(samples[i], deviceRate))
+				continue;
+			const int64_t at = blockStart + i - m_ltc.age();
+			if (at < m_ignoreUntil)
+				continue;
+			receiveFrame(m_ltc.timecode(), m_ltc.code(), at, projectRate);
+			received = true;
+		}
+		return chaseTimecode(received, false, blockStart - m_last + inputLatency + latency, blockStart, frames, playing,
+			position, sampleRate, projectRate, startTime, options);
 	}
 
 	time::Samples SyncFollower::follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames,
@@ -147,6 +183,14 @@ namespace gnubase::engine
 				full = true;
 			}
 		}
+		return chaseTimecode(received, full, full ? 0 : int64_t{frames - offset} + latency, blockStart, frames, playing,
+			position, sampleRate, projectRate, startTime, options);
+	}
+
+	time::Samples SyncFollower::chaseTimecode(bool received, bool full, int64_t ahead, int64_t blockStart,
+		uint32_t frames, bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate,
+		double startTime, const FollowOptions& options) noexcept
+	{
 		const time::FrameRate rate = rateOf(m_code < 0 ? 1 : m_code, projectRate);
 		const double perQuarter = sampleRate / quartersPerSecond(rate);
 		const auto stop = [&]
@@ -156,6 +200,7 @@ namespace gnubase::engine
 			m_ignoreUntil = ignoreUntil;
 			m_block = blockStart;
 		};
+		const bool droppedOut = static_cast<double>(blockStart - m_last) > options.dropOutFrames * 4.0 * perQuarter;
 		if (m_locked)
 		{
 			if (!playing) // stopped here: the timecode has to lock again
@@ -163,8 +208,7 @@ namespace gnubase::engine
 				stop();
 				return g_keep;
 			}
-			if (static_cast<double>(blockStart - m_last) > options.dropOutFrames * 4.0 * perQuarter ||
-				(options.detectRateChanges && m_code != m_lockedCode))
+			if (droppedOut || (options.detectRateChanges && m_code != m_lockedCode))
 			{
 				if (options.detectRateChanges && m_code != m_lockedCode)
 					m_rateChange.store((m_lockedCode << 8) | m_code, std::memory_order_release);
@@ -172,19 +216,25 @@ namespace gnubase::engine
 				return g_stop;
 			}
 		}
+		else if (droppedOut) // it ended before playback started: it doesn't run on to a start any more
+		{
+			m_known = false;
+			m_run = 0;
+			m_piece = -1;
+		}
 		if (!m_known)
 		{
 			m_chase.clear();
 			return g_keep;
 		}
-		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
+		// Where the timecode is at this block's first frame: from the timecode that came in, or one block on
 		// from the last block's, as the timecode runs at the audio clock's speed. A full frame says where the master
 		// is now, and one from a standing master doesn't run on while the block plays: its position alone is where
 		// the cursor goes (g_locate).
 		if (received)
 			m_target =
 				std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
-				(full ? 0 : (frames - offset) + latency);
+				ahead;
 		else
 			m_target += frames;
 		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it. A full

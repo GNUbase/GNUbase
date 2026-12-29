@@ -22,7 +22,7 @@ December 2026 and from public sources, listed at the end.
 
 DAWproject files as its own format ([project-files.md](features/project-files.md)); tracks from other projects and track
 archives ([track-presets.md](features/track-presets.md)); MIDI files ([midi-files.md](features/midi-files.md)); OMF 2.0
-audio tracks ([omf.md](features/omf.md)), AAF audio tracks ([aaf.md](features/aaf.md), #201). MusicXML is proposed in
+audio tracks ([omf.md](features/omf.md)), AAF audio tracks ([aaf.md](features/aaf.md)). MusicXML is proposed in
 [notation-editor.md](notation-editor.md). The reference itself imports only exchange formats and its own vendor's
 projects (reference manual pp. 200, 1543-1553), so everything below goes beyond it and none of it is needed for the
 first release.

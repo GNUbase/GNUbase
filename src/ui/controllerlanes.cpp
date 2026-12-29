@@ -13,6 +13,7 @@
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/wheel.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -1287,7 +1288,7 @@ namespace gnubase::ui
 				const size_t lane = idAttribute(*shown->GetParentNode(), "lane");
 				const std::string text = lane < m_lanes.size() && lane < m_items.size() ? valueAt(lane, cursor) : "";
 				if (shown->GetInnerRML() != text)
-					shown->SetInnerRML(text);
+					widgets::showText(*shown, text);
 			}
 		}
 	}

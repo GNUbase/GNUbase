@@ -12,6 +12,7 @@
 #include <vector>
 
 struct SDL_Cursor;
+struct SDL_Surface; // NOLINT(readability-identifier-naming): SDL's name
 struct SDL_Window;
 union SDL_Event;
 
@@ -33,6 +34,10 @@ namespace gnubase::ui
 
 		std::vector<Display> displays() const override;
 		WindowId createWindow(const WindowSpec& spec) override;
+		// Every window created from now on shows the PNG file as its icon. Not for Windows, where SDL gives every
+		// window the executable's icon, in the sizes Windows asks for. False, with a warning in the log, if it can't be
+		// read.
+		bool loadIcon(const std::filesystem::path& file);
 		void destroyWindow(WindowId window) override;
 		void setTitle(WindowId window, const std::string& title) override;
 		Rect bounds(WindowId window) const override;
@@ -104,6 +109,12 @@ namespace gnubase::ui
 			void operator()(SDL_Cursor* cursor) const;
 		};
 
+		struct DestroySurface
+		{
+			void operator()(SDL_Surface* surface) const;
+		};
+
+		std::unique_ptr<SDL_Surface, DestroySurface> m_icon; // or null: the windows show the OS's
 		std::map<WindowId, Rml::Context*> m_inputTargets;
 		std::map<WindowId, std::unique_ptr<SdlTextInput>> m_textInputs;
 		std::map<WindowId, Drop> m_drops;

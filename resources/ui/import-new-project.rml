@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- File > Import > OMF asks for the file, then here whether to create a new project for it (docs/features/omf.md,
-     reference manual p. 1549): app::AppUi opens it with the path. Yes and No go on to the import options
-     (gnubase.ui.importOmf), Yes with a new project, No with the open one; Cancel imports nothing. -->
+<!-- File > Import > AAF and > OMF ask for the file, then here whether to create a new project for it
+     (docs/features/aaf.md, docs/features/omf.md, reference manual pp. 1543, 1549): app::AppUi opens it with the path and
+     the kind of file. Yes and No go on to the import options (gnubase.ui.importAaf or importOmf), Yes with a new
+     project, No with the open one; Cancel imports nothing. -->
 <rml>
 <head>
 	<title>Import</title>
@@ -10,7 +11,8 @@
 		ImportNewProject = {}
 
 		function ImportNewProject.choose(document, newProject)
-			gnubase.ui.importOmf({path = tostring(document:GetAttribute("path")), newProject = newProject})
+			local import = gnubase.ui["import" .. tostring(document:GetAttribute("kind"))]
+			import({path = tostring(document:GetAttribute("path")), newProject = newProject})
 			document:Close()
 		end
 	</script>

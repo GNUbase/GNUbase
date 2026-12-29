@@ -50,6 +50,11 @@ namespace gnubase::ui
 		SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
 		SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
 		SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+#ifdef NDEBUG
+		// On by default: Direct3D's and Vulkan's validation layers, where they are installed, and SDL's own checks.
+		// They took more than a third of a frame's time (#3177).
+		SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+#endif
 		m_device = SDL_CreateGPUDeviceWithProperties(properties);
 		SDL_DestroyProperties(properties);
 		if (m_device == nullptr)

@@ -194,9 +194,8 @@ namespace gnubase::ui
 
 		void setText(Rml::Element& element, const std::string& text)
 		{
-			const std::string rml = encode(text);
-			if (element.GetInnerRML() != rml)
-				element.SetInnerRML(rml);
+			if (element.GetInnerRML() != encode(text))
+				widgets::showText(element, text);
 		}
 
 		void setValue(Rml::Element& display, const std::string& text)
@@ -384,9 +383,10 @@ namespace gnubase::ui
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
 		// by default, the channel settings window shows them. With cueSends the Cue Sends section (p. 492) is among
-		// them, hidden by default: the lower zone's mixer has none.
+		// them, hidden by default: the lower zone's mixer has none. The markup has the sections empty; their controls,
+		// some 1000 elements a strip, go into contents, by section, for Mixer::fillSections (#3177).
 		std::string sectionsRml(bool audio, bool shown, bool hasSends, bool cueSends, const std::string& insertsLabel,
-			const std::string& insertsControls)
+			const std::string& insertsControls, std::map<std::string, std::string>& contents)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			// The unit is the knob's, as its tooltip shows the value.
@@ -419,12 +419,15 @@ namespace gnubase::ui
 			{ return R"(<div class="mixer-row">)" + controls + "</div>"; };
 			const auto choice = [](const std::string& param, const char* title)
 			{ return R"(<select param=")" + param + R"(" title=")" + title + R"("/>)"; };
-			const auto section = [audio, shown](const char* id, const std::string& label, const std::string& controls)
+			const auto section = [audio, shown, &contents](
+									 const char* id, const std::string& label, const std::string& controls)
 			{
+				if (audio && !controls.empty())
+					contents[id] = controls;
 				return std::string(R"(<div class="mixer-section mixer-)") + id +
 					// Only a section with controls gets the state class its minimum height hangs on.
 					(audio && !controls.empty() ? " filled" : "") + R"(" section=")" + id + R"(" label=")" + label +
-					(shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") + "</div>";
+					(shown ? R"("/>)" : R"(" default="hidden"/>)");
 			};
 
 			// The channel settings window has the room for the axes' labels.
@@ -549,25 +552,27 @@ namespace gnubase::ui
 				// A row for each slot; updateStrip shows those that have a cue mix, with its name.
 				rml +=
 					R"(<div class="mixer-section mixer-cue-sends" section="cueSends" data-i18n-help="help.mixer.cueSends" label="Cue Sends" )"
-					R"(default="hidden">)";
+					R"(default="hidden"/>)";
 				// Cue Sends Bypass (p. 512) at the top of the section, like the equalizer's: a strip whose cue sends
 				// are bypassed shows why they don't play.
+				std::string cues;
 				if (hasSends)
-					rml += row(toggle("cueSendsBypass", "Cue Sends Bypass", "Bypass"));
+					cues = row(toggle("cueSendsBypass", "Cue Sends Bypass", "Bypass"));
 				for (int cue = 1; hasSends && cue <= g_cueSends; ++cue)
 				{
 					const std::string slot = std::to_string(cue);
 					const std::string path = "cueSends." + slot + ".";
-					rml += R"(<div class="mixer-row hidden" cue=")";
-					rml += slot;
-					rml += R"(">)";
-					rml += toggle(path + "on", "Cue Send on/off", slot);
-					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
-					rml += toggle(path + "preFader", "Pre-Fader", "Pre");
-					rml += level(path + "level", "Cue Send Level");
-					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}, "pan") + "</div></div>";
+					cues += R"(<div class="mixer-row hidden" cue=")";
+					cues += slot;
+					cues += R"(">)";
+					cues += toggle(path + "on", "Cue Send on/off", slot);
+					cues += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
+					cues += toggle(path + "preFader", "Pre-Fader", "Pre");
+					cues += level(path + "level", "Cue Send Level");
+					cues += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}, "pan") + "</div></div>";
 				}
-				rml += "</div>";
+				if (!cues.empty())
+					contents["cueSends"] = std::move(cues);
 			}
 			std::string directControls;
 			for (int slot = 1; slot <= g_directRoutes; ++slot)
@@ -583,8 +588,9 @@ namespace gnubase::ui
 			}
 			rml +=
 				R"(<div class="mixer-section mixer-direct-routing" section="directRouting" data-i18n-help="help.mixer.directRouting" )"
-				R"(label="Direct Routing" default="hidden" contextmenu="mixer-direct-routing-menu">)" +
-				(hasSends ? directControls : "") + "</div>";
+				R"(label="Direct Routing" default="hidden" contextmenu="mixer-direct-routing-menu"/>)";
+			if (hasSends)
+				contents["directRouting"] = std::move(directControls);
 			return rml;
 		}
 
@@ -1489,7 +1495,14 @@ namespace gnubase::ui
 						sync(result.value);
 				});
 		m_subscriptions.push_back(m_binding.watch<std::vector<std::vector<std::string>>>(
-			m_root.get(), [this] { return readMeters(); },
+			m_root.get(),
+			[this]
+			{
+				// Nobody sees the meters of a mixer in a hidden zone or behind another tab.
+				const Rml::Element* strips = m_strips.get();
+				return strips != nullptr && strips->IsVisible(true) ? readMeters()
+																	: std::vector<std::vector<std::string>>();
+			},
 			[this](const std::vector<std::vector<std::string>>& shown) { showMeters(shown); }));
 		// The strips fit the fader section again when it, the strips or their number change (Set Number of Channels).
 		m_subscriptions.push_back(m_binding.watch<std::tuple<float, float, int>>(
@@ -1503,6 +1516,20 @@ namespace gnubase::ui
 					strips != nullptr ? strips->GetNumChildren() : 0};
 			},
 			[this](const std::tuple<float, float, int>&) { fitStrips(); }));
+		// A section that Set up Window Layout shows for the first time gets its controls (fillSections). The watch
+		// counts, as one section may show in the step after another.
+		m_subscriptions.push_back(m_binding.watch<int>(
+			m_root.get(),
+			[this, filled = 0]() mutable
+			{
+				if (sectionsWait())
+				{
+					show();
+					++filled;
+				}
+				return filled;
+			},
+			[](int) {}));
 		// The Quick Controls section (reference manual p. 495): when Set up Window Layout shows it, the strips' slots
 		// are read.
 		m_subscriptions.push_back(m_binding.watch<int>(
@@ -2731,6 +2758,62 @@ namespace gnubase::ui
 			strips->GetContext()->RequestNextUpdate(0);
 	}
 
+	std::string Mixer::stripSections(const MixerChannel& channel, std::map<std::string, std::string>& contents) const
+	{
+		const bool audio = channel.channel != nullptr && channel.channel->at("format") != "none";
+		return sectionsRml(audio || channel.bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
+			m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
+			audio || hasInserts(channel.bus) ? R"(<div class="mixer-inserts-header">)" +
+					encode(m_strings.text("inserts.title")) + "</div>" + m_insertRack->rowsRml()
+											 : std::string(),
+			contents);
+	}
+
+	bool Mixer::sectionsWait() const
+	{
+		return std::any_of(m_unfilled.begin(), m_unfilled.end(),
+			[this](const auto& each)
+			{
+				const auto strip = m_stripOf.find(each.first);
+				for (int i = 0; strip != m_stripOf.end() && i < strip->second->GetNumChildren(); ++i)
+					if (const Rml::Element* section = strip->second->GetChild(i);
+						!section->IsClassSet("hidden") && each.second.count(attribute(*section, "section")) != 0)
+						return true;
+				return false;
+			});
+	}
+
+	void Mixer::fillSections(Rml::Element& strip, const MixerChannel& channel)
+	{
+		const auto unfilled = m_unfilled.find(channel.id);
+		if (unfilled == m_unfilled.end())
+			return;
+		std::map<std::string, std::string> contents;
+		for (int i = 0; i < strip.GetNumChildren(); ++i)
+		{
+			Rml::Element* section = strip.GetChild(i);
+			const std::string id = attribute(*section, "section");
+			if (section->IsClassSet("hidden") || unfilled->second.count(id) == 0)
+				continue;
+			if (contents.empty())
+				stripSections(channel, contents);
+			section->SetInnerRML(contents[id]);
+			localize(*section, m_strings);
+			unfilled->second.erase(id);
+			// Value controls suppress inherited context menus; each send control uses its slot's menu explicitly.
+			const char* menu = nullptr;
+			if (id == "sends")
+				menu = "mixer-send-slot-menu";
+			else if (id == "directRouting")
+				menu = "mixer-direct-routing-menu";
+			Rml::ElementList controls;
+			if (menu != nullptr)
+				section->QuerySelectorAll(controls, "[param]");
+			for (Rml::Element* control : controls)
+				control->SetAttribute("contextmenu", menu);
+		}
+	}
+
 	void Mixer::buildStrips(const std::vector<const MixerChannel*>& strips)
 	{
 		leaveNotes();
@@ -2745,6 +2828,7 @@ namespace gnubase::ui
 			if (Rml::Element* child = scrolled.GetChild(i); child != line)
 				scrolled.RemoveChild(child);
 		m_stripOf.clear();
+		m_unfilled.clear();
 		m_metered->clear();
 		Rml::ElementDocument* document = scrolled.GetOwnerDocument();
 		for (const MixerChannel* channel : strips)
@@ -2775,11 +2859,11 @@ namespace gnubase::ui
 							? R"(<div class="mixer-row"><select param="output" title="Output Routing"/></div>)"
 							: "") +
 					"</div>";
-			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-				m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
-				audio || hasInserts(channel->bus) ? R"(<div class="mixer-inserts-header">)" +
-						encode(m_strings.text("inserts.title")) + "</div>" + m_insertRack->rowsRml()
-												  : std::string());
+			std::map<std::string, std::string> contents;
+			rml += stripSections(*channel, contents);
+			std::set<std::string>& unfilled = m_unfilled[channel->id];
+			for (const auto& [section, controls] : contents)
+				unfilled.insert(section);
 			// The Device Panel section (reference manual p. 1116): the panels of the MIDI device that the channel
 			// names.
 			if (m_kind != MixerKind::ChannelSettings)
@@ -2916,21 +3000,12 @@ namespace gnubase::ui
 				strip->SetAttribute("contextmenu", "mixer-channel-menu"); // Move Selected Channels (p. 496)
 			strip->SetInnerRML(rml);
 			localize(*strip, m_strings); // the sections' and their controls' help texts (#1869)
-			Rml::ElementList stripSections;
-			strip->QuerySelectorAll(stripSections, ".mixer-section");
-			for (Rml::Element* section : stripSections)
+			Rml::ElementList sections;
+			strip->QuerySelectorAll(sections, ".mixer-section");
+			for (Rml::Element* section : sections)
 				if (!section->HasAttribute("help"))
 					section->SetAttribute("help",
 						m_strings.text(std::string("help.mixer.") + section->GetAttribute<Rml::String>("section", "")));
-			// Value controls suppress inherited context menus; each send control uses its slot's menu explicitly.
-			Rml::ElementList sendControls;
-			strip->QuerySelectorAll(sendControls, ".mixer-sends [param]");
-			for (Rml::Element* control : sendControls)
-				control->SetAttribute("contextmenu", "mixer-send-slot-menu");
-			Rml::ElementList directControls;
-			strip->QuerySelectorAll(directControls, ".mixer-direct-routing [param], .mixer-direct-routing .mixer-row");
-			for (Rml::Element* control : directControls)
-				control->SetAttribute("contextmenu", "mixer-direct-routing-menu");
 			m_stripOf[channel->id] = strip;
 		}
 		m_docking.arrangeSections(scrolled);
@@ -2976,7 +3051,8 @@ namespace gnubase::ui
 			const std::optional<double> peak = engine::analysis::decibels(largest);
 			values.push_back(peak ? decibels(*peak) : "-inf");
 			values.emplace_back(largest >= 1.0f ? "clipped" : ""); // 0 dBFS reached since the last reset
-			// The strip modules' gain reductions as their bars' widths, none for a module that is off.
+			// The strip modules' gain reductions as their bars' left edges, which the track crops: a width would have
+			// RmlUi lay out the window for every new one (#3177). None for a module that is off.
 			const engine::ReductionReading reductions = m_meterReader.reductions(id);
 			std::array<float, engine::StripModuleCount>& bars = m_reductions[id];
 			for (size_t module = 0; module < bars.size(); ++module)
@@ -2987,7 +3063,7 @@ namespace gnubase::ui
 				bar = reduction
 					? std::clamp(std::max(*reduction, bar - static_cast<float>(fallen)), 0.0F, g_fullReduction)
 					: 0.0F;
-				values.push_back(widgets::format(bar / g_fullReduction * 100.0F, 1) + "%");
+				values.push_back(widgets::format((bar / g_fullReduction * 100.0F) - 100.0F, 1) + "%");
 			}
 			shown.push_back(std::move(values));
 		}
@@ -3020,19 +3096,24 @@ namespace gnubase::ui
 			for (int c = 0; c < channels; ++c)
 			{
 				Rml::Element* meter = bars->GetChild(c);
-				meter->SetAttribute("value", values[2 * static_cast<size_t>(c)]);
+				// Only what changed: RmlUi matches the style rules again for every attribute that is set.
+				if (const std::string& value = values[2 * static_cast<size_t>(c)]; attribute(*meter, "value") != value)
+					meter->SetAttribute("value", value);
 				if (const std::string& mark = values[(2 * static_cast<size_t>(c)) + 1]; mark.empty())
 					meter->RemoveAttribute("peak");
-				else
+				else if (attribute(*meter, "peak") != mark)
 					meter->SetAttribute("peak", mark);
 			}
 			setText(*peak, values[tail]);
 			if (Rml::Element* clip = strip->second->QuerySelector(".mixer-clip"))
 				clip->SetClass("clipped", !values[tail + 1].empty());
+			const auto unfilled = m_unfilled.find(strip->first);
+			if (unfilled != m_unfilled.end() && unfilled->second.count("strip") != 0)
+				continue; // no dynamics to show
 			for (size_t module = 0; module < g_modules.size(); ++module)
 				if (Rml::Element* bar = strip->second->QuerySelector(
 						std::string(".mixer-reduction[module=") + g_modules.at(module) + "] .mixer-reduction-bar"))
-					bar->SetProperty("width", values[tail + 2 + module]);
+					bar->SetProperty("left", values[tail + 2 + module]);
 		}
 	}
 
@@ -3315,6 +3396,7 @@ namespace gnubase::ui
 
 	void Mixer::updateStrip(Rml::Element& strip, const MixerChannel& channel)
 	{
+		fillSections(strip, channel);
 		if (channel.bus != nullptr)
 			showHardwareRouting(strip, *channel.bus);
 		if (Rml::Element* name = strip.QuerySelector(".mixer-channel-name"))
@@ -3357,7 +3439,8 @@ namespace gnubase::ui
 		if (values == nullptr)
 			return;
 		if (channel.channel != nullptr || hasInserts(channel.bus))
-			if (Rml::Element* section = strip.QuerySelector("[section=inserts]"))
+			if (Rml::Element* section = strip.QuerySelector("[section=inserts]");
+				section != nullptr && section->HasChildNodes())
 				m_insertRack->show(m_project, *values, *section, m_binding.handed());
 		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.

@@ -15,6 +15,7 @@
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
+#include "engine/midi/controllersurfaces.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/genericremote.h"
@@ -236,7 +237,10 @@ namespace gnubase::engine
 		midi::registerGenericRemoteCommands(
 			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
 		midi::registerMackieControlCommands(
-			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); });
+			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); },
+			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
+		midi::registerControllerSurfaceCommands(*m_project, *this,
+			[this](const std::vector<std::string>& keys) { m_audio->setControllerSurfaceInputs(keys); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
@@ -729,6 +733,11 @@ namespace gnubase::engine
 	void Engine::renderAcrossNextGraph(uint64_t frames)
 	{
 		m_audio->renderAcrossNextGraph(frames);
+	}
+
+	void Engine::waitForPrefetch(bool wait)
+	{
+		m_audio->waitForPrefetch(wait);
 	}
 
 	void Engine::setCueStartHook(std::function<void()> hook)

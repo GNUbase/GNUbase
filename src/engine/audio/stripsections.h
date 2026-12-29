@@ -91,7 +91,10 @@ namespace gnubase::engine
 		double m_sampleRate = 0.0;
 		uint32_t m_maxFrames = 0;
 		uint32_t m_tailFrames = 0;
-		ChannelSections m_values;      // what the events set; the pre gain is in m_gain
+		// What the events set, each the settings of its own half only: a prefetch thread may process the pre section
+		// while the audio thread processes the others (#1866). The pre gain is in m_gain.
+		ChannelSections m_preValues;
+		ChannelSections m_postValues;
 		ParameterRamp m_gain;          // the pre gain, linear
 		dsp::Smoothed m_polarity{1.0}; // -1 with the phase inverted: it glides through zero
 		Filters m_cuts;                // bands 0 and 5: the low and the high cut

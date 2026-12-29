@@ -129,6 +129,16 @@ namespace gnubase::app
 			return ui::Themes(resources);
 		}
 
+		// The windows with the program's icon, before the first one opens. On Windows they have the executable's.
+		ui::SdlWindowSystem& withIcon(
+			ui::SdlWindowSystem& windows, [[maybe_unused]] const std::filesystem::path& resources)
+		{
+#ifndef _WIN32
+			windows.loadIcon(resources / "icon" / "gnubase.png");
+#endif
+			return windows;
+		}
+
 		// The Lua state the documents run in: GNUbase's print, instead of the plugin's, which writes into RmlUi's
 		// log (kept in the registry: the plugin changes the stack), then the UI's functions.
 		void initLua(scripting::Runtime& lua, ui::Shell& shell)
@@ -956,7 +966,8 @@ namespace gnubase::app
 		std::ostream& output, int msaaSamples, bool pseudoLocalized)
 		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples), m_strings(resources / "strings/en.json"),
 		  m_lua(engine, scripting::Trust::Trusted, m_luaOutput), m_rmlui(m_windows),
-		  m_themes(fontsAndThemes(resources)), m_shell(m_windows, m_renderer), m_settings(engine, m_shell, m_themes),
+		  m_themes(fontsAndThemes(resources)), m_shell(withIcon(m_windows, resources), m_renderer),
+		  m_settings(engine, m_shell, m_themes),
 		  m_binding(
 			  engine, [this] { m_shell.wake(); }, [this] { m_shell.requestRender(); }),
 		  m_keys(engine, m_binding), m_contextHelp(m_keys), m_meters(engine, m_binding), m_main(m_shell.open(main)),
@@ -1412,7 +1423,7 @@ namespace gnubase::app
 		addStrips();
 		addQuantize();
 		addMidiFunctions();
-		addOmf();
+		addExchangeFiles();
 		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
 		m_docking.add({"chordPads", "panel.chordPads", "project", "lower", [this](Rml::Element& element)
@@ -1945,7 +1956,8 @@ namespace gnubase::app
 					{"inspectorPatch", parameters.value("inspectorPatch", false)},
 					{"inspectorVolumePan", parameters.value("inspectorVolumePan", false)},
 					{"automation", parameters.value("automation", false)},
-					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)}};
+					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)},
+					{"delay", parameters.value("delay", false)}};
 				if (parameters.value("locatorRange", false))
 				{
 					const auto left = static_cast<int64_t>(parameters.at("left").get<double>());
@@ -2270,6 +2282,20 @@ namespace gnubase::app
 				openDialog(callingWindow(), name.c_str(), attributes);
 				return engine::Json::object();
 			});
+		// The ADM authoring window's Export ADM File (reference manual pp. 850, 1547, docs/features/object-audio.md):
+		// the OS's save dialog, then the authoring document (resources/ui/adm-authoring.rml) in the calling window gets
+		// the file's path in its attribute file and the event admexportchosen, which runs adm.export with structure.
+		m_lua.addFunction("ui.chooseAdmExportFile",
+			[this](const engine::Json&)
+			{
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Save;
+				dialog.title = m_strings.text("adm.exportFile");
+				dialog.filters = {{"ADM Broadcast Wave files", "wav"}};
+				dialog.location = "ADM.wav";
+				chooseDocumentFile(std::move(dialog), "adm-authoring", "admexportchosen");
+				return engine::Json::object();
+			});
 		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
@@ -2494,6 +2520,8 @@ namespace gnubase::app
 		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
 		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+		m_keys.add({"window.mmcMaster", "Opens or closes the MMC Master Panel, which controls an external machine.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleMmcMaster(); }); }});
 
 		// Ableton Link (#1853): the Transport menu's switches show what is on.
 		m_linkChanged.emplace(
@@ -4001,6 +4029,16 @@ namespace gnubase::app
 		m_docking.saveWindows();
 	}
 
+	void AppUi::toggleMmcMaster()
+	{
+		if (m_shell.find(m_mmcMasterWindow) != nullptr)
+			m_shell.close(m_mmcMasterWindow);
+		else
+			openWindow(m_mmcMasterWindow, "mmcMaster", m_strings.text("mmcMaster.title"), {380, 130}, "mmc-master.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
 	void AppUi::toggleControlRoom()
 	{
 		if (m_shell.find(m_controlRoomWindow) != nullptr)
@@ -5107,24 +5145,27 @@ namespace gnubase::app
 			});
 	}
 
+	void AppUi::runRemoteCommand(const engine::Event& event)
+	{
+		const auto command = event.data.at("command").get<std::string>();
+		const engine::Json& parameters = event.data.at("parameters");
+		try
+		{
+			m_keys.check(command, parameters);
+			if (m_keys.canRun(command, m_main, nullptr))
+				m_keys.run(command, parameters, m_main, nullptr);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A remote control can't run {}: {}", command, error.what());
+		}
+	}
+
 	void AppUi::followGenericRemote()
 	{
-		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
-			[this](const engine::Event& event)
-			{
-				const auto command = event.data.at("command").get<std::string>();
-				const engine::Json& parameters = event.data.at("parameters");
-				try
-				{
-					m_keys.check(command, parameters);
-					if (m_keys.canRun(command, m_main, nullptr))
-						m_keys.run(command, parameters, m_main, nullptr);
-				}
-				catch (const std::exception& error)
-				{
-					logging::warning("The generic remote can't run {}: {}", command, error.what());
-				}
-			}));
+		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
+			m_genericRemote.push_back(
+				m_binding.on(event, [this](const engine::Event& command) { runRemoteCommand(command); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{
@@ -5135,6 +5176,8 @@ namespace gnubase::app
 
 	void AppUi::followMackieControl()
 	{
+		m_mackieControl.push_back(
+			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
 		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{

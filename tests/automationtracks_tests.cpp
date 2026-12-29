@@ -1086,6 +1086,53 @@ TEST_CASE("Show Only Automation Tracks of a plugin shows its lanes and hides the
 	CHECK(only == expected);
 }
 
+TEST_CASE("Show Only Automation Tracks of a plugin works when the plugin's name is clicked", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	const Json project = f.app.call("project.get");
+	uint64_t channel = 0;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id").get<uint64_t>() == f.track)
+			channel = track.at("channel").get<uint64_t>();
+	REQUIRE(channel != 0);
+	const Json slot =
+		f.app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	const Json gain = f.app
+						  .call("automationLane.add",
+							  {{"track", f.track}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}})
+						  .at("lane")
+						  .at("id");
+	for (const Json& lane : {volume, gain})
+		f.app.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").size() == 2; }));
+	f.app.keys().run("track.showUsedAutomation", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json* targets = f.display.automationTargets(f.track);
+			return targets != nullptr &&
+				std::any_of(targets->begin(), targets->end(),
+					[](const Json& target) { return target.at("target").at("type") == "plugin"; });
+		}));
+	const std::vector<uint64_t> shown = f.display.laneAutomation();
+	const auto at = std::find(shown.begin(), shown.end(), gain.get<uint64_t>());
+	REQUIRE(at != shown.end());
+	const auto index = static_cast<int>(at - shown.begin()) - 1;
+	f.app.ui().click(std::nullopt, {".automation-parameter", index, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// The plugin's name is in its own span, as localizedRml writes it, so the click lands on the span.
+	const std::string name = "#automation-parameter-menu menuitem[automation-function=\"onlyPlugin\"] span";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, name).size() == 1; }));
+	f.click(name);
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 1; }));
+	const std::vector<uint64_t> only = f.display.laneAutomation();
+	CHECK(only.size() == 2);
+	CHECK(std::find(only.begin(), only.end(), gain.get<uint64_t>()) != only.end());
+	CHECK(std::find(only.begin(), only.end(), uint64_t{0}) != only.end());
+}
+
 TEST_CASE("automation tracks are selected, and the track list copies their automation to other tracks", "[ui]")
 {
 	Automation f;

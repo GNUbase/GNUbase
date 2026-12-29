@@ -2,11 +2,13 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/diskstream.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -57,6 +60,9 @@ namespace
 		void waitInReadsFor(const std::atomic<bool>* open) { m_waitFor = open; }
 		bool waitedOut() const { return m_waitedOut.load(); }
 
+		// The file can't be read beyond frame, though it is longer by its header.
+		void endAt(gnubase::time::Samples frame) { m_end = frame; }
+
 		// Reads set opens, which another reader can wait for.
 		void openWhenRead(std::atomic<bool>* opens) { m_opens = opens; }
 
@@ -82,8 +88,9 @@ namespace
 			}
 			if (m_delay.count() > 0)
 				std::this_thread::sleep_for(m_delay);
-			const auto count = static_cast<size_t>(std::min<gnubase::time::Samples>(
-				static_cast<gnubase::time::Samples>(frames), m_info.frames - m_position));
+			const auto count =
+				static_cast<size_t>(std::min<gnubase::time::Samples>(static_cast<gnubase::time::Samples>(frames),
+					std::max<gnubase::time::Samples>(std::min(m_info.frames, m_end) - m_position, 0)));
 			for (size_t i = 0; i < count; ++i)
 				for (int channel = 0; channel < m_info.channels; ++channel)
 					buffer[(i * static_cast<size_t>(m_info.channels)) + static_cast<size_t>(channel)] =
@@ -105,6 +112,7 @@ namespace
 	private:
 		std::chrono::microseconds m_delay;
 		gnubase::time::Samples m_position = 0;
+		gnubase::time::Samples m_end = std::numeric_limits<gnubase::time::Samples>::max();
 		const std::atomic<bool>* m_hold = nullptr;
 		const std::atomic<bool>* m_waitFor = nullptr;
 		std::atomic<bool>* m_opens = nullptr;
@@ -303,6 +311,38 @@ TEST_CASE("a stream delivers its file to the audio thread, then silence", "[inte
 	CHECK(stream->read(after.data(), 32) == 0); // the end: silence, and no dropouts
 	CHECK(std::all_of(after.begin(), after.end(), [](float value) { return value == 0.0f; }));
 	CHECK(stream->dropouts() == 0);
+}
+
+TEST_CASE("a stream tells that it played silence for frames its file lacks", "[integration]")
+{
+	const double rate = GENERATE(48000.0, 44100.0);
+	const bool warped = GENERATE(false, true);
+	const bool complete = GENERATE(false, true);
+	CAPTURE(rate, warped, complete);
+	auto file = std::make_unique<SignalReader>(2, 48000.0, 60000);
+	if (!complete)
+		file->endAt(40000);
+	std::unique_ptr<AudioFileReader> reader = std::move(file);
+	if (warped)
+		reader = std::make_unique<dsp::WarpReader>(
+			std::move(reader), std::vector<dsp::WarpPoint>{{0.0, 0.0}, {60000.0, 60000.0}}, dsp::StretchAlgorithm{});
+	DiskStreamer streamer;
+	const auto stream = streamer.open(std::move(reader), rate);
+	std::vector<float> output(size_t{64} * 2);
+	const auto playNext = [&](gnubase::time::Samples frames)
+	{
+		for (gnubase::time::Samples done = 0; done < frames; done += 64)
+		{
+			while (!stream->full())
+				std::this_thread::sleep_for(1ms);
+			stream->read(output.data(), 64);
+		}
+	};
+	playNext(20000); // the stream has read on past the end by then, but played nothing from there
+	CHECK(!stream->takeLost());
+	playNext(stream->frames() - 20000 + 128);
+	CHECK(stream->takeLost() == !complete);
+	CHECK(!stream->takeLost());
 }
 
 TEST_CASE("a stream's load counts every block the disk thread still has to fill", "[integration]")

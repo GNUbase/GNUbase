@@ -1023,11 +1023,15 @@ namespace gnubase::engine::aaf
 						source.name = *name;
 					return source;
 				}
-				// A master mob: what its slot plays at that time.
+				// A master mob: what its slot plays at that time, under the master mob's name.
 				if (slot != nullptr)
 					if (const auto segment = slot->object(g_pidSlotSegment))
-						if (const auto source = find(*segment, slotRate, at, depth + 1, out))
+						if (auto source = find(*segment, slotRate, at, depth + 1, out))
+						{
+							if (const auto name = target.string(g_pidMobName); name && !name->empty())
+								source->name = *name;
 							return source;
+						}
 				return std::nullopt;
 			}
 

@@ -29,6 +29,7 @@
 #include <mach/thread_policy.h>
 #include <os/workgroup.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #else
 #include <cerrno>
 #include <pthread.h>
@@ -131,16 +132,21 @@ namespace gnubase::rt
 	}
 #endif
 
-	ScopedRealtimePriority::ScopedRealtimePriority(double periodSeconds) noexcept
+	ScopedRealtimePriority::ScopedRealtimePriority(double periodSeconds, RealtimeRole role) noexcept
 	{
 #ifdef _WIN32
 		(void)periodSeconds;
 		DWORD task = 0;
-		m_previous.task = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-		if (m_previous.task != nullptr)
+		m_previous.task = AvSetMmThreadCharacteristicsW(role == RealtimeRole::Block ? L"Pro Audio" : L"Audio", &task);
+		if (m_previous.task != nullptr && role == RealtimeRole::Block)
 			AvSetMmThreadPriority(m_previous.task, AVRT_PRIORITY_CRITICAL);
 		m_active = m_previous.task != nullptr;
 #elif defined(__APPLE__)
+		if (role == RealtimeRole::Ahead)
+		{
+			m_active = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0;
+			return;
+		}
 		mach_timebase_info_data_t timebase{};
 		mach_timebase_info(&timebase);
 		const double ticksPerSecond = 1e9 * timebase.denom / timebase.numer;
@@ -153,6 +159,7 @@ namespace gnubase::rt
 					   reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS;
 #else
 		(void)periodSeconds;
+		(void)role;
 		sched_param previous{};
 		if (pthread_getschedparam(pthread_self(), &m_previous.policy, &previous) != 0)
 			return;

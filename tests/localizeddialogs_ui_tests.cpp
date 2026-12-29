@@ -13,6 +13,7 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1053,15 +1054,23 @@ TEST_CASE("the recording and click dialogs have no untranslated text in pseudo m
 	click(app, setup, "#metronome-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
 
-	// The Project Synchronization Setup, on both tabs.
+	// The Project Synchronization Setup, on its three tabs, and the MMC Master Panel.
 	run(app, "window.syncSetup");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "sync-setup"); }));
 	const ui::WindowId syncSetup = shownDocument(app, "sync-setup").first;
 	audit(app, "sync-setup", "#sync-setup");
-	click(app, syncSetup, "#sync-destinations-tab");
-	audit(app, "sync-setup", "#sync-setup");
+	for (const char* tab : {"#sync-destinations-tab", "#sync-machine-tab"})
+	{
+		click(app, syncSetup, tab);
+		audit(app, "sync-setup", "#sync-setup");
+	}
 	click(app, syncSetup, "#sync-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "sync-setup"); }));
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "mmc-master"); }));
+	audit(app, "mmc-master", "#mmc-panel");
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "mmc-master"); }));
 }
 
 TEST_CASE("the start screen and the Windows dialog have no untranslated text in pseudo mode", "[ui]")
@@ -1790,19 +1799,21 @@ TEST_CASE("the project error dialog has no untranslated text in pseudo mode", "[
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "project-error"); }));
 }
 
-TEST_CASE("the OMF dialogs have no untranslated text in pseudo mode", "[ui]")
+TEST_CASE("the AAF and OMF dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	ui::EventDisplay& display = app.appUi().showProject();
 	const test::TempDir dir;
 	addToneEvent(app, display, dir.path());
-	const std::filesystem::path file = dir.path() / "song.omf";
-	app.call("omfFile.export", {{"file", file.u8string()}});
-	run(app, "file.exportOmf");
-	auditAndCancel(app, "omf-export");
+	const std::string prefix = GENERATE("aaf", "omf");
+	const std::string name = prefix == "aaf" ? "Aaf" : "Omf";
+	const std::filesystem::path file = dir.path() / ("song." + prefix);
+	app.call(prefix + "File.export", {{"file", file.u8string()}});
+	run(app, "file.export" + name);
+	auditAndCancel(app, prefix + "-export");
 	for (const char* choice : {"#import-current-project", ""})
 	{
-		run(app, "file.importOmf");
+		run(app, "file.import" + name);
 		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
 		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
 		if (*choice == '\0')
@@ -1812,8 +1823,8 @@ TEST_CASE("the OMF dialogs have no untranslated text in pseudo mode", "[ui]")
 		}
 		REQUIRE(app.waitUntil([&app] { return shown(app, "import-new-project"); }));
 		click(app, std::nullopt, choice);
-		REQUIRE(app.waitUntil([&app] { return shown(app, "omf-import"); }));
-		auditAndCancel(app, "omf-import");
+		REQUIRE(app.waitUntil([&] { return shown(app, prefix + "-import"); }));
+		auditAndCancel(app, prefix + "-import");
 	}
 }
 

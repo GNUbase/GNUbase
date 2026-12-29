@@ -4,6 +4,7 @@
 // data models bound to it.
 #include "uiapp.h"
 
+#include "testutils/layoutprobe.h"
 #include "ui/automation.h"
 #include "ui/datamodel.h"
 #include "ui/rmlui.h"
@@ -572,28 +573,114 @@ TEST_CASE("meters show the level and the peak in dB", "[ui]")
 	// -60 to 6 dB over 120 pixels: -12 dB is 87 pixels up, the peak at -6 dB 98 pixels up.
 	const Json meter = page.box("#left");
 	const int bottom = meter.at("y").get<int>() + meter.at("height").get<int>();
+	// The level is as tall as the meter, which crops what hangs out below.
 	const Json level = page.box("#left .meter-level");
-	CHECK(level.at("height").get<int>() == 87);
-	CHECK(level.at("y").get<int>() + level.at("height").get<int>() == bottom);
+	CHECK(level.at("height").get<int>() == 120);
+	CHECK(level.at("y").get<int>() == bottom - 87);
 	const Json fill = page.box("#left .meter-level .meter-fill");
 	CHECK(fill.at("height").get<int>() == 120);
 	CHECK(fill.at("y").get<int>() + fill.at("height").get<int>() == bottom);
 	CHECK(page.box("#left .meter-peak").at("y").get<int>() == bottom - 98);
 
 	// A meter without a level shows none; values arrive as attributes, e.g. once a frame from the engine.
-	CHECK(page.box("#right .meter-level").at("height").get<int>() == 0);
+	const auto up = [&page, bottom](const std::string& bar) { return bottom - page.box(bar).at("y").get<int>(); };
+	CHECK(up("#right .meter-level") == 0);
+	const test::LayoutProbe probe(*page.document);
 	const ui::Image silent = app.ui().screenshot(std::nullopt, at("#right"));
+	CHECK(test::LayoutProbe::take() > 0);
 	page.document->GetElementById("right")->SetAttribute("value", "0");
-	CHECK(app.waitUntil([&page] { return page.box("#right .meter-level").at("height").get<int>() == 109; }));
+	page.document->GetElementById("right")->SetAttribute("peak", "0");
+	CHECK(app.waitUntil([&up] { return up("#right .meter-level") == 109; }));
+	CHECK(test::LayoutProbe::take() == 0); // once a frame for every meter, so without laying out the document (#3177)
 	CHECK_FALSE(test::compareImages(app.ui().screenshot(std::nullopt, at("#right")), silent, {8}).equal);
 
 	// The RMS level shows over the level up to its height, and only with an rms attribute.
-	CHECK(page.box("#left .meter-rms").at("height").get<int>() == 0);
+	CHECK(up("#left .meter-rms") == 0);
 	page.document->GetElementById("left")->SetAttribute("rms", "-27");
-	CHECK(app.waitUntil([&page] { return page.box("#left .meter-rms").at("height").get<int>() == 60; }));
-	const Json rms = page.box("#left .meter-rms");
-	CHECK(rms.at("y").get<int>() + rms.at("height").get<int>() == bottom);
+	CHECK(app.waitUntil([&up] { return up("#left .meter-rms") == 60; }));
+	CHECK(up("#left .meter-rms .meter-fill") == 120);
 	CHECK(page.box("#left .meter-rms .meter-fill").at("height").get<int>() == 120);
+}
+
+TEST_CASE("a text that fits the space of the one before changes without a layout of the document", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	const test::LayoutProbe probe(*page.document);
+	Rml::Element* position = page.document->GetElementById("position");
+	const auto show = [&](const std::string& text)
+	{
+		position->SetAttribute("value", text);
+		return app.ui().screenshot(std::nullopt, at("#position"));
+	};
+	const ui::Image wide = show("888.8.8.888");
+	CHECK(test::LayoutProbe::take() > 0);
+	const ui::Image narrow = show("111.1.1.111"); // narrower where the digits' widths differ, right-aligned still
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "111.1.1.111");
+	const ui::Image back = show("888.8.8.888");
+	CHECK(test::LayoutProbe::take() == 0);
+	CHECK(test::compareImages(back, wide, {8}).equal);
+	CHECK_FALSE(test::compareImages(narrow, wide, {8}).equal);
+
+	// A layout puts it at the same place.
+	show("111.1.1.111");
+	page.document->GetElementById("pan")->SetProperty("margin-bottom", "1dp");
+	const ui::Image placed = app.ui().screenshot(std::nullopt, at("#position"));
+	CHECK(test::LayoutProbe::take() > 0);
+	CHECK(test::compareImages(placed, narrow, {8}).equal);
+
+	// So does a text of another length than the one that was laid out, and the next one, as wide as it.
+	for (const char* align : {"right", "center"})
+	{
+		CAPTURE(align);
+		position->SetProperty("text-align", align);
+		show("0");
+		CHECK(test::LayoutProbe::take() > 0);
+		show("2352");
+		const ui::Image next = show("2532");
+		CHECK(test::LayoutProbe::take() == 0);
+		page.document->GetElementById("pan")->SetProperty(
+			"margin-bottom", align == std::string("right") ? "2dp" : "3dp");
+		const ui::Image same = app.ui().screenshot(std::nullopt, at("#position"));
+		CHECK(test::LayoutProbe::take() > 0);
+		CHECK(test::compareImages(same, next, {8}).equal);
+	}
+
+	// One that doesn't fit, or has spaces, which may wrap, is laid out.
+	show("88888888.8.8.888");
+	CHECK(test::LayoutProbe::take() > 0);
+	show("1 bar");
+	CHECK(test::LayoutProbe::take() > 0);
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "1 bar");
+}
+
+TEST_CASE("playback moves the project cursor and the time without laying out the project window", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	Rml::ElementDocument* document = app.main().context().GetDocument("project");
+	if (document == nullptr)
+		document = app.main().context().GetFocusElement()->GetOwnerDocument();
+	REQUIRE(document != nullptr);
+	const test::LayoutProbe probe(*document);
+	Rml::Element* cursor = document->QuerySelector(".project-cursor");
+	REQUIRE(cursor != nullptr);
+	const auto play = [&](int blocks)
+	{
+		for (int i = 0; i < blocks; ++i)
+		{
+			const auto left = cursor->GetProperty<Rml::String>("left");
+			app.call("audio.render", {{"frames", 4800}});
+			REQUIRE(app.waitUntil([&] { return cursor->GetProperty<Rml::String>("left") != left; }));
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+	};
+	app.call("transport.play");
+	play(12);
+	const int before = test::LayoutProbe::take(); // what starting changes, and texts wider than all before
+	CHECK(before < 12);
+	play(12);
+	CHECK(test::LayoutProbe::take() <= 1);
 }
 
 namespace
@@ -1364,6 +1451,29 @@ TEST_CASE("in a menu bar the mouse and Left and Right move between the open menu
 	app.ui().key(std::nullopt, "Enter");
 	CHECK(events.clicks.at("about") == 1);
 	CHECK_FALSE(visible(app, "#help"));
+}
+
+TEST_CASE("moving from one open menu of a menu bar to the next lays out the document once", "[ui]")
+{
+	// Each layout comes with a restyle of the whole document, which showed as a delay in the project window (#3175).
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const test::LayoutProbe probe(document);
+	click(app, "#plain");
+	click(app, "#file-title");
+	REQUIRE(visible(app, "#file"));
+	test::LayoutProbe::take();
+	Rml::Context& context = app.main().context();
+	const Json title = element(app, "#view-title").at("box");
+	context.ProcessMouseMove(title.at("x").get<int>() + 2, title.at("y").get<int>() + 2, 0);
+	CHECK(document.GetElementById("view")->IsClassSet("open"));
+	CHECK(!document.GetElementById("file")->IsClassSet("open"));
+	CHECK(test::LayoutProbe::take() == 1);
+	CHECK(context.GetFocusElement() == document.GetElementById("view"));
+	// It gives the focus back to what had it before the first menu.
+	app.ui().key(std::nullopt, "Escape");
+	CHECK_FALSE(visible(app, "#view"));
+	CHECK(focused(app, "#plain"));
 }
 
 TEST_CASE("Alt opens the menu bar's first menu on Windows and Linux, and closes it again", "[ui]")
@@ -2969,6 +3079,28 @@ TEST_CASE("splitters move the boundary between the elements of a row or a column
 	// Not smaller than nothing.
 	app.ui().drag(std::nullopt, point(x + 40, y), point(x - 400, y));
 	CHECK(element(app, "#tracks").at("box").at("width") == 0);
+
+	// While it is dragged the mouse stays over the splitter, wherever it is: hovering over the elements beside it
+	// would style them and all they contain anew for every step (#3174).
+	const Json moved = element(app, "#split").at("box");
+	const int from = moved.at("x").get<int>() + (moved.at("width").get<int>() / 2);
+	const auto hovered = [&app, &page]
+	{
+		const Rml::Element* hover = app.main().context().GetHoverElement();
+		const Rml::Element* splitter = page.document->GetElementById("split");
+		while (hover != nullptr && hover != splitter)
+			hover = hover->GetParentNode();
+		return hover != nullptr;
+	};
+	app.ui().press(std::nullopt, point(from, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(1, y + 60)); // past the end of its way, and further down
+	CHECK(hovered());
+	app.ui().move(std::nullopt, point(from + 150, y));
+	CHECK(hovered());
+	app.ui().release(std::nullopt, point(from + 150, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(from + 250, y));
+	CHECK(!hovered());
+	CHECK(element(app, "#tracks").at("box").at("width") == 150);
 
 	const Json rows = element(app, "#split-rows").at("box");
 	const int rowsX = rows.at("x").get<int>() + (rows.at("width").get<int>() / 2);

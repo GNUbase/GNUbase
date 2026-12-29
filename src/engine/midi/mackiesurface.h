@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/document/document.h"
+#include "engine/document/projectmodel.h"
+#include "engine/engine.h"
+#include "engine/settings/store.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+// What the Mackie Control devices show and control (#194, docs/features/mackie-control.md): the channel set, the
+// V-pots' assignment with its pages, and the feedback that draws them on the devices. mackiecontrol.cpp has the
+// commands.
+namespace gnubase::engine::midi::mackie
+{
+	inline constexpr size_t g_strips = 8;      // one device's channel strips; together the devices form one surface
+	inline constexpr size_t g_maxDevices = 8;  // a main unit and its extenders
+	inline constexpr int g_faderRange = 16383; // the faders' 14-bit range
+
+	// The protocol's messages, on MIDI channel 0: the buttons as notes, which also switch their LEDs, the V-pots as
+	// control changes 16 to 23 (48 to 55 are their LED rings, output only), the faders as pitch bends on the strip's
+	// MIDI channel, the master fader's on channel 8. The master section's buttons have the names of the layout that the
+	// reference describes (Remote Control Devices p. 7).
+	enum Note : uint8_t
+	{
+		NoteRec = 0,       // + strip
+		NoteSolo = 8,      // + strip
+		NoteMute = 16,     // + strip
+		NoteSelect = 24,   // + strip
+		NoteVpotPush = 32, // + strip
+		NoteFirst = 40,    // the ASSIGNMENT section: routing
+		NoteLast = 41,     // sends
+		NotePan = 42,
+		NotePlugins = 43,
+		NoteEq = 44,
+		NoteDynamics = 45, // DYN/FX/AUX: the channel strip
+		NoteBankLeft = 46,
+		NoteBankRight = 47,
+		NoteChannelLeft = 48, // the pages of the V-pots' assignment
+		NoteChannelRight = 49,
+		NoteFlip = 50,
+		NoteEdit = 51,
+		NoteNameValue = 52,
+		NoteTimeFormat = 53, // SMPTE/BEATS
+		NoteFunction = 54,   // + 0 to 7: F1 to F8
+		NoteFaderBank = 62,  // + 0 to 7: the right FADER BANKS section's 1 to 8
+		NoteUndo = 70,
+		NoteRedo = 71,
+		NoteSave = 72,
+		NoteRevert = 73,
+		NoteRead = 74,
+		NoteWrite = 75,
+		NoteSends = 76, // the effect channels' first inserts
+		NoteProject = 77,
+		NoteMixer = 78,
+		NoteMotors = 79,
+		NoteInstrument = 80,
+		NoteMaster = 81,
+		NoteSoloDefeat = 82,
+		NoteShift = 83,
+		NoteLeft = 84, // the locators
+		NoteRight = 85,
+		NoteCycle = 86,
+		NotePunch = 87,
+		NotePrevious = 88, // the markers
+		NoteAdd = 89,
+		NoteNext = 90,
+		NoteRewind = 91,
+		NoteFastForward = 92,
+		NoteStop = 93,
+		NotePlay = 94,
+		NoteRecord = 95,
+		NoteUp = 96, // the navigation buttons
+		NoteDown = 97,
+		NoteArrowLeft = 98,
+		NoteArrowRight = 99,
+		NoteZoom = 100,
+		NoteFootSwitch = 102,  // + 0 or 1
+		NoteFaderTouch = 104,  // + strip; the master fader's touch is note 112
+		NoteTimecodeLed = 113, // output only, as those below
+		NoteBeatsLed = 114,
+		NoteSoloLed = 115, // RUDE SOLO
+	};
+	enum Controller : uint8_t
+	{
+		ControllerVpot = 16,     // + strip
+		ControllerVpotRing = 48, // + strip, output only: the V-pot's LED ring
+		ControllerWheel = 60,
+		ControllerTime = 64, // + digit from the right, output only: the time display's ten digits
+	};
+
+	// What the V-pots are assigned to (Remote Control Devices pp. 15-45).
+	enum class Mode : uint8_t
+	{
+		Routing,       // of the channel set's channels, as Pan and ChannelSends are
+		Sends,         // the selected channel's sends
+		ChannelSends,  // one send slot of the channel set's channels
+		Pan,           // the standard panner
+		Inserts,       // a selected insert effect of the selected channel
+		QuickControls, // the selected track's
+		Eq,            // the selected channel's equalizer on one page
+		EqPages,       // the same on two pages
+		Strip,         // the selected channel's gate, compressor and limiter
+		EffectInserts, // the first insert effect of a selected effect channel
+		Instrument,    // the selected channel's instrument
+		Instruments,   // a selected one of all instruments
+		MasterInserts, // a selected insert effect of the main mix
+	};
+	const std::vector<std::string>& modeNames();
+
+	struct Device
+	{
+		int id = 0;
+		std::string name;
+		std::string input;
+		std::string output;
+		bool autoSelect = false;
+		Json commands = Json::array(); // the user commands: {button, target}
+		// The message that the device last got on its output for each thing it shows, such as "fader:<strip>".
+		std::map<std::string, std::vector<uint8_t>> sent;
+	};
+
+	struct Surface
+	{
+		explicit Surface(const std::filesystem::path& directory);
+
+		settings::Store store;
+		// In the order they were added; device i's strips are the surface's 8*i to 8*i+7, and the first one has the
+		// master section.
+		std::vector<Device> devices;
+		int bank = 0;                   // the channel set's first channel, as a position among the shown channels
+		ObjectId selected = 0;          // the selected channel's id, 0 for none, so that the surface follows it when
+										// tracks are added, moved or removed around it
+		std::optional<TrackType> shown; // the only channel type that the channel set shows, or none for all
+		bool shift = false;             // the SHIFT button is held
+		Mode mode = Mode::Pan;
+		int page = 0;
+		int item = 0;                 // the send slot, insert slot, strip module or instrument the mode shows
+		std::set<int> pushed;         // Eq: the V-pots pushed to their second parameter
+		bool flip = false;            // the faders and the V-pots have switched their functions
+		bool values = false;          // NAME/VALUE: the display shows the values instead of the names
+		bool timecode = false;        // SMPTE/BEATS: the time display shows timecode
+		bool soloListens = false;     // the SOLO buttons are listen buttons
+		bool motors = true;           // the motor faders follow
+		bool zoom = false;            // the navigation buttons zoom
+		int winding = 0;              // the REWIND (-1) or FAST FWD (1) button is held
+		double woundAt = 0.0;         // ms: up to when the held button has wound
+		double now = 0.0;             // ms: when the last input or refresh came
+		std::map<int, double> edited; // the V-pots that were just moved: until when (ms) the display shows the value
+		// The parameters that the current movement has changed, by channel and target, and when (ms) it last changed
+		// one.
+		std::set<std::pair<ObjectId, std::string>> moved;
+		double movedAt = 0.0;
+
+		size_t width() const { return g_strips * devices.size(); }
+		void setMode(Mode to);
+		// Lets go of the held buttons: a device that went away while one was held never tells that it was released.
+		void releaseButtons();
+	};
+
+	// The channels that the channel set moves over, in the track list's order: the tracks that have a channel, of the
+	// shown type.
+	std::vector<ObjectId> channelsOf(const Surface& surface, const Project& project);
+	// The channel at a position among them, 0 for none.
+	ObjectId channelAt(const Surface& surface, const Project& project, size_t position);
+
+	// Where a parameter's value is on a fader or V-pot, 0 to 1, and back: volumes and send levels on the mixer's fader
+	// scale, frequencies logarithmically, everything else linearly.
+	class Scale
+	{
+	public:
+		// described is a parameter as parameter.list describes it.
+		explicit Scale(const Json& described);
+		explicit Scale(const ControlledParameter& parameter);
+		double position(double value) const;
+		double value(double position) const;
+		// The value clicks of a V-pot away: a click is a step of a stepped parameter, else 1/64 of the range.
+		double turned(double from, double clicks) const;
+
+	private:
+		bool m_volume = false;
+		bool m_logarithmic = false;
+		double m_minimum = 0.0;
+		double m_maximum = 1.0;
+		double m_step = 0.0; // 0 for a continuous parameter
+	};
+
+	// What one V-pot controls in the current mode and page.
+	struct Cell
+	{
+		enum class Kind : uint8_t
+		{
+			None,
+			Parameter, // parameter of channel (or of a bus)
+			Item,      // selects the mode's item
+			Active,    // switches the plugin in slot on or off
+			Monitor,   // switches the channel's monitoring
+		};
+		Kind kind = Kind::None;
+		std::string text; // the parameter's short name, or what a cell without a parameter shows
+		ObjectId channel = 0;
+		ControlledParameter parameter;
+		ObjectId slot = 0;
+		bool on = false; // Active and Monitor
+	};
+	struct Page
+	{
+		std::vector<Cell> cells; // one per V-pot of the surface
+		std::string title;       // the mode, or the plugin shown
+		std::string subtitle;    // what the page has, or the selected channel's name
+		bool perChannel = false; // each V-pot belongs to the channel of its strip
+		int pages = 1;
+		int items = 1;
+	};
+	// The surface's page, which it holds at the last one, and its item too.
+	Page pageOf(const ProjectModel& model, Surface& surface);
+
+	// Sends a message to the device, if its output is there, and keeps it as what the device last got for key; or
+	// forgets that when it didn't get it.
+	void send(ProjectModel& model, Device& device, const std::string& key, const std::vector<uint8_t>& bytes);
+
+	// Sends the main unit the digits of its time display that changed.
+	void sendTime(ProjectModel& model, Surface& surface, CommandContext& context);
+	// Sends each device what changed since it last got it: faders, LED rings, button LEDs and displays.
+	void sendFeedback(ProjectModel& model, Surface& surface, CommandContext& context);
+}

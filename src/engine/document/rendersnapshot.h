@@ -175,6 +175,7 @@ namespace gnubase::engine
 		time::Samples held = 0;
 		// A repeat of an editor's Independent Track Loop (#719), which doesn't make the project any longer.
 		bool repeated = false;
+		bool layered = false; // as RenderController::layered
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;
@@ -476,6 +477,12 @@ namespace gnubase::engine
 		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
 		int layerOf = -1;
 		InstrumentLayer layer;
+		// A layer that the source's mute button or its disabled track silences: what the source's parts hold on it
+		// ends.
+		bool layerMuted = false;
+		// The pedals that the source's automation lanes play on such a layer, where it has no lane of its own for them:
+		// CC 64, 66 and 69, one bit per MIDI channel. None while layerMuted, which lets go of those that were played.
+		std::array<uint16_t, 3> layerPedals = {};
 		// Such a layer whose source has MIDI inserts for its parts or a mute lane that plays: the source's parts,
 		// modifiers and inserts as a channel of their own, later by the layer's delay too, whose notes and controllers
 		// pass layer's filter as they play. Its automation is the source's mute lane. Else the parts are in the
@@ -514,6 +521,19 @@ namespace gnubase::engine
 	inline bool switchesDirectRoutes(const RenderChannel& channel)
 	{
 		return !channel.directRoutes.empty() && automatesDirectRoutes(channel.automation);
+	}
+
+	// Whether an audio track plays its clips through a ClipPlayer node of its own: a feed into its input or a
+	// modulator's side-chain reaches its first node, whose latency the clips would otherwise play ahead of (#3186,
+	// #3224).
+	inline bool needsClipPlayer(const RenderChannel& channel)
+	{
+		if (channel.type != TrackType::Audio)
+			return false;
+		if (channel.inputMix.kind != RenderTarget::Kind::None)
+			return true;
+		return std::any_of(channel.modulators.begin(), channel.modulators.end(),
+			[](const RenderModulator& modulator) { return !modulator.sideChain.empty(); });
 	}
 
 	// What a channel node puts out: the channel's format, or its panner's if that is wider: stereo with a mono
