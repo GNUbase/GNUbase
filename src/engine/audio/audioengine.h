@@ -437,13 +437,6 @@ namespace gnubase::engine
 		// block, then each sequencer's instrument channel (MidiSequencer::playOn). A program carries the releases of
 		// the programs before it until the audio thread started one of them, as it may skip programs that follow each
 		// other quickly.
-		// A track's input transformer and the rules it applies; no processor for none.
-		struct InputTransform
-		{
-			std::shared_ptr<processors::InputTransformerProcessor> processor;
-			std::vector<midi::LogicalRules> rules;
-		};
-
 		// A MIDI channel or the MIDI click on a MIDI output port (Program::midiOutputs, Program::portReleases).
 		struct PortOutput
 		{
@@ -502,8 +495,6 @@ namespace gnubase::engine
 			// Per chord pads player, per sequencer: 1 if it plays that player's notes (#1089).
 			std::array<std::vector<uint8_t>, ChordPadKeys::g_maxPlayers> padThru;
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
-			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
-			std::vector<InputTransform> inputTransformers;
 			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
 			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
 			struct ControllerInput
@@ -513,7 +504,15 @@ namespace gnubase::engine
 				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
-			MidiTap::Instruments instruments;                       // for midi.capture
+			MidiTap::Instruments instruments;
+			// Channels whose chains run ahead on the prefetch threads (#3209): the audio thread must not touch their
+			// sequencers or instruments, which the prefetch threads process.
+			std::set<ObjectId> aheadChannels;
+			// The sequencers the audio thread may read after the graph for MIDI recording: those of tracks that
+			// don't run ahead, as only they can record input; the same for midi.capture, with each instrument's
+			// played events, from its prefetched chain or its own buffer.
+			MidiTap::Sequencers recordingSequencers;
+			MidiTap::Played capturedInstruments;
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			std::vector<std::shared_ptr<SoundTap>> soundTaps;       // drum sounds' held notes on other instruments

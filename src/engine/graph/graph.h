@@ -322,6 +322,14 @@ namespace gnubase::engine::graph
 
 		// The chains of GraphDesc::chains.
 		size_t prefetchChains() const { return m_chains.size(); }
+		// Audio thread, before process: a MIDI reset or a stop with Reset on Stop applies to each chain when it
+		// restarts in the device's block and is claimed, not when a prefetch thread takes the flags on a block that
+		// is thrown away (#3209).
+		void requestMidiReset() const noexcept
+		{
+			for (Chain& chain : m_chains)
+				chain.resetOnRestart = true;
+		}
 		// The stream frame up to which any of them has run ahead for the stream's epoch, or 0. Real-time safe.
 		uint64_t prefetchHead() const noexcept;
 		// A prefetch thread, through PrefetchStream::work: processes the next block, of maxFrames frames, of the chain
@@ -505,6 +513,7 @@ namespace gnubase::engine::graph
 			bool claimed = false;
 			bool restarts = false; // at this block, whatever ran ahead
 			bool silent = false;
+			bool resetOnRestart = false; // requestMidiReset: reset the MIDI state when restarting
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its

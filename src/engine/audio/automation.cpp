@@ -1228,7 +1228,7 @@ namespace gnubase::engine
 		bool chaseSendLevels, const AutomationDelays& delays, bool keepsControls) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
-		const bool midiReset = std::exchange(m_midiReset, false);
+		const bool midiReset = m_midiReset.exchange(false, std::memory_order_acquire);
 		m_quiet = automation.quiet;
 		m_readingSends.store(automation.readingSends.to_ullong(), std::memory_order_relaxed);
 		if (sentAgain != nullptr)
@@ -2419,6 +2419,13 @@ namespace gnubase::engine
 	{
 		if (static_cast<const graph::Processor*>(instrument.get()) == m_source.get())
 			m_instrument = std::move(instrument);
+	}
+
+	void ChannelStrip::resetMidi() noexcept
+	{
+		m_state->automation.midiReset();
+		if (m_source)
+			m_source->resetMidi();
 	}
 
 	void ChannelStrip::delayAutomation(const AutomationDelays& delays)
