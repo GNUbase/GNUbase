@@ -1073,7 +1073,7 @@ namespace gnubase::app
 					logging::warning("A Lua event handler of the UI failed: {}", *error);
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
-				const bool follows = m_binding.update();
+				bool follows = m_binding.update();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
 				{
 					if (!it->second.document || it->second.document->GetParentNode() == nullptr ||
@@ -1171,6 +1171,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				follows = followExtensions() || follows;
 				followQuantizeSelection();
 				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
@@ -1454,6 +1455,9 @@ namespace gnubase::app
 							});
 					});
 			}});
+		// The editor of the selected event's extension (reference manual pp. 707-708, docs/features/extensions.md).
+		m_docking.add({"extension", "panel.extension", "project", "lower",
+			[this](Rml::Element& element) { return createExtensionPanel(element); }, true});
 		// The sampler panel (reference manual pp. 710-730, docs/features/sampler-track.md) in the lower zone, for the
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
 		m_docking.add({"sampler", "panel.sampler", "project", "lower", [this](Rml::Element& element)
@@ -2888,6 +2892,7 @@ namespace gnubase::app
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
 		floating->line->followSignatures([this]
 			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
+		floating->line->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
 		m_docking.arrangeSections(*floating->element.get());
 	}
 
@@ -3587,7 +3592,7 @@ namespace gnubase::app
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
 		m_recentProjectsMenu.reset();
-		m_extensionsMenu.reset();
+		m_extensionsMenus.clear();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -3651,6 +3656,7 @@ namespace gnubase::app
 		m_eventDisplay->onOpenEditor(
 			[this](const std::vector<uint64_t>& parts) { openEditor(doubleClickEditor(), parts); });
 		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
+		m_eventDisplay->onLeftExtension([this](std::vector<uint64_t> events) { leftExtension(std::move(events)); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)
 		{
@@ -3682,6 +3688,7 @@ namespace gnubase::app
 		if (Rml::Element* info = document.GetElementById("info-line"))
 		{
 			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *info);
+			m_infoLine->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
@@ -3713,10 +3720,11 @@ namespace gnubase::app
 		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
 			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
 				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
-		if (Rml::Element* extensions = document.GetElementById("extensions-menu"))
-			m_extensionsMenu = std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
-				[this](const std::string& plugin)
-				{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); });
+		for (const char* menu : {"extensions-menu", "event-extensions-menu"})
+			if (Rml::Element* extensions = document.GetElementById(menu))
+				m_extensionsMenus.push_back(std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
+					[this](const std::string& plugin)
+					{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); }));
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -5459,6 +5467,8 @@ namespace gnubase::app
 			});
 		inspector->setOpenDevicePanel(
 			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
+		inspector->setExtension(
+			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
@@ -5840,6 +5850,16 @@ namespace gnubase::app
 		}
 		document->Show(Rml::ModalFlag::Modal);
 		return *document;
+	}
+
+	void AppUi::askExtensionBounce()
+	{
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
+		m_bounceYes = std::make_unique<DialogAnswer>(
+			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });
+		m_bounceNo = std::make_unique<DialogAnswer>(
+			dialog, "no", [this, events = std::move(events)] { changeExtensions(m_main, events, ""); });
 	}
 
 	void AppUi::openRepeatEvents(ui::Window& window, Rml::Element& zone)

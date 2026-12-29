@@ -7997,6 +7997,7 @@ namespace gnubase::engine
 						before.pluginParameters = m_project.pluginParameters;
 					const plugins::SlotInstances::LiveStates stopped = keepStoppedPlugins(before, context);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
+					extendTrackClips(m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
@@ -10340,6 +10341,7 @@ namespace gnubase::engine
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
 		registerExtensionCommands(*this, engine);
+		registerTrackExtensionCommands(*this, engine);
 		m_extensionEditors = std::make_unique<ExtensionEditors>(*this, engine);
 		registerBounceCommands(*this, engine);
 		registerHarmonyVoiceCommands(*this, engine);
