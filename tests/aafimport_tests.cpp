@@ -671,7 +671,9 @@ namespace
 				const size_t padding = m_sectorSize - (size % m_sectorSize);
 				if (padding < m_sectorSize && size % m_sectorSize != 0)
 				{
-					static const std::vector<uint8_t> zeros(m_sectorSize, 0);
+					// As many as this writer's sectors need: a buffer shared by all writers would have the first
+					// one's sector size, too few for a later writer with larger sectors.
+					const std::vector<uint8_t> zeros(padding, 0);
 					out.write(reinterpret_cast<const char*>(zeros.data()), static_cast<std::streamsize>(padding));
 				}
 			};
