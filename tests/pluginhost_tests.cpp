@@ -4525,6 +4525,80 @@ TEST_CASE("plugin infos with empty names round-trip, however many parameters the
 	CHECK(!plugin::remote::read(truncated, partial));
 }
 
+TEST_CASE("plugin infos with a latency above the limit are refused, whatever their tail", "[unit]")
+{
+	// What a host process may send: an info as written, with any number in it.
+	const auto reads = [](uint32_t latency, uint32_t tail)
+	{
+		plugin::remote::PluginInfo info;
+		info.descriptor.id = "test:gain";
+		info.latency = latency;
+		info.tail = tail;
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, info);
+		plugin::remote::Reader reader(writer.data());
+		plugin::remote::PluginInfo read;
+		const bool ok = plugin::remote::read(reader, read);
+		CHECK((!ok || (read.latency == latency && read.tail == tail)));
+		return ok;
+	};
+	constexpr uint32_t most = std::numeric_limits<uint32_t>::max();
+	CHECK(reads(0, 0));
+	CHECK(reads(plugin::g_maxPluginLatency, 0));
+	CHECK(!reads(plugin::g_maxPluginLatency + 1, 0));
+	// Within a block of 2^32: a ring of the latency and a block would have a 32-bit length of nearly nothing.
+	CHECK(!reads(most - 255, 0));
+	CHECK(!reads(most, 0));
+	// The tail is a time and never a size: every number is one, the endless tail being the largest.
+	CHECK(reads(64, plugin::g_infiniteTail));
+	CHECK(reads(64, plugin::g_infiniteTail - 1));
+	CHECK(!reads(most, plugin::g_infiniteTail));
+}
+
+TEST_CASE("plugin infos whose ports have more channels than an audio connection are refused", "[unit]")
+{
+	const auto ports = [](const std::vector<uint32_t>& channels)
+	{
+		std::vector<plugin::AudioPortInfo> list;
+		list.reserve(channels.size());
+		for (const uint32_t count : channels)
+		{
+			plugin::AudioPortInfo port;
+			port.id = static_cast<uint32_t>(list.size());
+			port.channelCount = count;
+			list.push_back(port);
+		}
+		return list;
+	};
+	const auto reads = [&ports](const std::vector<uint32_t>& inputs, const std::vector<uint32_t>& outputs)
+	{
+		plugin::remote::PluginInfo info;
+		info.descriptor.id = "test:gain";
+		info.inputs = ports(inputs);
+		info.outputs = ports(outputs);
+		plugin::remote::Writer writer;
+		plugin::remote::write(writer, info);
+		plugin::remote::Reader reader(writer.data());
+		plugin::remote::PluginInfo read;
+		return plugin::remote::read(reader, read);
+	};
+	constexpr uint32_t most = plugin::remote::g_maxPluginChannels;
+	CHECK(reads({}, {}));
+	CHECK(reads({most}, {most}));
+	CHECK(reads({most / 2, most / 2}, {2}));
+	CHECK(!reads({most + 1}, {2}));
+	CHECK(!reads({2}, {most + 1}));
+	CHECK(!reads({most - 1, 2}, {2}));
+	CHECK(!reads({2}, {most, 1}));
+	// Counts whose sum is small in 32 bits: 2, 5 and 0.
+	CHECK(!reads({0xffffffff, 3}, {2}));
+	CHECK(!reads({2}, {0xffffffff, 2, 4}));
+	CHECK(!reads({0x80000000, 0x80000000}, {2}));
+	CHECK(plugin::remote::channelsOf(ports({0xffffffff, 3})) == 0x100000002ULL);
+	CHECK(plugin::remote::channelsOf(ports(std::vector<uint32_t>(plugin::remote::g_maxPorts, 0xffffffff))) ==
+		plugin::remote::g_maxPorts * 0xffffffffULL);
+}
+
 TEST_CASE("plugin hosts find the engine's process and their program", "[unit]")
 {
 	CHECK(platform::processExists(platform::currentProcessId()));

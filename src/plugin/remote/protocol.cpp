@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "plugin/remote/protocol.h"
 
+#include "platform/log.h"
 #include "platform/text.h"
 
 #include <algorithm>
@@ -105,12 +106,13 @@ namespace gnubase::plugin::remote
 			return writer.data().size();
 		}
 
-		uint32_t channelsOf(const std::vector<AudioPortInfo>& ports)
+		// Whether the ports have no more channels than an audio connection has room for: each of them, and all of them
+		// together.
+		bool fitConnection(const std::vector<AudioPortInfo>& ports)
 		{
-			uint32_t channels = 0;
-			for (const AudioPortInfo& port : ports)
-				channels += port.channelCount;
-			return channels;
+			return channelsOf(ports) <= g_maxPluginChannels &&
+				std::all_of(ports.begin(), ports.end(),
+					[](const AudioPortInfo& port) { return port.channelCount <= g_maxPluginChannels; });
 		}
 
 		// Bytes per control ring message, PartHeader included: a multiple of 8, so parts stay aligned.
@@ -129,7 +131,7 @@ namespace gnubase::plugin::remote
 	ipc::Config audioConfig(uint32_t inputChannels, uint32_t outputChannels, uint32_t maxFrames)
 	{
 		ipc::Config config;
-		config.maxChannels = std::clamp<uint32_t>(std::max(inputChannels, outputChannels), 1, 256);
+		config.maxChannels = std::clamp<uint32_t>(std::max(inputChannels, outputChannels), 1, g_maxPluginChannels);
 		config.maxFrames = std::clamp<uint32_t>(maxFrames, 1, 65536);
 		config.blockSlots = 2;
 		// Two blocks in flight, each with its info or result, transport segments and events, and its sysex events'
@@ -422,7 +424,32 @@ namespace gnubase::plugin::remote
 		info.voices.voiceCapacity = reader.u32();
 		info.voices.flags = reader.u32();
 		info.lowLatency = reader.u8() != 0;
-		return reader.ok() && channelsOf(info.inputs) <= 256 && channelsOf(info.outputs) <= 256;
+		if (!reader.ok())
+			return false;
+		// What the engine sizes memory by. A host process is not trusted to have checked it: the numbers are the
+		// plugin's own, and a host that went wrong sends anything.
+		if (!fitConnection(info.inputs) || !fitConnection(info.outputs))
+		{
+			logging::warning(
+				"The plugin {} reports {} input and {} output channels, more than the {} a plugin can have",
+				descriptor.id, channelsOf(info.inputs), channelsOf(info.outputs), g_maxPluginChannels);
+			return false;
+		}
+		if (info.latency > g_maxPluginLatency)
+		{
+			logging::warning("The plugin {} reports a latency of {} samples, more than the {} a plugin can have",
+				descriptor.id, info.latency, g_maxPluginLatency);
+			return false;
+		}
+		return true;
+	}
+
+	uint64_t channelsOf(const std::vector<AudioPortInfo>& ports)
+	{
+		uint64_t channels = 0;
+		for (const AudioPortInfo& port : ports)
+			channels += port.channelCount; // 64 bits hold every sum of 32-bit counts
+		return channels;
 	}
 
 	void write(Writer& writer, const std::vector<AudioPortRequest>& requests)

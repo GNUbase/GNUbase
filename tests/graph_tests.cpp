@@ -553,6 +553,28 @@ TEST_CASE("the path latency adds up the processors' latencies along the longest 
 	CHECK(compiled.pathLatency(4) == 164);
 }
 
+TEST_CASE("path latencies stop at the limit instead of wrapping around", "[unit]")
+{
+	// Six processors in a row, each with three quarters of the longest path latency: 0x120000000 samples together,
+	// which is 0x20000000 in 32 bits. One path alone, so no delay line is made for a difference.
+	constexpr uint32_t each = (g_maxPathLatency / 4) * 3;
+	GraphDesc graph;
+	graph.nodes.push_back(node(NodeKind::InputBus, 2));
+	for (int i = 0; i < 6; ++i)
+		graph.nodes.push_back(node(NodeKind::PluginSlot, 2, std::make_shared<Latent>(each)));
+	graph.nodes.push_back(node(NodeKind::OutputBus, 2));
+	graph.audio = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7}};
+	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);
+
+	CHECK(compiled.pathLatency(1) == each);
+	CHECK(compiled.inputLatency(2) == each);
+	for (int index = 2; index <= 7; ++index)
+	{
+		CAPTURE(index);
+		CHECK(compiled.pathLatency(index) == g_maxPathLatency);
+	}
+}
+
 TEST_CASE("a node delays its shorter input paths so all of them arrive at the same time", "[unit]")
 {
 	// The input reaches the output twice: directly, and through a processor that delays it by 5 samples. The direct

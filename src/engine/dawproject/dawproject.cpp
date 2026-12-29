@@ -1600,14 +1600,20 @@ namespace gnubase::engine
 				}
 				else
 				{
-					// Only plain relative paths inside the file: nothing may be extracted outside the media folder.
+					// Only plain relative paths inside the file: nothing may be extracted outside the media folder. A
+					// path with a root directory is none, with or without a drive: on Windows "/Users/x" is not
+					// absolute and has no root name, and a folder with it appended is that path on the folder's drive.
 					const std::filesystem::path inside = pathOf(xmlPath).lexically_normal();
-					if (inside.empty() || inside.is_absolute() || inside.has_root_name() ||
-						*inside.begin() == std::filesystem::path(".."))
+					if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
 						throw DawProjectError("unsafe media path in the file: " + xmlPath);
 					if (m_mediaFolder.empty()) // not extracted: the entry's name in the file
 						return m_resolved[xmlPath] = inside.u8string();
-					target = freeTarget(m_mediaFolder / inside, xmlPath);
+					// And whatever a name is made of, what it leads to is in the media folder, or nothing is looked at
+					// or written there.
+					const std::filesystem::path wanted = m_mediaFolder / inside;
+					if (!isInside(wanted.u8string(), m_mediaFolder))
+						throw DawProjectError("unsafe media path in the file: " + xmlPath);
+					target = freeTarget(wanted, xmlPath);
 					std::error_code error;
 					std::filesystem::create_directories(target.parent_path(), error);
 					if (!std::filesystem::exists(target, error))

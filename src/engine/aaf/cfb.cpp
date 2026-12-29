@@ -30,6 +30,7 @@ namespace gnubase::engine::aaf::cfb
 		constexpr uint32_t g_difatSector = 0xfffffffc;
 		constexpr size_t g_headerSize = 512;
 		constexpr size_t g_nodeSize = 128; // a directory entry
+		constexpr int32_t g_noEntry = -1;  // a directory entry's link to no entry: 0xffffffff in the file
 
 		uint16_t u16(const uint8_t* at)
 		{
@@ -72,9 +73,9 @@ namespace gnubase::engine::aaf::cfb
 		readFat();
 		readMiniFat();
 		readDirectory();
-		m_miniCount = m_nodes.front().size / m_miniSize;
 		if (m_nodes.empty() || m_nodes.front().type != 5)
 			throw Error(path.u8string() + " has no root storage");
+		m_miniCount = m_nodes.front().size / m_miniSize;
 		// The mini stream's chain of whole sectors, kept once: every small stream reads through it.
 		if (m_miniCount > 0)
 			m_miniChain = chain(m_nodes.front().start, m_fat, m_sectorCount);
@@ -193,26 +194,30 @@ namespace gnubase::engine::aaf::cfb
 			node.child = static_cast<int32_t>(u32(at + 0x4c));
 			node.start = u32(at + 0x74);
 			node.size = u64(at + 0x78);
-			if (node.type == 0)
-				continue;
+			// Every entry's links, an unused entry's too: a link of an entry in use may lead to one, and the walk for
+			// a child follows the links of whatever it comes to. A link is "no entry" or an entry of the directory.
 			for (const int32_t link : {node.left, node.right, node.child})
-				if (link >= static_cast<int32_t>(count))
+			{
+				if (link != g_noEntry && (link < 0 || static_cast<size_t>(link) >= count))
 					throw Error("a directory entry links beyond the directory");
+			}
 		}
 	}
 
 	const Node* File::child(const Node& storage, const std::u16string& name) const
 	{
-		// The children of a storage hang off its child entry as a tree; walk it whole, the entries are few, and a
-		// damaged tree can't lead out of the directory because every link was checked against its size. The entries
-		// the walk has seen are remembered, so links that form a ring end it.
+		// The children of a storage hang off its child entry as a tree; walk it whole, the entries are few. A damaged
+		// tree can't lead out of the directory: readDirectory refuses a file with a link that does, in entries that are
+		// in use and in unused ones, and a link that is no entry of the directory is skipped here once more, as the
+		// storage may be a node the caller made. The entries the walk has seen are remembered, so links that form a
+		// ring end it.
 		std::vector<int32_t> todo{storage.child};
 		std::vector<char> seen(m_nodes.size(), 0);
 		while (!todo.empty())
 		{
 			const int32_t index = todo.back();
 			todo.pop_back();
-			if (index < 0 || seen[static_cast<size_t>(index)] != 0)
+			if (index < 0 || static_cast<size_t>(index) >= m_nodes.size() || seen[static_cast<size_t>(index)] != 0)
 				continue;
 			seen[static_cast<size_t>(index)] = 1;
 			const Node& node = m_nodes[static_cast<size_t>(index)];
