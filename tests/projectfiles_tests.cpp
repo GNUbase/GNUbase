@@ -1477,6 +1477,7 @@ namespace
 
 	void click(test::UiApp& app, const std::string& selector, int count = 1)
 	{
+		INFO("click " << selector);
 		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
 		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Left, count, {});
 		app.shell().step(std::chrono::milliseconds(0));
@@ -3347,6 +3348,9 @@ TEST_CASE("a file that can't be deleted with a discarded project shows before an
 	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
 	// The empty project between keeps the busses, whose ports the device doesn't have: Missing Ports doesn't ask yet.
 	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 2}});
+	// The new project and the new device make the app look for missing ports: it has to be done before there are some.
+	settle(app);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().binding().waiting("audio.ports") == 0; }));
 	const Json busses = app.call("project.get").at("busses");
 	REQUIRE(!busses.empty());
 	app.call("bus.set", {{"bus", busses.at(0).at("id")}, {"ports", {"Studio 1", "Studio 2"}}});
@@ -4633,6 +4637,26 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#backup-progress-dialog"); }));
 	CHECK(lastJob(app).at("state") == "done");
 	CHECK(!shown(app, "#project-error-dialog"));
+}
+
+TEST_CASE("an export that plays a missing file as silence says so", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const Json media =
+		app.call("media.add",
+			   {{"path", utf8(dir.path() / "gone.wav")}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	app.call("mixdown.export", {{"folder", utf8(dir.path())}, {"name", "mix"}, {"start", 0}, {"end", 4800}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK(errorMessage(app) ==
+		"These audio files are missing, so the rendered audio has silence in their place: gone.wav.");
+	CHECK(fs::exists(dir.path() / "mix.wav"));
 }
 
 TEST_CASE("a backup that couldn't read a folder in the Mixdown folder counts it as a folder", "[ui]")

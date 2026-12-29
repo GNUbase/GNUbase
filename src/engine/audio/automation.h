@@ -29,6 +29,7 @@
 // block, at their sample offsets, and the channel's fader and source processor play them.
 namespace gnubase::engine
 {
+	class HeadTracking;
 	class InstrumentChannel;
 	class MidiSequencer;
 
@@ -219,7 +220,10 @@ namespace gnubase::engine
 		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
 		// (ChannelAutomation::quiet). It can differ for a block from the graph's silent strips.
 		bool quietNow() const noexcept { return m_quiet; }
-		bool readsSend(size_t control) const noexcept { return m_readingSends[control]; }
+		bool readsSend(size_t control) const noexcept
+		{
+			return (m_readingSends.load(std::memory_order_relaxed) >> control & 1U) != 0;
+		}
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
 		// its button (ChannelAutomation::buttonMuted). The instrument that chases the track (ChaseTrack::buttonMuted),
 		// which runs after it in the block, leaves the track out of its chase while it is set: a mute button change
@@ -274,9 +278,11 @@ namespace gnubase::engine
 
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
-		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
-		bool m_fresh = true;                        // audio thread: the last block played was the first one
-		uint64_t m_revision = 0;                    // command thread: the last revision given
+		// From the automation actually playing, a bit per control. A prefetch thread may play it (#1866).
+		static_assert(g_sendControls <= 64);
+		std::atomic<uint64_t> m_readingSends{0};
+		bool m_fresh = true;     // audio thread: the last block played was the first one
+		uint64_t m_revision = 0; // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
 		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still
 		// play: the one it plays now and the newest. A lane set back to one that all of them have while the track is
@@ -327,6 +333,8 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
+		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
@@ -406,6 +414,21 @@ namespace gnubase::engine
 		double m_focusSize = 90.0;
 		double m_focusOffFocus = -6.0;
 		double m_focusFollowHead = 0.0;
+		double m_focusHeadYaw = 0.0;
+		double m_focusHeadPitch = 0.0;
+		double m_focusHeadRoll = 0.0;
+		// The decoder's rotation matrix and the head tracking orientation it was last worked out for, identity before
+		// the first turn, gliding from m_rotationFrom to m_rotationTo as the focus matrix does.
+		RotationGains m_rotationFrom{};
+		RotationGains m_rotationTo{};
+		uint32_t m_rotationDone = 0;
+		uint32_t m_rotationLength = 0;
+		uint32_t m_rotationRamp = 0;
+		bool m_rotationDirty = false;
+		bool m_rotationUsed = false;
+		double m_trackingYaw = 0.0;
+		double m_trackingPitch = 0.0;
+		double m_trackingRoll = 0.0;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.
@@ -508,6 +531,9 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
+		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
+		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
+		graph::EventBuffer prefetchedEvents;
 		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
 		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
 		// before the source and their events for it go with this block; only such a follower's come with the next
@@ -754,8 +780,15 @@ namespace gnubase::engine
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
 		void delayAutomation(const AutomationDelays& delays);
+		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
+		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
+		void followsPrefetched() { m_followsPrefetched = true; }
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override
+		{
+			return !m_source || m_source->readyAhead(transport);
+		}
 		// The graph brings the aligned clip audio on a separate input, independent of the monitor gain.
 		void mixesClips(bool enabled) { m_mixesClips = enabled; }
 		// Command thread, before the graph compiles, MIDI tracks: the project the strip's track is in
@@ -809,6 +842,7 @@ namespace gnubase::engine
 		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
+		bool m_followsPrefetched = false;
 		bool m_lookAhead = false;
 		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
 		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play

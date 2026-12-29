@@ -4,6 +4,7 @@
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/extensions.h"
+#include "engine/document/joystick.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -15,10 +16,12 @@
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
+#include "engine/midi/controllersurfaces.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/genericremote.h"
 #include "engine/midi/mackiecontrol.h"
+#include "engine/midi/remotecontroleditor.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -236,7 +239,12 @@ namespace gnubase::engine
 		midi::registerGenericRemoteCommands(
 			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
 		midi::registerMackieControlCommands(
-			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); });
+			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); },
+			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
+		midi::registerControllerSurfaceCommands(*m_project, *this,
+			[this](const std::vector<std::string>& keys) { m_audio->setControllerSurfaceInputs(keys); });
+		midi::registerRemoteControlEditorCommands(*m_project, *this);
+		registerJoystickCommands(*m_project, *this);
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
@@ -547,6 +555,7 @@ namespace gnubase::engine
 		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
 		m_audio->syncSettingsChanged();
 		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
+		m_audio->headTracking().apply(context);
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
@@ -650,6 +659,14 @@ namespace gnubase::engine
 		done({id, nullptr, "the engine stopped before " + command + " ran"});
 	}
 
+	bool Engine::waits(const std::string& command) const
+	{
+		rt::assertNotRealtime("engine::Engine::waits");
+		const std::scoped_lock lock(m_mutex);
+		return std::any_of(m_requests.begin(), m_requests.end(),
+			[&command](const Request& request) { return request.command == command; });
+	}
+
 	void Engine::broadcast(std::string name, Json data)
 	{
 		rt::assertNotRealtime("engine::Engine::broadcast");
@@ -728,6 +745,11 @@ namespace gnubase::engine
 	void Engine::renderAcrossNextGraph(uint64_t frames)
 	{
 		m_audio->renderAcrossNextGraph(frames);
+	}
+
+	void Engine::waitForPrefetch(bool wait)
+	{
+		m_audio->waitForPrefetch(wait);
 	}
 
 	void Engine::setCueStartHook(std::function<void()> hook)

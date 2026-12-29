@@ -85,7 +85,9 @@ removed).
   of that slot and the new slot's on events play (#1491): controller and program changes where the note starts, key
   switches for one sample just before it, and at one sample before the notes that start there, whatever their pitch (at
   the project's start a key switch can't come a sample before), in the order the track sends them, so that the
-  instrument ends in the slot the track sent last where notes of several slots start together (#1521). Notes that don't
+  instrument ends in the slot the track sent last where notes of several slots start together (#1521). Key switches,
+  also those of remote triggers, go past the track's MIDI inserts, which would make chords of them or arpeggiate them
+  (#3199). Notes that don't
   play (their probability, a muted drum sound) select no slot and send no output events. Where playback starts or jumps,
   the controller and program changes are chased like any others, and with note chasing (`midi.chaseNotes`) the last key
   switch of each pitch before the position plays again there for a sample, in their order, before the notes. The

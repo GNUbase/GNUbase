@@ -2911,6 +2911,16 @@ namespace gnubase::engine
 			return moved;
 		}
 
+		// Those and the parameters with an automation lane that has points, only lanes that play if playing.
+		std::set<std::pair<ObjectId, uint32_t>> movedParameters(const Project& project, bool playing)
+		{
+			std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
+			for (const auto& [id, lane] : project.automation)
+				if (!lane.points.empty() && (!playing || readsAutomation(lane, project.automationSettings)))
+					moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
+			return moved;
+		}
+
 		// The slots of a track and the tracks inside it, a hosted instrument's by its channel's id.
 		std::vector<ObjectId> slotsInside(const Project& project, ObjectId track)
 		{
@@ -6260,7 +6270,23 @@ namespace gnubase::engine
 	std::optional<bool> ProjectModel::applyPluginChanges(
 		Project& project, CommandContext& context, const Json& parameters, const Json& transport)
 	{
-		const ObjectId slotId = parameters.at("slot").get<ObjectId>();
+		const ObjectId slot = parameters.at("slot").get<ObjectId>();
+		const auto apply = [&](const Json& each)
+		{
+			return applyParameterChanges(
+				project, context, slot, each.at("parameter").get<uint32_t>(), each.at("changes"), transport);
+		};
+		std::optional<bool> wrote = apply(parameters);
+		if (const auto more = parameters.find("more"); more != parameters.end())
+			for (const Json& each : *more)
+				if (const std::optional<bool> outcome = apply(each))
+					wrote = *outcome || wrote.value_or(false);
+		return wrote;
+	}
+
+	std::optional<bool> ProjectModel::applyParameterChanges(Project& project, CommandContext& context, ObjectId slotId,
+		uint32_t parameter, const Json& changes, const Json& transport)
+	{
 		const auto slot = project.slots.find(slotId);
 		const Channel* const hosted = slot == project.slots.end() ? hostedInstrumentChannel(project, slotId) : nullptr;
 		if (slot == project.slots.end() && hosted == nullptr)
@@ -6273,8 +6299,8 @@ namespace gnubase::engine
 		const ObjectId laneOwner = onChannel ? channel->second.track : owner;
 		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
-			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin,
-			parameters.at("parameter").get<uint32_t>(), 0, 0, hosted != nullptr ? 0 : slotId};
+			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin, parameter, 0, 0,
+			hosted != nullptr ? 0 : slotId};
 		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
 		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
 		const auto listed = [&project, &slot, &target, slotId, hosted]()
@@ -6304,26 +6330,27 @@ namespace gnubase::engine
 					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
 				}
 		std::optional<double> changedValue;
-		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
-			for (const Json& change : parameters.at("changes"))
-				if (change.at("kind") == "value")
+		const auto last = std::find_if(
+			changes.rbegin(), changes.rend(), [](const Json& change) { return change.at("kind") == "value"; });
+		if (auto reported = project.pluginParameters.find(slotId);
+			last != changes.rend() && reported != project.pluginParameters.end())
+		{
+			const double value = last->at("value").get<double>();
+			for (PluginParameter& each : reported->second)
+				if (each.id == target.parameter)
 				{
-					const double value = change.at("value").get<double>();
-					for (PluginParameter& each : reported->second)
-						if (each.id == target.parameter)
-						{
-							if (each.value != value || !each.fromPlugin)
-								changedValue = value;
-							each.value = value;
-							each.fromPlugin = true; // the plugin's own change: don't send it back
-						}
+					if (each.value != value || !each.fromPlugin)
+						changedValue = value;
+					each.value = value;
+					each.fromPlugin = true; // the plugin's own change: don't send it back
 				}
+		}
 		if (hosted != nullptr && changedValue)
 			context.emit("instrument.parametersChanged",
 				{{"channel", owner}, {"metadata", false},
 					{"values", {{{"parameter", target.parameter}, {"value", *changedValue}}}}});
 		bool wrote = false;
-		for (const Json& change : parameters.at("changes"))
+		for (const Json& change : changes)
 		{
 			// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported,
 			// updates the document's value above but the host mustn't record it as automation.
@@ -6362,10 +6389,13 @@ namespace gnubase::engine
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
 			write.before = before;
+			write.announce = false;
 			wrote = writeAutomationPoint(
 						project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
 				wrote;
 		}
+		if (const AutomationLane* lane = wrote ? laneOf(project, laneOwner, target) : nullptr)
+			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		return wrote;
 	}
 
@@ -6767,7 +6797,8 @@ namespace gnubase::engine
 		pass.lastValue = written;
 		pass.lap = laps;
 		pass.arrangerJumps = arrangerJumps;
-		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+		if (write.announce)
+			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 		{
 			Json where = transport;
@@ -7293,11 +7324,7 @@ namespace gnubase::engine
 	ProjectModel::StaticValues ProjectModel::automatedStaticValues(const Project& project)
 	{
 		std::map<ObjectId, std::map<uint32_t, double>> values;
-		std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
-		for (const auto& [id, lane] : project.automation)
-			if (!lane.points.empty())
-				moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
-		for (const auto& [slot, parameter] : moved)
+		for (const auto& [slot, parameter] : movedParameters(project, false))
 		{
 			// The value set, unless there is none or the plugin reported another one since (channelAutomation).
 			const auto effect = project.slots.find(slot);
@@ -7970,6 +7997,7 @@ namespace gnubase::engine
 						before.pluginParameters = m_project.pluginParameters;
 					const plugins::SlotInstances::LiveStates stopped = keepStoppedPlugins(before, context);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
+					extendTrackClips(m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
@@ -9617,7 +9645,9 @@ namespace gnubase::engine
 				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
 				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
 				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
-				"decoded sound (see docs/features/surround.md). Wider channels are converted. Automation of "
+				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
+				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -10313,6 +10343,7 @@ namespace gnubase::engine
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
 		registerExtensionCommands(*this, engine);
+		registerTrackExtensionCommands(*this, engine);
 		m_extensionEditors = std::make_unique<ExtensionEditors>(*this, engine);
 		registerBounceCommands(*this, engine);
 		registerHarmonyVoiceCommands(*this, engine);
@@ -10917,9 +10948,9 @@ namespace gnubase::engine
 				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
-				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator moves, "
-				"which "
-				"keep theirs, unless the rescan marks them changed: their read value differs from the one the plugin "
+				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator or "
+				"automation moves, which keep theirs, unless the rescan marks them changed: their read value differs "
+				"from the one the plugin "
 				"was last given, so they are the plugin's own change, such as a preset it loaded and told only by "
 				"asking for a rescan. set is the value that was set for the slot when the plugin's was read, null for "
 				"none: a value set since then stays. A parameter's interpolated says whether the "
@@ -10943,7 +10974,7 @@ namespace gnubase::engine
 						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
-				const std::set<std::pair<ObjectId, uint32_t>> modulated = modulatedParameters(project);
+				const std::set<std::pair<ObjectId, uint32_t>> moved = movedParameters(project, true);
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
@@ -11019,11 +11050,11 @@ namespace gnubase::engine
 					{
 						PluginParameter& parameter = parameters[i];
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
-						// back to it. But a modulated one is where the signal moved it, unless the plugin changed it
-						// itself, which the rescan's changed says. Nor do they replace a value set after the plugin's
-						// was read, such as by an undo, which the plugin gets later.
+						// back to it. But one that automation or modulation moves is where the signal moved it, unless
+						// the plugin changed it itself, which the rescan's changed says. Nor do they replace a value
+						// set after the plugin's was read, such as by an undo, which the plugin gets later.
 						const bool fresh =
-							rescan && !outdated[i] && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
+							rescan && !outdated[i] && (moved.count({id, parameter.id}) == 0 || changedValues[i]);
 						parameter.fromPlugin = parameter.fromPlugin || fresh;
 						if (fresh || old == project.pluginParameters.end())
 							continue;
@@ -11089,9 +11120,16 @@ namespace gnubase::engine
 				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
 				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
 				"the plugin's. A hosted instrument's slot has its channel's id (#73); its changes are written on the "
-				"lanes of its track's instrument parameters.",
-				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
-								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
+				"lanes of its track's instrument parameters. more has the changes of further parameters of the slot: "
+				"while the engine is busy, the plugin's changes wait and go in one command (#3172), which is skipped "
+				"only if none of its parameters can be automated.",
+				objectSchema(
+					{{"slot", idSchema}, {"parameter", {{"type", "integer"}}}, {"changes", arraySchema(pluginChange)},
+						{"more",
+							arraySchema(objectSchema(
+								{{"parameter", {{"type", "integer"}}}, {"changes", arraySchema(pluginChange)}},
+								{"parameter", "changes"}))},
+						{"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),
 				{{"type", "object"}}, false},
 			"Write automation",

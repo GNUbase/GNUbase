@@ -59,6 +59,9 @@ namespace gnubase::app
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(
+			"videoPlayer", [this] { return m_videoPlayerWindow; },
+			opener([this] { return videoPlayer() != nullptr; }, [this] { toggleVideoPlayer(); }));
+		m_docking.addWindow(
 			"offlineProcessing", [this] { return m_offlineWindow; },
 			opener([this] { return m_shell.find(m_offlineWindow) != nullptr; },
 				[this] { toggleOfflineProcessing(m_main, nullptr); }));
@@ -73,6 +76,9 @@ namespace gnubase::app
 			"maxRecordTime", [this] { return m_maxRecordTimeWindow; },
 			opener(
 				[this] { return m_shell.find(m_maxRecordTimeWindow) != nullptr; }, [this] { toggleMaxRecordTime(); }));
+		m_docking.addWindow(
+			"mmcMaster", [this] { return m_mmcMasterWindow; },
+			opener([this] { return m_shell.find(m_mmcMasterWindow) != nullptr; }, [this] { toggleMmcMaster(); }));
 		m_docking.addWindow(
 			"scriptConsole", [this] { return m_scriptConsoleWindow; },
 			opener(

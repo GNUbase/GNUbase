@@ -209,6 +209,15 @@ namespace gnubase::ui
 		// Whether the editor has the ruler, the project cursor and Auto-Scroll: not the in-place editor, which the
 		// project window's lie over.
 		bool hasRuler() const { return m_ruler != nullptr; }
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
+		// switches it, changed runs when the editor's zoom or scroll moved the stretch shown, and shown runs after
+		// show() so that the project window's stretch can be applied to the parts shown.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed,
+			std::function<void()> shown);
+		void showLinkCursors();
+		// The ticks the note display shows across, and setting them to the project window's as it changes.
+		std::pair<int64_t, int64_t> shownTicks() const { return {m_from, m_to}; }
+		void setLinkedRange(int64_t from, int64_t to);
 
 	private:
 		struct Note
@@ -394,11 +403,17 @@ namespace gnubase::ui
 		// which the controller lanes show too; they keep a distance in dp, so they depend on the note display's width.
 		void placeGrid();
 		float gridWidth() const; // the note display's width in dp, 0 before its layout
+		// Places the grid's lines again after snap or the metronome's click patterns changed, in the note display and
+		// the controller lanes, and checks the ruler's menu.
+		void refreshGrid();
+		// The project's click patterns, from project.get's or metronome.changed's metronome settings.
+		void takeClickPatterns(const engine::Json& metronome);
 		// The ruler over the note display with the locators and the part borders' flags (#2883, #2900): showRuler gives
 		// it the time format and the project's time, placeRuler the stretch shown. placeLocators places the locator
 		// range in the note display, which shows it only without the part borders (p. 313).
 		void addRuler(Rml::Element& root);
 		void showRuler();
+		void showRulerMenu();
 		void placeRuler();
 		void placeLocators();
 		void setTimeFormat(const std::string& format, bool primary);
@@ -610,6 +625,11 @@ namespace gnubase::ui
 		bool m_inPlace = false;
 		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
 		bool m_autoScrollSuspended = false;
+		std::function<bool()> m_linkOn;
+		std::function<void()> m_linkToggle;
+		std::function<void()> m_viewChanged;
+		std::function<void()> m_shown;
+		bool m_linking = false; // applying the project window's range: don't report it back
 		std::unique_ptr<EditorRuler> m_ruler;
 		std::unique_ptr<PartBorders> m_borders;
 		TimeContext m_time;       // the project's, read once per show
@@ -650,6 +670,7 @@ namespace gnubase::ui
 		// EngineBinding::handed() when the last of those came.
 		engine::SnapSettings m_snapSettings; // for an in-place editor's Snap and a nudge grid linked to the snap grid
 		engine::NudgeSettings m_nudgeSettings;
+		engine::metronome::PatternTable m_clickPatterns; // the project's, for the grid line emphasis (p. 320)
 		uint64_t m_snapHanded = 0;
 		uint64_t m_nudgeHanded = 0;
 		std::optional<std::pair<int64_t, int64_t>> m_range;          // setTimeRange's

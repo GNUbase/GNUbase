@@ -839,6 +839,20 @@ namespace gnubase::engine::settings
 					"what "
 					"each of them plays at which level.",
 					controlRoomSchema(), Json::object()},
+				{"audio.controlRoomExclusiveMonitorPorts",
+					"Exclusive Device Ports for Monitor Channels (reference manual pp. 521, 1625): while on, monitor "
+					"channels cannot share their device ports with each other, as they otherwise can; setting a port "
+					"takes it from the other control room channels, monitors included.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPhonesPreview",
+					"Use Phones Channel as Preview Channel (reference manual pp. 522, 1625): while on and the control "
+					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
+					"of the control room channel's monitors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomShowVolume",
+					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
+					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
+					Json{{"type", "boolean"}}, true, true},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",
@@ -869,9 +883,9 @@ namespace gnubase::engine::settings
 					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
 					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name "
 					"per "
-					"channel or empty for none, its delay in milliseconds on top of the device's latency, and its "
-					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
-					"change them.",
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, its "
+					"sendGain and returnGain in dB, and midiDevice, the installed MIDI device it is associated with "
+					"(empty for none). externalEffect.add, externalEffect.set and externalEffect.remove change them.",
 					externalEffectsSchema(), Json::object()},
 				{"audio.externalEffectFavorites",
 					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "
@@ -887,6 +901,13 @@ namespace gnubase::engine::settings
 					"back once the lost device returns. With default, a device that the windowed app can't open when "
 					"it starts gives way to its backend's default device too, instead of the dummy device.",
 					Json{{"type", "string"}, {"enum", {"none", "default", "dummy"}}}, "none"},
+				{"audio.prefetch",
+					"Anticipative processing (reference manual pp. 1591-1592): off, or how far ahead of the device "
+					"the inserts of audio tracks that aren't monitored or record-enabled are processed, on threads of "
+					"their own. The higher the level, the fewer dropouts, but the later a changed parameter is heard: "
+					"by 2, 4, 8 and 16 blocks of 512 frames at 48 kHz (audio.get's prefetch has the latencies). "
+					"extra is for big projects with many heavy plugins. A new level applies while playing.",
+					Json{{"type", "string"}, {"enum", {"off", "low", "normal", "high", "extra"}}}, "off"},
 				{"audio.preRecordSeconds",
 					"Audio pre-record: how many seconds of input from before recording starts go into the files of "
 					"record-enabled audio tracks, 0 to 60 (0: none). The events start where recording started; "
@@ -1195,6 +1216,15 @@ namespace gnubase::engine::settings
 					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
 					"peers that share it too, and the other way round (see link.set).",
 					Json{{"type", "boolean"}}, false},
+				{"headTracking.device",
+					"The device that sends the head's orientation (reference manual pp. 862-866, "
+					"docs/features/head-tracking.md): none, or osc for an OSC server whose messages head tracking "
+					"receives on 127.0.0.1 at headTracking.port.",
+					Json{{"type", "string"}, {"enum", {"none", "osc"}}}, "none"},
+				{"headTracking.port",
+					"The UDP port on which head tracking's OSC server listens when headTracking.device is osc "
+					"(reference manual p. 863).",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 65535}}, 7000},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",
@@ -1309,6 +1339,10 @@ namespace gnubase::engine::settings
 				{"midi.exportAutomation",
 					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
 					"MIDI controller events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportDelay",
+					"Export includes Delay (reference manual p. 1612): File > Export > MIDI File writes the events "
+					"where the tracks' delays play them.",
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.exportInspectorPatch",
 					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "
@@ -2057,8 +2091,8 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, false, true},
 				{"ui.trackControls",
 					"The controls the track list shows, by track type (audio, instrument, midi, group, effect, "
-					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
-					"record, monitor "
+					"folder, marker, ruler, tempo, signature, transpose, chord, arranger, video), in order: mute, "
+					"solo, record, monitor "
 					"(audio, instrument "
 					"and MIDI tracks), read, write and trim (automation), volume (the channel's fader in dB, or a MIDI "
 					"channel's midiVolume), pan (the channel's panner, or a MIDI channel's midiPan), timeBase, lock "
@@ -2086,14 +2120,16 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for the arranger track arrangerChain (Select Active "
+					"Auditioning) and showScales (Show Scales), for video tracks showThumbnails (Show Thumbnails) and "
+					"showFrameNumbers (Show "
+					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
 					"arrangerMode (Activate Arranger Mode) and arrangerEditor (Open Arranger Editor), for the "
 					"signature "
 					"track signatureLock (Lock) and "
 					"signatureOptions (Signature Track Options), and for "
-					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel; a type "
-					"left out shows none.",
+					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel, Mute on "
+					"folders and video tracks; a type left out shows none.",
 					Json{{"type", "object"},
 						{"additionalProperties",
 							{{"type", "array"},
@@ -2110,7 +2146,8 @@ namespace gnubase::engine::settings
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
 												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument"}}}}}}},
+												"editInstrument", "instrument", "showThumbnails",
+												"showFrameNumbers"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
@@ -2129,16 +2166,17 @@ namespace gnubase::engine::settings
 						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
-								"arrangerEditor"}}}},
+								"arrangerEditor"}},
+						{"video", {"mute", "lock", "showThumbnails", "showFrameNumbers"}}}},
 				{"ui.trackWidths",
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 168 and the chord and arranger tracks' 160. output is "
-					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
-					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
-					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
-					"when the file is read.",
+					"and ruler tracks' 140, the tempo track's 168 and the chord, arranger and video tracks' 160. "
+					"output is the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the "
+					"output control's, and with the channel control beside it the two together (reference manual p. "
+					"191). A width outside those limits, such as one a later GNUbase widened them for, is held at the "
+					"limit when the file is read.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
@@ -2152,7 +2190,7 @@ namespace gnubase::engine::settings
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
 								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
-								{"arranger", 160}}}}},
+								{"arranger", 160}, {"video", 160}}}}},
 				{"ui.trackControlGroups",
 					"The track list's controls that stay side by side, by track type: each a list of two or more "
 					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "

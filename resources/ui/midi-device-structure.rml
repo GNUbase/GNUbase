@@ -4,8 +4,9 @@
      has the device's nodes with their parameters; beside it are the properties of what is selected: a node's name, MIDI
      channel and variables, or a parameter's name, node, range and transmission, a controller or a SysEx message with
      its definition and a formula for each of its values. Create Multiple makes copies of the selection that differ in
-     a variable. It works on a copy of the device until Apply writes it with midiDevice.set, which refuses what isn't
-     valid. -->
+     a variable. Snapshot stores a snapshot of the selected node, or of the whole device for the root, with
+     midiDevice.storeSnapshot; a node added here has to be applied first. It works on a copy of the device until Apply
+     writes it with midiDevice.set, which refuses what isn't valid. -->
 <rml>
 <head>
 	<title>Device Structure</title>
@@ -112,6 +113,7 @@
 			white-space: normal;
 		}
 	</style>
+	<script src="midi-snapshots.lua"/>
 	<script>
 		DeviceStructure = {}
 		-- The device being edited: its nodes as a tree of tables, the root being the device itself, and its SysEx
@@ -484,6 +486,37 @@
 			tree:SetAttribute("value", tostring(selected))
 			filling = false
 			showProperties(document)
+		end
+
+		-- Stores a snapshot of the selected node (the whole device for the root) with midiDevice.storeSnapshot.
+		function DeviceStructure.storeSnapshot(document)
+			collect(document)
+			local node = current()
+			if node ~= root and node.saved == nil then
+				report(document, "device-structure-message", translate("deviceStructure.snapshotUnsaved"), false)
+				return
+			end
+			local device = gnubase.settings.get{key = "midi.devices"}.value[root.name]
+			if device == nil then
+				report(document, "device-structure-message", translate("deviceStructure.noDevice"), false)
+				return
+			end
+			local typed = tostring(document:GetElementById("device-structure-snapshot-name"):GetAttribute("value") or "")
+			local folder, name = MidiSnapshots.name(typed, device.snapshots, translate("devicePanel.snapshot"))
+			local parameters = {device = root.name, name = name}
+			if node ~= root then
+				parameters.node = node.saved
+			end
+			if folder ~= "" then
+				parameters.folder = folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot, parameters)
+			if ok then
+				report(document, "device-structure-message", "")
+				document:GetElementById("device-structure-snapshot-name"):SetAttribute("value", "")
+			else
+				report(document, "device-structure-message", tostring(result), true)
+			end
 		end
 
 		function DeviceStructure.load(document)
@@ -983,6 +1016,13 @@
 			<input type="text" class="text" id="multiple-to" value="16" title="To" data-i18n-title="deviceStructure.to"/>
 			<button id="add-multiple" onclick="DeviceStructure.multiply(document)"
 				data-i18n="deviceStructure.createMultiple">Create Multiple</button>
+		</div>
+		<div class="row tools">
+			<span data-i18n="devicePanel.snapshot">Snapshot</span>
+			<input type="text" class="text wide" id="device-structure-snapshot-name" data-i18n-user=""
+				title="Snapshot Name (Folder/Name)" data-i18n-title="devicePanel.snapshotName"/>
+			<button id="device-structure-store-snapshot" onclick="DeviceStructure.storeSnapshot(document)"
+				data-i18n="devicePanel.storeSnapshot">Store Snapshot</button>
 		</div>
 		<div class="row buttons tools">
 			<div id="device-structure-message"/>

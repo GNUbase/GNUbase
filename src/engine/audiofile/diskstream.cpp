@@ -86,6 +86,8 @@ namespace gnubase::engine
 		while (done < frames && !m_ended && (m_current != nullptr || nextBlock()))
 		{
 			Block& block = *m_current;
+			if (block.padded)
+				m_lost.store(true, std::memory_order_relaxed);
 			const size_t count = std::min(block.frames - m_offset, frames - done);
 			std::copy_n(block.samples.data() + (m_offset * channels), count * channels, buffer + (done * channels));
 			m_offset += count;
@@ -107,6 +109,9 @@ namespace gnubase::engine
 			m_dropouts.fetch_add(static_cast<uint64_t>(missing), std::memory_order_relaxed);
 			m_next += missing;
 		}
+		if (done < frames && (!m_located || m_next < m_frames) &&
+			(failed() || (m_ended && m_endedEarly.load(std::memory_order_relaxed))))
+			m_lost.store(true, std::memory_order_relaxed);
 		return done;
 	}
 
@@ -205,6 +210,7 @@ namespace gnubase::engine
 		block->generation = generation;
 		block->start = m_fillPosition;
 		block->frames = frames;
+		block->padded = m_reader->padded();
 		m_fillPosition += static_cast<time::Samples>(frames);
 		block->last = failed() || frames < m_settings.blockFrames || m_fillPosition >= m_frames;
 		m_fillEnded = block->last;
@@ -229,9 +235,11 @@ namespace gnubase::engine
 		m_decodedOffset = 0;
 		m_discard = 0;
 		m_sourceEnded = false;
+		m_endedEarly.store(false, std::memory_order_relaxed);
 		if (!m_resampler)
 		{
 			m_reader->seek(frame);
+			m_sourcePosition = frame;
 			return;
 		}
 
@@ -256,12 +264,22 @@ namespace gnubase::engine
 		m_discard = std::max<int64_t>(0, frame - startOutput);
 		m_resampler->reset();
 		m_reader->seek(start);
+		m_sourcePosition = start;
+	}
+
+	size_t DiskStream::readSource(float* destination, size_t frames)
+	{
+		const size_t got = m_reader->read(destination, frames);
+		m_sourcePosition += static_cast<time::Samples>(got);
+		if (got < frames && m_sourcePosition < m_reader->info().frames)
+			m_endedEarly.store(true, std::memory_order_relaxed); // published with the block
+		return got;
 	}
 
 	size_t DiskStream::decode(float* destination, size_t frames)
 	{
 		if (!m_resampler)
-			return m_reader->read(destination, frames);
+			return readSource(destination, frames);
 		const auto channels = static_cast<size_t>(m_channels);
 		size_t done = 0;
 		while (done < frames)
@@ -271,7 +289,7 @@ namespace gnubase::engine
 				if (m_sourceEnded)
 					break;
 				m_decoded.clear();
-				const size_t got = m_reader->read(m_source.data(), m_settings.blockFrames);
+				const size_t got = readSource(m_source.data(), m_settings.blockFrames);
 				if (got > 0)
 					m_resampler->process(m_source.data(), got, m_decoded);
 				if (got < m_settings.blockFrames)
@@ -339,14 +357,17 @@ namespace gnubase::engine
 			bool worked = false;
 			for (const auto& stream : streams)
 			{
+				// A stop ends a pass over many streams and blocks before the next block is filled (#3228).
+				if (m_stopping.load())
+					break;
 				// Another disk thread fills it: its disk-thread state is that one's until it lets go.
 				if (stream->m_filling.exchange(true, std::memory_order_acquire))
 					continue;
-				for (size_t i = 0; i < stream->m_settings.blocks && stream->fill(); ++i)
+				for (size_t i = 0; i < stream->m_settings.blocks && !m_stopping.load() && stream->fill(); ++i)
 					worked = true;
 				stream->m_filling.store(false, std::memory_order_release);
 			}
-			if (!worked)
+			if (!worked && !m_stopping.load())
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 	}

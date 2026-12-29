@@ -76,6 +76,17 @@
 				document:GetElementById("bus-return-format").inner_rml = table.concat(options)
 				document:GetElementById("add-bus-title").inner_rml =
 					escape(gnubase.ui.translate{id="bus.addExternalEffectTitle"})
+				local devices = gnubase.settings.get{key = "midi.devices"}.value or {}
+				local names = {}
+				for device in pairs(devices) do names[#names + 1] = device end
+				table.sort(names)
+				local choices = {'<option value="" selected>' ..
+					escape(gnubase.ui.translate{id="externalEffect.noMidiDevice"}) .. '</option>'}
+				for _, device in ipairs(names) do
+					choices[#choices + 1] = '<option value="' .. escape(device) ..
+						'" data-i18n-user="">' .. escape(device) .. '</option>'
+				end
+				document:GetElementById("bus-midi-device").inner_rml = table.concat(choices)
 				local name = document:GetAttribute("name")
 				if name then
 					local field = document:GetElementById("bus-name")
@@ -125,7 +136,8 @@
 					return ports
 				end
 				local ok, result = pcall(gnubase.externalEffect.add, {name = value("bus-name"),
-					sendPorts = unconnected(value("bus-format")), returnPorts = unconnected(value("bus-return-format"))})
+					sendPorts = unconnected(value("bus-format")), returnPorts = unconnected(value("bus-return-format")),
+					midiDevice = value("bus-midi-device")})
 				if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
 				return
 			end
@@ -152,6 +164,8 @@
 			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
 		<div class="connections-row external-only"><span data-i18n="bus.returnConfiguration"/>
 			<select id="bus-return-format"/></div>
+		<div class="connections-row external-only"><span data-i18n="bus.midiDevice"/>
+			<select id="bus-midi-device"/></div>
 		<div class="connections-row"><span data-i18n="common.name"/><input type="text" id="bus-name"/></div>
 		<div id="child-mapping"/>
 		<div class="connections-row">

@@ -57,20 +57,21 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
   `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
   it was. Return to Start Position on Stop below them is `transport.toggle` `returnToStart`, checked while it is on
-  (#2886). Go to Project End is `transport.locate` to `projectEnd`. Set Project Cursor Position has Locate Selection
-  Start and End (`locate.selectionStart`, `locate.selectionEnd`: `transport.locate` to `selectionStart` and
-  `selectionEnd`), disabled without a selection, and Locate Next and Previous Event (`locate.nextEvent`,
+  (#2886). Video Follows Editing is `transport.toggle` `videoFollowsEditing`, checked while it is on
+  ([video.md](video.md)). Go to Project End is `transport.locate` to `projectEnd`. Set Project Cursor Position has
+  Locate Selection Start and End (`locate.selectionStart`, `locate.selectionEnd`: `transport.locate` to `selectionStart`
+  and `selectionEnd`), disabled without a selection, and Locate Next and Previous Event (`locate.nextEvent`,
   `locate.previousEvent`: `event.locateNext` and `event.locatePrevious` with the track list's selected tracks), which go
   to the next or previous start or end of an event or part on those tracks, stay where they are without one, and are
-  disabled without a selected track. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
-  `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`, `selectionSolo` and `loopSelectionSolo`) act
-  on the project window's selection, which the event display sends to the engine as `transport.setSelection` when its
-  range, selected events or their tracks change ([playback.md](playback.md)); without a selection, or with only a range
-  of no length, they are disabled, and the command is refused without a selection, for the last four also while it has
-  no length. They start at the selection's bounds or two seconds before them, stop at the selection start
-  or end at its exact sample, loop the selection by setting the locators and cycle, and the solo variants solo the
-  selection's tracks while playing and restore the previous solo state when playback stops. The selection pre-roll and
-  post-roll items (p. 303) are not there yet.
+  disabled without a selected track. The Play Project Range items (`transport.playProjectRange` with
+  `fromSelectionStart`, `fromSelectionEnd`, `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`,
+  `selectionSolo` and `loopSelectionSolo`) act on the project window's selection, which the event display sends to the
+  engine as `transport.setSelection` when its range, selected events or their tracks change
+  ([playback.md](playback.md)); without a selection, or with only a range of no length, they are disabled, and the
+  command is refused without a selection, for the last four also while it has no length. They start at the selection's
+  bounds or two seconds before them, stop at the selection start or end at its exact sample, loop the selection by
+  setting the locators and cycle, and the solo variants solo the selection's tracks while playing and restore the
+  previous solo state when playback stops. The selection pre-roll and post-roll items (p. 303) are not there yet.
 - **Winding** (pp. 297, 300): Rewind and Forward, and Fast Rewind and Fast Forward on the keys, move the cursor by a
   step at once (1 second, 4 for the fast ones), as a click or a key pressed and released does, and while their button
   or key stays down wind on after 0.3 seconds at four steps a second until it goes up (`ui::Winding`, which sends
@@ -145,7 +146,12 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
 The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)): MIDI Auto
 Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport Controls, Time
-Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click & Count-in; the panel's are the same without the dividers. A
+Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click &
+Count-in; the panel's are the same without the dividers. After them comes the control room's level, which shows only
+while the control room is enabled and the user setting `audio.controlRoomShowVolume` (Show Control Room Volume in
+Transport Panel, p. 1624) is on: its value field shows the control room's level and sets it with `controlRoom.set`,
+Ctrl-click sets the reference level, and a drag's steps are heard at once and saved when it ends
+([control-room.md](control-room.md)). A
 right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), with Dock at Top,
 Dock at Bottom and Float in Window above it (#1322), then a toggle button per section that shows or hides it, Show All,
 Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens the Tap Tempo Mode menu instead. The bar is a
@@ -290,7 +296,9 @@ typed back into the primary display during playback; Show Beat Count Only and th
 opened again; the time display window's bounds scaled from the UI scale they were saved at, when it opens after a
 restart and when another layout places it open; the Start Mode menu items and their state, and the Play Project Range
 menu items from the selected events with their positions, locators, transport state, solo state and stopping position,
-also without a selection; and the setup panes of the transport bar and the panel, each with its own sections, and Show
+also without a selection; the control room's level showing in the bar and the panel while it is enabled and the setting
+is on, set by typing and Ctrl-click and hidden with the setting or when the control room is disabled; and the setup
+panes of the transport bar and the panel, each with its own sections, and Show
 All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
 parameters that aren't JSON makes `TransportControls` throw; without a check, only the last. `tests/mainmenu_tests.cpp`
 opens the transport panel and the time display window from a copy of the resources with a control that is refused: the

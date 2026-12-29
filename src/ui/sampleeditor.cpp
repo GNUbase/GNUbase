@@ -674,6 +674,11 @@ namespace gnubase::ui
 		{
 			m_sliceEnd = 0;
 			m_pitchSelection.clear();
+			m_pitchEdge.clear();
+			m_pitchSplitAt.reset();
+			m_pitchGlue.clear();
+			m_pitchControl = false;
+			m_pitchPendingStart.reset();
 			if (m_drag == Drag::Pitch)
 				m_drag = Drag::None;
 		}
@@ -1444,6 +1449,8 @@ namespace gnubase::ui
 			pointer = "disable";
 		else if (m_editHitpoints && hitpoint == nullptr && alt && withClass(&target, "se-display", root) != nullptr)
 			pointer = "draw";
+		else if (m_editPitch && alt && withClass(&target, "se-pitch-resize", root) != nullptr)
+			pointer = "resize";
 		setPointer(*editor, pointer);
 	}
 
@@ -1498,8 +1505,13 @@ namespace gnubase::ui
 	{
 		Json starts = Json::array();
 		for (const engine::ClipPitchSegment& segment : pitchSegments())
-			if (m_pitchSelection.empty() || m_pitchSelection.count(segment.start) != 0)
-				starts.push_back(segment.start);
+		{
+			const int64_t start = m_pitchPendingStart && segment.start == m_pitchPendingStart->first
+				? m_pitchPendingStart->second
+				: segment.start;
+			if (m_pitchSelection.empty() || m_pitchSelection.count(start) != 0)
+				starts.push_back(start);
+		}
 		if (starts.empty())
 			return std::nullopt;
 		parameters["clip"] = m_view.at("clip");
@@ -1549,17 +1561,46 @@ namespace gnubase::ui
 	}
 
 	// A click on a segment selects it, with Shift adds it or takes it away, and a drag, with Shift too, moves it and
-	// the others selected (p. 674). So what a click takes out of the selection goes only on release.
+	// the others selected (p. 674). So what a click takes out of the selection goes only on release. A segment's
+	// controls split it where clicked on its bottom edge (p. 669) or with Alt and a click above it, glue it to its
+	// neighbour at its bottom corners (p. 670), and resize its start or end with Alt and a drag (p. 671).
 	bool SampleEditor::pressPitch(const Rml::Event& event, Rml::Element& target)
 	{
-		const Rml::Element* segment = withClass(&target, "se-pitch-segment", m_root.get());
+		const Rml::Element* root = m_root.get();
+		const Rml::Element* segment = withClass(&target, "se-pitch-segment", root);
 		if (segment == nullptr)
 		{
 			m_pitchSelection.clear();
+			m_pitchSplitAt.reset();
+			m_pitchGlue.clear();
+			m_pitchControl = false;
+			m_pitchPendingStart.reset();
 			renderPitch();
 			return false;
 		}
 		const int64_t start = std::stoll(attribute(*segment, "segment"));
+		const bool alt = modifier(event, "alt_key");
+		const bool plain =
+			!modifier(event, "shift_key") && !modifier(event, "ctrl_key") && !modifier(event, "meta_key");
+		const Rml::Element* glue = withClass(&target, "se-pitch-glue", root);
+		const Rml::Element* split = withClass(&target, "se-pitch-split", root);
+		const Rml::Element* resize = withClass(&target, "se-pitch-resize", root);
+		m_pitchSplitAt.reset();
+		m_pitchGlue.clear();
+		m_pitchControl = false;
+		m_pitchPendingStart.reset();
+		if (alt && resize != nullptr)
+		{
+			selectPitch(start);
+			m_pitchEdge = attribute(*resize, "edge");
+			m_pitchEdgeSegment = start;
+			for (const engine::ClipPitchSegment& each : pitchSegments())
+				if (each.start == start)
+					m_dragged = static_cast<double>(m_pitchEdge == "start" ? each.start : each.end);
+			m_drag = Drag::Pitch;
+			renderPitch();
+			return true;
+		}
 		std::set<int64_t> clicked = {start};
 		if (modifier(event, "shift_key"))
 		{
@@ -1573,6 +1614,18 @@ namespace gnubase::ui
 			m_pitchSelection = clicked;
 		}
 		m_pitchClick = std::move(clicked);
+		if (plain && !alt && (split != nullptr || glue != nullptr))
+		{
+			m_pitchControl = true;
+			if (split != nullptr)
+				m_pitchSplitAt = std::llround(frameAt(event));
+			else
+				m_pitchGlue = attribute(*glue, "direction");
+		}
+		else if (plain && alt)
+		{
+			m_pitchSplitAt = std::llround(frameAt(event));
+		}
 		m_drag = Drag::Pitch;
 		m_pitchPressY = event.GetParameter<float>("mouse_y", 0.0F);
 		m_pitchMoved = 0.0;
@@ -1580,9 +1633,81 @@ namespace gnubase::ui
 		return true;
 	}
 
+	// The starts of the segments selected, by start.
+	std::vector<int64_t> SampleEditor::selectedPitchStarts() const
+	{
+		std::vector<int64_t> starts;
+		for (const engine::ClipPitchSegment& segment : pitchSegments())
+			if (m_pitchSelection.count(segment.start) != 0)
+				starts.push_back(segment.start);
+		return starts;
+	}
+
+	// A click on a segment selects it alone, unless it is one of several selected already (pp. 669-670).
+	void SampleEditor::selectPitch(int64_t start)
+	{
+		if (m_pitchSelection.count(start) == 0)
+			m_pitchSelection = {start};
+	}
+
+	// Splits the selected segment that spans the frame into two notes meeting there (p. 669).
+	void SampleEditor::splitPitch(int64_t frame)
+	{
+		for (const engine::ClipPitchSegment& segment : pitchSegments())
+			if (m_pitchSelection.count(segment.start) != 0 && frame > segment.start && frame < segment.end)
+			{
+				if (std::optional<Json> parameters = withPitchSelection({{"at", frame}}))
+					m_binding.send("clip.splitPitchSegments", std::move(*parameters));
+				return;
+			}
+	}
+
+	// Glues the segments selected, or the one segment to the next one or, with direction previous, to the one before
+	// (p. 670).
+	void SampleEditor::gluePitch(int64_t start, const std::string& direction)
+	{
+		const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+		std::vector<int64_t> starts = selectedPitchStarts();
+		if (starts.size() != 1)
+		{
+			if (starts.size() > 1)
+				m_binding.send("clip.gluePitchSegments", {{"clip", m_view.at("clip")}, {"segments", starts}});
+			return;
+		}
+		const auto found = std::find_if(segments.begin(), segments.end(),
+			[start](const engine::ClipPitchSegment& segment) { return segment.start == start; });
+		if (found == segments.end())
+			return;
+		if (direction == "previous")
+		{
+			if (found == segments.begin())
+				return;
+			m_pitchSelection = {std::prev(found)->start};
+		}
+		else if (std::next(found) == segments.end())
+		{
+			return;
+		}
+		m_binding.send("clip.gluePitchSegments",
+			{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {"direction", direction}});
+	}
+
+	// Deletes the segments selected (p. 670).
+	void SampleEditor::deletePitch()
+	{
+		const std::vector<int64_t> starts = selectedPitchStarts();
+		if (!starts.empty())
+			m_binding.send("clip.deletePitchSegments", {{"clip", m_view.at("clip")}, {"segments", starts}});
+	}
+
 	// The modifier keys change the snap mode of the drag (p. 674).
 	void SampleEditor::movePitch(const Rml::Event& event)
 	{
+		if (!m_pitchEdge.empty())
+		{
+			resizePitch(event);
+			return;
+		}
 		Rml::Element* display = m_root->QuerySelector(".se-display");
 		if (!(display->GetClientHeight() > 0.0F))
 			return;
@@ -1602,14 +1727,40 @@ namespace gnubase::ui
 		renderPitch();
 	}
 
+	// Alt and a drag of a segment's start or end moves it, within the clip and its neighbours (p. 671).
+	void SampleEditor::resizePitch(const Rml::Event& event)
+	{
+		const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+		const auto found = std::find_if(segments.begin(), segments.end(),
+			[this](const engine::ClipPitchSegment& segment) { return segment.start == m_pitchEdgeSegment; });
+		if (found == segments.end())
+			return;
+		const auto index = static_cast<size_t>(found - segments.begin());
+		const int64_t lower = index > 0 ? segments[index - 1].end : 0;
+		const int64_t upper = index + 1 < segments.size() ? segments[index + 1].start : m_length;
+		const double frame = frameAt(event);
+		m_dragged = m_pitchEdge == "start"
+			? std::clamp(frame, static_cast<double>(lower), static_cast<double>(found->end - 1))
+			: std::clamp(frame, static_cast<double>(found->start + 1), static_cast<double>(upper));
+		renderPitch();
+	}
+
 	// Up and Down move the selected segments by a semitone, with Shift by a cent; Left and Right select the one before
-	// or after (pp. 666, 674).
+	// or after (pp. 666, 674); Backspace deletes them (p. 670).
 	bool SampleEditor::pressPitchKey(const Rml::Event& event)
 	{
-		if (m_pitchSelection.empty() || modifier(event, "ctrl_key") || modifier(event, "alt_key") ||
-			modifier(event, "meta_key"))
+		if (modifier(event, "ctrl_key") || modifier(event, "alt_key") || modifier(event, "meta_key"))
 			return false;
 		const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
+		if (key == Rml::Input::KI_BACK || key == Rml::Input::KI_DELETE)
+		{
+			if (m_pitchSelection.empty() || modifier(event, "shift_key"))
+				return false;
+			deletePitch();
+			return true;
+		}
+		if (m_pitchSelection.empty())
+			return false;
 		if (key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN)
 		{
 			const double way = key == Rml::Input::KI_UP ? 1.0 : -1.0;
@@ -1654,7 +1805,14 @@ namespace gnubase::ui
 				item->RemoveAttribute("checked");
 		}
 		const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+		const std::optional<std::pair<int64_t, int64_t>> pending = m_pitchPendingStart;
+		const auto selectedNow = [this, &pending](const engine::ClipPitchSegment& segment)
+		{
+			return m_pitchSelection.count(segment.start) != 0 ||
+				(pending && segment.start == pending->first && m_pitchSelection.count(pending->second) != 0);
+		};
 		std::set<int64_t> selected;
+		bool pendingFound = false;
 		double lowest = 127.0;
 		double highest = 0.0;
 		std::optional<double> straighten; // the first segment's that a change would go to
@@ -1662,12 +1820,20 @@ namespace gnubase::ui
 		{
 			if (m_editPitch && m_pitchSelection.count(segment.start) != 0)
 				selected.insert(segment.start);
+			if (pending && segment.start == pending->second)
+				pendingFound = true;
 			lowest = std::min({lowest, segment.pitch, segment.pitch + segment.shift});
 			highest = std::max({highest, segment.pitch, segment.pitch + segment.shift});
 		}
+		if (pendingFound)
+			m_pitchPendingStart.reset();
+		if (m_editPitch && pending && m_pitchSelection.count(pending->second) != 0)
+			selected.insert(pending->second);
+		if (!m_editPitch)
+			m_pitchPendingStart.reset();
 		m_pitchSelection = std::move(selected);
 		for (const engine::ClipPitchSegment& segment : segments)
-			if (!straighten && (m_pitchSelection.empty() || m_pitchSelection.count(segment.start) != 0))
+			if (!straighten && (m_pitchSelection.empty() || selectedNow(segment)))
 				straighten = segment.straighten * 100.0;
 		setValue(root->QuerySelector("#se-pitch-straighten"), straighten.value_or(0.0));
 		if (!m_editPitch || segments.empty() || !(m_scale > 0.0))
@@ -1690,7 +1856,10 @@ namespace gnubase::ui
 		std::string rml = R"(<curve class="se-pitch-curve"/>)";
 		for (const engine::ClipPitchSegment& segment : segments)
 			rml += R"(<div class="se-pitch-segment" segment=")" + std::to_string(segment.start) +
-				R"("><span class="se-pitch-name text-small"/></div>)";
+				R"("><span class="se-pitch-name text-small"/>)"
+				R"(<div class="se-pitch-resize" edge="start"/><div class="se-pitch-resize" edge="end"/>)"
+				R"(<div class="se-pitch-split"/>)"
+				R"(<div class="se-pitch-glue" direction="previous"/><div class="se-pitch-glue" direction="next"/></div>)";
 		if (rml != m_pitchRows)
 		{
 			shown->SetInnerRML(rml);
@@ -1702,17 +1871,30 @@ namespace gnubase::ui
 		{
 			const engine::ClipPitchSegment& segment = segments[i];
 			Rml::Element* element = shown->GetChild(static_cast<int>(i) + 1);
-			const bool chosen = m_pitchSelection.count(segment.start) != 0;
+			const bool chosen = selectedNow(segment);
+			auto start = static_cast<double>(segment.start);
+			auto end = static_cast<double>(segment.end);
+			const bool resized = m_drag == Drag::Pitch && !m_pitchEdge.empty() && segment.start == m_pitchEdgeSegment;
+			if (resized)
+			{
+				if (m_pitchEdge == "start")
+					start = m_dragged;
+				else
+					end = m_dragged;
+			}
 			const bool dragged = chosen && m_drag == Drag::Pitch && m_pitchMoved != 0.0;
 			double pitch = segment.pitch + segment.shift;
 			if (dragged)
 				pitch = engine::movedPitch(pitch, m_pitchMoved, m_pitchDragSnap);
 			setClass(element, "selected", chosen);
-			setClass(element, "dragged", dragged);
+			setClass(element, "dragged",
+				dragged ||
+					(resized &&
+						(start != static_cast<double>(segment.start) || end != static_cast<double>(segment.end))));
 			setClass(element, "edited", engine::edited(segment));
-			const double width = static_cast<double>(segment.end - segment.start) / m_scale;
+			const double width = (end - start) / m_scale;
 			setClass(element, "narrow", width < g_leastPitchNameWidth);
-			element->SetProperty(Rml::PropertyId::Left, dp((static_cast<double>(segment.start) - m_start) / m_scale));
+			element->SetProperty(Rml::PropertyId::Left, dp((start - m_start) / m_scale));
 			element->SetProperty(Rml::PropertyId::Width, dp(width));
 			element->SetProperty(Rml::PropertyId::Top, percent((m_pitchHigh - pitch - 0.5) / range * 100.0));
 			element->SetProperty(Rml::PropertyId::Height, percent(100.0 / range));
@@ -1724,8 +1906,7 @@ namespace gnubase::ui
 			for (size_t c = 0; c < segment.curve.size(); ++c)
 			{
 				CurvePoint point;
-				point.position = static_cast<double>(segment.start) +
-					(static_cast<double>(segment.end - segment.start) * static_cast<double>(c) / count);
+				point.position = start + ((end - start) * static_cast<double>(c) / count);
 				const double played = pitch + (segment.curve[c] * (1.0 - segment.straighten) / 100.0);
 				point.value = std::clamp((played - m_pitchLow) / range, 0.0, 1.0);
 				point.terminator = c + 1 == segment.curve.size();
@@ -2846,8 +3027,52 @@ namespace gnubase::ui
 			return;
 		if (drag == Drag::Pitch)
 		{
-			if (std::optional<std::set<int64_t>> clicked = std::exchange(m_pitchClick, std::nullopt))
-				m_pitchSelection = std::move(*clicked);
+			if (!m_pitchEdge.empty())
+			{
+				const std::string edge = std::exchange(m_pitchEdge, std::string());
+				const int64_t start = std::exchange(m_pitchEdgeSegment, int64_t{0});
+				const auto to = std::llround(std::exchange(m_dragged, 0.0));
+				for (const engine::ClipPitchSegment& segment : pitchSegments())
+					if (segment.start == start && to != (edge == "start" ? segment.start : segment.end))
+					{
+						if (edge == "start")
+						{
+							if (m_pitchSelection.erase(start) != 0)
+								m_pitchSelection.insert(to);
+							m_pitchPendingStart = std::pair<int64_t, int64_t>{start, to};
+						}
+						m_binding.send("clip.resizePitchSegments",
+							{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {edge, to}},
+							[this, alive = std::weak_ptr<bool>(m_alive), to](const engine::Result& result)
+							{
+								if (alive.expired() || result.ok() || !m_pitchPendingStart ||
+									m_pitchPendingStart->second != to)
+									return;
+								m_pitchSelection.erase(to);
+								m_pitchPendingStart.reset();
+								renderPitch();
+							});
+						break;
+					}
+				renderPitch();
+				return;
+			}
+			std::optional<std::set<int64_t>> clicked = std::exchange(m_pitchClick, std::nullopt);
+			const std::optional<int64_t> splitAt = std::exchange(m_pitchSplitAt, std::nullopt);
+			const std::string glue = std::exchange(m_pitchGlue, std::string());
+			const bool control = std::exchange(m_pitchControl, false);
+			if (clicked)
+			{
+				const int64_t start = clicked->empty() ? 0 : *clicked->begin();
+				const bool keep =
+					control && !clicked->empty() && m_pitchSelection.size() > 1 && m_pitchSelection.count(start) != 0;
+				if (!keep)
+					m_pitchSelection = std::move(*clicked);
+				if (splitAt)
+					splitPitch(*splitAt);
+				else if (!glue.empty())
+					gluePitch(start, glue);
+			}
 			const double moved = std::exchange(m_pitchMoved, 0.0);
 			const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
 			if (std::any_of(segments.begin(), segments.end(),

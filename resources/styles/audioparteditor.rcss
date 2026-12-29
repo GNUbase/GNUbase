@@ -153,7 +153,50 @@
 	width: 100%;
 }
 
+/* The volume curves of audio events (docs/features/volume-curves.md), over the waveforms, and the selection range a
+   range drag makes (docs/features/tools.md). */
+.ape-display fade-lines
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+.ape-display .ape-range
+{
+	display: none;
+	position: absolute;
+	box-sizing: border-box;
+	min-width: 1dp;
+	pointer-events: none;
+}
+
+.ape-display .ape-range.shown
+{
+	display: block;
+}
+
+.audio-part-editor-toolbar button.ape-combine-selection
+{
+	min-width: 24dp;
+	width: 24dp;
+	padding: 4dp 0;
+}
+
 /* The tools' pointers over the lanes (#1857); the play and scrub tools' is the speaker. */
+.audio-part-editor[tool=rangeSelection] .ape-display
+{
+	cursor: tool-range;
+}
+
+.audio-part-editor[tool=draw] .ape-display
+{
+	cursor: tool-draw;
+}
+
 .audio-part-editor[tool=erase] .ape-display
 {
 	cursor: tool-erase;
@@ -187,6 +230,8 @@
 /* A drag element where a press starts a gesture, whose drag then ends wherever the button goes up, also outside the
    window. Only there: a finger pan doesn't scroll while the press has a drag element. */
 .audio-part-editor[tool=objectSelection] .ape-event:not(.inactive),
+.audio-part-editor[tool=rangeSelection] .ape-display,
+.audio-part-editor[tool=draw] .ape-display,
 .audio-part-editor[tool=play] .ape-display,
 .audio-part-editor[tool=scrub] .ape-display
 {
@@ -214,7 +259,7 @@
 {
 	position: absolute;
 	top: 0;
-	bottom: 0;
+	height: 100%;
 	width: 1dp;
 	pointer-events: none;
 }

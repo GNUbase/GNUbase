@@ -90,18 +90,6 @@ namespace gnubase::ui
 				element->SetInnerRML(rml);
 		}
 
-		// Marks the drop-down list's options whose value matches user data, leaving fixed entries audited.
-		void markUserOptions(Rml::Element* element, const std::function<bool(const std::string&)>& user)
-		{
-			if (element == nullptr)
-				return;
-			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(element))
-				for (int i = 0; i < list->GetNumOptions(); ++i)
-					if (Rml::Element* option = list->GetOption(i);
-						option != nullptr && user(option->GetAttribute<Rml::String>("value", "")))
-						option->SetAttribute("data-i18n-user", "");
-		}
-
 		bool builtInPreset(const std::string& value)
 		{
 			static constexpr std::array<const char*, 7> names = {
@@ -884,7 +872,8 @@ namespace gnubase::ui
 					[&name](const auto& option) { return option.first == name.get<std::string>(); }))
 				presetOptions.emplace_back(name.get<std::string>(), name.get<std::string>());
 		widgets::fill(*find("chord-pads-preset"), presetOptions, pads.at("preset").get<std::string>());
-		markUserOptions(find("chord-pads-preset"), [](const std::string& value) { return !builtInPreset(value); });
+		widgets::markUserOptions(
+			find("chord-pads-preset"), [](const std::string& value) { return !builtInPreset(value); });
 		showSelection();
 		if (Rml::Context* context = list->GetContext())
 			context->RequestNextUpdate(0);
@@ -2057,7 +2046,7 @@ namespace gnubase::ui
 				options.begin(), options.end(), [&track](const auto& option) { return option.first == track; }))
 			options.emplace_back(track, m_strings.text("chordPads.trackNumber", {{"number", track}}));
 		widgets::fill(*select, options, track);
-		markUserOptions(select,
+		widgets::markUserOptions(select,
 			[this](const std::string& value)
 			{
 				return value != "0" &&

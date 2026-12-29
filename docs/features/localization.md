@@ -5,11 +5,11 @@ exposes it to RML, Lua and C++; the script console, the tempo, signature and bar
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
 dialog, the preferences and key commands dialogs, the mixer's strips, snapshot controls and channel settings window, the
-Audio Connections dialog, the track controls settings dialog, the chord pads, the sampler and drum machine panels, the
-pattern editor, the history panel, the meter display and the project window's File, Edit, Media, Project, Audio and MIDI
-menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles, the windows' native
-titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the Tap Tempo message. The
-rest of the UI follows in later slices of #52.
+Audio Connections dialog, the track controls settings dialog, the track list, the chord pads, the sampler and drum
+machine panels, the pattern editor, the history panel, the meter display and the project window's File, Edit, Media,
+Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
+the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the
+Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -269,11 +269,11 @@ rest of the UI follows in later slices of #52.
   (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table
   (`autoFades.*`), keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events
   and Import MIDI File take their titles, labels, question and buttons from the table (`repeatEvents.*`,
-  `importMidi.*`), as do the OMF import and export options dialogs and the question before the import (`omf.*`,
-  `exchange.*`) and the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
+  `importMidi.*`), as do the AAF and OMF import and export options dialogs and the question before the import (`aaf.*`,
+  `omf.*`, `exchange.*`) and the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
   `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
-  dialog, the OMF export and import options dialogs with the question before the import, Repeat Events, Import MIDI
+  dialog, the AAF and OMF export and import options dialogs with the question before the import, Repeat Events, Import MIDI
   File and both preset name dialogs in pseudo mode.
 - **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
   dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
@@ -455,6 +455,17 @@ rest of the UI follows in later slices of #52.
   are user data marked option by option so that No Preset stays audited. `tests/meterpanel_tests.cpp` audits the master
   and loudness pages, the settings pane with a saved preset, the readout units and the silence in dB and dBTP in
   pseudo mode.
+- **Track list.** The track list's rows, controls, automation rows, Switch Presets menu, automation parameter selector
+  and the meters' clipping indicator take their text from the table (`trackList.*` and `undo.muteTracks`,
+  `undo.soloTracks`, `undo.recordEnableTracks`, `undo.monitorTracks` and `undo.writeAutomationOfTracks`, with the shared
+  `timeFormat.*`, `automation.*`, `automationPanel.freezeTrim`, `addTrack.notConnected`, `addTrack.noBus`,
+  `instrumentPanel.noProgram`, `common.off` and `midiDevices.program`). Track, version, preset, marker, chain,
+  instrument, program, port, device and parameter names stay user data, marked on their rows, spans or options, so fixed
+  entries such as Not Connected, No Track, No Program, Off and No Presets stay audited. The row and automation titles
+  are `data-i18n-title` attributes that `ui::localize` translates, and `ui::TrackMeters` takes the table for the clip
+  mark's tooltip. `tests/tracklist_tests.cpp` audits the rows with every track type and control, versions, automation
+  and presets, both preset menus, the parameter selector with a plugin's parameters and the undo step names in pseudo
+  mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
@@ -515,5 +526,6 @@ rest of the UI follows in later slices of #52.
   and document titles, the markers, on-screen keyboard, tempo track and arranger windows' native titles, and a UI-named
   undo step after removing a selected track, all in pseudo mode; `tests/tempocontrols_ui_tests.cpp` checks the Tap Tempo
   message's English and pseudo lookups. `tests/mixerwindow_tests.cpp` audits the mixer window's toolbar, strips, menus
-  and Visibility, Zones, History and Snapshots tabs in pseudo mode, and `tests/channelsettings_tests.cpp` audits the
-  channel settings window, its layout pane and Functions menu.
+  and Visibility, Zones, History and Snapshots tabs in pseudo mode, `tests/channelsettings_tests.cpp` audits the channel
+  settings window, its layout pane and Functions menu, and `tests/tracklist_tests.cpp` audits the track list's rows,
+  controls, menus, automation rows and undo step names in pseudo mode.

@@ -24,17 +24,18 @@ namespace Rml
 namespace gnubase::ui
 {
 	class MeterReader;
+	class StringTable;
 
 	// The track list's level meters (#2891, docs/features/track-list.md): in each row's .track-meter a clip mark
 	// (.track-clip, .clipped from 0 dBFS until clicked) over a <meter> per audio channel of a mono or stereo track, and
 	// one with the loudest channel for others. They show the channel's meter; while an audio track that is
 	// record-enabled doesn't monitor, or the device monitors it directly, what it records from its input instead. Only
-	// the rows it is given are read, once a frame through the reader. Use it on the UI thread; the reader and the
-	// binding must outlive it.
+	// the rows it is given are read, once a frame through the reader. Use it on the UI thread; the reader, the binding
+	// and the string table must outlive it.
 	class TrackMeters
 	{
 	public:
-		TrackMeters(MeterReader& meters, EngineBinding& binding, Rml::Element& root);
+		TrackMeters(MeterReader& meters, EngineBinding& binding, Rml::Element& root, const StringTable& strings);
 
 		// The rows in view: each one's .track-meter and its track's channel, as project.get has it.
 		struct Row
@@ -74,6 +75,7 @@ namespace gnubase::ui
 
 		MeterReader& m_meters;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Strip> m_strips;
 		std::map<uint64_t, Shown> m_shown; // by channel

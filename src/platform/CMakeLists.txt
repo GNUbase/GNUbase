@@ -9,6 +9,7 @@ add_library(gnubase-platform STATIC
 	audio/inputfifo.h
 	audio/sampleformat.cpp audio/sampleformat.h
 	cd/drive.cpp cd/drive.h
+	console.cpp console.h
 	crashdump.h
 	crashhandler.cpp crashhandler.h
 	files.cpp files.h

@@ -2,21 +2,26 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/diskstream.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +34,65 @@ using namespace std::chrono_literals;
 namespace
 {
 	constexpr double g_pi = 3.14159265358979323846;
+
+	// A reader whose reads are counted and wait, so that a test can stop the disk threads while one is in progress.
+	class GatedReader final : public AudioFileReader
+	{
+	public:
+		struct State
+		{
+			std::atomic<int> reads{0};
+			bool begun = false;
+			bool release = false;
+			std::mutex mutex;
+			std::condition_variable wake;
+		};
+
+		explicit GatedReader(std::shared_ptr<State> state) : m_state(std::move(state))
+		{
+			m_info.channels = 1;
+			m_info.sampleRate = 48000.0;
+			m_info.frames = 1000000;
+		}
+
+		size_t read(float* buffer, size_t frames) override
+		{
+			const int number = ++m_state->reads;
+			{
+				const std::scoped_lock lock(m_state->mutex);
+				m_state->begun = true;
+			}
+			m_state->wake.notify_all();
+			if (number == 1)
+			{
+				std::unique_lock lock(m_state->mutex);
+				m_state->wake.wait(lock, [this] { return m_state->release; });
+				lock.unlock();
+			}
+			else
+			{
+				// Reads after the first take a few milliseconds, so a thread that hasn't seen the stop flag yet still
+				// gets a moment to; one that has stops before the next block (#3228).
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			const auto count = static_cast<size_t>(std::min<gnubase::time::Samples>(
+				static_cast<gnubase::time::Samples>(frames), m_info.frames - m_position));
+			std::fill_n(buffer, count, 0.25f);
+			m_position += static_cast<gnubase::time::Samples>(count);
+			return count;
+		}
+
+	protected:
+		bool seekTo(gnubase::time::Samples frame) override
+		{
+			m_position = frame;
+			return true;
+		}
+
+	private:
+		std::shared_ptr<State> m_state;
+		gnubase::time::Samples m_position = 0;
+	};
 
 	// A made-up file whose every sample is known: a ramp per channel, the second channel inverted. Reading can be
 	// slowed down to simulate a slow disk.
@@ -57,6 +121,9 @@ namespace
 		void waitInReadsFor(const std::atomic<bool>* open) { m_waitFor = open; }
 		bool waitedOut() const { return m_waitedOut.load(); }
 
+		// The file can't be read beyond frame, though it is longer by its header.
+		void endAt(gnubase::time::Samples frame) { m_end = frame; }
+
 		// Reads set opens, which another reader can wait for.
 		void openWhenRead(std::atomic<bool>* opens) { m_opens = opens; }
 
@@ -82,8 +149,9 @@ namespace
 			}
 			if (m_delay.count() > 0)
 				std::this_thread::sleep_for(m_delay);
-			const auto count = static_cast<size_t>(std::min<gnubase::time::Samples>(
-				static_cast<gnubase::time::Samples>(frames), m_info.frames - m_position));
+			const auto count =
+				static_cast<size_t>(std::min<gnubase::time::Samples>(static_cast<gnubase::time::Samples>(frames),
+					std::max<gnubase::time::Samples>(std::min(m_info.frames, m_end) - m_position, 0)));
 			for (size_t i = 0; i < count; ++i)
 				for (int channel = 0; channel < m_info.channels; ++channel)
 					buffer[(i * static_cast<size_t>(m_info.channels)) + static_cast<size_t>(channel)] =
@@ -105,6 +173,7 @@ namespace
 	private:
 		std::chrono::microseconds m_delay;
 		gnubase::time::Samples m_position = 0;
+		gnubase::time::Samples m_end = std::numeric_limits<gnubase::time::Samples>::max();
 		const std::atomic<bool>* m_hold = nullptr;
 		const std::atomic<bool>* m_waitFor = nullptr;
 		std::atomic<bool>* m_opens = nullptr;
@@ -305,6 +374,38 @@ TEST_CASE("a stream delivers its file to the audio thread, then silence", "[inte
 	CHECK(stream->dropouts() == 0);
 }
 
+TEST_CASE("a stream tells that it played silence for frames its file lacks", "[integration]")
+{
+	const double rate = GENERATE(48000.0, 44100.0);
+	const bool warped = GENERATE(false, true);
+	const bool complete = GENERATE(false, true);
+	CAPTURE(rate, warped, complete);
+	auto file = std::make_unique<SignalReader>(2, 48000.0, 60000);
+	if (!complete)
+		file->endAt(40000);
+	std::unique_ptr<AudioFileReader> reader = std::move(file);
+	if (warped)
+		reader = std::make_unique<dsp::WarpReader>(
+			std::move(reader), std::vector<dsp::WarpPoint>{{0.0, 0.0}, {60000.0, 60000.0}}, dsp::StretchAlgorithm{});
+	DiskStreamer streamer;
+	const auto stream = streamer.open(std::move(reader), rate);
+	std::vector<float> output(size_t{64} * 2);
+	const auto playNext = [&](gnubase::time::Samples frames)
+	{
+		for (gnubase::time::Samples done = 0; done < frames; done += 64)
+		{
+			while (!stream->full())
+				std::this_thread::sleep_for(1ms);
+			stream->read(output.data(), 64);
+		}
+	};
+	playNext(20000); // the stream has read on past the end by then, but played nothing from there
+	CHECK(!stream->takeLost());
+	playNext(stream->frames() - 20000 + 128);
+	CHECK(stream->takeLost() == !complete);
+	CHECK(!stream->takeLost());
+}
+
 TEST_CASE("a stream's load counts every block the disk thread still has to fill", "[integration]")
 {
 	DiskStreamSettings settings;
@@ -471,6 +572,38 @@ TEST_CASE("the disk threads fill streams at once, and each stream from one threa
 		CHECK(mismatches(output, 1, 0) == 0);
 		CHECK_FALSE(readers[i]->overlapped());
 	}
+}
+
+TEST_CASE("a disk thread stops after the read it is in when told to stop (#3228)", "[integration]")
+{
+	DiskStreamSettings settings;
+	settings.blockFrames = 256;
+	settings.blocks = 8;
+	const std::shared_ptr<GatedReader::State> state = std::make_shared<GatedReader::State>();
+	auto streamer = std::make_unique<DiskStreamer>(1);
+	std::vector<std::shared_ptr<DiskStream>> streams;
+	streams.reserve(4);
+	for (int i = 0; i < 4; ++i)
+		streams.push_back(streamer->open(std::make_unique<GatedReader>(state), 48000.0, settings));
+	{
+		std::unique_lock lock(state->mutex);
+		REQUIRE(state->wake.wait_for(lock, std::chrono::seconds(30), [&state] { return state->begun; }));
+	}
+	// The test's own thread stops the streamer; a helper opens the gate after a moment, so the stop flag is set
+	// before the read in progress returns without the test depending on that thread starting in time.
+	std::thread gate(
+		[state]
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			{
+				const std::scoped_lock lock(state->mutex);
+				state->release = true;
+			}
+			state->wake.notify_all();
+		});
+	streamer.reset();
+	gate.join();
+	CHECK(state->reads.load() < 8);
 }
 
 TEST_CASE("streams play files at the output sample rate, and seeking stays exact", "[integration]")

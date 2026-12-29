@@ -23,6 +23,13 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+Every note-on a plugin gets is followed by a note-off (#3168). `PluginSlot` keeps which notes sound in its plugin. A
+note-off the plugin can't get goes out at the start of its next block: one that comes while the plugin is inactive or
+the main thread uses it, or in a block the host process never got, as it was still busy with the blocks before, e.g.
+with a plugin that loads its sounds with its first note. When a plugin was activated again, e.g. as its latency changed,
+the notes that sounded before end in its first block. The reset after a lost block isn't enough, as some plugins keep
+their voices over it.
+
 A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
 values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
 list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
@@ -374,6 +381,9 @@ state, and `plugin.finishApplyCompare` stores it and the active parameter values
 Apply plugin settings to A and B. A value set before the plugin changed it itself is replaced by the plugin's current
 one. The active bank stays; a slot without banks gets both, with A active.
 
+Below its parameters, a loaded slot's control panel has their modulation connections, and a parameter's context menu
+assigns it to a modulator ([modulators.md](modulators.md)).
+
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
 Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
 labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,
@@ -640,6 +650,23 @@ bus's too. A line (`.insert-divider.drop`) shows the gap it will land in; below 
 slot. Where nothing would change or can take it (its own slot, a channel with 16 slots, a strip without a rack) there is
 no line, and the drop does nothing.
 
+A loaded slot's control panel has the side-chain switch (Activate/Deactivate Side-Chaining) and Set up Side-Chain
+Routing, shown while the plugin has side-chain inputs (`plugin.sideChainRouting`), and so does the instrument control
+panel of a hosted instrument with side-chain inputs ([instrument-rack.md](instrument-rack.md)). The switch sends
+`plugin.set`'s or `instrument.setSideChain`'s `sideChainEnabled`: it silences all side-chain audio and keeps the routes.
+Set up Side-Chain Routing opens the Side-Chain Routing panel (`sidechain-routing.rml`, reference manual pp. 560-562,
+996-997): the input selector, which marks with a rhombus each input that has a route, the switch, and every route into
+the selected input as its own row, with its source's name, its type (Side-Chain Source, Output, Direct Route or Send),
+and its enable switch, level and pre-/post-fader switch. A source row's enable switch, level, pre-/post-fader switch and
+Remove send the slot's or instrument's whole source list; an output, direct route or send row is read-only there, and
+every row's Edit Channel Settings opens the source channel's channel settings window. A drag of the level is one undo
+step, and the rows keep their elements while the connections into the input stay, so a drag or an arrow key goes on and
+a switch keeps the focus. Add Side-Chain Source offers the audio channels that can be a source of the slot
+(`gnubase.ui.sideChainSources`, from `ui::routesTo`) and aren't sources of the selected input already, and adds one at
+0 dB after its fader; a channel that plays into the input and is also a source has a row for each, and both connections
+play: at 0 dB their sum is twice the signal's amplitude. The panel follows the project's changes, reading the project
+again only when tracks, channels or routes change, and closes when its plugin goes.
+
 ## Checks
 
 - `tests/businserts_tests.cpp`: inserts on the main output bus before and after its fader and around the strip's
@@ -827,6 +854,19 @@ no line, and the drop does nothing.
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
   through a host process, and bit-identical at 1 and 8 threads.
+- `tests/inserts_ui_tests.cpp` (`the effect control panel and Side-Chain Routing panel set an effect's side-chain`): the
+  control panel's switch and the panel's switch set `sideChainEnabled` and keep the routes; the panel lists the input,
+  adds a source, leaves it out of the add list, drags its level in one undo step and steps it with two arrow presses
+  that keep the focus, changes its pre-fader and enable switches and removes it, and shows a second read-only row for a
+  channel that also plays into the input, whose Edit Channel Settings opens its channel settings window; a fader on
+  another channel doesn't read the project again; a pseudo-localization audit covers the controls and the panel and its
+  rows.
+- `tests/inserts_ui_tests.cpp` (`the Side-Chain Routing panel opens when a track has only its second quick control
+  assigned`): a track with only its second quick control assigned leaves a gap in `project.get`'s quick-control list,
+  and the panel still opens and offers its sources.
+- `tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
+  panel`): a hosted instrument's panel shows the switch, its Routing button and its context-menu item for a plugin with
+  side-chain inputs, switches the instrument's side-chain, and opens the routing panel to add and list a source.
 - `tests/pluginhost_tests.cpp` (`presets pass through a host process in every hosting mode`): the test gain plugin's
   preset list and loading a preset through a plugin host process in every hosting mode, and a plugin without presets
   having no preset extension.
@@ -900,10 +940,8 @@ no line, and the drop does nothing.
   [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
-- The Side-Chain Routing panel and the effect and instrument control panels' side-chain controls (reference manual pp.
-  560-561, 987-988) are still to come. The engine API provides their routing data, source edits and switches. A route
-  goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in instruments
-  and effects are also still to come.
+- A route goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in
+  instruments and effects are also still to come.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

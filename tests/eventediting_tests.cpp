@@ -6,6 +6,7 @@
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
 #include "testutils/fakeui.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -236,6 +237,36 @@ TEST_CASE("clicks select events, a drag moves them, Alt and a drag copies them",
 	f.drag(750, 60, 750, 100);
 	REQUIRE(f.waitUntil([&f, &midi] { return f.parts()[2].at("track") == midi.at("id"); }));
 	CHECK(f.parts()[2].at("position") == 12 * g_quarter);
+}
+
+TEST_CASE("video events are drawn but can't be selected, and Select All and Delete still edit the audio events and "
+		  "MIDI parts (#198)",
+	"[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	f.call(
+		"videoEvent.add", {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}});
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 1; }));
+
+	// A click on the video block selects nothing.
+	f.click(150, 100);
+	CHECK(f.display.selection().empty());
+
+	// Select All takes the audio event and the MIDI part, not the video event; Delete removes those two and leaves
+	// the video event alone.
+	f.run("edit.selectAll");
+	const std::vector<uint64_t> selection = f.display.selection();
+	CHECK(selection.size() == 2);
+	CHECK(std::find(selection.begin(), selection.end(), f.event) != selection.end());
+	CHECK(std::find(selection.begin(), selection.end(), f.part) != selection.end());
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty() && f.parts().empty(); }));
+	CHECK(f.call("project.get").at("videoEvents").size() == 1);
 }
 
 TEST_CASE("nudging and moving to the cursor stop the selection at the project start", "[unit]")

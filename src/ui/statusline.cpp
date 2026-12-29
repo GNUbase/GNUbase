@@ -94,8 +94,10 @@ namespace gnubase::ui
 			const bool floating = depth.rfind("float", 0) == 0;
 			const std::string bits = m_strings.text(
 				floating ? "statusLine.bitsFloat" : "statusLine.bits", {{"bits", depth.substr(floating ? 5 : 3)}});
-			m_recordFormat->SetInnerRML(Rml::StringUtilities::EncodeRml(
-				m_strings.text("statusLine.recordFormat", {{"rate", rate.data()}, {"depth", bits}})));
+			const std::string shown = Rml::StringUtilities::EncodeRml(
+				m_strings.text("statusLine.recordFormat", {{"rate", rate.data()}, {"depth", bits}}));
+			if (m_recordFormat->GetInnerRML() != shown)
+				m_recordFormat->SetInnerRML(shown);
 			const engine::Json& device = status.at("device");
 			m_recordFormat->SetClass("mismatch", !device.is_null() && device.value("sampleRateMismatch", false));
 		}

@@ -22,6 +22,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -151,6 +152,7 @@ namespace
 		std::atomic<uint32_t> flood{0};
 		uint16_t floodFlags = 0; // Event::Flags of the played events
 		std::vector<gnubase::plugin::Event> played;
+		std::vector<gnubase::plugin::Event> notes;                                  // the note-ons and note-offs it got
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -170,6 +172,11 @@ namespace
 				{
 					values[event.param] = event.value;
 					++changes;
+				}
+				else if (event.type == gnubase::plugin::EventType::NoteOn ||
+					event.type == gnubase::plugin::EventType::NoteOff)
+				{
+					notes.push_back(event);
 				}
 			gnubase::plugin::Event flooded;
 			flooded.type = gnubase::plugin::EventType::ParamValue;
@@ -369,9 +376,12 @@ namespace
 	};
 
 	// Processes a stereo block of 128 frames of the samples.
-	void processBlock(plugins::PluginSlot& slot, std::vector<float>& left, std::vector<float>& right)
+	void processBlock(plugins::PluginSlot& slot, std::vector<float>& left, std::vector<float>& right,
+		const std::vector<graph::ProcessEvent>& events = {})
 	{
-		const graph::EventBuffer eventsIn(4);
+		graph::EventBuffer eventsIn(4);
+		for (const graph::ProcessEvent& event : events)
+			REQUIRE(eventsIn.add(event));
 		graph::EventBuffer eventsOut(4);
 		const graph::TransportBlock transport;
 		const std::array<float*, 2> audio{left.data(), right.data()};
@@ -884,6 +894,46 @@ TEST_CASE("more parameter changes than a block has room for reach the plugin in 
 	processBlock(slot, left, right);
 	CHECK(plugin.changes == count + 1);
 	CHECK(plugin.values[7] == 0.25);
+}
+
+TEST_CASE("a note whose plugin is restarted, or off at the note-off, ends once in its next block (#3168)", "[unit]")
+{
+	const bool offWhileInactive = GENERATE(false, true);
+	CAPTURE(offWhileInactive);
+	auto made = std::make_unique<CountingPlugin>(0, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made));
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	graph::ProcessEvent on;
+	on.type = graph::ProcessEvent::Type::NoteOn;
+	on.channel = 3;
+	on.key = 60;
+	on.velocity = 0x8000;
+	graph::ProcessEvent off = on;
+	off.type = graph::ProcessEvent::Type::NoteOff;
+	graph::ProcessEvent ended = on;
+	ended.key = 64;
+	graph::ProcessEvent endedOff = off;
+	endedOff.key = 64;
+	processBlock(slot, left, right, {on, ended, endedOff});
+	REQUIRE(plugin.notes.size() == 3);
+	plugin.notes.clear();
+
+	// As when the plugin asks for a restart, e.g. as its latency changed with the note.
+	slot.deactivate();
+	if (offWhileInactive)
+		processBlock(slot, left, right, {off});
+	CHECK(plugin.notes.empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	processBlock(slot, left, right);
+	processBlock(slot, left, right);
+	REQUIRE(plugin.notes.size() == 1); // not the note that had its note-off
+	CHECK(plugin.notes[0].type == gnubase::plugin::EventType::NoteOff);
+	CHECK(plugin.notes[0].channel == 3);
+	CHECK(plugin.notes[0].key == 60);
+	CHECK(plugin.notes[0].offset == 0);
 }
 
 TEST_CASE("a plugin's output parameter change keeps the DontRecord flag for the engine", "[unit]")
@@ -2227,14 +2277,6 @@ namespace
 	constexpr size_t g_vst3LatencyFrames = 64;
 	constexpr size_t g_vst3RenderFrames = 1024;
 
-	void setPatientDeadlines(Engine& engine)
-	{
-		gnubase::plugin::remote::Deadlines patient;
-		patient.realtimeMinimum = patient.offline;
-		patient.realtimeMaximum = patient.offline;
-		engine.pluginHosts().setDeadlines(patient);
-	}
-
 	std::filesystem::path vst3LatencyPlugin()
 	{
 		return std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3";
@@ -2264,7 +2306,7 @@ namespace
 		Engine engine;
 		Client client(engine);
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-		setPatientDeadlines(engine);
+		gnubase::test::setPatientDeadlines(engine);
 		run(client, "pluginhost.setMode", {{"mode", mode}});
 		std::string plugin;
 		if (withPlugin)
@@ -2417,7 +2459,7 @@ TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and 
 	Engine engine;
 	Client client(engine);
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	setPatientDeadlines(engine);
+	gnubase::test::setPatientDeadlines(engine);
 	const std::string path =
 		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-analyzer.clap").u8string();
 	const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});

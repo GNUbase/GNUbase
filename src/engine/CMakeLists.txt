@@ -280,7 +280,10 @@ gnubase_target_defaults(gnubase-audiofile)
 
 add_library(gnubase-engine STATIC
 	aaf/aaf.cpp aaf/aaf.h
+	aaf/aafdefinitions.h
+	aaf/aafwriter.cpp aaf/aafwriter.h
 	aaf/cfb.cpp aaf/cfb.h
+	aaf/cfbwriter.cpp aaf/cfbwriter.h
 	analysis/analysis.cpp analysis/analysis.h
 	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
@@ -300,9 +303,11 @@ add_library(gnubase-engine STATIC
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
+	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
+	audio/ltcreader.cpp audio/ltcreader.h
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
 	audio/midiports.cpp audio/midiports.h
@@ -316,6 +321,7 @@ add_library(gnubase-engine STATIC
 	audio/modulation.cpp audio/modulation.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
+	audio/prefetching.cpp
 	audio/preview.cpp audio/preview.h
 	audio/recorder.cpp audio/recorder.h
 	audio/sampleloader.cpp audio/sampleloader.h
@@ -359,6 +365,7 @@ add_library(gnubase-engine STATIC
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/joystick.cpp document/joystick.h
 	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
@@ -396,6 +403,7 @@ add_library(gnubase-engine STATIC
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
+	document/trackextensions.cpp
 	document/trackpresets.cpp document/trackpresets.h
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
@@ -413,7 +421,6 @@ add_library(gnubase-engine STATIC
 	dsp/dsp.h
 	dsp/dynamics.cpp dsp/dynamics.h
 	dsp/equalizer.cpp dsp/equalizer.h
-	dsp/pitchvoice.cpp dsp/pitchvoice.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/spectralstretch.cpp dsp/spectralstretch.h
 	dsp/timestretch.cpp dsp/timestretch.h
@@ -421,6 +428,7 @@ add_library(gnubase-engine STATIC
 	engine.cpp engine.h
 	graph/events.h
 	graph/graph.cpp graph/graph.h
+	graph/prefetch.cpp graph/prefetch.h
 	graph/processor.h
 	jobs/jobs.cpp jobs/jobs.h
 	media/audiocd.cpp media/audiocd.h
@@ -440,6 +448,7 @@ add_library(gnubase-engine STATIC
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
+	midi/controllersurfaces.cpp midi/controllersurfaces.h
 	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
@@ -453,6 +462,7 @@ add_library(gnubase-engine STATIC
 	midi/harmony.cpp midi/harmony.h
 	midi/logical.cpp midi/logical.h
 	midi/mackiecontrol.cpp midi/mackiecontrol.h
+	midi/mackiesurface.cpp midi/mackiesurface.h
 	midi/logicalcommands.cpp midi/logicalcommands.h
 	midi/midivalues.cpp midi/midivalues.h
 	midi/modifiers.cpp midi/modifiers.h
@@ -464,10 +474,12 @@ add_library(gnubase-engine STATIC
 	midi/quantize.cpp midi/quantize.h
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
+	midi/remotecontroleditor.cpp midi/remotecontroleditor.h
 	midi/trackchannel.h
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
+	omf/exchangeexport.h
 	omf/omf.cpp omf/omf.h
 	omf/omfwriter.cpp omf/omfwriter.h
 	peaks/peakcache.cpp peaks/peakcache.h
@@ -501,5 +513,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz $<$<PLATFORM_ID:Windows>:ws2_32>)
 gnubase_target_defaults(gnubase-engine)

@@ -161,8 +161,9 @@ Assignments are saved with the project.
   as a MIDI control has no release. One movement is one undo step, also of several controls at once and of the track,
   global and generic remotes together (#2936): the audio engine hands the messages over every 5 ms, and a call joins the
   last call's step (`ProjectModel::remoteMovement`) unless its `time` is more than 500 ms later or another edit came in
-  between. With `pickup` on, a slot whose parameter changed elsewhere keeps the parameter until the control reaches its
-  current value, then follows it. With an `output`, each bound control gets its slot's value back as the control change
+  between. With `pickup` on, a slot whose parameter changed elsewhere keeps the parameter until the control reaches the
+  value that the slot shows, which is the one that the automation plays or else the parameter's own (#3212), then
+  follows it. With an `output`, each bound control gets its slot's value back as the control change
   it sends itself, 0 for an empty slot, whenever the value it shows changed, by any client, undo, another focused track
   or automation, but not when the control sent it (`sendQuickControlFeedback`, as the generic remote's feedback,
   [generic-remote.md](generic-remote.md)). The focused track is the track selected in the project window (`app::AppUi`

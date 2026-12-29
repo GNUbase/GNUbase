@@ -2,6 +2,7 @@
 #include "ui/pannerview.h"
 
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
@@ -44,6 +45,19 @@ namespace gnubase::ui
 		bool ambisonics(const engine::ChannelFormat& destination)
 		{
 			return engine::ambisonicsOrder(destination) > 0;
+		}
+
+		bool hasTopSpeakers(const engine::ChannelFormat& destination)
+		{
+			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
+			return std::any_of(layout.begin(), layout.end(),
+				[](engine::Speaker speaker) { return engine::speakerPosition(speaker).z > 0.0; });
+		}
+
+		bool hasLfe(const engine::ChannelFormat& destination)
+		{
+			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
+			return std::find(layout.begin(), layout.end(), engine::Speaker::Lfe) != layout.end();
 		}
 
 		bool miniature(const Rml::Element& element)
@@ -115,6 +129,17 @@ namespace gnubase::ui
 			if (degrees < 0.0)
 				degrees += 360.0;
 			return degrees - 180.0;
+		}
+
+		// The panner's setting with a channel.set surround key, or null for the decoder's and unknown keys.
+		const engine::SurroundField* pannerField(const std::string& key)
+		{
+			constexpr size_t count =
+				engine::StripParameter::DecoderFlipLeftRight - engine::StripParameter::SurroundFront;
+			for (size_t i = 0; i < count; ++i)
+				if (key == engine::g_surroundFields[i].key)
+					return &engine::g_surroundFields[i];
+			return nullptr;
 		}
 	}
 
@@ -1099,6 +1124,71 @@ namespace gnubase::ui
 					widgets::format(
 						static_cast<float>(std::max(std::abs(state.pan), std::abs(state.settings.front)) * 100.0)));
 		}
+		// The knobs for the pan and the panner's settings (pp. 816-817): the pan and surround values, and the bypass
+		// button. The settings without effect on the channel's format and destination are disabled (pp. 816-818).
+		const bool mono = m_channelData.at("format").get<std::string>() == "mono";
+		const bool speakerDestination = m_destination.has_value() && !ambisonics(*m_destination);
+		const bool ambisonicsDestination = m_destination.has_value() && ambisonics(*m_destination);
+		const bool topSpeakers = speakerDestination && hasTopSpeakers(*m_destination);
+		const bool lfe = m_destination.has_value() && hasLfe(*m_destination);
+		Rml::ElementList controls;
+		root.QuerySelectorAll(controls, ".panner-controls [param]");
+		for (Rml::Element* control : controls)
+		{
+			const std::string param = attribute(*control, "param");
+			if (param == "panBypass")
+			{
+				const bool on = m_channelData.value("panBypass", false);
+				if (on != control->HasAttribute("checked"))
+				{
+					if (on)
+						control->SetAttribute("checked", "");
+					else
+						control->RemoveAttribute("checked");
+				}
+				continue;
+			}
+			double number = 0.0;
+			bool disabled = false;
+			if (param == "pan")
+			{
+				number = state.pan;
+			}
+			else if (param.rfind("surround.", 0) == 0)
+			{
+				const engine::SurroundField* field = pannerField(param.substr(9));
+				if (field == nullptr)
+					continue;
+				number = state.settings.*field->member;
+				if (param == "surround.width" || param == "surround.rotation")
+					disabled = mono;
+				else if (param == "surround.centerDistribution" || param == "surround.frontDivergence" ||
+					param == "surround.sideDivergence" || param == "surround.rearDivergence")
+					disabled = ambisonicsDestination;
+				else if (param == "surround.height")
+					disabled = speakerDestination && !topSpeakers;
+				else if (param == "surround.heightDivergence")
+					disabled = !topSpeakers;
+				else if (param == "surround.lfe")
+					disabled = !lfe;
+				else if (param == "surround.sourceSize")
+					disabled = speakerDestination;
+			}
+			else
+			{
+				continue;
+			}
+			if (disabled != control->HasAttribute("disabled"))
+			{
+				if (disabled)
+					control->SetAttribute("disabled", "");
+				else
+					control->RemoveAttribute("disabled");
+			}
+			const std::string text = widgets::format(static_cast<float>(number));
+			if (attribute(*control, "value") != text)
+				control->SetAttribute("value", text);
+		}
 		// The Rear View pan area comes with the extended display (p. 819).
 		if (const Rml::Element* extended = root.QuerySelector("[control=extended]"))
 			root.SetClass("extended", extended->IsClassSet("checked"));
@@ -1115,6 +1205,10 @@ namespace gnubase::ui
 			if (target->GetTagName() == "panner")
 			{
 				changePanner(event);
+			}
+			else if (target->HasAttribute("param"))
+			{
+				changeControl(*target, event);
 			}
 			else if (target->HasAttribute("restriction"))
 			{
@@ -1163,6 +1257,12 @@ namespace gnubase::ui
 				if (auto* top = dynamic_cast<PannerView*>(m_root->QuerySelector("#panner-top")))
 					top->counterShot();
 			}
+			else if (attribute(*target, "id") == "panner-reset")
+			{
+				// Reset Parameters (p. 816): Alt/Opt-click resets all panner parameters to their defaults.
+				if (event.GetParameter("alt_key", false))
+					resetPanner();
+			}
 			break;
 		default:
 			break;
@@ -1196,10 +1296,40 @@ namespace gnubase::ui
 	{
 		if (m_channel == 0 || m_channelData.is_null())
 			return;
-		Json parameters = pannerChangeParameters(m_channel, event);
-		// A press and its drag are one undo step.
+		sendPanner(pannerChangeParameters(m_channel, event), event.GetParameter("gesture", 0));
+	}
+
+	void PannerPanel::changeControl(Rml::Element& control, const Rml::Event& event)
+	{
+		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner || event.GetParameters().count("value") == 0)
+			return;
+		const std::string param = attribute(control, "param");
+		if (param == "panBypass")
+		{
+			m_binding.send("channel.set", {{"channel", m_channel}, {"panBypass", event.GetParameter("value", false)}});
+			return;
+		}
+		Json parameters = {{"channel", m_channel}};
+		if (param == "pan")
+		{
+			parameters["pan"] = event.GetParameter("value", 0.0);
+		}
+		else if (param.rfind("surround.", 0) == 0 && pannerField(param.substr(9)) != nullptr)
+		{
+			parameters["surround"] = Json{{param.substr(9), event.GetParameter("value", 0.0)}};
+		}
+		else
+		{
+			return;
+		}
+		sendPanner(std::move(parameters), event.GetParameter("gesture", 0));
+	}
+
+	// A press and its drag are one undo step.
+	void PannerPanel::sendPanner(Json parameters, int gesture)
+	{
 		const std::string what = stepKey(m_stepOwner, m_channel, "panner");
-		m_binding.sendStep(event.GetParameter("gesture", 0), what, "Pan in Surround",
+		m_binding.sendStep(gesture, what, "Pan in Surround",
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 			{
@@ -1214,6 +1344,18 @@ namespace gnubase::ui
 							}
 						});
 			});
+	}
+
+	void PannerPanel::resetPanner()
+	{
+		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner)
+			return;
+		Json surround = Json::object();
+		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
+			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
+				surround[engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key] =
+					info.defaultValue;
+		m_binding.send("channel.set", {{"channel", m_channel}, {"pan", 0.0}, {"surround", std::move(surround)}});
 	}
 
 	void PannerPanel::clickSpeaker(Rml::Element& button, const Rml::Event& event)

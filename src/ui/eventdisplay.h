@@ -11,6 +11,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
+#include "ui/volumecurve.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -194,6 +195,8 @@ namespace gnubase::ui
 		// Scrolling: the seconds at the left edge, the dp scrolled down.
 		void scrollTo(double start);
 		void scrollVertically(double top);
+		// Shows length seconds from start, as the linked lower zone editor's view does (reference manual p. 89).
+		void setLinkedRange(double start, double length);
 
 		// The lanes, which the track list (ui/tracklist.h) shows beside them: a lane per track that isn't hidden, in
 		// the project's order. Heights are per track, before vertical zoom; lane tops count from the top of the first
@@ -298,6 +301,12 @@ namespace gnubase::ui
 		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
 		// by the app, which also brings an open sample editor window to the front.
 		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
+		// Called with the events that a drag moved or copied from a track with an extension to one that doesn't have
+		// it, once it is done, if there are any (#185, reference manual p. 707).
+		void onLeftExtension(std::function<void(std::vector<uint64_t>)> listener)
+		{
+			m_leftExtension = std::move(listener);
+		}
 		// Called with the pressed event and the element under the mouse when a drag of events ends outside the
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
@@ -1044,7 +1053,8 @@ namespace gnubase::ui
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
-		void edit(const std::string& command, engine::Json parameters, bool selectResult = false);
+		void edit(const std::string& command, engine::Json parameters, bool selectResult = false,
+			std::function<void(const engine::Json& result)> done = {});
 		// Reports the failure of a Close Gaps or Bounce Selection job once, and selects the events a bounce made.
 		void finishSliceJob(const engine::Json& job);
 
@@ -1183,9 +1193,10 @@ namespace gnubase::ui
 		};
 
 		// Event volume and volume curves (eventvolume.cpp). The volume lines go from silence at the bottom of a lane
-		// to g_volumeLineTop at its top; volumeFraction is how far up the event's lane y dp in the event lanes is.
+		// to g_volumeLineTop at its top.
 		void addVolumeActions();
-		double volumeFraction(const Shown& shown, double y) const;
+		VolumeCurveEvent curveEvent(const Shown& shown) const;
+		VolumeCurvePlace curvePlace(const Shown& shown) const;
 		// The event volume control at the bottom left of a selected audio event, at faderOf seconds on events wide
 		// enough for one: dragging it gives every selected audio event the volume in dB that draggedVolume says.
 		std::optional<double> faderOf(const Shown& shown) const;
@@ -1558,6 +1569,7 @@ namespace gnubase::ui
 		std::function<void()> m_addTrack;                               // onAddTrack
 		std::function<void(const std::vector<uint64_t>&)> m_openEditor; // onOpenEditor
 		std::function<void(uint64_t)> m_openSampleEditor;               // onOpenSampleEditor
+		std::function<void(std::vector<uint64_t>)> m_leftExtension;     // onLeftExtension
 		std::function<void(const std::string&)> m_importFailed;         // onImportFailed
 		// The imports whose job runs, until they finish or fail, with the tracks their import added (Import::added).
 		std::map<uint64_t, std::shared_ptr<std::vector<uint64_t>>> m_importJobs;

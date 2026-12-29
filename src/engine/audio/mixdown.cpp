@@ -1962,7 +1962,7 @@ namespace gnubase::engine
 		renderer.m_renderJob = &job;
 		renderer.setOfflineSampleWait(start.sampleWait);
 		renderer.setOfflineStreamWait(start.streamWait);
-		renderer.setOpenFile(start.openFile);
+		renderer.openInRenderJob(start.openFile);
 		renderer.setWarpStretcher(start.warpStretch);
 		renderer.setChase(start.chase);
 		renderer.m_multiProcessing = false;
@@ -1980,6 +1980,7 @@ namespace gnubase::engine
 		// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
 		// growing one would crossfade into the render's first frames.
 		renderer.rebuild(false);
+		renderer.findMissingFiles();
 		for (const ObjectId slot : start.activeSlots)
 			require(needed.count(slot) == 0 || renderer.m_slots->status(slot) == "active",
 				"the plugin " + slotName(start.project, slot) + " couldn't be made for the render");
@@ -2507,7 +2508,9 @@ namespace gnubase::engine
 				"leaves "
 				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
 				"can't be "
-				"made for the render or fails during it.",
+				"made for the render or fails during it, and naming the file when an audio file that it plays can't be "
+				"opened or read, or isn't within 30 s. Files that were missing before play as silence, and the job "
+				"result names them in missingFiles.",
 				mixdownParameters(),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)

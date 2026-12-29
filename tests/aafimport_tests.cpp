@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// AAF import (#201): aafFile.tracks lists an AAF file's tracks for the import options, aafFile.import puts the clips
-// of its audio tracks on new audio tracks, with their fades, volumes, transitions and timecode. The tests write their
-// AAF files with AafWriter below: a Compound File Binary container of storages, one per object, each with a
+// AAF import and export (#201): aafFile.tracks lists an AAF file's tracks for the import options, aafFile.import puts
+// the clips of its audio tracks on new audio tracks, with their fades, volumes, transitions and timecode. The tests
+// write their AAF files with AafWriter below: a Compound File Binary container of storages, one per object, each with a
 // "properties" stream, as the format's stored-form specification has it.
 #include "engine/aaf/aaf.h"
 #include "engine/aaf/cfb.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 
+#include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
 
@@ -22,11 +24,16 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <objbase.h>
+#endif
 
 using namespace gnubase::engine;
 namespace test = gnubase::test;
@@ -71,12 +78,13 @@ namespace
 		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	}
 
-	void writeFile(const fs::path& path, int64_t frames, int channels = 1, double sampleRate = 48000.0)
+	void writeFile(const fs::path& path, int64_t frames, int channels = 1, double sampleRate = 48000.0,
+		AudioFormat format = AudioFormat::Wav)
 	{
 		fs::create_directories(path.parent_path());
 		WriteOptions options;
-		options.format = AudioFormat::Wav;
-		options.sampleFormat = SampleFormat::Float32;
+		options.format = format;
+		options.sampleFormat = format == AudioFormat::Aiff ? SampleFormat::Int16 : SampleFormat::Float32;
 		options.sampleRate = sampleRate;
 		options.channels = channels;
 		const auto writer = AudioFileWriter::create(utf8(path), options);
@@ -119,6 +127,7 @@ namespace
 	constexpr Guid g_clsTimecode = guidOf(0x0d010101, 0x0101, 0x1400, g_smpte);
 	constexpr Guid g_clsEssenceData = guidOf(0x0d010101, 0x0101, 0x2300, g_smpte);
 	constexpr Guid g_clsWavDescriptor = guidOf(0x0d010101, 0x0101, 0x2c00, g_smpte);
+	constexpr Guid g_clsAifcDescriptor = guidOf(0x0d010101, 0x0101, 0x2600, g_smpte);
 	constexpr Guid g_clsNetworkLocator = guidOf(0x0d010101, 0x0101, 0x3200, g_smpte);
 	constexpr Guid g_clsConstantValue = guidOf(0x0d010101, 0x0101, 0x3d00, g_smpte);
 	constexpr Guid g_clsVaryingValue = guidOf(0x0d010101, 0x0101, 0x3e00, g_smpte);
@@ -185,6 +194,8 @@ namespace
 	constexpr uint16_t g_pidLocator = 0x2f01;
 	constexpr uint16_t g_pidSampleRate = 0x3001;
 	constexpr uint16_t g_pidUrlString = 0x4001;
+	constexpr uint16_t g_pidAifcSummary = 0x3101;
+	constexpr uint16_t g_pidWavSummary = 0x3801;
 
 	constexpr uint16_t g_sfData = 0x82;
 	constexpr uint16_t g_sfDataStream = 0x42;
@@ -1055,16 +1066,302 @@ TEST_CASE("aafFile.import places clips at their timecode with placement timecode
 	Json project = run(client, "project.get");
 	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 24000);
 	run(client, "history.undo");
-	// Relative to the project's start, taking the source's start into account: the same here, at the same rate.
+	// The composition's start at its timecode, and the clips at their distances from it: the same at the same rate.
 	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "absolute"}});
 	REQUIRE(result.at("events").size() == 1);
 	project = run(client, "project.get");
 	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 24000);
 	run(client, "history.undo");
-	// A timecode before the project's start is refused.
+	// A timecode before the project's start moves the start back to the first clip's timecode, 01:00:00:12.
 	run(client, "project.set", {{"startTime", 3700.0}});
+	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(project.at("startTime").get<double>() == Approx(3600.48).margin(1e-6));
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 0);
+	run(client, "history.undo");
+	// Absolute placement moves it to where the first clip goes: the composition's 01:00:00:00 and half a second.
+	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "absolute"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(project.at("startTime").get<double>() == Approx(3600.5).margin(1e-6));
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 0);
+}
+
+TEST_CASE("aafFile.import moves the project's start back and shifts the timeline in one undo step", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	writeFile(dir.path() / "existing.wav", 96000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	constexpr gnubase::time::Ticks beat = gnubase::time::g_ticksPerQuarter;
+	constexpr gnubase::time::Ticks shiftTicks =
+		200 * beat;                           // 100 s at 120 BPM, the project's start moving back from 3700 s
+	constexpr int64_t shiftSamples = 4800000; // and the same in samples at 48 kHz
+	run(client, "project.set",
+		{{"frameRate", "25"}, {"startTime", 3700.0}, {"length", 60.0}, {"tempoTrackActive", true}});
+	// A ramp from the first tempo event keeps its length and shape: a new point goes at the old start's shift.
+	run(client, "tempo.add", {{"position", 2 * beat}, {"bpm", 60.0}, {"ramp", true}});
+	run(client, "signature.add", {{"bar", 2}, {"numerator", 3}, {"denominator", 4}});
+	const ObjectId audioTrack =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "existing.wav")}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	const Json first = run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 48000}, {"offset", 0}, {"length", 24000}})
+						   .at("event");
+	const Json second = run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 120000}, {"offset", 0}, {"length", 24000}})
+							.at("event");
+	const ObjectId part =
+		run(client, "event.toPart", {{"events", {second.at("id")}}}).at("events").at(0).get<ObjectId>();
+	const Json lane =
+		run(client, "automationLane.add", {{"track", audioTrack}, {"target", {{"type", "volume"}}}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")},
+			{"points", {{{"position", 24000}, {"value", 0.0}}, {{"position", 48000}, {"value", -6.0}}}}});
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")}, {"trim", true}, {"points", {{{"position", 36000}, {"value", -3.0}}}}});
+	const ObjectId midiTrack = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const Json midiPart =
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 2 * beat}, {"length", 4 * beat}}).at("part");
+	run(client, "note.add",
+		{{"part", midiPart.at("id")},
+			{"notes", {{{"position", beat / 2}, {"length", beat}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const ObjectId markerTrack =
+		run(client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId pointMarker =
+		run(client, "marker.add", {{"track", markerTrack}, {"position", 120000}, {"name", "Point"}})
+			.at("marker")
+			.at("id")
+			.get<ObjectId>();
+	const ObjectId cycleMarker = run(client, "marker.add",
+		{{"track", markerTrack}, {"type", "cycle"}, {"position", 200000}, {"end", 300000}, {"name", "Cycle"}})
+									 .at("marker")
+									 .at("id")
+									 .get<ObjectId>();
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	run(client, "arranger.add", {{"position", 100000}, {"end", 200000}});
+	run(client, "track.add", {{"type", "transpose"}, {"timeBase", "musical"}});
+	run(client, "transpose.add", {{"position", 2 * beat}, {"value", 2}});
+	run(client, "track.add", {{"type", "chord"}, {"timeBase", "musical"}});
+	run(client, "chord.add", {{"position", 4 * beat}, {"chord", "C"}});
+	run(client, "chord.follow", {{"track", midiTrack}, {"mode", "chords"}, {"sync", "direct"}});
+	const int64_t cursor = 48000;
+	const int64_t left = 24000;
+	const int64_t right = 96000;
+	const int64_t punchIn = 36000;
+	const int64_t punchOut = 84000;
+	run(client, "transport.set",
+		{{"left", left}, {"right", right}, {"lockPunchToLocators", false}, {"punchInPosition", punchIn},
+			{"punchOutPosition", punchOut}});
+	run(client, "transport.locate", {{"position", cursor}});
+
+	const Json imported = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	REQUIRE(imported.at("events").size() == 1);
+	const Json moved = run(client, "project.get");
+	CHECK(moved.at("startTime").get<double>() == Approx(3600.0));
+	CHECK(moved.at("length").get<double>() == Approx(160.0));
+	CHECK(byId(moved.at("audioEvents"), imported.at("events")[0]).at("position") == 0);
+	// Events and parts, including an event in an audio part.
+	CHECK(byId(moved.at("audioEvents"), first.at("id")).at("position") == 48000 + shiftSamples);
+	CHECK(byId(moved.at("audioEvents"), second.at("id")).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("audioParts"), part).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("position") == (2 * beat) + shiftTicks);
+	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("notes")[0].at("position") == beat / 2);
+	// Automation, its trim curve and markers, both kinds.
+	const Json movedLane = byId(moved.at("automation"), lane.at("id"));
+	CHECK(movedLane.at("points")[0].at("position") == 24000 + shiftSamples);
+	CHECK(movedLane.at("points")[1].at("position") == 48000 + shiftSamples);
+	CHECK(movedLane.at("trim")[0].at("position") == 36000 + shiftSamples);
+	REQUIRE(moved.at("markers").size() == 2);
+	CHECK(byId(moved.at("markers"), pointMarker).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("markers"), cycleMarker).at("position") == 200000 + shiftSamples);
+	CHECK(byId(moved.at("markers"), cycleMarker).at("end") == 300000 + shiftSamples);
+	// Tempo and signature tracks: the ramp's new start point, the moved ramp, the signature bars.
+	const Json movedTempo = Json::array(
+		{{{"position", 0}, {"bpm", 120.0}, {"ramp", false}}, {{"position", shiftTicks}, {"bpm", 120.0}, {"ramp", true}},
+			{{"position", (2 * beat) + shiftTicks}, {"bpm", 60.0}, {"ramp", true}}});
+	CHECK(moved.at("tempoTrack") == movedTempo);
+	REQUIRE(moved.at("signatures").size() == 2);
+	CHECK(moved.at("signatures")[1].at("bar") == 52);
+	// The arranger, transpose and chord tracks and the chord follow's source.
+	const Json arranger = run(client, "arranger.get");
+	REQUIRE(arranger.at("events").size() == 1);
+	CHECK(arranger.at("events")[0].at("position") == 100000 + shiftSamples);
+	CHECK(arranger.at("events")[0].at("end") == 200000 + shiftSamples);
+	CHECK(run(client, "transpose.get").at("events")[0].at("position") == (2 * beat) + shiftTicks);
+	const Json chords = run(client, "chord.get");
+	CHECK(chords.at("events")[0].at("position") == (4 * beat) + shiftTicks);
+	REQUIRE(chords.at("follow").size() == 1);
+	CHECK(chords.at("follow")[0].at("source")[0].at("position") == (4 * beat) + shiftTicks);
+	// The transport's cursor, locators and punch points move with the content.
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("position") == cursor + shiftSamples);
+	CHECK(transport.at("left") == left + shiftSamples);
+	CHECK(transport.at("right") == right + shiftSamples);
+	CHECK(transport.at("punchInPosition") == punchIn + shiftSamples);
+	CHECK(transport.at("punchOutPosition") == punchOut + shiftSamples);
+
+	// One undo step puts the start, the length and all the content back.
+	run(client, "history.undo");
+	const Json undone = run(client, "project.get");
+	CHECK(undone.at("startTime").get<double>() == Approx(3700.0));
+	CHECK(undone.at("length").get<double>() == Approx(60.0));
+	REQUIRE(undone.at("audioEvents").size() == 2);
+	CHECK(byId(undone.at("audioEvents"), first.at("id")).at("position") == 48000);
+	CHECK(byId(undone.at("audioEvents"), second.at("id")).at("position") == 120000);
+	CHECK(byId(undone.at("audioParts"), part).at("position") == 120000);
+	CHECK(byId(undone.at("midiParts"), midiPart.at("id")).at("position") == 2 * beat);
+	const Json undoneLane = byId(undone.at("automation"), lane.at("id"));
+	CHECK(undoneLane.at("points")[0].at("position") == 24000);
+	CHECK(undoneLane.at("points")[1].at("position") == 48000);
+	CHECK(undoneLane.at("trim")[0].at("position") == 36000);
+	REQUIRE(undone.at("markers").size() == 2);
+	CHECK(byId(undone.at("markers"), pointMarker).at("position") == 120000);
+	CHECK(byId(undone.at("markers"), cycleMarker).at("position") == 200000);
+	CHECK(byId(undone.at("markers"), cycleMarker).at("end") == 300000);
+	const Json oldTempo = Json::array(
+		{{{"position", 0}, {"bpm", 120.0}, {"ramp", false}}, {{"position", 2 * beat}, {"bpm", 60.0}, {"ramp", true}}});
+	CHECK(undone.at("tempoTrack") == oldTempo);
+	REQUIRE(undone.at("signatures").size() == 2);
+	CHECK(undone.at("signatures")[1].at("bar") == 2);
+	const Json undoneArranger = run(client, "arranger.get");
+	CHECK(undoneArranger.at("events")[0].at("position") == 100000);
+	CHECK(undoneArranger.at("events")[0].at("end") == 200000);
+	CHECK(run(client, "transpose.get").at("events")[0].at("position") == 2 * beat);
+	const Json undoneChords = run(client, "chord.get");
+	CHECK(undoneChords.at("events")[0].at("position") == 4 * beat);
+	CHECK(undoneChords.at("follow")[0].at("source")[0].at("position") == 4 * beat);
+}
+
+TEST_CASE("aafFile.import shifts an inactive tempo map by the active tempo map's distance", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	constexpr gnubase::time::Ticks beat = gnubase::time::g_ticksPerQuarter;
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}, {"length", 60.0}});
+	// Fixed tempo mode at 120 BPM, with an inactive tempo track that starts at 60 and has an event at beat 8.
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", 8 * beat}, {"bpm", 90.0}, {"ramp", false}});
+	const ObjectId midiTrack = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const Json part =
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 8 * beat}, {"length", 2 * beat}}).at("part");
+	REQUIRE(run(client, "project.get").at("tempoTrackActive") == false);
+
+	// 100 s at the active 120 BPM are 200 beats, for the part and the inactive tempo event alike.
+	constexpr gnubase::time::Ticks shift = 200 * beat;
+	run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	const Json moved = run(client, "project.get");
+	CHECK(byId(moved.at("midiParts"), part.at("id")).at("position") == (8 * beat) + shift);
+	const Json expectedTempo = Json::array({{{"position", 0}, {"bpm", 60.0}, {"ramp", false}},
+		{{"position", (8 * beat) + shift}, {"bpm", 90.0}, {"ramp", false}}});
+	CHECK(moved.at("tempoTrack") == expectedTempo);
+}
+
+TEST_CASE("aafFile.import refuses to move the start while a track is frozen", "[integration]")
+{
+	const test::TempDir dir; // outlives the engine, which plays the freeze file
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	writeFile(dir.path() / "existing.wav", 96000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}});
+	const ObjectId audioTrack = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"name", "Drums"}})
+									.at("track")
+									.at("id")
+									.get<ObjectId>();
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "existing.wav")}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 0}, {"offset", 0}, {"length", 24000}});
+	run(client, "project.save", {{"path", utf8(dir.path() / "song.dawproject")}, {"embedMedia", false}});
+	const Json job = run(client, "track.freeze", {{"tracks", {audioTrack}}, {"tail", 0}});
+	REQUIRE(gnubase::test::waitForJob(client, job.at("job").at("id").get<uint64_t>()).at("state") == "done");
+
+	const Json before = run(client, "project.get");
 	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
-		ContainsSubstring("before the project's start"));
+		ContainsSubstring("Drums is frozen: unfreeze it"));
+	CHECK(run(client, "project.get") == before);
+}
+
+TEST_CASE("aafFile.import refuses to move the start while recording or counting in", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 30}});
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3700.0}});
+	run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const Json before = run(client, "project.get");
+
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("recording") == true);
+	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
+		ContainsSubstring("stop recording first"));
+	CHECK(run(client, "project.get") == before);
+	CHECK(run(client, "transport.get").at("recording") == true);
+	run(client, "transport.stop");
+
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}}}});
+	const Json beforeCountIn = run(client, "project.get");
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("countingIn") == true);
+	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
+		ContainsSubstring("stop recording first"));
+	CHECK(run(client, "project.get") == beforeCountIn);
+	run(client, "transport.stop");
 }
 
 TEST_CASE("aafFile.import reads pull-down from the timecode slot's edit rate, as the OMF reader does", "[integration]")
@@ -1407,4 +1704,512 @@ TEST_CASE("the AAF container reads a stream of many sectors and ends a directory
 		CHECK(file.child(file.root(), u"A") != nullptr);
 		CHECK(file.child(file.root(), u"nope") == nullptr);
 	}
+}
+
+namespace
+{
+	// The objects of a file that the export wrote: storages with their properties.
+	struct StoredObjects
+	{
+		struct Property
+		{
+			uint16_t form = 0;
+			std::vector<uint8_t> value;
+		};
+		aaf::cfb::File container;
+
+		explicit StoredObjects(const fs::path& file) : container(file) {}
+
+		std::vector<uint8_t> bytesOf(const aaf::cfb::Node& node) const
+		{
+			std::vector<uint8_t> bytes;
+			container.readStream(node, bytes);
+			return bytes;
+		}
+
+		static uint16_t u16(const std::vector<uint8_t>& bytes, size_t at)
+		{
+			return static_cast<uint16_t>(bytes.at(at) | (bytes.at(at + 1) << 8));
+		}
+
+		std::map<uint16_t, Property> propertiesOf(const aaf::cfb::Node& storage) const
+		{
+			const aaf::cfb::Node* stream = container.child(storage, u"properties");
+			REQUIRE(stream != nullptr);
+			const std::vector<uint8_t> bytes = bytesOf(*stream);
+			std::map<uint16_t, Property> properties;
+			size_t value = 4 + (size_t{6} * u16(bytes, 2));
+			for (size_t at = 4; at < 4 + (size_t{6} * u16(bytes, 2)); at += 6)
+			{
+				const auto from = bytes.begin() + static_cast<std::ptrdiff_t>(value);
+				properties[u16(bytes, at)] = {u16(bytes, at + 2), {from, from + u16(bytes, at + 4)}};
+				value += u16(bytes, at + 4);
+			}
+			CHECK(value == bytes.size());
+			return properties;
+		}
+
+		static std::u16string nameOf(const std::vector<uint8_t>& value)
+		{
+			std::u16string name;
+			for (size_t at = 0; at + 3 < value.size(); at += 2)
+				name.push_back(static_cast<char16_t>(u16(value, at)));
+			return name;
+		}
+
+		// Calls each with every property of an object and of the objects it owns.
+		void visit(const aaf::cfb::Node& storage,
+			const std::function<void(const aaf::cfb::Node&, uint16_t, const Property&)>& each) const
+		{
+			for (const auto& [pid, property] : propertiesOf(storage))
+			{
+				each(storage, pid, property);
+				if (property.form == g_sfStrongRef)
+				{
+					const aaf::cfb::Node* child = container.child(storage, nameOf(property.value));
+					REQUIRE(child != nullptr);
+					visit(*child, each);
+				}
+				else if (property.form == g_sfVector || property.form == g_sfSet)
+				{
+					const std::u16string name = nameOf(property.value);
+					for (int i = 0;; ++i)
+					{
+						char suffix[16];
+						std::snprintf(suffix, sizeof(suffix), "{%x}", static_cast<unsigned>(i));
+						const std::string narrow = suffix;
+						const aaf::cfb::Node* child =
+							container.child(storage, name + std::u16string(narrow.begin(), narrow.end()));
+						if (child == nullptr)
+							break;
+						visit(*child, each);
+					}
+				}
+			}
+		}
+	};
+
+	// An engine with clips of media files in a folder and linear audio tracks, which exports AAF files into it and
+	// imports them into another engine.
+	struct AafExport
+	{
+		test::TempDir dir;
+		Engine engine{gnubase::audio::makeBackends(), dir.path() / "settings"};
+		Client client{engine};
+		Engine importing{gnubase::audio::makeBackends(), dir.path() / "importing"};
+		Client reader{importing};
+
+		Json clip(const char* file, const char* name)
+		{
+			const Json media =
+				run(client, "media.add", {{"path", utf8(dir.path() / fs::u8path(file))}}).at("media").at("id");
+			return run(client, "clip.add", {{"media", media}, {"name", name}}).at("clip").at("id");
+		}
+
+		Json track(const char* name)
+		{
+			return run(client, "track.add", {{"type", "audio"}, {"name", name}, {"timeBase", "linear"}})
+				.at("track")
+				.at("id");
+		}
+
+		Json event(const Json& on, const Json& of, int64_t position, int64_t offset, int64_t length)
+		{
+			return run(client, "audioEvent.add",
+				{{"track", on}, {"clip", of}, {"position", position}, {"offset", offset}, {"length", length}})
+				.at("event")
+				.at("id");
+		}
+
+		// The events that aafFile.import makes of an exported file.
+		Json imported(const fs::path& file)
+		{
+			const Json result = run(reader, "aafFile.import", {{"file", utf8(file)}});
+			const Json project = run(reader, "project.get");
+			Json events = Json::array();
+			for (const Json& id : result.at("events"))
+				events.push_back(byId(project.at("audioEvents"), id));
+			return events;
+		}
+
+		// [position, offset, length] of the events the export of a track with options plays.
+		Json exported(const Json& track, Json options = Json::object())
+		{
+			const fs::path file = dir.path() / "out.aaf";
+			options["file"] = utf8(file);
+			options["tracks"] = Json::array({track});
+			if (!options.contains("embedMedia"))
+				options["embedMedia"] = false;
+			run(client, "aafFile.export", options);
+			Json events = Json::array();
+			for (const Json& found : imported(file))
+				events.push_back({found.at("position"), found.at("offset"), found.at("length")});
+			return events;
+		}
+	};
+}
+
+TEST_CASE("aafFile.export writes audio tracks into an AAF file that aafFile.import reads back", "[integration]")
+{
+	const bool embed = GENERATE(true, false);
+	INFO("embedMedia " << embed);
+	AafExport f;
+	writeFile(f.dir.path() / "kick drum.wav", 48000, 1);
+	writeFile(f.dir.path() / "snare.wav", 44100, 2, 44100.0);
+	const Json kick = f.clip("kick drum.wav", "Kick");
+	const Json snare = f.clip("snare.wav", "Snare");
+	const Json drums = f.track("Drums");
+	const Json other = f.track("Other");
+	const Json midi = run(f.client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	const Json faded = f.event(drums, kick, 48000, 4800, 24000);
+	run(f.client, "audioEvent.setFades",
+		{{"event", faded}, {"fadeIn", {{"length", 4800}, {"shape", "linear"}}},
+			{"fadeOut", {{"length", 2400}, {"shape", "equalPower"}}}});
+	run(f.client, "audioEvent.set", {{"event", faded}, {"volume", -6.0}});
+	f.event(drums, snare, 96000, 11025, 22050); // from a quarter of a second into the file at 44.1 kHz
+	const Json curve = f.event(other, kick, 0, 0, 48000);
+	run(f.client, "audioEvent.setVolumeCurve",
+		{{"event", curve}, {"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 24000}, {"volume", -12.0}}}}});
+	run(f.client, "project.set", {{"frameRate", "25"}, {"startTime", 3600.0}});
+
+	const fs::path file = f.dir.path() / "mix.aaf";
+	CHECK(run(f.client, "aafFile.export", {{"file", utf8(file)}, {"embedMedia", embed}}) ==
+		Json{{"tracks", 2}, {"events", 3}});
+	CHECK_THAT(reject(f.client, "aafFile.export", {{"file", utf8(file)}, {"tracks", {midi}}}),
+		ContainsSubstring("isn't an audio track"));
+
+	// Embedded media come from the AAF file, references lead to the files, also with a space in the name.
+	if (embed)
+	{
+		fs::remove(f.dir.path() / "kick drum.wav");
+		fs::remove(f.dir.path() / "snare.wav");
+	}
+	const Json listed = run(f.reader, "aafFile.tracks", {{"file", utf8(file)}});
+	CHECK(listed.at("tracks") ==
+		Json::parse(R"([{"name": "Drums", "type": "audio", "clips": 2}, {"name": "Other", "type": "audio",
+			"clips": 1}])"));
+	CHECK(listed.at("start") == "01:00:00:00");
+	CHECK(listed.at("framesPerSecond") == 25.0);
+	CHECK(listed.at("media") == 2);
+	CHECK(listed.at("embeddedMedia") == (embed ? 2 : 0));
+
+	const Json events = f.imported(file);
+	REQUIRE(events.size() == 3);
+	CHECK(events[0].at("position") == 48000);
+	CHECK(events[0].at("offset") == 4800);
+	CHECK(events[0].at("length") == 24000);
+	CHECK(events[0].at("fadeIn") == Json{{"length", 4800}, {"shape", "linear"}});
+	CHECK(events[0].at("fadeOut") == Json{{"length", 2400}, {"shape", "equalPower"}});
+	CHECK(events[0].at("volume").get<double>() == Approx(-6.0).margin(0.001));
+	CHECK(events[1].at("position") == 96000);
+	CHECK(events[1].at("offset") == 11025);
+	CHECK(events[1].at("length") == 22050);
+	CHECK(events[1].at("volume") == 0.0);
+	REQUIRE(events[2].at("volumeCurve").size() >= 2);
+	CHECK(events[2].at("volumeCurve")[0].at("volume").get<double>() == Approx(0.0).margin(0.001));
+	CHECK(events[2].at("volumeCurve")[1].at("position") == 24000);
+	CHECK(events[2].at("volumeCurve")[1].at("volume").get<double>() == Approx(-12.0).margin(0.001));
+
+	// Only what lies between the locators, moved to the file's start.
+	if (!embed)
+		CHECK(f.exported(drums, {{"range", {{"start", 60000}, {"end", 100800}}}}) ==
+			Json::parse("[[0, 16800, 12000], [36000, 11025, 4410]]"));
+	// A failed export leaves no file behind.
+	const fs::path failed = f.dir.path() / "failed.aaf";
+	fs::remove(f.dir.path() / "kick drum.wav");
+	CHECK_THAT(reject(f.client, "aafFile.export", {{"file", utf8(failed)}}), ContainsSubstring("kick drum"));
+	CHECK(!fs::exists(failed));
+}
+
+TEST_CASE("aafFile.export writes crossfades as transitions, a linear one as a dissolve", "[integration]")
+{
+	AafExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav", "Long");
+	const Json track = f.track("Tour");
+	const Json a = f.event(track, clip, 0, 0, 48000);
+	const Json b = f.event(track, clip, 40000, 0, 24000);
+	const fs::path file = f.dir.path() / "out.aaf";
+	const auto crossfaded = [&](const Json& options)
+	{
+		Json parameters = {{"from", a}, {"to", b}};
+		parameters.update(options);
+		run(f.client, "crossfade.set", parameters);
+		run(f.client, "aafFile.export", {{"file", utf8(file)}, {"embedMedia", false}});
+		const Json events = f.imported(file);
+		REQUIRE(events.size() == 2);
+		CHECK(events[0].at("length") == 48000);
+		CHECK(events[1].at("position") == 40000);
+		CHECK(events[1].at("crossfade").at("from") == events[0].at("id"));
+		return events[1].at("crossfade");
+	};
+	Json crossfade = crossfaded(Json::object());
+	CHECK(crossfade.at("mode") == "equalGain");
+	CHECK(crossfade.at("shape") == "linear");
+	CHECK(gnubase::engine::aaf::read(file).tracks.at(0).clips.at(1).dissolve);
+	crossfade = crossfaded({{"mode", "equalPower"}});
+	CHECK(crossfade.at("mode") == "equalPower");
+	CHECK(!gnubase::engine::aaf::read(file).tracks.at(0).clips.at(1).dissolve);
+	crossfade = crossfaded(
+		{{"mode", "custom"}, {"shape", "linear"}, {"outShape", "equalPower"}, {"length", 6000}, {"outLength", 4000}});
+	CHECK(crossfade.at("mode") == "custom");
+	CHECK(crossfade.at("length") == 6000);
+	CHECK(crossfade.at("outLength") == 4000);
+}
+
+TEST_CASE("aafFile.export writes muted events without volume with mutedEvents", "[integration]")
+{
+	AafExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav", "Long");
+	const Json track = f.track("Tour");
+	f.event(track, clip, 0, 0, 48000);
+	run(f.client, "audioEvent.set", {{"event", f.event(track, clip, 24000, 0, 48000)}, {"mute", true}});
+	const Json muted = {{"mutedEvents", true}};
+	const auto volumes = [&f]
+	{
+		Json found = Json::array();
+		for (const Json& event : f.imported(f.dir.path() / "out.aaf"))
+			found.push_back(event.at("volume").get<double>());
+		return found;
+	};
+	CHECK(f.exported(track) == Json::parse("[[0, 0, 48000]]"));
+	// Treated as deleted, a muted event doesn't hide the one behind it.
+	CHECK(f.exported(track, muted) == Json::parse("[[0, 0, 48000], [48000, 24000, 24000]]"));
+	CHECK(volumes() == Json{0.0, -144.0});
+	run(f.client, "settings.set", {{"key", "editing.treatMutedAudioLikeDeleted"}, {"value", false}});
+	CHECK(f.exported(track, muted) == Json::parse("[[0, 0, 24000], [24000, 0, 48000]]"));
+	CHECK(volumes() == Json{0.0, -144.0});
+	// Moved to a frame (of 1920 samples), an audible event shortens the muted one before it, which it would overlap,
+	// and keeps its start. A muted one with nothing left is left out.
+	run(f.client, "project.set", {{"frameRate", "25"}});
+	const Json frames = {{"mutedEvents", true}, {"quantizeToFrames", true}};
+	const Json before = f.track("Muted before");
+	run(f.client, "audioEvent.set", {{"event", f.event(before, clip, 0, 0, 48000)}, {"mute", true}});
+	f.event(before, clip, 47000, 1000, 24000);
+	CHECK(f.exported(before, frames) == Json::parse("[[0, 0, 46080], [46080, 1000, 24000]]"));
+	CHECK(volumes() == Json{-144.0, 0.0});
+	const Json shorter = f.track("Muted within the frame");
+	run(f.client, "audioEvent.set", {{"event", f.event(shorter, clip, 46500, 0, 10000)}, {"mute", true}});
+	f.event(shorter, clip, 47000, 1000, 24000);
+	CHECK(f.exported(shorter, frames) == Json::parse("[[46080, 1000, 24000]]"));
+}
+
+TEST_CASE("aafFile.export describes AIFF files and WAV files with long chunks by their headers", "[integration]")
+{
+	const bool aiff = GENERATE(true, false);
+	const bool embed = GENERATE(true, false);
+	INFO("AIFF " << aiff << ", embedMedia " << embed);
+	AafExport f;
+	const std::string name = aiff ? "horn.aif" : "horn.wav";
+	const fs::path horn = f.dir.path() / name;
+	writeFile(horn, 48000, 1, 48000.0, aiff ? AudioFormat::Aiff : AudioFormat::Wav);
+	if (!aiff)
+	{
+		// A chunk of more than 64 KiB, which a property can't hold, before the samples.
+		std::vector<uint8_t> bytes = fileBytes(horn);
+		constexpr uint32_t size = 70000;
+		std::vector<uint8_t> chunk{'J', 'U', 'N', 'K'};
+		for (unsigned shift = 0; shift < 32; shift += 8)
+			chunk.push_back(static_cast<uint8_t>(size >> shift));
+		chunk.resize(8 + size);
+		bytes.insert(bytes.begin() + 12, chunk.begin(), chunk.end());
+		const auto form = static_cast<uint32_t>(bytes.size() - 8);
+		for (unsigned i = 0; i < 4; ++i)
+			bytes[4 + i] = static_cast<uint8_t>(form >> (8 * i));
+		std::ofstream(horn, std::ios::binary)
+			.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+	}
+	const Json track = f.track("Brass");
+	f.event(track, f.clip(name.c_str(), "Horn"), 0, 4800, 24000);
+	CHECK(f.exported(track, {{"embedMedia", embed}}) == Json::parse("[[0, 4800, 24000]]"));
+	// The media file that the import found or wrote is the exported one, with its extension.
+	const fs::path found = fs::u8path(run(f.reader, "project.get").at("media").at(0).at("path").get<std::string>());
+	CHECK(fs::equivalent(found, horn) == !embed);
+	CHECK(found.extension() == horn.extension());
+	CHECK(fileBytes(found) == fileBytes(horn));
+
+	// The descriptor's Summary: the header with the chunks that say how the samples are stored, up to the samples.
+	const StoredObjects stored(f.dir.path() / "out.aaf");
+	std::vector<std::string> summaries;
+	stored.visit(stored.container.root(),
+		[&](const aaf::cfb::Node& storage, uint16_t pid, const StoredObjects::Property& property)
+		{
+			if (pid != (aiff ? g_pidAifcSummary : g_pidWavSummary))
+				return;
+			CHECK(storage.clsid == (aiff ? g_clsAifcDescriptor : g_clsWavDescriptor));
+			summaries.emplace_back(property.value.begin(), property.value.end());
+		});
+	REQUIRE(summaries.size() == 1);
+	const std::string& summary = summaries.front();
+	REQUIRE(summary.size() > 20);
+	CHECK(summary.size() < 200);
+	CHECK(summary.substr(0, 4) == (aiff ? "FORM" : "RIFF"));
+	CHECK(summary.find(aiff ? "COMM" : "fmt ") != std::string::npos);
+	CHECK(summary.substr(summary.size() - 8, 4) == (aiff ? "SSND" : "data"));
+}
+
+TEST_CASE("aafFile.export writes names with any characters", "[integration]")
+{
+	AafExport f;
+	// Not next to the AAF file, where the import would find it without the path of its URL.
+	const char* path = "Kl\u00e4nge/Bl\u00e4ser \u65e5\u672c \U0001d11e.wav";
+	const fs::path horn = f.dir.path() / fs::u8path(path);
+	writeFile(horn, 48000);
+	const std::string trackName = "Gr\u00fc\u00dfe \u65e5\u672c \U0001d11e";
+	const std::string clipName = "Fanf\u00e4r\u00e9 \U0001d11e";
+	const Json track = f.track(trackName.c_str());
+	f.event(track, f.clip(path, clipName.c_str()), 0, 0, 24000);
+	const fs::path file = f.dir.path() / "out.aaf";
+	run(f.client, "aafFile.export", {{"file", utf8(file)}, {"embedMedia", false}});
+	CHECK(run(f.reader, "aafFile.tracks", {{"file", utf8(file)}}).at("tracks").at(0).at("name") == trackName);
+	const Json events = f.imported(file);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("name") == clipName);
+	const Json project = run(f.reader, "project.get");
+	CHECK(project.at("tracks").at(0).at("name") == trackName);
+	CHECK(fs::equivalent(fs::u8path(project.at("media").at(0).at("path").get<std::string>()), horn));
+}
+
+TEST_CASE("aafFile.tracks shows a drop-frame timecode, and none for a file without one", "[integration]")
+{
+	AafExport f;
+	f.track("Tour");
+	run(f.client, "project.set", {{"frameRate", "29.97dfps"}, {"startTime", 3600.0}});
+	const fs::path file = f.dir.path() / "drop.aaf";
+	run(f.client, "aafFile.export", {{"file", utf8(file)}});
+	Json listed = run(f.reader, "aafFile.tracks", {{"file", utf8(file)}});
+	CHECK(listed.at("start") == "01:00:00;00");
+	CHECK(listed.at("framesPerSecond") == 29.97);
+
+	AafFile bare;
+	const uint32_t mix = bare.composition(1, "Mix");
+	const uint32_t track = bare.addSlot(mix, "Tour", 48000);
+	bare.setSegment(track, bare.sequence(track, "seq", g_dataSound, 0));
+	const fs::path untimed = f.dir.path() / "untimed.aaf";
+	bare.finish(untimed);
+	listed = run(f.reader, "aafFile.tracks", {{"file", utf8(untimed)}});
+	CHECK(listed.at("tracks").size() == 1);
+	CHECK(!listed.contains("start"));
+	CHECK(!listed.contains("framesPerSecond"));
+}
+
+TEST_CASE("aafFile.export copies, consolidates and converts media files and moves clips to frames", "[integration]")
+{
+	AafExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json track = f.track("Tour");
+	f.event(track, f.clip("long.wav", "Long"), 1000, 24000, 24000);
+	const fs::path media = f.dir.path() / "out Media";
+
+	// With handles of a tenth of a second, into the folder next to the AAF file.
+	CHECK(f.exported(track, {{"consolidate", true}, {"handleLength", 100}, {"sampleSize", 24}}) ==
+		Json::parse("[[1000, 4800, 24000]]"));
+	const auto portion = AudioFileReader::open(utf8(media / "long.wav"));
+	CHECK(portion->info().frames == 24000 + 9600);
+	CHECK(portion->info().sampleFormat == SampleFormat::Int24);
+	// Copies of the whole files, into a chosen folder.
+	CHECK(f.exported(track, {{"copyMedia", true}, {"mediaFolder", utf8(f.dir.path() / "copies")}}) ==
+		Json::parse("[[1000, 24000, 24000]]"));
+	CHECK(fileBytes(f.dir.path() / "copies" / "long.wav") == fileBytes(f.dir.path() / "long.wav"));
+	// A frame at 25 frames per second has 1920 samples.
+	run(f.client, "project.set", {{"frameRate", "25"}});
+	CHECK(f.exported(track, {{"quantizeToFrames", true}}) == Json::parse("[[1920, 24000, 24000]]"));
+}
+
+TEST_CASE("an exported AAF file defines what it refers to, in a container other programs can read", "[integration]")
+{
+	AafExport f;
+	writeFile(f.dir.path() / "long.wav", 96000, 1);
+	const Json clip = f.clip("long.wav", "Long");
+	const Json track = f.track("Tour");
+	for (int64_t i = 0; i < 300; ++i) // enough storages for several levels of the directory's trees and FAT sectors
+		run(f.client, "audioEvent.set", {{"event", f.event(track, clip, i * 200, i, 100)}, {"volume", -i % 7}});
+	const fs::path file = f.dir.path() / "out.aaf";
+	run(f.client, "aafFile.export", {{"file", utf8(file)}});
+	CHECK(f.imported(file).size() == 300);
+
+	// The definitions that weak references name: a set for each path in the root's "referenced properties", with the
+	// keys in the set's index, and every weak reference in the header's objects names one of them.
+	const StoredObjects stored(file);
+	const aaf::cfb::File& container = stored.container;
+	const aaf::cfb::Node* paths = container.child(container.root(), u"referenced properties");
+	REQUIRE(paths != nullptr);
+	const std::vector<uint8_t> table = stored.bytesOf(*paths);
+	std::vector<std::string> targets; // the bytes of each set's index
+	const aaf::cfb::Node* at = &container.root();
+	std::string index;
+	for (size_t i = 7; i < table.size(); i += 2)
+	{
+		if (StoredObjects::u16(table, i) == 0)
+		{
+			targets.push_back(index);
+			at = &container.root();
+			continue;
+		}
+		const StoredObjects::Property property = stored.propertiesOf(*at).at(StoredObjects::u16(table, i));
+		const std::u16string name = StoredObjects::nameOf(property.value);
+		if (property.form == g_sfStrongRef)
+		{
+			at = container.child(*at, name);
+			REQUIRE(at != nullptr);
+			continue;
+		}
+		const aaf::cfb::Node* stream = container.child(*at, name + u" index");
+		REQUIRE(stream != nullptr);
+		const std::vector<uint8_t> bytes = stored.bytesOf(*stream);
+		index.assign(bytes.begin(), bytes.end());
+	}
+	CHECK(targets.size() == StoredObjects::u16(table, 1));
+	int references = 0;
+	stored.visit(container.root(),
+		[&](const aaf::cfb::Node& /*storage*/, uint16_t pid, const StoredObjects::Property& property)
+		{
+			if (property.form != g_sfWeakRef)
+				return;
+			++references;
+			const std::string key(property.value.begin() + 5, property.value.end());
+			INFO("property " << pid);
+			CHECK(targets.at(StoredObjects::u16(property.value, 0)).find(key) != std::string::npos);
+		});
+	CHECK(references > 1000);
+
+#ifdef _WIN32
+	// Windows' own reader of these containers finds the storages by the order of the directory's trees.
+	IStorage* storage = nullptr;
+	REQUIRE(StgOpenStorageEx(file.c_str(), STGM_READ | STGM_SHARE_DENY_WRITE, STGFMT_STORAGE, 0, nullptr, nullptr,
+				IID_IStorage, reinterpret_cast<void**>(&storage)) == S_OK);
+	size_t found = 0;
+	const std::function<void(IStorage&)> open = [&](IStorage& parent)
+	{
+		IEnumSTATSTG* entries = nullptr;
+		REQUIRE(parent.EnumElements(0, nullptr, 0, &entries) == S_OK);
+		for (STATSTG entry{}; entries->Next(1, &entry, nullptr) == S_OK;)
+		{
+			const std::wstring name = entry.pwcsName;
+			CoTaskMemFree(entry.pwcsName);
+			++found;
+			if (entry.type == STGTY_STORAGE)
+			{
+				IStorage* child = nullptr;
+				REQUIRE(parent.OpenStorage(
+							name.c_str(), nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, nullptr, 0, &child) == S_OK);
+				open(*child);
+				child->Release();
+				continue;
+			}
+			IStream* child = nullptr;
+			REQUIRE(parent.OpenStream(name.c_str(), nullptr, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &child) == S_OK);
+			std::vector<char> bytes(entry.cbSize.LowPart);
+			ULONG read = 0;
+			CHECK(child->Read(bytes.data(), entry.cbSize.LowPart, &read) == S_OK);
+			CHECK(read == entry.cbSize.LowPart);
+			child->Release();
+		}
+		entries->Release();
+	};
+	open(*storage);
+	storage->Release();
+	CHECK(found > 1000);
+#endif
 }

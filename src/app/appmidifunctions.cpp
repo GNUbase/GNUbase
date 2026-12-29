@@ -600,8 +600,8 @@ namespace gnubase::app
 
 		// Freeze MIDI Modifiers (p. 1103, #737) of the selected MIDI and instrument tracks.
 		m_keys.add({"midi.freezeModifiersSelected",
-			"Writes the MIDI modifiers, MIDI inserts, program and bank of the selected MIDI and instrument tracks into "
-			"their parts' events and sets them back.",
+			"Writes the MIDI modifiers, MIDI inserts, program, bank and delay of the selected MIDI and instrument "
+			"tracks into their parts' events and sets them back.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				if (Json tracks = selectedNoteTracks(); !tracks.empty())
@@ -818,6 +818,18 @@ namespace gnubase::app
 	{
 		ui::KeyEditor* keys = keyEditorOf(zone);
 		ui::ListEditor* list = keys == nullptr ? listEditorOf(zone) : nullptr;
+		if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+		{
+			if (id == "tool.combineSelectionTools")
+				return EditorCommand{true, [audio] { audio->toggleCombineSelection(); }};
+			if (id.rfind("tool.", 0) == 0)
+			{
+				const std::string name = id.substr(5);
+				if (name != "next" && name != "previous" && !ui::audioPartToolFromName(name))
+					return EditorCommand{false, {}};
+				return EditorCommand{true, [audio, name] { audio->chooseTool(name); }};
+			}
+		}
 		if (keys == nullptr && list == nullptr)
 			return std::nullopt;
 		const bool selection = keys != nullptr ? keys->hasSelection() : list->hasSelection();

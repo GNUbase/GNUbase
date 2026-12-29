@@ -8,6 +8,7 @@
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
+#include "ui/modulation.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
@@ -176,6 +177,8 @@ namespace gnubase::ui
 		std::function<void(const Mixer& from, const std::vector<uint64_t>& tracks)> selected;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
+		// What the modulation connections of effects' control panels open (reference manual pp. 1073-1074).
+		ModulatorActions modulators;
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
 		// its own.
 		std::shared_ptr<engine::Json> snapshotRecall;
@@ -256,6 +259,8 @@ namespace gnubase::ui
 		// The channel settings window's: shows the track's channel, or nothing for a track without one.
 		void showTrack(uint64_t track);
 		uint64_t track() const { return m_track; }
+		// Shows the control panel of an insert slot, e.g. for Open Destination of a modulation connection.
+		void openInsertPanel(uint64_t slot);
 		// Whether it follows the Edit Channel Settings buttons and the track selection (on by default).
 		bool follows() const { return m_follows; }
 		// Recall Snapshot x (reference manual p. 452) as the mixer's toolbar recalls it, with its selected channels.
@@ -301,6 +306,8 @@ namespace gnubase::ui
 		void sendMenuClick(bool addEffect);
 		void showDirectRoutingMenu(Rml::Element& section);
 		void showPannerMenu(Rml::Element& control);
+		// Assign to Modulator (reference manual p. 1072) in the context menu that a press on a control opens.
+		void showModulatorMenu(Rml::Element& pressed);
 		// The channels Copy and Paste of the Functions menu work on, in the mixer's order: the selected ones, or the
 		// channel settings window's, with settings to copy (not MIDI or VCA channels or busses). showFunctions
 		// disables those and the menu's Save and Load Selected Channels while there are none.
@@ -326,6 +333,15 @@ namespace gnubase::ui
 		const PendingClick* pendingClick(uint64_t channel, const std::string& control) const;
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
+		// The strip's processing and send sections, empty, with their controls' markup by section in contents. A
+		// section gets them in fillSections once it is shown: RmlUi updates, styles and lays out hidden elements too,
+		// so controls nobody sees would cost every frame time (#3177). sectionsWait tells whether a shown one waits.
+		std::string stripSections(const MixerChannel& channel, std::map<std::string, std::string>& contents) const;
+		bool sectionsWait() const;
+		void fillSections(Rml::Element& strip, const MixerChannel& channel);
+		// The context menu with Assign to Modulator for the controls that modulators move, of a strip or a section just
+		// filled, where they have no menu of their own.
+		static void addModulatorMenus(Rml::Element& within, const MixerChannel& channel);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
 		// A strip's fader and one of its toggles, as the automation plays them if it does.
 		void showFader(Rml::Element& strip, const MixerChannel& channel);
@@ -552,7 +568,8 @@ namespace gnubase::ui
 		int m_historyDragTo = 0;
 		float m_historyMouse = 0.0F;
 		std::vector<float> m_historyMiddles;
-		std::map<uint64_t, Rml::Element*> m_stripOf; // by channel id, while m_strips lives
+		std::map<uint64_t, Rml::Element*> m_stripOf;          // by channel id, while m_strips lives
+		std::map<uint64_t, std::set<std::string>> m_unfilled; // the sections still without controls, by channel id
 		MeterReader& m_meterReader;
 		std::shared_ptr<std::vector<uint64_t>> m_metered; // the channels whose strips have meters
 		bool m_loading = false;
@@ -634,6 +651,7 @@ namespace gnubase::ui
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
+		std::map<std::string, std::unique_ptr<ModulatorMenu>> m_modulatorMenus; // by the context menu they are in
 		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
 			{
 				if (m_actions.openDevicePanel)

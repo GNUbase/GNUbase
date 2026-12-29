@@ -115,6 +115,8 @@ the edits of several parts go in one `history.transaction`.
     button.key-auto-scroll            Auto-Scroll; .checked while on, .suspended while editing suspends it; the arrow
                                       beside it (.key-auto-scroll-settings) opens #key-auto-scroll-menu with
                                       menuitem[auto-scroll=page|stationary|suspend] (not in the in-place editor)
+    button.key-link-cursors           Link Project and Lower Zone Editor Cursors; .checked while on, disabled while
+                                      the independent track loop is on (lower zone only)
     button.key-input[setting=showExpression|expressionDoubleClick]
                                       Show Note Expression Data and Double-Click Opens Note Expression Editor
                                       (not in the drum editor); .checked while on
@@ -195,18 +197,24 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   own from the themes. Lines closer than 6 dp are left out as the zoom goes out: a bar's grid steps, then its beats,
   then all bar lines but every second, fourth and so on, counted from the project's first bar as the ruler labels them,
   so that scrolling moves none to another bar. The controller lanes show the same lines. The in-place editor's lie on
-  the project window's timeline.
+  the project window's timeline. With snap's `clickPatternEmphasis` (the ruler context menu's Use Metronome Click
+  Pattern Level for Grid Line Emphasis, p. 320, [snap.md](snap.md)), the lines on a metronome click move to
+  `.grid-accents.accent-1` to `accent-4` by the click's accent, from the signature event's own pattern, the signature's
+  or the default one; lines between clicks and on muted clicks stay plain, and lines that aren't drawn aren't emphasized
+  either. With Use Snap from Drum Map each row shows the accented lines of its own grid. The editor reads the patterns
+  from `project.get` and follows `metronome.changed` and `snap.changed`.
 - **Ruler** (#2883, pp. 313-315, 1132-1133; `ui/editorruler.h`): over the note display, in the editor's time format
-  (`timeFormat`), which its arrow button and a right click in it, also on a locator or a part border, pick; with Ctrl (Cmd) the format picked is the
-  project's primary one too. A click in its lower half sets the project cursor and a drag from there down or up zooms in
-  or out around the press. Its upper half shows the locator range with a handle for each locator: a drag beside the range
-  defines it, a drag of a handle moves that locator, also past the other one, a drag inside the range moves it, and a
-  click inside it switches cycle mode; Ctrl (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one,
-  and both keys and a click both. As in the project window's ruler, a press there is a drag once it moved 3 dp, and one
-  with both ends at the same position defines no range. A drag sends its `transport.set` when it is released. While the
-  project's Snap is on (`snap.set`), the cursor and the locators snap to the editor's grid. The locator range also shows
-  across the note display while Show Part Borders is off
-  (p. 313).
+  (`timeFormat`), which its arrow button and a right click in it, also on a locator or a part border, pick; with Ctrl
+  (Cmd) the format picked is the project's primary one too, and Use Metronome Click Pattern Level for Grid Line Emphasis
+  sets snap's `clickPatternEmphasis`, checked while it is on (p. 320, [snap.md](snap.md)). A click in its lower half
+  sets the project cursor and a drag from there down or up zooms in or out around the press. Its upper half shows the
+  locator range with a handle for each locator: a drag beside the range defines it, a drag of a handle moves that
+  locator, also past the other one, a drag inside the range moves it, and a click inside it switches cycle mode; Ctrl
+  (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one, and both keys and a click both. As in
+  the project window's ruler, a press there is a drag once it moved 3 dp, and one with both ends at the same position
+  defines no range. A drag sends its `transport.set` when it is released. While the project's Snap is on (`snap.set`),
+  the cursor and the locators snap to the editor's grid. The locator range also shows across the note display while Show
+  Part Borders is off (p. 313).
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
   a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
 - **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes
@@ -216,6 +224,14 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   or on a controller lane while playing suspends it until playback stops or a click on the button. `F`
   (`view.autoScroll`) switches it in the focused editor. The key, drum and audio part editors share their state, apart
   from the project window's, in the user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
+- **Link Project and Lower Zone Editor Cursors** (p. 89): in the lower zone (not the editor window or the in-place
+  editor), the key and drum editor's `.key-link-cursors` button and the Edit command `edit.linkProjectCursors`, without
+  a default key, link the editor's zoom and visible stretch with the project window's event display. Turning it on shows
+  the project window's stretch; a zoom or scroll in either view then moves the other's, as far as the editor's parts go.
+  The project window's view stays where the user put it when the editor shows another part, or a part is moved or
+  lengthened or gets border room: the editor takes the project window's stretch instead, as far as its parts allow. The
+  ruler's time format stays the editor's own. With Independent Track Loop on the button is disabled and the link turns
+  off (pp. 89, 1192). It adds no undo step.
 - **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
   ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
   parts' range and at least four quarters, and the notes of the other parts are grayed out (`.other-part`), without
@@ -407,16 +423,18 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
 
 ## Checks
 
-- `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a bar;
-  the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
-  with another grid and signature, and per sound in the drum editor; the drumstick and the draw tool on the lanes in 7/8
-  with a grid of quarters; the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the
-  zoom history, bar numbers and time format menu in both editors; each gesture on the locators, a click that slips by
-  less than a drag, cycle mode, a reversed range and following the transport; the project cursor in both editors, after
-  a tempo change, zoomed, scrolled and during playback, Auto-Scroll off, in both modes, suspended by a press in the note
-  display and on a lane, with F and after a restart; the part borders dragged and undone, a note drawn in the added
-  stretch, a locked part and track, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden
-  image of all of it.
+- `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a
+  bar; the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed,
+  scrolled, with another grid and signature, and per sound in the drum editor; the key and drum editors' ruler menu item
+  for grid line emphasis and the lines on metronome clicks taking their click's accent in the note display and the
+  controller lanes, from the default pattern, a pattern with a muted click, the signature's changes and another client's
+  setting, and the rows of their own snaps; the drumstick and the draw tool on the lanes in 7/8 with a grid of quarters;
+  the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the zoom history, bar numbers
+  and time format menu in both editors; each gesture on the locators, a click that slips by less than a drag, cycle
+  mode, a reversed range and following the transport; the project cursor in both editors, after a tempo change, zoomed,
+  scrolled and during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane,
+  with F and after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part and
+  track, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
   `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
   editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,
@@ -545,3 +563,9 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   project cursor; the note context menu's items show their keys; Edit > Cut, Copy and Paste are disabled for the
   focused key editor without selected notes or, for Paste, without notes to paste or an editable part at the project
   cursor.
+
+- `tests/midieditorkeys_ui_tests.cpp`: Link Project and Lower Zone Editor Cursors in the lower zone's key and drum
+  editors, linking the project window's and the editor's stretch through zoom and scroll in either, the Edit command,
+  Independent Track Loop turning it off and disabling it, and no button in the editor window; and with the link on,
+  selecting another part and moving and lengthening the shown part leave the project window's start and visible length
+  alone while the editor shows the project window's stretch as far as its part allows.

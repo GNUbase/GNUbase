@@ -213,6 +213,26 @@ TEST_CASE("the drag delay and Constraint Direction are preferences", "[unit]")
 	CHECK(entryOf(list, "ui.toolModifiers").at("preference") == true);
 }
 
+TEST_CASE("the Control Room preferences are preferences with their defaults", "[unit]")
+{
+	const test::TempDir dir;
+	engine::Engine engine(audio::makeBackends(), dir.path());
+	engine::Client client(engine);
+	const Json list = run(client, "settings.list");
+	for (const auto& [key, fallback] : {std::pair{"audio.controlRoomExclusiveMonitorPorts", false},
+			 std::pair{"audio.controlRoomPhonesPreview", false}, std::pair{"audio.controlRoomShowVolume", true}})
+	{
+		INFO(key);
+		const Json entry = entryOf(list, key);
+		CHECK(entry.at("preference") == true);
+		CHECK(entry.at("schema").at("type") == "boolean");
+		CHECK(entry.at("default") == fallback);
+		CHECK(setting(client, key) == fallback);
+		run(client, "settings.set", {{"key", key}, {"value", !fallback}});
+		CHECK(setting(client, key) == !fallback);
+	}
+}
+
 TEST_CASE("Playback Toggle Triggers Local Preview is a preference, on by default", "[unit]")
 {
 	const test::TempDir dir;
@@ -699,10 +719,11 @@ TEST_CASE("the MIDI file export options are preferences, saved and restored", "[
 	const Json defaults = {{"midi.exportType0", false}, {"midi.exportResolution", 480},
 		{"midi.exportLocatorRange", false}, {"midi.exportMarkers", true}, {"midi.exportInspectorPatch", true},
 		{"midi.exportInspectorVolumePan", true}, {"midi.exportAutomation", true}, {"midi.exportInserts", true},
-		{"midi.exportSends", true}};
+		{"midi.exportSends", true}, {"midi.exportDelay", true}};
 	const Json changed = {{"midi.exportType0", true}, {"midi.exportResolution", 960}, {"midi.exportLocatorRange", true},
 		{"midi.exportMarkers", false}, {"midi.exportInspectorPatch", false}, {"midi.exportInspectorVolumePan", false},
-		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false}};
+		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false},
+		{"midi.exportDelay", false}};
 	{
 		engine::Engine engine(audio::makeBackends(), dir.path());
 		engine::Client client(engine);

@@ -19,6 +19,7 @@
 #include <csignal>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -29,6 +30,7 @@
 #include <windows.h>
 
 #include <commctrl.h>
+#include <dwmapi.h>
 #endif
 
 namespace gnubase::ui
@@ -54,6 +56,14 @@ namespace gnubase::ui
 #endif
 			g_signalQuit = 1;
 		}
+
+#ifdef _WIN32
+		HWND nativeWindow(SDL_Window* window)
+		{
+			return static_cast<HWND>(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+		}
+#endif
 
 		void installSignalHandlers()
 		{
@@ -301,6 +311,9 @@ namespace gnubase::ui
 		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 		// On Windows, mouse pointers with pictures for several scales show the one for the monitor's scale.
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
+		// The click that gives a window the keyboard focus also acts on what is under it. SDL throws it away by
+		// default.
+		SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
 		m_windowPositionsKnown = std::string(driver()) != "wayland";
@@ -320,6 +333,7 @@ namespace gnubase::ui
 		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
+		m_icon.reset();
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 
@@ -381,6 +395,19 @@ namespace gnubase::ui
 		return SDL_ShowMessageBox(&box, &chosen) ? chosen : -1;
 	}
 
+	void SdlWindowSystem::DestroySurface::operator()(SDL_Surface* surface) const
+	{
+		SDL_DestroySurface(surface);
+	}
+
+	bool SdlWindowSystem::loadIcon(const std::filesystem::path& file)
+	{
+		m_icon.reset(SDL_LoadPNG(file.u8string().c_str()));
+		if (m_icon == nullptr)
+			logging::warning("Cannot load the program icon {}: {}", file.u8string(), SDL_GetError());
+		return m_icon != nullptr;
+	}
+
 	std::vector<Display> SdlWindowSystem::displays() const
 	{
 		std::vector<Display> result;
@@ -431,6 +458,8 @@ namespace gnubase::ui
 			throw sdlError("SDL cannot open a window");
 		const WindowId id = SDL_GetWindowID(window);
 		m_textInputs[id] = std::make_unique<SdlTextInput>(window);
+		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
+			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		return id;
 	}
 
@@ -692,8 +721,7 @@ namespace gnubase::ui
 	{
 #ifdef _WIN32
 		// Show Menu Bar in the title bar's context menu, the system menu (reference manual p. 55).
-		auto* hwnd = static_cast<HWND>(SDL_GetPointerProperty(
-			SDL_GetWindowProperties(sdlWindow(window)), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+		HWND hwnd = nativeWindow(sdlWindow(window));
 		HMENU menu = hwnd != nullptr ? GetSystemMenu(hwnd, FALSE) : nullptr;
 		if (menu == nullptr)
 			return;
@@ -790,6 +818,56 @@ namespace gnubase::ui
 			return;
 		if (!(maximized ? SDL_MaximizeWindow(sdl) : SDL_RestoreWindow(sdl)))
 			logging::warning("SDL cannot maximize or restore a window: {}", SDL_GetError());
+	}
+
+	bool SdlWindowSystem::covered(WindowId window, [[maybe_unused]] const Rect& area) const
+	{
+		SDL_Window* sdl = sdlWindow(window);
+		const bool minimized = sdl == nullptr || (SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0;
+#ifdef _WIN32
+		if (minimized)
+			return true;
+		struct Search
+		{
+			HWND own = nullptr;
+			RECT area = {};
+			std::set<HWND> others;
+			bool covered = false;
+		} search;
+		search.own = nativeWindow(sdl);
+		search.area = {area.x, area.y, area.x + area.width, area.y + area.height};
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		for (int i = 0; i < count; ++i)
+		{
+			// Hidden windows, as the UI tests', are only in front of each other.
+			const SDL_WindowFlags flags = SDL_GetWindowFlags(windows[i]);
+			if ((flags & SDL_WINDOW_MINIMIZED) == 0 && ((flags ^ SDL_GetWindowFlags(sdl)) & SDL_WINDOW_HIDDEN) == 0)
+				search.others.insert(nativeWindow(windows[i]));
+		}
+		SDL_free(windows);
+		// From the front to the back, until the window itself.
+		EnumWindows(
+			[](HWND each, LPARAM parameter) -> BOOL
+			{
+				auto& search = *reinterpret_cast<Search*>(parameter);
+				if (each == search.own)
+					return FALSE;
+				if (search.others.count(each) == 0)
+					return TRUE;
+				// Without the invisible borders, which overlap a window beside it.
+				RECT bounds = {};
+				if (FAILED(DwmGetWindowAttribute(each, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
+					GetWindowRect(each, &bounds);
+				RECT common = {};
+				search.covered = IntersectRect(&common, &bounds, &search.area) != FALSE;
+				return search.covered ? FALSE : TRUE;
+			},
+			reinterpret_cast<LPARAM>(&search));
+		return search.covered;
+#else
+		return minimized;
+#endif
 	}
 
 	void SdlWindowSystem::raise(WindowId window)
@@ -978,6 +1056,11 @@ namespace gnubase::ui
 			closed.error = std::move(result->error);
 			return closed;
 		}
+		// Joystick events wake the shell so that the joysticks are read in its next step.
+		if (event.type == SDL_EVENT_JOYSTICK_AXIS_MOTION || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN ||
+			event.type == SDL_EVENT_JOYSTICK_BUTTON_UP || event.type == SDL_EVENT_JOYSTICK_ADDED ||
+			event.type == SDL_EVENT_JOYSTICK_REMOVED)
+			return WindowEvent{WindowEventKind::Wake};
 
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;
@@ -1085,6 +1168,13 @@ namespace gnubase::ui
 			{
 				m_altHeldOnGaining = 0;
 				return std::nullopt;
+			}
+			// A button goes down where the event says, not where the mouse was seen last: macOS sends no motion for a
+			// click on a window that stays behind another, and a drag must not start from the old position.
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+			{
+				const Point at = pixelsOf(window, event.button.x, event.button.y);
+				target->second->ProcessMouseMove(at.x, at.y, RmlSDL::GetKeyModifierState());
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
 				m_leftHeld.insert(id);

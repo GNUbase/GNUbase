@@ -38,6 +38,16 @@ namespace gnubase::ui
 				element->SetClass(name, set);
 		}
 
+		void setChecked(Rml::Element* item, bool checked)
+		{
+			if (item == nullptr || checked == item->HasAttribute("checked"))
+				return;
+			if (checked)
+				item->SetAttribute("checked", "");
+			else
+				item->RemoveAttribute("checked");
+		}
+
 		// Checks the menu's items by the value of the attribute that they have.
 		void checkItems(
 			const Rml::Element* menu, const char* attribute, const std::function<bool(const std::string&)>& checks)
@@ -45,13 +55,8 @@ namespace gnubase::ui
 			for (int i = 0; menu != nullptr && i < menu->GetNumChildren(); ++i)
 			{
 				Rml::Element* item = menu->GetChild(i);
-				const bool checked = checks(item->GetAttribute<Rml::String>(attribute, ""));
-				if (!item->HasAttribute(attribute) || checked == item->HasAttribute("checked"))
-					continue;
-				if (checked)
-					item->SetAttribute("checked", "");
-				else
-					item->RemoveAttribute("checked");
+				if (item->HasAttribute(attribute))
+					setChecked(item, checks(item->GetAttribute<Rml::String>(attribute, "")));
 			}
 		}
 	}
@@ -73,6 +78,8 @@ namespace gnubase::ui
 			return;
 		const double minimum = m_gridWidth > 0.0F ? static_cast<double>(g_minLineDistance / m_gridWidth) : 1.0;
 		EditorGrid grid = editorGrid(m_time.signatures, m_from, m_to, m_tempo, {this->grid()}, minimum);
+		if (m_snapSettings.clickPatternEmphasis)
+			emphasizeEditorGrid(grid, m_time.signatures, m_time.tempo, m_time.sampleRate, m_clickPatterns);
 		m_lanes->setGrid(grid);
 		// Use Snap from Drum Map (p. 1227): each sound's row has the lines of its own snap. The controller lanes, whose
 		// events snap to the quantize grid, show that one.
@@ -83,6 +90,8 @@ namespace gnubase::ui
 			for (const int pitch : m_order)
 				steps.push_back(this->grid(pitch));
 			grid = editorGrid(m_time.signatures, m_from, m_to, m_tempo, steps, minimum);
+			if (m_snapSettings.clickPatternEmphasis)
+				emphasizeEditorGrid(grid, m_time.signatures, m_time.tempo, m_time.sampleRate, m_clickPatterns);
 			Rml::Element* row = m_root->QuerySelector(".key-editor-row");
 			const Rml::Property* height = row != nullptr ? row->GetProperty(Rml::PropertyId::Height) : nullptr;
 			if (height != nullptr && Rml::Any(height->unit & Rml::Unit::LENGTH) && row->GetContext() != nullptr)
@@ -90,6 +99,23 @@ namespace gnubase::ui
 					row->GetContext()->GetDensityIndependentPixelRatio();
 		}
 		placeEditorGrid(*layer, grid, m_from, m_to, m_tempo);
+	}
+
+	void KeyEditor::refreshGrid()
+	{
+		if (m_project.empty())
+			return;
+		placeGrid();
+		if (m_lanes)
+			m_lanes->setRange(m_from, m_to, m_tempo);
+		showRulerMenu();
+	}
+
+	void KeyEditor::takeClickPatterns(const Json& metronome)
+	{
+		engine::metronome::MetronomeSettings settings;
+		engine::metronome::apply(settings, metronome, false); // only its patterns count
+		m_clickPatterns = engine::metronome::patternTable(settings.patterns);
 	}
 
 	int64_t KeyEditor::snapToProject(double ticks) const
@@ -117,11 +143,21 @@ namespace gnubase::ui
 	{
 		if (!m_ruler)
 			return;
+		m_ruler->show(editorTimeFormat(m_view, m_project), m_time);
+		showRulerMenu();
+	}
+
+	void KeyEditor::showRulerMenu()
+	{
+		Rml::ElementDocument* document = m_root ? m_root->GetOwnerDocument() : nullptr;
+		if (document == nullptr || m_project.empty())
+			return;
+		const Rml::Element* menu = document->GetElementById("key-ruler-format-menu" + m_menuSuffix);
 		const TimeFormat format = editorTimeFormat(m_view, m_project);
-		m_ruler->show(format, m_time);
-		if (Rml::ElementDocument* document = m_root ? m_root->GetOwnerDocument() : nullptr)
-			checkItems(document->GetElementById("key-ruler-format-menu" + m_menuSuffix), "ruler-time-format",
-				[&](const std::string& name) { return name == timeFormatName(format); });
+		checkItems(menu, "ruler-time-format", [&](const std::string& name) { return name == timeFormatName(format); });
+		for (int i = 0; menu != nullptr && i < menu->GetNumChildren(); ++i)
+			if (Rml::Element* item = menu->GetChild(i); item->HasAttribute("click-emphasis"))
+				setChecked(item, m_snapSettings.clickPatternEmphasis);
 	}
 
 	bool KeyEditor::fitRuler()
@@ -246,6 +282,31 @@ namespace gnubase::ui
 			m_autoScroll.setMode(choice == "stationary" ? AutoScrollMode::Stationary : AutoScrollMode::Page);
 		showAutoScroll();
 		followCursor();
+	}
+
+	void KeyEditor::setLinkCursors(std::function<bool()> on, std::function<void()> toggle,
+		std::function<void()> changed, std::function<void()> shown)
+	{
+		m_linkOn = std::move(on);
+		m_linkToggle = std::move(toggle);
+		m_viewChanged = std::move(changed);
+		m_shown = std::move(shown);
+		showLinkCursors();
+	}
+
+	void KeyEditor::showLinkCursors()
+	{
+		Rml::Element* button = m_root ? m_root->QuerySelector(".key-link-cursors") : nullptr;
+		if (button == nullptr)
+			return;
+		const bool on = m_linkOn && m_linkOn();
+		setClass(button, "checked", on);
+		// Not while the independent track loop is on (reference manual pp. 89, 1192).
+		const bool blocked = m_view.value("trackLoop", false);
+		if (blocked)
+			button->SetAttribute("disabled", "");
+		else
+			button->RemoveAttribute("disabled");
 	}
 
 	void KeyEditor::showAutoScroll()

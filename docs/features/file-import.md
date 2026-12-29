@@ -242,23 +242,23 @@ the next import.
   `midi.export*`; OK sends `midiFile.export` for all MIDI and instrument tracks (the engine's default) with the chosen
   path and the options: type 0 or 1 (`type`), resolution (`ppq`), the locators as `range` when Export Locator Range is
   on, Export Markers (`markers`), Export Inspector Patch (`inspectorPatch`), Export Inspector Volume/Pan
-  (`inspectorVolumePan`), Export Automation (`automation`), Export Inserts (`inserts`) and Export Sends (`sends`). A
-  refused or failed export shows in the project error dialog ([project-files.md](project-files.md)).
+  (`inspectorVolumePan`), Export Automation (`automation`), Export Inserts (`inserts`), Export Sends (`sends`) and
+  Export includes Delay (`delay`, #3101). A refused or failed export shows in the project error dialog
+  ([project-files.md](project-files.md)).
 - **The MIDI export preferences** (MIDI > MIDI File, reference manual pp. 1611-1612) are the same options on that page
   ([preferences.md](preferences.md)): Export Inspector Patch (`midi.exportInspectorPatch`), Export Inspector Volume/Pan
   (`midi.exportInspectorVolumePan`), Export Automation (`midi.exportAutomation`), Export Inserts (`midi.exportInserts`),
   Export Sends (`midi.exportSends`), Export Markers (`midi.exportMarkers`), Export as Type 0 (`midi.exportType0`, off
-  by default), Export Resolution (`midi.exportResolution`, 24 to 960 ppq, 480 by default) and Export Locator Range
-  (`midi.exportLocatorRange`, off by default). The first six are on by default. Export includes Delay is still
-  missing.
+  by default), Export Resolution (`midi.exportResolution`, 24 to 960 ppq, 480 by default), Export Locator Range
+  (`midi.exportLocatorRange`, off by default) and Export includes Delay (`midi.exportDelay`). The first six and the
+  last are on by default, so that the file plays as the project does; the manual doesn't say.
 
 ## Not yet
 
 Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs RPN and NRPN events of their own (the
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
-instruments. Export includes Delay, which would write the tracks' delays (`channel.set` `delay`) into the file. Audio CDs
-on macOS ([audio-cd-import.md](audio-cd-import.md)).
+instruments. Audio CDs on macOS ([audio-cd-import.md](audio-cd-import.md)).
 
 ## Checks
 
@@ -293,8 +293,8 @@ row in the track list at the project cursor, on a take lane and on the track lis
 track's, a single-part MIDI file on an audio track's row, an audio file on a MIDI track's row and a MIDI file on a MIDI
 track's row without Import Dropped File as Single Part; a single-part MIDI file on an instrument track's row goes on
 that track. It also runs File > Export > MIDI File: the menu item, the save dialog and its `.mid` extension, the MIDI
-Export Options dialog's settings, values, type 0 choice and locator range, the exported file, and a failed export's
-error dialog.
+Export Options dialog's settings, values, type 0 choice, locator range and the delay switched off and on, the exported
+file, and a failed export's error dialog. `tests/trackdelay_tests.cpp` exports a track with a delay of either sign.
 `tests/midifile_tests.cpp` exports the Inspector patch, MIDI volume and pan and automation lanes as controller events
 and applies MIDI modifiers, inserts and sends when their options are on, and round-trips the written events through
 `midiFile.import` and `midiFile.export`. `tests/midifileimport_tests.cpp` imports MIDI files with each option of

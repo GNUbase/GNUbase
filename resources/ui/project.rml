@@ -271,6 +271,7 @@
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
 				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.importAaf" data-i18n="menu.file.aaf">AAF...</menuitem>
 				<menuitem command="file.importOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.importTracks" data-i18n="menu.file.tracksFromProjectOrTrackArchive">Tracks from Project or Track Archive...</menuitem>
 			</menu>
@@ -282,6 +283,7 @@
 				<menuitem command="file.exportMidi" data-i18n="menu.file.exportMidi">MIDI File...</menuitem>
 				<menuitem command="file.exportTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.exportMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.exportAaf" data-i18n="menu.file.aaf">AAF...</menuitem>
 				<menuitem command="file.exportOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.exportTracks" data-i18n="menu.file.selectedTracks">Selected Tracks...</menuitem>
 				<menuitem command="keyCommands.exportAssignments" data-i18n="menu.file.keyCommandAssignments">Key Command Assignments...</menuitem>
@@ -930,6 +932,7 @@
 		<menuitem id="link-toggle" command="link.toggle" data-i18n="menu.transport.link">Ableton Link</menuitem>
 		<menuitem id="link-start-stop" command="link.toggleStartStopSync" data-i18n="menu.transport.linkStartStopSync">Ableton Link Start Stop Sync</menuitem>
 		<menuseparator/>
+		<menuitem id="video-follows-editing" data-i18n-help="help.videoFollowsEditing" command="transport.toggle" parameters='{"setting": "videoFollowsEditing"}' data-i18n="menu.transport.videoFollowsEditing">Video Follows Editing</menuitem>
 		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
 		<menuseparator/>
 		<menuitem type="toggle" toggle="transportBar" key-command="window.transportBar" data-i18n="windowLayout.transportBar"/>
@@ -944,12 +947,14 @@
 		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
 		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
 		<menuitem command="window.controlRoom" data-i18n="menu.studio.controlRoom">Control Room</menuitem>
+		<menuitem command="window.videoPlayer" data-i18n="menu.studio.videoPlayer">Video Player</menuitem>
 		<menuseparator/>
 		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
 		<menuitem data-i18n-help="help.moreOptions" id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
 			<menu>
 				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
 				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.mmcMaster" data-i18n="menu.studio.mmcMaster">MMC Master Panel</menuitem>
 				<menuitem command="window.systemComponents" data-i18n="menu.studio.systemComponents">System Component Information</menuitem>
 			</menu>
 		</menuitem>
@@ -1153,6 +1158,16 @@
 		<menuitem command="edit.glue" data-i18n="menu.eventDisplay.glue">Glue</menuitem>
 		<menuitem command="edit.duplicate" data-i18n="menu.edit.duplicate">Duplicate</menuitem>
 		<menuitem command="edit.repeat" data-i18n="menu.edit.repeat">Repeat...</menuitem>
+		<menuseparator/>
+		<!-- Extensions of the selected audio events (reference manual pp. 703-705), as in the Audio menu -->
+		<menuitem data-i18n-help="help.extensions" help-link="extensions.md" id="event-extensions-submenu"><span data-i18n="menu.audio.extensions">Extensions</span>
+			<menu id="event-extensions-menu">
+				<menuitem command="audio.openExtension" data-i18n="menu.audio.openExtension">Open Extension Editor</menuitem>
+				<menuitem command="audio.makeExtensionPermanent" data-i18n="menu.audio.makeExtensionPermanent">Make Extension Permanent</menuitem>
+				<menuitem command="audio.removeExtension" data-i18n="menu.audio.removeExtension">Remove Extension from Selected Events</menuitem>
+				<menuseparator/>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.selectAll" data-i18n="menu.eventDisplay.selectAll">Select All</menuitem>
 		<!-- The points of the automation track clicked (reference manual p. 875) -->

@@ -91,6 +91,22 @@ namespace gnubase::test
 			focusFrontmost();
 	}
 
+	bool FakeWindowSystem::covered(ui::WindowId window, const ui::Rect& area) const
+	{
+		if (m_windows.at(window).minimized)
+			return true;
+		const auto own = std::find(m_stack.begin(), m_stack.end(), window);
+		return own != m_stack.end() &&
+			std::any_of(own + 1, m_stack.end(),
+				[&](ui::WindowId other)
+				{
+					const FakeWindow& front = m_windows.at(other);
+					const ui::Rect& bounds = front.bounds;
+					return !front.minimized && bounds.x < area.x + area.width && area.x < bounds.x + bounds.width &&
+						bounds.y < area.y + area.height && area.y < bounds.y + bounds.height;
+				});
+	}
+
 	void FakeWindowSystem::setMaximized(ui::WindowId window, bool maximized)
 	{
 		FakeWindow& fake = m_windows.at(window);

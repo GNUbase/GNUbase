@@ -70,6 +70,7 @@
 /* The project cursor, over everything else; presses go through it. */
 .se-cursor, .se-overview-cursor
 {
+	height: 100%; /* over bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 	z-index: 2;
@@ -425,6 +426,75 @@
 	cursor: pointer;
 }
 
+/* The places where a segment is split, glued and resized (reference manual pp. 667, 669-671): its bottom edge splits
+   it where clicked, its bottom corners glue it to the segment before or after, and its ends resize it with Alt held.
+   They show while the mouse is over the segment, and the split and glue controls take at most a third of its height
+   so that a low display keeps the segment's middle clear. */
+.se-pitch-resize, .se-pitch-split, .se-pitch-glue
+{
+	position: absolute;
+	opacity: 0;
+}
+
+.se-pitch-resize
+{
+	top: 0;
+	bottom: 0;
+	width: 6dp;
+	cursor: pointer;
+}
+
+.se-pitch-resize[edge=start]
+{
+	left: 0;
+}
+
+.se-pitch-resize[edge=end]
+{
+	right: 0;
+}
+
+.se-pitch-split
+{
+	left: 6dp;
+	right: 6dp;
+	bottom: 0;
+	height: 33.333%;
+	max-height: 6dp;
+	cursor: tool-split;
+}
+
+.se-pitch-glue
+{
+	bottom: 0;
+	width: 6dp;
+	height: 33.333%;
+	max-height: 6dp;
+	cursor: tool-glue;
+}
+
+.se-pitch-glue[direction=previous]
+{
+	left: 0;
+}
+
+.se-pitch-glue[direction=next]
+{
+	right: 0;
+}
+
+.se-pitch-segment:hover .se-pitch-resize, .se-pitch-segment:hover .se-pitch-split,
+	.se-pitch-segment:hover .se-pitch-glue
+{
+	opacity: 1;
+}
+
+.se-pitch-segment.narrow .se-pitch-resize, .se-pitch-segment.narrow .se-pitch-split,
+	.se-pitch-segment.narrow .se-pitch-glue
+{
+	display: none;
+}
+
 .se-pitch-name
 {
 	pointer-events: none;
@@ -484,6 +554,11 @@
 .sample-editor.free-warp[pointer=erase] .se-warp-marker
 {
 	cursor: tool-erase;
+}
+
+.sample-editor.edit-pitch[pointer=resize] .se-pitch-resize
+{
+	cursor: resize;
 }
 
 .se-filter

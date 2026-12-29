@@ -4,6 +4,7 @@
 // audit.
 #include "engine/plugins/hostmanager.h"
 #include "testutils/commandholds.h"
+#include "testutils/heldjob.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -11,6 +12,7 @@
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -157,6 +159,36 @@ namespace
 		app.ui().key(window, "Enter");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+	void choose(test::UiApp& app, Window window, const std::string& selector, const std::string& value)
+	{
+		const Json choices = test::selectOptions(app, selector, window);
+		size_t wanted = choices.size();
+		size_t current = 0;
+		for (size_t i = 0; i < choices.size(); ++i)
+		{
+			if (choices[i].at("value") == value)
+				wanted = i;
+			if (choices[i].at("selected").get<bool>())
+				current = i;
+		}
+		REQUIRE(wanted < choices.size());
+		click(app, window, selector);
+		while (current < wanted)
+		{
+			app.ui().key(window, "Down");
+			++current;
+		}
+		while (current > wanted)
+		{
+			app.ui().key(window, "Up");
+			--current;
+		}
+		app.ui().key(window, "Enter");
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+#endif
 
 	uint64_t busId(test::UiApp& app, const std::string& direction)
 	{
@@ -1175,6 +1207,7 @@ TEST_CASE("key commands run for the keys a plugin editor didn't handle", "[ui]")
 	test::UiApp app({1280, 800});
 	app.setDpRatio(1.0F);
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	test::setPatientDeadlines(app.engine()); // a late block would lose its key
 	const test::TempDir dir;
 	const std::filesystem::path pluginFile = dir.path() / "editor.test";
 	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
@@ -2236,3 +2269,301 @@ TEST_CASE("dragging an insert in the mixer moves it, and with Alt copies it", "[
 	drag(name(vox, 1), name(busId(app, "output"), 0));
 	REQUIRE(app.waitUntil([&] { return slotIds(app, busId(app, "output")) == Ids{eq}; }));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's side-chain", "[ui]")
+{
+	// Reference manual pp. 559-561: the effect control panel's side-chain switch and routing panel, with every route
+	// into the selected input listed, sources editable and routes read-only.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "sidechain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:sidechain");
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return app.call("plugin.get", {{"slot", slot}}).at("slot").at("status") == "active"; },
+		std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+
+	const auto slotJson = [&] { return app.call("plugin.get", {{"slot", slot}}).at("slot"); };
+	const auto routing = [&] { return app.call("plugin.sideChainRouting", {{"slot", slot}}); };
+	REQUIRE(app.waitUntil([&] { return routing().at("inputs").size() == 1; }, std::chrono::seconds(30)));
+
+	REQUIRE(app.appUi().openChannelSettings(bass.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string controls = first + " .insert-sidechain";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, controls);
+			return found.size() == 1 && !has(found[0], "hidden");
+		},
+		std::chrono::seconds(30)));
+	const std::string toggle = controls + " .insert-sidechain-enabled";
+	CHECK(!element(app, window, toggle).at("attributes").contains("checked"));
+	CHECK(routing().at("enabled") == false);
+
+	// The control panel's switch turns side-chaining on and off, keeping the slot's routes.
+	click(app, window, toggle);
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, toggle).at("attributes").contains("checked"); }));
+	click(app, window, toggle);
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == false; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, window, toggle).at("attributes").contains("checked"); }));
+
+	// The Side-Chain Routing panel lists the plugin's side-chain input.
+	click(app, window, controls + " .insert-sidechain-routing");
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	const std::string input = dialog + " #sidechain-input";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json options = test::selectOptions(app, input, window);
+			return options.size() == 1 && options[0].at("text") == "Side-chain In";
+		}));
+	CHECK(element(app, window, input).at("attributes").contains("disabled"));
+
+	// Add Kick as a side-chain source, with a level, pre-fader and disabled.
+	const std::string add = dialog + " #sidechain-add";
+	const std::string sourceRow = dialog + " .sidechain-row[type=source]";
+	choose(app, window, add, std::to_string(kick.channel));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sources = slotJson().value("sideChain", Json::array());
+			return sources.size() == 1 && sources.at(0).at("channel") == kick.channel;
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, sourceRow).size() == 1; }));
+	CHECK(element(app, window, sourceRow + " .sidechain-row-name").at("text") == "Kick");
+	CHECK(element(app, window, sourceRow + " .sidechain-row-type").at("text") == "Side-Chain Source");
+	CHECK(element(app, window, sourceRow + " .sidechain-row-enabled").at("attributes").contains("checked"));
+	CHECK(element(app, window, sourceRow + " .sidechain-row-pre").at("text") == "Post");
+	const auto offers = [&](uint64_t channel)
+	{
+		const Json options = test::selectOptions(app, add, window);
+		return std::any_of(options.begin(), options.end(),
+			[&](const Json& option) { return option.at("value") == std::to_string(channel); });
+	};
+	REQUIRE(app.waitUntil([&] { return !offers(kick.channel); }));
+	CHECK(offers(guitar.channel));
+	type(app, window, sourceRow + " .sidechain-row-level", "-6");
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("level") == -6.0; }));
+
+	// Dragging the level keeps the row, so the drag goes on, and the whole gesture is one undo step.
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	test::LateDrag drag(app, window, sourceRow + " .sidechain-row-level");
+	const double dragged = drag.move(5, 1);
+	CHECK(dragged < -6.0);
+	drag.release();
+	REQUIRE(app.waitUntil(
+		[&] { return slotJson().at("sideChain").at(0).at("level") == Catch::Approx(dragged).margin(0.001); }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return test::controlValue(app, window, sourceRow + " .sidechain-row-level") ==
+				Catch::Approx(dragged).margin(0.001);
+		}));
+	// Two presses of an arrow key: the field keeps the focus, and each press is a step of its own.
+	const Json firstKey = app.ui().key(window, "Down");
+	REQUIRE(
+		app.waitUntil([&] { return test::controlValue(app, window, sourceRow + " .sidechain-row-level") < dragged; }));
+	CHECK(has(firstKey.at("focus"), "valuefield-text"));
+	const double stepped = test::controlValue(app, window, sourceRow + " .sidechain-row-level");
+	const Json secondKey = app.ui().key(window, "Down");
+	REQUIRE(
+		app.waitUntil([&] { return test::controlValue(app, window, sourceRow + " .sidechain-row-level") < stepped; }));
+	CHECK(has(secondKey.at("focus"), "valuefield-text"));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 3);
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("level") < stepped; }));
+	click(app, window, sourceRow + " .sidechain-row-pre");
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("preFader") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, sourceRow + " .sidechain-row-pre").at("attributes").contains("checked"); }));
+	click(app, window, sourceRow + " .sidechain-row-enabled");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sources = slotJson().at("sideChain");
+			return sources.size() == 1 && sources.at(0).at("enabled") == false;
+		}));
+	REQUIRE(app.waitUntil([&]
+		{ return !element(app, window, sourceRow + " .sidechain-row-enabled").at("attributes").contains("checked"); }));
+
+	// The panel's switch activates side-chaining, then silences it and keeps the source.
+	click(app, window, dialog + " #sidechain-enabled");
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return routing().at("enabled") == true; }));
+	click(app, window, dialog + " #sidechain-enabled");
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == false; }));
+	REQUIRE(app.waitUntil([&] { return routing().at("enabled") == false; }));
+	CHECK(slotJson().at("sideChain").size() == 1);
+	click(app, window, dialog + " #sidechain-enabled");
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return routing().at("enabled") == true; }));
+
+	// A fader on another channel refreshes the routing rows without reading the whole project.
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	size_t projectReads = 0;
+	app.engine().setCommandRanHook(
+		[&](const std::string& command)
+		{
+			if (command == "project.get")
+				++projectReads;
+		});
+	for (const double level : {-6.0, -12.0})
+	{
+		app.call("channel.set", {{"channel", guitar.channel}, {"volume", level}});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	app.shell().step(std::chrono::milliseconds(0));
+	app.engine().setCommandRanHook({});
+	CHECK(projectReads == 0);
+
+	// Kick's output route into the same input is a second, read-only row with Edit Channel Settings.
+	app.call("channel.set", {{"channel", kick.channel}, {"output", slot}});
+	const std::string kickRows = dialog + " .sidechain-row[channel=" + std::to_string(kick.channel) + "]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, kickRows).size() == 2; }));
+	const std::string outputRow = dialog + " .sidechain-row[type=output]";
+	REQUIRE(elements(app, window, outputRow).size() == 1);
+	CHECK(element(app, window, outputRow + " .sidechain-row-name").at("text") == "Kick");
+	CHECK(element(app, window, outputRow + " .sidechain-row-type").at("text") == "Output");
+	CHECK(element(app, window, outputRow + " .sidechain-row-enabled").at("attributes").contains("disabled"));
+	CHECK(elements(app, window, outputRow + " .sidechain-row-remove").size() == 1);
+	CHECK(elements(app, window, outputRow + " valuefield").empty());
+	click(app, window, outputRow + " .sidechain-row-edit");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const ui::Mixer* settings = app.appUi().channelSettings();
+			return settings != nullptr && settings->track() == kick.track;
+		}));
+
+	// Remove the source in the panel; the output route stays.
+	click(app, window, sourceRow + " .sidechain-row-remove");
+	REQUIRE(app.waitUntil([&] { return !slotJson().contains("sideChain"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog + " .sidechain-row[type=output]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, sourceRow).empty(); }));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+TEST_CASE("the Side-Chain Routing panel opens when a track has only its second quick control assigned", "[ui]")
+{
+	// project.get writes each track's eight quick controls with nulls for the empty slots; the panel's Lua must
+	// not receive them, or a gap closes the panel at once.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "sidechain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:sidechain");
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return app.call("plugin.get", {{"slot", slot}}).at("slot").at("status") == "active"; },
+		std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.sideChainRouting", {{"slot", slot}}).at("inputs").size() == 1; },
+			std::chrono::seconds(30)));
+	// Only the second quick control, so project.get's quickControls list has a null in its first slot.
+	app.call("quickControl.assign", {{"track", kick.track}, {"slot", 1}, {"target", {{"type", "volume"}}}});
+	REQUIRE(app.appUi().openChannelSettings(bass.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string controls = first + " .insert-sidechain";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, controls);
+			return found.size() == 1 && !has(found[0], "hidden");
+		},
+		std::chrono::seconds(30)));
+	click(app, window, controls + " .insert-sidechain-routing");
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json options = test::selectOptions(app, dialog + " #sidechain-add", window);
+			return std::any_of(options.begin(), options.end(),
+				[&](const Json& option) { return option.at("value") == std::to_string(kick.channel); });
+		}));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+TEST_CASE("the effect's side-chain controls and routing panel are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "sidechain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:sidechain");
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.sideChainRouting", {{"slot", slot}}).at("inputs").size() == 1; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.appUi().openChannelSettings(bass.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string controls = first + " .insert-sidechain";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, controls);
+			return found.size() == 1 && !has(found[0], "hidden");
+		},
+		std::chrono::seconds(30)));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit(controls);
+	click(app, window, controls + " .insert-sidechain-routing");
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, dialog + " #sidechain-add", window).size() >= 2; }));
+	audit(dialog);
+	choose(app, window, dialog + " #sidechain-add", std::to_string(kick.channel));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog + " .sidechain-row[type=source]").size() == 1; }));
+	audit(dialog);
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+#endif

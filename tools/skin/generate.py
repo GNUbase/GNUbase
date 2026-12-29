@@ -1246,6 +1246,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         *[(f".editor-grid .grid-{kind}", {"color": mix(c["surface"], c["textMuted"], amount),
                                           "stroke-color": "transparent"})
           for kind, amount in (("bars", .6), ("beats", .32), ("steps", .16))],
+        # The lines on metronome clicks, brighter the stronger the click's accent (reference manual p. 320)
+        *[(f".editor-grid .grid-accents.accent-{accent}",
+           {"color": mix(c["surface"], c["textMuted"], amount), "stroke-color": "transparent"})
+          for accent, amount in ((1, .95), (2, .85), (3, .75), (4, .65))],
         # The ruler's locators (reference manual pp. 313-315) and their range across the note display: muted, in the
         # accent while cycle mode is on, and in the record color while the right one is before the left one
         (".key-editor-ruler ruler", {"background-color": c["surface"]}),
@@ -1354,6 +1358,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
           "background-color": c["accent"] + "1a"}),
         (".ape-display", {"background-color": c["surface"]}),
+        (".ape-display fade-lines", {"color": c["text"], "stroke-color": c["text"],
+                                     "stroke-width": f"{widths['hairline']}dp"}),
+        (".ape-display .ape-range", {"border-width": f"{widths['hairline']}dp", "border-color": c["text"],
+                                     "background-color": c["text"] + "33"}),
         (".ape-lane", {"border-bottom-width": f"{widths['hairline']}px",
                        "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".ape-event", {"background-color": mix(c["surfaceRaised"], c["accent"], .3),
@@ -1400,6 +1408,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".se-pitch-segment.edited", {"background-color": mix(c["surface"], c["accent"], .6)}),
         (".se-pitch-segment.selected", {"border-width": f"{widths['focus']}dp", "border-color": c["text"]}),
         (".se-pitch-segment.dragged", {"background-color": c["accent"]}),
+        # The controls shown while the mouse is over a segment: its ends, its split edge and its glue corners
+        (".se-pitch-resize", {"background-color": c["accent2"]}),
+        (".se-pitch-split", {"background-color": c["text"]}),
+        (".se-pitch-glue", {"background-color": c["accent"]}),
         (".se-pitch-name", {"color": c["text"]}),
         (".se-pitch-curve", {"color": c["accent2"], "stroke-color": c["accent2"],
                              "stroke-width": f"{widths['focus']}dp"}),

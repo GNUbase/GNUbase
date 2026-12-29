@@ -7,9 +7,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Pull requests take turns in five lanes, by the last digit of the run's number: the next run of a lane starts when the
+# one before is done, so that a pull request's checks finish together instead of all pull requests waiting for each
+# other's jobs. GitHub runs about 40 jobs at once for this account; a pull request's run uses about 5 of them on average
+# and a push's to main about 12 (Dec 2026). To change the number of lanes, change the digits below.
+# A lane keeps the runs that wait in it, which GitHub allows only without cancel-in-progress, so keyword-scan.yml
+# cancels the runs of a pull request's older commits. Of the pushes to main, only the newest one waits.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('ci-{0}', github.ref)
+    || (endsWith(github.run_number, '0') || endsWith(github.run_number, '5')) && 'ci-pull-requests-1'
+    || (endsWith(github.run_number, '1') || endsWith(github.run_number, '6')) && 'ci-pull-requests-2'
+    || (endsWith(github.run_number, '2') || endsWith(github.run_number, '7')) && 'ci-pull-requests-3'
+    || (endsWith(github.run_number, '3') || endsWith(github.run_number, '8')) && 'ci-pull-requests-4'
+    || 'ci-pull-requests-5' }}
+  cancel-in-progress: false
+  queue: ${{ github.event_name == 'pull_request' && 'max' || 'single' }}
 
 permissions:
   contents: read
@@ -103,7 +116,7 @@ jobs:
 
       # Only what the tests read (test data, golden files and the fonts), not every image in Git LFS.
       - name: Fetch test data and fonts
-        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**"
+        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**"
 
       - name: Install packages (Linux)
         timeout-minutes: 15
@@ -378,12 +391,14 @@ jobs:
       matrix:
         # Each sanitizer runs every shards-th test in each of its jobs (ctest -I). Slow runners take twice as long for
         # every test: in two jobs, which built for 30 to 41 min, three of the four on main at a0101af9 ran out of the
-        # 150 min with 346 to 610 of their 2980 tests left (Dec 2026). Pull requests leave out the [ui] tests, most of
-        # the test time, and keep to two jobs. A sanitizer's shards share one compiler cache, which the first saves; the
-        # sanitizer-checks job below gives the checks that main requires, and counts these shards.
+        # 150 min with 346 to 610 of their 2980 tests left (Dec 2026). In four, two of tsan's were cancelled at 150 min
+        # with 259 and 300 of their 1936 tests left, and one of asan-ubsan's took 145 (03ea4dc9, 28 Dec 2026), so main
+        # has six. Pull requests leave out the [ui] tests, most of the test time, and keep to two jobs. A sanitizer's
+        # shards share one compiler cache, which the first saves; the sanitizer-checks job below gives the checks that
+        # main requires, and counts these shards.
         key: [asan-ubsan, tsan]
-        shards: ["${{ github.event_name == 'pull_request' && 2 || 4 }}"]
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        shards: ["${{ github.event_name == 'pull_request' && 2 || 6 }}"]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4, 5, 6]') }}
         # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
         # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
         # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
@@ -411,7 +426,7 @@ jobs:
           git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
 
       - name: Fetch test data and fonts
-        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**"
+        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**"
 
       - name: Install packages
         timeout-minutes: 15
@@ -484,7 +499,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
           PREFIX: ${{ matrix.sanitizer }} (
-          SHARDS: ${{ github.event_name == 'pull_request' && 2 || 4 }} # as in the sanitizers job
+          SHARDS: ${{ github.event_name == 'pull_request' && 2 || 6 }} # as in the sanitizers job
         run: |
           gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith($ENV.PREFIX)) | "\(.name): \(.conclusion)"' |
             tee shards.txt

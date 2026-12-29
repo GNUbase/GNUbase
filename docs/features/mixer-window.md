@@ -129,6 +129,10 @@ values.
         latency-and-monitoring.md)
 ```
 
+Pre, Inserts, Equalizer, Strip, Sends, Cue Sends and Direct Routing are in the DOM from the start, but empty: a strip
+gets a section's controls when the section is first shown (#3177), so a selector such as `[param="sends.1.level"]`
+matches nothing before that.
+
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
   channels and top-level busses, hidden by default until Set up Window Layout shows it. Its menus are
   `#mixer-effect-menu`, `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header

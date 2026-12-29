@@ -3,19 +3,24 @@
 // the clips of its audio tracks on new audio tracks, omfFile.export writes audio tracks into an OMF file. Files are
 // read and written on the command thread, like audioFile.import's; the import is one undo step that adds media, clips,
 // tracks and events through the same commands a client would send. The import itself works on the exchange file model
-// (omf::File) that the AAF reader fills too, so aafFile.import shares it (#201).
+// (omf::File) that the AAF reader fills too, and the export collects its content (omf::Export) for both kinds of files,
+// so aafFile.import and aafFile.export share them (#201).
 #include "engine/document/omfcommands.h"
 
 #include "engine/audio/fades.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
+#include "engine/omf/exchangeexport.h"
 #include "engine/omf/omf.h"
 #include "engine/omf/omfwriter.h"
+#include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 
 #include <algorithm>
@@ -32,6 +37,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -175,6 +181,155 @@ namespace gnubase::engine
 			return crossfade;
 		}
 
+		// A tempo map moved later by ticks: the first tempo holds over the time prepended before it, and a ramp from
+		// the first event starts at a new point there so that it keeps its length and shape.
+		std::vector<time::TempoPoint> shiftedTempo(const time::TempoMap& map, time::Ticks ticks)
+		{
+			const std::vector<time::TempoPoint>& points = map.points();
+			if (points.size() < 2 || ticks <= 0)
+				return points;
+			std::vector<time::TempoPoint> moved;
+			moved.reserve(points.size() + 1);
+			moved.push_back(points.front());
+			if (points[1].ramp)
+				moved.push_back({ticks, points.front().bpm, true});
+			for (size_t index = 1; index < points.size(); ++index)
+				moved.push_back({points[index].position + ticks, points[index].bpm, points[index].ramp});
+			return moved;
+		}
+
+		time::Ticks tempoTicks(const time::TempoMap& map, double seconds)
+		{
+			return static_cast<time::Ticks>(
+				std::llround(seconds * map.points().front().bpm * time::g_ticksPerQuarter / 60.0));
+		}
+
+		// Moves everything already on the project's timeline later by seconds, as when the project's start moves back
+		// to an imported file's timecode: linear positions by the samples, musical ones by the ticks, and the tempo,
+		// signature, arranger, transpose and chord tracks with them. Announce the changed objects; the caller
+		// changes the project setup and moves the transport.
+		void shiftTimeline(Project& project, double seconds, CommandContext& context)
+		{
+			const time::Samples samples = frames(seconds, project.sampleRate);
+			const time::Ticks ticks = tempoTicks(project.tempo, seconds);
+			const auto moved = [&](time::Position& position)
+			{ position.value += position.base == time::TimeBase::Musical ? ticks : samples; };
+			forEveryEventAndPart(
+				project,
+				[&](AudioEvent& event, bool plays)
+				{
+					// Where it was before quantizing and before slicing moves with it, so resetting puts it back.
+					if (event.quantizeOrigin)
+					{
+						moved(event.quantizeOrigin->original.position);
+						moved(event.quantizeOrigin->quantized.position);
+					}
+					if (event.sliceOrigin)
+						moved(event.sliceOrigin->timing.position);
+					moved(event.position);
+					if (plays)
+						context.emit("audioEvent.changed", {{"event", toJson(event)}});
+				},
+				[&](AudioPart& part, bool plays)
+				{
+					moved(part.position);
+					if (plays)
+						context.emit("audioPart.changed", {{"part", toJson(part)}});
+				},
+				[&](MidiPart& part, bool plays)
+				{
+					moved(part.position);
+					if (plays)
+						context.emit("midiPart.changed", {{"part", toJson(part)}});
+				});
+			for (auto& [id, lane] : project.automation)
+			{
+				for (auto* points : {&lane.points, &lane.trim})
+					for (auto& [pointId, point] : *points)
+						moved(point.position);
+				if (!lane.points.empty() || !lane.trim.empty())
+					context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			}
+			for (auto& [id, marker] : project.markers)
+			{
+				moved(marker.position);
+				moved(marker.end);
+				context.emit("marker.changed", {{"marker", toJson(marker)}});
+			}
+			for (auto& [id, event] : project.videoEvents)
+			{
+				moved(event.position);
+				moved(event.end);
+				context.emit("videoEvent.changed", {{"event", toJson(event)}});
+			}
+			if (!project.arranger.events.empty())
+			{
+				for (ArrangerEvent& event : project.arranger.events)
+				{
+					moved(event.position);
+					moved(event.end);
+				}
+				context.emit("arranger.changed", arrangerJson(project));
+			}
+			if (!project.transpose.events.empty())
+			{
+				for (TransposeEvent& event : project.transpose.events)
+					moved(event.position);
+				context.emit("transpose.changed", transposeJson(project));
+			}
+			bool chordsMoved = false;
+			for (std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
+				for (ChordEvent& event : *events)
+				{
+					moved(event.position);
+					chordsMoved = true;
+				}
+			for (auto& [track, follow] : project.chords.follow)
+				for (ChordSource& source : follow.source)
+				{
+					source.position += ticks;
+					chordsMoved = true;
+				}
+			if (chordsMoved)
+				context.emit("chord.changed", chordJson(project));
+			bool tempoMoved = false;
+			const time::TempoMap shifted(shiftedTempo(project.tempo, ticks));
+			if (shifted != project.tempo)
+			{
+				project.tempo = shifted;
+				tempoMoved = true;
+			}
+			const time::TempoMap otherShifted(shiftedTempo(project.otherTempo, ticks));
+			if (otherShifted != project.otherTempo)
+			{
+				project.otherTempo = otherShifted;
+				tempoMoved = true;
+			}
+			if (tempoMoved)
+				context.emit("tempo.changed", tempoJson(project));
+			if (ticks > 0)
+			{
+				std::vector<time::SignatureChange> changes = project.signatures.changes();
+				const time::Ticks bar = project.signatures.barStart(1);
+				const int64_t bars = bar > 0
+					? static_cast<int64_t>(std::llround(static_cast<double>(ticks) / static_cast<double>(bar)))
+					: 0;
+				bool signaturesMoved = false;
+				if (bars != 0)
+					for (time::SignatureChange& change : changes)
+						if (change.bar != 0)
+						{
+							change.bar += bars;
+							signaturesMoved = true;
+						}
+				if (signaturesMoved)
+				{
+					project.signatures = time::SignatureMap(changes);
+					context.emit("signature.changed", signaturesJson(project));
+				}
+			}
+		}
+
 		// Imports an exchange file (OMF #202, AAF #201) into the project: its audio tracks become new linear audio
 		// tracks with an event per clip. exchange is the file's model with a way to write its embedded media.
 		Json importFile(ProjectModel& model, Project& project, CommandContext& context, const fs::path& mediaFolder,
@@ -189,6 +344,67 @@ namespace gnubase::engine
 			require(placement == "position" || !parameters.contains("position"),
 				"position is only for placement position: the file's timecode says where the others are");
 			const bool automation = parameters.value("clipGainAsAutomation", false);
+			std::vector<size_t> chosen;
+			if (parameters.contains("tracks"))
+				chosen = parameters.at("tracks").get<std::vector<size_t>>();
+			else
+				for (size_t i = 0; i < file.tracks.size(); ++i)
+					if (file.tracks[i].kind == "audio")
+						chosen.push_back(i);
+			for (const size_t index : chosen)
+			{
+				require(index < file.tracks.size(), "the file has no track " + std::to_string(index));
+				require(file.tracks[index].kind == "audio",
+					"track " + std::to_string(index) + " is a " + file.tracks[index].kind +
+						" track: only audio tracks are imported");
+			}
+			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
+			{ return model.runEdit(command, project, commandParameters, context); };
+			const time::TempoMap tempoBefore = project.tempo;
+			// AAF import at a timecode before the project's start (reference manual p. 1545): the project's start
+			// moves back to the earliest imported timecode, and everything on the timeline moves later by that time,
+			// in the import's undo step.
+			time::Samples shiftSamples = 0;
+			time::Ticks tickShift = 0;
+			if (exchange.movesProjectStart && placement != "position")
+			{
+				std::optional<double> earliest;
+				const auto consider = [&](const omf::Track& track, const omf::Clip& clip)
+				{
+					if (!track.start)
+						return;
+					const double at = placement == "timecode"
+						? timecodeSeconds(*track.start, clip.position, project.setup.frameRate)
+						: timecodeSeconds(*track.start, 0.0, project.setup.frameRate) + clip.position;
+					earliest = earliest ? std::min(*earliest, at) : at;
+				};
+				for (const size_t index : chosen)
+					for (const omf::Clip& clip : file.tracks[index].clips)
+						if (clip.length > 0.0)
+							consider(file.tracks[index], clip);
+				if (parameters.value("videoMarkers", false))
+					for (const omf::Track& track : file.tracks)
+						if (track.kind == "video")
+							for (const omf::Clip& clip : track.clips)
+								consider(track, clip);
+				if (earliest && frames(*earliest - project.setup.startTime, project.sampleRate) < 0)
+				{
+					require(*earliest >= 0.0, "the file's timecode lies before 00:00:00:00");
+					const Json transport = context.call("transport.get");
+					require(!transport.at("recording").get<bool>() && !transport.at("countingIn").get<bool>(),
+						"stop recording first");
+					for (const auto& entry : project.trackById)
+						require(!entry.second.frozen,
+							entry.second.name + " is frozen: unfreeze it to move the project's start");
+					const double shift = project.setup.startTime - *earliest;
+					tickShift = tempoTicks(tempoBefore, shift);
+					shiftTimeline(project, shift, context);
+					shiftSamples = frames(shift, project.sampleRate);
+					run("project.set",
+						{{"startTime", *earliest},
+							{"length", std::min(project.setup.length + shift, g_maxProjectLength)}});
+				}
+			}
 			// The sample of a time on a track, in seconds from its composition's start. A composition without a
 			// timecode starts at the project's start.
 			const auto sampleAt = [&](const omf::Track& track, double seconds)
@@ -204,23 +420,6 @@ namespace gnubase::engine
 					"project's start time to it first");
 				return sample;
 			};
-			std::vector<size_t> chosen;
-			if (parameters.contains("tracks"))
-				chosen = parameters.at("tracks").get<std::vector<size_t>>();
-			else
-				for (size_t i = 0; i < file.tracks.size(); ++i)
-					if (file.tracks[i].kind == "audio")
-						chosen.push_back(i);
-			for (const size_t index : chosen)
-			{
-				require(index < file.tracks.size(), "the file has no track " + std::to_string(index));
-				require(file.tracks[index].kind == "audio",
-					"track " + std::to_string(index) + " is a " + file.tracks[index].kind +
-						" track: only audio tracks are imported");
-			}
-
-			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
-			{ return model.runEdit(command, project, commandParameters, context); };
 			Json tracks = Json::array();
 			Json mediaIds = Json::array();
 			Json events = Json::array();
@@ -399,6 +598,30 @@ namespace gnubase::engine
 				removeFiles(written);
 				throw;
 			}
+			if (shiftSamples > 0)
+			{
+				const Json transport = context.call("transport.get");
+				const bool retimed = project.tempo != tempoBefore;
+				const auto later = [&](const Json& value)
+				{
+					const time::Samples at = value.get<time::Samples>();
+					if (!retimed)
+						return std::min<time::Samples>(at + shiftSamples, time::g_maxPosition);
+					// The engine moves the transport, when the tempo map changes, to the same musical tick: put it
+					// where the shift takes its old tick, so that it lands at the timecode the content kept.
+					const time::Ticks tick = time::gridTicks(at, tempoBefore, project.sampleRate) + tickShift;
+					return std::min<time::Samples>(
+						tempoBefore.toSamples(tick, project.sampleRate), time::g_maxPosition);
+				};
+				Json locators = {{"left", later(transport.at("left"))}, {"right", later(transport.at("right"))}};
+				if (!transport.at("lockPunchToLocators").get<bool>())
+				{
+					locators["punchInPosition"] = later(transport.at("punchInPosition"));
+					locators["punchOutPosition"] = later(transport.at("punchOutPosition"));
+				}
+				context.call("transport.set", locators);
+				context.call("transport.locate", {{"position", later(transport.at("position"))}});
+			}
 			return {{"tracks", std::move(tracks)}, {"media", std::move(mediaIds)}, {"events", std::move(events)},
 				{"markers", std::move(markers)}};
 		}
@@ -547,13 +770,12 @@ namespace gnubase::engine
 			return curve;
 		}
 
-		// Writes the audio tracks of the project into an OMF 2.0 file: a composition with a track for each, whose
-		// clips refer to a master mob for each pool clip, which plays the source mob of its media file; or into an OMF
-		// 1.0 file, whose clips refer to the source mobs, with neither names, fades nor volumes. Media are embedded or
-		// referenced by their path. mutedLikeDeleted is editing.treatMutedAudioLikeDeleted. The copies
-		// of media files that copyMedia makes go into copied, for the caller to remove if the export fails.
-		Json exportFile(
-			const Project& project, const Json& parameters, bool mutedLikeDeleted, std::vector<std::string>& copied)
+		// Collects what an export into an exchange file writes: the audio tracks parameters chooses with what they
+		// play, and the media files it plays, embedded or referenced by their path. mutedLikeDeleted is
+		// editing.treatMutedAudioLikeDeleted. The media files that it writes go into copied, for the caller to remove
+		// if the export fails, those that are only embedded into temporary, to remove in any case.
+		omf::Export collectExport(const Project& project, const Json& parameters, bool mutedLikeDeleted,
+			std::vector<std::string>& copied, std::vector<std::string>& temporary)
 		{
 			const bool all = !parameters.contains("tracks");
 			const auto chosen = parameters.value("tracks", std::vector<ObjectId>{});
@@ -573,10 +795,9 @@ namespace gnubase::engine
 				require(start >= 0 && end > start, "range must start at 0 or later and end after its start");
 			}
 			const bool embed = parameters.value("embedMedia", true);
-			const bool first = parameters.value("version", 2) == 1;
-			const bool fades = parameters.value("fades", true) && !first;
-			const bool volumes = parameters.value("clipVolume", true) && !first;
-			const bool names = parameters.value("clipNames", true);
+			// OMF 1.0 files have no fades.
+			const bool fades = parameters.value("fades", true) && parameters.value("version", 2) != 1;
+			const bool mutedEvents = parameters.value("mutedEvents", false);
 			const bool consolidate = parameters.value("consolidate", false);
 			const double handle = parameters.value("handleLength", 0.0) / 1000.0; // seconds
 			std::optional<SampleFormat> sampleFormat;
@@ -584,8 +805,8 @@ namespace gnubase::engine
 				sampleFormat = parameters.at("sampleSize") == 16 ? SampleFormat::Int16 : SampleFormat::Int24;
 			const bool quantize = parameters.value("quantizeToFrames", false);
 			const fs::path file = fs::u8path(parameters.at("file").get<std::string>());
-			// Copy Media: the media files the OMF file refers to are copied, by default into a folder next to it, where
-			// the files that consolidating or another sample size make go in any case.
+			// Copy Media: the media files the exchange file refers to are copied, by default into a folder next to it,
+			// where the files that consolidating or another sample size make go in any case.
 			const fs::path mediaFolder = parameters.contains("mediaFolder")
 				? fs::u8path(parameters.at("mediaFolder").get<std::string>())
 				: file.parent_path() / fs::u8path(file.stem().u8string() + " Media");
@@ -595,6 +816,340 @@ namespace gnubase::engine
 			const time::FrameRate frameRate = project.setup.frameRate;
 			const double frame = project.sampleRate * (frameRate.pullDown ? 1.001 : 1.0) /
 				static_cast<double>(frameRate.framesPerSecond);
+
+			omf::Export contents;
+			contents.name = project.name;
+			contents.sampleRate = project.sampleRate;
+			contents.frameRate = frameRate;
+			const fs::path outputFolder = file.parent_path();
+			std::set<std::string> convertedNames;
+
+			// A stretch of a media file or a pool clip (its ID) in sample frames: all of it unless consolidating.
+			using Stretch = std::tuple<ObjectId, int64_t, int64_t>;
+			std::map<Stretch, size_t> mediaIndex; // in contents.media
+			const auto mediaOf = [&](const MediaFile& media, int64_t from, int64_t to)
+			{
+				const Stretch stretch{media.id, from, to};
+				if (const auto known = mediaIndex.find(stretch); known != mediaIndex.end())
+					return known->second;
+				const fs::path path = fs::u8path(media.path);
+				std::string extension = path.extension().u8string();
+				std::transform(extension.begin(), extension.end(), extension.begin(),
+					[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+				const bool wave = extension == ".wav" || extension == ".wave";
+				const bool aiff = extension == ".aif" || extension == ".aiff" || extension == ".aifc";
+				// The media are described by the media file's own header. Media in other formats than WAV and AIFF
+				// can't be embedded as they are: embedded, they are decoded to a WAV file at their sample rate and
+				// channels; only referenced, a WAV header of their format describes them.
+				std::vector<uint8_t> header = wave || aiff ? headerOf(path, aiff) : std::vector<uint8_t>{};
+				// A part of the file, or all of it with another sample size, is written into a WAV file of its own.
+				const bool rewrite = from > 0 || to < media.length || (sampleFormat && formatOf(media) != sampleFormat);
+				const bool own = !header.empty() && !rewrite;
+				const bool asAiff = aiff && own;
+				bool embeddable = own;
+				fs::path dataPath = path;
+				if (!own && (embed || rewrite))
+				{
+					try
+					{
+						const fs::path& folder = embed ? outputFolder : mediaFolder;
+						std::set<std::string>& inFolder = embed ? convertedNames : taken;
+						if (!embed)
+							fs::create_directories(folder);
+						if (inFolder.empty())
+							inFolder = takenNames(folder);
+						const fs::path name = embed ? path.filename() : path.stem();
+						dataPath = createFreeFile(folder, fs::u8path(name.u8string() + ".wav"), inFolder);
+						(embed ? temporary : copied).push_back(dataPath.u8string());
+						if (rewrite || sampleFormat) // convertSampleRate writes 32-bit float
+							writePart(media, dataPath, sampleFormat, from, to);
+						else
+							convertSampleRate(media.path, {dataPath.u8string()}, media.sampleRate);
+						header = headerOf(dataPath, false);
+						embeddable = !header.empty();
+					}
+					catch (const std::exception& error)
+					{
+						throw CommandError("can't read the media file " + media.path + ": " + error.what());
+					}
+				}
+				if (!embeddable)
+					header = waveHeaderOf(media);
+				const bool embedded = embed && embeddable;
+				std::string locatorPath = rewrite ? dataPath.u8string() : media.path;
+				if (!embedded && !rewrite && copyMedia)
+				{
+					try
+					{
+						fs::create_directories(mediaFolder);
+						if (taken.empty())
+							taken = takenNames(mediaFolder);
+						const fs::path copy = createFreeFile(mediaFolder, path.filename(), taken);
+						copied.push_back(copy.u8string());
+						fs::copy_file(path, copy, fs::copy_options::overwrite_existing);
+						locatorPath = copy.u8string();
+					}
+					catch (const std::exception& error)
+					{
+						throw CommandError("can't copy the media file " + media.path + ": " + error.what());
+					}
+				}
+				if (embedded)
+					locatorPath = dataPath.u8string();
+				contents.media.push_back({path.stem().u8string(), media.sampleRate, to - from, asAiff,
+					std::move(header), fs::u8path(locatorPath), embedded});
+				return mediaIndex.emplace(stretch, contents.media.size() - 1).first->second;
+			};
+			std::map<Stretch, size_t> sourceIndex; // in contents.sources
+			const auto sourceFor = [&](const Clip& poolClip, int64_t from, int64_t to)
+			{
+				const Stretch stretch{poolClip.id, from, to};
+				if (const auto known = sourceIndex.find(stretch); known != sourceIndex.end())
+					return known->second;
+				contents.sources.push_back({poolClip.name, mediaOf(project.media.at(poolClip.media), from, to)});
+				return sourceIndex.emplace(stretch, contents.sources.size() - 1).first->second;
+			};
+
+			// What each track plays, cut to the range: its events, inside their part if they are in one, which isn't
+			// muted. Where events overlap, the one in front (stackKey) plays, as in playback (makePlaylist). A muted
+			// event plays nothing: treated as deleted it hides nothing, else it silences what lies behind it. With
+			// mutedEvents it is written with no volume, but only where nothing else plays if it hides nothing.
+			struct Piece
+			{
+				const AudioEvent* event = nullptr;
+				time::Samples eventStart = 0; // where the whole event starts
+				time::Samples eventEnd = 0;
+				double ratio = 1.0; // project samples per clip frame
+				time::Samples from = 0;
+				time::Samples to = 0;
+				bool muted = false;
+				bool behind = false; // all that isn't behind too
+			};
+			struct Plays
+			{
+				const Piece* piece = nullptr;
+				time::Samples from = 0;
+				time::Samples to = 0;
+				const Crossfade* fadesIn = nullptr; // the crossfade from the one before, which it overlaps
+				const Crossfade* fadesOut = nullptr;
+			};
+			// Where a crossfade plays, it replaces the later event's fade in and the earlier one's fade out
+			// (playback.cpp, crossfades), so those aren't written.
+			std::set<ObjectId> crossfadedOut;
+			for (const auto& [eventId, event] : project.audioEvents)
+				if (crossfadeApplies(project, event))
+					crossfadedOut.insert(event.crossfade.from);
+			time::Samples longest = 0;
+			for (const ObjectId id : project.trackOrder())
+			{
+				const Track& track = project.trackById.at(id);
+				if (track.type != TrackType::Audio ||
+					(!all && std::find(chosen.begin(), chosen.end(), id) == chosen.end()))
+					continue;
+				std::vector<Piece> pieces;
+				for (const auto& [eventId, event] : project.audioEvents)
+				{
+					bool muted = event.mute;
+					bool behind = event.mute && mutedLikeDeleted;
+					if (event.track != id || (behind && !mutedEvents))
+						continue;
+					const EventSpan span = eventSpan(project, event);
+					time::Samples from = std::max(span.start, start);
+					time::Samples to = std::min(span.end, end);
+					if (event.part != 0)
+					{
+						const AudioPart& part = project.audioParts.at(event.part);
+						if (part.mute && !mutedEvents)
+							continue;
+						muted = muted || part.mute;
+						behind = behind || part.mute;
+						const time::Samples partStart =
+							time::toSamples(part.position, project.tempo, project.sampleRate);
+						from = std::max(from, partStart);
+						to = std::min(to,
+							time::toSamples({part.position.base, part.position.value + part.length}, project.tempo,
+								project.sampleRate));
+					}
+					if (to > from)
+						pieces.push_back({&event, span.start, span.end, span.ratio, from, to, muted, behind});
+				}
+				// From edge to edge of the pieces, the one in front of those there plays.
+				std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.from < b.from; });
+				std::vector<time::Samples> edges;
+				for (const Piece& piece : pieces)
+				{
+					edges.push_back(piece.from);
+					edges.push_back(piece.to);
+				}
+				std::sort(edges.begin(), edges.end());
+				edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+				std::set<std::tuple<bool, std::tuple<ObjectId, int64_t, ObjectId>, size_t>> there; // by stackKey
+				std::vector<Plays> plays;
+				size_t next = 0;
+				for (size_t e = 0; e + 1 < edges.size(); ++e)
+				{
+					const time::Samples at = edges[e];
+					for (; next < pieces.size() && pieces[next].from == at; ++next)
+						there.emplace(!pieces[next].behind, stackKey(*pieces[next].event), next);
+					// A piece that has ended leaves once it would be in front.
+					while (!there.empty() && pieces[std::get<2>(*std::prev(there.end()))].to <= at)
+						there.erase(std::prev(there.end()));
+					if (there.empty())
+						continue;
+					const Piece& front = pieces[std::get<2>(*std::prev(there.end()))];
+					if (front.muted && !mutedEvents)
+						continue;
+					if (!plays.empty() && plays.back().piece == &front && plays.back().to == at)
+						plays.back().to = edges[e + 1];
+					else
+						plays.push_back({&front, at, edges[e + 1]});
+				}
+				// Where all of a crossfade plays, both of its events do, for a transition. One that starts before the
+				// last one ends stays a cut.
+				time::Samples crossfaded = 0;
+				for (size_t i = 1; i < plays.size() && fades; ++i)
+				{
+					Plays& out = plays[i - 1];
+					Plays& in = plays[i];
+					const time::Samples overlapStart = in.piece->eventStart;
+					const time::Samples overlapEnd = out.piece->eventEnd;
+					const Crossfade& crossfade = in.piece->event->crossfade;
+					if (crossfade.from != out.piece->event->id || out.piece->muted || in.piece->muted ||
+						!crossfadeApplies(project, *in.piece->event) || out.to != in.from || out.from >= overlapStart ||
+						in.to <= overlapEnd || in.piece->from != overlapStart || out.piece->to != overlapEnd ||
+						crossfaded > overlapStart)
+						continue;
+					out.to = overlapEnd;
+					out.fadesOut = &crossfade;
+					in.from = overlapStart;
+					in.fadesIn = &crossfade;
+					crossfaded = overlapEnd;
+				}
+				// Quantize Events to Frames moves a clip to the nearest frame.
+				const auto positionOf = [&](time::Samples from) -> time::Samples
+				{
+					const time::Samples position = from - start;
+					return quantize ? std::llround(std::round(static_cast<double>(position) / frame) * frame)
+									: position;
+				};
+				omf::Export::Track written;
+				written.name = track.name;
+				time::Samples at = 0;
+				for (const Plays& each : plays)
+				{
+					const AudioEvent& event = *each.piece->event;
+					// What would then overlap the clip before is cut off.
+					time::Samples from = each.from;
+					time::Samples position = positionOf(from);
+					time::Samples overlap = std::max<time::Samples>(at - position, 0);
+					if (overlap > 0 && each.fadesIn == nullptr)
+					{
+						from += overlap;
+						position = at;
+						overlap = 0;
+					}
+					// A muted clip makes room for the next audible one instead, wherever that moves.
+					time::Samples to = each.to;
+					if (each.piece->muted)
+						if (const auto audible = std::find_if(plays.begin() + (&each - plays.data()), plays.end(),
+								[](const Plays& later) { return !later.piece->muted; });
+							audible != plays.end())
+							to = std::min(to, from + positionOf(audible->from) - position);
+					const time::Samples length = to - from;
+					if (length <= 0)
+						continue;
+					const auto frameAt = [&](time::Samples sample)
+					{
+						return static_cast<double>(event.offset) +
+							eventFrames(project, event, static_cast<double>(sample - each.piece->eventStart));
+					};
+					const Clip& poolClip = project.clips.at(event.clip);
+					const MediaFile& media = project.media.at(poolClip.media);
+					const double offset = frameAt(from);
+					int64_t mediaStart = 0;
+					int64_t mediaEnd = media.length;
+					if (consolidate)
+					{
+						const double handles = handle * media.sampleRate;
+						mediaStart = std::clamp<int64_t>(std::llround(offset - handles), 0, media.length - 1);
+						mediaEnd =
+							std::clamp<int64_t>(std::llround(frameAt(to) + handles), mediaStart + 1, media.length);
+					}
+					// The fades at its ends: its own, or the crossfade's, whose length of 0 is all of the overlap. They
+					// take the same part of the overlap that quantizing leaves as of the project's.
+					const auto crossfadeOver =
+						[&](time::Samples frames, FadeShape shape, time::Samples original, time::Samples left)
+					{
+						Fade fade;
+						fade.shape = shape;
+						const auto whole = static_cast<double>(original);
+						fade.length =
+							std::llround((frames != 0 ? static_cast<double>(frames) : whole / each.piece->ratio) *
+								static_cast<double>(left) / whole);
+						return fade;
+					};
+					Fade fadeIn;
+					if (each.fadesIn != nullptr)
+						fadeIn = crossfadeOver(
+							each.fadesIn->length, each.fadesIn->shape, (&each - 1)->to - each.from, overlap);
+					else if (fades && from == each.piece->eventStart && !crossfadeApplies(project, event))
+						fadeIn = event.fadeIn;
+					Fade fadeOut;
+					if (each.fadesOut != nullptr)
+						fadeOut = crossfadeOver(each.fadesOut->outLength, each.fadesOut->outShape,
+							each.to - (&each + 1)->from,
+							std::max<time::Samples>(position + length - positionOf((&each + 1)->from), 0));
+					else if (fades && to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0)
+						fadeOut = event.fadeOut;
+					// The fades of the amplitude come closest to linear, S-curve (-6 dB half way) and exponential
+					// ones, those of the power (-3 dB half way) to logarithmic and equal power ones.
+					const auto fadeOver = [&](const Fade& fade)
+					{
+						return omf::Export::Fade{
+							std::llround(std::min(
+								static_cast<double>(fade.length) * each.piece->ratio, static_cast<double>(length))),
+							fade.shape == FadeShape::Logarithmic || fade.shape == FadeShape::EqualPower};
+					};
+					omf::Export::Clip clip;
+					clip.source = sourceFor(poolClip, mediaStart, mediaEnd);
+					clip.position = position;
+					clip.length = length;
+					clip.offset = std::llround(
+						(offset - static_cast<double>(mediaStart)) * project.sampleRate / media.sampleRate);
+					clip.overlap = overlap;
+					clip.fadeIn = fadeOver(fadeIn);
+					clip.fadeOut = fadeOver(fadeOut);
+					clip.dissolve = overlap > 0 && each.fadesIn->shape == FadeShape::Linear &&
+						each.fadesIn->outShape == FadeShape::Linear && clip.fadeIn.length >= overlap &&
+						written.clips.back().fadeOut.length >= overlap;
+					if (each.piece->muted)
+						clip.gain = {{0.0, 0.0}};
+					else if (!event.volumeCurve.empty())
+						clip.gain = gainCurve(event, offset, frameAt(to));
+					else if (event.volume != 0.0)
+						clip.gain = {{0.0, std::pow(10.0, event.volume / 20.0)}};
+					written.clips.push_back(std::move(clip));
+					at = position + length;
+				}
+				written.length = at;
+				longest = std::max(longest, at);
+				contents.tracks.push_back(std::move(written));
+			}
+			// The timecode of the file's start, to a frame, for as long as the longest track.
+			contents.frames = std::llround(std::ceil(static_cast<double>(longest) / frame));
+			contents.startFrame =
+				std::llround(((project.setup.startTime * project.sampleRate) + static_cast<double>(start)) / frame);
+			return contents;
+		}
+
+		// Writes an OMF 2.0 file: a composition with a track for each of the export's, whose clips refer to a master
+		// mob for each source, which plays the source mob of its media file; or an OMF 1.0 file, whose clips refer to
+		// the source mobs, with neither names, fades nor volumes.
+		void writeOmf(const omf::Export& contents, const Json& parameters)
+		{
+			const bool first = parameters.value("version", 2) == 1;
+			const bool volumes = parameters.value("clipVolume", true) && !first;
+			const bool names = parameters.value("clipNames", true);
 			// A mob ID names a mob across files, so each export's are its own: a random major and the mob's number.
 			const uint32_t major = std::random_device{}();
 			const auto now = static_cast<uint32_t>(std::time(nullptr));
@@ -602,14 +1157,6 @@ namespace gnubase::engine
 			omf::Writer omf;
 			if (first)
 				omf.firstVersion();
-			// Media files converted to WAV for embedding, removed when the export ends, whether it succeeds or not.
-			struct TemporaryFiles
-			{
-				std::vector<std::string> paths;
-				~TemporaryFiles() { removeFiles(paths); }
-			} temporary;
-			const fs::path outputFolder = file.parent_path();
-			std::set<std::string> convertedNames;
 			// The kinds of data: definitions, or in OMF 1.0 numbers (omfi:TrackType).
 			std::vector<uint32_t> definitions;
 			const auto dataKind = [&](const char* id, uint32_t number)
@@ -666,37 +1213,36 @@ namespace gnubase::engine
 				constexpr uint32_t denominator = 1U << 20U; // the values are at most 4, a gain of 12 dB
 				omf.rate(object, name, static_cast<uint32_t>(std::lround(value * denominator)), denominator, type);
 			};
-			// A clip with the volume its event plays the clip frames from from to to with: itself for 0 dB.
-			const auto withVolume = [&](const AudioEvent& event, double from, double to, int64_t length, uint32_t clip)
+			// A segment with the volume of its clip: itself for 0 dB.
+			const auto withVolume = [&](const omf::Export::Clip& clip, uint32_t segment)
 			{
-				if (!volumes || (event.volume == 0.0 && event.volumeCurve.empty()))
-					return clip;
+				if (!volumes || clip.gain.empty())
+					return segment;
 				uint32_t level = 0;
-				if (event.volumeCurve.empty())
+				if (clip.gain.size() == 1)
 				{
-					level = component("CVAL", length, rational);
-					number(level, "OMFI:CVAL:Value", std::pow(10.0, event.volume / 20.0), "omfi:DataValue");
+					level = component("CVAL", clip.length, rational);
+					number(level, "OMFI:CVAL:Value", clip.gain.front().second, "omfi:DataValue");
 				}
 				else
 				{
 					std::vector<uint32_t> points;
-					for (const auto& [at, gain] : gainCurve(event, from, to))
+					for (const auto& [at, gain] : clip.gain)
 					{
 						points.push_back(omf.add("CTLP"));
 						omf.reference(points.back(), "OMFI:CTLP:DataKind", rational);
 						number(points.back(), "OMFI:CTLP:Time", at, "omfi:Rational");
 						number(points.back(), "OMFI:CTLP:Value", gain, "omfi:DataValue");
 					}
-					level = component("VVAL", length, rational);
+					level = component("VVAL", clip.length, rational);
 					omf.integer(level, "OMFI:VVAL:Interpolation", 2, "omfi:InterpKind", 2); // straight lines
 					omf.references(level, "OMFI:VVAL:PointList", points);
 				}
-				return effect("omfi:effect:MonoAudioGain", length, {{-1, clip}, {1, level}});
+				return effect("omfi:effect:MonoAudioGain", clip.length, {{-1, segment}, {1, level}});
 			};
-			// A clip of a mob, or of the original source for 0. offset counts in the edit rate of the track it is on,
-			// fadeIn and fadeOut in clip frames; ratio is project samples per clip frame.
-			const auto clip = [&](uint32_t mob, int64_t offset, int64_t length, const Fade* fadeIn = nullptr,
-								  const Fade* fadeOut = nullptr, double ratio = 1.0)
+			// A clip of a mob, or of the original source for 0. offset counts in the edit rate of the track it is on.
+			const auto clip = [&](uint32_t mob, int64_t offset, int64_t length, const omf::Export::Fade& fadeIn = {},
+								  const omf::Export::Fade& fadeOut = {})
 			{
 				const uint32_t object = component("SCLP", length, sound);
 				if (mob != 0)
@@ -713,20 +1259,15 @@ namespace gnubase::engine
 					omf.integer(object, "OMFI:SCLP:SourceTrackID", mob != 0 ? 1 : 0);
 					omf.integer(object, "OMFI:SCLP:StartTime", offset, "omfi:Position32");
 				}
-				// Use Fade Curves: OMF knows fades of the amplitude (FadeLinearAmp, 1), which linear, S-curve (-6 dB
-				// half way) and exponential fades come closest to, and of the power (FadeLinearPower, 2, -3 dB half
-				// way), which logarithmic and equal power fades come closest to. The length counts in the track's edit
-				// rate, the project's sample rate.
-				const auto fade = [&](const Fade* each, const char* name)
+				// Fades of the amplitude (FadeLinearAmp, 1) and of the power (FadeLinearPower, 2). The length counts in
+				// the track's edit rate, the project's sample rate.
+				const auto fade = [&](const omf::Export::Fade& each, const char* name)
 				{
-					if (each == nullptr || each->length <= 0)
+					if (each.length <= 0)
 						return;
 					const std::string prefix = std::string("OMFI:SCLP:Fade") + name;
-					const bool power = each->shape == FadeShape::Logarithmic || each->shape == FadeShape::EqualPower;
-					omf.integer(object, prefix + "Length",
-						std::llround(std::min(static_cast<double>(each->length) * ratio, static_cast<double>(length))),
-						"omfi:Length32");
-					omf.integer(object, prefix + "Type", power ? 2 : 1, "omfi:FadeType", 2);
+					omf.integer(object, prefix + "Length", each.length, "omfi:Length32");
+					omf.integer(object, prefix + "Type", each.power ? 2 : 1, "omfi:FadeType", 2);
 				};
 				fade(fadeIn, "In");
 				fade(fadeOut, "Out");
@@ -774,337 +1315,92 @@ namespace gnubase::engine
 				return std::pair{object, id};
 			};
 
-			// A stretch of a media file or a pool clip (its ID) in sample frames: all of it unless consolidating.
-			using Stretch = std::tuple<ObjectId, int64_t, int64_t>;
-			std::map<Stretch, uint32_t> sources; // the source mob's ID of each
-			const auto sourceOf = [&](const MediaFile& media, int64_t from, int64_t to)
+			std::vector<uint32_t> mediaIds; // the source mobs' IDs, by the export's media
+			for (const omf::Export::Media& media : contents.media)
 			{
-				const Stretch stretch{media.id, from, to};
-				if (const auto known = sources.find(stretch); known != sources.end())
-					return known->second;
-				const fs::path path = fs::u8path(media.path);
-				std::string extension = path.extension().u8string();
-				std::transform(extension.begin(), extension.end(), extension.begin(),
-					[](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
-				const bool wave = extension == ".wav" || extension == ".wave";
-				const bool aiff = extension == ".aif" || extension == ".aiff" || extension == ".aifc";
-				// The descriptor's Summary is the media file's own header. Media in other formats than WAV and AIFF
-				// can't be embedded as they are: embedded, they are decoded to a WAV file at their sample rate and
-				// channels; only referenced, a WAV header of their format describes them.
-				std::vector<uint8_t> summary = wave || aiff ? headerOf(path, aiff) : std::vector<uint8_t>{};
-				// A part of the file, or all of it with another sample size, is written into a WAV file of its own.
-				const bool rewrite = from > 0 || to < media.length || (sampleFormat && formatOf(media) != sampleFormat);
-				const bool own = !summary.empty() && !rewrite;
-				const bool asAiff = aiff && own;
-				bool embeddable = own;
-				fs::path dataPath = path;
-				if (!own && (embed || rewrite))
-				{
-					try
-					{
-						const fs::path& folder = embed ? outputFolder : mediaFolder;
-						std::set<std::string>& inFolder = embed ? convertedNames : taken;
-						if (!embed)
-							fs::create_directories(folder);
-						if (inFolder.empty())
-							inFolder = takenNames(folder);
-						const fs::path name = embed ? path.filename() : path.stem();
-						dataPath = createFreeFile(folder, fs::u8path(name.u8string() + ".wav"), inFolder);
-						(embed ? temporary.paths : copied).push_back(dataPath.u8string());
-						if (rewrite || sampleFormat) // convertSampleRate writes 32-bit float
-							writePart(media, dataPath, sampleFormat, from, to);
-						else
-							convertSampleRate(media.path, {dataPath.u8string()}, media.sampleRate);
-						summary = headerOf(dataPath, false);
-						embeddable = !summary.empty();
-					}
-					catch (const std::exception& error)
-					{
-						throw CommandError("can't read the media file " + media.path + ": " + error.what());
-					}
-				}
-				if (!embeddable)
-					summary = waveHeaderOf(media);
 				const auto [source, id] =
-					mob("SMOB", path.stem().u8string(), {slot(media.sampleRate, 1, "", clip(0, 0, to - from))});
+					mob("SMOB", media.name, {slot(media.sampleRate, 1, "", clip(0, 0, media.length))});
+				mediaIds.push_back(id);
 				sourceMobs.emplace_back(id, source);
-				const uint32_t description = omf.add(asAiff ? "AIFD" : "WAVD");
+				const uint32_t description = omf.add(media.aiff ? "AIFD" : "WAVD");
 				omf.rate(description, "OMFI:MDFL:SampleRate", static_cast<uint32_t>(std::lround(media.sampleRate)));
-				omf.integer(description, "OMFI:MDFL:Length", to - from, "omfi:Length32");
-				omf.set(description, asAiff ? "OMFI:AIFD:Summary" : "OMFI:WAVD:Summary", "omfi:DataValue",
-					std::move(summary));
+				omf.integer(description, "OMFI:MDFL:Length", media.length, "omfi:Length32");
+				omf.set(description, media.aiff ? "OMFI:AIFD:Summary" : "OMFI:WAVD:Summary", "omfi:DataValue",
+					media.header);
 				if (first)
 					omf.integer(description, "OMFI:MDES:MobKind", 1, "omfi:PhysicalMobType", 2); // a file
 				omf.reference(source, first ? "OMFI:MOBJ:PhysicalMedia" : "OMFI:SMOB:MediaDescription", description);
-				const bool embedded = embed && embeddable;
-				std::string locatorPath = rewrite ? dataPath.u8string() : media.path;
-				if (!embedded && !rewrite && copyMedia)
-				{
-					try
-					{
-						fs::create_directories(mediaFolder);
-						if (taken.empty())
-							taken = takenNames(mediaFolder);
-						const fs::path copy = createFreeFile(mediaFolder, path.filename(), taken);
-						copied.push_back(copy.u8string());
-						fs::copy_file(path, copy, fs::copy_options::overwrite_existing);
-						locatorPath = copy.u8string();
-					}
-					catch (const std::exception& error)
-					{
-						throw CommandError("can't copy the media file " + media.path + ": " + error.what());
-					}
-				}
 				// Whether the samples are in the OMF file or behind the locator.
-				omf.set(description, "OMFI:MDFL:IsOMFI", "omfi:Boolean", {static_cast<uint8_t>(embedded ? 1 : 0)});
-				if (embedded)
+				omf.set(
+					description, "OMFI:MDFL:IsOMFI", "omfi:Boolean", {static_cast<uint8_t>(media.embedded ? 1 : 0)});
+				if (media.embedded)
 				{
-					const uint32_t data = omf.add(asAiff ? "AIFC" : "WAVE");
+					const uint32_t data = omf.add(media.aiff ? "AIFC" : "WAVE");
 					omf.uid(data, "OMFI:MDAT:MobID", major, id);
-					omf.setFile(data, asAiff ? "OMFI:AIFC:Data" : "OMFI:WAVE:Data", "omfi:DataValue", dataPath);
+					omf.setFile(data, media.aiff ? "OMFI:AIFC:Data" : "OMFI:WAVE:Data", "omfi:DataValue", media.file);
 					mediaData.emplace_back(id, data);
 				}
 				else
 				{
 					const bool windows = fs::path::preferred_separator == '\\';
 					const uint32_t locator = omf.add(windows ? "DOSL" : "UNXL");
-					omf.text(locator, windows ? "OMFI:DOSL:PathName" : "OMFI:UNXL:PathName", locatorPath);
+					omf.text(locator, windows ? "OMFI:DOSL:PathName" : "OMFI:UNXL:PathName", media.file.u8string());
 					omf.references(description, "OMFI:MDES:Locator", {locator});
 				}
-				return sources.emplace(stretch, id).first->second;
-			};
-			std::map<Stretch, uint32_t> masters; // the master mob's ID of each
-			const auto masterOf = [&](const Clip& poolClip, int64_t from, int64_t to)
+			}
+			std::vector<uint32_t> sourceIds; // the mobs' IDs that clips refer to, by the export's sources
+			for (const omf::Export::Source& source : contents.sources)
 			{
-				const MediaFile& media = project.media.at(poolClip.media);
-				const uint32_t source = sourceOf(media, from, to);
+				const uint32_t mediaId = mediaIds.at(source.media);
 				if (first) // the clips refer to the source mobs: a master mob would only add the clip's name
-					return source;
-				const Stretch stretch{poolClip.id, from, to};
-				if (const auto known = masters.find(stretch); known != masters.end())
-					return known->second;
-				const std::string name = names ? poolClip.name : std::string();
-				const uint32_t track = slot(media.sampleRate, 1, "", clip(source, 0, to - from));
-				return masters.emplace(stretch, mob("MMOB", name, {track}).second).first->second;
-			};
-
-			// What each track plays, cut to the range: its events, inside their part if they are in one, which isn't
-			// muted. Where events overlap, the one in front (stackKey) plays, as in playback (makePlaylist). A muted
-			// event plays nothing: treated as deleted it hides nothing, else it silences what lies behind it.
-			struct Piece
-			{
-				const AudioEvent* event = nullptr;
-				time::Samples eventStart = 0; // where the whole event starts
-				time::Samples eventEnd = 0;
-				double ratio = 1.0; // project samples per clip frame
-				time::Samples from = 0;
-				time::Samples to = 0;
-			};
-			struct Plays
-			{
-				const Piece* piece = nullptr;
-				time::Samples from = 0;
-				time::Samples to = 0;
-				const Crossfade* fadesIn = nullptr; // the crossfade from the one before, which it overlaps
-				const Crossfade* fadesOut = nullptr;
-			};
-			// Where a crossfade plays, it replaces the later event's fade in and the earlier one's fade out
-			// (playback.cpp, crossfades), so those aren't written.
-			std::set<ObjectId> crossfadedOut;
-			for (const auto& [eventId, event] : project.audioEvents)
-				if (crossfadeApplies(project, event))
-					crossfadedOut.insert(event.crossfade.from);
-			std::vector<uint32_t> tracks;
-			time::Samples longest = 0;
-			size_t events = 0;
-			for (const ObjectId id : project.trackOrder())
-			{
-				const Track& track = project.trackById.at(id);
-				if (track.type != TrackType::Audio ||
-					(!all && std::find(chosen.begin(), chosen.end(), id) == chosen.end()))
+				{
+					sourceIds.push_back(mediaId);
 					continue;
-				std::vector<Piece> pieces;
-				for (const auto& [eventId, event] : project.audioEvents)
-				{
-					if (event.track != id || (event.mute && mutedLikeDeleted))
-						continue;
-					const EventSpan span = eventSpan(project, event);
-					time::Samples from = std::max(span.start, start);
-					time::Samples to = std::min(span.end, end);
-					if (event.part != 0)
-					{
-						const AudioPart& part = project.audioParts.at(event.part);
-						if (part.mute)
-							continue;
-						const time::Samples partStart =
-							time::toSamples(part.position, project.tempo, project.sampleRate);
-						from = std::max(from, partStart);
-						to = std::min(to,
-							time::toSamples({part.position.base, part.position.value + part.length}, project.tempo,
-								project.sampleRate));
-					}
-					if (to > from)
-						pieces.push_back({&event, span.start, span.end, span.ratio, from, to});
 				}
-				// From edge to edge of the pieces, the one in front of those there plays.
-				std::sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.from < b.from; });
-				std::vector<time::Samples> edges;
-				for (const Piece& piece : pieces)
-				{
-					edges.push_back(piece.from);
-					edges.push_back(piece.to);
-				}
-				std::sort(edges.begin(), edges.end());
-				edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-				std::set<std::pair<std::tuple<ObjectId, int64_t, ObjectId>, size_t>> there; // by stackKey
-				std::vector<Plays> plays;
-				size_t next = 0;
-				for (size_t e = 0; e + 1 < edges.size(); ++e)
-				{
-					const time::Samples at = edges[e];
-					for (; next < pieces.size() && pieces[next].from == at; ++next)
-						there.emplace(stackKey(*pieces[next].event), next);
-					// A piece that has ended leaves once it would be in front.
-					while (!there.empty() && pieces[std::prev(there.end())->second].to <= at)
-						there.erase(std::prev(there.end()));
-					if (there.empty())
-						continue;
-					const Piece& front = pieces[std::prev(there.end())->second];
-					if (front.event->mute)
-						continue;
-					if (!plays.empty() && plays.back().piece == &front && plays.back().to == at)
-						plays.back().to = edges[e + 1];
-					else
-						plays.push_back({&front, at, edges[e + 1]});
-				}
-				// Where all of a crossfade plays, both of its events do, for a transition. One that starts before the
-				// last one ends stays a cut.
-				time::Samples crossfaded = 0;
-				for (size_t i = 1; i < plays.size() && fades; ++i)
-				{
-					Plays& out = plays[i - 1];
-					Plays& in = plays[i];
-					const time::Samples overlapStart = in.piece->eventStart;
-					const time::Samples overlapEnd = out.piece->eventEnd;
-					const Crossfade& crossfade = in.piece->event->crossfade;
-					if (crossfade.from != out.piece->event->id || !crossfadeApplies(project, *in.piece->event) ||
-						out.to != in.from || out.from >= overlapStart || in.to <= overlapEnd ||
-						in.piece->from != overlapStart || out.piece->to != overlapEnd || crossfaded > overlapStart)
-						continue;
-					out.to = overlapEnd;
-					out.fadesOut = &crossfade;
-					in.from = overlapStart;
-					in.fadesIn = &crossfade;
-					crossfaded = overlapEnd;
-				}
-				// Quantize Events to Frames moves a clip to the nearest frame.
-				const auto positionOf = [&](time::Samples from) -> time::Samples
-				{
-					const time::Samples position = from - start;
-					return quantize ? std::llround(std::round(static_cast<double>(position) / frame) * frame)
-									: position;
-				};
+				const omf::Export::Media& media = contents.media.at(source.media);
+				const uint32_t track = slot(media.sampleRate, 1, "", clip(mediaId, 0, media.length));
+				sourceIds.push_back(mob("MMOB", names ? source.name : std::string(), {track}).second);
+			}
+
+			std::vector<uint32_t> tracks;
+			for (const omf::Export::Track& track : contents.tracks)
+			{
 				std::vector<uint32_t> components;
-				time::Samples at = 0;
-				for (const Plays& each : plays)
+				int64_t at = 0;
+				for (const omf::Export::Clip& each : track.clips)
 				{
-					const AudioEvent& event = *each.piece->event;
-					// What would then overlap the clip before is cut off.
-					time::Samples from = each.from;
-					time::Samples position = positionOf(from);
-					time::Samples overlap = std::max<time::Samples>(at - position, 0);
-					if (overlap > 0 && each.fadesIn == nullptr)
-					{
-						from += overlap;
-						position = at;
-						overlap = 0;
-					}
-					const time::Samples length = each.to - from;
-					if (length <= 0)
-						continue;
-					if (position > at)
-						components.push_back(component("FILL", position - at, sound));
-					if (overlap > 0)
+					if (each.position > at)
+						components.push_back(component("FILL", each.position - at, sound));
+					if (each.overlap > 0)
 					{
 						// The effect mixes the clips, whose fades are the crossfade's.
-						const uint32_t transition = component("TRAN", overlap, sound);
+						const uint32_t transition = component("TRAN", each.overlap, sound);
 						omf.reference(
-							transition, "OMFI:TRAN:Effect", effect("omfi:effect:MonoAudioMixdown", overlap, {}));
-						omf.integer(transition, "OMFI:TRAN:CutPoint", overlap / 2, "omfi:Position32");
+							transition, "OMFI:TRAN:Effect", effect("omfi:effect:MonoAudioMixdown", each.overlap, {}));
+						omf.integer(transition, "OMFI:TRAN:CutPoint", each.overlap / 2, "omfi:Position32");
 						components.push_back(transition);
 					}
-					const auto frameAt = [&](time::Samples sample)
-					{
-						return static_cast<double>(event.offset) +
-							eventFrames(project, event, static_cast<double>(sample - each.piece->eventStart));
-					};
-					const Clip& poolClip = project.clips.at(event.clip);
-					const MediaFile& media = project.media.at(poolClip.media);
-					const double offset = frameAt(from);
-					int64_t mediaStart = 0;
-					int64_t mediaEnd = media.length;
-					if (consolidate)
-					{
-						const double handles = handle * media.sampleRate;
-						mediaStart = std::clamp<int64_t>(std::llround(offset - handles), 0, media.length - 1);
-						mediaEnd =
-							std::clamp<int64_t>(std::llround(frameAt(each.to) + handles), mediaStart + 1, media.length);
-					}
-					// The fades at its ends: its own, or the crossfade's, whose length of 0 is all of the overlap. They
-					// take the same part of the overlap that quantizing leaves as of the project's.
-					const auto crossfadeOver =
-						[&](time::Samples frames, FadeShape shape, time::Samples original, time::Samples left)
-					{
-						Fade fade;
-						fade.shape = shape;
-						const auto whole = static_cast<double>(original);
-						fade.length =
-							std::llround((frames != 0 ? static_cast<double>(frames) : whole / each.piece->ratio) *
-								static_cast<double>(left) / whole);
-						return fade;
-					};
-					Fade fadeIn;
-					if (each.fadesIn != nullptr)
-						fadeIn = crossfadeOver(
-							each.fadesIn->length, each.fadesIn->shape, (&each - 1)->to - each.from, overlap);
-					else if (fades && from == each.piece->eventStart && !crossfadeApplies(project, event))
-						fadeIn = event.fadeIn;
-					Fade fadeOut;
-					if (each.fadesOut != nullptr)
-						fadeOut = crossfadeOver(each.fadesOut->outLength, each.fadesOut->outShape,
-							each.to - (&each + 1)->from,
-							std::max<time::Samples>(position + length - positionOf((&each + 1)->from), 0));
-					else if (fades && each.to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0)
-						fadeOut = event.fadeOut;
-					const uint32_t master = masterOf(poolClip, mediaStart, mediaEnd);
-					const int64_t startTime = std::llround(
-						(offset - static_cast<double>(mediaStart)) * project.sampleRate / media.sampleRate);
-					components.push_back(withVolume(event, offset, frameAt(each.to), length,
-						clip(master, startTime, length, &fadeIn, &fadeOut, each.piece->ratio)));
-					at = position + length;
-					++events;
+					components.push_back(withVolume(
+						each, clip(sourceIds.at(each.source), each.offset, each.length, each.fadeIn, each.fadeOut)));
+					at = each.position + each.length;
 				}
-				const uint32_t sequence = component("SEQU", at, sound);
+				const uint32_t sequence = component("SEQU", track.length, sound);
 				omf.references(sequence, first ? "OMFI:SEQU:Sequence" : "OMFI:SEQU:Components", components);
 				tracks.push_back(
-					slot(project.sampleRate, static_cast<int64_t>(tracks.size() + 1), track.name, sequence));
-				longest = std::max(longest, at);
+					slot(contents.sampleRate, static_cast<int64_t>(tracks.size() + 1), track.name, sequence));
 			}
-			const size_t trackCount = tracks.size();
-			// The timecode of the file's start, to a frame, for as long as the longest track.
-			const uint32_t startClip =
-				component("TCCP", std::llround(std::ceil(static_cast<double>(longest) / frame)), timecode);
-			omf.integer(startClip, first ? "OMFI:TCCP:StartTC" : "OMFI:TCCP:Start",
-				std::llround(((project.setup.startTime * project.sampleRate) + static_cast<double>(start)) / frame),
-				"omfi:Position32");
+			const time::FrameRate frameRate = contents.frameRate;
+			const uint32_t startClip = component("TCCP", contents.frames, timecode);
+			omf.integer(
+				startClip, first ? "OMFI:TCCP:StartTC" : "OMFI:TCCP:Start", contents.startFrame, "omfi:Position32");
 			omf.integer(startClip, "OMFI:TCCP:FPS", frameRate.framesPerSecond, "omfi:UInt16", 2);
 			if (first)
 				omf.integer(startClip, "OMFI:TCCP:Flags", frameRate.dropFrame ? 1 : 0);
 			else
 				omf.set(startClip, "OMFI:TCCP:Drop", "omfi:Boolean", {uint8_t{frameRate.dropFrame}});
 			tracks.push_back(slot(frameRate.framesPerSecond * (frameRate.pullDown ? 1000.0 : 1.0),
-				static_cast<int64_t>(trackCount + 1), "", startClip, frameRate.pullDown ? 1001 : 1));
-			const auto [composition, compositionId] = mob("CMOB", project.name, tracks);
+				static_cast<int64_t>(tracks.size() + 1), "", startClip, frameRate.pullDown ? 1001 : 1));
+			const auto [composition, compositionId] = mob("CMOB", contents.name, tracks);
 
 			// The header lists the mobs and the media data, as other applications expect.
 			const std::vector<uint32_t> spine = omf.objects();
@@ -1131,15 +1427,7 @@ namespace gnubase::engine
 				omf.references(head, "OMFI:HEAD:MediaData", data);
 				omf.references(head, "OMFI:HEAD:DefinitionObjects", definitions);
 			}
-			try
-			{
-				omf.save(file);
-			}
-			catch (const omf::Error& error)
-			{
-				throw CommandError(error.what());
-			}
-			return {{"tracks", trackCount}, {"events", events}};
+			omf.save(fs::u8path(parameters.at("file").get<std::string>()));
 		}
 	}
 
@@ -1147,6 +1435,42 @@ namespace gnubase::engine
 		const ExchangeFile& exchange)
 	{
 		return importFile(model, project, context, mediaFolder, exchange);
+	}
+
+	Json exportExchangeFile(
+		const Project& project, CommandContext& context, const std::function<void(const omf::Export&)>& write)
+	{
+		const bool mutedLikeDeleted =
+			context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}}).at("value").get<bool>();
+		// Media files converted for embedding, removed when the export ends, whether it succeeds or not.
+		struct TemporaryFiles
+		{
+			std::vector<std::string> paths;
+			~TemporaryFiles() { removeFiles(paths); }
+		} temporary;
+		std::vector<std::string> copied;
+		try
+		{
+			const omf::Export contents =
+				collectExport(project, context.parameters(), mutedLikeDeleted, copied, temporary.paths);
+			try
+			{
+				write(contents);
+			}
+			catch (const std::runtime_error& error)
+			{
+				throw CommandError(error.what());
+			}
+			size_t events = 0;
+			for (const omf::Export::Track& track : contents.tracks)
+				events += track.clips.size();
+			return {{"tracks", contents.tracks.size()}, {"events", events}};
+		}
+		catch (...)
+		{
+			removeFiles(copied);
+			throw;
+		}
 	}
 
 	void registerOmfCommands(ProjectModel& model, Engine& engine, std::function<fs::path()> mediaFolder)
@@ -1233,20 +1557,8 @@ namespace gnubase::engine
 				true, false, true},
 			[&model](CommandContext& context)
 			{
-				const bool mutedLikeDeleted =
-					context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}})
-						.at("value")
-						.get<bool>();
-				std::vector<std::string> copied;
-				try
-				{
-					return exportFile(model.project(), context.parameters(), mutedLikeDeleted, copied);
-				}
-				catch (...)
-				{
-					removeFiles(copied);
-					throw;
-				}
+				return exportExchangeFile(model.project(), context,
+					[&context](const omf::Export& contents) { writeOmf(contents, context.parameters()); });
 			});
 
 		model.addEdit(engine,

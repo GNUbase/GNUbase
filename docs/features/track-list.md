@@ -204,35 +204,37 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and `instrument` (Instrument, p. 194), a chooser of No Instrument and the instruments of the active collection that
   the rack's selector offers (`ui::InstrumentChoices`), with the loaded one even if they don't have it, which sends
   `channel.set` `instrument`; a frozen track has Instrument and Programs disabled; and on MIDI and instrument tracks
-  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
-  ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration` (Channel
-  Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on formats
-  other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
-  `automationLane.set` in one transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes
-  from what its button shows and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's
-  toggles do, and doesn't wait for the project read after the command (#1852): the rows keep the button as clicked until
-  a read handed on after the command's answer is in, so a read from before it doesn't take the click back, and a second
-  quick click switches back. That read shows what the engine made of it, such as the other channels' solo after an
-  exclusive solo; a refused command, which no read follows, shows the engine's state again at once. Another project
-  (`project.reset`) drops the clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the
-  track selection as it is, so that the frame that shows it doesn't also lay out the inspector for another track, except
-  on Solo while the user setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which
-  selects the track as a click on its row does. Folders show Group Editing (`groupEditing`,
-  [folder-tracks.md](folder-tracks.md)), and those without a group channel nothing else; the signature track shows Lock
-  (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
-  [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
-  and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`), `currentTempo`, Current Tempo, a text
-  field with the tempo at the project cursor, following it during playback, that takes a tempo typed with Enter, and
-  `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md));
-  ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)),
-  marker tracks `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and
-  `markerZoom` ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks;
-  the same and latency compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute,
-  solo, read and write on group and effect tracks; mute, solo, read and group editing on folder tracks (one with a
-  group channel can add write and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
-  has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
-  [render-in-place.md](render-in-place.md)).
+  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is
+  `.checked` once it is open ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks
+  `channelConfiguration` (Channel Configuration, p. 209), which shows the channel's count and sends
+  `channel.switchMonoStereo`, disabled on formats other than mono and stereo
+  ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`, `automationLane.set` in one
+  transaction, or `track.set`. A switch's click, and that of an automation lane's Read, goes from what its button shows
+  and shows what it sends at once (`.checked`, solo's `.defeated`), as the inspector's toggles do, and doesn't wait for
+  the project read after the command (#1852): the rows keep the button as clicked until a read handed on after the
+  command's answer is in, so a read from before it doesn't take the click back, and a second quick click switches back.
+  That read shows what the engine made of it, such as the other channels' solo after an exclusive solo; a refused
+  command, which no read follows, shows the engine's state again at once. Another project (`project.reset`) drops the
+  clicks. A click on a row's buttons (`keepselection`, [widgets.md](widgets.md)) leaves the track selection as it is, so
+  that the frame that shows it doesn't also lay out the inspector for another track, except on Solo while the user
+  setting `ui.selectOnSolo` (Select Channel/Track on Solo, p. 1600, off by default) is on, which selects the track as a
+  click on its row does. Folders show Group Editing (`groupEditing`, [folder-tracks.md](folder-tracks.md)), and those
+  without a group channel nothing else; the signature track shows Lock (`signatureLock`, `track.set` `lock`) and
+  Signature Track Options (`signatureOptions`, [signature-track.md](signature-track.md)), a fixed set (p. 189) that the
+  track controls settings dialog doesn't list and keeps as `ui.trackControls` has it. The tempo track's controls are
+  `tempoTrack`, Activate Tempo Track (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`),
+  `currentTempo`, Current Tempo, a text field with the tempo at the project cursor, following it during playback, that
+  takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType`
+  ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset`
+  ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
+  `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
+  `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
+  The defaults: mute, solo, record, monitor, read and write on audio tracks; the same and latency compensation on
+  instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
+  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
+  four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
+  showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track
+  that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
   group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
   offers it; it isn't a default ([track-lock.md](track-lock.md)).
@@ -313,7 +315,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   with one `trackLayout.set` when they changed: they are the project's, like the heights, and every set that changes
   something advances the project's revision, which makes it count as modified (#991). A set that fails, such as one
   that names a track another client removed before the list heard of it, changes nothing in the project, and the list
-  reads `trackLayout.get` again and shows what the project has (#1131). The list also hears of the fold states that
+  reads `trackLayout.get` again and shows what the project has (#1131). While a set of its own is on its way, the list
+  keeps its folders as they are: an event from before that set would take the later change back (#3191). The list also hears of the fold states that
   undo and redo bring back with a track (`trackLayout.changed`, #1131).
 - **Another project** (#491): the list follows `trackLayout.changed` and, on `project.reset` (`project.new`,
   `project.load`), takes the new project's heights and folded folders from `trackLayout.get` and drops the old ones,
@@ -414,6 +417,11 @@ The dialog's static text, its Lua-built control names and preset entries and the
 controls the track list and the preview draw come from the string table ([localization.md](localization.md))
 (`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
 data and every track type in pseudo mode.
+
+The track list's rows, controls, automation rows, menus and meters take their text from the string table
+([localization.md](localization.md)): the track, version, preset, marker, chain, instrument, program, port, device and
+parameter names stay user data, and the undo step names come from `undo.*`. `tests/tracklist_tests.cpp` audits them in
+pseudo mode.
 
 ## Not yet
 

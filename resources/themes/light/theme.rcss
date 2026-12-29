@@ -1502,6 +1502,26 @@
 		color: #e4e6e9;
 		stroke-color: transparent;
 	}
+	.editor-grid .grid-accents.accent-1
+	{
+		color: #5e6a7a;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-2
+	{
+		color: #6f7a88;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-3
+	{
+		color: #808996;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-4
+	{
+		color: #9199a4;
+		stroke-color: transparent;
+	}
 	.key-editor-ruler ruler
 	{
 		background-color: #ffffff;
@@ -1775,6 +1795,18 @@
 	{
 		background-color: #ffffff;
 	}
+	.ape-display fade-lines
+	{
+		color: #17202d;
+		stroke-color: #17202d;
+		stroke-width: 1dp;
+	}
+	.ape-display .ape-range
+	{
+		border-width: 1dp;
+		border-color: #17202d;
+		background-color: #17202d33;
+	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
@@ -1904,6 +1936,18 @@
 		border-color: #17202d;
 	}
 	.se-pitch-segment.dragged
+	{
+		background-color: #0969da;
+	}
+	.se-pitch-resize
+	{
+		background-color: #6554c0;
+	}
+	.se-pitch-split
+	{
+		background-color: #17202d;
+	}
+	.se-pitch-glue
 	{
 		background-color: #0969da;
 	}

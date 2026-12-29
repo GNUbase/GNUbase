@@ -113,6 +113,10 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="delay"><span class="inspector-label">Delay</span>)"
 			R"(<valuefield control="delay" min="-2000" max="2000" default="0" step="1" decimals="2" unit="ms"/>)"
 			R"(</div>)"
+			// An audio track's extension (pp. 706-707, #185).
+			R"(<div class="inspector-row" row="extension" data-i18n-help="help.trackControl.extension")"
+			R"( help-link="extensions.md"><span class="inspector-label">Extension</span>)"
+			R"(<select control="extension" title="Select Extension"/></div>)"
 			R"(</div></div>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.routing" section="routing" label="Routing">)"
 			R"(<button class="section-header">Routing</button><div class="section-body">)"
@@ -540,6 +544,19 @@ namespace gnubase::ui
 				rml += row(key, label, field);
 			}
 			return rml;
+		}
+
+		// The channel's setting that a control changes, as modulationTarget takes it: its param, or its control name.
+		std::string modulatedParam(const Rml::Element& control)
+		{
+			if (control.HasAttribute("param"))
+				return control.GetAttribute<Rml::String>("param", "");
+			auto name = control.GetAttribute<Rml::String>("control", "");
+			const std::string send = "send-";
+			const std::string level = "-level";
+			if (name.rfind(send, 0) == 0 && name.size() > send.size() + level.size() && text::endsWith(name, level))
+				return "sends." + name.substr(send.size(), name.size() - send.size() - level.size()) + ".level";
+			return name;
 		}
 
 		// A MIDI effect control's name split at its dashes: section, slot, field and, for a parameter, its key.
@@ -1027,14 +1044,21 @@ namespace gnubase::ui
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, "[control], [param], textarea");
 		for (Rml::Element* control : controls)
-			control->SetAttribute("contextmenu", "");
+			control->SetAttribute(
+				"contextmenu", modulationTarget(modulatedParam(*control)).is_null() ? "" : "inspector-parameter-menu");
 		// The insert slots' controls open the slot's context menu instead, also within its control panel.
+		controls.clear(); // a query adds to the list
 		root.QuerySelectorAll(controls, "[section=inserts] [control]");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", m_insertRack->insertMenuId());
+		controls.clear();
 		root.QuerySelectorAll(controls, "[section=sends] [control]");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", "inspector-send-menu");
+		controls.clear();
+		root.QuerySelectorAll(controls, "[contextmenu=inspector-parameter-menu]");
+		for (Rml::Element* control : controls)
+			m_modulatedControls.push_back(control->GetObserverPtr());
 		// The Current Arranger Chain list's context menu (p. 409) and the Retrospective Recording pop-up menu
 		// (pp. 354-356), in the body, so that no container clips them.
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
@@ -1064,19 +1088,22 @@ namespace gnubase::ui
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
 				R"(</menu><menu id="inspector-quickcontrols-targets" data-i18n-help="help.inspector.quickControlsMenu"/><menu id="inspector-send-menu" data-i18n-help="help.inspector.sendMenu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
-				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
+				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)"
+				R"(<menu id="inspector-parameter-menu"/>)");
 			// The menus' own help texts, while they are still in the holder: localize skips the element it starts
 			// from, so the <menu> itself would keep no help after it moves out (#1869). The rest of the document
 			// is the app's own.
 			localize(*holder, m_strings);
-			for (Rml::ObserverPtr<Rml::Element>* kept :
-				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_quickMenu, &m_quickTargetMenu, &m_sendMenu})
+			for (Rml::ObserverPtr<Rml::Element>* kept : {&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu,
+					 &m_quickMenu, &m_quickTargetMenu, &m_sendMenu, &m_parameterMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
 				menu->AddEventListener(Rml::EventId::Change, this);
 				*kept = menu->GetObserverPtr();
 			}
+			m_modulatorMenu = std::make_unique<ModulatorMenu>(m_binding, m_strings, *m_parameterMenu.get());
+			m_sendModulatorMenu = std::make_unique<ModulatorMenu>(m_binding, m_strings, *m_sendMenu.get());
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Click, this, true); // a Ctrl+click on a quick control slot, before its list
@@ -1456,8 +1483,10 @@ namespace gnubase::ui
 		{
 			logging::warning("The inspector cannot stop listening for MIDI input: {}", error.what());
 		}
+		m_modulatorMenu.reset(); // before the menus they are in
+		m_sendModulatorMenu.reset();
 		for (Rml::Element* menu : {m_stepMenu.get(), m_retrospectiveMenu.get(), m_expressionMenu.get(),
-				 m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get()})
+				 m_quickMenu.get(), m_quickTargetMenu.get(), m_sendMenu.get(), m_parameterMenu.get()})
 			if (menu != nullptr)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -1944,6 +1973,11 @@ namespace gnubase::ui
 		const std::string type = track->at("type").get<std::string>();
 		const bool vca = channel != nullptr && type == "vca";            // a VCA fader: a fader and buttons
 		const bool audio = channel != nullptr && type != "midi" && !vca; // a MIDI channel has no audio
+		// The menu has only Assign to Modulator, so a channel without modulators, such as a VCA fader's, has none.
+		const std::string parameterMenu = hasAudio() ? "inspector-parameter-menu" : "";
+		for (const Rml::ObserverPtr<Rml::Element>& control : m_modulatedControls)
+			if (control && control->GetAttribute<Rml::String>("contextmenu", "") != parameterMenu)
+				control->SetAttribute("contextmenu", parameterMenu);
 		const auto element = [&root](const std::string& selector) { return root.QuerySelector(selector); };
 		const auto available = [&element](const std::string& selector, bool yes)
 		{
@@ -2166,6 +2200,13 @@ namespace gnubase::ui
 				fieldValue(
 					stepKey(m_stepOwner, channel->at("id"), "delay"), widgets::format(channel->value("delay", 0.0F))));
 			setDisabled(*delay, frozenLocked);
+		}
+		available("[row=extension]", type == "audio");
+		if (Rml::Element* list = element("select[control=extension]"); list != nullptr && type == "audio")
+		{
+			const Json& extension = track->at("extension");
+			widgets::fill(*list, m_extensions.options(m_strings, extension),
+				extension.is_null() ? std::string() : extension.at("plugin").get<std::string>());
 		}
 		available("[row=input]", type == "audio" || noteTrack);
 		// A MIDI track's patch (pp. 1108, 1113): by its device's patches, or by bank and program without one.
@@ -3437,6 +3478,32 @@ namespace gnubase::ui
 			});
 	}
 
+	void Inspector::setModulatorActions(ModulatorActions actions)
+	{
+		if (m_insertRack)
+			m_insertRack->setModulatorActions(std::move(actions));
+	}
+
+	bool Inspector::hasAudio() const
+	{
+		return m_channel.is_object() && m_channel.value("format", "none") != "none";
+	}
+
+	void Inspector::showModulatorMenu(const Rml::Element& pressed)
+	{
+		const Rml::Element* owner = pressed.HasAttribute("contextmenu") ? &pressed : pressed.Closest("[contextmenu]");
+		const auto id = owner == nullptr ? Rml::String() : owner->GetAttribute<Rml::String>("contextmenu", "");
+		ModulatorMenu* menu = id == "inspector-send-menu" ? m_sendModulatorMenu.get() : nullptr;
+		if (id == "inspector-parameter-menu")
+			menu = m_modulatorMenu.get();
+		if (menu == nullptr)
+			return;
+		const Json* track = findIn(m_project, "tracks", m_track);
+		const bool audio = track != nullptr && hasAudio();
+		menu->show(audio ? m_track : 0, audio ? track->at("name").get<std::string>() : std::string(),
+			modulationTarget(modulatedParam(*owner)));
+	}
+
 	void Inspector::setMidiParameterMenu(const Rml::Element& target)
 	{
 		const Rml::Element* control = target.HasAttribute("control") ? &target : target.Closest("[control]");
@@ -3580,6 +3647,7 @@ namespace gnubase::ui
 						}
 					}
 				}
+				showModulatorMenu(*target);
 				const Rml::Element* row = stepRow(*target);
 				m_touchedStep = row != nullptr ? row->GetAttribute<int>("step", -1) : -1;
 				if (Rml::Element* menu = m_stepMenu.get())
@@ -4107,6 +4175,13 @@ namespace gnubase::ui
 			if (m_freezeChannel && m_track != 0)
 				m_freezeChannel(m_track);
 			m_stale = true; // shows the track's frozen state again while the dialog opens
+			return;
+		}
+		if (name == "extension")
+		{
+			m_stale = true; // shows what the track has until the project says otherwise
+			if (m_chooseExtension && m_track != 0)
+				m_chooseExtension(m_track, event.GetParameter<Rml::String>("value", ""));
 			return;
 		}
 		if (name == "inputTransformer")

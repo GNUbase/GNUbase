@@ -1,0 +1,555 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Side-Chain Routing panel (#74, reference manual pp. 560-562, 996-997, docs/features/plugin-slots.md): the
+     routes into the selected side-chain input of an insert effect (`instrument` false, `slot` the slot's id) or of a
+     hosted instrument (`instrument` true, `slot` the instrument's channel's id). Output, direct route and send rows are
+     read-only; a side-chain source row's enable switch, level, pre-/post-fader switch and remove work here. -->
+<rml>
+<head>
+	<title>Side-Chain Routing</title>
+	<script>
+		SideChainRouting = SideChainRouting or {states = {}, nextId = 1}
+		local panel = SideChainRouting
+		local events = {"project.reset", "channel.changed", "channel.removed", "bus.changed", "bus.added", "bus.removed",
+			"track.changed", "track.added", "track.removed", "plugin.changed", "plugin.added", "plugin.removed",
+			"instrument.parametersChanged"}
+
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+
+		local function translate(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function state(document)
+			local key = document:GetAttribute("view")
+			return key ~= nil and panel.states[tostring(key)] or nil
+		end
+
+		local function message(st, text)
+			st.document:GetElementById("sidechain-message").inner_rml = text ~= nil and escape(text) or ""
+		end
+
+		local function setChecked(element, on)
+			if not element then return end
+			if on then
+				if not element:HasAttribute("checked") then element:SetAttribute("checked", "") end
+			elseif element:HasAttribute("checked") then
+				element:RemoveAttribute("checked")
+			end
+		end
+
+		local function setDisabled(element, off)
+			if not element then return end
+			if off then
+				if not element:HasAttribute("disabled") then element:SetAttribute("disabled", "") end
+			elseif element:HasAttribute("disabled") then
+				element:RemoveAttribute("disabled")
+			end
+		end
+
+		-- The channel names and their tracks, as project.get has them.
+		local function channelInfo(project)
+			local tracksById, names, tracks = {}, {}, {}
+			for _, track in ipairs(project.tracks or {}) do tracksById[track.id] = track end
+			for _, channel in ipairs(project.channels or {}) do
+				local track = tracksById[channel.track]
+				if track then
+					names[channel.id] = track.name
+					tracks[channel.id] = track.id
+				end
+			end
+			for _, bus in ipairs(project.busses or {}) do names[bus.id] = names[bus.id] or bus.name end
+			return names, tracks
+		end
+
+		local function channelName(names, id)
+			return names[id] or ("#" .. tostring(id))
+		end
+
+		-- The parts of a channel that deciding whether its audio can be a side-chain source depends on (ui::routesTo).
+		local function channelSignature(channel)
+			local parts = {tostring(channel.format), tostring(channel.input), tostring(channel.output),
+				tostring(channel.track)}
+			local direct = channel.directRouting
+			if type(direct) == "table" then
+				for _, route in ipairs(direct.routes or {}) do parts[#parts + 1] = "d" .. tostring(route.destination or 0) end
+			end
+			for _, send in ipairs(channel.sends or {}) do parts[#parts + 1] = "s" .. tostring(send.destination or 0) end
+			for _, source in ipairs(channel.instrumentSideChain or {}) do
+				parts[#parts + 1] = "i" .. tostring(source.channel or 0)
+			end
+			if type(channel.instrumentOutput) == "table" then
+				parts[#parts + 1] = "o" .. tostring(channel.instrumentOutput.channel or 0)
+			end
+			return table.concat(parts, ",")
+		end
+
+		local function structureChanged(st, channel)
+			if type(channel) ~= "table" or channel.id == nil then return true end
+			for _, each in ipairs(st.project.channels or {}) do
+				if each.id == channel.id then return channelSignature(each) ~= channelSignature(channel) end
+			end
+			return true
+		end
+
+		local function sideChainList(sources)
+			local parts = {}
+			for _, source in ipairs(sources or {}) do
+				parts[#parts + 1] = tostring(source.input) .. ":" .. tostring(source.channel) .. ":" ..
+					tostring(source.enabled)
+			end
+			return table.concat(parts, ",")
+		end
+
+		local function slotRouteChanged(st, slot)
+			if type(slot) ~= "table" or slot.id == nil then return false end
+			for _, each in ipairs(st.project.slots or {}) do
+				if each.id == slot.id then return sideChainList(each.sideChain) ~= sideChainList(slot.sideChain) end
+			end
+			return true
+		end
+
+		local function loadProject(st)
+			local ok, project = pcall(gnubase.project.get)
+			if not ok then st.document:Close(); return false end
+			st.project = project
+			-- Only what ui::routesTo reads: the whole project would pass track quick controls with empty slots
+			-- (null in JSON, a gap in Lua), which gnubase.ui.sideChainSources refuses to turn back into JSON.
+			local sourcesOk, result = pcall(gnubase.ui.sideChainSources,
+				{project = {channels = project.channels, busses = project.busses, slots = project.slots}, slot = st.slot})
+			if not sourcesOk then st.document:Close(); return false end
+			st.candidates = result.channels or {}
+			return true
+		end
+
+		-- Every configured side-chain source, in its list order.
+		local function sourcesOf(st)
+			local list = {}
+			for _, route in ipairs(st.routes) do
+				if route.type == "source" then
+					list[#list + 1] = {index = route.index, input = route.input, channel = route.channel,
+						level = route.level or 0.0, preFader = route.preFader == true,
+						enabled = route.enabled ~= false}
+				end
+			end
+			table.sort(list, function(a, b) return a.index < b.index end)
+			return list
+		end
+
+		local refresh
+
+		local function sendCommand(st, command, parameters)
+			local ok, err = pcall(command, parameters)
+			if ok then message(st, nil) else message(st, err) end
+			refresh(st)
+		end
+
+		local function sourceList(sources)
+			local list = {}
+			for _, source in ipairs(sources) do
+				local item = {input = source.input, channel = source.channel, level = source.level,
+					preFader = source.preFader == true}
+				if source.enabled == false then item.enabled = false end
+				list[#list + 1] = item
+			end
+			return list
+		end
+
+		local function sendSources(st, sources)
+			local list = sourceList(sources)
+			if st.instrument then
+				sendCommand(st, gnubase.instrument.setSideChain, {channel = st.slot, sideChain = list})
+			else
+				sendCommand(st, gnubase.plugin.set, {slot = st.slot, sideChain = list})
+			end
+		end
+
+		-- A gesture of the level field is one undo step (history.transaction's merge key from its gesture).
+		local function sendLevel(st, sources, merge)
+			local list = sourceList(sources)
+			local name = st.instrument and "instrument.setSideChain" or "plugin.set"
+			local parameters = st.instrument and {channel = st.slot, sideChain = list} or
+				{slot = st.slot, sideChain = list}
+			local ok, err
+			if merge then
+				ok, err = pcall(gnubase.history.transaction, {description = translate("undo.changeSideChain"),
+					commands = {{command = name, parameters = parameters}}, merge = merge})
+			elseif st.instrument then
+				ok, err = pcall(gnubase.instrument.setSideChain, parameters)
+			else
+				ok, err = pcall(gnubase.plugin.set, parameters)
+			end
+			if ok then message(st, nil) else message(st, err) end
+			refresh(st)
+		end
+
+		local typeKeys = {source = "sideChain.typeSource", output = "sideChain.typeOutput",
+			directRoute = "sideChain.typeDirectRoute", send = "sideChain.typeSend"}
+
+		local function rowId(route)
+			return "sidechain-row-" .. tostring(route.type) .. "-" .. tostring(route.input) .. "-" ..
+				tostring(route.index) .. "-" .. tostring(route.channel)
+		end
+
+		local function rowsKey(rows)
+			local parts = {}
+			for _, route in ipairs(rows) do
+				parts[#parts + 1] = route.type .. ":" .. route.input .. ":" .. route.index .. ":" .. route.channel
+			end
+			return table.concat(parts, "|")
+		end
+
+		local function rowRml(route, names, tracks, maxVolume)
+			local isSource = route.type == "source"
+			local on = route.enabled ~= false
+			local enableCell
+			if isSource then
+				enableCell = '<button type="toggle" class="toggle sidechain-row-enabled" title="' ..
+					escape(translate("sideChain.enableTip")) .. '"' .. (on and ' checked=""' or "") ..
+					' onchange="SideChainRouting.setEnabled(document, ' .. route.index .. ', event)"/>'
+			else
+				enableCell = '<button type="toggle" class="toggle sidechain-row-enabled" disabled="" title="' ..
+					escape(translate("sideChain.enableTip")) .. '"' .. (on and ' checked=""' or "") .. '/>'
+			end
+			local levelCell = '<span class="sidechain-row-level"/>'
+			if route.type == "source" or route.type == "send" then
+				local value = tonumber(route.level) or 0.0
+				levelCell = '<valuefield class="sidechain-row-level" data-i18n-user="" min="-144" max="' ..
+					tostring(maxVolume) .. '" step="0.5" decimals="1" value="' .. string.format("%.3f", value) ..
+					'" unit="dB" title="' .. escape(translate("sideChain.levelTip")) .. '"' ..
+					(isSource and (' onchange="SideChainRouting.setLevel(document, ' .. route.index .. ', event)"') or
+						' disabled=""') .. '/>'
+			end
+			local preCell = '<span class="sidechain-row-pre"/>'
+			if route.type == "source" or route.type == "send" then
+				local pre = route.preFader == true
+				preCell = '<button type="toggle" class="toggle text sidechain-row-pre" title="' ..
+					escape(translate("sideChain.prePostTip")) .. '"' .. (pre and ' checked=""' or "") ..
+					(isSource and (' onchange="SideChainRouting.togglePre(document, ' .. route.index .. ', event)"') or
+						' disabled=""') .. '>' ..
+					escape(translate(pre and "sideChain.pre" or "sideChain.post")) .. '</button>'
+			end
+			local editTitle = escape(translate("sideChain.edit"))
+			local track = tracks[route.channel]
+			local editCell = '<button class="sidechain-row-edit" title="' .. editTitle ..
+				'" onclick="SideChainRouting.editChannel(document, ' .. route.channel .. ')"' ..
+				(track and '' or ' disabled=""') .. '>' .. escape(translate("sideChain.editShort")) .. '</button>'
+			local removeCell = '<span class="sidechain-row-remove"/>'
+			if isSource then
+				removeCell = '<button class="sidechain-row-remove" title="' ..
+					escape(translate("sideChain.removeTip")) .. '" onclick="SideChainRouting.removeSource(document, ' ..
+					route.index .. ')">' .. escape(translate("sideChain.remove")) .. '</button>'
+			end
+			local typeKey = typeKeys[route.type]
+			local typeText = typeKey and translate(typeKey) or tostring(route.type)
+			return '<div class="sidechain-row" id="' .. rowId(route) .. '" type="' .. escape(route.type) ..
+				'" input="' .. tostring(route.input) .. '" index="' .. tostring(route.index) .. '" channel="' ..
+				tostring(route.channel) .. '">' .. enableCell .. '<span class="sidechain-row-name" ' ..
+				'data-i18n-user="">' .. escape(channelName(names, route.channel)) ..
+				'</span><span class="sidechain-row-type">' .. escape(typeText) .. '</span>' .. levelCell .. preCell ..
+				editCell .. removeCell .. '</div>'
+		end
+
+		local function renderRows(st, names, tracks, maxVolume)
+			local rows = {}
+			for _, route in ipairs(st.routes) do
+				if route.input == st.input then rows[#rows + 1] = route end
+			end
+			-- The rows are made again only when the connections change, so that a field being dragged or a focused
+			-- switch stays in place.
+			local key = rowsKey(rows)
+			if key ~= st.rowsKey then
+				st.rowsKey = key
+				local html = {'<div class="sidechain-row sidechain-head"><span class="sidechain-row-enabled"/>' ..
+					'<span class="sidechain-row-name">' .. escape(translate("sideChain.name")) ..
+					'</span><span class="sidechain-row-type">' .. escape(translate("sideChain.type")) ..
+					'</span><span class="sidechain-row-level">' .. escape(translate("sideChain.level")) ..
+					'</span><span class="sidechain-row-pre">' .. escape(translate("sideChain.prePost")) ..
+					'</span><span class="sidechain-row-edit"/><span class="sidechain-row-remove"/></div>'}
+				if #rows == 0 then
+					html[#html + 1] = '<div class="sidechain-empty">' .. escape(translate("sideChain.empty")) .. '</div>'
+				end
+				for _, route in ipairs(rows) do html[#html + 1] = rowRml(route, names, tracks, maxVolume) end
+				st.document:GetElementById("sidechain-routes").inner_rml = table.concat(html)
+			end
+			for _, route in ipairs(rows) do
+				local row = st.document:GetElementById(rowId(route))
+				if row then
+					local isSource = route.type == "source"
+					local enable = row:QuerySelector(".sidechain-row-enabled")
+					setChecked(enable, route.enabled ~= false)
+					setDisabled(enable, not isSource)
+					local name = row:QuerySelector(".sidechain-row-name")
+					local nameText = escape(channelName(names, route.channel))
+					if name and name.inner_rml ~= nameText then name.inner_rml = nameText end
+					if route.type == "source" or route.type == "send" then
+						local level = row:QuerySelector(".sidechain-row-level")
+						if level then
+							local wanted = tonumber(route.level) or 0.0
+							local shown = tonumber(level:GetAttribute("value"))
+							if shown == nil or math.abs(shown - wanted) > 1e-6 then
+								level:SetAttribute("value", string.format("%.3f", wanted))
+							end
+							setDisabled(level, not isSource)
+						end
+						local pre = row:QuerySelector(".sidechain-row-pre")
+						if pre then
+							local preFader = route.preFader == true
+							setChecked(pre, preFader)
+							setDisabled(pre, not isSource)
+							local preText = escape(translate(preFader and "sideChain.pre" or "sideChain.post"))
+							if pre.inner_rml ~= preText then pre.inner_rml = preText end
+						end
+					end
+					local edit = row:QuerySelector(".sidechain-row-edit")
+					if edit then setDisabled(edit, tracks[route.channel] == nil) end
+				end
+			end
+		end
+
+		local function render(st)
+			if st.updating then return end
+			st.updating = true
+			local document = st.document
+			local names, tracks = channelInfo(st.project)
+			local maxVolume = tonumber(st.project.maxVolume) or 6
+			local routed = {}
+			for _, route in ipairs(st.routes) do routed[route.input] = true end
+			local inputParts = {}
+			for _, input in ipairs(st.inputs) do
+				inputParts[#inputParts + 1] = tostring(input.input) .. "=" .. tostring(input.name or "") ..
+					(routed[input.input] and "*" or "")
+			end
+			local inputKey = table.concat(inputParts, "|") .. ":" .. tostring(#st.inputs)
+			local inputElement = document:GetElementById("sidechain-input")
+			if inputKey ~= st.inputKey then
+				st.inputKey = inputKey
+				local select = Element.As.ElementFormControlSelect(inputElement)
+				select:RemoveAll()
+				if #st.inputs == 0 then
+					select:Add(escape(translate("sideChain.noInputs")), "")
+				else
+					for _, input in ipairs(st.inputs) do
+						local name = tostring(input.name or "")
+						if routed[input.input] then name = name .. " ◆" end
+						local index = select:Add(escape(name), tostring(input.input))
+						select.options[index + 1].element:SetAttribute("data-i18n-user", "")
+					end
+				end
+			end
+			if tostring(inputElement:GetAttribute("value") or "") ~= tostring(st.input) then
+				inputElement:SetAttribute("value", tostring(st.input))
+			end
+			setDisabled(inputElement, #st.inputs < 2)
+			local toggle = document:GetElementById("sidechain-enabled")
+			setChecked(toggle, st.enabled)
+			setDisabled(toggle, #st.inputs == 0)
+			renderRows(st, names, tracks, maxVolume)
+			local sourceChannels = {}
+			for _, route in ipairs(st.routes) do
+				if route.type == "source" and route.input == st.input then sourceChannels[route.channel] = true end
+			end
+			local addParts, offered = {}, {}
+			for _, id in ipairs(st.candidates or {}) do
+				if not sourceChannels[id] then
+					addParts[#addParts + 1] = tostring(id) .. "=" .. tostring(channelName(names, id))
+					offered[#offered + 1] = id
+				end
+			end
+			local addKey = tostring(st.input) .. "|" .. table.concat(addParts, "|")
+			local addElement = document:GetElementById("sidechain-add")
+			if addKey ~= st.addKey then
+				st.addKey = addKey
+				local add = Element.As.ElementFormControlSelect(addElement)
+				add:RemoveAll()
+				add:Add(escape(translate("sideChain.add")), "")
+				for _, id in ipairs(offered) do
+					local added = add:Add(escape(channelName(names, id)), tostring(id))
+					add.options[added + 1].element:SetAttribute("data-i18n-user", "")
+				end
+			end
+			if tostring(addElement:GetAttribute("value") or "") ~= "" then
+				addElement:SetAttribute("value", "")
+			end
+			local sourceCount = 0
+			for _, route in ipairs(st.routes) do
+				if route.type == "source" then sourceCount = sourceCount + 1 end
+			end
+			setDisabled(addElement, #st.inputs == 0 or sourceCount >= 8 or #offered == 0)
+			st.updating = false
+		end
+
+		refresh = function(st)
+			local ok, routing = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
+			if not ok then st.document:Close(); return end
+			st.routes = routing.routes or {}
+			st.inputs = routing.inputs or {}
+			st.enabled = routing.enabled == true
+			local found = false
+			for _, input in ipairs(st.inputs) do
+				if input.input == st.input then found = true end
+			end
+			if not found then
+				st.input = st.inputs[1] and st.inputs[1].input or (st.routes[1] and st.routes[1].input) or 0
+			end
+			render(st)
+		end
+
+		function panel.open(document)
+			local slot = tonumber(document:GetAttribute("slot"))
+			if not slot then document:Close(); return end
+			local key = tostring(panel.nextId)
+			panel.nextId = panel.nextId + 1
+			document:SetAttribute("view", key)
+			local st = {document = document, key = key, slot = slot,
+				instrument = document:GetAttribute("instrument") == "true", input = 0}
+			panel.states[key] = st
+			st.follow = function(event)
+				if event.name == "project.reset" then document:Close(); return end
+				local reload = false
+				if event.name == "channel.changed" then
+					reload = structureChanged(st, event.data and event.data.channel)
+				elseif event.name == "plugin.changed" then
+					reload = slotRouteChanged(st, event.data and event.data.slot)
+				elseif event.name == "channel.removed" or event.name == "track.changed" or event.name == "track.added" or
+					event.name == "track.removed" or event.name == "bus.changed" or event.name == "bus.added" or
+					event.name == "bus.removed" or event.name == "plugin.added" or event.name == "plugin.removed" then
+					reload = true
+				end
+				if reload and not loadProject(st) then return end
+				refresh(st)
+			end
+			-- After the first project read, so that events that arrived before it don't run the handler without
+			-- st.project.
+			if not loadProject(st) then return end
+			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
+			refresh(st)
+		end
+
+		function panel.close(document)
+			local key = document:GetAttribute("view")
+			if key == nil then return end
+			local st = panel.states[tostring(key)]
+			if not st then return end
+			for _, name in ipairs(events) do gnubase.off(name, st.follow) end
+			panel.states[tostring(key)] = nil
+		end
+
+		function panel.selectInput(document, element)
+			local st = state(document)
+			if not st or st.updating then return end
+			local value = tonumber(element:GetAttribute("value"))
+			if value ~= nil then st.input = value end
+			render(st)
+		end
+
+		function panel.toggle(document, event)
+			local st = state(document)
+			if not st then return end
+			local enabled = event and event.parameters and event.parameters.value
+			if enabled == nil then enabled = not st.enabled end
+			if st.instrument then
+				sendCommand(st, gnubase.instrument.setSideChain, {channel = st.slot, sideChainEnabled = enabled})
+			else
+				sendCommand(st, gnubase.plugin.set, {slot = st.slot, sideChainEnabled = enabled})
+			end
+		end
+
+		function panel.add(document, element)
+			local st = state(document)
+			if not st or st.updating then return end
+			local channel = tonumber(element:GetAttribute("value"))
+			if channel == nil then return end
+			local sources = sourcesOf(st)
+			sources[#sources + 1] = {input = st.input, channel = channel, level = 0.0, preFader = false, enabled = true}
+			sendSources(st, sources)
+		end
+
+		function panel.setEnabled(document, index, event)
+			local st = state(document)
+			if not st then return end
+			local enabled = event and event.parameters and event.parameters.value
+			local sources = sourcesOf(st)
+			for _, source in ipairs(sources) do
+				if source.index == index then
+					source.enabled = enabled ~= nil and enabled == true or (enabled == nil and not source.enabled)
+					sendSources(st, sources)
+					return
+				end
+			end
+		end
+
+		function panel.setLevel(document, index, event)
+			local st = state(document)
+			if not st then return end
+			local value = tonumber(event and event.parameters and event.parameters.value)
+			if value == nil then return end
+			local sources = sourcesOf(st)
+			for _, source in ipairs(sources) do
+				if source.index == index then
+					source.level = value
+					local gesture = tonumber(event.parameters.gesture or 0)
+					local merge = gesture > 0 and
+						("sidechain " .. st.key .. " " .. tostring(index) .. " " .. tostring(gesture)) or nil
+					sendLevel(st, sources, merge)
+					return
+				end
+			end
+		end
+
+		function panel.togglePre(document, index, event)
+			local st = state(document)
+			if not st then return end
+			local pre = event and event.parameters and event.parameters.value
+			local sources = sourcesOf(st)
+			for _, source in ipairs(sources) do
+				if source.index == index then
+					source.preFader = pre ~= nil and pre == true or (pre == nil and not source.preFader)
+					sendSources(st, sources)
+					return
+				end
+			end
+		end
+
+		function panel.removeSource(document, index)
+			local st = state(document)
+			if not st then return end
+			local updated = {}
+			for _, source in ipairs(sourcesOf(st)) do
+				if source.index ~= index then updated[#updated + 1] = source end
+			end
+			sendSources(st, updated)
+		end
+
+		function panel.editChannel(document, channel)
+			local st = state(document)
+			if not st then return end
+			local _, tracks = channelInfo(st.project)
+			local track = tracks[channel]
+			if track then pcall(gnubase.ui.editChannel, {track = track}) end
+		end
+	</script>
+</head>
+<body onshow="SideChainRouting.open(document)" onunload="SideChainRouting.close(document)"
+	data-i18n-document-title="sideChain.title">
+	<dialog id="sidechain-routing-dialog">
+		<div class="dialog-titlebar" data-i18n="sideChain.title">Side-Chain Routing</div>
+		<div class="sidechain-controls">
+			<label for="sidechain-input" data-i18n="sideChain.input">Plug-in Side-Chain Input</label>
+			<select id="sidechain-input" data-i18n-title="sideChain.inputTip" data-i18n-help="help.sideChainInput"
+				onchange="SideChainRouting.selectInput(document, element)"/>
+			<button type="toggle" id="sidechain-enabled" class="toggle text" data-i18n-title="sideChain.toggleTip"
+				data-i18n="sideChain.toggle" data-i18n-help="help.sideChainEnabled"
+				onchange="SideChainRouting.toggle(document, event)">Side-Chain</button>
+		</div>
+		<div id="sidechain-routes"/>
+		<div class="sidechain-add-row">
+			<select id="sidechain-add" data-i18n-title="sideChain.add" data-i18n-help="help.sideChainAdd"
+				onchange="SideChainRouting.add(document, element)"/>
+			<button result="cancel" data-i18n="common.close" data-i18n-help="help.sideChainClose">Close</button>
+		</div>
+		<p id="sidechain-message"/>
+	</dialog>
+</body>
+</rml>

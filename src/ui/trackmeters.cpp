@@ -3,9 +3,11 @@
 
 #include "ui/metercolors.h"
 #include "ui/meterpanel.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,8 +39,9 @@ namespace gnubase::ui
 		}
 	}
 
-	TrackMeters::TrackMeters(MeterReader& meters, EngineBinding& binding, Rml::Element& root)
-		: m_meters(meters), m_binding(binding), m_root(root.GetObserverPtr())
+	TrackMeters::TrackMeters(
+		MeterReader& meters, EngineBinding& binding, Rml::Element& root, const StringTable& strings)
+		: m_meters(meters), m_binding(binding), m_strings(strings), m_root(root.GetObserverPtr())
 	{
 		const auto transport = [this](const Json& status)
 		{
@@ -122,7 +125,8 @@ namespace gnubase::ui
 			strip.recordEnable = channel.at("recordEnable").get<bool>();
 			if (row.element->GetNumChildren() != strip.bars + 1)
 			{
-				std::string rml = R"(<div class="track-clip" keepselection="" title="Clipping Indicator"/>)";
+				std::string rml = R"(<div class="track-clip" keepselection="" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("trackList.clippingIndicator")) + R"("/>)";
 				for (int bar = 0; bar < strip.bars; ++bar)
 					rml += "<meter min=\"" + widgets::format(scale().min) + "\" max=\"" + widgets::format(scale().max) +
 						"\" value=\"" + meterValue(0.0F) + "\"" +

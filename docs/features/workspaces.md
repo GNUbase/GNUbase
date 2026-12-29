@@ -25,22 +25,22 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
 
 - **Windows** (`ui::Docking::addWindow`): `project` (the main window), `mixer1` to `mixer4`, `markers`,
   `onScreenKeyboard`, `tempoTrack`, `arranger`, `offlineProcessing` ([offline-processing.md](offline-processing.md)),
-  `controlRoom`, `transportPanel`, `timeDisplay`, `maxRecordTime`, `scriptConsole` (the script console,
-  [scripts.md](scripts.md)) and `settings` ([settings-window.md](settings-window.md), which also keeps its category and
-  page as `page`) have `open`, `bounds` and `monitor`; `channelSettings`, `devicePanel` (a MIDI device's panels,
-  [midi-devices.md](midi-devices.md)), `editor` and
+  `controlRoom`, `videoPlayer` ([video.md](video.md)), `transportPanel`, `timeDisplay`, `maxRecordTime`, `mmcMaster`
+  ([sync.md](sync.md)), `scriptConsole` (the script console, [scripts.md](scripts.md)) and `settings`
+  ([settings-window.md](settings-window.md), which also keeps its category and page as `page`) have `open`, `bounds` and
+  `monitor`; `channelSettings`, `devicePanel` (a MIDI device's panels, [midi-devices.md](midi-devices.md)), `editor` and
   `sampleEditor`, which open and close with what they show, have only `bounds` and `monitor`. A window's entry gets its
   bounds and its monitor's name (the monitor it overlaps most) once it opens, moves or resizes, checked twice a second
   and at once when a window opens or closes through its command, and `open` when that changes. A window that never moved
   adds nothing, so the layout keeps only what the user did. When GNUbase starts, a window that `ui.layout` from the last
   session has open but that is closed gets `open: false` at once (and the other way round), so that a workspace added
-  then has the windows as they are. Panels in windows of their own keep their monitor too, and so does a floating strip —
-  the toolbar, the info line, the status line and the transport bar — whose entry under `windows`, `project`, `strips`
+  then has the windows as they are. Panels in windows of their own keep their monitor too, and so does a floating strip
+  — the toolbar, the info line, the status line and the transport bar — whose entry under `windows`, `project`, `strips`
   keeps where it is docked (top or bottom) or that it floats, with its window's bounds and monitor, which a workspace
-  saves and puts back, also a floating toolbar's (#1322). The transport panel's entry also has `fittedWidth`, the width it last took from
-  its sections, which it follows while its bounds have that width, and the time display window's has `uiScale`, the UI
-  scale its bounds were saved at, from which they are scaled to the one now when it opens or a workspace places it
-  ([transport-bar.md](transport-bar.md)).
+  saves and puts back, also a floating toolbar's (#1322). The transport panel's entry also has `fittedWidth`, the width
+  it last took from its sections, which it follows while its bounds have that width, and the time display window's has
+  `uiScale`, the UI scale its bounds were saved at, from which they are scaled to the one now when it opens or a
+  workspace places it ([transport-bar.md](transport-bar.md)).
 - **Maximized.** A maximized window gets `maximized: true` and keeps its normal bounds, the ones it had before; it
   loses the flag when it has its normal size again. It opens maximized again (the main window when GNUbase starts),
   and a layout that has it maximized maximizes it where it is open (`WindowSystem::maximized`, `setMaximized`).

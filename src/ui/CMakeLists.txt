@@ -74,6 +74,10 @@ add_library(gnubase-ui STATIC
 	eventvolume.cpp
 	eventwaveforms.cpp
 	eventwaveforms.h
+	extensionchoices.cpp
+	extensionchoices.h
+	extensionpanel.cpp
+	extensionpanel.h
 	extensionsmenu.cpp
 	extensionsmenu.h
 	fadewidgets.cpp
@@ -81,6 +85,7 @@ add_library(gnubase-ui STATIC
 	folderparts.cpp
 	fonts.cpp
 	fonts.h
+	frametimes.h
 	gpurenderer.cpp
 	gpurenderer.h
 	helppanel.cpp
@@ -100,6 +105,8 @@ add_library(gnubase-ui STATIC
 	instrumentchoices.h
 	instrumentrack.cpp
 	instrumentrack.h
+	joystickinput.cpp
+	joystickinput.h
 	keycommands.cpp
 	keycommands.h
 	keyeditor.cpp
@@ -128,6 +135,10 @@ add_library(gnubase-ui STATIC
 	midievents.h
 	midipatches.cpp
 	midipatches.h
+	modulation.cpp
+	modulation.h
+	modulationconnections.cpp
+	modulationconnections.h
 	modulatorspanel.cpp
 	modulatorspanel.h
 	mixer.cpp
@@ -205,7 +216,11 @@ add_library(gnubase-ui STATIC
 	uisettings.cpp
 	uisettings.h
 	valuewidgets.cpp
+	videoplayer.cpp
+	videoplayer.h
 	viewwidgets.cpp
+	volumecurve.cpp
+	volumecurve.h
 	wheel.h
 	widgets.cpp
 	widgets.h
@@ -217,7 +232,8 @@ target_link_libraries(gnubase-ui
 	PUBLIC gnubase-engine RmlUi::RmlUi
 	PRIVATE Freetype::Freetype gnubase-ui-thirdparty lunasvg::lunasvg SDL3::SDL3)
 if(WIN32)
-	target_link_libraries(gnubase-ui PRIVATE comctl32) # SetWindowSubclass, for the system menu's Show Menu Bar
+	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
+	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
 elseif(APPLE)
 	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm)
 	set_source_files_properties(macmenubar.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

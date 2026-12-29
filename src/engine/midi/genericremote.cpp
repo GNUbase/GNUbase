@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <pugixml.hpp>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -836,9 +837,12 @@ namespace gnubase::engine::midi
 			return {{"controls", std::move(controls)}, {"banks", std::move(banks)}, {"bank", 0}};
 		}
 
-		// One remote control change of a parameter, in the one undo step that setParameters records.
+		// One remote control change of a parameter, in the one undo step that setParameters records. It starts from
+		// what the control shows (#3212): what the automation plays, unless one of the call's changes so far, in
+		// changedBefore by channel and target, set the parameter already, as the played values are only announced again
+		// after the call.
 		void changeParameter(ProjectModel& model, GenericRemote& remote, Project& project, CommandContext& context,
-			const Json& change, int& applied)
+			const Json& change, std::set<std::pair<ObjectId, Json>>& changedBefore, int& applied)
 		{
 			const Parameter changed = parameterOf(remote, project, context, change);
 			const auto channel = project.channels.find(changed.channel);
@@ -847,6 +851,7 @@ namespace gnubase::engine::midi
 			const Json parameters = {{"channel", changed.channel}, {"target", changed.target}};
 			const std::optional<MidiFader> midi =
 				changed.bus == nullptr ? midiFader(project, channel->second, changed.target) : std::nullopt;
+			Json named = changed.target; // as the played values name it
 			double minimum = 0.0;
 			double maximum = g_midiFaderMaximum;
 			double current = 0.0;
@@ -859,6 +864,9 @@ namespace gnubase::engine::midi
 			else if (midi)
 			{
 				current = midi->of(channel->second);
+				if (changedBefore.count({changed.channel, named}) == 0)
+					current = std::round(
+						model.midiFaderPosition(channel->second, named).value_or(current / maximum) * maximum);
 			}
 			else
 			{
@@ -867,7 +875,10 @@ namespace gnubase::engine::midi
 					const Json parameter = context.call("parameter.get", parameters).at("parameter");
 					minimum = parameter.at("minimum").get<double>();
 					maximum = parameter.at("maximum").get<double>();
+					named = parameter.at("target");
 					current = parameter.at("value").get<double>();
+					if (changedBefore.count({changed.channel, named}) == 0)
+						current = model.playedValue(changed.channel, named).value_or(current);
 				}
 				catch (const CommandError&)
 				{
@@ -923,10 +934,15 @@ namespace gnubase::engine::midi
 				const auto rounded = static_cast<double>(std::lround(value));
 				written = mode != "relative" || rounded != current;
 				if (written)
+				{
 					model.runEdit("channel.set", project,
 						{{"channel", changed.channel}, {midi->key, static_cast<int>(rounded)}}, context);
+					changedBefore.emplace(changed.channel, named);
+				}
 				else // a turn within a step leaves the project as it is, but the movement goes on
+				{
 					model.remoteMovement(context.parameters());
+				}
 				state.value = rounded;
 				state.unrounded = value;
 				state.turned = turned;
@@ -935,9 +951,11 @@ namespace gnubase::engine::midi
 			{
 				Json set = parameters;
 				set["value"] = value;
+				set["from"] = current; // the linked channels move from there too
 				set["held"] = false; // a MIDI control has no release: a jump must not block the lanes it writes (#2873)
 				set["automate"] = !change.value("notAutomated", false);
 				const Json result = model.runEdit("parameter.set", project, set, context);
+				changedBefore.emplace(changed.channel, named);
 				state.value = result.at("parameter").at("value").get<double>();
 			}
 			state.tracking = true;
@@ -1084,6 +1102,7 @@ namespace gnubase::engine::midi
 					require(model.project().trackById.count(id) != 0, "no track " + std::to_string(id));
 				}
 				focusTrack(*remote, id);
+				model.setRemoteFocus(id); // for the controller surfaces
 				context.emit("genericRemote.changed", stateOf(*remote));
 				return stateOf(*remote);
 			});
@@ -1283,7 +1302,8 @@ namespace gnubase::engine::midi
 				"(absolute, with amount the position in the parameter's "
 				"range from 0 to 1; relative, with amount the share of the range to move by; or toggle, which "
 				"switches between minimum and maximum), whether the control picks up and whether the change is "
-				"notAutomated. Changes of channels "
+				"notAutomated. Each starts from what the parameter's control shows, which is what its automation plays "
+				"(automation.values) or else its value. Changes of channels "
 				"that don't exist or parameters that no longer exist are skipped, and pick-up holds back an "
 				"absolute change until the control reaches the parameter. Each is a parameter.set, a bus.set of the "
 				"volume or, for a MIDI track's volume and pan, a channel.set of midiVolume or midiPan. Returns how "
@@ -1311,10 +1331,11 @@ namespace gnubase::engine::midi
 			[&model, remote](Project& project, CommandContext& context)
 			{
 				int applied = 0;
+				std::set<std::pair<ObjectId, Json>> changed;
 				for (const Json& change : context.parameters().at("changes"))
 					require(change.contains("target") || change.contains("slot"), "a change names its target or slot");
 				for (const Json& change : context.parameters().at("changes"))
-					changeParameter(model, *remote, project, context, change, applied);
+					changeParameter(model, *remote, project, context, change, changed, applied);
 				if (applied == 0)
 					context.markUnchanged();
 				return Json{{"applied", applied}};

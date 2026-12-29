@@ -493,6 +493,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
 		// Where it makes its view: 0 in its parent, 1 in guiCreate, 2 there too, but only once.
 		constexpr uint32_t g_editorEarlyId = 11;
+		constexpr uint32_t g_editorSideId = 12; // 1 makes a window beside the editor, which it keeps top-level
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -579,7 +580,7 @@ namespace gnubase::testformat
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
 					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0),
-					param(g_editorEarlyId, "Early view", 2.0, 0.0)};
+					param(g_editorEarlyId, "Early view", 2.0, 0.0), param(g_editorSideId, "Side window", 1.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -750,6 +751,50 @@ namespace gnubase::testformat
 			bool m_sounding = false;
 			std::vector<float> m_line;
 		};
+
+		// test:slownote, only in this format: an instrument that takes 300 ms for a note at full velocity, as one that
+		// loads its sounds then, and that keeps its voices when it is reset or activated again.
+		class SlowNote final : public testplugins::TestPlugin
+		{
+		public:
+			SlowNote() : TestPlugin({}) {}
+
+		protected:
+			void handleEvent(const testplugins::Event& event) override
+			{
+				if (event.type == testplugins::EventType::NoteOn)
+				{
+					if (event.value >= 1.0)
+						std::this_thread::sleep_for(std::chrono::milliseconds(300));
+					m_sounding = true;
+				}
+				else if (event.type == testplugins::EventType::NoteOff)
+				{
+					m_sounding = false;
+				}
+			}
+
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				for (uint32_t c = 0; c < block.outputChannels; ++c)
+					std::fill(block.outputs[c] + from, block.outputs[c] + to, m_sounding ? 0.25f : 0.0f);
+			}
+
+		private:
+			bool m_sounding = false;
+		};
+
+		const testplugins::Descriptor& slowNoteDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.slownote", "GNUbase Test Slow Note",
+				"Plays a steady tone while a note is held, and takes 300 ms for one at full velocity", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createSlowNote(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<SlowNote>();
+		}
 
 		const testplugins::Descriptor& latencyInstrumentDescriptor()
 		{
@@ -1410,6 +1455,7 @@ namespace gnubase::testformat
 			Entry{"menu", menuDescriptor, createMenuAsker},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
+			Entry{"slownote", slowNoteDescriptor, createSlowNote},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
@@ -1851,7 +1897,14 @@ namespace gnubase::testformat
 				{
 					for (size_t i = 0; i < page.params.size(); ++i)
 						page.params[i] = m_entry.remotePage[i] == 0 ? g_noParam : m_entry.remotePage[i];
-					return {std::move(page)};
+					RemoteControlsPage preset;
+					preset.section = "Main";
+					preset.name = "Preset";
+					preset.pageId = 8;
+					preset.forPreset = true;
+					preset.params.fill(g_noParam);
+					preset.params[0] = 2;
+					return {std::move(preset), std::move(page)};
 				}
 				const std::vector<testplugins::ParamInfo>& parameters = m_core->params();
 				for (size_t i = 0; i < page.params.size(); ++i)
@@ -1880,10 +1933,39 @@ namespace gnubase::testformat
 						static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr, nullptr);
 					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
 				}
+				else if (floating)
+				{
+					// A floating editor's own window, with a view in it that tests send keys to.
+					const std::wstring title = wide(m_descriptor.name);
+					m_view = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", title.c_str(), WS_OVERLAPPEDWINDOW, -32000,
+						-32000, static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr,
+						nullptr);
+					if (m_view == nullptr)
+						return false;
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0,
+						static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight), m_view, nullptr, nullptr, nullptr);
+					if (view == nullptr)
+					{
+						DestroyWindow(m_view);
+						m_view = nullptr;
+						return false;
+					}
+					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
 #endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
 				m_guiApi = api;
+#ifdef _WIN32
+				if (editorParam(g_editorSideId) > 0.5)
+				{
+					m_side = CreateWindowExW(0, L"Static", L"GNUbase Test Editor Side", WS_OVERLAPPEDWINDOW, -32000,
+						-32000, 200, 100, nullptr, nullptr, nullptr, nullptr);
+					if (m_side != nullptr)
+						SetWindowLongPtrW(m_side, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
+#endif
 				return true;
 			}
 
@@ -1894,6 +1976,9 @@ namespace gnubase::testformat
 				if (m_view != nullptr)
 					DestroyWindow(m_view);
 				m_view = nullptr;
+				if (m_side != nullptr)
+					DestroyWindow(m_side);
+				m_side = nullptr;
 #endif
 			}
 
@@ -1993,10 +2078,21 @@ namespace gnubase::testformat
 					if (auto* names = plugin::extension<HostNoteNames>(m_host); names != nullptr && m_instrument)
 						names->noteNamesChanged();
 				}
+#ifdef _WIN32
+				if (m_guiCreated && m_guiFloating && m_view != nullptr)
+					ShowWindow(m_view, SW_SHOWNOACTIVATE);
+#endif
 				return m_guiCreated;
 			}
 
-			bool guiHide() override { return m_guiCreated; }
+			bool guiHide() override
+			{
+#ifdef _WIN32
+				if (m_guiCreated && m_guiFloating && m_view != nullptr)
+					ShowWindow(m_view, SW_HIDE);
+#endif
+				return m_guiCreated;
+			}
 
 			// TrackInfoListener: the engine tells the plugin that its channel changed; it reads the new info through
 			// HostTrackInfo and writes the channel count to a parameter tests can see.
@@ -2230,7 +2326,8 @@ namespace gnubase::testformat
 			// tests of the editor's picture. On WM_APP it runs a message loop until the view is gone, as Windows does
 			// while the user moves a window; the property "loop" tells tests that it runs. Tests set the property
 			// "keys" to have it want every key, as plugin frameworks do: it uses the keys with 1 and sends them on to
-			// its parent with 2. With 3 it sends them on too, but doesn't say that it wants them.
+			// its parent with 2. With 3 it sends them on too, but doesn't say that it wants them. With 4 it wants them
+			// and sends them on with SendMessage.
 			// On WM_APP + 1 its frame becomes the active window of this thread, which Windows opens menus only for, but
 			// not the user's.
 			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
@@ -2252,12 +2349,20 @@ namespace gnubase::testformat
 					return 0;
 				}
 				const auto keys = reinterpret_cast<uintptr_t>(GetPropW(view, L"keys"));
-				if (message == WM_GETDLGCODE && (keys == 1 || keys == 2))
+				if (message == WM_GETDLGCODE && (keys == 1 || keys == 2 || keys == 4))
 					return DLGC_WANTALLKEYS;
 				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != 0)
 				{
 					if (keys != 1)
-						PostMessageW(GetParent(view), message, wParam, lParam);
+					{
+						if (HWND parent = GetParent(view); parent != nullptr)
+						{
+							if (keys == 4)
+								SendMessageW(parent, message, wParam, lParam);
+							else
+								PostMessageW(parent, message, wParam, lParam);
+						}
+					}
 					return 0;
 				}
 				if (message == WM_APP + 1)
@@ -2400,7 +2505,8 @@ namespace gnubase::testformat
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.
 #ifdef _WIN32
-			HWND m_view = nullptr;   // the editor's, in its parent
+			HWND m_view = nullptr;   // the editor's view, or a floating editor's top-level window
+			HWND m_side = nullptr;   // a window beside the editor, which stays top-level
 			bool m_viewMade = false; // the one that is made only once
 #endif
 			bool m_guiCreated = false;
