@@ -620,6 +620,144 @@ TEST_CASE("video output and player settings are user settings with engine comman
 	CHECK(eventNames(listener).empty());
 }
 
+TEST_CASE("several video outputs keep their display, size, full screen and offset in the video settings", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client listener(engine);
+	eventNames(listener);
+
+	CHECK(run(client, "video.get").at("outputs") == Json::array());
+	const Json first =
+		run(client, "video.output.add", {{"display", "Left"}, {"width", 1280}, {"height", 720}, {"offsetMs", -5.5}})
+			.at("output");
+	const ObjectId firstId = idOf(first);
+	CHECK(firstId != 0);
+	CHECK(first.at("display") == "Left");
+	CHECK(first.at("width") == 1280);
+	CHECK(first.at("height") == 720);
+	CHECK(first.at("fullscreen") == false);
+	CHECK(first.at("offsetMs") == -5.5);
+	const ObjectId secondId = idOf(run(client, "video.output.add",
+		{{"display", "Right"}, {"width", 3840}, {"height", 2160}, {"fullscreen", true}, {"offsetMs", 40.0}})
+			.at("output"));
+	CHECK(secondId != firstId);
+	CHECK(eventNames(listener) ==
+		std::vector<std::string>{"video.changed", "settings.changed", "video.changed", "settings.changed"});
+
+	Json settings = run(client, "video.get");
+	REQUIRE(settings.at("outputs").size() == 2);
+	CHECK(settings.at("outputs").at(0).at("id") == firstId);
+	CHECK(settings.at("outputs").at(1).at("display") == "Right");
+	CHECK(settings.at("outputs").at(1).at("fullscreen") == true);
+	CHECK(run(client, "settings.get", {{"key", "video.settings"}}).at("value").at("outputs").size() == 2);
+
+	// A change of one output leaves the other as it is, and the same values again change nothing.
+	run(client, "video.output.set",
+		{{"output", firstId}, {"width", 1920}, {"height", 1080}, {"fullscreen", true}, {"offsetMs", 12.5}});
+	CHECK(eventNames(listener) == std::vector<std::string>{"video.changed", "settings.changed"});
+	settings = run(client, "video.get");
+	CHECK(settings.at("outputs").at(0).at("width") == 1920);
+	CHECK(settings.at("outputs").at(0).at("height") == 1080);
+	CHECK(settings.at("outputs").at(0).at("fullscreen") == true);
+	CHECK(settings.at("outputs").at(0).at("offsetMs") == 12.5);
+	CHECK(settings.at("outputs").at(1).at("width") == 3840);
+	run(client, "video.output.set", {{"output", firstId}, {"width", 1920}, {"offsetMs", 12.5}});
+	CHECK(eventNames(listener).empty());
+
+	CHECK_THAT(reject(client, "video.output.add", {{"display", "Left"}, {"width", 0}, {"height", 720}}),
+		ContainsSubstring("width"));
+	CHECK_THAT(reject(client, "video.output.add", {{"display", ""}, {"width", 640}, {"height", 360}}),
+		ContainsSubstring("display"));
+	CHECK_THAT(
+		reject(client, "video.output.set", {{"output", firstId}, {"offsetMs", 20000}}), ContainsSubstring("offsetMs"));
+	CHECK_THAT(reject(client, "video.output.set", {{"output", 999}, {"fullscreen", false}}), ContainsSubstring("999"));
+
+	run(client, "video.output.remove", {{"output", secondId}});
+	settings = run(client, "video.get");
+	REQUIRE(settings.at("outputs").size() == 1);
+	CHECK(settings.at("outputs").at(0).at("id") == firstId);
+	CHECK(eventNames(listener) == std::vector<std::string>{"video.changed", "settings.changed"});
+}
+
+TEST_CASE("several video outputs show the same frame at a position, each with its own offset", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}});
+	run(client, "video.setDisplays", {{"displays", {"Left", "Right"}}});
+	const ObjectId left =
+		idOf(run(client, "video.output.add", {{"display", "Left"}, {"width", 1280}, {"height", 720}}).at("output"));
+	const ObjectId right =
+		idOf(run(client, "video.output.add", {{"display", "Right"}, {"width", 1280}, {"height", 720}}).at("output"));
+
+	// At 10 frames in (25 fps at 48 kHz), both outputs show frame 10.
+	Json shown = run(client, "video.output.list", {{"position", 19200}});
+	REQUIRE(shown.at("outputs").size() == 2);
+	for (const Json& output : shown.at("outputs"))
+	{
+		CHECK(output.at("connected") == true);
+		CHECK(output.at("fallback") == false);
+		CHECK(output.at("frame") == 10);
+		CHECK(output.at("timecode") == "00:00:00:10");
+	}
+
+	// The right output delivers its picture 40 ms earlier: 40 ms at 48 kHz is 1920 samples, one frame here.
+	run(client, "video.output.set", {{"output", right}, {"offsetMs", 40.0}});
+	shown = run(client, "video.output.list", {{"position", 19200}});
+	REQUIRE(shown.at("outputs").size() == 2);
+	CHECK(shown.at("outputs").at(0).at("id") == left);
+	CHECK(shown.at("outputs").at(0).at("frame") == 10);
+	CHECK(shown.at("outputs").at(1).at("id") == right);
+	CHECK(shown.at("outputs").at(1).at("frame") == 11);
+	CHECK(shown.at("outputs").at(1).at("timecode") == "00:00:00:11");
+
+	// Past the video's last frame there is none, but the outputs still list.
+	shown = run(client, "video.output.list", {{"position", 100000000}});
+	CHECK(shown.at("outputs").at(0).at("frame").is_null());
+}
+
+TEST_CASE("a video output on a monitor that is gone falls back to the video window", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client listener(engine);
+	run(client, "video.setDisplays", {{"displays", {"Left", "Right"}}});
+	CHECK(eventNames(listener) == std::vector<std::string>{"video.displaysChanged"});
+	const ObjectId output =
+		idOf(run(client, "video.output.add", {{"display", "Right"}, {"width", 1280}, {"height", 720}}).at("output"));
+	eventNames(listener);
+	Json shown = run(client, "video.output.list");
+	REQUIRE(shown.at("outputs").size() == 1);
+	CHECK(shown.at("outputs").at(0).at("connected") == true);
+	CHECK(shown.at("outputs").at(0).at("fallback") == false);
+
+	// Unplugging the monitor moves the output to the video window and keeps its settings, without an error.
+	run(client, "video.setDisplays", {{"displays", {"Left"}}});
+	CHECK(eventNames(listener) == std::vector<std::string>{"video.displaysChanged"});
+	shown = run(client, "video.output.list");
+	REQUIRE(shown.at("outputs").size() == 1);
+	CHECK(shown.at("outputs").at(0).at("id") == output);
+	CHECK(shown.at("outputs").at(0).at("display") == "Right");
+	CHECK(shown.at("outputs").at(0).at("connected") == false);
+	CHECK(shown.at("outputs").at(0).at("fallback") == true);
+	CHECK(run(client, "video.get").at("outputs").at(0).at("display") == "Right");
+
+	// Plugging it back in returns the output to it; the same list again changes nothing.
+	run(client, "video.setDisplays", {{"displays", {"Left", "Right"}}});
+	eventNames(listener);
+	shown = run(client, "video.output.list");
+	CHECK(shown.at("outputs").at(0).at("connected") == true);
+	CHECK(shown.at("outputs").at(0).at("fallback") == false);
+	run(client, "video.setDisplays", {{"displays", {"Left", "Right"}}});
+	CHECK(eventNames(listener).empty());
+}
+
 TEST_CASE("transport.toggle and transport.set switch Video Follows Editing", "[unit]")
 {
 	Engine engine;

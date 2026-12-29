@@ -1051,6 +1051,7 @@ namespace gnubase::app
 		addSettingsWindow();
 		addWorkspaces();
 		addAutomationCommands();
+		reportVideoDisplays();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1261,6 +1262,8 @@ namespace gnubase::app
 				if (ui::OnScreenKeyboard* keyboard = this->keyboard(); keyboard != nullptr)
 					keyboard->relabel();
 			});
+		// Video outputs on a monitor that is gone fall back to the video player window (#1874).
+		m_shell.onDisplaysChanged([this](const std::map<ui::WindowId, ui::Shell::Moved>&) { reportVideoDisplays(); });
 	}
 
 	void AppUi::setupTempoKeys()
@@ -4082,6 +4085,21 @@ namespace gnubase::app
 							});
 					});
 			});
+	}
+
+	void AppUi::reportVideoDisplays()
+	{
+		std::vector<std::string> names;
+		for (const ui::Display& display : m_shell.displays())
+			if (!display.name.empty() && std::find(names.begin(), names.end(), display.name) == names.end())
+				names.push_back(display.name);
+		if (names == m_reportedVideoDisplays)
+			return;
+		m_reportedVideoDisplays = names;
+		engine::Json displays = engine::Json::array();
+		for (const std::string& name : names)
+			displays.push_back(name);
+		m_binding.sendQuietly("video.setDisplays", {{"displays", std::move(displays)}}, [](const engine::Result&) {});
 	}
 
 	ui::OnScreenKeyboard* AppUi::toggleKeyboard()

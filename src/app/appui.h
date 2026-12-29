@@ -763,6 +763,7 @@ namespace gnubase::app
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
 		engine::Json m_videoPlayerSettings; // video.get's answer while the window is open, for its size and check marks
+		std::vector<std::string> m_reportedVideoDisplays; // the monitor names video.setDisplays last got
 		std::shared_ptr<ui::PannerPanel> m_pannerPanel;
 		ui::WindowId m_pannerWindow = 0;
 		ui::OnScreenKeyboard::Settings m_keyboardSettings; // kept while its window is closed
@@ -1011,6 +1012,9 @@ namespace gnubase::app
 		void setupProjectCommands();
 		void setupTrackKeys();
 		void setupTransportKeys();
+		// Tells the engine which monitors are connected (#1874), so its video outputs fall back to the video player
+		// window on a display that is gone (CLAUDE.md, rule 10).
+		void reportVideoDisplays();
 		// User scripts (#209).
 		void addScripts();
 		// Finds the scripts in the folder and makes their commands; returns whether they changed.

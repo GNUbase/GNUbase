@@ -1768,7 +1768,7 @@ namespace gnubase::engine::settings
 					"color spaces "
 					"of the output device and of the project's video files, whether the video player window shows the "
 					"timecode "
-					"and where, and the window's size and aspect ratio mode.",
+					"and where, the window's size and aspect ratio mode, and the video outputs on displays (#1874).",
 					videoSettingsSchema(), toJson(VideoSettings{})},
 				{"transport.startMode", "Where playback starts (transport.set startMode).",
 					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},

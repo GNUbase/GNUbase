@@ -72,9 +72,24 @@ Editing item ([main-menu.md](main-menu.md)), and applied and remembered like the
 `offsetMs` in milliseconds (how much earlier the video is delivered to make up for the display's delay, saved with the
 settings, p. 1532), the `colorSpace` of the output device and `filesColorSpace` of the project's video files (`auto`,
 `srgb`, `p3d65` or `none`), whether the player window shows the `timecode` (`showTimecode`) and `timecodePosition` where
-(`topLeft`, `topRight`, `bottomLeft`, `bottomRight`), and the window's `playerSize` (`quarter`, `half`, `actual`,
-`double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533). What isn't given stays.
-`video.set` saves the settings file and emits `video.changed` and `settings.changed` with the new values. The output
+(`topLeft`, `topRight`, `bottomLeft`, `bottomRight`), the window's `playerSize` (`quarter`, `half`, `actual`,
+`double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533), and the `outputs` on several
+displays (#1874). What isn't given stays. `video.set` saves the settings file and emits `video.changed` and
+`settings.changed` with the new values.
+
+Several video outputs (#1874), a proposal beyond the reference manual's single output, each show on a display of their
+own with their own windowed size, full screen setting and latency offset. `video.output.add` adds one from a `display`
+(a connected monitor's name, as the UI shell reports it), windowed `width` and `height` in pixels, `fullscreen`
+(default false) and `offsetMs` (default 0); `video.output.set` changes one by its `output` id and `video.output.remove`
+removes it. Each change saves `video.settings` and emits `video.changed` and `settings.changed`, and the same values
+again change nothing. `video.setDisplays` gives the engine the names of the connected monitors, primary first, as the
+shell reports them at startup and when they change; it is not a user setting and emits `video.displaysChanged` when the
+names change. `video.output.list` lists the outputs in the order they were added, each with its settings, `connected`,
+`fallback` (true when its display is gone, so that it shows in the video player window instead; CLAUDE.md, rule 10)
+and the `frame` and `timecode` it shows at the project `position` (default: the cursor). All outputs show the same video
+in sync; each shows the frame at the position plus its own `offsetMs` (positive: delivered earlier, so ahead of the
+audio; 40 ms at 48 kHz is 1920 samples, one frame at 25 fps), with `frame` and `timecode` null when no video plays
+there. Removing a display is no error: its outputs keep their settings and fall back to the video window. The output
 device that uses `outputDevice`, `offsetMs` and `colorSpace` and the color space conversion come later.
 
 ## The video player window
@@ -100,12 +115,11 @@ and the thumbnails and frame numbers on the events (p. 166) need a codec library
 ratio mode has no effect on the window yet, Fullscreen Mode needs a real full screen window, and the video track's
 inspector (Reveal Video Window, Show Frame Numbers, Show Thumbnails, p. 187) and scrubbing in the player window (p.
 1534) come later. Studio Setup's Video Player page, the Project Setup Get Frame Rate from Video button, the output
-device, offset and color space conversion, and the editing operations Video Follows Editing follows come later.
-Splitting video events and the range commands (Delete Time, Insert Silence, Cut and Paste), which move the music but
-leave video events where they are, are not there yet, nor are selecting, dragging, copying and trimming video events in
-the project window and importing and exporting video tracks (pp. 201, 205). Track versions for video tracks come later.
-Multiple simultaneous video outputs (#1874) are a proposal beyond the reference manual's single output and need a
-maintainer's decision.
+device that uses `outputDevice`, `offsetMs` and `colorSpace`, color space conversion, and real output windows on the
+displays that `video.output.list` models (they fall back to the video window) come later. Splitting video events and
+the range commands (Delete Time, Insert Silence, Cut and Paste), which move the music but leave video events where they
+are, are not there yet, nor are selecting, dragging, copying and trimming video events in the project window and
+importing and exporting video tracks (pp. 201, 205). Track versions for video tracks come later.
 
 ## Tests
 
@@ -118,7 +132,9 @@ maintainer's decision.
   labels, `video.adoptFrameRate`, removing tracks with their events, `media.relink` refusing a video too short for an
   event offset and the project still saving and loading, `media.conform` leaving video files out, video events in ticks
   staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with their
-  events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
+  events, several video outputs' settings and commands, two outputs showing the same frame with their own offsets, an
+  output falling back to the video window when its display is gone, the Video Follows Editing transport setting, and a
+  save/load round trip of video tracks and events.
 - `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window and its F8 key, Video Follows
   Editing's check mark, the no-picture message, the timecode hidden without Show Timecode and visible in the chosen
   corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the
