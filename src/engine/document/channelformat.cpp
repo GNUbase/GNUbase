@@ -310,6 +310,6 @@ namespace gnubase::engine
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination)
 	{
 		const Panner panner = pannerFor(channel, destination);
-		return panner == Panner::Surround || panner == Panner::Decoder ? Panner::None : panner;
+		return panner == Panner::Decoder ? Panner::None : panner;
 	}
 }
