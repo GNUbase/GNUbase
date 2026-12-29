@@ -875,9 +875,18 @@ namespace gnubase::ui
 		SDL_Window* sdl = sdlWindow(window);
 		if (sdl == nullptr)
 			return;
+		const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);
 		// Only a minimized one: restoring a maximized window would make it smaller.
-		if ((SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
+		if ((flags & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
 			logging::warning("SDL cannot restore a window: {}", SDL_GetError());
+#ifdef _WIN32
+		// SDL doesn't raise a hidden window, as the UI tests', but covered() reads the order they are in too.
+		if ((flags & SDL_WINDOW_HIDDEN) != 0)
+		{
+			if (HWND hwnd = nativeWindow(sdl); hwnd != nullptr)
+				SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		}
+#endif
 		SDL_RaiseWindow(sdl);
 	}
 
