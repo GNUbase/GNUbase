@@ -658,14 +658,13 @@ namespace gnubase::engine
 			const auto newEnd = static_cast<double>(length);
 			if (std::abs(at(newEnd) - newEnd) > 0.5)
 				return false;
-			for (const double frame : breaks)
-			{
-				if (frame <= 0.0 || frame > newEnd)
-					continue;
-				if (std::abs(left(frame) - frame) > 0.5 || std::abs(at(frame) - frame) > 0.5)
-					return false;
-			}
-			return true;
+			return std::all_of(breaks.begin(), breaks.end(),
+				[&](double frame)
+				{
+					if (frame <= 0.0 || frame > newEnd)
+						return true;
+					return std::abs(left(frame) - frame) <= 0.5 && std::abs(at(frame) - frame) <= 0.5;
+				});
 		};
 		if (preservesPrefix())
 		{

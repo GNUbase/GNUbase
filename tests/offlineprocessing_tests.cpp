@@ -2209,7 +2209,7 @@ TEST_CASE("a plugin tail past the clip's end keeps the warp and grid in front of
 {
 	const test::Audio audio = sine(192000); // 4 s: eight beats at 120 BPM
 	Fixture f(audio);
-	const int64_t frames = static_cast<int64_t>(audio.frames());
+	const auto frames = static_cast<int64_t>(audio.frames());
 	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}, {"gridStart", 24000}});
 	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 96000}, {"target", 100800}});
 	f.call("clip.adjustGrid", {{"clip", f.clip}, {"mode", "beat"}, {"beat", 1}, {"frame", 48600}});
@@ -2240,7 +2240,7 @@ TEST_CASE("bypassing and moving Insert Silence keeps the tempo and timing outsid
 {
 	const test::Audio audio = sine(96000); // 2 s
 	Fixture f(audio);
-	const int64_t frames = static_cast<int64_t>(audio.frames());
+	const auto frames = static_cast<int64_t>(audio.frames());
 	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
 	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
 	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 20000}, {"target", 24000}});
@@ -2262,7 +2262,7 @@ TEST_CASE("bypassing and moving Insert Silence keeps the tempo and timing outsid
 		CHECK(warp.at("gridStart") == 0);
 		const auto before = warpPointsOf(warpBefore, frames);
 		const auto bypassed = warpPointsOf(warp, frames);
-		for (double frame : {1000.0, 20000.0, 50000.0, 90000.0})
+		for (const double frame : {1000.0, 20000.0, 50000.0, 90000.0})
 			CHECK(std::abs(engine::dsp::warpTarget(bypassed, frame) - engine::dsp::warpTarget(before, frame)) <= 1.0);
 	}
 	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", false}});
