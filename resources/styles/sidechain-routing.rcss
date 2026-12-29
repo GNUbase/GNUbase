@@ -1,0 +1,126 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The Side-Chain Routing panel (resources/ui/sidechain-routing.rml, docs/features/plugin-slots.md): the input selector
+   and switch above the rows of the routes into the selected input, each a source, output, direct route or send with
+   its enable switch, name and type, level, pre-/post-fader switch, Edit Channel Settings and, for a source, remove. */
+#sidechain-routing-dialog
+{
+	width: 420dp;
+}
+
+#sidechain-routing-dialog .sidechain-controls
+{
+	display: flex;
+	align-items: center;
+	gap: 8dp;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#sidechain-routing-dialog #sidechain-input
+{
+	flex: 0 1 200dp;
+	min-width: 120dp;
+}
+
+#sidechain-routing-dialog #sidechain-routes
+{
+	margin: 8dp 12dp 0 12dp;
+	max-height: 320dp;
+	overflow-y: auto;
+}
+
+#sidechain-routing-dialog .sidechain-row
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	min-height: 22dp;
+}
+
+#sidechain-routing-dialog .sidechain-head
+{
+	font-weight: bold;
+}
+
+#sidechain-routing-dialog .sidechain-row-name
+{
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+#sidechain-routing-dialog .sidechain-row-enabled
+{
+	flex: 0 0 16dp;
+	width: 16dp;
+	min-width: 0;
+	padding: 0;
+}
+
+#sidechain-routing-dialog .sidechain-row-type
+{
+	flex: 0 0 90dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+#sidechain-routing-dialog .sidechain-row-level
+{
+	flex: 0 0 56dp;
+	width: 56dp;
+	min-width: 0;
+}
+
+#sidechain-routing-dialog .sidechain-row-pre
+{
+	flex: 0 0 48dp;
+	min-width: 0;
+	padding: 1dp 4dp;
+}
+
+#sidechain-routing-dialog .sidechain-row-edit
+{
+	flex: 0 0 36dp;
+	min-width: 0;
+	padding: 1dp 4dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#sidechain-routing-dialog .sidechain-row-remove
+{
+	flex: 0 0 58dp;
+	min-width: 0;
+	padding: 1dp 4dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#sidechain-routing-dialog .sidechain-empty
+{
+	margin-top: 4dp;
+}
+
+#sidechain-routing-dialog .sidechain-add-row
+{
+	display: flex;
+	align-items: center;
+	gap: 6dp;
+	margin: 8dp 12dp 0 12dp;
+}
+
+#sidechain-routing-dialog #sidechain-add
+{
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+#sidechain-routing-dialog #sidechain-message
+{
+	margin: 8dp 12dp 0 12dp;
+	white-space: normal;
+}

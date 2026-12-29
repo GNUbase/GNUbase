@@ -11,10 +11,13 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -68,12 +71,21 @@ namespace
 		test::writeWav(file, {std::vector<float>(24000, 0.25F), 1, 48000});
 	}
 
-	// Windows renames no folder with an open file in it, and the engine can still read one just after project.new.
-	void waitUntilFree(const fs::path& folder)
+	// Moves a folder of the project that was just closed. Windows renames no folder with an open file in it: the engine
+	// can still read one just after project.new, and so can the system, such as a virus scanner with a file just
+	// written. A file that the engine keeps open fails the test.
+	void moveFolder(const fs::path& folder, const fs::path& moved)
 	{
-		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(folder))
-			if (entry.is_regular_file())
-				REQUIRE(test::waitUntilClosed(entry.path()));
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		std::error_code error;
+		fs::rename(folder, moved, error);
+		while (error && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			fs::rename(folder, moved, error);
+		}
+		INFO(utf8(folder) << ": " << error.message());
+		REQUIRE(!error);
 	}
 
 	// Adds the file to the project with an audio track that plays it; returns the track.
@@ -112,8 +124,7 @@ TEST_CASE("a project saved without its media is small, and moves with its folder
 
 	run(client, "project.new");
 	const fs::path moved = dir.path() / "Moved";
-	waitUntilFree(folder);
-	fs::rename(folder, moved);
+	moveFolder(folder, moved);
 	run(client, "project.load", {{"path", utf8(moved / "Song.dawproject")}});
 	const Json project = run(client, "project.get");
 	const fs::path freeze = fs::u8path(project.at("tracks").at(0).at("frozen").at("path").get<std::string>());
@@ -325,8 +336,7 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 				.at("job")
 				.is_null());
 		run(client, "project.new");
-		waitUntilFree(folder);
-		fs::rename(folder, dir.path() / "Moved");
+		moveFolder(folder, dir.path() / "Moved");
 		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Song.dawproject")}});
 		const Json pool = run(client, "pool.get");
 		CHECK(pool.at("missingFiles") == 0);
@@ -361,8 +371,7 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 		CHECK(mediaPath(client) == utf8(mix / "Audio" / take.filename()));
 		CHECK(run(client, "project.save", {{"embedMedia", false}}).at("job").is_null());
 		run(client, "project.new");
-		waitUntilFree(mix);
-		fs::rename(mix, dir.path() / "Moved");
+		moveFolder(mix, dir.path() / "Moved");
 		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Mix.dawproject")}});
 		const Json pool = run(client, "pool.get");
 		CHECK(pool.at("missingFiles") == 0);

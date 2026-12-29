@@ -41,6 +41,29 @@ namespace gnubase::test
 			REQUIRE(result.ok());
 			return result.value;
 		}
+
+		// Waits until now returns status and still does once the graph is built with the plugin.
+		void waitForStatus(engine::Client& client, const engine::Json& slot, const std::string& status,
+			const std::function<std::string()>& now)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			for (;;)
+			{
+				std::string current = now();
+				while (current != status && std::chrono::steady_clock::now() < deadline)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					current = now();
+				}
+				INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
+				REQUIRE(current == status);
+				run(client, "audio.updatePlugins", engine::Json::object());
+				// What changed while the plugin loaded, such as its side-chain switch, may take it out of the graph
+				// again.
+				if (now() == status)
+					return;
+			}
+		}
 	}
 
 	struct HeldJob::State
@@ -181,24 +204,15 @@ namespace gnubase::test
 
 	void waitForPlugin(engine::Client& client, const engine::Json& slot, const std::string& status)
 	{
-		const auto now = [&client, &slot]
-		{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		for (;;)
-		{
-			std::string current = now();
-			while (current != status && std::chrono::steady_clock::now() < deadline)
-			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				current = now();
-			}
-			INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
-			REQUIRE(current == status);
-			run(client, "audio.updatePlugins", engine::Json::object());
-			// What changed while the plugin loaded, such as its side-chain switch, may take it out of the graph again.
-			if (now() == status)
-				return;
-		}
+		waitForStatus(client, slot, status, [&client, &slot]
+			{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); });
+	}
+
+	void waitForInstrument(engine::Client& client, const engine::Json& channel)
+	{
+		// plugin.get knows inserts only.
+		waitForStatus(client, channel, "active", [&client, &channel]
+			{ return run(client, "plugin.sideChainRouting", {{"slot", channel}}).at("status").get<std::string>(); });
 	}
 
 	engine::Json whileHeld(engine::Engine& engine, engine::Client& client, const std::string& command,

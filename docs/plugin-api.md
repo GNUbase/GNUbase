@@ -299,7 +299,8 @@ and announces `plugin.editorResized` when it changes, `guiRequestShow` and `guiR
 `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying it itself
 (CLAP asks the host to destroy a GUI the plugin reports destroyed). The proxy forwards the `Gui` calls over the
 control connection to the plugin's adapter in its host process, and `CheckedPlugin` checks them on the main thread
-after `init`. The proxy itself adds `GuiCapture`, a picture of the editor's frame window, which no plugin implements.
+after `init`. The proxy itself adds `GuiCapture`, a picture of the editor's frame window, and `GuiDock`, which puts
+that window over an area of another one; no plugin implements them.
 [features/plugin-editor-windows.md](features/plugin-editor-windows.md) says what of the following exists.
 
 - `Gui` is CLAP's editor interface: supported window APIs (Win32, Cocoa, X11, Wayland), embedded or floating, create and destroy, scale, size and resizing, parent, transient owner, show and hide. VST3, AU, LV2 and FST editors are embedded views; CLAP editors can be either.

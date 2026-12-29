@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/analysis/pitch.h"
 #include "engine/document/document.h"
 #include "engine/dsp/warp.h"
 #include "engine/schema.h"
@@ -13,8 +14,21 @@
 namespace gnubase::engine
 {
 	class Engine;
+	class JobContext;
 	class Jobs;
 	class ProjectModel;
+
+	// A note found in a section of an audio file, with the pitch segment that makes it.
+	struct DetectedNote
+	{
+		analysis::PitchSegment note; // in samples from the section's start
+		ClipPitchSegment segment;    // in file frames, with its pitch and curve; shift and straighten are 0
+	};
+
+	// Finds the notes in the frames from start to end of a media file and makes their pitch segments. Reports
+	// progress and cancellation on job. Fails if the file can't be read.
+	std::vector<DetectedNote> detectNotes(
+		const MediaFile& media, time::Samples start, time::Samples end, JobContext& job);
 
 	// Whether a segment plays other than its audio does.
 	bool edited(const ClipPitchSegment& segment);

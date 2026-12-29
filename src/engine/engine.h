@@ -273,6 +273,11 @@ namespace gnubase::engine
 		// done must be quick and must not call the engine.
 		void post(std::string command, Json parameters, std::function<void(Result result)> done);
 
+		// Whether a command of that name waits to run; the one that runs now doesn't count. A thread that posts what it
+		// sees again and again asks this first, so that a busy command thread has one of its commands to run and not
+		// one for each time it looked (#3172). Not for audio threads.
+		bool waits(const std::string& command) const;
+
 		// Announces an event from one of the engine's own threads, such as a background job's progress. Every client
 		// receives it. Not for audio threads.
 		void broadcast(std::string name, Json data = Json::object());
