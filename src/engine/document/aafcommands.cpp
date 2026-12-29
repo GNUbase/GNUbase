@@ -149,10 +149,14 @@ namespace gnubase::engine
 				"placement timecode (Import at Absolute Position) each clip goes to its own timecode in the project "
 				"instead, also where the project's frame rate differs from the file's; with absolute the "
 				"composition's start does and the clips keep their distances in time. Without a timecode "
-				"in the file, both start at the project's start; a timecode before that is refused. The project gets "
-				"longer where the events need it. tracks chooses them by their index in aafFile.tracks (default: "
-				"every audio track). importAllMedia (default false, Import All Media Files) also adds the file's "
-				"other audio media files, with a clip each, to the pool. Media files the AAF file contains are "
+				"in the file, both start at the project's start. A timecode that places data before the project's "
+				"start moves the project's start back to the earliest imported timecode instead: everything on the "
+				"timeline (events and parts, automation, markers, the tempo and signature tracks and the other "
+				"timeline tracks) moves later by the same time, the length grows with it, and the transport's cursor, "
+				"locators and unlocked punch points move too, all in the same undo step. The project gets longer "
+				"where the events need it. tracks chooses them by their index in aafFile.tracks (default: every audio "
+				"track). importAllMedia (default false, Import All Media Files) also adds the file's other audio "
+				"media files, with a clip each, to the pool. Media files the AAF file contains are "
 				"written into the project's media folder (in a project without a file, into the folder its "
 				"recordings go to); the others are taken from where the AAF file says or, failing that, from its "
 				"folder or its folder <name> Media. The clips' fades become the events' (of the power: equalPower, "
@@ -179,6 +183,7 @@ namespace gnubase::engine
 				const std::string path = context.parameters().at("file").get<std::string>();
 				ExchangeFile exchange;
 				exchange.model = readAaf(path);
+				exchange.movesProjectStart = true;
 				exchange.copyEmbedded = [path](const omf::Media& media, const fs::path& target)
 				{
 					try

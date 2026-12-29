@@ -11,6 +11,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
+#include "ui/volumecurve.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -1192,9 +1193,10 @@ namespace gnubase::ui
 		};
 
 		// Event volume and volume curves (eventvolume.cpp). The volume lines go from silence at the bottom of a lane
-		// to g_volumeLineTop at its top; volumeFraction is how far up the event's lane y dp in the event lanes is.
+		// to g_volumeLineTop at its top.
 		void addVolumeActions();
-		double volumeFraction(const Shown& shown, double y) const;
+		VolumeCurveEvent curveEvent(const Shown& shown) const;
+		VolumeCurvePlace curvePlace(const Shown& shown) const;
 		// The event volume control at the bottom left of a selected audio event, at faderOf seconds on events wide
 		// enough for one: dragging it gives every selected audio event the volume in dB that draggedVolume says.
 		std::optional<double> faderOf(const Shown& shown) const;

@@ -1795,6 +1795,18 @@
 	{
 		background-color: #1e2022;
 	}
+	.ape-display fade-lines
+	{
+		color: #f3f4f5;
+		stroke-color: #f3f4f5;
+		stroke-width: 1dp;
+	}
+	.ape-display .ape-range
+	{
+		border-width: 1dp;
+		border-color: #f3f4f5;
+		background-color: #f3f4f533;
+	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
@@ -1924,6 +1936,18 @@
 		border-color: #f3f4f5;
 	}
 	.se-pitch-segment.dragged
+	{
+		background-color: #5ea7b3;
+	}
+	.se-pitch-resize
+	{
+		background-color: #7896bd;
+	}
+	.se-pitch-split
+	{
+		background-color: #f3f4f5;
+	}
+	.se-pitch-glue
 	{
 		background-color: #5ea7b3;
 	}

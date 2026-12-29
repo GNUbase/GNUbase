@@ -221,6 +221,8 @@ add_library(gnubase-ui STATIC
 	videoplayer.cpp
 	videoplayer.h
 	viewwidgets.cpp
+	volumecurve.cpp
+	volumecurve.h
 	wheel.h
 	widgets.cpp
 	widgets.h
