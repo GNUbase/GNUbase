@@ -469,8 +469,9 @@ namespace gnubase::app
 				"8"},
 			{"tool.play", "Chooses the play tool in the project window or the audio part editor.", "9"},
 			{"tool.line", "Chooses the line tool in the project window or the focused key or drum editor.", nullptr},
-			{"tool.comp", "Chooses the comp tool in the project window.", nullptr},
-			{"tool.timeWarp", "Chooses the time warp tool in the project window or the focused key or drum editor.",
+			{"tool.comp", "Chooses the comp tool in the project window or the focused audio part editor.", nullptr},
+			{"tool.timeWarp",
+				"Chooses the time warp tool in the project window or the focused key, drum or audio part editor.",
 				nullptr},
 			{"tool.color", "Chooses the color tool in the project window.", nullptr},
 			{"tool.previous", "Chooses the previous tool of the project window or the focused key or drum editor.",
@@ -1779,6 +1780,18 @@ namespace gnubase::app
 					modulatorActions(), element.GetContext() != &m_main.context());
 				m_modulators = modulators;
 				return modulators;
+			}});
+		// The MIDI Remote tab (reference manual pp. 1014-1018, docs/features/controller-surfaces.md) in the lower zone.
+		m_docking.add({"midiRemote", "panel.midiRemote", "project", "lower", [this](Rml::Element& element)
+			{
+				return std::make_shared<ui::MidiRemotePanel>(
+					m_binding, m_projectReads, m_strings, element, m_keys,
+					[this](const std::string& folder)
+					{
+						if (m_openExternally && !folder.empty())
+							m_openExternally(std::filesystem::u8path(folder), false);
+					},
+					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); });
 			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
@@ -6713,15 +6726,16 @@ namespace gnubase::app
 			const ui::Window* shown = m_docking.windowOf(panel);
 			return shown != nullptr && shown->id() == window.id();
 		};
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		if (window.id() == m_main.id())
 			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
 				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
-					!floatsIn("sampler"));
+					!floatsIn("sampler")) ||
+				(media && !floatsIn("media") && media->dragging());
 		if (window.id() == m_sampleEditor.window)
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
-		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
 			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());

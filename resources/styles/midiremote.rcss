@@ -1,0 +1,207 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The MIDI Remote tab (ui/midiremotepanel.h, docs/features/controller-surfaces.md): the info line above the
+   controller's surface or the controllers overview. The root gets .rectangles while Show Surface Element Rectangles
+   is on, which shows each control's place under its name and function; the themes color the controls, the touched
+   and hovered ones and the overview. */
+.midi-remote-panel
+{
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+}
+
+.midi-remote-panel .hidden
+{
+	display: none;
+}
+
+.midi-remote-info-line
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp;
+	padding: 2dp 6dp;
+	flex-shrink: 0;
+	border-bottom-width: 1dp;
+}
+
+.midi-remote-section
+{
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+}
+
+.midi-remote-group
+{
+	display: flex;
+	align-items: center;
+	gap: 2dp;
+}
+
+.midi-remote-group button
+{
+	min-width: 0dp;
+	padding: 2dp 6dp;
+}
+
+.midi-remote-group select
+{
+	width: 96dp;
+}
+
+.midi-controller-name
+{
+	max-width: 160dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-weight: 600;
+}
+
+.midi-incoming
+{
+	width: 12dp;
+	height: 12dp;
+	opacity: 0.3;
+}
+
+.midi-incoming.active
+{
+	opacity: 1;
+}
+
+.midi-incoming svg.icon
+{
+	width: 12dp;
+	height: 12dp;
+}
+
+.midi-remote-field
+{
+	display: flex;
+	align-items: baseline;
+	gap: 4dp;
+	max-width: 240dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.midi-field-label
+{
+	flex-shrink: 0;
+}
+
+.midi-field-description
+{
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.midi-field-value
+{
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.midi-remote-body
+{
+	flex: 1 1 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.midi-remote-surface
+{
+	height: 100%;
+}
+
+.midi-surface-canvas
+{
+	box-sizing: border-box;
+	height: 100%;
+	overflow: auto;
+	padding: 4dp;
+}
+
+.midi-surface
+{
+	position: relative;
+}
+
+.midi-control
+{
+	position: absolute;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: 2dp 4dp;
+	border-width: 1dp;
+}
+
+.midi-control.compact
+{
+	padding: 0;
+	border-width: 0;
+}
+
+.midi-control-name
+{
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.midi-control-function
+{
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.midi-control-place
+{
+	display: none;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.midi-remote-panel.rectangles .midi-control-place
+{
+	display: block;
+}
+
+.midi-empty
+{
+	padding: 8dp;
+}
+
+.midi-remote-overview
+{
+	height: 100%;
+	overflow: auto;
+	padding: 4dp;
+}
+
+.midi-overview-title
+{
+	margin-bottom: 4dp;
+}
+
+.midi-overview-item
+{
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8dp;
+	padding: 4dp 6dp;
+	margin-bottom: 2dp;
+	border-width: 1dp;
+	cursor: pointer;
+}

@@ -88,6 +88,11 @@ namespace gnubase::test
 	// and what was sent with it, such as a parameter's value, is replaced by a newer one (#950).
 	void setPatientDeadlines(engine::Engine& engine);
 
+	// Runs during while the engine's command thread is held: what the engine posts to itself meanwhile, such as the
+	// midi.refresh of a MIDI port that returns, runs only after it. So a test can plug a port back in and listen to it
+	// before the engine sends to it, however the threads are scheduled. Once per engine, as it registers a command.
+	void whileCommandsHeld(engine::Engine& engine, const std::function<void()>& during);
+
 	// Starts a job with the command, through client, and holds it at its first job.progress while during runs with the
 	// job's id; then checks that the job still runs and was held all along, lets it go on and returns the job once it
 	// ended (#1154). So what during does comes before anything the job does after its first job.progress, however the

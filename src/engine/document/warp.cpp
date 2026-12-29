@@ -1156,9 +1156,11 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"audioEvent.addWarpMarker", 1,
-				"Free Warp in the project window (reference manual p. 1467): inserts a marker at the audio under "
-				"position and makes it play at to, both project sample positions. Maps through the event's musical "
-				"mode, definition and existing markers. Anchors a trimmed event's offset if inserting the marker "
+				"Free Warp in the project window and the audio part editor (reference manual p. 1467): inserts a "
+				"marker "
+				"at the audio under position and makes it play at to, both project sample positions. Maps through the "
+				"event's musical mode, definition and existing markers. Anchors a trimmed event's offset if inserting "
+				"the marker "
 				"would otherwise move it. " +
 					markerRules + warpText,
 				objectSchema({{"event", integer}, {"position", integer}, {"to", integer}}, {"event", "position", "to"}),

@@ -987,6 +987,10 @@ namespace gnubase::engine
 		// output of their own (SoundTap or MIDI output port) leave for those outputs here, before its own instrument
 		// gets them (SoundPortEvents).
 		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
+		// Command thread, before the graph compiles: the events its instrument gets leave for a MIDI output port
+		// (the external instrument of an external instrument track). The channel stays over graph rebuilds, so the
+		// audio thread reads it as an atomic.
+		void playsToPort(bool on) noexcept { m_playsToPort.store(on, std::memory_order_relaxed); }
 
 		// Command thread: the other tracks' MIDI sends that play here from the graph of that generation on.
 		void playsSends(
@@ -1048,6 +1052,7 @@ namespace gnubase::engine
 		uint64_t m_serial = 0;
 		graph::EventBuffer m_events;
 		std::shared_ptr<SoundPortEvents> m_soundPorts;       // see playsSoundPorts
+		std::atomic<bool> m_playsToPort{false};              // see playsToPort
 		std::array<bool, MidiSequencer::g_notes> m_held{};   // notes the instrument got a note-on for and no note-off
 		std::array<bool, MidiSequencer::g_notes> m_ending{}; // held notes to end as soon as the buffer has room
 		size_t m_endingCount = 0;                            // how many m_ending are set

@@ -298,8 +298,8 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   snapshot, so its built-in instrument isn't made and lets go of its samples in any case.
 - Locking a frozen track's events, parts and controls (p. 220); edits of them play once the track is unfrozen.
 - Copying the track's automation to the new track.
-- Freezing external instruments and effects: until then a render whose way has an external effect is refused
-  (`external-hardware.md`).
+- Freezing external instruments and effects: until then a render whose way has an external effect or an active external
+  instrument is refused (`external-hardware.md`).
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.
 
 ## Tests

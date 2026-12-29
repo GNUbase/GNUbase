@@ -81,10 +81,11 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   instrument tracks and their live inputs, and plays edits, level changes, a track that goes live, a locate and a stop
   on a running device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track
   starts running ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a
-  stop and a locate, MIDI inserts above the divider, and `midi.capture` with and without prefetching
-  (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on the machine's
-  load); `tests/midi_tests.cpp` queues input of two device blocks into one processed block. The `[benchmark]` test
-  plays an insert that stalls for longer than High's lead: Extra has fewer dropouts.
+  stop and a locate, MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks that a
+  track playing an external instrument stays in the device's block (`Engine::waitForPrefetch` makes blocks wait as long
+  as it takes, so that the tests don't depend on the machine's load); `tests/midi_tests.cpp` queues input of two device
+  blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead:
+  Extra has fewer dropouts.
 
 ## Prefetch links
 

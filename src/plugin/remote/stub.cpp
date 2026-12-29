@@ -1072,19 +1072,19 @@ namespace gnubase::plugin::remote
 			m_inputPorts.push_back(port.channelCount);
 		for (const AudioPortInfo& port : info.outputs)
 			m_outputPorts.push_back(port.channelCount);
-		m_inputChannels = 0;
-		for (const uint32_t channels : m_inputPorts)
-			m_inputChannels += channels;
-		m_outputChannels = 0;
-		for (const uint32_t channels : m_outputPorts)
-			m_outputChannels += channels;
-		if (m_inputChannels > m_audio.config().maxChannels || m_outputChannels > m_audio.config().maxChannels)
+		// Added in 64 bits: counts that wrap around in 32 would pass as few, and the blocks' channels be written far
+		// past the connection's end.
+		const uint64_t inputChannels = channelsOf(info.inputs);
+		const uint64_t outputChannels = channelsOf(info.outputs);
+		if (inputChannels > m_audio.config().maxChannels || outputChannels > m_audio.config().maxChannels)
 		{
 			m_audio = ipc::Connection();
 			m_plugin->deactivate();
 			error = "the audio connection is too small for the plugin's ports";
 			return false;
 		}
+		m_inputChannels = static_cast<uint32_t>(inputChannels);
+		m_outputChannels = static_cast<uint32_t>(outputChannels);
 		m_minFrames = minFrames;
 		m_maxFrames = maxFrames;
 		m_inputs.assign(m_inputPorts.size(), AudioBuffer{});

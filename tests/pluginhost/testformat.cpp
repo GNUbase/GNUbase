@@ -87,6 +87,8 @@ namespace gnubase::testformat
 			double maximumRate = 0.0; // activate refuses a higher sample rate, unless 0
 			uint32_t channels = 2;    // of each main port
 			uint32_t crashParam = 0;  // AudioPortsActivation: switching a port crashes while this parameter is 1
+			// The channels its outputs report while it is active, where not 0: other ones than it was made with.
+			std::array<uint32_t, 3> activeOutputChannels{};
 		};
 
 		// test:stall's parameters.
@@ -852,6 +854,54 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 0.0);
 		}
 
+		// test:reportedlatency, only in this format: an effect that passes its input through and reports the latency
+		// its parameter had when it was activated, whatever number that is. It delays nothing and allocates nothing by
+		// it, so it can report more than any host takes.
+		class ReportedLatency final : public testplugins::TestPlugin
+		{
+		public:
+			ReportedLatency() : TestPlugin({latencyParam()}) {}
+
+			void activate(double sampleRate, uint32_t maxFrames) override
+			{
+				TestPlugin::activate(sampleRate, maxFrames);
+				double samples = 0.0;
+				paramValue(g_latencyInstrumentId, samples);
+				m_latency = static_cast<uint32_t>(samples);
+			}
+
+			uint32_t latency() const override { return m_latency; }
+
+		private:
+			static testplugins::ParamInfo latencyParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = g_latencyInstrumentId;
+				info.name = "Latency";
+				info.minValue = 0.0;
+				info.maxValue = 4294967295.0;
+				info.defaultValue = 64.0;
+				info.stepped = true;
+				info.unit = "samples";
+				return info;
+			}
+
+			uint32_t m_latency = 0;
+		};
+
+		const testplugins::Descriptor& reportedLatencyDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.reportedlatency",
+				"GNUbase Test Reported Latency", "Reports the latency its parameter says, without delaying anything",
+				false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createReportedLatency(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ReportedLatency>();
+		}
+
 		// test:gateinstrument, only in this format: an instrument that lets its side-chain input through only while a
 		// note is held.
 		class GateInstrument final : public testplugins::TestPlugin
@@ -1469,6 +1519,13 @@ namespace gnubase::testformat
 				true, false, {}, true, {false, false, false}},
 			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, true, {false, true, false}},
+			Entry{"reportedlatency", reportedLatencyDescriptor, createReportedLatency},
+			// 0xffffffff + 2 + 1 channels: 2 for a sum of 32 bits.
+			Entry{"wrapports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0, true,
+				false, {}, true, {true, false, false}, 0.0, 0xffffffff},
+			// 2 + 2 + 1 channels until it is activated, then 0xffffffff + 2 + 4: 5 again for a sum of 32 bits.
+			Entry{"wrapactiveports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, false, false}, 0.0, 2, 0, {0xffffffff, 2, 4}},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -1652,6 +1709,7 @@ namespace gnubase::testformat
 				if (latency != m_reportedLatency && m_hostLatency != nullptr)
 					m_hostLatency->latencyChanged();
 				m_reportedLatency = latency;
+				m_active = true;
 				return true;
 			}
 
@@ -1662,7 +1720,11 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			void deactivate() override { m_core->deactivate(); }
+			void deactivate() override
+			{
+				m_core->deactivate();
+				m_active = false;
+			}
 			bool startProcessing() noexcept override { return true; }
 			void stopProcessing() noexcept override {}
 			void reset() noexcept override { m_core->resetState(); }
@@ -1761,6 +1823,8 @@ namespace gnubase::testformat
 					info.channelCount = index == 1 ? 2 : 1;
 					info.layout = index == 1 ? ChannelLayout::Stereo : ChannelLayout::Mono;
 				}
+				if (!input && m_active && m_entry.activeOutputChannels.at(index) != 0)
+					info.channelCount = m_entry.activeOutputChannels.at(index);
 				const bool main = input ? index == 0 && !m_instrument : m_entry.mainOutputs[index];
 				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
@@ -2493,6 +2557,7 @@ namespace gnubase::testformat
 			HostTrackInfo* m_hostTrackInfo = nullptr;
 			HostGui* m_hostGui = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
+			bool m_active = false;
 			uint32_t m_inputChannels = m_entry.channels;
 			uint32_t m_outputChannels = m_entry.channels;
 			std::array<bool, 3> m_activeOutputs{m_entry.mainOutputs}; // of the further outputs: setAudioPortActive

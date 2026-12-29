@@ -951,9 +951,19 @@ TEST_CASE("a hosted plugin's menu request that is too late, or whose host proces
 	CHECK(engine.populated == 0);
 	CHECK(menuResult(remote) == "no menu");
 
-	// The host process dies while its question waits.
+	// The host process dies while its question waits. The plugin asks until a question gets through: the one before has
+	// used up the time to wait, which the host's main loop gives back only once it has found no other waiting.
 	asked = false;
-	trigger = std::thread([&] { triggerMenu(remote); });
+	trigger = std::thread(
+		[&]
+		{
+			static_cast<void>(eventually(
+				[&]
+				{
+					triggerMenu(remote);
+					return asked.load();
+				}));
+		});
 	arrived = eventually([&] { return asked.load(); });
 	other->kill();
 	const bool exited = other->exited();
