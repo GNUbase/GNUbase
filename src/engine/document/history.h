@@ -109,10 +109,6 @@ namespace gnubase::engine
 		std::vector<ObjectChange<DrumMap>> drumMaps;
 		std::vector<ObjectChange<ArticulationMap>> articulationMaps;
 		std::vector<ObjectChange<Pattern>> patterns;
-		// The transport's cursor, locators and punch points, when the edit moved them: undo and redo put them back
-		// with the project.
-		std::optional<TransportState> transportBefore;
-		std::optional<TransportState> transportAfter;
 		// The slots, or channels with their hosted instrument, whose running plugin's settings the edit stored
 		// (ProjectModel::keepLiveSettings): redo gives them what it stored.
 		std::set<ObjectId> liveSettings;

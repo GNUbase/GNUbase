@@ -1244,13 +1244,6 @@ TEST_CASE("aafFile.import moves the project's start back and shifts the timeline
 	const Json undoneChords = run(client, "chord.get");
 	CHECK(undoneChords.at("events")[0].at("position") == 4 * beat);
 	CHECK(undoneChords.at("follow")[0].at("source")[0].at("position") == 4 * beat);
-	// The transport's state comes back too.
-	const Json undoneTransport = run(client, "transport.get");
-	CHECK(undoneTransport.at("position") == cursor);
-	CHECK(undoneTransport.at("left") == left);
-	CHECK(undoneTransport.at("right") == right);
-	CHECK(undoneTransport.at("punchInPosition") == punchIn);
-	CHECK(undoneTransport.at("punchOutPosition") == punchOut);
 }
 
 TEST_CASE("aafFile.import reads pull-down from the timecode slot's edit rate, as the OMF reader does", "[integration]")

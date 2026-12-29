@@ -71,9 +71,8 @@ Linear positions move by that time in samples and musical ones by the ticks it t
 tempo map. A tempo ramp that starts at the first tempo event gets a point where the prepended time ends so that the
 ramp keeps its length and shape, and time signature events, which sit on bar lines, move by the nearest whole number of
 bars. The project's length grows by the same time so that its end keeps its timecode, and further where the imported
-events reach past it. The transport's cursor, locators and unlocked punch points move with the content too, and undo
-puts them back with the project, as it does the project's start time and every other part of the step. OMF import still
-refuses a timecode before the project's start.
+events reach past it. The transport's cursor, locators and unlocked punch points move with the content too; as every
+transport change, they are not part of undo. OMF import still refuses a timecode before the project's start.
 
 ## Reading the file
 
