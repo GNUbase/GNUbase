@@ -305,6 +305,7 @@ add_library(gnubase-engine STATIC
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
+	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
@@ -476,6 +477,7 @@ add_library(gnubase-engine STATIC
 	midi/quantize.cpp midi/quantize.h
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
+	midi/remotecontroleditor.cpp midi/remotecontroleditor.h
 	midi/trackchannel.h
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
@@ -514,5 +516,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz $<$<PLATFORM_ID:Windows>:ws2_32>)
 gnubase_target_defaults(gnubase-engine)

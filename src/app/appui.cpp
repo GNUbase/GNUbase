@@ -449,16 +449,25 @@ namespace gnubase::app
 				nullptr},
 			// The tools (docs/features/tools.md), with the reference's keys (manual p. 1569).
 			{"tool.objectSelection",
-				"Chooses the object selection tool in the project window or the focused key or drum editor.", "1"},
+				"Chooses the object selection tool in the project window or the focused key, drum or audio part "
+				"editor.",
+				"1"},
 			{"tool.rangeSelection",
-				"Chooses the range selection tool in the project window or the focused key or drum editor.", "2"},
-			{"tool.split", "Chooses the split tool in the project window or the focused key or drum editor.", "3"},
-			{"tool.glue", "Chooses the glue tool in the project window or the focused key or drum editor.", "4"},
-			{"tool.erase", "Chooses the erase tool in the project window or the focused key or drum editor.", "5"},
-			{"tool.zoom", "Chooses the zoom tool in the project window or the focused key or drum editor.", "6"},
-			{"tool.mute", "Chooses the mute tool in the project window or the focused key or drum editor.", "7"},
-			{"tool.draw", "Chooses the draw tool in the project window or the focused key or drum editor.", "8"},
-			{"tool.play", "Chooses the play tool in the project window.", "9"},
+				"Chooses the range selection tool in the project window or the focused key, drum or audio part editor.",
+				"2"},
+			{"tool.split",
+				"Chooses the split tool in the project window or the focused key, drum or audio part editor.", "3"},
+			{"tool.glue", "Chooses the glue tool in the project window or the focused key, drum or audio part editor.",
+				"4"},
+			{"tool.erase",
+				"Chooses the erase tool in the project window or the focused key, drum or audio part editor.", "5"},
+			{"tool.zoom", "Chooses the zoom tool in the project window or the focused key, drum or audio part editor.",
+				"6"},
+			{"tool.mute", "Chooses the mute tool in the project window or the focused key, drum or audio part editor.",
+				"7"},
+			{"tool.draw", "Chooses the draw tool in the project window or the focused key, drum or audio part editor.",
+				"8"},
+			{"tool.play", "Chooses the play tool in the project window or the audio part editor.", "9"},
 			{"tool.line", "Chooses the line tool in the project window or the focused key or drum editor.", nullptr},
 			{"tool.comp", "Chooses the comp tool in the project window.", nullptr},
 			{"tool.timeWarp", "Chooses the time warp tool in the project window or the focused key or drum editor.",
@@ -1159,6 +1168,24 @@ namespace gnubase::app
 			  "job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); })),
 		  m_audioChangedEvent(
 			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
+		  m_externalEffectMeasuring(m_binding.on("externalEffect.measuring",
+			  [this](const engine::Event& event)
+			  {
+				  const std::string device = event.data.value("midiDevice", std::string());
+				  if (device.empty())
+					  return;
+				  m_shell.post(
+					  [this, device]
+					  {
+						  const engine::Result settings =
+							  engine::Client(m_engine).call("settings.get", {{"key", "midi.devices"}});
+						  if (!settings.ok())
+							  return;
+						  const engine::Json& devices = settings.value.at("value");
+						  if (devices.is_object() && devices.contains(device))
+							  openDevicePanel(device);
+					  });
+			  })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
@@ -2551,6 +2578,9 @@ namespace gnubase::app
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
 					std::string(command.id) == "edit.snap")
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
+				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
+				if (std::string_view(command.id).rfind("tool.", 0) == 0)
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				// The zoom keys work in the sample editor too (pp. 101, 623).
 				if (ui::AudioPartEditor::zoomAction(command.id))

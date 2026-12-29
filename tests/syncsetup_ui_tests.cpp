@@ -123,9 +123,12 @@ TEST_CASE("the Project Synchronization Setup dialog sets the sources and destina
 	click(app, "#sync-mtc-ports input[port=\"dummy/out/Synth\"]");
 	click(app, "#sync-mtc-ports input[port=\"dummy/out/Tape\"]");
 	click(app, "#sync-in-stop");
+	click(app, "#sync-follows-position");
+	click(app, "#sync-follows-time");
 	CHECK(sync(app).at("midiClock") ==
-		Json{{"ports", {"dummy/out/Synth"}}, {"alwaysSendStart", false}, {"sendInStop", true}});
-	CHECK(sync(app).at("mtc") == Json{{"ports", {"dummy/out/Synth"}}});
+		Json{{"ports", {"dummy/out/Synth"}}, {"alwaysSendStart", false}, {"sendInStop", true},
+			{"followsProjectPosition", false}});
+	CHECK(sync(app).at("mtc") == Json{{"ports", {"dummy/out/Synth"}}, {"followsProjectTime", false}});
 	click(app, "#sync-midiClock-ports input[port=\"dummy/out/Synth\"]");
 	CHECK(sync(app).at("midiClock").at("ports").empty());
 
@@ -144,6 +147,8 @@ TEST_CASE("the Project Synchronization Setup dialog sets the sources and destina
 	CHECK(element(app, "#sync-lock").at("attributes").at("value") == "5");
 	CHECK(element(app, "#sync-input").at("attributes").at("value") == "dummy/in/Tape");
 	CHECK(has(app, "#sync-mtc-ports input[port=\"dummy/out/Synth\"]", "checked"));
+	CHECK(!has(app, "#sync-follows-position", "checked"));
+	CHECK(!has(app, "#sync-follows-time", "checked"));
 }
 
 TEST_CASE("the Project Synchronization Setup dialog sets linear timecode and machine control", "[ui]")
@@ -249,6 +254,8 @@ TEST_CASE("the MMC Master Panel arms a machine's tracks and controls its transpo
 	REQUIRE(app.waitUntil([&] { return all("#mmc-tracks button").size() == 8; })); // 4, A1, A2, TC and VD
 	CHECK(text("#mmc-id") == "MMC - ID All");
 	CHECK(text("#mmc-status") == "Offline");
+	CHECK(text("#mmc-motion-state") == "--");
+	CHECK(text("#mmc-record-state") == "--");
 	CHECK(all("#mmc-transport button:disabled").size() == 5);
 	press("#mmc-online"); // no output is named: refused, with the reason
 	REQUIRE(app.waitUntil([&] { return !text("#mmc-message").empty(); }));
@@ -289,12 +296,26 @@ TEST_CASE("the MMC Master Panel arms a machine's tracks and controls its transpo
 		[&]
 		{
 			audio::MidiMessage message;
-			message.size = 11;
+			message.size = 11; // its timecode alone: motion state and record status unknown
 			message.bytes = {0xF0, 0x7F, 0x07, 0x07, 0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0xF7};
 			tape->send(message, hostTime() - 1000000000);
 			return text("#mmc-time") == "01:02:03:04" && text("#mmc-status") == "Connected";
 		}));
+	CHECK(text("#mmc-motion-state") == "Unknown");
+	CHECK(text("#mmc-record-state") == "Unknown");
+	CHECK(app.waitUntil(
+		[&]
+		{
+			audio::MidiMessage message;
+			message.size = 19;
+			message.bytes = {0xF0, 0x7F, 0x07, 0x07, 0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0x48, 0x03, 0x02, 0x7F, 0x11,
+				0x4D, 0x01, 0x01, 0xF7};
+			tape->send(message, hostTime() - 1000000000);
+			return text("#mmc-motion-state") == "Playing" && text("#mmc-record-state") == "Recording";
+		}));
 	CHECK(app.waitUntil([&] { return text("#mmc-status") == "Offline"; })); // it answers no more
+	CHECK(text("#mmc-motion-state") == "--");
+	CHECK(text("#mmc-record-state") == "--");
 	press("#mmc-online");
 	REQUIRE(app.waitUntil([&] { return all("#mmc-transport button:disabled").size() == 5; }));
 	app.keys().run("window.mmcMaster", Json::object(), app.main(), nullptr);

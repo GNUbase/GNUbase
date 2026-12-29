@@ -91,6 +91,13 @@
 			return escape(gnubase.ui.translate{id = id, arguments = arguments})
 		end
 
+		local motionIds = {
+			stop = "mmcMaster.motionStop", play = "mmcMaster.motionPlay", fastForward = "mmcMaster.motionFastForward",
+			rewind = "mmcMaster.motionRewind", pause = "mmcMaster.motionPause", eject = "mmcMaster.motionEject",
+			variablePlay = "mmcMaster.motionVariablePlay", search = "mmcMaster.motionSearch",
+			shuttle = "mmcMaster.motionShuttle", step = "mmcMaster.motionStep"
+		}
+
 		-- The buttons follow the engine's machine: the tracks it has armed, and the transport only while Online.
 		local function show(machine)
 			local document = panel.document
@@ -108,6 +115,11 @@
 			document:GetElementById("mmc-time").inner_rml = escape(machine.timecode or "--:--:--:--")
 			document:GetElementById("mmc-status").inner_rml =
 				translate(machine.connected and "mmcMaster.connected" or "mmcMaster.offline")
+			document:GetElementById("mmc-motion-state").inner_rml = machine.connected and
+				translate(machine.motion and motionIds[machine.motion] or "mmcMaster.motionUnknown") or "--"
+			local record = machine.recording == nil and "mmcMaster.recordUnknown" or
+				(machine.recording and "mmcMaster.recording" or "mmcMaster.notRecording")
+			document:GetElementById("mmc-record-state").inner_rml = machine.connected and translate(record) or "--"
 		end
 
 		-- A button for each of the machine's audio tracks, four to a column, and for the video recorders' others.
@@ -183,6 +195,10 @@
 			<div class="mmc-line">
 				<div id="mmc-time" class="display" data-i18n-title="mmcMaster.time"/>
 				<div id="mmc-status"/>
+			</div>
+			<div class="mmc-line">
+				<div id="mmc-motion-state" data-i18n-title="mmcMaster.motion"/>
+				<div id="mmc-record-state" data-i18n-title="mmcMaster.record"/>
 			</div>
 			<div class="mmc-line">
 				<button id="mmc-online" data-i18n="mmcMaster.online" data-i18n-title="mmcMaster.onlineTip" onclick="MmcMaster.online()"/>
