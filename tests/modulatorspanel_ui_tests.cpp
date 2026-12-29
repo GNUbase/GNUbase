@@ -11,10 +11,12 @@
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
+#include "ui/mixer.h"
 #include "ui/tracklist.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -96,18 +98,64 @@ namespace
 			return added.at("id").get<uint64_t>();
 		}
 
-		void select(uint64_t track)
-
+		Json find(const char* list, uint64_t id)
 		{
+			const Json project = call("project.get");
+			for (const Json& each : project.at(list))
+				if (each.at("id") == id)
+					return each;
+			return {};
+		}
 
+		void select(uint64_t track)
+		{
 			app.waitUntil(
 				[&]
-
 				{
 					app.appUi().trackList()->select({track});
-
 					return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
 				});
+		}
+
+		// The destination of that name in the open list.
+		std::string destination(const std::string& name)
+		{
+			const Json items = elements("#modulator-destinations-menu.open menuitem[action=destination]");
+			for (const Json& item : items)
+				if (item.value("text", std::string()) == name)
+					return "#modulator-destinations-menu menuitem[data-index=\"" +
+						item.at("attributes").at("data-index").get<std::string>() + "\"]";
+			return {};
+		}
+
+		// Whether Add Connection's list has that destination. The list is made as it opens, so this opens it until the
+		// parameters have arrived, once the slots show the button.
+		bool listsDestination(const std::string& name)
+		{
+			const std::string add = "#modulators-slots .modulator-add-connection";
+			return wait(
+				[&]
+				{
+					if (destination(name).empty() && has(add))
+						click(add);
+					return !destination(name).empty();
+				});
+		}
+
+		void addConnection(const std::string& name)
+		{
+			REQUIRE(listsDestination(name));
+			click(destination(name));
+		}
+
+		// Opens the first modulator's Functions menu and moves over the item, which shows its submenu.
+		void openFunctions(const std::string& submenu = {})
+		{
+			click("#modulators-slots .modulator-functions");
+			REQUIRE(wait([&] { return has("#modulator-functions-menu.open"); }));
+			if (!submenu.empty())
+				app.ui().move(std::nullopt, {"#modulator-functions-menu menuitem[submenu=" + submenu + "]", 0, {}});
+			step();
 		}
 
 		void openModulators()
@@ -186,8 +234,14 @@ TEST_CASE("the Modulators tab shows the selected track's slots and adds, changes
 
 	// Bypass All Modulators of Track and Remove All Modulators of Track (p. 1065). The one modulator left is
 	// bypassed already, so set it back first: Bypass All then bypasses it.
+	REQUIRE(window.wait(
+		[&]
+		{
+			return window.elements("#modulators-slots .modulator").size() == 1 &&
+				window.has("#modulators-bypass-all[checked]");
+		}));
 	window.call("modulator.set", {{"modulator", window.modulators(track).at(0).at("id")}, {"bypass", false}});
-	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("bypass") == false; }));
+	REQUIRE(window.wait([&] { return !window.has("#modulators-bypass-all[checked]"); }));
 	window.click("#modulators-bypass-all");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("bypass") == true; }));
 	CHECK((window.hasClass("#modulators-bypass-all", "checked") ||
@@ -219,10 +273,69 @@ TEST_CASE("the Modulators tab follows the track selection unless Keep track pins
 	window.click("#modulators-keep");
 	window.select(second);
 	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
+	// Another click unpins it, and it follows again.
+	window.click("#modulators-keep");
+	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").empty(); }));
+	window.select(first);
+	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
 	// The Activate Track select switches to another track.
 	window.click("#modulators-track");
 	window.key("Down");
 	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").empty(); }));
+}
+
+TEST_CASE("the Modulators tab shows nothing of a project that another one replaced", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.call("modulator.add", {{"track", track}, {"type", "macro"}});
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
+	window.click("#modulators-keep"); // pinned
+	REQUIRE(window.wait([&] { return window.hasClass("#modulators-keep", "checked"); }));
+
+	window.call("project.new");
+	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").empty(); }));
+	CHECK(!window.hasClass("#modulators-keep", "checked"));
+	// The new project's track has the id of the old one's: its own modulators and destinations show.
+	const uint64_t next = window.addTrack("audio");
+	REQUIRE(next == track);
+	window.call("modulator.add", {{"track", next}, {"type", "lfo"}});
+	window.select(next);
+	REQUIRE(window.wait(
+		[&] { return window.elements("#modulators-slots .modulator valuefield[data-key=frequency]").size() == 1; }));
+	window.addConnection("Volume");
+	CHECK(window.wait([&] { return window.modulators(next).at(0).at("connections").size() == 1; }));
+}
+
+TEST_CASE("the Modulators tab lists the parameters of the track's new instrument", "[ui]")
+{
+	Window window;
+	const Json added = window.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}}).at("track");
+	const uint64_t track = added.at("id").get<uint64_t>();
+	window.call("modulator.add", {{"track", track}, {"type", "macro"}});
+	window.select(track);
+	window.openModulators();
+	const auto instrumentParameters = [&]
+	{
+		std::vector<std::string> names;
+		const Json listed = window.call("parameter.list", {{"channel", added.at("channel")}}).at("parameters");
+		for (const Json& parameter : listed)
+			if (parameter.at("target").at("type") == "instrument")
+				names.push_back(parameter.at("name").get<std::string>());
+		return names;
+	};
+	const std::vector<std::string> before = instrumentParameters();
+	REQUIRE(!before.empty());
+	REQUIRE(window.listsDestination(before.front()));
+	window.call("channel.set", {{"channel", added.at("channel")}, {"instrument", "sampler"}});
+	std::vector<std::string> after = instrumentParameters();
+	after.erase(std::remove_if(after.begin(), after.end(), [&](const std::string& name)
+					{ return std::find(before.begin(), before.end(), name) != before.end(); }),
+		after.end());
+	REQUIRE(!after.empty());
+	CHECK(window.listsDestination(after.front()));
 }
 
 TEST_CASE("the Modulators tab sets a modulator's connections and side-chain routing", "[ui]")
@@ -238,31 +351,32 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	REQUIRE(window.wait([&] { return window.modulators(track).size() == 1; }));
 	const uint64_t follower = window.modulators(track).at(0).at("id").get<uint64_t>();
 
-	// Add Connection connects the modulator to the chosen destination (p. 1071).
-	const std::string destination = "#modulators-slots .modulator select[action=destination]";
-	REQUIRE(window.wait(
-		[&]
-		{
-			const Json lists = window.elements(destination);
-			return lists.size() == 1 && !lists[0].at("options").empty();
-		}));
-	window.click("#modulators-slots .modulator-add-connection button[action=addConnection]");
+	// Add Connection connects the modulator to the destination chosen in its list (p. 1071).
+	window.addConnection("Volume");
 	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("connections").size() == 1; }));
 	const Json connection = window.modulators(track).at(0).at("connections").at(0);
 	CHECK(connection.at("depth") == 1.0);
+	CHECK(connection.at("target") == Json{{"type", "volume"}});
 
-	// Depth, polarity, bypass and remove of the connection (p. 1067).
+	// Depth, polarity, bypass and remove of the connection (p. 1067). Each click waits until the slot shows the change
+	// before it.
 	const std::string depth = "#modulators-slots .modulator-connection valuefield[action=depth]";
+	REQUIRE(window.wait([&] { return window.elements(depth).size() == 1; }));
 	window.click(depth, 2);
 	window.type("0.25");
 	window.key("Enter");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("depth") == 0.25; }));
-	window.click("#modulators-slots .modulator-connection button[action=polarity]");
+	const std::string polarity = "#modulators-slots .modulator-connection button[action=polarity]";
+	window.click(polarity);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("bipolar") == true; }));
-	window.click("#modulators-slots .modulator-connection button[action=connectionBypass]");
+	REQUIRE(window.wait([&] { return window.elements(polarity + "[checked]").size() == 1; }));
+	const std::string bypass = "#modulators-slots .modulator-connection button[action=connectionBypass]";
+	window.click(bypass);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("bypass") == true; }));
+	REQUIRE(window.wait([&] { return window.elements(bypass + "[checked]").size() == 1; }));
 	window.click("#modulators-slots .modulator-connection button[action=removeConnection]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").empty(); }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator-connection").empty(); }));
 
 	// The side-chain routing pane of an Envelope Follower (pp. 1075-1076): activate, choose the source, level, pre.
 	const std::string toggle = "#modulators-slots .modulator-sidechain .sidechain-toggle";
@@ -303,6 +417,177 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	(void)follower;
 }
 
+TEST_CASE("a connection shows its destination's own value, and takes another destination", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	const Json channel = window.find("tracks", track).at("channel");
+	const uint64_t lfo =
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}}).at("modulator").at("id").get<uint64_t>();
+	const uint64_t macro =
+		window.call("modulator.add", {{"track", track}, {"type", "macro"}}).at("modulator").at("id").get<uint64_t>();
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 2; }));
+	window.addConnection("Volume");
+	const auto connections = [&](size_t modulator) { return window.modulators(track).at(modulator).at("connections"); };
+	REQUIRE(window.wait([&] { return connections(0).size() == 1; }));
+
+	// The fader's value before modulation (p. 1067), whichever client changes it, and set in the connection.
+	const auto volume = [&]
+	{
+		return window.call("parameter.get", {{"channel", channel}, {"target", {{"type", "volume"}}}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const std::string value = "#modulators-slots .modulator-connection valuefield[action=value]";
+	REQUIRE(window.wait([&] { return window.elements(value).size() == 1; }));
+	window.call("channel.set", {{"channel", channel}, {"volume", -12.0}});
+	CHECK(window.wait([&] { return window.text(value + " .valuefield-text") == "-12.00 dB"; }));
+	window.click(value, 2);
+	window.type("-6");
+	window.key("Enter");
+	CHECK(window.wait([&] { return volume() == -6.0; }));
+
+	// A click on its name lists the destinations, with the other modulators' parameters but not its own (p. 1072).
+	const std::string target = "#modulators-slots .modulator-connection .connection-target";
+	window.click(target);
+	REQUIRE(window.wait([&] { return !window.destination("Macro Knob: Value").empty(); }));
+	CHECK(window.destination("LFO: Frequency").empty());
+	window.click(window.destination("Macro Knob: Value"));
+	const Json knob = {{"type", "modulator"}, {"modulator", macro}, {"parameter", "value"}};
+	CHECK(window.wait([&] { return connections(0).at(0).at("target") == knob; }));
+	CHECK(window.wait([&] { return window.text(target) == "Macro Knob: Value"; }));
+	REQUIRE(window.wait([&] { return window.elements(value).size() == 1; }));
+	window.click(value, 2);
+	window.type("0.5");
+	window.key("Enter");
+	CHECK(window.wait([&] { return window.modulators(track).at(1).at("parameters").at("value") == 0.5; }));
+
+	// Learn Parameter: the parameter that is moved next becomes the destination.
+	window.click(target);
+	REQUIRE(window.wait([&] { return window.has("#modulator-destinations-menu.open"); }));
+	window.click("#modulator-destinations-menu menuitem[action=learnDestination]");
+	CHECK(window.wait([&] { return window.hasClass(target, "checked"); }));
+	// Its name stays lit while a change by another client builds the slots anew.
+	window.call("modulator.set", {{"modulator", macro}, {"name", "Knob"}});
+	REQUIRE(window.wait([&] { return window.text(target) == "Knob: Value"; }));
+	CHECK(window.hasClass(target, "checked"));
+	window.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
+	CHECK(window.wait([&] { return connections(0).at(0).at("target") == Json{{"type", "pan"}}; }));
+	CHECK(window.wait([&] { return !window.hasClass(target, "checked"); }));
+
+	// Add Connection has learn mode on at once, and another click cancels it (p. 1066).
+	const std::string add =
+		"#modulators-slots .modulator[data-id=\"" + std::to_string(macro) + "\"] .modulator-add-connection";
+	window.click(add);
+	CHECK(window.wait([&] { return window.hasClass(add, "checked"); }));
+	window.key("Escape");
+	REQUIRE(window.wait([&] { return !window.has("#modulator-destinations-menu.open"); }));
+	window.click(add);
+	CHECK(window.wait([&] { return !window.hasClass(add, "checked"); }));
+	window.click(add);
+	CHECK(window.wait([&] { return window.hasClass(add, "checked"); }));
+	window.call("channel.set", {{"channel", channel}, {"volume", -3.0}});
+	CHECK(window.wait([&] { return connections(1).size() == 1; }));
+	CHECK(connections(1).at(0).at("target") == Json{{"type", "volume"}});
+	CHECK(window.modulators(track).at(0).at("id") == lfo);
+}
+
+TEST_CASE("the Functions menu replaces and moves a modulator and copies its settings", "[ui]")
+{
+	// Reference manual pp. 1065-1066.
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	for (const char* name : {"One", "Two", "Three"})
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}, {"name", name}});
+	window.call("modulator.set",
+		{{"modulator", window.modulators(track).at(0).at("id")}, {"parameters", {{"frequency", 7.0}}}});
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 3; }));
+
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=copySettings]");
+	window.openFunctions("move");
+	const std::string third = "#modulator-functions-menu menuitem[action=move][data-index=\"2\"]";
+	CHECK(window.text(third) == "Slot 3 : Three");
+	window.click(third);
+	const auto names = [&]
+	{
+		std::vector<std::string> list;
+		for (const Json& each : window.modulators(track))
+			list.push_back(each.at("name").get<std::string>());
+		return list;
+	};
+	REQUIRE(window.wait([&] { return names() == std::vector<std::string>{"Two", "Three", "One"}; }));
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json fields = window.elements("#modulators-slots .modulator-name");
+			return !fields.empty() && fields.at(0).at("attributes").value("value", std::string()) == "Two";
+		}));
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=pasteSettings]");
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("parameters").at("frequency") == 7.0; }));
+	CHECK(names().at(0) == "Two");
+
+	// Replace by removes the modulator with its settings and connections and adds one of the type in its place, in one
+	// undo step. Pasting needs the same type.
+	window.call("modulator.connect",
+		{{"modulator", window.modulators(track).at(0).at("id")}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator-connection").size() == 1; }));
+	const Json position = window.call("history.get").at("position");
+	window.openFunctions("replace");
+	window.click("#modulator-functions-menu menuitem[action=replace][data-type=macro]");
+	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("type") == "macro"; }));
+	CHECK(names() == std::vector<std::string>{"Macro Knob", "Three", "One"});
+	CHECK(window.modulators(track).at(0).at("connections").empty());
+	CHECK(window.call("history.get").at("position").get<int>() == position.get<int>() + 1);
+	REQUIRE(window.wait([&] { return window.has("#modulators-slots .modulator valuefield[data-key=value]"); }));
+	window.openFunctions();
+	CHECK(window.elements("#modulator-functions-menu menuitem[action=pasteSettings]")
+			.at(0)
+			.at("attributes")
+			.contains("disabled"));
+}
+
+TEST_CASE("the Modulators toolbar reads and writes automation, and a side-chain source shows its channel", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	const uint64_t source = window.addTrack("group");
+	const Json sourceChannel = window.find("tracks", source).at("channel");
+	window.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}});
+	window.call("modulator.add",
+		{{"track", track}, {"type", "envelopeFollower"},
+			{"sideChain", Json::array({Json{{"channel", sourceChannel}}})}});
+	window.select(track);
+	window.openModulators();
+
+	// Read and Write Automation of the track (pp. 1064-1065).
+	const auto lane = [&](const char* flag) { return window.call("automationLane.list").at("lanes").at(0).at(flag); };
+	const auto writes = [&] { return window.find("tracks", track).value("writeAutomation", false); };
+	REQUIRE(window.wait([&] { return window.hasClass("#modulators-read", "checked"); }));
+	window.click("#modulators-read");
+	CHECK(window.wait([&] { return lane("read") == false; }));
+	CHECK(window.wait([&] { return !window.hasClass("#modulators-read", "checked"); }));
+	window.click("#modulators-write");
+	CHECK(window.wait(writes));
+	CHECK(window.wait([&] { return window.hasClass("#modulators-write", "checked"); }));
+
+	// The source's type and meter, and Edit Channel Settings (p. 1076).
+	const std::string row = "#modulators-slots .sidechain-source ";
+	REQUIRE(window.wait([&] { return window.elements(row).size() == 1; }));
+	CHECK(window.wait([&] { return window.text(row + ".sidechain-type") == "group"; }));
+	CHECK(window.wait(
+		[&] { return window.elements(row + ".sidechain-meter").at(0).at("attributes").contains("value"); }));
+	window.click(row + "button[action=sidechainEdit]");
+	CHECK(window.wait([&] { return window.app.appUi().channelSettings() != nullptr; }));
+	CHECK(window.app.appUi().channelSettings()->track() == source);
+}
+
 TEST_CASE("a side-chain change right after another one keeps it", "[ui]")
 {
 	test::CommandHolds holds; // declared before the window: its engine's command thread waits in hold()
@@ -319,19 +604,44 @@ TEST_CASE("a side-chain change right after another one keeps it", "[ui]")
 	window.select(track);
 	window.openModulators();
 	const std::string row = "#modulators-slots .sidechain-source ";
-	REQUIRE(window.wait([&] { return window.elements(row).size() == 1; }));
-
-	// The engine answers the level's change only after Pre was clicked.
+	ui::Automation& automation = window.app.ui();
 	engine::Client holder(window.app.engine(), "holder");
-	holder.send("test.hold");
-	REQUIRE(holds.waitEntered(1));
-	window.click(row + "valuefield[action=sidechainLevel]", 2);
-	window.type("-6");
-	window.key("Enter");
-	window.click(row + "button[action=sidechainPre]");
-	holds.release(1);
-	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
-	CHECK(window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0);
+	// The engine answers the level's change only after Pre was clicked.
+	const auto change = [&](std::optional<ui::WindowId> view, size_t hold, const std::string& level)
+	{
+		REQUIRE(window.wait([&] { return automation.dom(view, row, 0).at("elements").size() == 1; }));
+		holder.send("test.hold");
+		REQUIRE(holds.waitEntered(hold));
+		automation.click(
+			view, {row + "valuefield[action=sidechainLevel]", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		window.step();
+		automation.text(view, level);
+		automation.key(view, "Enter");
+		automation.click(view, {row + "button[action=sidechainPre]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		window.step();
+		holds.release(hold);
+	};
+	const auto shown = [&] { return window.modulators(track).at(0).at("sideChain").at(0); };
+	change(std::nullopt, 1, "-6");
+	REQUIRE(window.wait([&] { return shown().at("preFader") == true; }));
+	CHECK(shown().at("level") == -6.0);
+
+	// The same in the modulator's control panel.
+	REQUIRE(window.wait([&] { return window.has(row + "button[action=sidechainPre][checked]"); }));
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=openPanel]");
+	std::optional<ui::WindowId> panel;
+	REQUIRE(window.wait(
+		[&]
+		{
+			for (const ui::Window* each : window.app.shell().windows())
+				if (!automation.dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+					panel = each->id();
+			return panel.has_value();
+		}));
+	change(panel, 2, "-3");
+	REQUIRE(window.wait([&] { return shown().at("preFader") == false; }));
+	CHECK(shown().at("level") == -3.0);
 }
 
 TEST_CASE("the Modulators tab saves, loads and defaults modulator presets", "[ui]")
@@ -344,6 +654,7 @@ TEST_CASE("the Modulators tab saves, loads and defaults modulator presets", "[ui
 	window.click("#modulators-slots .modulator-tile[data-type=lfo]");
 	REQUIRE(window.wait([&] { return window.modulators(track).size() == 1; }));
 	const std::string frequency = "#modulators-slots .modulator valuefield[data-key=frequency]";
+	REQUIRE(window.wait([&] { return window.elements(frequency).size() == 1; }));
 	window.click(frequency, 2);
 	window.type("7.5");
 	window.key("Enter");
@@ -415,4 +726,10 @@ TEST_CASE("the Modulators window opens in a window of its own", "[ui]")
 		}));
 	window.clickIn(floating, "#modulators-slots .modulator-tile[data-type=macro]");
 	CHECK(window.wait([&] { return window.modulators(track).size() == 1; }));
+	// Open in Lower Zone closes it, and the tab's button opens it again (pp. 1065, 1068).
+	window.clickIn(floating, "#modulators-window");
+	CHECK(window.wait([&] { return window.app.appUi().docking().windowOf("modulators") == nullptr; }));
+	REQUIRE(window.wait([&] { return window.has("#modulators-window"); }));
+	window.click("#modulators-window");
+	CHECK(window.wait([&] { return window.app.appUi().docking().windowOf("modulators") != nullptr; }));
 }

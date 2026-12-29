@@ -367,6 +367,7 @@ add_library(gnubase-engine STATIC
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/joystick.cpp document/joystick.h
 	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h

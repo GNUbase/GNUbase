@@ -160,6 +160,10 @@ namespace gnubase::plugin::remote
 
 	bool PluginStub::createEditor(Gui& gui, WindowApi api, bool floating)
 	{
+		// Before the plugin makes its window, so that the watcher knows it as a new one.
+		std::unique_ptr<FloatingEditor> watcher;
+		if (floating && m_floatingFactory)
+			watcher = m_floatingFactory(api, *this);
 		if (!gui.guiCreate(api, floating))
 			return false;
 		m_framed = false;
@@ -167,6 +171,9 @@ namespace gnubase::plugin::remote
 		m_scale = 1.0;
 		m_scales = false;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
+		m_floating = std::move(watcher);
+		if (m_floating)
+			m_floating->created();
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
 #else
@@ -192,8 +199,12 @@ namespace gnubase::plugin::remote
 				return false;
 			m_framed = true;
 		}
+		if (m_floating)
+			m_floating->beforeShow();
 		if (!gui.guiShow())
 			return false;
+		if (m_floating)
+			m_floating->shown();
 		if (m_frame)
 			m_frame->show();
 		return true;
@@ -666,6 +677,7 @@ namespace gnubase::plugin::remote
 			}
 			gui->guiDestroy();
 			m_frame = nullptr;
+			m_floating.reset();
 			m_hostMenu = 0; // the editor's popup goes with it
 			return true;
 		}

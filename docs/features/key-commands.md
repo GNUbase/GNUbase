@@ -179,6 +179,9 @@ transport controls' commands (F2, the enter commands, Exchange Time Formats, P f
 Activate Next Part and Activate Previous Part (`editor.activateNextPart` and `editor.activatePreviousPart`, p. 702)
 have no default keys: bound by the user, they cycle the parts the focused editor shows, going round at the ends
 ([midi-editors.md](midi-editors.md)).
+Link Project and Lower Zone Editor Cursors (`edit.linkProjectCursors`, p. 89) has no default key either: in the Edit
+category, it links the lower zone's key, drum or audio part editor with the project window
+([key-editor.md](key-editor.md)).
 
 The audio part editor is the focus zone `audioPartEditor` ([audio-part-editor.md](audio-part-editor.md)): the Nudge
 commands (`edit.nudgeLeft` and the five others), Snap On/Off and Auto-Scroll have their keys there too, and the nudge

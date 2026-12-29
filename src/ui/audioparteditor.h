@@ -95,6 +95,15 @@ namespace gnubase::ui
 		// Auto-Scroll (view.autoScroll in the editor's zone, and its toolbar's button, pp. 316-317, 693-694): switches
 		// it for the audio part editor, or on again while editing suspends it.
 		void toggleAutoScroll();
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
+		// switches it, changed runs when the editor's zoom or scroll moved the stretch shown, and shown runs after
+		// show() so that the project window's stretch can be applied to the parts shown.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed,
+			std::function<void()> shown);
+		void showLinkCursors();
+		// The seconds the display shows across, and setting them to the project window's as it changes.
+		std::pair<double, double> shownRange() const { return {m_zoom.from(), m_zoom.to()}; }
+		void setLinkedRange(double start, double length);
 
 	private:
 		struct Event
@@ -359,6 +368,11 @@ namespace gnubase::ui
 		std::function<void(uint64_t)> m_openSample;
 		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
 		bool m_autoScrollSuspended = false;
+		std::function<bool()> m_linkOn;
+		std::function<void()> m_linkToggle;
+		std::function<void()> m_viewChanged;
+		std::function<void()> m_shown;
+		bool m_linking = false; // applying the project window's range: don't report it back
 		std::function<int64_t()> m_playbackPosition;
 		std::optional<Subscription> m_position; // m_playbackPosition while the project plays
 		bool m_playing = false;
