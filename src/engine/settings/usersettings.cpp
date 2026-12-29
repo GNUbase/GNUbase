@@ -883,9 +883,9 @@ namespace gnubase::engine::settings
 					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
 					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name "
 					"per "
-					"channel or empty for none, its delay in milliseconds on top of the device's latency, and its "
-					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
-					"change them.",
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, its "
+					"sendGain and returnGain in dB, and midiDevice, the installed MIDI device it is associated with "
+					"(empty for none). externalEffect.add, externalEffect.set and externalEffect.remove change them.",
 					externalEffectsSchema(), Json::object()},
 				{"audio.externalEffectFavorites",
 					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "

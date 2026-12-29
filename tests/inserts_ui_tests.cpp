@@ -4,6 +4,7 @@
 // audit.
 #include "engine/plugins/hostmanager.h"
 #include "testutils/commandholds.h"
+#include "testutils/heldjob.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -1206,6 +1207,7 @@ TEST_CASE("key commands run for the keys a plugin editor didn't handle", "[ui]")
 	test::UiApp app({1280, 800});
 	app.setDpRatio(1.0F);
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	test::setPatientDeadlines(app.engine()); // a late block would lose its key
 	const test::TempDir dir;
 	const std::filesystem::path pluginFile = dir.path() / "editor.test";
 	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
