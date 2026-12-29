@@ -38,8 +38,9 @@ those of OMF files ([omf.md](omf.md)).
   `timecode`, which places each clip at its own timecode in the project; Import at Relative Position is `placement`
   `position` (the default) with `position` 0, which puts the composition's start at the project's start; Import at
   Cursor Position is `position` with the cursor's. `absolute`, which puts the composition's start at its own timecode
-  in the project and keeps the clips' distances in time, isn't in the dialog. A timecode before the project's start is
-  refused; where the events reach past the project's end, the project gets longer.
+  in the project and keeps the clips' distances in time, isn't in the dialog. A timecode that places data before the
+  project's start moves the project's start back to the earliest imported timecode, shifting the timeline with it;
+  where the events reach past the project's end, the project gets longer.
 
 - `aafFile.export` writes audio tracks into an AAF file. It chooses the tracks, the clips they play, their fades,
   crossfades, volumes and media files as `omfFile.export` does ([omf.md](omf.md)), with the same `tracks`, `range`,
@@ -54,6 +55,25 @@ Media files the AAF file contains (its essence data streams) are written into th
 they are, in chunks, never held in memory as a whole; a project without a file writes them where it records. Media
 files the AAF file only refers to are taken from where its locators say, or else from the AAF file's folder or its
 folder "<AAF file's name> Media", as for the OMF import.
+
+## Importing before the project's start
+
+When `placement` `timecode` or `absolute` would put imported data before the project's start, `aafFile.import` moves
+the project's start back to the earliest timecode of the data it imports instead of refusing it (reference manual
+p. 1545). This happens in the import's undo step: undo puts the start time, the length and the whole timeline back in
+one step.
+
+The project's existing content keeps its timecode, so everything on the timeline moves later by the time the start
+moved back: audio events and audio and MIDI parts (in inactive track versions too, with the positions that quantize
+and slice origins remember), automation points and trim curves, markers, video events, the arranger, transpose and
+chord tracks and the tracks' chord-follow sources, the tempo events in both tempo maps and the time signature events.
+Linear positions move by that time in samples and musical ones by the ticks it takes at the first tempo of the active
+tempo map. A tempo ramp that starts at the first tempo event gets a point where the prepended time ends so that the
+ramp keeps its length and shape, and time signature events, which sit on bar lines, move by the nearest whole number of
+bars. The project's length grows by the same time so that its end keeps its timecode, and further where the imported
+events reach past it. The transport's cursor, locators and unlocked punch points move with the content too, and undo
+puts them back with the project, as it does the project's start time and every other part of the step. OMF import still
+refuses a timecode before the project's start.
 
 ## Reading the file
 
@@ -139,14 +159,14 @@ Not exported: track volumes, automation, warping (warped clips are written as if
 `tests/aafimport_tests.cpp` writes its AAF files with a writer of its own, in both byte orders and with 512-byte and
 4096-byte sectors, storing the values as real files do (the root storage's class of the Root class, the source ids as
 plain data, the timecode's frames per second as a UInt16, the gain's Amplitude parameter, the control points' times as
-shares of the group's duration), and imports them through the engine: the tracks list, an import of audio tracks
-with embedded media and media found next to the file, fades, a dissolve crossfade, a constant gain as the event's
-volume and a varying gain as its volume curve, a nested scope, the older data definitions, placement at the file's
-timecode and relative to the project's start (refused before it), `tracks`, `importAllMedia`, `videoMarkers`, the
-undo step, and refusals (not an AAF file, a missing file, a video track, a missing media file, leaving nothing
-behind). It also reads `tests/data/pyaaf2-mix.aaf` (made with pyaaf2), which has two tracks, an embedded and a
-referenced media file, a gain with a curve, a dissolve and a 30 fps timecode, and checks the container itself: a
-stream of many sectors read back whole, and a directory whose links form a ring, which the walk ends. The export's tests
-import what it wrote, check that every weak reference names a definition the file has, and on Windows open the whole
-container with the system's own reader. An exported file that another application can't read is a bug to report with the
-file.
+shares of the group's duration), and imports them through the engine: the tracks list, an import of audio tracks with
+embedded media and media found next to the file, fades, a dissolve crossfade, a constant gain as the event's volume and
+a varying gain as its volume curve, a nested scope, the older data definitions, placement at the file's timecode and
+relative to the project's start, a timecode before the project's start moving the start back and shifting the project's
+content and undo, `tracks`, `importAllMedia`, `videoMarkers`, the undo step, and refusals (not an AAF file, a missing
+file, a video track, a missing media file, leaving nothing behind). It also reads `tests/data/pyaaf2-mix.aaf` (made with
+pyaaf2), which has two tracks, an embedded and a referenced media file, a gain with a curve, a dissolve and a 30 fps
+timecode, and checks the container itself: a stream of many sectors read back whole, and a directory whose links form a
+ring, which the walk ends. The export's tests import what it wrote, check that every weak reference names a definition
+the file has, and on Windows open the whole container with the system's own reader. An exported file that another
+application can't read is a bug to report with the file.

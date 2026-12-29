@@ -7,6 +7,7 @@
 #include "engine/aaf/cfb.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
@@ -1070,10 +1071,186 @@ TEST_CASE("aafFile.import places clips at their timecode with placement timecode
 	project = run(client, "project.get");
 	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 24000);
 	run(client, "history.undo");
-	// A timecode before the project's start is refused.
+	// A timecode before the project's start moves the start back to the first clip's timecode, 01:00:00:12.
 	run(client, "project.set", {{"startTime", 3700.0}});
-	CHECK_THAT(reject(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}}),
-		ContainsSubstring("before the project's start"));
+	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(project.at("startTime").get<double>() == Approx(3600.48).margin(1e-6));
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 0);
+	run(client, "history.undo");
+	// Absolute placement moves it to where the first clip goes: the composition's 01:00:00:00 and half a second.
+	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "absolute"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(project.at("startTime").get<double>() == Approx(3600.5).margin(1e-6));
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 0);
+}
+
+TEST_CASE("aafFile.import moves the project's start back and shifts the timeline in one undo step", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	writeFile(dir.path() / "existing.wav", 96000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false); // 01:00:00:00 at 25 fps
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	const uint32_t segment = aaf.sequence(track, "seq", g_dataSound, 24000);
+	aaf.components(segment, {aaf.clip(segment, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.setSegment(track, segment);
+	const fs::path file = dir.path() / "take.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	constexpr gnubase::time::Ticks beat = gnubase::time::g_ticksPerQuarter;
+	constexpr gnubase::time::Ticks shiftTicks =
+		200 * beat;                           // 100 s at 120 BPM, the project's start moving back from 3700 s
+	constexpr int64_t shiftSamples = 4800000; // and the same in samples at 48 kHz
+	run(client, "project.set",
+		{{"frameRate", "25"}, {"startTime", 3700.0}, {"length", 60.0}, {"tempoTrackActive", true}});
+	// A ramp from the first tempo event keeps its length and shape: a new point goes at the old start's shift.
+	run(client, "tempo.add", {{"position", 2 * beat}, {"bpm", 60.0}, {"ramp", true}});
+	run(client, "signature.add", {{"bar", 2}, {"numerator", 3}, {"denominator", 4}});
+	const ObjectId audioTrack =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const Json media = run(client, "media.add", {{"path", utf8(dir.path() / "existing.wav")}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+	const Json first = run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 48000}, {"offset", 0}, {"length", 24000}})
+						   .at("event");
+	const Json second = run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 120000}, {"offset", 0}, {"length", 24000}})
+							.at("event");
+	const ObjectId part =
+		run(client, "event.toPart", {{"events", {second.at("id")}}}).at("events").at(0).get<ObjectId>();
+	const Json lane =
+		run(client, "automationLane.add", {{"track", audioTrack}, {"target", {{"type", "volume"}}}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")},
+			{"points", {{{"position", 24000}, {"value", 0.0}}, {{"position", 48000}, {"value", -6.0}}}}});
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")}, {"trim", true}, {"points", {{{"position", 36000}, {"value", -3.0}}}}});
+	const ObjectId midiTrack = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const Json midiPart =
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 2 * beat}, {"length", 4 * beat}}).at("part");
+	run(client, "note.add",
+		{{"part", midiPart.at("id")},
+			{"notes", {{{"position", beat / 2}, {"length", beat}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const ObjectId markerTrack =
+		run(client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId pointMarker =
+		run(client, "marker.add", {{"track", markerTrack}, {"position", 120000}, {"name", "Point"}})
+			.at("marker")
+			.at("id")
+			.get<ObjectId>();
+	const ObjectId cycleMarker = run(client, "marker.add",
+		{{"track", markerTrack}, {"type", "cycle"}, {"position", 200000}, {"end", 300000}, {"name", "Cycle"}})
+									 .at("marker")
+									 .at("id")
+									 .get<ObjectId>();
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	run(client, "arranger.add", {{"position", 100000}, {"end", 200000}});
+	run(client, "track.add", {{"type", "transpose"}, {"timeBase", "musical"}});
+	run(client, "transpose.add", {{"position", 2 * beat}, {"value", 2}});
+	run(client, "track.add", {{"type", "chord"}, {"timeBase", "musical"}});
+	run(client, "chord.add", {{"position", 4 * beat}, {"chord", "C"}});
+	run(client, "chord.follow", {{"track", midiTrack}, {"mode", "chords"}, {"sync", "direct"}});
+	const int64_t cursor = 48000;
+	const int64_t left = 24000;
+	const int64_t right = 96000;
+	const int64_t punchIn = 36000;
+	const int64_t punchOut = 84000;
+	run(client, "transport.set",
+		{{"left", left}, {"right", right}, {"lockPunchToLocators", false}, {"punchInPosition", punchIn},
+			{"punchOutPosition", punchOut}});
+	run(client, "transport.locate", {{"position", cursor}});
+
+	const Json imported = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	REQUIRE(imported.at("events").size() == 1);
+	const Json moved = run(client, "project.get");
+	CHECK(moved.at("startTime").get<double>() == Approx(3600.0));
+	CHECK(moved.at("length").get<double>() == Approx(160.0));
+	CHECK(byId(moved.at("audioEvents"), imported.at("events")[0]).at("position") == 0);
+	// Events and parts, including an event in an audio part.
+	CHECK(byId(moved.at("audioEvents"), first.at("id")).at("position") == 48000 + shiftSamples);
+	CHECK(byId(moved.at("audioEvents"), second.at("id")).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("audioParts"), part).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("position") == 2 * beat + shiftTicks);
+	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("notes")[0].at("position") == beat / 2);
+	// Automation, its trim curve and markers, both kinds.
+	const Json movedLane = byId(moved.at("automation"), lane.at("id"));
+	CHECK(movedLane.at("points")[0].at("position") == 24000 + shiftSamples);
+	CHECK(movedLane.at("points")[1].at("position") == 48000 + shiftSamples);
+	CHECK(movedLane.at("trim")[0].at("position") == 36000 + shiftSamples);
+	REQUIRE(moved.at("markers").size() == 2);
+	CHECK(byId(moved.at("markers"), pointMarker).at("position") == 120000 + shiftSamples);
+	CHECK(byId(moved.at("markers"), cycleMarker).at("position") == 200000 + shiftSamples);
+	CHECK(byId(moved.at("markers"), cycleMarker).at("end") == 300000 + shiftSamples);
+	// Tempo and signature tracks: the ramp's new start point, the moved ramp, the signature bars.
+	const Json movedTempo = Json::array(
+		{{{"position", 0}, {"bpm", 120.0}, {"ramp", false}}, {{"position", shiftTicks}, {"bpm", 120.0}, {"ramp", true}},
+			{{"position", 2 * beat + shiftTicks}, {"bpm", 60.0}, {"ramp", true}}});
+	CHECK(moved.at("tempoTrack") == movedTempo);
+	REQUIRE(moved.at("signatures").size() == 2);
+	CHECK(moved.at("signatures")[1].at("bar") == 52);
+	// The arranger, transpose and chord tracks and the chord follow's source.
+	const Json arranger = run(client, "arranger.get");
+	REQUIRE(arranger.at("events").size() == 1);
+	CHECK(arranger.at("events")[0].at("position") == 100000 + shiftSamples);
+	CHECK(arranger.at("events")[0].at("end") == 200000 + shiftSamples);
+	CHECK(run(client, "transpose.get").at("events")[0].at("position") == 2 * beat + shiftTicks);
+	const Json chords = run(client, "chord.get");
+	CHECK(chords.at("events")[0].at("position") == 4 * beat + shiftTicks);
+	REQUIRE(chords.at("follow").size() == 1);
+	CHECK(chords.at("follow")[0].at("source")[0].at("position") == 4 * beat + shiftTicks);
+	// The transport's cursor, locators and punch points move with the content.
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("position") == cursor + shiftSamples);
+	CHECK(transport.at("left") == left + shiftSamples);
+	CHECK(transport.at("right") == right + shiftSamples);
+	CHECK(transport.at("punchInPosition") == punchIn + shiftSamples);
+	CHECK(transport.at("punchOutPosition") == punchOut + shiftSamples);
+
+	// One undo step puts the start, the length and all the content back.
+	run(client, "history.undo");
+	const Json undone = run(client, "project.get");
+	CHECK(undone.at("startTime").get<double>() == Approx(3700.0));
+	CHECK(undone.at("length").get<double>() == Approx(60.0));
+	REQUIRE(undone.at("audioEvents").size() == 2);
+	CHECK(byId(undone.at("audioEvents"), first.at("id")).at("position") == 48000);
+	CHECK(byId(undone.at("audioEvents"), second.at("id")).at("position") == 120000);
+	CHECK(byId(undone.at("audioParts"), part).at("position") == 120000);
+	CHECK(byId(undone.at("midiParts"), midiPart.at("id")).at("position") == 2 * beat);
+	const Json undoneLane = byId(undone.at("automation"), lane.at("id"));
+	CHECK(undoneLane.at("points")[0].at("position") == 24000);
+	CHECK(undoneLane.at("points")[1].at("position") == 48000);
+	CHECK(undoneLane.at("trim")[0].at("position") == 36000);
+	REQUIRE(undone.at("markers").size() == 2);
+	CHECK(byId(undone.at("markers"), pointMarker).at("position") == 120000);
+	CHECK(byId(undone.at("markers"), cycleMarker).at("position") == 200000);
+	CHECK(byId(undone.at("markers"), cycleMarker).at("end") == 300000);
+	const Json oldTempo = Json::array(
+		{{{"position", 0}, {"bpm", 120.0}, {"ramp", false}}, {{"position", 2 * beat}, {"bpm", 60.0}, {"ramp", true}}});
+	CHECK(undone.at("tempoTrack") == oldTempo);
+	REQUIRE(undone.at("signatures").size() == 2);
+	CHECK(undone.at("signatures")[1].at("bar") == 2);
+	const Json undoneArranger = run(client, "arranger.get");
+	CHECK(undoneArranger.at("events")[0].at("position") == 100000);
+	CHECK(undoneArranger.at("events")[0].at("end") == 200000);
+	CHECK(run(client, "transpose.get").at("events")[0].at("position") == 2 * beat);
+	const Json undoneChords = run(client, "chord.get");
+	CHECK(undoneChords.at("events")[0].at("position") == 4 * beat);
+	CHECK(undoneChords.at("follow")[0].at("source")[0].at("position") == 4 * beat);
+	// The transport's state comes back too.
+	const Json undoneTransport = run(client, "transport.get");
+	CHECK(undoneTransport.at("position") == cursor);
+	CHECK(undoneTransport.at("left") == left);
+	CHECK(undoneTransport.at("right") == right);
+	CHECK(undoneTransport.at("punchInPosition") == punchIn);
+	CHECK(undoneTransport.at("punchOutPosition") == punchOut);
 }
 
 TEST_CASE("aafFile.import reads pull-down from the timecode slot's edit rate, as the OMF reader does", "[integration]")

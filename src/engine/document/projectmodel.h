@@ -874,9 +874,12 @@ namespace gnubase::engine
 		// name. warnings gets loadDawProject's.
 		Project loadTemplate(const std::string& name, std::vector<std::string>& warnings) const;
 		// Records what changed since before as a step; one with a merge key joins the last step if that has the key.
-		// known is that change if the caller computed it already, else record does.
+		// known is that change if the caller computed it already, else record does. transportBefore and transportAfter
+		// are the transport's state when the edit moved it, for undo and redo to put back with the project.
 		void record(std::string action, const Project& before, std::optional<ProjectChange> known,
-			CommandContext& context, std::string merge = {});
+			CommandContext& context, std::string merge = {},
+			std::optional<TransportState> transportBefore = std::nullopt,
+			std::optional<TransportState> transportAfter = std::nullopt);
 		// only: the history of a mixer or a sampler panel, which move only their own steps (Only::None: any).
 		enum class Only : uint8_t
 		{

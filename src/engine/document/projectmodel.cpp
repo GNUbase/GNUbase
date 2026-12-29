@@ -7456,6 +7456,9 @@ namespace gnubase::engine
 				channels.insert(*m_project.channels.find(change.id));
 
 		apply(m_project, step.change, direction);
+		if (step.change.transportBefore && step.change.transportAfter && m_restoreTransport)
+			m_restoreTransport(
+				direction == Direction::Redo ? *step.change.transportAfter : *step.change.transportBefore);
 		std::vector<ObjectId> stopped = stoppedPlugins(before, pluginInstances(m_project));
 		// Settings that the step replaces are the step's own: redo gives the ones it stored (#2986).
 		stopped.erase(std::remove_if(stopped.begin(), stopped.end(),
@@ -7826,6 +7829,16 @@ namespace gnubase::engine
 				});
 			compare(before.patterns, after.patterns, std::equal_to<>());
 		}
+
+		bool sameTransport(const TransportState& a, const TransportState& b)
+		{
+			return std::tie(a.cursor, a.left, a.right, a.cycle, a.lockPunchToLocators, a.punchInPosition,
+					   a.punchOutPosition, a.punchIn, a.punchOut, a.preRoll, a.preRollSeconds, a.postRoll,
+					   a.postRollSeconds) ==
+				std::tie(b.cursor, b.left, b.right, b.cycle, b.lockPunchToLocators, b.punchInPosition,
+					b.punchOutPosition, b.punchIn, b.punchOut, b.preRoll, b.preRollSeconds, b.postRoll,
+					b.postRollSeconds);
+		}
 	}
 
 	ProjectModel::ProjectModel(const Json& lastBusConfiguration)
@@ -7950,6 +7963,9 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
+				std::optional<TransportState> transportBefore;
+				if (m_transportState && m_restoreTransport)
+					transportBefore = m_transportState();
 				const size_t pendingFaders = m_pendingFaderWrites.size();
 				// automation.set in a transaction changes these: a failed one puts them back.
 				const AutomationUserSettings automationSettings = m_automationSettings;
@@ -8013,14 +8029,21 @@ namespace gnubase::engine
 				}
 				announceWarpedEvents(before, m_project, context);
 				announceBeatFilterChanges(beatFilterStates(before), before.clips, m_project, context);
+				std::optional<TransportState> transportAfter;
+				if (transportBefore)
+				{
+					const TransportState now = m_transportState();
+					if (!sameTransport(*transportBefore, now))
+						transportAfter = now;
+				}
 				if (context.unrecorded())
 					announceHistory(context, false); // no undo step: the history stays as it was
 				else if (action.empty())             // a transaction
 					record(context.parameters().at("description").get<std::string>(), before, std::move(change),
-						context, context.parameters().value("merge", std::string()));
+						context, context.parameters().value("merge", std::string()), transportBefore, transportAfter);
 				else
 					record(finishesRender ? renderAction(m_applyingRender) : action, before, std::move(change), context,
-						merge ? merge(context.parameters()) : std::string());
+						merge ? merge(context.parameters()) : std::string(), transportBefore, transportAfter);
 				publish();
 				keepAutomationUserSettings(engine, context, automationSettings);
 				announceWriting(context);
@@ -8177,7 +8200,8 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::record(std::string action, const Project& before, std::optional<ProjectChange> known,
-		CommandContext& context, std::string merge)
+		CommandContext& context, std::string merge, std::optional<TransportState> transportBefore,
+		std::optional<TransportState> transportAfter)
 	{
 		const std::vector<HistoryStep>& steps = m_history.steps();
 		if (!merge.empty() && !steps.empty() && m_history.position() == steps.size() && steps.back().merge == merge)
@@ -8186,6 +8210,12 @@ namespace gnubase::engine
 			Project start = before;
 			apply(start, steps.back().change, Direction::Undo);
 			ProjectChange change = difference(start, m_project);
+			if (transportBefore && transportAfter)
+			{
+				change.transportBefore =
+					steps.back().change.transportBefore ? steps.back().change.transportBefore : transportBefore;
+				change.transportAfter = transportAfter;
+			}
 			// Compose only format edits, excluding display choices made between the gesture's commands.
 			change.timeFormatBefore = steps.back().change.timeFormatBefore;
 			change.timeFormatAfter = steps.back().change.timeFormatAfter;
@@ -8234,6 +8264,11 @@ namespace gnubase::engine
 			return;
 		}
 		ProjectChange change = known ? std::move(*known) : difference(before, m_project);
+		if (transportBefore && transportAfter)
+		{
+			change.transportBefore = transportBefore;
+			change.transportAfter = transportAfter;
+		}
 		noteNewFiles(change, context.internal());
 		if (change.empty())
 		{

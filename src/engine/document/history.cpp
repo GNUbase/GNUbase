@@ -276,7 +276,8 @@ namespace gnubase::engine
 		return !settingsBefore && !timeFormatBefore && tracks.empty() && channels.empty() && slots.empty() &&
 			pluginParameters.empty() && media.empty() && clips.empty() && poolFolders.empty() && audioEvents.empty() &&
 			audioParts.empty() && midiParts.empty() && markers.empty() && videoEvents.empty() && automation.empty() &&
-			linkGroups.empty() && drumMaps.empty() && articulationMaps.empty() && patterns.empty();
+			linkGroups.empty() && drumMaps.empty() && articulationMaps.empty() && patterns.empty() &&
+			!transportBefore && !transportAfter;
 	}
 
 	ProjectChange difference(const Project& before, const Project& after)
