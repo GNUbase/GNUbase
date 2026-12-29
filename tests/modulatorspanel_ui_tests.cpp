@@ -59,6 +59,8 @@ namespace
 
 		void click(const std::string& selector, int count = 1, const std::vector<std::string>& modifiers = {})
 		{
+			// The panel shows what the engine changed only once the event has arrived.
+			wait([&] { return has(selector); });
 			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, count, modifiers);
 			app.shell().step(std::chrono::milliseconds(0));
 		}
