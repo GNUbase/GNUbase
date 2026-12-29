@@ -1426,7 +1426,7 @@ namespace gnubase::ui
 			const double to = std::min(each.shownEnd, m_range->end);
 			if (!(to > from))
 				continue;
-			const double first = static_cast<double>(each.offset);
+			const auto first = static_cast<double>(each.offset);
 			const double last = first + static_cast<double>(each.length);
 			const auto frame = [&](double seconds)
 			{

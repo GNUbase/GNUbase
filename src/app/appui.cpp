@@ -6340,7 +6340,7 @@ namespace gnubase::app
 
 	void AppUi::askExtensionBounce()
 	{
-		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}, {}};
 		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
 		m_bounceYes = std::make_unique<DialogAnswer>(
 			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });
