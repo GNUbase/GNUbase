@@ -1080,7 +1080,7 @@ namespace
 	{
 		const std::optional<ui::WindowId> header = pluginEditorHeader(app);
 		REQUIRE(header.has_value());
-		return header.value();
+		return header.value_or(0);
 	}
 
 	std::string headerText(test::UiApp& app, ui::WindowId window, const std::string& selector)
