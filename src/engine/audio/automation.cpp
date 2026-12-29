@@ -1879,7 +1879,8 @@ namespace gnubase::engine
 				const uint32_t offset = std::min(event.offset, context.frames);
 				if (offset > position)
 					apply(offset);
-				// A fader change while stopped jumps to its value, as a fader's does: only playback glides.
+				// A bus's fader change while stopped jumps to its value: only playback glides it, unlike a channel's
+				// fader, which glides there too.
 				fader.set(event.parameterValue, context.transport.playing ? event.ramp : 0);
 			}
 		apply(context.frames);
