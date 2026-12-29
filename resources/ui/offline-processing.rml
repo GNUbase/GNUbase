@@ -281,7 +281,7 @@
 			source.length, source.tempo = row.process.inputLength, row.clip.warp.tempo
 			for index = row.index, #processes do
 				local process = processes[index]
-				if not process.bypass and process["end"] >= row.clip.sourceLength then
+				if not process.bypass and process.type ~= "plugin" and process["end"] >= row.clip.sourceLength then
 					source.tempo = source.tempo * process.outputLength / process.inputLength
 				end
 			end
