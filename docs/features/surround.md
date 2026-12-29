@@ -86,12 +86,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   and resampled to the project's sample rate with the sample-rate converter when the graph is built. A source on the
   left is louder on the left ear and one on the right on the right ear. On a mono or wider destination the decoder keeps
   decoding to its speakers. The built-in set is in Git LFS; the filters are computed off the audio thread and the
-  convolution's delay lines belong to the graph: a graph with the same filter size takes the previous graph's lines
-  over, so the sound goes on across a graph change, and another size gets its own, so the graph still playing keeps its
-  lines. The convolution sums in sixteen fixed partial sums, so it vectorizes and gives the same result everywhere.
-  While the decoder plays, the delay lines take every frame, so they hold the sound that played before the switch when
-  Headphones glides over 5 ms: the speakers' decode fades into the binaural one with the switch's value, so the switch
-  neither clicks nor drops out, and processing allocates nothing.
+  convolution's delay lines belong to the graph: a graph whose filters have the same components and taps takes the
+  previous graph's lines over, so the sound goes on across a graph change, and any other gets its own, so the graph
+  still playing keeps its lines. The convolution sums in sixteen fixed partial sums in a loop over the lanes, so it
+  vectorizes on every compiler and gives the same result everywhere. While the decoder plays, the delay lines take every
+  frame, so they hold the sound that played before the switch when Headphones glides over 5 ms: the speakers' decode
+  fades into the binaural one with the switch's value, so the switch neither clicks nor drops out, and processing
+  allocates nothing.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -161,17 +162,18 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area
-in the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag
-stops at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and
-right channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the
-engine's panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation
-patterns (pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the
-channel panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its
-use as an insert effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the
-panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), head tracking and
-its window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder
-and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
+The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area in
+the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag stops
+at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
+channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
+panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
+819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the channel panner
+(pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert
+effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the panner (p. 857), binaural
+decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more
+than one core with MSVC and Clang and which partitioned convolution would solve, head tracking and its window, OSC input
+and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder and the decoder as an
+insert effect, and remote control of a 360-degree video player (pp. 858-869).
 
 ## Checks
 
@@ -188,10 +190,11 @@ and the decoder as an insert effect, and remote control of a 360-degree video pl
   5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; its Headphones mode
   decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
   gain, a centered front and fourth order, on wider destinations keeping the speakers' decode; the Headphones switch
-  gliding without a click or a gap, the channel's order switched while it plays on a device, and the built-in HRTF
-  filters for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]`
-  test reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
-  limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
+  gliding without a click or a gap, the channel's order switched while it plays on a device, delay lines for 1OA at 192
+  kHz not used for 3OA at 48 kHz, and the built-in HRTF filters for every order and sample rate with the same response
+  at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test reporting the convolution's real-time cost; and 25-component
+  fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed plugin's delay, and an export
+  imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

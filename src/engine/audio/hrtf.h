@@ -22,10 +22,13 @@ namespace gnubase::engine
 
 	// The binaural decoder's delay lines, one graph's own so that a graph rebuilt while another plays never changes
 	// the lines they read: two copies per component, so that the past taps read contiguously. A new graph reuses it
-	// while its filters have the same size. Audio thread only, except for its creation when the graph is built.
+	// while its filters have the same components and taps, since different ones can have the same total size. Audio
+	// thread only, except for its creation when the graph is built.
 	struct BinauralState
 	{
 		std::vector<float> delay; // two taps per component
+		size_t components = 0;
+		size_t taps = 0;
 		size_t position = 0;
 	};
 

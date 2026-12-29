@@ -1475,6 +1475,34 @@ TEST_CASE("the built-in HRTF filters keep their response at 44.1, 48 and 96 kHz"
 	}
 }
 
+TEST_CASE("binaural delay lines are not reused for filters with another number or length", "[unit]")
+{
+	const std::shared_ptr<const BinauralFilters> longLines = binauralFilters(1, 192000.0);
+	const std::shared_ptr<const BinauralFilters> shortLines = binauralFilters(3, 48000.0);
+	REQUIRE(longLines != nullptr);
+	REQUIRE(shortLines != nullptr);
+	REQUIRE(longLines->components * longLines->taps == shortLines->components * shortLines->taps);
+	REQUIRE(longLines->components != shortLines->components);
+	std::array<float, 25> input{};
+	BinauralState state;
+	state.components = longLines->components;
+	state.taps = longLines->taps;
+	state.delay.assign(longLines->components * longLines->taps * 2, 0.0f);
+	binauralPush(*longLines, state, input.data());
+	input.fill(1.0f);
+	binauralPush(*longLines, state, input.data());
+	// The lines belong to the first filters: the longer lines' position must not write into the shorter ones, and
+	// the convolution reports silence instead of reading them.
+	binauralPush(*shortLines, state, input.data());
+	CHECK(state.components == longLines->components);
+	CHECK(state.taps == longLines->taps);
+	float left = 1.0f;
+	float right = 1.0f;
+	binauralConvolve(*shortLines, state, left, right);
+	CHECK(left == 0.0f);
+	CHECK(right == 0.0f);
+}
+
 TEST_CASE("binaural convolution reports its real-time cost", "[unit][benchmark]")
 {
 	for (const int order : {1, 4})
@@ -1483,6 +1511,8 @@ TEST_CASE("binaural convolution reports its real-time cost", "[unit][benchmark]"
 			const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, rate);
 			REQUIRE(filters != nullptr);
 			BinauralState state;
+			state.components = filters->components;
+			state.taps = filters->taps;
 			state.delay.assign(filters->components * filters->taps * 2, 0.0f);
 			std::array<float, 25> input{};
 			const auto frames = static_cast<size_t>(rate / 4.0);
@@ -1607,6 +1637,40 @@ TEST_CASE("changing an Ambisonics channel's order while it plays on Headphones r
 		std::this_thread::sleep_for(std::chrono::milliseconds(3));
 	}
 	run(room.client, "audio.stop");
+}
+
+TEST_CASE("a 48 kHz 3OA project after a 192 kHz 1OA one keeps the binaural delay lines in bounds", "[integration]")
+{
+	Room room("stereo", "mono", 440.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", -0.5}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "project.set", {{"sampleRate", 192000.0}});
+	const gnubase::test::TempDir dir;
+	const std::string longLines = (dir.path() / "long-lines.dawproject").u8string();
+	const std::string shortLines = (dir.path() / "short-lines.dawproject").u8string();
+	run(room.client, "project.save", {{"path", longLines}});
+	run(room.client, "project.set", {{"sampleRate", 48000.0}});
+	run(room.client, "channel.set", {{"channel", group}, {"format", "3OA"}});
+	run(room.client, "project.save", {{"path", shortLines}});
+
+	// 1OA at 192 kHz and 3OA at 48 kHz take 4 x 1024 and 16 x 256 taps, so their lines have the same total size.
+	run(room.client, "project.load", {{"path", longLines}});
+	run(room.client, "audio.render", {{"frames", 4096}});
+	run(room.client, "project.load", {{"path", shortLines}});
+	run(room.client, "audio.render", {{"frames", 4096}});
+	for (const int output : {2, 3})
+	{
+		const std::vector<float> samples = room.output(output, 0, 4096);
+		double peak = 0.0;
+		for (const float sample : samples)
+		{
+			REQUIRE(std::isfinite(sample));
+			peak = std::max(peak, static_cast<double>(std::abs(sample)));
+		}
+		INFO("output " << output << " peak " << peak);
+		CHECK(peak > 0.01);
+	}
 }
 
 TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")

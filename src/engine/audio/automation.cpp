@@ -1651,7 +1651,8 @@ namespace gnubase::engine
 				std::array<float, g_maxFormatSpeakers> speakersDecoded{};
 				std::array<float, g_maxFormatSpeakers> binauralDecoded{};
 				const bool canBinaural = binauralFilters != nullptr && binauralState != nullptr && to == 2 &&
-					from == binauralFilters->components &&
+					from == binauralFilters->components && binauralState->components == binauralFilters->components &&
+					binauralState->taps == binauralFilters->taps &&
 					binauralState->delay.size() == binauralFilters->components * binauralFilters->taps * 2;
 				for (uint32_t frame = i; frame < until; ++frame)
 				{

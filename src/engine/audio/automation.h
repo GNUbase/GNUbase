@@ -500,7 +500,7 @@ namespace gnubase::engine
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
 		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
-		// when the filters have the same size so that the convolution goes on without a gap.
+		// when the filters have the same components and taps so that the convolution goes on without a gap.
 		std::shared_ptr<BinauralState> binauralState;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the

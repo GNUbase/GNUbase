@@ -3241,9 +3241,12 @@ namespace gnubase::engine
 				if (binaural)
 				{
 					const size_t needed = binaural->components * binaural->taps * 2;
-					if (!state->binauralState || state->binauralState->delay.size() != needed)
+					if (!state->binauralState || state->binauralState->components != binaural->components ||
+						state->binauralState->taps != binaural->taps || state->binauralState->delay.size() != needed)
 					{
 						state->binauralState = std::make_shared<BinauralState>();
+						state->binauralState->components = binaural->components;
+						state->binauralState->taps = binaural->taps;
 						state->binauralState->delay.assign(needed, 0.0f);
 					}
 					binauralState = state->binauralState;
