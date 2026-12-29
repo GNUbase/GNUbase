@@ -55,8 +55,9 @@ page is `resources/ui/mackie-control.lua`.
     (88, 89, 90) go to the markers around the cursor or add one there. The **transport wheel** (control change 60) moves
     the cursor by a sixteenth note a click, or by a frame while the time display shows timecode; the manual names no
     step. SCRUB (101) toggles the jog mode and its LED: while it is on, the wheel also starts playback and keeps it
-    going until the wheel has stood still for 300 ms (p. 47). With Relay Click on, pressing a main transport button
-    sends the protocol's transport-button click SysEx `F0 00 00 66 <model> 0A <note> F7` to the device.
+    going until the wheel has stood still for 300 ms (p. 47), counting clicks from where the wheel last put the cursor
+    and stopping at that place. Relay Click sets the device's own transport-button relay click with SysEx `F0 00 00 66
+    <model> 0A <on> F7`, on by default on the device, sent with the first feedback and when the option changes (p. 46).
   - The **master section** (pp. 13–14, 49–52): UNDO and REDO (70, 71; SHIFT and UNDO opens the edit history), SAVE (72;
     with SHIFT to a new version), REVERT (73), READ and WRITE (74, 75) for the selected track's automation, with SHIFT
     for all tracks', MIXER (78; with SHIFT it ends every listen), EDIT (51) for the channel settings, which opens the
@@ -67,8 +68,9 @@ page is `resources/ui/mackie-control.lua`.
   - The **function buttons** F1 to F8 (54 to 61), the same with SHIFT, and the foot switches (102, 103) run the user
     commands assigned to them on the setup page (`commands` of `mackieControl.set`, reference manual p. 1082): any
     command that a key command can run, as `{type: "command"}` for one of the engine's and `{type: "uiCommand"}` for one
-    of the user interface's. With Smart Switch Delay on (ms, 0 for never), a button held at least that long runs its
-    command again when it is released, so the function stays on only while it is held (p. 1081).
+    of the user interface's. With Smart Switch Delay on (ms, 0 for never), a button whose command switches something,
+    such as `transport.toggle`, held at least that long runs its command again when it is released, so the function
+    stays on only while it is held (p. 1081); a command such as adding a marker or duplicating runs once.
   - What belongs to the user interface (SAVE, MIXER, EDIT, the navigation buttons, user commands of type `uiCommand`) is
     announced as `mackieControl.uiCommand` with `command` and `parameters`, and the app runs it as the key command does.
     A command that is refused, such as a STOP while the recording is locked, is logged and loses none of the messages
@@ -122,19 +124,23 @@ page is `resources/ui/mackie-control.lua`.
     extenders) show the page's title and number and the channels' names, or for the modes of one channel the parameters'
     names above the title. Each strip has seven characters, sent as one message when they change; names are shortened so
     that the numbers at their end stay. A V-pot that moves shows its value for two seconds, and NAME/VALUE (52) shows
-    all values until it is pressed again (p. 16).
+    all values until it is pressed again (p. 16). After a meter mode change the device ignores its display for about 600
+    ms, so the text waits that long, both at the start and after SHIFT and SMPTE/BEATS.
   - The **level meters and SIGNAL LEDs** (pp. 11, 14): each strip's channel gets its meter level as a channel pressure
     message `D0 <strip << 4 | level>`, from 0 for silence through 12 below 0 dBFS, so the hardware lights the SIGNAL LED
     above the REC button and its meter while the channel has signal (below -70 dBFS it is 0, then -44 to 0 dBFS in
-    twelve steps). Each channel's meter mode is sent as SysEx `F0 00 00 66 <model> 20 <strip> <mode> F7`: mode 1 enables
-    the SIGNAL LED and mode 5 adds the LCD level meter, which SHIFT and SMPTE/BEATS (53) switch on and off (p. 14); `F0
-    00 00 66 <model> 21 01 F7` selects vertical bars.
+    twelve steps). The device lowers its bars by itself, so every level above 0 is sent again with each refresh. Each
+    channel's meter mode is sent as SysEx `F0 00 00 66 <model> 20 <strip> <mode> F7`: mode 1 enables the SIGNAL LED and
+    mode 5 adds the LCD level meter, which SHIFT and SMPTE/BEATS (53) switch on and off (p. 14); `F0 00 00 66 <model> 21
+    01 F7` selects vertical bars.
   - The **time display** of the first device (control changes 64 to 73) shows the cursor in bars and beats or, after
     SMPTE/BEATS (53), in timecode, which switches the project's time format too (pp. 48–49).
 
   A channel set shift, a setup change, `mackieControl.reset` and a `midi.changed` (the device may have been away) send
-  everything again. What follows the time, the meter levels and not a command is up to `mackieControl.refresh`, which
-  the engine posts about 25 times a second while a device has an output (and never without such a device).
+  everything again. `mackieControl.refresh` sends the time display and the levels each time, and the rest only when a
+  value leaves the display or the display text that waited after a meter mode change is due. The engine posts it about
+  25 times a second while a device has an output, a held button winds or the jog wheel started playback (and never
+  otherwise).
 
 ## Not yet
 
@@ -169,8 +175,10 @@ clicks and the display while automation plays another value than the static one;
 Hz, and MOTORS; the transport section with the wheel, the locators, the markers, winding (which ends with the device)
 and the time display, also while the engine plays by itself; the master section; the user commands; the master fader
 following the main mix bus's volume lane and returning to its static value when the lane stops reading; the level meters
-and SIGNAL LEDs and the meter mode switched by SHIFT and SMPTE/BEATS; Relay Click on main transport buttons; Smart
-Switch Delay; the all-sends page of SHIFT and LAST; the cue sends page of SHIFT and SENDS; and SCRUB's jog mode. All use
-dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports, name, Enable Auto
-Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the mixer with the MIXER
-button and opens and closes the channel settings window with EDIT.
+and SIGNAL LEDs, the meter levels sent again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the
+display text held back after a meter mode change; Relay Click setting the device's relay click; Smart Switch Delay for
+commands that switch something; the all-sends page of SHIFT and LAST; the cue sends page of SHIFT and SENDS; SCRUB's jog
+mode, also counting from the wheel's last place and stopping there; a device with only an input winding and ending its
+jog playback. All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports,
+name, Enable Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the
+mixer with the MIXER button and opens and closes the channel settings window with EDIT.

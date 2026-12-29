@@ -326,6 +326,26 @@ namespace gnubase::engine::midi
 				.count();
 		}
 
+		// Whether a user command switches something on or off, for the smart switch (reference manual p. 1081):
+		// commands such as adding a marker or duplicating do something once.
+		bool switchesSomething(const std::string& command)
+		{
+			if (command == "transport.toggle")
+				return true;
+			const size_t dot = command.find('.');
+			const std::string name = dot == std::string::npos ? command : command.substr(dot + 1);
+			return name.find("toggle") != std::string::npos || name.find("Toggle") != std::string::npos ||
+				name.find("switch") != std::string::npos || name.find("Switch") != std::string::npos;
+		}
+
+		bool userCommandSwitches(const Device& device, const std::string& button)
+		{
+			for (const Json& each : device.commands)
+				if (each.at("button") == button)
+					return switchesSomething(each.at("target").at("command").get<std::string>());
+			return false;
+		}
+
 		// What the messages of one mackieControl.remoteInput do.
 		class Input
 		{
@@ -333,7 +353,9 @@ namespace gnubase::engine::midi
 			Input(ProjectModel& model, Surface& surface, CommandContext& context)
 				: m_model(model), m_surface(surface), m_context(context), m_project(model.project())
 			{
-				m_surface.now = context.parameters().value("time", steadyNow());
+				const auto time = context.parameters().find("time");
+				m_surface.timed = time != context.parameters().end();
+				m_surface.now = m_surface.timed ? time->get<double>() : steadyNow();
 			}
 
 			void take(const Json& event);
@@ -358,7 +380,6 @@ namespace gnubase::engine::midi
 			void runUserCommand(const Device& device, const std::string& button);
 			void pressCommand(size_t index, int note, const std::string& button);
 			void releaseCommand(size_t index, int note);
-			void relayClick(int note);
 			void toggle(ObjectId channel, const char* state, bool on);
 			void change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount);
 			void changeVolume(size_t strip, const char* mode, double amount);
@@ -380,7 +401,6 @@ namespace gnubase::engine::midi
 			Surface& m_surface;
 			CommandContext& m_context;
 			const Project& m_project;
-			size_t m_deviceIndex = 0;
 			Json m_pending = Json::array();
 		};
 
@@ -430,7 +450,7 @@ namespace gnubase::engine::midi
 		void Input::pressCommand(size_t index, int note, const std::string& button)
 		{
 			Device& device = m_surface.devices[index];
-			if (device.smartSwitchDelay > 0)
+			if (device.smartSwitchDelay > 0 && userCommandSwitches(device, button))
 				device.held[note] = {button, m_surface.now};
 			runUserCommand(device, button);
 		}
@@ -446,12 +466,6 @@ namespace gnubase::engine::midi
 			device.held.erase(found);
 			if (device.smartSwitchDelay > 0 && m_surface.now - held.time >= device.smartSwitchDelay)
 				runUserCommand(device, held.button);
-		}
-
-		void Input::relayClick(int note)
-		{
-			if (m_deviceIndex < m_surface.devices.size())
-				sendRelayClick(m_model, m_surface.devices[m_deviceIndex], m_deviceIndex, note);
 		}
 
 		void Input::toggle(ObjectId channel, const char* state, bool on)
@@ -738,6 +752,7 @@ namespace gnubase::engine::midi
 			else if (note == NoteScrub)
 			{
 				m_surface.jog = !m_surface.jog;
+				m_surface.jogging = false;
 				changed();
 			}
 			else if (note >= NoteFaderBank && note < NoteUndo)
@@ -914,8 +929,6 @@ namespace gnubase::engine::midi
 		{
 			const bool shift = m_surface.shift;
 			const bool left = note == NoteLeft || note == NoteRewind;
-			if (note >= NoteRewind && note <= NoteRecord)
-				relayClick(note);
 			switch (note)
 			{
 			case NoteLeft:
@@ -949,14 +962,17 @@ namespace gnubase::engine::midi
 				break;
 			case NoteStop:
 				m_surface.jogPlayback = false;
+				m_surface.jogging = false;
 				stop();
 				break;
 			case NotePlay:
 				m_surface.jogPlayback = false;
+				m_surface.jogging = false;
 				run("transport.play");
 				break;
 			case NoteRecord:
 				m_surface.jogPlayback = false;
+				m_surface.jogging = false;
 				run("transport.toggle", {{"setting", "record"}});
 				break;
 			default:
@@ -1007,18 +1023,27 @@ namespace gnubase::engine::midi
 			flush();
 			const Json transport = m_context.call("transport.get");
 			const auto position = transport.at("position").get<time::Samples>();
+			const bool jogging = m_surface.jog;
+			const time::Samples from = jogging && m_surface.jogging ? m_surface.jogPosition : position;
 			time::Samples to = 0;
 			if (m_surface.timecode)
-				to = position + std::llround(clicks * m_project.sampleRate / time::realRate(m_project.setup.frameRate));
+				to = from + std::llround(clicks * m_project.sampleRate / time::realRate(m_project.setup.frameRate));
 			else
 				to = m_project.tempo.toSamples(
-					m_project.tempo.toTicks(position, m_project.sampleRate) + (clicks * (time::g_ticksPerQuarter / 4)),
+					m_project.tempo.toTicks(from, m_project.sampleRate) + (clicks * (time::g_ticksPerQuarter / 4)),
 					m_project.sampleRate);
-			run("transport.locate", {{"position", std::max(to, time::Samples{0})}});
-			if (!m_surface.jog)
+			to = std::max(to, time::Samples{0});
+			run("transport.locate", {{"position", to}});
+			if (!jogging)
+			{
+				m_surface.jogging = false;
 				return;
+			}
 			// The jog function hears playback while the wheel moves (p. 47): start it, and stop it after the wheel
-			// stands still.
+			// stands still. The clicks count from where the wheel last put the cursor, not from where playback ran
+			// on in between.
+			m_surface.jogging = true;
+			m_surface.jogPosition = to;
 			if (!transport.at("playing").get<bool>())
 			{
 				m_context.call("transport.play");
@@ -1038,7 +1063,6 @@ namespace gnubase::engine::midi
 					++index;
 			if (index >= devices.size())
 				return;
-			m_deviceIndex = index;
 			const int channel = event.at("channel").get<int>();
 			const int data1 = event.at("data1").get<int>();
 			const int data2 = event.at("data2").get<int>();
@@ -1097,12 +1121,16 @@ namespace gnubase::engine::midi
 	{
 		const auto mackie = std::make_shared<Surface>(engine.settingsDirectory());
 		// How often the engine runs mackieControl.refresh: all the time while a device has an output, for the time
-		// display, the level meters and the SIGNAL LEDs, the values that go from the display and held buttons.
+		// display, the level meters and the SIGNAL LEDs, the values that go from the display and held buttons; also
+		// while a held button winds or the jog wheel plays, with or without an output.
 		const auto followDisplay = [mackie, setDisplay]
 		{
 			const bool shows = std::any_of(mackie->devices.begin(), mackie->devices.end(),
 				[](const Device& device) { return !device.output.empty(); });
-			setDisplay(shows ? RemoteDisplay::Always : RemoteDisplay::Off);
+			if (shows || mackie->winding != 0 || mackie->jogPlayback)
+				setDisplay(RemoteDisplay::Always);
+			else
+				setDisplay(RemoteDisplay::Off);
 		};
 		const auto setInputs = [openInputs, followDisplay](const std::vector<std::string>& keys)
 		{
@@ -1194,10 +1222,9 @@ namespace gnubase::engine::midi
 			{"mackieControl.set", 1,
 				"Changes the Mackie Control device with this id: name, input and output MIDI ports (keys "
 				"backend/in/id and backend/out/id, empty for none), autoSelect (Enable Auto Select), relayClick (the "
-				"relay clicks when a main transport button is pressed, reference manual p. 46), smartSwitchDelay (ms, "
-				"0 "
-				"for never, reference manual p. 1081: a user command's button held at least this long switches back "
-				"when it is released) and commands, the "
+				"device's own relay click at the main transport buttons, reference manual p. 46), smartSwitchDelay "
+				"(ms, 0 for never, reference manual p. 1081: a user command that switches something, held at least "
+				"this long, switches back when it is released) and commands, the "
 				"user commands of its buttons (reference manual pp. 1081-1082): each has a button, F1 to F8, the same "
 				"with Shift+ or FootSwitch1 and FootSwitch2, and a target, {type: \"command\", command, parameters} "
 				"for "
@@ -1221,6 +1248,7 @@ namespace gnubase::engine::midi
 				Device* device = findDevice(*mackie, id);
 				require(device != nullptr, "no device " + std::to_string(id));
 				const bool inputChanged = parameters.contains("input") && parameters.at("input") != device->input;
+				const bool outputChanged = parameters.contains("output") && parameters.at("output") != device->output;
 				if (parameters.contains("name"))
 					device->name = parameters.at("name").get<std::string>();
 				if (inputChanged)
@@ -1230,6 +1258,8 @@ namespace gnubase::engine::midi
 				}
 				if (parameters.contains("output"))
 					device->output = parameters.at("output").get<std::string>();
+				if (outputChanged)
+					device->meterMode = -1;
 				if (parameters.contains("autoSelect"))
 					device->autoSelect = parameters.at("autoSelect").get<bool>();
 				if (parameters.contains("relayClick"))
@@ -1308,10 +1338,10 @@ namespace gnubase::engine::midi
 				"The buttons that belong to the user interface, such as MIXER and SAVE, and the user commands of type "
 				"uiCommand are announced as mackieControl.uiCommand with command and parameters, which the app runs. A "
 				"fader's touch (notes 104 to 111) selects its channel when the device has Enable Auto Select, and "
-				"mackieControl.selected announces it with the track, as a SELECT button's press. With relayClick on, a "
-				"main transport button makes the device click its relay. SCRUB toggles the jog mode, in which the "
-				"wheel plays while it moves the cursor. A user command button held for smartSwitchDelay ms runs its "
-				"command again when it is released. The changes of one "
+				"mackieControl.selected announces it with the track, as a SELECT button's press. Each device's own "
+				"relay click follows its relayClick option (reference manual p. 46). SCRUB toggles the jog mode, in "
+				"which the wheel plays while it moves the cursor. A user command whose command switches something, "
+				"held for smartSwitchDelay ms, runs its command again when it is released. The changes of one "
 				"call are undo steps of mackieControl.setChannels, one movement one step. time, in ms, is when the "
 				"messages came in (now when left out).",
 				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}, {"time", {{"type", "number"}}}},
@@ -1332,15 +1362,19 @@ namespace gnubase::engine::midi
 				"Brings the Mackie Control devices' displays up to date with the time: the time display follows the "
 				"project cursor, the value of a V-pot that was moved gives way to its name again after 2 seconds, the "
 				"level meters and SIGNAL LEDs follow the channels' levels, the cursor winds on while REWIND or FAST "
-				"FWD is held, and playback that the jog wheel started stops when the wheel stood still. The engine "
-				"posts this command itself while a device has an output, so clients need it only where playback is "
-				"rendered offline (audio.render). time, in "
-				"ms, is now on the clock of mackieControl.remoteInput's time (the steady clock when left out).",
+				"FWD is held, and playback that the jog wheel started stops when the wheel stood still, at where the "
+				"wheel last put the cursor. Each refresh sends the time display and the meters; the rest goes out "
+				"when a value leaves the display or the display text was held back after a meter mode change. The "
+				"engine posts this command itself while a device has an output, a held button winds or the jog wheel "
+				"started playback, so clients need it only where playback is rendered offline (audio.render). time, "
+				"in ms, is now on the clock of mackieControl.remoteInput's time (the steady clock when left out).",
 				objectSchema({{"time", {{"type", "number"}}}}), objectSchema(Json::object()), false},
 			[mackie, followDisplay, &model](CommandContext& context)
 			{
 				context.leaveOutOfLog(); // the engine's own run, many times a second
-				mackie->now = context.parameters().value("time", steadyNow());
+				const auto given = context.parameters().find("time");
+				mackie->timed = given != context.parameters().end();
+				mackie->now = mackie->timed ? given->get<double>() : steadyNow();
 				if (mackie->winding != 0 && mackie->now > mackie->woundAt)
 				{
 					const double seconds = (mackie->now - mackie->woundAt) / 1000.0 * g_windSpeed * mackie->winding;
@@ -1350,18 +1384,34 @@ namespace gnubase::engine::midi
 				if (mackie->jogPlayback && mackie->now > mackie->jogUntil)
 				{
 					mackie->jogPlayback = false;
+					mackie->jogging = false;
+					const int64_t position = mackie->jogPosition;
 					try
 					{
 						context.call("transport.stop");
+						context.call("transport.locate", {{"position", position}});
 					}
 					catch (const CommandError& error)
 					{
 						logging::warning("The Mackie Control's jog playback didn't stop: {}", error.what());
 					}
 				}
+				const bool textReady = std::any_of(mackie->devices.begin(), mackie->devices.end(),
+					[&](const Device& device)
+					{
+						return !device.output.empty() && (device.textHoldUntil != 0.0 || device.textHoldClock) &&
+							!displayTextHeld(device, *mackie);
+					});
+				const size_t shown = mackie->edited.size();
 				for (auto each = mackie->edited.begin(); each != mackie->edited.end();)
 					each = each->second <= mackie->now ? mackie->edited.erase(each) : std::next(each);
-				sendFeedback(model, *mackie, context);
+				if (mackie->edited.size() != shown || textReady)
+					sendFeedback(model, *mackie, context);
+				else
+				{
+					sendTime(model, *mackie, context);
+					sendMeters(model, *mackie, context);
+				}
 				followDisplay();
 				return Json::object();
 			});

@@ -3420,7 +3420,7 @@ namespace gnubase::engine
 				const auto source = busSources.find(node.object);
 				if (source == busSources.end())
 				{
-					node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
+					node.processor = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition);
 					continue;
 				}
 				// Plugin slots (#2911), as on a channel: the source node plays the automation, the slot nodes give
@@ -3436,10 +3436,9 @@ namespace gnubase::engine
 						slot.processor =
 							std::make_shared<SlotStrip>(state, slot.processor, static_cast<uint8_t>(index));
 				}
-				source->second->processor = std::make_shared<BusStrip>(state, renderBus.volume, false, m_meterPosition,
-					StripPart::Source, std::move(plugins), std::move(slotIds));
-				const auto strip =
-					std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition, StripPart::Fader);
+				source->second->processor = std::make_shared<BusStrip>(
+					state, false, m_meterPosition, StripPart::Source, std::move(plugins), std::move(slotIds));
+				const auto strip = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition, StripPart::Fader);
 				const auto fader = busFaders.find(node.object);
 				(fader != busFaders.end() ? *fader->second : node).processor = strip;
 				// The meter shows the bus's output, after the post-fader slots too.

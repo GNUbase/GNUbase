@@ -989,7 +989,7 @@ namespace gnubase::engine
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead = false,
+		BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead = false,
 			MeterPosition meterPosition = MeterPosition::PostPanner, StripPart part = StripPart::Whole,
 			std::vector<const void*> plugins = {}, std::vector<ObjectId> slots = {});
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -1017,7 +1017,6 @@ namespace gnubase::engine
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
-		double m_volume = 0.0; // dB
 		bool m_lookAhead = false;
 		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
@@ -1028,7 +1027,6 @@ namespace gnubase::engine
 		std::vector<ObjectId> m_slots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
-		bool m_set = false;
 		std::shared_ptr<PreFaderTap> m_switches; // see tapSwitches; none without automated switches
 		bool m_chaseSwitches = true;             // until the first block, whose tap needs the switches' values
 	};

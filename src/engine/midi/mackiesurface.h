@@ -138,6 +138,12 @@ namespace gnubase::engine::midi::mackie
 		std::map<std::string, std::vector<uint8_t>> sent;
 		// User command buttons held now, for the smart switch: the command's button name and when it was pressed.
 		std::map<int, HeldCommand> held;
+		// ms: the device ignores its display after a meter mode change, so its text waits until then. In the time base
+		// of Surface::now, until the first time arrives at the start; otherwise on the steady clock.
+		double textHoldUntil = 0.0;
+		bool textHoldClock = false;
+		double textHoldClockUntil = 0.0;
+		int meterMode = -1; // the last meter mode bits sent, 1 or 5
 	};
 
 	struct Surface
@@ -167,9 +173,12 @@ namespace gnubase::engine::midi::mackie
 		bool jog = false;             // SCRUB: the jog wheel plays while it moves the cursor
 		bool jogPlayback = false;     // the jog wheel started playback
 		double jogUntil = 0.0;        // ms: playback stops after this when the wheel stands still
+		int64_t jogPosition = 0;      // samples: where the wheel last put the cursor while jogging
+		bool jogging = false;         // the wheel has moved the cursor in this jogged playback
 		int winding = 0;              // the REWIND (-1) or FAST FWD (1) button is held
 		double woundAt = 0.0;         // ms: up to when the held button has wound
 		double now = 0.0;             // ms: when the last input or refresh came
+		bool timed = false;           // now is an explicit time, not the steady clock
 		std::map<int, double> edited; // the V-pots that were just moved: until when (ms) the display shows the value
 		// The parameters that the current movement has changed, by channel and target, and when (ms) it last changed
 		// one.
@@ -259,9 +268,11 @@ namespace gnubase::engine::midi::mackie
 
 	// Sends the main unit the digits of its time display that changed.
 	void sendTime(ProjectModel& model, Surface& surface, CommandContext& context);
-	// Makes the device's relay click when it has Relay Click on, with the note of the transport button that was
-	// pressed.
-	void sendRelayClick(ProjectModel& model, Device& device, size_t deviceIndex, int note);
-	// Sends each device what changed since it last got it: faders, LED rings, button LEDs, meters and displays.
+	// Whether the device's display text still waits after a meter mode change.
+	bool displayTextHeld(const Device& device, const Surface& surface);
+	// Each strip's meter level, and the SIGNAL LED, with the channels' levels as they are now.
+	void sendMeters(ProjectModel& model, Surface& surface, CommandContext& context);
+	// Sends each device what changed since it last got it: faders, LED rings, button LEDs, meter modes, meters and
+	// displays.
 	void sendFeedback(ProjectModel& model, Surface& surface, CommandContext& context);
 }

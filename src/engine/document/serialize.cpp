@@ -2725,6 +2725,8 @@ namespace gnubase::engine
 			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
 			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
 				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			if (!trim.empty() && onBus)
+				throw std::invalid_argument(name + " is on a bus, which has no trim curve");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			if (limited && warnings != nullptr)
 				warnings->push_back(name + " had levels beyond the faders' limits, which were set to them");

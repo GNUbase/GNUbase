@@ -1821,11 +1821,10 @@ namespace gnubase::engine
 		}
 	}
 
-	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition,
-		StripPart part, std::vector<const void*> plugins, std::vector<ObjectId> slots)
-		: m_state(std::move(state)), m_volume(volume), m_lookAhead(lookAhead), m_meterPosition(meterPosition),
-		  m_part(part), m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)),
-		  m_slots(std::move(slots))
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead, MeterPosition meterPosition, StripPart part,
+		std::vector<const void*> plugins, std::vector<ObjectId> slots)
+		: m_state(std::move(state)), m_lookAhead(lookAhead), m_meterPosition(meterPosition), m_part(part),
+		  m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)), m_slots(std::move(slots))
 	{
 		m_processors.insert(m_processors.begin(), nullptr);
 	}
@@ -1861,11 +1860,6 @@ namespace gnubase::engine
 		if (m_part == StripPart::Source)
 			return;
 		ParameterRamp& fader = m_state->busVolume;
-		if (!m_set)
-		{
-			fader.set(volumeGain(m_volume), context.transport.playing && fader.value >= 0.0 ? m_smoothing : 0);
-			m_set = true;
-		}
 		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames);
 		uint32_t position = 0;
 		const auto apply = [&](uint32_t until) noexcept

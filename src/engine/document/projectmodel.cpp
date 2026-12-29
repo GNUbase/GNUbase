@@ -1510,6 +1510,7 @@ namespace gnubase::engine
 			{
 				// The trim curve, edited in stop mode (reference manual p. 888): changes of at most the whole range.
 				require(lane.target.type == AutomationTargetType::Volume, "only volume lanes have a trim curve");
+				require(lane.bus == 0, "only a track's lane has a trim curve");
 				const std::pair<double, double> range = automationRange(project, lane);
 				const double span = range.second - range.first;
 				const Track& track = project.trackById.at(lane.track);
@@ -1860,6 +1861,7 @@ namespace gnubase::engine
 					: laneOrAdded(project, owner, owned, context);
 				require(!copied.trim || lane.target.type == AutomationTargetType::Volume,
 					"the points are a trim curve's, and only volume lanes have a trim curve");
+				require(!copied.trim || lane.bus == 0, "the points are a trim curve's, and a bus's lane has none");
 				const bool stepped = !copied.trim && stepCurve(project, lane);
 				require(stepped == copied.stepped,
 					stepped ? "the points are a ramp curve's, and the lane has a step curve"
@@ -6623,6 +6625,7 @@ namespace gnubase::engine
 		static const Track busTrack;
 		const Track& track = onBus ? busTrack : project.trackById.at(trackId);
 		const bool writesAll = onBus ? busWrites(project, trackId) : track.writeAutomation;
+		const bool trimMode = !onBus && inTrimMode(track);
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
 		if (stamp != nullptr && isStaleStamp(*stamp, transport))
@@ -6632,8 +6635,7 @@ namespace gnubase::engine
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane. What
 		// can't be automated, such as a VCA fader's mute, gets none.
-		if (lane == nullptr && writesAll && playing &&
-			(!inTrimMode(track) || target.type != AutomationTargetType::Volume) &&
+		if (lane == nullptr && writesAll && playing && (!trimMode || target.type != AutomationTargetType::Volume) &&
 			canAutomate(project, trackId, target))
 		{
 			AutomationLane added;
@@ -6701,8 +6703,7 @@ namespace gnubase::engine
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
-		const bool trims =
-			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
+		const bool trims = pass.active ? pass.trim : trimMode && lane->target.type == AutomationTargetType::Volume;
 		const std::pair<double, double> range = automationRange(project, *lane);
 		// The first write on a lane without points: the lane plays its first point's value before it, so the value
 		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
@@ -10470,6 +10471,7 @@ namespace gnubase::engine
 				? parameters.at("trim").get<bool>()
 				: volume && lane.bus == 0 && inTrimMode(project.trackById.at(lane.track));
 			require(!trim || volume, "only volume lanes have a trim curve");
+			require(!trim || lane.bus == 0, "only a track's lane has a trim curve");
 			return trim;
 		};
 		const Json point = objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
@@ -10795,7 +10797,7 @@ namespace gnubase::engine
 				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
 				Json leaving = Json::array();
 				for (const auto& [id, lane] : m_project.automation)
-					if (!lane.trim.empty() && !m_project.trackById.at(lane.track).trimAutomation)
+					if (!lane.trim.empty() && lane.bus == 0 && !m_project.trackById.at(lane.track).trimAutomation)
 						leaving.push_back(lane.track);
 				if (trim && !m_automationSettings.trim &&
 					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" && !leaving.empty())

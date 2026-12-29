@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -26,6 +27,13 @@ namespace gnubase::engine::midi::mackie
 		constexpr size_t g_pageAt = 46;
 		constexpr double g_signalLedDb = -70.0;   // meter levels at or below are silence on the SIGNAL LEDs
 		constexpr double g_meterBottomDb = -44.0; // the first lit segment of the Mackie Control's twelve
+		constexpr double g_meterModeHold = 600.0; // ms: the device ignores its display after a meter mode change
+
+		double steadyMillis()
+		{
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+				.count();
+		}
 
 		const settings::Format& mackieControlFormat()
 		{
@@ -384,6 +392,18 @@ namespace gnubase::engine::midi::mackie
 			return cell.on ? "On" : "Off";
 		}
 
+		// Whether the device's display text still waits after a meter mode change.
+		bool textHeld(const Device& device, const Surface& surface)
+		{
+			if (device.textHoldClock)
+			{
+				if (!surface.timed)
+					return (surface.now == 0.0 ? steadyMillis() : surface.now) < device.textHoldClockUntil;
+				return surface.now < device.textHoldUntil;
+			}
+			return device.textHoldUntil > 0.0 && surface.now < device.textHoldUntil;
+		}
+
 		// The displays' two rows: the page's title and the channels' names, or for the modes of the selected channel
 		// the parameters' names and the page's title. A V-pot that was just moved shows its value, and all do with
 		// NAME/VALUE (Remote Control Devices pp. 16-45).
@@ -425,8 +445,10 @@ namespace gnubase::engine::midi::mackie
 			for (size_t index = 0; index < surface.devices.size(); ++index)
 			{
 				Device& device = surface.devices[index];
-				if (device.output.empty())
+				if (device.output.empty() || textHeld(device, surface))
 					continue;
+				device.textHoldUntil = 0.0;
+				device.textHoldClock = false;
 				for (size_t row = 0; row < rows.size(); ++row)
 					for (size_t strip = 0; strip < g_strips; ++strip)
 					{
@@ -526,6 +548,11 @@ namespace gnubase::engine::midi::mackie
 		}
 	}
 
+	bool displayTextHeld(const Device& device, const Surface& surface)
+	{
+		return textHeld(device, surface);
+	}
+
 	const std::vector<std::string>& modeNames()
 	{
 		static const std::vector<std::string> names{"routing", "sends", "channelSends", "pan", "inserts",
@@ -540,7 +567,8 @@ namespace gnubase::engine::midi::mackie
 			devices.push_back(Device{saved.at("id").get<int>(), saved.at("name").get<std::string>(),
 				saved.at("input").get<std::string>(), saved.at("output").get<std::string>(),
 				saved.at("autoSelect").get<bool>(), saved.value("relayClick", false),
-				saved.value("smartSwitchDelay", 0), saved.value("commands", Json::array()), {}, {}});
+				saved.value("smartSwitchDelay", 0), saved.value("commands", Json::array()), {}, {}, 0.0, false, 0.0,
+				-1});
 	}
 
 	void Surface::setMode(Mode to)
@@ -557,6 +585,7 @@ namespace gnubase::engine::midi::mackie
 		shift = false;
 		winding = 0;
 		jogPlayback = false;
+		jogging = false;
 		for (Device& device : devices)
 			device.held.clear();
 	}
@@ -880,16 +909,79 @@ namespace gnubase::engine::midi::mackie
 		}
 	}
 
-	void sendRelayClick(ProjectModel& model, Device& device, size_t deviceIndex, int note)
+	void sendMeters(ProjectModel& model, Surface& surface, CommandContext& context)
 	{
-		if (!device.relayClick || device.output.empty())
+		if (std::all_of(surface.devices.begin(), surface.devices.end(),
+				[](const Device& device) { return device.output.empty(); }))
 			return;
-		audio::MidiMessage message;
-		const std::array<uint8_t, 8> bytes{0xF0, 0x00, 0x00, 0x66, static_cast<uint8_t>(deviceIndex == 0 ? 0x14 : 0x15),
-			0x0A, static_cast<uint8_t>(note), 0xF7};
-		message.size = static_cast<uint8_t>(bytes.size());
-		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
-		model.playMidiOutput(device.output, message);
+		const Project& project = model.project();
+		const std::vector<ObjectId> channels = channelsOf(surface, project);
+		const int most = channels.size() > surface.width() ? static_cast<int>(channels.size() - surface.width()) : 0;
+		surface.bank = std::clamp(surface.bank, 0, most);
+		std::map<ObjectId, double> peaks;
+		std::vector<ObjectId> ids;
+		for (size_t at = 0; at < surface.width(); ++at)
+			if (const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + at);
+				id != 0 && std::find(ids.begin(), ids.end(), id) == ids.end())
+				ids.push_back(id);
+		if (!ids.empty())
+		{
+			try
+			{
+				const Json meters = context.call("meter.get", {{"channels", ids}});
+				for (const Json& each : meters.at("channels"))
+				{
+					double peak = -std::numeric_limits<double>::infinity();
+					bool any = false;
+					for (const Json& value : each.at("peak"))
+						if (value.is_number())
+						{
+							any = true;
+							peak = std::max(peak, value.get<double>());
+						}
+					if (any)
+						peaks[each.at("channel").get<ObjectId>()] = peak;
+				}
+			}
+			catch (const CommandError&) // NOLINT(bugprone-empty-catch): no graph yet
+			{
+			}
+		}
+		for (size_t index = 0; index < surface.devices.size(); ++index)
+		{
+			Device& device = surface.devices[index];
+			if (device.output.empty())
+				continue;
+			for (size_t strip = 0; strip < g_strips; ++strip)
+			{
+				const size_t at = (g_strips * index) + strip;
+				const size_t position = static_cast<size_t>(surface.bank) + at;
+				const Channel* channel =
+					position < channels.size() ? findChannel(project, channels[position]) : nullptr;
+				const int number = static_cast<int>(strip);
+				// The channel's meter: the hardware lights its SIGNAL LED, and shows the level in the display while
+				// SHIFT and SMPTE/BEATS have the meters on. The channel pressure message holds the strip in its
+				// high nibble and the twelve steps in its low one. The device lowers its bars by itself, so a level
+				// above 0 goes out again with every refresh.
+				uint8_t level = 0;
+				if (const ObjectId id = channel != nullptr ? channel->id : ObjectId{0}; id != 0)
+					if (const auto found = peaks.find(id); found != peaks.end())
+					{
+						if (found->second > g_signalLedDb)
+							level = found->second <= g_meterBottomDb
+								? 1
+								: static_cast<uint8_t>(std::clamp(1 +
+										  static_cast<int>(
+											  (found->second - g_meterBottomDb) * 11.0 / (0.0 - g_meterBottomDb)),
+									  1, 12));
+					}
+				const std::vector<uint8_t> message{0xD0, static_cast<uint8_t>((number << 4) | level)};
+				if (level > 0)
+					send(model, device, "meter:" + std::to_string(number), message);
+				else
+					sendIfChanged(model, device, "meter:" + std::to_string(number), message);
+			}
+		}
 	}
 
 	void sendFeedback(ProjectModel& model, Surface& surface, CommandContext& context)
@@ -911,43 +1003,16 @@ namespace gnubase::engine::midi::mackie
 		const int most = channels.size() > surface.width() ? static_cast<int>(channels.size() - surface.width()) : 0;
 		surface.bank = std::clamp(surface.bank, 0, most);
 		const Page page = pageOf(model, surface);
-		std::map<ObjectId, double> peaks;
-		{
-			std::vector<ObjectId> ids;
-			for (size_t at = 0; at < surface.width(); ++at)
-				if (const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + at);
-					id != 0 && std::find(ids.begin(), ids.end(), id) == ids.end())
-					ids.push_back(id);
-			if (!ids.empty())
-			{
-				try
-				{
-					const Json meters = context.call("meter.get", {{"channels", ids}});
-					for (const Json& each : meters.at("channels"))
-					{
-						double peak = -std::numeric_limits<double>::infinity();
-						bool any = false;
-						for (const Json& value : each.at("peak"))
-							if (value.is_number())
-							{
-								any = true;
-								peak = std::max(peak, value.get<double>());
-							}
-						if (any)
-							peaks[each.at("channel").get<ObjectId>()] = peak;
-					}
-				}
-				catch (const CommandError&) // NOLINT(bugprone-empty-catch): no graph yet
-				{
-				}
-			}
-		}
 		for (size_t index = 0; index < surface.devices.size(); ++index)
 		{
 			Device& device = surface.devices[index];
 			if (device.output.empty())
 				continue;
 			const auto meterModel = static_cast<uint8_t>(index == 0 ? 0x14 : 0x15);
+			// The device's own relay click: on or off (reference manual p. 46).
+			sendIfChanged(model, device, "relayClick",
+				{0xF0, 0x00, 0x00, 0x66, meterModel, 0x0A, static_cast<uint8_t>(device.relayClick ? 0x01 : 0x00),
+					0xF7});
 			sendIfChanged(model, device, "meterLine", {0xF0, 0x00, 0x00, 0x66, meterModel, 0x21, 0x01, 0xF7});
 			for (size_t strip = 0; strip < g_strips; ++strip)
 			{
@@ -977,31 +1042,35 @@ namespace gnubase::engine::midi::mackie
 					channel != nullptr && (surface.soloListens ? channel->listen : channel->solo));
 				sendLed(model, device, NoteMute + number, channel != nullptr && channel->mute);
 				sendLed(model, device, NoteSelect + number, channel != nullptr && surface.selected == channel->id);
-				// The channel's meter: the hardware lights its SIGNAL LED, and shows the level in the display while
-				// SHIFT and SMPTE/BEATS have the meters on. The channel pressure message holds the strip in its
-				// high nibble and the twelve steps in its low one.
-				sendIfChanged(model, device, "meterMode:" + std::to_string(number),
-					{0xF0, 0x00, 0x00, 0x66, meterModel, 0x20, static_cast<uint8_t>(number),
-						static_cast<uint8_t>(0x01 | (surface.meters ? 0x04 : 0x00)), 0xF7});
-				uint8_t level = 0;
-				if (const ObjectId id = channel != nullptr ? channel->id : ObjectId{0}; id != 0)
-					if (const auto found = peaks.find(id); found != peaks.end())
+				// The channel's meter mode: the SIGNAL LED, and the LCD level meter while SHIFT and SMPTE/BEATS have
+				// them on. The device ignores its display for a while after a mode change, so the text waits.
+				const std::string meterKey = "meterMode:" + std::to_string(number);
+				const auto bits = static_cast<uint8_t>(0x01 | (surface.meters ? 0x04 : 0x00));
+				const std::vector<uint8_t> meterMode{
+					0xF0, 0x00, 0x00, 0x66, meterModel, 0x20, static_cast<uint8_t>(number), bits, 0xF7};
+				if (device.meterMode != bits)
+				{
+					device.meterMode = bits;
+					if (surface.timed || surface.now != 0.0)
 					{
-						if (found->second > g_signalLedDb)
-							level = found->second <= g_meterBottomDb
-								? 1
-								: static_cast<uint8_t>(std::clamp(1 +
-										  static_cast<int>(
-											  (found->second - g_meterBottomDb) * 11.0 / (0.0 - g_meterBottomDb)),
-									  1, 12));
+						device.textHoldUntil = surface.now + g_meterModeHold;
+						device.textHoldClock = false;
 					}
-				sendIfChanged(model, device, "meter:" + std::to_string(number),
-					{0xD0, static_cast<uint8_t>((number << 4) | level)});
+					else
+					{
+						device.textHoldClock = true;
+						device.textHoldClockUntil = steadyMillis() + g_meterModeHold;
+						device.textHoldUntil = g_meterModeHold;
+					}
+				}
+				sendIfChanged(model, device, meterKey, meterMode);
 			}
 			if (index == 0)
 				sendMaster(model, surface, context.call("transport.get"));
 		}
 		sendDisplays(model, surface, page);
 		sendTime(model, surface, context);
+		sendMeters(model, surface, context);
 	}
+
 }

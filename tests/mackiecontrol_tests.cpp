@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -231,6 +233,8 @@ namespace
 				channels.push_back(addTrack(*client));
 			run(*client, "track.set", {{"track", channels.front().track}, {"name", "Drums 01"}});
 			id = addDevice(*client, "dummy/in/Keys", "dummy/out/Lights");
+			// After the device's first meter mode it ignores its display for 600 ms, so flush the text once.
+			run(*client, "mackieControl.refresh", {{"time", 600.0}});
 		}
 
 		const Screen& look()
@@ -1544,30 +1548,121 @@ TEST_CASE("the Mackie Control's level meters and SIGNAL LEDs follow the signal",
 	unit.press({g_shift, 53});
 	const std::vector<Bytes> off = std::exchange(unit.received, {});
 	CHECK(std::find(off.begin(), off.end(), Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x01, 0xF7}) != off.end());
+	// A level above 0 is sent again with every refresh: the device lowers its bars by itself.
+	unit.press({g_shift, 53}); // the meters on again, at time 0
+	unit.received.clear();
+	run(client, "mackieControl.refresh", {{"time", 1000.0}});
+	const std::vector<Bytes> firstRefresh = std::exchange(unit.received, {});
+	run(client, "mackieControl.refresh", {{"time", 1040.0}});
+	const std::vector<Bytes> secondRefresh = std::exchange(unit.received, {});
+	const auto levelOf = [](const std::vector<Bytes>& messages)
+	{
+		for (const Bytes& message : messages)
+			if (message.size() == 2 && message[0] == 0xD0 && (message[1] >> 4) == 0)
+				return message[1] & 0x0F;
+		return -1;
+	};
+	CHECK(levelOf(firstRefresh) > 0);
+	CHECK(levelOf(secondRefresh) == levelOf(firstRefresh));
 }
 
-TEST_CASE("the Mackie Control's Relay Click clicks the device on main transport buttons", "[unit]")
+TEST_CASE("the Mackie Control holds its display text back after a meter mode change", "[integration]")
 {
-	Unit unit(1);
-	Client& client = *unit.client;
-	const auto clicked = [&](int note)
+	Device device;
+	Client& client = *device.client;
+	addTrack(client);
+	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	const auto displayMessages = [](const std::vector<Bytes>& messages)
 	{
-		const std::vector<Bytes> all = std::exchange(unit.received, {});
-		const Bytes expected{0xF0, 0x00, 0x00, 0x66, 0x14, 0x0A, note, 0xF7};
+		return static_cast<int>(std::count_if(messages.begin(), messages.end(),
+			[](const Bytes& message) { return message.size() > 6 && message[0] == 0xF0 && message[5] == 0x12; }));
+	};
+	Screen screen;
+	const auto take = [&]
+	{
+		const std::vector<Bytes> messages = std::exchange(device.received, {});
+		screen.take(messages);
+		return messages;
+	};
+	// The first feedback sends the meter mode; the text waits for the 600 ms the device ignores its display.
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 100.0}});
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 600.0}});
+	CHECK(displayMessages(take()) > 0);
+	// SHIFT and SMPTE/BEATS change the mode: a display change in the following 600 ms waits too.
+	inputAt(client, 1000.0,
+		Json::array({message(0x90, 0, g_shift, 127), message(0x90, 0, 53, 127), message(0x80, 0, g_shift, 0),
+			message(0x80, 0, 53, 0)}));
+	inputAt(client, 1100.0, Json::array({message(0x90, 0, 49, 127), message(0x80, 0, 49, 0)}));
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 1300.0}});
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 1600.0}});
+	const std::vector<Bytes> shown = take();
+	CHECK(displayMessages(shown) > 0);
+	CHECK(screen.upper().substr(46) == "Page:02/02");
+}
+
+TEST_CASE("the Mackie Control with only an input winds and stops its jog playback", "[integration][realtime]")
+{
+	Device device;
+	Client& client = *device.client;
+	run(client, "project.set", {{"sampleRate", 48000}});
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	addDevice(client, "dummy/in/Keys");
+	run(client, "audio.start");
+	const auto position = [&] { return run(client, "transport.get").at("position").get<int64_t>(); };
+	run(client, "transport.locate", {{"position", 480000}});
+	// REWIND held: the engine posts refresh even though the device has no output, so it keeps winding.
+	run(client, "mackieControl.remoteInput", {{"events", Json::array({message(0x90, 0, 91, 127)})}});
+	const auto windDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (position() > 480000 - 48000 * 3 && std::chrono::steady_clock::now() < windDeadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	CHECK(position() <= 480000 - 48000 * 3);
+	run(client, "mackieControl.remoteInput", {{"events", Json::array({message(0x80, 0, 91, 0)})}});
+	// The jog wheel starts playback, and refresh stops it again when the wheel stands still.
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "mackieControl.remoteInput",
+		{{"events", Json::array({message(0x90, 0, 101, 127), message(0x80, 0, 101, 0), message(0xB0, 0, 60, 1)})}});
+	CHECK(run(client, "transport.get").at("playing") == true);
+	const auto jogDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (run(client, "transport.get").at("playing") == true && std::chrono::steady_clock::now() < jogDeadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	CHECK(run(client, "transport.get").at("playing") == false);
+	CHECK(position() == 6000);
+	run(client, "audio.stop");
+}
+
+TEST_CASE("the Mackie Control's Relay Click sets the device's relay click option", "[unit]")
+{
+	Device device;
+	Client& client = *device.client;
+	addTrack(client);
+	const int id = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	const auto setting = [&](int value)
+	{
+		const std::vector<Bytes> all = std::exchange(device.received, {});
+		const Bytes expected{0xF0, 0x00, 0x00, 0x66, 0x14, 0x0A, value, 0xF7};
 		return std::find(all.begin(), all.end(), expected) != all.end();
 	};
-	run(client, "mackieControl.set", {{"device", unit.id}, {"relayClick", true}});
-	unit.received.clear();
-	unit.press({93});
-	CHECK(clicked(93));
-	unit.press({95});
-	CHECK(clicked(95));
-	unit.press({86}); // CYCLE is not a main transport button
-	CHECK(!clicked(86));
-	run(client, "mackieControl.set", {{"device", unit.id}, {"relayClick", false}});
-	unit.received.clear();
-	unit.press({94});
-	CHECK(!clicked(94));
+	// The setting goes out once with the first feedback, off while the option is off, and no click per press.
+	CHECK(setting(0));
+	const auto clicks = [&]
+	{
+		const std::vector<Bytes> all = std::exchange(device.received, {});
+		return std::any_of(all.begin(), all.end(),
+			[](const Bytes& message) { return message.size() == 8 && message[5] == 0x0A && message[6] <= 1; });
+	};
+	run(client, "mackieControl.set", {{"device", id}, {"relayClick", true}});
+	CHECK(setting(1));
+	for (const int note : {93, 95, 86})
+		run(client, "mackieControl.remoteInput",
+			{{"events", Json::array({message(0x90, 0, note, 127), message(0x80, 0, note, 0)})}});
+	CHECK(!clicks());
+	run(client, "mackieControl.set", {{"device", id}, {"relayClick", false}});
+	CHECK(setting(0));
+	CHECK(!clicks());
 }
 
 TEST_CASE("the Mackie Control's user commands support Smart Switch Delay", "[unit]")
@@ -1596,6 +1691,16 @@ TEST_CASE("the Mackie Control's user commands support Smart Switch Delay", "[uni
 	CHECK(metronome() == before);
 	inputAt(client, 5000.0, Json::array({message(0x80, 0, 54, 0)}));
 	CHECK(metronome() == before);
+	// A command that does something once, such as adding a marker, runs once however long the button is held.
+	const Json adding = Json::array({{{"button", "F2"},
+		{"target", {{"type", "command"}, {"command", "marker.add"}, {"parameters", Json::object()}}}}});
+	run(client, "mackieControl.set", {{"device", unit.id}, {"commands", adding}, {"smartSwitchDelay", 300}});
+	const auto markers = [&] { return run(client, "marker.list").at("markers").size(); };
+	const size_t count = markers();
+	inputAt(client, 6000.0, Json::array({message(0x90, 0, 55, 127)}));
+	CHECK(markers() == count + 1);
+	inputAt(client, 6600.0, Json::array({message(0x80, 0, 55, 0)}));
+	CHECK(markers() == count + 1);
 }
 
 TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integration]")
@@ -1683,6 +1788,29 @@ TEST_CASE("the Mackie Control's SCRUB button jogs playback with the wheel", "[in
 	CHECK(unit.look().leds.at(101) == 0);
 	inputAt(client, 3000.0, Json::array({message(0xB0, 0, 60, 1)}));
 	CHECK(run(client, "transport.get").at("playing") == false);
+}
+
+TEST_CASE("the Mackie Control's jog wheel counts from where it last moved the cursor", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	run(client, "project.set", {{"sampleRate", 48000}});
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "transport.locate", {{"position", 48000}});
+	unit.press({101});
+	inputAt(client, 1000.0, Json::array({message(0xB0, 0, 60, 0x40 | 1)}));
+	CHECK(run(client, "transport.get").at("position") == 42000);
+	CHECK(run(client, "transport.get").at("playing") == true);
+	run(client, "audio.render", {{"frames", 9600}}); // 200 ms of playback
+	CHECK(run(client, "transport.get").at("position") == 51600);
+	// A click back counts from the wheel's last place, not from where playback ran on to.
+	inputAt(client, 1400.0, Json::array({message(0xB0, 0, 60, 0x40 | 1)}));
+	CHECK(run(client, "transport.get").at("position") == 36000);
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "mackieControl.refresh", {{"time", 1800.0}});
+	const Json transport = run(client, "transport.get");
+	CHECK(transport.at("playing") == false);
+	CHECK(transport.at("position") == 36000); // stopped at the wheel's place, not 300 ms later
 }
 
 TEST_CASE("the Mackie Control's time display follows playback on its own", "[integration]")
