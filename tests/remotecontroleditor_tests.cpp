@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -107,10 +108,9 @@ namespace
 
 	bool listsParameter(const Json& state, uint32_t id)
 	{
-		for (const Json& each : state.at("parameters"))
-			if (each.at("id") == id)
-				return true;
-		return false;
+		const Json& parameters = state.at("parameters");
+		return std::any_of(
+			parameters.begin(), parameters.end(), [id](const Json& each) { return each.at("id") == id; });
 	}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
@@ -299,7 +299,7 @@ TEST_CASE("the factory layout pages through every parameter and goes through set
 		REQUIRE(cells.size() == 8);
 		for (size_t cellIndex = 0; cellIndex < cells.size(); ++cellIndex)
 		{
-			const size_t at = index * 8 + cellIndex;
+			const size_t at = (index * 8) + cellIndex;
 			if (at < parameters.size())
 			{
 				CHECK(cells[cellIndex].at("knob").at("parameter") == parameters[at].at("id"));
