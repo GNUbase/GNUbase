@@ -123,8 +123,11 @@ namespace gnubase::ui
 						static_cast<size_t>(
 							std::ceil(std::sqrt(static_cast<double>(std::max<size_t>(controls.size(), 1)))))));
 				for (size_t i = 0; i < controls.size(); ++i)
-					layout.places.push_back(
-						{static_cast<double>(i % columns), static_cast<double>(i / columns), 1.0, 1.0});
+				{
+					const size_t column = i % columns;
+					const size_t row = i / columns;
+					layout.places.push_back({static_cast<double>(column), static_cast<double>(row), 1.0, 1.0});
+				}
 			}
 			else
 			{
@@ -359,7 +362,7 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
-	const Json* MidiRemotePanel::mappingOf(const Json& shown, const std::string& control) const
+	const Json* MidiRemotePanel::mappingOf(const Json& shown, const std::string& control)
 	{
 		const Json* page = pageOf(shown);
 		if (page == nullptr)
