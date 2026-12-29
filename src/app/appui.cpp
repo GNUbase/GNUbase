@@ -4620,8 +4620,8 @@ namespace gnubase::app
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
 		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
-		actions.openDevicePanel = [this](const std::string& device)
-		{ m_shell.post([this, device] { openDevicePanel(device); }); };
+		actions.openDevicePanel = [this](const std::string& device, const std::string& panel)
+		{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
 		// window, later in the step.
 		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
@@ -5951,8 +5951,8 @@ namespace gnubase::app
 							});
 			});
 		inspector->setModulatorActions(modulatorActions());
-		inspector->setOpenDevicePanel(
-			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
+		inspector->setOpenDevicePanel([this](const std::string& device, const std::string& panel)
+			{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); });
 		inspector->setExtension(
 			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
