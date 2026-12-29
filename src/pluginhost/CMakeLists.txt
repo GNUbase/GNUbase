@@ -106,7 +106,7 @@ if(APPLE)
 	set_source_files_properties(editorframes.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-au PRIVATE "-framework AppKit")
 elseif(WIN32)
-	target_link_libraries(gnubase-pluginhost-core PRIVATE dwmapi shcore)
+	target_link_libraries(gnubase-pluginhost-core PRIVATE comctl32 dwmapi shcore)
 endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 

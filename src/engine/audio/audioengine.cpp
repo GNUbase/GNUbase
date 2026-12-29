@@ -3255,7 +3255,7 @@ namespace gnubase::engine
 			if (!binauralState)
 				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, binaural, binauralState, channel.sections.speakers};
+				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -6211,6 +6211,7 @@ namespace gnubase::engine
 		registerArrangerCommands(engine);
 		m_midi.registerCommands(engine);
 		m_controlRoom.registerCommands(engine);
+		m_headTracking.registerCommands(engine);
 		m_sync.registerCommands(engine, m_midi);
 		m_link.registerCommands(engine, [this] { return m_transport.playing(); });
 		registerMidiTapCommands(engine);

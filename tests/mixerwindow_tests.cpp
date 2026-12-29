@@ -2036,9 +2036,11 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	const std::string section = s + " [section=decoder]";
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
-	CHECK(elements(app, window, section + " knob").size() == 6);
-	CHECK(elements(app, window, section + " button.toggle").size() == 6);
+	CHECK(elements(app, window, section + " knob").size() == 9);
+	CHECK(elements(app, window, section + " button.toggle").size() == 7);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
+	CHECK(element(app, window, control("decoderFollowHead")).at("text") == "Follow");
+	CHECK(element(app, window, control("decoderHeadTracking")).at("text") == "Head");
 	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderOutput", -6.0}}}});
 	CHECK(channelJson(app, group).at("surround").at("decoderOutput").get<double>() == -6.0);
 	REQUIRE(app.waitUntil(
@@ -2047,6 +2049,17 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderFlipLeftRight") == true; }));
 	click(app, window, control("decoderHeadphones"));
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderHeadphones") == true; }));
+}
+
+namespace
+{
+	// Whether the panner window shows that many speakers. They exist an update before the window shows its views and
+	// controls.
+	bool speakersShown(test::UiApp& app, Window window, size_t count)
+	{
+		const Json speakers = elements(app, window, "#panner-top .panner-speaker");
+		return speakers.size() == count && speakers.at(0).at("visible").get<bool>();
+	}
 }
 
 TEST_CASE("the panner's miniature in a strip and the panner's window", "[ui]")
@@ -2091,7 +2104,7 @@ TEST_CASE("the panner's miniature in a strip and the panner's window", "[ui]")
 	CHECK(channelJson(app, guitar.channel).at("surround").at("front").get<double>() == Approx(1.0).margin(0.01));
 	const Window pannerWindow = app.shell().windows().back()->id();
 	// The window shows the room from the top and from the rear, with the speakers and the controls.
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 6); }));
 	CHECK(element(app, pannerWindow, "#panner-rear").at("visible").get<bool>());
 	CHECK(elements(app, pannerWindow, "#panner-top .panner-handle").size() == 1);
 	// Its speaker buttons work too, and the restriction buttons set the views' restriction.
@@ -2169,7 +2182,7 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.appUi().openPanner(channel) != nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 6); }));
 	const auto value = [&](const char* key)
 	{ return test::controlValue(app, pannerWindow, std::string("#panner-") + key); };
 	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
@@ -2290,7 +2303,7 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	REQUIRE(app.appUi().openPanner(monoChannel) != nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 6); }));
 	const auto disabled = [&](const char* key)
 	{ return element(app, pannerWindow, std::string("#panner-") + key).at("attributes").contains("disabled"); };
 	const auto visible = [&](const char* key)
@@ -2329,11 +2342,7 @@ TEST_CASE("the panner window disables the settings the channel and destination h
 	// Changing the output while the window is open updates the knobs: 7.1.4 has top speakers and LFE.
 	app.call("channel.set", {{"channel", monoChannel}, {"output", room714}});
 	REQUIRE(app.waitUntil(
-		[&]
-		{
-			return !disabled("height") && !disabled("heightDivergence") &&
-				elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 12;
-		}));
+		[&] { return !disabled("height") && !disabled("heightDivergence") && speakersShown(app, pannerWindow, 12); }));
 	CHECK(disabled("width"));
 	CHECK(disabled("rotation"));
 	CHECK(disabled("sourceSize"));
@@ -2395,7 +2404,7 @@ TEST_CASE("the panner's drags apply the restrictions, the jump and the middle bu
 	REQUIRE(app.appUi().openPanner(guitar.channel) != nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 6); }));
 	const Json box = element(app, pannerWindow, "#panner-top").at("box");
 	const int cx = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
 	const int cy = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
@@ -2537,7 +2546,7 @@ TEST_CASE(
 	REQUIRE(app.appUi().openPanner(channel) != nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 12; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 12); }));
 
 	const auto overlaps = [](const Json& a, const Json& b)
 	{
@@ -2726,7 +2735,7 @@ TEST_CASE("the panner's curves follow the handles and a height below the floor s
 	REQUIRE(app.appUi().openPanner(lead.channel) != nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
-	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 12; }));
+	REQUIRE(app.waitUntil([&] { return speakersShown(app, pannerWindow, 12); }));
 
 	const auto waitKnobs = [&](double pan, double front)
 	{

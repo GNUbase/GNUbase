@@ -1795,6 +1795,18 @@
 	{
 		background-color: #000000;
 	}
+	.ape-display fade-lines
+	{
+		color: #ffffff;
+		stroke-color: #ffffff;
+		stroke-width: 1dp;
+	}
+	.ape-display .ape-range
+	{
+		border-width: 1dp;
+		border-color: #ffffff;
+		background-color: #ffffff33;
+	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
@@ -1924,6 +1936,18 @@
 		border-color: #ffffff;
 	}
 	.se-pitch-segment.dragged
+	{
+		background-color: #ffff00;
+	}
+	.se-pitch-resize
+	{
+		background-color: #00ffff;
+	}
+	.se-pitch-split
+	{
+		background-color: #ffffff;
+	}
+	.se-pitch-glue
 	{
 		background-color: #ffff00;
 	}

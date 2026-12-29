@@ -30,6 +30,7 @@
 // block, at their sample offsets, and the channel's fader and source processor play them.
 namespace gnubase::engine
 {
+	class HeadTracking;
 	class InstrumentChannel;
 	class MidiSequencer;
 
@@ -337,6 +338,8 @@ namespace gnubase::engine
 		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
 		std::shared_ptr<const BinauralFilters> binaural;
 		std::shared_ptr<BinauralState> binauralState;
+		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
+		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
@@ -416,6 +419,21 @@ namespace gnubase::engine
 		double m_focusSize = 90.0;
 		double m_focusOffFocus = -6.0;
 		double m_focusFollowHead = 0.0;
+		double m_focusHeadYaw = 0.0;
+		double m_focusHeadPitch = 0.0;
+		double m_focusHeadRoll = 0.0;
+		// The decoder's rotation matrix and the head tracking orientation it was last worked out for, identity before
+		// the first turn, gliding from m_rotationFrom to m_rotationTo as the focus matrix does.
+		RotationGains m_rotationFrom{};
+		RotationGains m_rotationTo{};
+		uint32_t m_rotationDone = 0;
+		uint32_t m_rotationLength = 0;
+		uint32_t m_rotationRamp = 0;
+		bool m_rotationDirty = false;
+		bool m_rotationUsed = false;
+		double m_trackingYaw = 0.0;
+		double m_trackingPitch = 0.0;
+		double m_trackingRoll = 0.0;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.

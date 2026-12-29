@@ -344,7 +344,7 @@ namespace gnubase::pluginhost
 			error = "invalid request";
 			return false;
 		}
-		auto stub = std::make_unique<PluginStub>(m_editorFrames.factory());
+		auto stub = std::make_unique<PluginStub>(m_editorFrames.factory(), m_editorFrames.floatingFactory());
 		if (hasTrack)
 			stub->setTrackInfo(std::move(track)); // before init(), so the plugin can read it there
 		stub->setHostMenus(menus,

@@ -100,6 +100,10 @@ namespace gnubase::engine
 					number(P::DecoderSize, "Size", 0.0, 180.0, 90.0, "°"), onOff(P::DecoderFollowHead, "Follow Head"),
 					number(P::DecoderAzimuth, "Azimuth", -180.0, 180.0, 0.0, "°"),
 					number(P::DecoderElevation, "Elevation", -90.0, 90.0, 0.0, "°"),
+					onOff(P::DecoderHeadTracking, "Head Tracking"),
+					number(P::DecoderYaw, "Yaw", -180.0, 180.0, 0.0, "°"),
+					number(P::DecoderPitch, "Pitch", -180.0, 180.0, 0.0, "°"),
+					number(P::DecoderRoll, "Roll", -180.0, 180.0, 0.0, "°"),
 					onOff(P::DecoderHeadphones, "Headphones")});
 			return list;
 		}

@@ -5,6 +5,8 @@
 #include "ui/modulatorspanel.h"
 
 #include "platform/log.h"
+#include "ui/localization.h"
+#include "ui/meterpanel.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -63,6 +65,40 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The settings Functions > Copy Setting copied: a modulator's type, parameters and nodes, which Paste gives
+		// another one of the type, in whichever panel. On the UI thread only.
+		Json& copiedSettings()
+		{
+			static Json copied = Json::object();
+			return copied;
+		}
+
+		// The settings of a modulator as modulator.set and modulator.add take them.
+		Json settingsOf(const Json& modulator)
+		{
+			Json settings = {{"parameters", modulator.at("parameters")}};
+			if (modulator.contains("nodes"))
+				settings["nodes"] = modulator.at("nodes");
+			return settings;
+		}
+
+		// The field of a connection's destination with its value before modulation (p. 1067).
+		std::string valueRml(const StringTable& strings, const Json& parameter)
+		{
+			std::ostringstream field;
+			const std::string type = parameter.at("target").value("type", std::string());
+			field << R"(<valuefield action="value" min=")" << parameter.at("minimum").get<double>() << R"(" max=")"
+				  << parameter.at("maximum").get<double>() << R"(" value=")" << parameter.at("value").get<double>()
+				  << R"(" decimals="2" unit=")" << encode(parameter.value("unit", std::string())) << R"(" title=")"
+				  << encode(strings.text("modulators.valueTip")) << '"';
+			if (parameter.value("stepped", false))
+				field << R"( step="1")";
+			if (type == "volume" || type == "sendLevel")
+				field << R"( scale="volume")";
+			field << "/>";
+			return field.str();
+		}
+
 		// The ancestor of the element that has the attribute, or null.
 		const Rml::Element* withAttribute(const Rml::Element* element, const char* name)
 		{
@@ -78,39 +114,68 @@ namespace gnubase::ui
 		}
 	}
 
-	ModulatorsPanel::ModulatorsPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element)
-		: m_binding(binding), m_strings(strings),
+	ModulatorsPanel::ModulatorsPanel(EngineBinding& binding, const StringTable& strings, MeterReader& meters,
+		Rml::Element& element, ModulatorActions actions, bool window, uint64_t track, uint64_t only)
+		: m_binding(binding), m_strings(strings), m_meters(meters), m_actions(std::move(actions)), m_window(window),
+		  m_only(only), m_track(track), m_keep(only != 0), m_learn(binding),
 		  m_changed(binding.on("modulators.changed", [this](const engine::Event&) { request(); })),
 		  m_presetsChanged(binding.on("modulator.presetsChanged",
 			  [this](const engine::Event&)
 			  {
 				  m_presets.clear(); // a save, load, remove or default change: read the types' lists again
 				  requestPresets();
+			  })),
+		  m_projectChanged(binding.on("history.changed", [this](const engine::Event&) { requestValues(); })),
+		  m_projectReset(binding.on("project.reset", [this](const engine::Event&) { forgetProject(); })),
+		  m_instrumentChanged(binding.on("instrument.parametersChanged",
+			  [this](const engine::Event& event)
+			  {
+				  const auto shown = m_trackChannels.find(m_track);
+				  if (shown == m_trackChannels.end() || event.data.at("channel") != shown->second ||
+					  event.data.at("metadata") != true)
+					  return;
+				  m_destinationsKey.clear(); // its plugin has other parameters now
+				  if (m_project != nullptr)
+					  fillDestinations(*m_project);
 			  }))
 	{
-		element.SetInnerRML(R"(<div class="modulators"><div class="toolbar modulators-toolbar">)"
-							R"(<button id="modulators-keep" type="toggle" action="keep" title=")" +
+		// A control panel, which shows one modulator, has only the tools for a track that it needs.
+		element.SetInnerRML(std::string(R"(<div class="modulators)") + (only != 0 ? " single" : "") +
+			R"("><div class="toolbar modulators-toolbar">)"
+			R"(<button id="modulators-keep" class="track-tool" type="toggle" action="keep" title=")" +
 			encode(strings.text("modulators.keepTip")) + R"(">)" + encode(strings.text("modulators.keep")) +
 			R"(</button>)"
-			R"(<select id="modulators-track" action="track" title=")" +
+			R"(<select id="modulators-track" class="track-tool" action="track" title=")" +
 			encode(strings.text("modulators.trackTip")) +
 			R"("></select>)"
-			R"(<button id="modulators-bypass-all" type="toggle" action="bypassAll" title=")" +
+			R"(<button id="modulators-read" class="toggle read" action="read" title=")" +
+			encode(strings.text("undo.readAutomation")) +
+			R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+			R"(<button id="modulators-write" class="toggle write" action="write" title=")" +
+			encode(strings.text("undo.writeAutomation")) +
+			R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
+			R"(<button id="modulators-bypass-all" class="track-tool" type="toggle" action="bypassAll" title=")" +
 			encode(strings.text("modulators.bypassAllTip")) + R"(">)" + encode(strings.text("modulators.bypassAll")) +
 			R"(</button>)"
-			R"(<button id="modulators-remove-all" action="removeAll" title=")" +
+			R"(<button id="modulators-remove-all" class="track-tool" action="removeAll" title=")" +
 			encode(strings.text("modulators.removeAllTip")) + R"(">)" + encode(strings.text("modulators.removeAll")) +
+			R"(</button>)"
+			R"(<button id="modulators-window" class="track-tool" action="window" title=")" +
+			encode(strings.text(window ? "modulators.lowerZoneTip" : "modulators.windowTip")) + R"(">)" +
+			encode(strings.text(window ? "modulators.lowerZone" : "modulators.window")) +
 			R"(</button>)"
 			R"(<div class="modulator-save-preset"><input id="modulator-preset-name" type="text" action="presetName" title=")" +
 			encode(strings.text("modulators.presetNameTip")) + R"("/><button action="savePreset">)" +
 			encode(strings.text("modulators.savePreset")) +
 			R"(</button></div>)"
 			R"(</div><div class="modulators-message"></div><div id="modulators-slots" class="modulators-slots"></div>)"
-			R"(<menu id="modulator-functions-menu"></menu></div>)");
+			R"(<div id="modulator-connections"></div><menu id="modulator-functions-menu"></menu>)"
+			R"(<menu id="modulator-destinations-menu"></menu></div>)");
 		m_root = element.GetObserverPtr();
 		m_slots = element.QuerySelector("#modulators-slots")->GetObserverPtr();
 		m_trackSelect = element.QuerySelector("#modulators-track")->GetObserverPtr();
 		m_functions = element.QuerySelector("#modulator-functions-menu")->GetObserverPtr();
+		m_destinationsMenu = element.QuerySelector("#modulator-destinations-menu")->GetObserverPtr();
 		m_steps = m_binding.stepOwner("modulators");
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
 			element.AddEventListener(id, this);
@@ -125,34 +190,29 @@ namespace gnubase::ui
 			m_root->RemoveEventListener(id, this);
 	}
 
+	std::function<void(const engine::Result&)> ModulatorsPanel::answered()
+	{
+		return [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		{
+			if (alive.expired())
+				return;
+			if (!result.ok())
+				refused(result);
+			else
+				showMessage(std::string());
+		};
+	}
+
 	void ModulatorsPanel::send(const std::string& command, Json parameters)
 	{
-		m_binding.send(command, std::move(parameters),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired())
-					return;
-				if (!result.ok())
-					refused(result);
-				else
-					showMessage(std::string());
-			});
+		m_binding.send(command, std::move(parameters), answered());
 	}
 
 	void ModulatorsPanel::sendStepped(
-		int gesture, const std::string& what, const char* description, const std::string& command, Json parameters)
+		int gesture, const std::string& what, const char* textId, const std::string& command, Json parameters)
 	{
 		const Json step = {{"command", command}, {"parameters", std::move(parameters)}};
-		m_binding.sendStep(gesture, what, description, Json::array({step}),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired())
-					return;
-				if (!result.ok())
-					refused(result);
-				else
-					showMessage(std::string());
-			});
+		m_binding.sendStep(gesture, what, m_strings.text(textId), Json::array({step}), answered());
 	}
 
 	void ModulatorsPanel::refused(const engine::Result& result)
@@ -174,7 +234,7 @@ namespace gnubase::ui
 
 	void ModulatorsPanel::requestTypes()
 	{
-		m_binding.sendQuietly("modulator.types", Json::object(),
+		m_binding.send("modulator.types", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())
@@ -192,7 +252,7 @@ namespace gnubase::ui
 			const std::string type = modulator.at("type").get<std::string>();
 			if (m_presets.find(type) != m_presets.end())
 				continue;
-			m_binding.sendQuietly("modulator.presets", {{"type", type}},
+			m_binding.send("modulator.presets", {{"type", type}},
 				[this, type, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
 					if (!alive.expired() && result.ok())
@@ -209,12 +269,29 @@ namespace gnubase::ui
 			show(m_modulators);
 			return;
 		}
-		m_binding.sendQuietly("modulator.list", {{"track", m_track}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		m_binding.send("modulator.list", {{"track", m_track}},
+			[this, track = m_track, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired() && result.ok())
+				if (!alive.expired() && result.ok() && track == m_track)
 					show(result.value.at("modulators"));
 			});
+	}
+
+	void ModulatorsPanel::forgetProject()
+	{
+		if (m_only != 0) // the app closes the control panels
+			return;
+		learn(false);
+		m_track = 0; // the next update with a selected track shows that one
+		m_followed = 0;
+		m_keep = false;
+		if (Rml::Element* keep = m_root ? m_root->QuerySelector("#modulators-keep") : nullptr)
+			setChecked(*keep, false);
+		m_destinations = Json::array();
+		m_destinationsKey.clear();
+		m_values.clear();
+		m_sideChain.clear();
+		request();
 	}
 
 	void ModulatorsPanel::update(uint64_t track, const engine::Json& project, uint64_t loads, uint64_t /*read*/)
@@ -226,23 +303,208 @@ namespace gnubase::ui
 		m_followed = track;
 		m_loads = loads;
 		m_project = &project;
+		if (m_only != 0 && m_connections == nullptr)
+			if (const Json* own = findIn(project, "tracks", Json(m_track)); own != nullptr && m_root)
+				m_connections = std::make_unique<ModulationConnections>(m_binding, m_strings,
+					*m_root->QuerySelector("#modulator-connections"), m_actions, m_track,
+					own->value("channel", uint64_t{0}), Json{{"type", "modulator"}, {"modulator", m_only}});
 		m_maxVolume = project.value("maxVolume", 12.0);
-		fillTracks(project);
 		if (!m_keep && track != 0 && track != m_track)
 		{
 			m_track = track;
 			m_destinationsKey.clear();
+			learn(false);
 			request();
 		}
+		fillTracks(project); // with the track shown now
 		// The destinations are read only when the track or its plugins change, as the insert rack does with its key
 		// of slots and plugins: parameter.list asks a plugin for the text of every parameter.
 		fillDestinations(project);
+		showAutomation();
+	}
+
+	void ModulatorsPanel::showAutomation()
+	{
+		const Json* track = m_project == nullptr ? nullptr : findIn(*m_project, "tracks", Json(m_track));
+		if (track == nullptr || !m_root)
+			return;
+		// As the inspector's R and W (pp. 1064-1065): R is lit while all of the track's automation is read.
+		bool any = false;
+		bool read = true;
+		if (const auto lanes = m_project->find("automation"); lanes != m_project->end())
+			for (const Json& lane : *lanes)
+				if (lane.at("track") == m_track)
+				{
+					any = true;
+					read = read && lane.at("read") == true;
+				}
+		if (Rml::Element* button = m_root->QuerySelector("#modulators-read"))
+		{
+			setClass(button, "checked", any && read);
+			if (any)
+				button->RemoveAttribute("disabled");
+			else
+				button->SetAttribute("disabled", "");
+		}
+		setClass(m_root->QuerySelector("#modulators-write"), "checked", track->value("writeAutomation", false));
+	}
+
+	void ModulatorsPanel::switchAutomation(const Rml::Element& button)
+	{
+		if (m_project == nullptr || button.HasAttribute("disabled"))
+			return;
+		const bool on = !button.IsClassSet("checked");
+		if (button.GetId() == "modulators-write")
+		{
+			send("track.set", {{"track", m_track}, {"writeAutomation", on}});
+			return;
+		}
+		Json commands = Json::array();
+		for (const Json& lane : m_project->value("automation", Json::array()))
+			if (lane.at("track") == m_track)
+				commands.push_back(
+					{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.at("id")}, {"read", on}}}});
+		if (!commands.empty())
+			send("history.transaction",
+				{{"description", m_strings.text("undo.readAutomation")}, {"commands", std::move(commands)}});
+	}
+
+	void ModulatorsPanel::requestValues()
+	{
+		const auto channel = m_trackChannels.find(m_track);
+		if (channel == m_trackChannels.end())
+			return;
+		if (m_valuesOut != 0) // one round at a time, also while a fader is dragged
+		{
+			m_valuesAgain = true;
+			return;
+		}
+		for (const Json& modulator : m_modulators)
+		{
+			if (m_only != 0 && modulator.at("id") != m_only)
+				continue;
+			for (const Json& connection : modulator.at("connections"))
+			{
+				if (connection.at("target").at("type") == "modulator")
+					continue; // modulator.list has it
+				++m_valuesOut;
+				m_binding.sendQuietly("parameter.get",
+					{{"channel", channel->second}, {"target", connection.at("target")}},
+					[this, id = connection.at("id").get<uint64_t>(), target = connection.at("target"),
+						alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (alive.expired())
+							return;
+						if (result.ok())
+						{
+							m_values[id] = result.value.at("parameter");
+							m_values[id]["target"] = target;
+						}
+						if (--m_valuesOut != 0)
+							return;
+						showValues();
+						if (std::exchange(m_valuesAgain, false))
+							requestValues();
+					});
+			}
+		}
+	}
+
+	const Json* ModulatorsPanel::ownValue(uint64_t connection, const Json& target) const
+	{
+		if (target.at("type") == "modulator")
+		{
+			for (const Json& each : m_modulatorParameters)
+				if (each.at("target") == target)
+					return &each;
+			return nullptr;
+		}
+		const auto found = m_values.find(connection);
+		return found != m_values.end() && found->second.at("target") == target ? &found->second : nullptr;
+	}
+
+	void ModulatorsPanel::showValues()
+	{
+		if (!m_slots)
+			return;
+		for (const Json& modulator : m_modulators)
+			for (const Json& connection : modulator.at("connections"))
+			{
+				const auto id = connection.at("id").get<uint64_t>();
+				Rml::Element* place =
+					m_slots->QuerySelector("[data-connection=\"" + std::to_string(id) + "\"] .connection-value");
+				const Json* parameter = place == nullptr ? nullptr : ownValue(id, connection.at("target"));
+				if (parameter == nullptr || m_binding.sending(m_steps + "value " + std::to_string(id)))
+					continue;
+				Rml::Element* field = place->GetFirstChild();
+				const std::string target = connection.at("target").dump();
+				if (field == nullptr || place->GetAttribute<Rml::String>("data-target", "") != target)
+				{
+					place->SetInnerRML(valueRml(m_strings, *parameter));
+					place->SetAttribute("data-target", target);
+				}
+				else if (field->GetAttribute<double>("value", 0.0) != parameter->at("value").get<double>())
+				{
+					field->SetAttribute("value", parameter->at("value").get<double>());
+				}
+				else
+				{
+					continue;
+				}
+				if (Rml::Context* context = place->GetContext())
+					context->RequestNextUpdate(0.0); // the values are asked for quietly
+			}
+	}
+
+	void ModulatorsPanel::changeValue(const Rml::Element& control, const Rml::Event& event)
+	{
+		const Rml::Element* row = control.Closest("[data-connection]");
+		const uint64_t id = row == nullptr ? 0 : row->GetAttribute<uint64_t>("data-connection", 0);
+		const auto channel = m_trackChannels.find(m_track);
+		const auto value = event.GetParameter<double>("value", 0.0);
+		for (const Json& modulator : m_modulators)
+			for (const Json& connection : modulator.at("connections"))
+			{
+				if (connection.at("id") != id || channel == m_trackChannels.end())
+					continue;
+				const Json& target = connection.at("target");
+				if (const Json* shown = ownValue(id, target); shown == nullptr || shown->at("value") == value)
+					return; // the fill of the field echoing the shown value, not a change
+				const bool ofModulator = target.at("type") == "modulator";
+				const Json parameters = ofModulator
+					? Json{{"modulator", target.at("modulator")},
+						  {"parameters", {{target.at("parameter").get<std::string>(), value}}}}
+					: Json{{"channel", channel->second}, {"target", target}, {"value", value}};
+				sendStepped(event.GetParameter<int>("gesture", 0), m_steps + "value " + std::to_string(id),
+					"undo.changeDestinationParameter", ofModulator ? "modulator.set" : "parameter.set", parameters);
+				return;
+			}
+	}
+
+	void ModulatorsPanel::showTrack(uint64_t track)
+	{
+		if (track == m_track || !m_root)
+			return;
+		m_track = track;
+		m_keep = true; // choosing a track pins it
+		if (Rml::Element* keep = m_root->QuerySelector("#modulators-keep"))
+			keep->SetAttribute("checked", "");
+		learn(false);
+		m_destinationsKey.clear();
+		if (m_project != nullptr)
+		{
+			fillTracks(*m_project); // the list shows it too
+			fillDestinations(*m_project);
+		}
+		showAutomation();
+		request();
 	}
 
 	void ModulatorsPanel::fillTracks(const engine::Json& project)
 	{
 		m_trackOptions.clear();
 		m_trackChannels.clear();
+		m_channelTypes.clear();
 		// The lists are read by reference: project.value would copy them, plugin states included.
 		const auto tracks = project.find("tracks");
 		const auto channels = project.find("channels");
@@ -261,6 +523,7 @@ namespace gnubase::ui
 					const uint64_t id = track.at("id").get<uint64_t>();
 					m_trackOptions.emplace_back(id, track.value("name", std::string()));
 					m_trackChannels[id] = channelId;
+					m_channelTypes[channelId] = {id, track.value("type", std::string())};
 				}
 			}
 		if (Rml::Element* select = m_trackSelect.get())
@@ -278,33 +541,29 @@ namespace gnubase::ui
 		if (m_track == 0 || found == m_trackChannels.end())
 			return;
 		const uint64_t channel = found->second;
-		// The key of the channel's slots and their plugins: another plugin reports other parameters, so the list is
-		// read again then, and only then.
+		// The key of the channel's instrument, its slots and their plugins: another plugin reports other parameters, so
+		// the list is read again then, and only then.
 		std::string key = std::to_string(channel);
 		if (const Json* one = findIn(project, "channels", Json(channel)); one != nullptr)
+		{
+			key += ":" + one->value("instrument", std::string());
 			for (const Json& slotId : one->value("slots", Json::array()))
 				if (const Json* slot = findIn(project, "slots", slotId); slot != nullptr)
 					key += ";" + slot->at("id").dump() + ":" + slot->at("plugin").get<std::string>();
+		}
 		if (key == m_destinationsKey)
 			return;
 		m_destinationsKey = key;
-		m_binding.sendQuietly("parameter.list", {{"channel", channel}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& parameters)
+		m_binding.send("parameter.list", {{"channel", channel}},
+			[this, key, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& parameters)
 			{
-				if (alive.expired() || !parameters.ok())
+				if (alive.expired() || !parameters.ok() || key != m_destinationsKey)
 					return;
-				// Offer only what the engine takes as a destination: the strip's switches, slopes and band types,
-				// the mute and the send and routing switches aren't modulated (modulator.connect).
+				// Offer only what the engine takes as a destination (modulator.connect).
 				m_destinations = Json::array();
 				for (const Json& parameter : parameters.value.at("parameters"))
-				{
-					const std::string type = parameter.at("target").value("type", std::string());
-					const bool keep = type == "volume" || type == "pan" || type == "panLeft" || type == "panRight" ||
-						type == "sendLevel" || type == "instrument" || type == "plugin" ||
-						(type == "strip" && !parameter.value("stepped", false));
-					if (keep)
+					if (modulationDestination(parameter.at("target")))
 						m_destinations.push_back(parameter);
-				}
 				request();
 			});
 	}
@@ -339,11 +598,10 @@ namespace gnubase::ui
 
 	std::string ModulatorsPanel::targetText(const Json& target) const
 	{
-		if (target.value("type", std::string()) == "modulator")
-			return m_strings.text("modulators.modulatorTarget", {{"name", target.value("parameter", std::string())}});
-		for (const Json& parameter : m_destinations)
-			if (parameter.at("target") == target)
-				return parameter.value("name", target.dump());
+		for (const Json* list : {&m_destinations, &m_modulatorParameters})
+			for (const Json& parameter : *list)
+				if (parameter.at("target") == target)
+					return parameter.value("name", target.dump());
 		// A destination that isn't in the list any more, as after its effect went: not raw JSON.
 		return m_strings.text("modulators.goneTarget", {{"type", target.value("type", std::string())}});
 	}
@@ -402,8 +660,10 @@ namespace gnubase::ui
 			rows += encode(m_strings.text("modulators.sidechainSourceTip"));
 			rows += R"(">)";
 			rows += sources;
-			rows += R"(</select>)";
-			rows += R"(<valuefield action="sidechainLevel" min="-144" max=")";
+			rows += R"(</select><span class="sidechain-type"></span>)";
+			rows += R"(<meter class="sidechain-meter" min="-60" max="0" title=")";
+			rows += encode(m_strings.text("modulators.sidechainMeterTip"));
+			rows += R"("/><valuefield action="sidechainLevel" min="-144" max=")";
 			rows += levelMax;
 			rows += R"(" step="0.5" decimals="1" value=")";
 			rows += std::to_string(numberOf(source, "level", 0.0));
@@ -416,6 +676,14 @@ namespace gnubase::ui
 			rows += R"(>)";
 			rows += encode(m_strings.text("modulators.sidechainPre"));
 			rows += R"(</button>)";
+			if (m_actions.editChannel)
+			{
+				rows += R"(<button action="sidechainEdit" title=")";
+				rows += encode(m_strings.text("modulators.sidechainEditTip"));
+				rows += R"(">)";
+				rows += encode(m_strings.text("modulators.sidechainEdit"));
+				rows += R"(</button>)";
+			}
 			rows += R"(<button action="sidechainRemove" title=")";
 			rows += encode(m_strings.text("modulators.sidechainRemoveTip"));
 			rows += R"(">)";
@@ -438,41 +706,43 @@ namespace gnubase::ui
 
 	std::string ModulatorsPanel::connectionsRml(const Json& modulator) const
 	{
+		// Learn mode's light, also when the slots are built anew while it is on.
+		const auto learns = [&](uint64_t connection)
+		{ return m_learn.active() && m_learnFor == modulator.at("id") && m_learnConnection == connection; };
 		std::string rml = R"(<div class="modulator-connections">)";
 		for (const Json& connection : modulator.at("connections"))
 		{
-			rml += R"(<div class="modulator-connection" data-connection=")" +
-				std::to_string(connection.at("id").get<uint64_t>()) + R"("><span class="connection-target">)" +
-				encode(targetText(connection.at("target"))) +
-				R"(</span>)"
-				R"(<valuefield action="depth" min="-1" max="1" step="0.01" decimals="2" value=")" +
-				std::to_string(connection.at("depth").get<double>()) + R"(" title=")" +
-				encode(m_strings.text("modulators.depthTip")) +
-				R"("/>)"
-				R"(<button type="toggle" action="polarity" title=")" +
-				encode(m_strings.text("modulators.polarityTip")) + R"(")" +
-				(connection.at("bipolar").get<bool>() ? R"( checked="")" : "") + R"(>)" +
-				encode(m_strings.text("modulators.polarity")) +
-				R"(</button>)"
-				R"(<button type="toggle" action="connectionBypass" title=")" +
-				encode(m_strings.text("modulators.connectionBypassTip")) + R"(")" +
-				(connection.at("bypass").get<bool>() ? R"( checked="")" : "") + R"(>)" +
-				encode(m_strings.text("modulators.connectionBypass")) +
-				R"(</button>)"
-				R"(<button action="removeConnection" title=")" +
-				encode(m_strings.text("modulators.removeConnectionTip")) + R"(">)" +
-				encode(m_strings.text("modulators.removeConnection")) + R"(</button></div>)";
+			const Json& target = connection.at("target");
+			const std::string type = target.at("type").get<std::string>();
+			rml += R"(<div class="modulator-connection" data-connection=")";
+			rml += connection.at("id").dump();
+			rml += R"("><button class="connection-target)";
+			rml += learns(connection.at("id").get<uint64_t>()) ? " checked" : "";
+			rml += R"(" action="changeDestination" data-i18n-user="" title=")";
+			rml += encode(m_strings.text("modulators.changeDestinationTip"));
+			rml += R"(">)";
+			rml += encode(targetText(target));
+			rml += R"(</button>)";
+			if ((type == "plugin" && m_actions.openEffect) || (type == "instrument" && m_actions.openInstrument) ||
+				(type == "modulator" && m_actions.openModulator))
+			{
+				rml += R"(<button action="openDestination" title=")";
+				rml += encode(m_strings.text("modulators.openDestinationTip"));
+				rml += R"(">)";
+				rml += encode(m_strings.text("modulators.openDestination"));
+				rml += R"(</button>)";
+			}
+			rml += R"(<span class="connection-value"></span>)";
+			rml += connectionControlsRml(m_strings, connection);
+			rml += R"(</div>)";
 		}
-		std::string destinations;
-		for (size_t i = 0; i < m_destinations.size(); ++i)
-			destinations += R"(<option value=")" + std::to_string(i) + R"(">)" +
-				encode(m_destinations.at(i).value("name", std::string())) + R"(</option>)";
-		rml += R"(<div class="modulator-add-connection"><select action="destination" title=")" +
-			encode(m_strings.text("modulators.destinationTip")) + R"(">)" + destinations +
-			R"(</select>)"
-			R"(<button action="addConnection" title=")" +
-			encode(m_strings.text("modulators.addConnectionTip")) + R"(">)" +
-			encode(m_strings.text("modulators.addConnection")) + R"(</button></div></div>)";
+		rml += R"(<button class="modulator-add-connection)";
+		rml += learns(0) ? " checked" : "";
+		rml += R"(" action="addConnection" title=")";
+		rml += encode(m_strings.text("modulators.addConnectionTip"));
+		rml += R"(">)";
+		rml += encode(m_strings.text("modulators.addConnection"));
+		rml += R"(</button></div>)";
 		return rml;
 	}
 
@@ -500,10 +770,11 @@ namespace gnubase::ui
 			rml += R"(<div class="modulator" data-id=")" + std::to_string(modulator.at("id").get<uint64_t>()) +
 				R"(" data-slot=")" + std::to_string(slot) +
 				R"("><div class="modulator-header">)"
-				R"(<button class="modulator-bypass" type="toggle" action="bypass" title=")" +
+				R"(<button class="toggle modulator-bypass" type="toggle" action="bypass" title=")" +
 				encode(m_strings.text("modulators.bypassTip")) + R"(")" +
-				(modulator.at("bypass").get<bool>() ? R"( checked="")" : "") +
-				R"(/>)"
+				(modulator.at("bypass").get<bool>() ? R"( checked="")" : "") + ">" +
+				encode(m_strings.text("inserts.bypassShort")) +
+				R"(</button>)"
 				R"(<input class="modulator-name" type="text" action="rename" value=")" +
 				encode(modulator.at("name").get<std::string>()) + R"(" title=")" +
 				encode(m_strings.text("modulators.renameTip")) + R"("/>"
@@ -549,7 +820,7 @@ namespace gnubase::ui
 		{
 			key += std::to_string(modulator.at("id").get<uint64_t>()) + ":";
 			for (const Json& connection : modulator.at("connections"))
-				key += std::to_string(connection.at("id").get<uint64_t>()) + ",";
+				key += std::to_string(connection.at("id").get<uint64_t>()) + connection.at("target").dump() + ",";
 			key += ";";
 			for (const Json& source : modulator.at("sideChain"))
 				key += std::to_string(source.at("channel").get<uint64_t>()) + ",";
@@ -562,6 +833,8 @@ namespace gnubase::ui
 		if (!m_slots)
 			return;
 		m_modulators = modulators;
+		m_modulatorParameters = modulatorDestinations(m_strings, m_types, modulators);
+		m_gone = m_only != 0 && !m_types.empty() && modulatorById(m_only) == nullptr;
 		requestPresets();
 		// What side-chaining is off remembers, so that switching it on again doesn't lose the sources and their levels.
 		for (const Json& modulator : modulators)
@@ -584,6 +857,8 @@ namespace gnubase::ui
 			for (size_t slot = 0; slot < 8; ++slot)
 			{
 				const Json& modulator = slot < modulators.size() ? modulators.at(slot) : Json();
+				if (m_only != 0 && (modulator.is_null() || modulator.at("id") != m_only))
+					continue;
 				if (modulator.is_null() && firstEmpty == 8)
 					firstEmpty = slot;
 				rml += slotRml(slot, modulator, slot == firstEmpty);
@@ -592,6 +867,9 @@ namespace gnubase::ui
 				m_slots->SetInnerRML(rml);
 			fillSelects(modulators);
 		}
+		showSources();
+		showValues();
+		requestValues();
 		updateToolbar(modulators);
 	}
 
@@ -627,14 +905,6 @@ namespace gnubase::ui
 								modulator.at("parameters").value(key, parameter.at("default").get<double>());
 							widgets::fill(*select, choices, std::to_string(static_cast<int>(value)));
 						}
-				}
-				else if (action == "destination")
-				{
-					widgets::Options choices;
-					for (size_t i = 0; i < m_destinations.size(); ++i)
-						choices.emplace_back(std::to_string(i), m_destinations.at(i).value("name", std::string()));
-					if (!choices.empty())
-						widgets::fill(*select, choices, "0");
 				}
 				else if (action == "sidechainSource")
 				{
@@ -707,12 +977,7 @@ namespace gnubase::ui
 				for (const Json& each : modulator->at("connections"))
 					if (each.at("id").get<uint64_t>() == connection)
 					{
-						if (action == "depth")
-							control->SetAttribute("value", each.at("depth").get<double>());
-						else if (action == "polarity")
-							setChecked(*control, each.at("bipolar").get<bool>());
-						else if (action == "connectionBypass")
-							setChecked(*control, each.at("bypass").get<bool>());
+						showConnection(*control, each);
 					}
 			}
 			else if (action == "sidechain")
@@ -757,6 +1022,220 @@ namespace gnubase::ui
 		return nullptr;
 	}
 
+	void ModulatorsPanel::openFunctions(Rml::Element& anchor)
+	{
+		// The Functions menu of the modulator whose button this is (pp. 1065-1066): its presets are the ones read for
+		// its type.
+		m_menuFor = idOf(anchor);
+		const Json* modulator = modulatorById(m_menuFor);
+		if (!m_functions || modulator == nullptr)
+			return;
+		const std::string type = modulator->at("type").get<std::string>();
+		const std::string name = modulator->at("name").get<std::string>();
+		const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
+		std::string rml;
+		const auto item = [&](const char* action, const char* textId, const char* tipId, bool enabled = true)
+		{
+			rml += R"(<menuitem action=")";
+			rml += action;
+			rml += R"(" title=")";
+			rml += text(tipId);
+			rml += enabled ? R"(">)" : R"(" disabled="">)";
+			rml += text(textId);
+			rml += R"(</menuitem>)";
+		};
+		item("remove", "modulators.remove", "modulators.removeTip");
+		if (m_only == 0) // its control panel closes with it
+		{
+			rml += R"(<menuitem submenu="replace">)" + text("modulators.replace") + "<menu>";
+			for (const Json& each : m_types)
+			{
+				rml += R"(<menuitem action="replace" data-type=")";
+				rml += encode(each.at("id").get<std::string>());
+				rml += R"(">)";
+				rml += encode(each.at("name").get<std::string>());
+				rml += R"(</menuitem>)";
+			}
+			rml += "</menu></menuitem>";
+		}
+		item("duplicate", "modulators.duplicate", "modulators.duplicateTip", m_modulators.size() < 8);
+		rml += R"(<menuitem submenu="move">)" + text("modulators.move") + "<menu>";
+		for (size_t slot = 0; slot < m_modulators.size(); ++slot)
+		{
+			rml += R"(<menuitem action="move" data-index=")";
+			rml += std::to_string(slot);
+			rml += m_modulators.at(slot).at("id") == m_menuFor ? R"(" disabled="">)" : R"(">)";
+			rml += localizedRml(m_strings, "modulators.slotName",
+				{{"number", std::to_string(slot + 1)}, {"name", m_modulators.at(slot).at("name").get<std::string>()}});
+			rml += R"(</menuitem>)";
+		}
+		rml += R"(</menu></menuitem><menuseparator/><menuitem action="copySettings">)";
+		rml += localizedRml(m_strings, "modulators.copySettings", {{"name", name}});
+		rml += R"(</menuitem><menuitem action="pasteSettings")";
+		rml += copiedSettings().value("type", std::string()) == type ? ">" : R"( disabled="">)";
+		rml += localizedRml(m_strings, "modulators.pasteSettings", {{"name", name}});
+		rml += R"(</menuitem><menuseparator/>)";
+		item("savePreset", "modulators.savePreset", "modulators.savePresetTip");
+		item("saveDefaultPreset", "modulators.saveDefaultPreset", "modulators.saveDefaultPresetTip");
+		item("resetDefaultPreset", "modulators.resetDefaultPreset", "modulators.resetDefaultPresetTip");
+		item("removeDefaultPreset", "modulators.removeDefaultPreset", "modulators.removeDefaultPresetTip");
+		if (const auto found = m_presets.find(type); found != m_presets.end() && !found->second.empty())
+		{
+			rml += R"(<menuseparator/>)";
+			for (const Json& preset : found->second)
+			{
+				const std::string preserved = encode(preset.at("name").get<std::string>());
+				rml += R"(<menuitem action="loadPreset" data-name=")";
+				rml += preserved;
+				rml += R"(">)";
+				rml += preserved;
+				rml += R"(</menuitem>)";
+			}
+		}
+		if (m_only == 0 && m_actions.openModulator)
+		{
+			rml += R"(<menuseparator/>)";
+			item("openPanel", "modulators.openPanel", "modulators.openPanelTip");
+		}
+		m_functions->SetInnerRML(rml);
+		openMenu(*m_functions.get(), {anchor.GetAbsoluteLeft(), anchor.GetAbsoluteTop() + anchor.GetOffsetHeight()});
+	}
+
+	void ModulatorsPanel::openDestinations(Rml::Element& anchor, uint64_t modulator, uint64_t connection)
+	{
+		if (!m_destinationsMenu)
+			return;
+		m_learnFor = modulator;
+		m_learnConnection = connection;
+		m_offered = m_destinations;
+		for (Json& each : modulatorDestinations(m_strings, m_types, m_modulators, modulator))
+			m_offered.push_back(std::move(each));
+		std::string rml;
+		// A connection's list has Learn Parameter (p. 1072); for a new one learn mode is on already (p. 1066).
+		if (connection != 0)
+			rml += R"(<menuitem action="learnDestination">)" + encode(m_strings.text("modulators.learn")) +
+				R"(</menuitem><menuseparator/>)";
+		size_t index = 0;
+		for (const Json& each : m_offered)
+		{
+			rml += R"(<menuitem action="destination" data-index=")";
+			rml += std::to_string(index++);
+			rml += R"(" data-i18n-user="">)";
+			rml += encode(each.at("name").get<std::string>());
+			rml += R"(</menuitem>)";
+		}
+		m_destinationsMenu->SetInnerRML(rml);
+		openMenu(
+			*m_destinationsMenu.get(), {anchor.GetAbsoluteLeft(), anchor.GetAbsoluteTop() + anchor.GetOffsetHeight()});
+	}
+
+	void ModulatorsPanel::learn(bool on)
+	{
+		if (on)
+			m_learn.start(m_track, [this](const Json& target) { assign(target); });
+		else
+			m_learn.stop();
+		Rml::ElementList buttons;
+		if (m_slots)
+			m_slots->QuerySelectorAll(buttons, ".modulator-add-connection, .connection-target");
+		for (Rml::Element* button : buttons)
+		{
+			const Rml::Element* row = button->Closest("[data-connection]");
+			const uint64_t connection = row == nullptr ? 0 : row->GetAttribute<uint64_t>("data-connection", 0);
+			setClass(button, "checked", on && idOf(*button) == m_learnFor && connection == m_learnConnection);
+		}
+	}
+
+	void ModulatorsPanel::assign(const Json& target)
+	{
+		learn(false);
+		if (m_learnConnection != 0)
+			send("modulator.setConnection", {{"connection", m_learnConnection}, {"target", target}});
+		else
+			send("modulator.connect", {{"modulator", m_learnFor}, {"target", target}, {"depth", 1.0}});
+	}
+
+	void ModulatorsPanel::openDestination(uint64_t connection)
+	{
+		for (const Json& modulator : m_modulators)
+			for (const Json& each : modulator.at("connections"))
+			{
+				if (each.at("id") != connection)
+					continue;
+				const Json& target = each.at("target");
+				const std::string type = target.at("type").get<std::string>();
+				if (type == "plugin" && m_actions.openEffect)
+					m_actions.openEffect(m_track, target.at("slot").get<uint64_t>());
+				else if (type == "modulator" && m_actions.openModulator)
+					m_actions.openModulator(m_track, target.at("modulator").get<uint64_t>());
+				else if (const auto channel = m_trackChannels.find(m_track);
+					type == "instrument" && m_actions.openInstrument && channel != m_trackChannels.end())
+					m_actions.openInstrument(channel->second);
+				return;
+			}
+	}
+
+	void ModulatorsPanel::showSources()
+	{
+		m_sources.clear();
+		std::vector<uint64_t> channels;
+		Rml::ElementList rows;
+		if (m_slots)
+			m_slots->QuerySelectorAll(rows, ".sidechain-source");
+		for (Rml::Element* row : rows)
+		{
+			const Json* modulator = modulatorById(idOf(*row));
+			const auto index = row->GetAttribute<size_t>("data-index", 0);
+			if (modulator == nullptr || index >= modulator->at("sideChain").size())
+				continue;
+			const auto channel = modulator->at("sideChain").at(index).at("channel").get<uint64_t>();
+			const auto type = m_channelTypes.find(channel);
+			const std::string id = type == m_channelTypes.end() ? std::string() : "trackType." + type->second.second;
+			setText(row->QuerySelector(".sidechain-type"), id.empty() ? id : m_strings.text(id));
+			if (Rml::Element* meter = row->QuerySelector(".sidechain-meter"))
+			{
+				m_sources.emplace_back(meter->GetObserverPtr(), channel);
+				channels.push_back(channel);
+			}
+		}
+		if (m_sources.empty())
+		{
+			m_meterWatch.reset(); // it keeps the shell stepping once a frame, so only while there are meters
+			m_meterChannels.reset();
+			return;
+		}
+		if (!m_meterWatch)
+		{
+			m_meterChannels = m_meters.show(); // before the watch, so that the reader reads first
+			m_meterWatch = m_binding.watch<std::vector<std::string>>(
+				m_root.get(), [this] { return readMeters(); },
+				[this](const std::vector<std::string>& levels) { showMeters(levels); });
+		}
+		*m_meterChannels = channels;
+		showMeters(readMeters()); // the watch shows only what changes
+	}
+
+	std::vector<std::string> ModulatorsPanel::readMeters() const
+	{
+		std::vector<std::string> levels;
+		for (const auto& source : m_sources)
+		{
+			const engine::LevelReading* level = m_meters.level(source.second);
+			float peak = 0.0F;
+			for (int channel = 0; level != nullptr && channel < level->channels; ++channel)
+				peak = std::max(peak, level->peak.at(static_cast<size_t>(channel)));
+			levels.push_back(meterValue(peak));
+		}
+		return levels;
+	}
+
+	void ModulatorsPanel::showMeters(const std::vector<std::string>& levels)
+	{
+		for (size_t i = 0; i < levels.size() && i < m_sources.size(); ++i)
+			if (Rml::Element* meter = m_sources[i].first.get())
+				meter->SetAttribute("value", levels[i]);
+	}
+
 	void ModulatorsPanel::ProcessEvent(Rml::Event& event)
 	{
 		const Rml::Element* target = event.GetTargetElement();
@@ -770,45 +1249,7 @@ namespace gnubase::ui
 			const auto name = actor->GetAttribute<Rml::String>("action", "");
 			if (name == "functions")
 			{
-				// The Functions menu of the modulator whose button this is (p. 1065): its presets are the ones read
-				// for its type.
-				m_menuFor = idOf(*actor);
-				const Json* modulator = nullptr;
-				for (const Json& each : m_modulators)
-					if (each.at("id").get<uint64_t>() == m_menuFor)
-						modulator = &each;
-				std::string rml;
-				const auto item = [&](const char* action, const char* textId, const char* tipId)
-				{
-					rml += std::string(R"(<menuitem action=")") + action + R"(" title=")" +
-						encode(m_strings.text(tipId)) + R"(">)" + encode(m_strings.text(textId)) + R"(</menuitem>)";
-				};
-				item("remove", "modulators.remove", "modulators.removeTip");
-				item("duplicate", "modulators.duplicate", "modulators.duplicateTip");
-				rml += R"(<menuseparator/>)";
-				item("savePreset", "modulators.savePreset", "modulators.savePresetTip");
-				item("saveDefaultPreset", "modulators.saveDefaultPreset", "modulators.saveDefaultPresetTip");
-				item("resetDefaultPreset", "modulators.resetDefaultPreset", "modulators.resetDefaultPresetTip");
-				item("removeDefaultPreset", "modulators.removeDefaultPreset", "modulators.removeDefaultPresetTip");
-				if (modulator != nullptr)
-				{
-					const auto found = m_presets.find(modulator->at("type").get<std::string>());
-					if (found != m_presets.end() && !found->second.empty())
-					{
-						rml += R"(<menuseparator/>)";
-						for (const Json& preset : found->second)
-							rml += std::string(R"(<menuitem action="loadPreset" data-name=")") +
-								encode(preset.at("name").get<std::string>()) + R"(">)" +
-								encode(preset.at("name").get<std::string>()) + R"(</menuitem>)";
-					}
-				}
-				if (m_functions)
-				{
-					m_functions->SetInnerRML(rml);
-					auto* anchor = const_cast<Rml::Element*>(actor);
-					openMenu(*m_functions.get(),
-						{anchor->GetAbsoluteLeft(), anchor->GetAbsoluteTop() + anchor->GetOffsetHeight()});
-				}
+				openFunctions(*const_cast<Rml::Element*>(actor));
 				return;
 			}
 			action(*const_cast<Rml::Element*>(actor), event);
@@ -823,37 +1264,29 @@ namespace gnubase::ui
 	{
 		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
+		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, target, event, answered()))
+			return;
 		if (name == "keep")
 		{
-			m_keep = !target.HasAttribute("checked");
-			if (m_keep)
-				m_track = m_followed != 0 ? m_followed : m_track;
-			else if (m_followed != 0)
+			m_keep = !target.HasAttribute("checked"); // the button checks itself after the click
+			if (m_followed != 0)
 				m_track = m_followed;
-			if (m_keep)
-				target.SetAttribute("checked", "");
-			else
-				target.RemoveAttribute("checked");
+			learn(false);
 			request();
 			m_destinationsKey.clear();
 			if (m_project != nullptr)
+			{
+				fillTracks(*m_project);
 				fillDestinations(*m_project);
+			}
+			showAutomation();
 		}
 		else if (name == "track")
 		{
 			const uint64_t chosen = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
 			// A fill of the list with the shown track sends the same change: not a choice.
-			if (chosen != 0 && chosen != m_track)
-			{
-				m_track = chosen;
-				m_keep = true; // choosing a track pins it
-				if (Rml::Element* keep = m_root->QuerySelector("#modulators-keep"))
-					keep->SetAttribute("checked", "");
-				request();
-				m_destinationsKey.clear();
-				if (m_project != nullptr)
-					fillDestinations(*m_project);
-			}
+			if (chosen != 0)
+				showTrack(chosen);
 		}
 		else if (name == "bypassAll")
 		{
@@ -866,7 +1299,7 @@ namespace gnubase::ui
 				commands.push_back(
 					{{"command", "modulator.set"}, {"parameters", {{"modulator", each.at("id")}, {"bypass", !all}}}});
 			send("history.transaction",
-				{{"description", "Bypass All Modulators of Track"}, {"commands", std::move(commands)}});
+				{{"description", m_strings.text("undo.bypassAllModulators")}, {"commands", std::move(commands)}});
 		}
 		else if (name == "removeAll")
 		{
@@ -897,6 +1330,51 @@ namespace gnubase::ui
 		else if (name == "remove")
 		{
 			send("modulator.remove", {{"modulator", m_menuFor}});
+		}
+		else if (name == "read" || name == "write")
+		{
+			switchAutomation(target);
+		}
+		else if (name == "window")
+		{
+			if (m_actions.moveModulators)
+				m_actions.moveModulators(!m_window);
+		}
+		else if (name == "openPanel")
+		{
+			m_actions.openModulator(m_track, m_menuFor);
+		}
+		else if (name == "replace")
+		{
+			// The modulator goes with its settings and connections, and one of the type takes its place (p. 1065).
+			size_t index = 0;
+			while (index < m_modulators.size() && m_modulators.at(index).at("id") != m_menuFor)
+				++index;
+			const Json type = target.GetAttribute<Rml::String>("data-type", "");
+			send("history.transaction",
+				{{"description", m_strings.text("undo.replaceModulator")},
+					{"commands",
+						Json::array({Json{{"command", "modulator.remove"}, {"parameters", {{"modulator", m_menuFor}}}},
+							Json{{"command", "modulator.add"},
+								{"parameters", {{"track", m_track}, {"type", type}, {"index", index}}}}})}});
+		}
+		else if (name == "move")
+		{
+			send("modulator.set", {{"modulator", m_menuFor}, {"index", target.GetAttribute<int>("data-index", 0)}});
+		}
+		else if (name == "copySettings")
+		{
+			if (const Json* copied = modulatorById(m_menuFor); copied != nullptr)
+				copiedSettings() = {{"type", copied->at("type")}, {"settings", settingsOf(*copied)}};
+		}
+		else if (name == "pasteSettings")
+		{
+			const Json* to = modulatorById(m_menuFor);
+			if (to == nullptr || copiedSettings().value("type", Json()) != to->at("type"))
+				return;
+			Json parameters = copiedSettings().at("settings");
+			parameters["modulator"] = m_menuFor;
+			send("modulator.set", std::move(parameters));
 		}
 		else if (name == "duplicate")
 		{
@@ -949,36 +1427,46 @@ namespace gnubase::ui
 			// A button's click: the pane's change builds the whole list of sources from it.
 			change(target, event);
 		}
-		else if (name == "removeConnection")
-		{
-			const Rml::Element* row = withAttribute(&target, "data-connection");
-			if (row != nullptr)
-				send("modulator.disconnect", {{"connection", row->GetAttribute<uint64_t>("data-connection", 0)}});
-		}
 		else if (name == "addConnection")
 		{
-			const Rml::Element* box = withAttribute(&target, "data-id");
-			if (box == nullptr)
-			{
-				return;
-			}
-			const auto id = box->GetAttribute<uint64_t>("data-id", 0);
-			const Rml::Element* select = m_slots->QuerySelector(
-				R"(div.modulator[data-id=")" + std::to_string(id) + R"("] select[action="destination"])");
-			const auto destination = select == nullptr
-				? 0
-				: std::strtoull(select->GetAttribute<Rml::String>("value", "0").c_str(), nullptr, 10);
-			if (select != nullptr && destination < m_destinations.size())
-				send("modulator.connect",
-					{{"modulator", id}, {"target", m_destinations.at(destination).at("target")}, {"depth", 1.0}});
+			// Learn mode is on until a destination is chosen or moved; another click cancels it (p. 1066).
+			const bool cancel = m_learn.active() && m_learnFor == modulator && m_learnConnection == 0;
+			if (!cancel)
+				openDestinations(target, modulator, 0);
+			learn(!cancel);
 		}
-		else if (name == "polarity" || name == "connectionBypass")
+		else if (name == "changeDestination" || name == "openDestination")
 		{
 			const Rml::Element* row = withAttribute(&target, "data-connection");
-			if (row != nullptr)
-				send("modulator.setConnection",
-					{{"connection", row->GetAttribute<uint64_t>("data-connection", 0)},
-						{name == "polarity" ? "bipolar" : "bypass", !target.HasAttribute("checked")}});
+			const uint64_t connection = row == nullptr ? 0 : row->GetAttribute<uint64_t>("data-connection", 0);
+			if (name == "openDestination")
+			{
+				openDestination(connection);
+				return;
+			}
+			learn(false);
+			openDestinations(target, modulator, connection);
+		}
+		else if (name == "learnDestination")
+		{
+			learn(true);
+		}
+		else if (name == "destination")
+		{
+			const auto index = target.GetAttribute<size_t>("data-index", 0);
+			if (index < m_offered.size())
+				assign(m_offered.at(index).at("target"));
+		}
+		else if (name == "sidechainEdit")
+		{
+			const Json* shown = modulatorById(modulator);
+			const Rml::Element* row = withAttribute(&target, "data-index");
+			const size_t index = row == nullptr ? 0 : row->GetAttribute<size_t>("data-index", 0);
+			if (shown == nullptr || index >= shown->at("sideChain").size())
+				return;
+			const auto source = m_channelTypes.find(shown->at("sideChain").at(index).at("channel").get<uint64_t>());
+			if (source != m_channelTypes.end())
+				m_actions.editChannel(source->second.first);
 		}
 	}
 
@@ -987,7 +1475,13 @@ namespace gnubase::ui
 		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		if (name == "parameter")
+		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, target, event, answered()))
+			return;
+		if (name == "value")
+		{
+			changeValue(target, event);
+		}
+		else if (name == "parameter")
 		{
 			const auto key = target.GetAttribute<Rml::String>("data-key", "");
 			if (modulator != 0 && !key.empty())
@@ -1013,27 +1507,16 @@ namespace gnubase::ui
 				for (const Json& each : m_modulators)
 					if (each.at("id").get<uint64_t>() == modulator && each.at("parameters").value(key, value) == value)
 						return; // the fill of the list echoing the shown value, not a change
+				const Json moved = {{"type", "modulator"}, {"modulator", modulator}, {"parameter", key}};
+				if (m_learn.active() && modulator != m_learnFor)
+					assign(moved);
+				if (m_connections != nullptr) // a control panel's, whose learn mode takes this modulator's
+					m_connections->moved(moved);
 				// A drag, wheel turns or held arrow keys are one undo step (the change's gesture), as in the insert
 				// rack.
 				sendStepped(gesture, m_steps + "modulator " + std::to_string(modulator) + " parameter " + key,
-					"Change Modulator Parameter", "modulator.set",
+					"undo.changeModulatorParameter", "modulator.set",
 					{{"modulator", modulator}, {"parameters", {{key, value}}}});
-			}
-		}
-		else if (name == "depth")
-		{
-			const Rml::Element* row = withAttribute(&target, "data-connection");
-			if (row != nullptr)
-			{
-				const auto connection = row->GetAttribute<uint64_t>("data-connection", 0);
-				const auto value = event.GetParameter<double>("value", 0.0);
-				for (const Json& each : m_modulators)
-					for (const Json& one : each.at("connections"))
-						if (one.at("id").get<uint64_t>() == connection && one.at("depth") == value)
-							return; // the fill of the field echoing the shown value, not a change
-				sendStepped(gesture, m_steps + "connection " + std::to_string(connection) + " depth",
-					"Change Modulation Depth", "modulator.setConnection",
-					{{"connection", connection}, {"depth", value}});
 			}
 		}
 		else if (name == "presetName")
@@ -1136,7 +1619,7 @@ namespace gnubase::ui
 				if (each.at("id").get<uint64_t>() == id)
 					each["sideChain"] = sideChain;
 			const std::string what = m_steps + "modulator " + std::to_string(id) + " sideChain " + name;
-			sendStepped(gesture, what, "Change Side-Chain Input", "modulator.set",
+			sendStepped(gesture, what, "undo.changeSideChainInput", "modulator.set",
 				{{"modulator", id}, {"sideChain", std::move(sideChain)}});
 		}
 		else if (name == "track" || name == "rename")

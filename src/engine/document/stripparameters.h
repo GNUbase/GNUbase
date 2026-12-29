@@ -71,6 +71,10 @@ namespace gnubase::engine
 			DecoderFollowHead = 99,
 			DecoderAzimuth = 100,
 			DecoderElevation = 101,
+			DecoderHeadTracking = 102,
+			DecoderYaw = 103,
+			DecoderPitch = 104,
+			DecoderRoll = 105,
 			DecoderHeadphones = 106,
 		};
 
@@ -104,7 +108,7 @@ namespace gnubase::engine
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
 	inline bool isSurroundDecoder(uint32_t id)
 	{
-		return id >= StripParameter::DecoderFlipLeftRight;
+		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderHeadphones;
 	}
 
 	// Whether a panner has a parameter: the surround panner its encoder settings and the Ambisonics decoder its decoder
@@ -125,7 +129,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 23> g_surroundFields = {
+	inline constexpr std::array<SurroundField, 27> g_surroundFields = {
 		{{StripParameter::SurroundFront, "front", &SurroundPan::front},
 			{StripParameter::SurroundHeight, "height", &SurroundPan::height},
 			{StripParameter::SurroundWidth, "width", &SurroundPan::width},
@@ -148,6 +152,10 @@ namespace gnubase::engine
 			{StripParameter::DecoderFollowHead, "decoderFollowHead", &SurroundPan::decoderFollowHead, true},
 			{StripParameter::DecoderAzimuth, "decoderAzimuth", &SurroundPan::decoderAzimuth},
 			{StripParameter::DecoderElevation, "decoderElevation", &SurroundPan::decoderElevation},
+			{StripParameter::DecoderHeadTracking, "decoderHeadTracking", &SurroundPan::decoderHeadTracking, true},
+			{StripParameter::DecoderYaw, "decoderYaw", &SurroundPan::decoderYaw},
+			{StripParameter::DecoderPitch, "decoderPitch", &SurroundPan::decoderPitch},
+			{StripParameter::DecoderRoll, "decoderRoll", &SurroundPan::decoderRoll},
 			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true}}};
 
 	// The field of a parameter id, or null.

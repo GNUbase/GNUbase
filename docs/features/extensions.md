@@ -94,7 +94,8 @@ Processes (`src/app/appextensions.cpp`):
 
 - An item for each installed extension (`ui::ExtensionsMenu`) activates it for the events and opens its editor. An event
   whose clip others play too gets a new version of it, so that only the selected events change. The engine decides that
-  (`sharedCopies: newVersion`), as inactive track versions and sampler tracks count too.
+  (`sharedCopies: newVersion`), as inactive track versions and sampler tracks count too. The events get it one after the
+  other, and the editor opens when all have it: an edit in it would make the next event's job fail.
 - Open Extension Editor, Make Extension Permanent and Remove Extension from Selected Events, with the key commands
   `audio.openExtension`, `audio.makeExtensionPermanent` and `audio.removeExtension`. Making it permanent changes the clip
   for every event that plays it (p. 705), unless the extension is also that of a track that plays the clip: then the
@@ -120,12 +121,13 @@ why in a dialog.
 - `tests/randomaccess_tests.cpp`: the ARA test plug-in ([README](../../tests/plugins/README.md)) through both adapters,
   in the test process and in host processes: opening, editing, saving, restoring and playing a file, a move to another
   process. The plug-in's ARA library checks every call of the host.
-- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension,
-  shared clips, saving and opening the project with and without the plug-in, and making the edits permanent; edits that
-  a lock or a frozen track refuses, or that come during a job; an editor opened right after another one of the clip,
-  after a crash, or for edits the plug-in doesn't take. An extension receives the full output of a length-changing
-  process and preserves its new length when applied, edited or removed. Track extensions: later events, shared clips,
-  parts, locks, saving, removing and making them permanent, and events that leave the track and come back.
+- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension
+  (a plug-in effect's process among them), shared clips, saving and opening the project with and without the plug-in,
+  and making the edits permanent; edits that a lock or a frozen track refuses, or that come during a job; an editor
+  opened right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension
+  receives the full output of a length-changing process and preserves its new length when applied, edited or removed.
+  Track extensions: later events, shared clips, parts, locks, saving, removing and making them permanent, and events
+  that leave the track and come back.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add Event,
   Remove Event and Open in Separate Window, and the question after a drag.
 - `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
