@@ -7,6 +7,7 @@
 #include "mcp/server.h"
 #include "mcp/transport.h"
 #include "platform/log.h"
+#include "scripting/controllerscripts.h"
 #include "scripting/runtime.h"
 
 #include <chrono>
@@ -139,6 +140,7 @@ namespace gnubase::app
 			return g_exitOk;
 		}
 
+		const scripting::ControllerScripts controllers(engine);
 		mcp::Server server(engine);
 		addScriptTool(server, engine);
 		if (options.transport == Transport::Stdio)

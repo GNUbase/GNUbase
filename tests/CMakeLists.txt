@@ -95,6 +95,7 @@ add_executable(gnubase-tests
 	controllerlanes_ui_tests.cpp
 	controllernames_tests.cpp
 	controllernames_ui_tests.cpp
+	controllersurfaces_tests.cpp
 	controlroom_tests.cpp
 	controlroom_ui_tests.cpp
 	converttracks_ui_tests.cpp

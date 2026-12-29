@@ -5163,8 +5163,9 @@ namespace gnubase::app
 
 	void AppUi::followGenericRemote()
 	{
-		m_genericRemote.push_back(
-			m_binding.on("genericRemote.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
+		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
+			m_genericRemote.push_back(
+				m_binding.on(event, [this](const engine::Event& command) { runRemoteCommand(command); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{
