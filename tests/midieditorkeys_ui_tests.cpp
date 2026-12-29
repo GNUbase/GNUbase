@@ -979,3 +979,157 @@ TEST_CASE("Shift+Delete in a MIDI editor leaves the project's selected tracks an
 	f.key("Shift+Delete"); // an empty track goes without a question
 	REQUIRE(f.app.waitUntil([&] { return tracks() == before - 1; }));
 }
+
+TEST_CASE("Link Project and Lower Zone Editor Cursors links the project window and the lower key editor", "[ui]")
+{
+	// Reference manual p. 89.
+	const Place place = GENERATE(Place{"lower", "key"}, Place{"lower", "drum"});
+	Fixture f(place);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-link-cursors").size() == 1; }));
+	CHECK_FALSE(f.has(".key-link-cursors", "checked"));
+	const auto quarters = [&]()
+	{
+		const Json attributes = f.elements(".key-editor-ruler ruler").at(0).at("attributes");
+		return std::pair<double, double>{
+			std::stod(attributes.at("start").get<std::string>()), std::stod(attributes.at("end").get<std::string>())};
+	};
+	// The project window shows 0.5 to 1.5 seconds: at 120 BPM quarters 1 to 3. Turning the link on takes that stretch
+	// to the lower editor.
+	f.display.zoomTo(0.5, 1.5);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of(f.root + ".key-link-cursors"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-link-cursors", "checked"); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = quarters();
+			return std::abs(from - 1.0) < 1e-3 && std::abs(to - 3.0) < 1e-3;
+		}));
+
+	// Zooming the lower editor moves the project window to the same stretch.
+	f.run("zoom.in");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = quarters();
+			const time::TempoMap& tempo = f.display.time().tempo;
+			const double start = tempo.toSeconds(std::llround(from * time::g_ticksPerQuarter));
+			const double end = tempo.toSeconds(std::llround(to * time::g_ticksPerQuarter));
+			return std::abs(f.display.view().start - start) < 1e-3 &&
+				std::abs(f.display.view().start + f.display.visibleLength() - end) < 1e-3;
+		}));
+
+	// Scrolling the project window moves the lower editor the same way.
+	f.display.scrollTo(0.4);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = quarters();
+			const time::TempoMap& tempo = f.display.time().tempo;
+			const auto start = static_cast<double>(tempo.toTicks(0.4));
+			const auto end = static_cast<double>(tempo.toTicks(0.4 + f.display.visibleLength()));
+			return std::abs(from - (start / time::g_ticksPerQuarter)) < 1e-3 &&
+				std::abs(to - (end / time::g_ticksPerQuarter)) < 1e-3;
+		}));
+
+	// The Edit command switches it off and on again; with it off the two views are independent.
+	f.run("edit.linkProjectCursors");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-link-cursors", "checked"); }));
+	const std::pair<double, double> stopped = quarters();
+	f.display.zoomTo(0.1, 0.3);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(quarters() == stopped);
+	f.run("edit.linkProjectCursors");
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-link-cursors", "checked"); }));
+
+	// Independent Track Loop turns it off and blocks it (p. 89).
+	f.app.call(
+		"editor.set", {{"editor", f.editor}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_bar}});
+	const auto linkDisabled = [&]
+	{
+		const Json found = f.elements(".key-link-cursors");
+		return found.size() == 1 && found.at(0).at("attributes").contains("disabled");
+	};
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-link-cursors", "checked") && linkDisabled(); }));
+	CHECK(!f.app.keys().canRun("edit.linkProjectCursors", f.shownWindow(), f.zone()));
+	f.app.call("editor.set", {{"editor", f.editor}, {"trackLoop", false}});
+	REQUIRE(f.app.waitUntil([&] { return !linkDisabled(); }));
+	f.click(of(f.root + ".key-link-cursors"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-link-cursors", "checked"); }));
+	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("a linked lower key editor leaves the project window's view alone when it shows or changes a part", "[ui]")
+{
+	// Reference manual p. 89: the project window is where the user works, so selecting another part in it, or moving
+	// or lengthening the part the editor shows, leaves the project window's view where it is. The editor takes the
+	// project window's stretch as far as its part allows.
+	Fixture f(Place{"lower", "key"});
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", false}});
+	const uint64_t second = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t another = f.app.call("midiPart.add", {{"track", second}, {"position", 2 * g_bar}, {"length", g_bar}})
+								 .at("part")
+								 .at("id")
+								 .get<uint64_t>();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json parts = f.display.project().value("midiParts", Json::array());
+			return std::any_of(parts.begin(), parts.end(), [&](const Json& part) { return part.at("id") == another; });
+		}));
+	// The project window shows 12 seconds: much more than any part's 2.
+	f.display.zoomTo(0.0, 12.0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto projectView = [&]()
+	{ return std::pair<double, double>{f.display.view().start, f.display.visibleLength()}; };
+	const auto quarters = [&]()
+	{
+		const Json attributes = f.elements(".key-editor-ruler ruler").at(0).at("attributes");
+		return std::pair<double, double>{
+			std::stod(attributes.at("start").get<std::string>()), std::stod(attributes.at("end").get<std::string>())};
+	};
+	const auto editorShows = [&](double from, double to)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				const auto [start, end] = quarters();
+				return std::abs(start - from) < 1e-3 && std::abs(end - to) < 1e-3;
+			});
+	};
+	const auto projectStays = [&](const std::pair<double, double>& project)
+	{
+		const auto [start, length] = projectView();
+		return std::abs(start - project.first) < 1e-3 && std::abs(length - project.second) < 1e-3;
+	};
+	REQUIRE(editorShows(0.0, 4.0));
+	f.click(of(f.root + ".key-link-cursors"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-link-cursors", "checked"); }));
+	REQUIRE(editorShows(0.0, 4.0));
+	const std::pair<double, double> project = projectView();
+	REQUIRE(std::abs(project.first) < 1e-3);
+	REQUIRE(std::abs(project.second - 12.0) < 1e-3);
+	REQUIRE(projectStays(project));
+
+	// Selecting another part shows it, without the project window zooming in to it.
+	f.display.select({another});
+	REQUIRE(editorShows(8.0, 12.0));
+	REQUIRE(projectStays(project));
+
+	// Moving the part in the project window leaves the project window where it is.
+	f.app.call("event.move", {{"events", {another}}, {"ticks", -2 * g_bar}});
+	REQUIRE(editorShows(0.0, 4.0));
+	REQUIRE(projectStays(project));
+
+	// Lengthening it past the project window's stretch still shows the project window's stretch.
+	f.app.call("event.resize", {{"events", {another}}, {"edge", "end"}, {"ticks", 40 * g_quarter}});
+	REQUIRE(editorShows(0.0, 24.0));
+	REQUIRE(projectStays(project));
+}
+
+TEST_CASE("the editor window's key editor has no link cursor button", "[ui]")
+{
+	Fixture f(Place{"window", "key"});
+	CHECK(f.elements(".key-link-cursors").empty());
+}

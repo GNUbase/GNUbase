@@ -85,6 +85,12 @@ namespace gnubase::ui
 		}
 		// How the audio part editor opens an event in the sample editor (AudioPartEditor), before the editor shows.
 		void setSampleEditorOpener(std::function<void(uint64_t)> open) { m_openSample = std::move(open); }
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
+		// switches it, changed runs when the editor's zoom or scroll moved the stretch shown, and shown runs after
+		// the editor shows its parts, so that the project window's stretch can be applied to them.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed,
+			std::function<void()> shown);
+		void refreshLinkCursors();
 		// The list editor, of an EditorPart::Editor while it shows the list editor.
 		ListEditor* listEditor() { return m_list.get(); }
 		// The audio part editor, of an EditorPart::Editor while it shows audio parts.
@@ -159,6 +165,10 @@ namespace gnubase::ui
 		std::function<int64_t()> m_playbackPosition;
 		std::function<void(const std::string&, Rml::Element*)> m_commandRunner;
 		std::function<void(uint64_t)> m_openSample;
+		std::function<bool()> m_linkOn;
+		std::function<void()> m_linkToggle;
+		std::function<void()> m_linkChanged;
+		std::function<void()> m_linkShown;
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();

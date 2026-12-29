@@ -188,6 +188,11 @@ namespace gnubase::engine::plugins
 		}
 	}
 
+	bool HostManager::onJobThread() const
+	{
+		return std::this_thread::get_id() == m_jobThreadId;
+	}
+
 	std::future<void> HostManager::run(std::function<void()> job)
 	{
 		auto promise = std::make_shared<std::promise<void>>();
