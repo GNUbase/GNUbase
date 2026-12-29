@@ -62,7 +62,8 @@ namespace gnubase::engine
 			Json state = playDefaults("mix");
 			state.update({{"enabled", false}, {"dim", false}, {"dimLevel", -30.0}, {"referenceLevel", 0.0},
 				{"listen", true}, {"listenMode", "afl"}, {"monitor", 1}, {"talkDim", -20.0}, {"dimCues", false},
-				{"autoDisableTalkback", "off"}, {"cues", Json::object()}});
+				{"autoDisableTalkback", "off"}, {"soloLeftRight", false}, {"soloFront", false}, {"soloSurround", false},
+				{"soloLfe", false}, {"soloCenter", false}, {"soloSurroundFront", false}, {"cues", Json::object()}});
 			for (const ChannelType& type : g_types)
 				state[type.list] = Json::array();
 			for (size_t slot = 1; slot <= g_maxCueMixes; ++slot)
@@ -78,6 +79,8 @@ namespace gnubase::engine
 				channel.update(playDefaults("mix"));
 				channel["listen"] = false;
 			}
+			else if (std::string(type.type) == "monitor")
+				channel["downmix"] = {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"gain", 0.0}};
 			return channel;
 		}
 
@@ -96,7 +99,16 @@ namespace gnubase::engine
 				for (Json& channel : state[type.list])
 				{
 					Json whole = channelDefaults(type);
-					whole.update(channel);
+					if (whole.contains("downmix"))
+					{
+						Json downmix = whole.at("downmix");
+						if (channel.contains("downmix") && channel.at("downmix").is_object())
+							downmix.update(channel.at("downmix"));
+						whole.update(channel);
+						whole["downmix"] = std::move(downmix);
+					}
+					else
+						whole.update(channel);
 					channel = std::move(whole);
 				}
 			return state;
@@ -150,7 +162,9 @@ namespace gnubase::engine
 					{{"type", "integer"}, {"minimum", 1},
 						{"maximum", static_cast<int>(ControlRoomRouting::g_monitors)}}},
 				{"talkDim", range(-144, 0)}, {"dimCues", boolean()},
-				{"autoDisableTalkback", {{"type", "string"}, {"enum", {"off", "recording", "playback"}}}}});
+				{"autoDisableTalkback", {{"type", "string"}, {"enum", {"off", "recording", "playback"}}}},
+				{"soloLeftRight", boolean()}, {"soloFront", boolean()}, {"soloSurround", boolean()},
+				{"soloLfe", boolean()}, {"soloCenter", boolean()}, {"soloSurroundFront", boolean()}});
 			return properties;
 		}
 
@@ -161,13 +175,22 @@ namespace gnubase::engine
 			return properties;
 		}
 
+		Json downmixSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"centerLevel", range(-144, 12)}, {"lfeLevel", range(-144, 12)},
+						{"surroundLevel", range(-144, 12)}, {"gain", range(-144, 12)}}},
+				{"additionalProperties", false}};
+		}
+
 		Json channelSchema()
 		{
 			Json properties = playSchema();
 			properties.update({{"name", {{"type", "string"}, {"minLength", 1}}},
 				{"format", {{"type", "string"}, {"enum", formatNames()}}},
 				{"ports", {{"type", "array"}, {"items", {{"type", "string"}}}}}, {"gain", range(-24, 24)},
-				{"phase", boolean()}, {"listen", boolean()}});
+				{"phase", boolean()}, {"listen", boolean()}, {"downmix", downmixSchema()}});
 			return properties;
 		}
 
@@ -192,6 +215,159 @@ namespace gnubase::engine
 		ChannelFormat formatOf(const Json& channel)
 		{
 			return formatFromName(channel.at("format").get<std::string>()).value_or(ChannelFormat::Stereo);
+		}
+
+		// The Channels section's speaker solos (reference manual pp. 524-525, 834).
+		struct Solo
+		{
+			bool leftRight = false;
+			bool front = false;
+			bool surround = false;
+			bool lfe = false;
+			bool center = false;
+			bool surroundFront = false;
+
+			bool any() const { return leftRight || front || surround || lfe || surroundFront; }
+		};
+
+		Solo soloOf(const Json& state)
+		{
+			return {state.value("soloLeftRight", false), state.value("soloFront", false),
+				state.value("soloSurround", false), state.value("soloLfe", false), state.value("soloCenter", false),
+				state.value("soloSurroundFront", false)};
+		}
+
+		bool isLeftRight(Speaker speaker)
+		{
+			return speaker == Speaker::L || speaker == Speaker::R;
+		}
+
+		bool isFront(Speaker speaker)
+		{
+			return speaker == Speaker::M || speaker == Speaker::L || speaker == Speaker::R || speaker == Speaker::C;
+		}
+
+		bool isSurround(Speaker speaker)
+		{
+			switch (speaker)
+			{
+			case Speaker::Ls:
+			case Speaker::Rs:
+			case Speaker::Cs:
+			case Speaker::Sl:
+			case Speaker::Sr:
+			case Speaker::Tfl:
+			case Speaker::Tfr:
+			case Speaker::Tbl:
+			case Speaker::Tbr:
+			case Speaker::Tsl:
+			case Speaker::Tsr:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		bool isSoloed(Speaker speaker, const Solo& solo)
+		{
+			return (solo.leftRight && isLeftRight(speaker)) || (solo.front && isFront(speaker)) ||
+				((solo.surround || solo.surroundFront) && isSurround(speaker)) || (solo.lfe && speaker == Speaker::Lfe);
+		}
+
+		// The gains of the control room channel's main mix input while the speaker solos are on: the soloed speakers
+		// alone, all of them in the center, or the surround ones on the front speakers. The surround channels fold onto
+		// the front speaker on their side at -6.02 dB (reference manual pp. 524-525, 834).
+		std::vector<float> soloGains(ChannelFormat format, const Solo& solo)
+		{
+			const std::vector<Speaker>& layout = speakers(format);
+			const size_t count = layout.size();
+			std::vector<float> gains(count * count, 0.0f);
+			if (count == 0)
+				return gains;
+			if (ambisonicsOrder(format) > 0)
+			{
+				for (size_t c = 0; c < count; ++c)
+					gains[(c * count) + c] = 1.0f;
+				return gains;
+			}
+			constexpr size_t none = static_cast<size_t>(-1);
+			const auto indexOf = [&layout](Speaker speaker)
+			{
+				const auto found = std::find(layout.begin(), layout.end(), speaker);
+				return found == layout.end() ? none : static_cast<size_t>(found - layout.begin());
+			};
+			const size_t center = indexOf(Speaker::C);
+			const size_t left = indexOf(Speaker::L);
+			const size_t right = indexOf(Speaker::R);
+			const float minus3 = static_cast<float>(std::sqrt(0.5));
+			for (size_t c = 0; c < count; ++c)
+			{
+				const Speaker speaker = layout[c];
+				if (!isSoloed(speaker, solo))
+					continue;
+				if (solo.center)
+				{
+					if (center != none)
+						gains[(center * count) + c] += 1.0f;
+					else if (left != none && right != none)
+					{
+						gains[(left * count) + c] += minus3;
+						gains[(right * count) + c] += minus3;
+					}
+					else
+						gains[(c * count) + c] += 1.0f;
+				}
+				else if (solo.surroundFront && isSurround(speaker))
+				{
+					const bool leftSide = speaker == Speaker::Ls || speaker == Speaker::Sl || speaker == Speaker::Tfl ||
+						speaker == Speaker::Tbl || speaker == Speaker::Tsl;
+					const bool rightSide = speaker == Speaker::Rs || speaker == Speaker::Sr ||
+						speaker == Speaker::Tfr || speaker == Speaker::Tbr || speaker == Speaker::Tsr;
+					if (leftSide && left != none)
+						gains[(left * count) + c] += 0.5f;
+					else if (rightSide && right != none)
+						gains[(right * count) + c] += 0.5f;
+					else if (speaker == Speaker::Cs && left != none && right != none)
+					{
+						gains[(left * count) + c] += 0.5f * minus3;
+						gains[(right * count) + c] += 0.5f * minus3;
+					}
+					else
+						gains[(c * count) + c] += 1.0f;
+				}
+				else
+					gains[(c * count) + c] += 1.0f;
+			}
+			return gains;
+		}
+
+		// The gains of a monitor's conversion from the main mix's format, with its downmix preset's levels on the
+		// center, LFE and surround channels and its gain on all of them (reference manual pp. 526, 834-835).
+		std::vector<float> monitorGains(ChannelFormat from, ChannelFormat to, double centerGain, const Json& downmix)
+		{
+			std::vector<float> gains = conversionGains(from, to, centerGain);
+			const size_t sources = static_cast<size_t>(channelCount(from));
+			const size_t targets = static_cast<size_t>(channelCount(to));
+			if (sources == 0 || targets == 0)
+				return gains;
+			const float global = gainOf(downmix.at("gain"));
+			const float center = global * gainOf(downmix.at("centerLevel"));
+			const float lfe = global * gainOf(downmix.at("lfeLevel"));
+			const float surround = global * gainOf(downmix.at("surroundLevel"));
+			const std::vector<Speaker>& layout = speakers(from);
+			for (size_t c = 0; c < sources; ++c)
+			{
+				float factor = global;
+				if (layout[c] == Speaker::C)
+					factor = center;
+				else if (layout[c] == Speaker::Lfe)
+					factor = lfe;
+				else if (isSurround(layout[c]))
+					factor = surround;
+				for (size_t t = 0; t < targets; ++t)
+					gains[(t * sources) + c] *= factor;
+			}
+			return gains;
 		}
 
 		// out += in, at a gain that glides over the block.
@@ -238,9 +414,17 @@ namespace gnubase::engine
 		m_preFader.store(m_state.at("listenMode") == "pfl", std::memory_order_relaxed);
 		Json routed = {{"enabled", m_state.at("enabled")}, {"listenMode", m_state.at("listenMode")},
 			{"phonesPreview", m_phonesPreview}};
+		for (const char* field :
+			{"soloLeftRight", "soloFront", "soloSurround", "soloLfe", "soloCenter", "soloSurroundFront"})
+			routed[field] = m_state.at(field);
 		for (const ChannelType& type : g_types)
 			for (const Json& channel : m_state.at(type.list))
-				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
+			{
+				Json entry = {{"format", channel.at("format")}, {"ports", channel.at("ports")}};
+				if (std::string(type.type) == "monitor")
+					entry["downmix"] = channel.at("downmix");
+				routed[type.list].push_back(std::move(entry));
+			}
 		if (routed != m_routed)
 		{
 			m_routed = std::move(routed);
@@ -428,13 +612,16 @@ namespace gnubase::engine
 		for (size_t c = 0; c < room; ++c)
 			channels[c] = static_cast<int>(c);
 		routing->channel = output(std::move(channels), formats[0]);
+		if (const Solo solo = soloOf(m_state); solo.any())
+			if (std::vector<float> gains = soloGains(formats[0], solo); !gains.empty())
+				routing->channel.sources[0] = std::move(gains);
 		routing->room.resize(room * blockSize);
 		for (size_t c = 0; c < room; ++c)
 			routing->roomAudio.push_back(routing->room.data() + (c * blockSize));
 		for (const Json& monitor : m_state.at("monitors"))
 		{
-			routing->monitors.push_back(
-				{ports(monitor, outputs), conversionGains(formats[0], formatOf(monitor), centerGain)});
+			routing->monitors.push_back({ports(monitor, outputs),
+				monitorGains(formats[0], formatOf(monitor), centerGain, monitor.at("downmix"))});
 			taking(routing->monitors.back().ports);
 			routing->monitoring = true;
 		}
@@ -695,7 +882,10 @@ namespace gnubase::engine
 				"switches the talkback on, for this session only: the talkback channel plays on the cue channels that "
 				"have it, and the control room channel and the phones are turned down by talkDim, with dimCues the "
 				"cue channels too. autoDisableTalkback silences it during recording, or during playback and recording "
-				"(playback). With save false the change is not written to the user settings yet, for the steps of a "
+				"(playback). soloLeftRight, soloFront, soloSurround and soloLfe solo those speakers of the main mix; "
+				"soloCenter puts the soloed speakers on the center channel (or equally on left and right), and "
+				"soloSurroundFront folds the surround channels onto the front speakers (reference manual "
+				"pp. 524-525). With save false the change is not written to the user settings yet, for the steps of a "
 				"drag, whose last one saves. Returns the control room and announces it as controlRoom.changed.",
 				schema(std::move(room), Json::array()), result, false},
 			[this, &engine](CommandContext& context)
@@ -754,7 +944,9 @@ namespace gnubase::engine
 				"the metronome's click on them. type cue changes how the cue mix in the slot number is heard: on, "
 				"source (its cue mix by default), level, talkback, whether the talkback plays there, and "
 				"talkbackLevel, "
-				"as well as click with clickLevel and clickPan. A format with another number of channels clears the "
+				"as well as click with clickLevel and clickPan. A monitor also has downmix, its downmix preset: "
+				"centerLevel, lfeLevel and surroundLevel in dB on those channels of the main mix as it downmixes to "
+				"the monitor's format, and gain over all of them. A format with another number of channels clears the "
 				"ports. save is as in controlRoom.set.",
 				schema(std::move(changes), {"type"}), result, false},
 			[this, &engine](CommandContext& context)
@@ -860,7 +1052,22 @@ namespace gnubase::engine
 			throw CommandError("a " + kind + " channel has no listen");
 		if (type.format != nullptr && parameters.value("format", std::string(type.format)) != type.format)
 			throw CommandError(std::string("the ").append(kind).append(" channel is ").append(type.format));
-		take(channel, parameters, channelSchema());
+		if (parameters.contains("downmix") && kind != "monitor")
+			throw CommandError("a " + kind + " channel has no downmix");
+		Json given = parameters;
+		if (parameters.contains("downmix"))
+			given.erase("downmix");
+		take(channel, given, channelSchema());
+		if (parameters.contains("downmix"))
+		{
+			Json& downmix = channel["downmix"];
+			for (const auto& item : parameters.at("downmix").items())
+			{
+				if (!downmix.contains(item.key()))
+					throw CommandError("a monitor channel's downmix has no " + item.key());
+				downmix[item.key()] = item.value();
+			}
+		}
 		const auto channels = static_cast<size_t>(channelCount(formatOf(channel)));
 		if (!parameters.contains("ports"))
 		{
