@@ -1511,6 +1511,8 @@ TEST_CASE("an effect dropped over the track list under a minimized mixer window 
 	f.app.shell().step(std::chrono::milliseconds(0));
 	f.app.shell().minimize(mixer);
 	f.app.shell().step(std::chrono::milliseconds(0));
+	if (!f.app.shell().covered(mixer, {static_cast<int>(screenX), static_cast<int>(screenY), 1, 1}))
+		SKIP("this window system cannot minimize windows");
 
 	const size_t tracks = f.project().at("tracks").size();
 	f.dropAt(effectName, {"", 0, inProject});
