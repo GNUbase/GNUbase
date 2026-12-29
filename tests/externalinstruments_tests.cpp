@@ -103,6 +103,7 @@ namespace
 				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
 				{
 					std::vector<int> bytes;
+					bytes.reserve(message.size);
 					for (size_t i = 0; i < message.size; ++i)
 						bytes.push_back(message.bytes[i]);
 					const std::scoped_lock lock(mutex);
@@ -194,7 +195,7 @@ namespace
 		}
 
 		// Waits until ready holds, at most 10 s.
-		bool waitUntil(const std::function<bool()>& ready)
+		static bool waitUntil(const std::function<bool()>& ready)
 		{
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			for (;;)
