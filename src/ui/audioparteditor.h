@@ -222,7 +222,7 @@ namespace gnubase::ui
 		std::pair<double, double> displayPoint(Rml::Vector2f mouse) const;
 		double displayWidthDp() const;
 		int64_t curveFrameFor(const Event& event, double x, double width) const;
-		double curveVolumeFor(const Event& event, double y) const;
+		static double curveVolumeFor(const Event& event, double y);
 		void curveDown(const Event& pressed, bool ctrl);
 		void curveMove(Rml::Vector2f mouse);
 		void drawCurveTo(const Event& event, double x, double y, bool release);

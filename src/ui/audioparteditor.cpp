@@ -486,7 +486,7 @@ namespace gnubase::ui
 		if (tool != m_tool && (rectangleGesture() || m_gesture == Gesture::Range || m_gesture == Gesture::Curve))
 			cancel();
 		// Choosing another tool keeps the selection the range made (p. 286) and ends the range.
-		if (m_range && tool != AudioPartTool::RangeSelection && !(tool == AudioPartTool::ObjectSelection && m_combine))
+		if (m_range && tool != AudioPartTool::RangeSelection && (tool != AudioPartTool::ObjectSelection || !m_combine))
 		{
 			m_range.reset();
 			renderRange();
@@ -527,7 +527,9 @@ namespace gnubase::ui
 			setTool(g_tools[(at + (name == "next" ? 1 : count - 1)) % count].first);
 		}
 		else if (const std::optional<AudioPartTool> tool = audioPartToolFromName(name))
+		{
 			setTool(*tool);
+		}
 	}
 
 	void AudioPartEditor::toggleCombineSelection()
@@ -1410,7 +1412,7 @@ namespace gnubase::ui
 		}
 		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
 		updateRange(m_draggedTo);
-		const Range range = *m_range;
+		const Range range = m_range.value();
 		std::vector<uint64_t> ids;
 		for (const Event& each : m_events)
 		{
@@ -1431,7 +1433,7 @@ namespace gnubase::ui
 	{
 		auto* lines = dynamic_cast<FadeLines*>(m_volumeElement.get());
 		Rml::Element* root = m_root.get();
-		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		const Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
 		if (lines == nullptr || display == nullptr)
 			return;
 		const double width = displayWidthDp();
@@ -1521,7 +1523,7 @@ namespace gnubase::ui
 		return std::clamp(frame, event.offset, event.offset + event.length);
 	}
 
-	double AudioPartEditor::curveVolumeFor(const Event& event, double y) const
+	double AudioPartEditor::curveVolumeFor(const Event& event, double y)
 	{
 		const double bottom = (event.lane + 1) * g_laneHeight;
 		const double fraction = std::clamp((bottom - y) / g_laneHeight, 0.0, 1.0);
@@ -1548,7 +1550,9 @@ namespace gnubase::ui
 			m_curvePreview = drawnCurve(pressed);
 		}
 		else if (m_curvePoint && *m_curvePoint < m_curveBase.size())
+		{
 			m_curveOriginDp = curvePointDp(pressed, m_curveBase[*m_curvePoint], width).value_or(m_curvePressDp);
+		}
 		else
 		{
 			m_curveOriginDp = m_curvePressDp;
@@ -1643,7 +1647,9 @@ namespace gnubase::ui
 				m_curvePreview[*m_curvePoint] = moved;
 			}
 			else
+			{
 				m_curvePreview.push_back(moved);
+			}
 			std::stable_sort(m_curvePreview.begin(), m_curvePreview.end(),
 				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
 		}
@@ -1672,7 +1678,9 @@ namespace gnubase::ui
 				curve = m_curvePreview;
 			}
 			else
+			{
 				curve = m_curvePoint ? m_curveBase : m_curvePreview;
+			}
 		}
 		const bool changed = curve != m_curveBase;
 		m_curveEvent = 0;
