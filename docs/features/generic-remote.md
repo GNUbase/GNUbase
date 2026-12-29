@@ -126,9 +126,9 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
 - **Controller surfaces** ([controller-surfaces.md](controller-surfaces.md)) are the other way to use a MIDI controller:
   a Lua script describes the device, and its controls have mapping pages. They follow the focused track of
   `genericRemote.focus` too.
-- **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
-  protocols (the Mackie Control's devices, channel set, faders, V-pots, channel and transport buttons are in
-  [mackie-control.md](mackie-control.md)). Transmit shows nothing for Control Room functions.
+- **Not yet:** the Mackie Control and HUI protocols (the Mackie Control's devices, channel set, faders, V-pots, channel
+  and transport buttons are in [mackie-control.md](mackie-control.md)). Transmit shows nothing for Control Room
+  functions. The Remote Control Editor is in [remote-control-editor.md](remote-control-editor.md).
 - **Tests:** `tests/genericremote_tests.cpp` covers saving and checking the setup, one saved before the output, every
   status, the flags, banks and commands, learning, RPN and NRPN, the MIDI input through the dummy backend, the feedback
   on a dummy MIDI output (busses, MIDI tracks, transport and metronome buttons, changes, undo, the focused track,

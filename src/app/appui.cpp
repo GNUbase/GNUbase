@@ -20,6 +20,7 @@
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
+#include "ui/videoplayer.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -448,16 +449,25 @@ namespace gnubase::app
 				nullptr},
 			// The tools (docs/features/tools.md), with the reference's keys (manual p. 1569).
 			{"tool.objectSelection",
-				"Chooses the object selection tool in the project window or the focused key or drum editor.", "1"},
+				"Chooses the object selection tool in the project window or the focused key, drum or audio part "
+				"editor.",
+				"1"},
 			{"tool.rangeSelection",
-				"Chooses the range selection tool in the project window or the focused key or drum editor.", "2"},
-			{"tool.split", "Chooses the split tool in the project window or the focused key or drum editor.", "3"},
-			{"tool.glue", "Chooses the glue tool in the project window or the focused key or drum editor.", "4"},
-			{"tool.erase", "Chooses the erase tool in the project window or the focused key or drum editor.", "5"},
-			{"tool.zoom", "Chooses the zoom tool in the project window or the focused key or drum editor.", "6"},
-			{"tool.mute", "Chooses the mute tool in the project window or the focused key or drum editor.", "7"},
-			{"tool.draw", "Chooses the draw tool in the project window or the focused key or drum editor.", "8"},
-			{"tool.play", "Chooses the play tool in the project window.", "9"},
+				"Chooses the range selection tool in the project window or the focused key, drum or audio part editor.",
+				"2"},
+			{"tool.split",
+				"Chooses the split tool in the project window or the focused key, drum or audio part editor.", "3"},
+			{"tool.glue", "Chooses the glue tool in the project window or the focused key, drum or audio part editor.",
+				"4"},
+			{"tool.erase",
+				"Chooses the erase tool in the project window or the focused key, drum or audio part editor.", "5"},
+			{"tool.zoom", "Chooses the zoom tool in the project window or the focused key, drum or audio part editor.",
+				"6"},
+			{"tool.mute", "Chooses the mute tool in the project window or the focused key, drum or audio part editor.",
+				"7"},
+			{"tool.draw", "Chooses the draw tool in the project window or the focused key, drum or audio part editor.",
+				"8"},
+			{"tool.play", "Chooses the play tool in the project window or the audio part editor.", "9"},
 			{"tool.line", "Chooses the line tool in the project window or the focused key or drum editor.", nullptr},
 			{"tool.comp", "Chooses the comp tool in the project window.", nullptr},
 			{"tool.timeWarp", "Chooses the time warp tool in the project window or the focused key or drum editor.",
@@ -883,6 +893,13 @@ namespace gnubase::app
 		}
 		document->SetAttribute("channel", std::to_string(channel));
 		document->SetAttribute("window", std::to_string(window.id()));
+		if (m_eventDisplay != nullptr && m_eventDisplay->project().is_object())
+			for (const engine::Json& track : m_eventDisplay->project().value("tracks", engine::Json::array()))
+				if (Rml::Element* place = document->GetElementById("instrument-modulation");
+					place != nullptr && track.value("channel", uint64_t{0}) == channel)
+					m_instrumentModulation[window.id()] =
+						std::make_unique<ui::ModulationConnections>(m_binding, m_strings, *place, modulatorActions(),
+							track.at("id").get<uint64_t>(), channel, engine::Json{{"type", "instrument"}});
 		if (Rml::Element* received = document->GetElementById("instrument-received"))
 			received->SetAttribute("channel", std::to_string(channel));
 		document->Show();
@@ -896,6 +913,110 @@ namespace gnubase::app
 					lights.erase(std::remove(lights.begin(), lights.end(), nullptr), lights.end());
 					return lights;
 				});
+	}
+
+	ui::ModulatorActions AppUi::modulatorActions()
+	{
+		// Each later in the step: the click may be in a window or panel that it closes or makes anew.
+		ui::ModulatorActions actions;
+		actions.openModulator = [this](uint64_t track, uint64_t modulator)
+		{ m_shell.post([this, track, modulator] { openModulatorPanel(track, modulator); }); };
+		actions.openEffect = [this](uint64_t track, uint64_t slot)
+		{ m_shell.post([this, track, slot] { openEffectPanel(track, slot); }); };
+		actions.openInstrument = [this](uint64_t channel)
+		{ m_shell.post([this, channel] { editInstrument(channel); }); };
+		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		actions.showModulators = [this](uint64_t track)
+		{
+			m_shell.post(
+				[this, track]
+				{
+					m_docking.open("modulators");
+					// The tab follows the selection. If another track is pinned, that one's stay (p. 1073).
+					const std::shared_ptr<ui::ModulatorsPanel> panel = m_modulators.lock();
+					if (m_trackList == nullptr || (panel != nullptr && panel->pinned()))
+						return;
+					const std::vector<uint64_t> selected = m_trackList->selection();
+					if (selected.empty() || selected.front() != track)
+						m_trackList->select({track});
+				});
+		};
+		actions.moveModulators = [this](bool window)
+		{
+			m_shell.post(
+				[this, window]
+				{
+					m_docking.setFloating("modulators", window);
+					m_docking.open("modulators");
+				});
+		};
+		return actions;
+	}
+
+	void AppUi::openEffectPanel(uint64_t track, uint64_t slot)
+	{
+		const engine::Json slots = m_eventDisplay == nullptr || !m_eventDisplay->project().is_object()
+			? engine::Json::array()
+			: m_eventDisplay->project().value("slots", engine::Json::array());
+		for (const engine::Json& each : slots)
+			if (each.value("id", uint64_t{0}) == slot)
+			{
+				if (engine::isPluginId(each.value("plugin", std::string())))
+					openEditor(slot, track);
+				else
+					openGenericPanel(slot, track);
+				return;
+			}
+	}
+
+	void AppUi::openModulatorPanel(uint64_t track, uint64_t modulator)
+	{
+		for (const auto& [id, panel] : m_modulatorPanels)
+			if (panel.first == modulator && m_shell.find(id) != nullptr)
+			{
+				m_shell.raise(id);
+				return;
+			}
+		ui::WindowSpec spec;
+		spec.title = m_strings.text("modulatorPanel.title");
+		spec.size = {440, 480};
+		spec.hidden = m_hidden;
+		const ui::Window& window = m_shell.open(spec);
+		Rml::ElementDocument* document =
+			window.context().LoadDocument((m_resources / "ui" / "modulator-panel.rml").generic_u8string());
+		Rml::Element* root = document != nullptr ? document->GetElementById("modulator-panel-content") : nullptr;
+		if (root == nullptr)
+		{
+			m_shell.close(window.id());
+			throw std::runtime_error("cannot load the modulator control panel");
+		}
+		m_modulatorPanels[window.id()] = {modulator,
+			std::make_unique<ui::ModulatorsPanel>(
+				m_binding, m_strings, m_meters, *root, modulatorActions(), true, track, modulator)};
+		document->Show();
+	}
+
+	void AppUi::updateModulators(uint64_t track)
+	{
+		const auto update = [this, track](ui::ModulatorsPanel& panel)
+		{ panel.update(track, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read()); };
+		if (const std::shared_ptr<ui::ModulatorsPanel> modulators = m_modulators.lock())
+			update(*modulators);
+		for (auto each = m_modulatorPanels.begin(); each != m_modulatorPanels.end();)
+		{
+			const bool open = m_shell.find(each->first) != nullptr;
+			if (open && !each->second.second->gone())
+			{
+				update(*each->second.second);
+				++each;
+				continue;
+			}
+			if (open)
+				m_shell.post([this, window = each->first] { m_shell.close(window); });
+			each = m_modulatorPanels.erase(each);
+		}
+		for (auto each = m_instrumentModulation.begin(); each != m_instrumentModulation.end();)
+			each = m_shell.find(each->first) != nullptr ? std::next(each) : m_instrumentModulation.erase(each);
 	}
 
 	bool AppUi::isHostedInstrument(uint64_t channel) const
@@ -915,44 +1036,56 @@ namespace gnubase::app
 			openInstrumentPanel(channel);
 			return;
 		}
-		m_binding.send("plugin.openEditor", {{"slot", channel}},
-			[this, channel](const engine::Result& result)
+		openEditor(channel, 0);
+	}
+
+	void AppUi::openGenericPanel(uint64_t slot, uint64_t effectOf)
+	{
+		if (effectOf == 0)
+			openInstrumentPanel(slot);
+		else
+			openChannelSettings(effectOf)->openInsertPanel(slot);
+	}
+
+	void AppUi::openEditor(uint64_t slot, uint64_t effectOf)
+	{
+		m_binding.send("plugin.openEditor", {{"slot", slot}},
+			[this, slot, effectOf](const engine::Result& result)
 			{
 				if (!result.ok())
 				{
-					openInstrumentPanel(channel);
+					openGenericPanel(slot, effectOf);
 					return;
 				}
 				const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
-				m_editInstrumentJobs[job] = channel;
+				m_editorJobs[job] = {slot, effectOf};
 				// The job may have ended before this came: job.get tells.
 				m_binding.send("job.get", {{"job", job}},
 					[this](const engine::Result& state)
 					{
 						if (state.ok() && state.value.at("job").at("state") != "running")
-							editInstrumentJobEnded(state.value.at("job"));
+							editorJobEnded(state.value.at("job"));
 					});
 			});
 	}
 
-	void AppUi::editInstrumentJobEnded(const engine::Json& job)
+	void AppUi::editorJobEnded(const engine::Json& job)
 	{
-		const auto found = m_editInstrumentJobs.find(job.at("id").get<uint64_t>());
-		if (found == m_editInstrumentJobs.end())
+		const auto found = m_editorJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_editorJobs.end())
 			return;
-		const uint64_t channel = found->second;
-		m_editInstrumentJobs.erase(found);
-		// The hosted instrument's plugin has no editor, or it can't open: the generic control panel has its
-		// parameters.
+		const auto [slot, effectOf] = found->second;
+		m_editorJobs.erase(found);
+		// The hosted plugin has no editor, or it can't open: the generic control panel has its parameters.
 		if (job.at("state") != "done")
 		{
-			openInstrumentPanel(channel);
+			openGenericPanel(slot, effectOf);
 			return;
 		}
 		// An editor that Window > Hide Plug-in Windows hid is still open, so opening it was a no-op: show it.
 		const engine::Json& result = job.at("result");
 		if (result.is_object() && !result.value("shown", true))
-			m_binding.send("plugin.setEditorShown", {{"slot", channel}, {"shown", true}}, [](const engine::Result&) {});
+			m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", true}}, [](const engine::Result&) {});
 	}
 
 	void AppUi::editorKey(const engine::Json& data)
@@ -1004,8 +1137,16 @@ namespace gnubase::app
 				  ++m_resets;
 				  m_pluginsTried = false;
 				  m_openPluginEditors.clear();
-				  m_editInstrumentJobs.clear();
+				  m_editorJobs.clear();
 				  m_pluginWindowsHidden = false;
+				  // The modulators' control panels go with their project. Later in the step: they listen to this event.
+				  m_shell.post(
+					  [this]
+					  {
+						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
+							  if (m_shell.find(panel.first) != nullptr)
+								  m_shell.close(panel.first);
+					  });
 				  showMissingFiles();
 				  showMissingPorts();
 			  })),
@@ -1024,9 +1165,27 @@ namespace gnubase::app
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
 		  m_editInstrumentJobFinished(m_binding.on(
-			  "job.finished", [this](const engine::Event& event) { editInstrumentJobEnded(event.data.at("job")); })),
+			  "job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); })),
 		  m_audioChangedEvent(
 			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
+		  m_externalEffectMeasuring(m_binding.on("externalEffect.measuring",
+			  [this](const engine::Event& event)
+			  {
+				  const std::string device = event.data.value("midiDevice", std::string());
+				  if (device.empty())
+					  return;
+				  m_shell.post(
+					  [this, device]
+					  {
+						  const engine::Result settings =
+							  engine::Client(m_engine).call("settings.get", {{"key", "midi.devices"}});
+						  if (!settings.ok())
+							  return;
+						  const engine::Json& devices = settings.value.at("value");
+						  if (devices.is_object() && devices.contains(device))
+							  openDevicePanel(device);
+					  });
+			  })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
@@ -1063,6 +1222,19 @@ namespace gnubase::app
 		addSettingsWindow();
 		addWorkspaces();
 		addAutomationCommands();
+		m_joystickInput = std::make_unique<ui::JoystickInput>(
+			[this](const std::vector<ui::JoystickDeviceInfo>& devices)
+			{
+				engine::Json list = engine::Json::array();
+				for (const ui::JoystickDeviceInfo& device : devices)
+					list.push_back({{"id", device.id}, {"name", device.name}});
+				m_binding.sendState("joystick.devices", {{"devices", std::move(list)}});
+			},
+			[this](const std::string& device, double pan, double front, bool trigger)
+			{
+				m_binding.send(
+					"joystick.input", {{"device", device}, {"pan", pan}, {"front", front}, {"trigger", trigger}});
+			});
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1087,6 +1259,8 @@ namespace gnubase::app
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
 				bool follows = m_binding.update();
+				if (m_joystickInput)
+					m_joystickInput->poll();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
 				{
 					if (!it->second.document || it->second.document->GetParentNode() == nullptr ||
@@ -1116,6 +1290,12 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
+				{
+					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
+					m_videoSettingsChanged.reset();
+					m_videoPlayerSettings = engine::Json();
+				}
 				if (m_pannerPanel && m_shell.find(m_pannerWindow) == nullptr)
 				{
 					m_pannerPanel.reset(); // its subscriptions end with its window
@@ -1205,6 +1385,7 @@ namespace gnubase::app
 							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
+						m_binding.sendState("joystick.focus", focus);
 					}
 					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
 					if (tracks != m_recordFocus)
@@ -1223,9 +1404,7 @@ namespace gnubase::app
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
 					if (m_pannerPanel)
 						m_pannerPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
-					if (const std::shared_ptr<ui::ModulatorsPanel> modulators = m_modulators.lock())
-						modulators->update(
-							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
+					updateModulators(first);
 				}
 				return follows;
 			});
@@ -1290,6 +1469,52 @@ namespace gnubase::app
 			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
+		m_keys.add({"window.videoPlayer",
+			"Opens or closes the video player window (reference manual p. 1533), which "
+			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
+			"needs a codec library Kuhbeat doesn't have yet, so the window shows the frame's timecode (video.frameAt).",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleVideoPlayer(); }); }});
+		m_keys.bind({"F8", "window.videoPlayer"});
+		// The video player window's size items run these UI commands, which send video.set and then resize the window
+		// even when video.set changes nothing because the size is already set (reference manual p. 1533).
+		for (const auto& [command, size, description] :
+			{std::tuple{"video.playerSizeQuarter", "quarter",
+				 "Sets the video player window to a quarter of the video's size."},
+				std::tuple{"video.playerSizeHalf", "half", "Sets the video player window to half the video's size."},
+				std::tuple{"video.playerSizeActual", "actual", "Sets the video player window to the video's own size."},
+				std::tuple{
+					"video.playerSizeDouble", "double", "Sets the video player window to twice the video's size."}})
+		{
+			m_keys.add(
+				{command, description, [this, value = std::string(size)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+					{
+						m_binding.send("video.set", {{"playerSize", value}},
+							[this](const engine::Result& result)
+							{
+								if (result.ok())
+									applyVideoPlayerSize();
+							});
+					}});
+			m_keys.checkWhen(command,
+				[this, value = std::string(size)](const engine::Json&)
+				{
+					return m_videoPlayerSettings.is_object() &&
+						m_videoPlayerSettings.value("playerSize", std::string()) == value;
+				});
+		}
+		m_keys.checkWhen("video.set",
+			[this](const engine::Json& parameters)
+			{
+				if (!m_videoPlayerSettings.is_object() || parameters.empty())
+					return false;
+				const auto items = parameters.items();
+				return std::all_of(items.begin(), items.end(),
+					[this](const auto& item)
+					{
+						return m_videoPlayerSettings.contains(item.key()) &&
+							m_videoPlayerSettings.at(item.key()) == item.value();
+					});
+			});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -1550,7 +1775,8 @@ namespace gnubase::app
 		// selected track, unless Keep track pins one.
 		m_docking.add({"modulators", "panel.modulators", "project", "lower", [this](Rml::Element& element)
 			{
-				auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, element);
+				auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, m_meters, element,
+					modulatorActions(), element.GetContext() != &m_main.context());
 				m_modulators = modulators;
 				return modulators;
 			}});
@@ -2350,6 +2576,9 @@ namespace gnubase::app
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
 					std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
+				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
+				if (std::string_view(command.id).rfind("tool.", 0) == 0)
+					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				// The zoom keys work in the sample editor too (pp. 101, 623).
 				if (ui::AudioPartEditor::zoomAction(command.id))
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "sampleEditor"});
@@ -2517,12 +2746,14 @@ namespace gnubase::app
 		m_keys.enableWhen("transport.playProjectRange",
 			[this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
 
-		// Use Pre-roll and Use Post-roll (#583) and Return to Start Position on Stop show whether they are on.
+		// Use Pre-roll and Use Post-roll (#583), Return to Start Position on Stop and Video Follows Editing show
+		// whether they are on.
 		m_keys.checkWhen("transport.toggle",
 			[this](const engine::Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
-				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
+				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart" ||
+						   setting == "videoFollowsEditing") &&
 					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
@@ -3951,6 +4182,110 @@ namespace gnubase::app
 		return m_markers.get();
 	}
 
+	ui::VideoPlayer* AppUi::toggleVideoPlayer()
+	{
+		const bool open = m_videoPlayer != nullptr && m_shell.find(m_videoPlayerWindow) != nullptr;
+		m_videoPlayer.reset();
+		if (open)
+		{
+			m_videoSettingsChanged.reset();
+			m_docking.saveWindows(); // its bounds as the user left them
+			m_shell.close(m_videoPlayerWindow);
+			m_docking.saveWindows(); // that it is closed
+			m_videoPlayerSettings = engine::Json();
+			return nullptr;
+		}
+		const bool savedBounds = m_docking.bounds("videoPlayer").has_value();
+		Rml::ElementDocument& document = openWindow(
+			m_videoPlayerWindow, "videoPlayer", m_strings.text("videoPlayer.title"), {640, 360}, "video-player.rml");
+		document.Show();
+		m_windowMenus[m_videoPlayerWindow] =
+			std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(m_videoPlayerWindow), document);
+		m_videoPlayer = std::make_unique<ui::VideoPlayer>(
+			m_binding, m_strings, document, [this] { return m_engine.playbackPosition(); });
+		m_videoSettingsChanged = m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const engine::Json& values = event.data.at("values");
+				const auto found = values.find("video.settings");
+				if (found == values.end() || !found->is_object())
+					return;
+				const std::string before = m_videoPlayerSettings.is_object()
+					? m_videoPlayerSettings.value("playerSize", std::string())
+					: std::string();
+				m_videoPlayerSettings = *found;
+				if (!before.empty() && before != m_videoPlayerSettings.value("playerSize", std::string()))
+					applyVideoPlayerSize();
+			});
+		if (savedBounds)
+			m_binding.send("video.get", engine::Json::object(),
+				[this](const engine::Result& result)
+				{
+					if (result.ok() && m_shell.find(m_videoPlayerWindow) != nullptr)
+						m_videoPlayerSettings = result.value;
+				});
+		else
+			applyVideoPlayerSize();
+		m_docking.saveWindows();
+		return m_videoPlayer.get();
+	}
+
+	void AppUi::applyVideoPlayerSize()
+	{
+		if (m_shell.find(m_videoPlayerWindow) == nullptr)
+			return;
+		m_binding.sendQuietly("video.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (!result.ok() || m_shell.find(m_videoPlayerWindow) == nullptr)
+					return;
+				m_videoPlayerSettings = result.value;
+				const std::string mode = result.value.at("playerSize").get<std::string>();
+				if (mode == "fullscreen")
+					return; // Fullscreen Mode needs a real full screen window (docs/features/video.md)
+				// The playing video's own size at the mode's scale.
+				double scale = 1.0;
+				if (mode == "quarter")
+					scale = 0.25;
+				else if (mode == "half")
+					scale = 0.5;
+				else if (mode == "double")
+					scale = 2.0;
+				const engine::Json framePosition = {{"position", m_engine.playbackPosition()}};
+				m_binding.sendQuietly("video.frameAt", framePosition,
+					[this, scale](const engine::Result& frame)
+					{
+						if (!frame.ok() || m_shell.find(m_videoPlayerWindow) == nullptr ||
+							frame.value.at("event").is_null())
+							return;
+						const engine::Json eventId = frame.value.at("event");
+						m_binding.sendQuietly("project.get", engine::Json::object(),
+							[this, scale, eventId](const engine::Result& read)
+							{
+								if (!read.ok() || m_shell.find(m_videoPlayerWindow) == nullptr)
+									return;
+								const engine::Json& project = read.value;
+								uint64_t mediaId = 0;
+								for (const engine::Json& event : project.value("videoEvents", engine::Json::array()))
+									if (event.at("id") == eventId)
+										mediaId = event.at("media").get<uint64_t>();
+								const engine::Json* video = nullptr;
+								for (const engine::Json& item : project.at("media"))
+									if (item.at("id") == mediaId && item.contains("video"))
+										video = &item.at("video");
+								if (video == nullptr)
+									return;
+								m_shell.setMaximized(
+									m_videoPlayerWindow, false); // a maximized window ignores set bounds
+								ui::Rect bounds = m_shell.bounds(m_videoPlayerWindow);
+								bounds.width = static_cast<int>(video->at("width").get<double>() * scale);
+								bounds.height = static_cast<int>(video->at("height").get<double>() * scale);
+								m_shell.setBounds(m_videoPlayerWindow, bounds);
+							});
+					});
+			});
+	}
+
 	ui::OnScreenKeyboard* AppUi::toggleKeyboard()
 	{
 		const bool open = m_keyboard != nullptr && m_shell.find(m_keyboardWindow) != nullptr;
@@ -4270,6 +4605,7 @@ namespace gnubase::app
 	{
 		ui::MixerActions actions;
 		actions.link = m_mixerLink;
+		actions.modulators = modulatorActions();
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
@@ -5586,6 +5922,7 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setModulatorActions(modulatorActions());
 		inspector->setOpenDevicePanel(
 			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
 		inspector->setExtension(

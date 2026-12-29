@@ -61,6 +61,12 @@ namespace gnubase::engine
 		double decoderFollowHead = 0.0;
 		double decoderAzimuth = 0.0;   // degrees, 0 front
 		double decoderElevation = 0.0; // degrees, 0 ear level
+		// Head tracking (reference manual pp. 860-863): whether the decoder turns the field by the head tracking
+		// orientation, and otherwise by its own yaw, pitch and roll in degrees.
+		double decoderHeadTracking = 0.0;
+		double decoderYaw = 0.0;
+		double decoderPitch = 0.0;
+		double decoderRoll = 0.0;
 		// The Object Mode's settings (p. 854). objectZones is a mask of ObjectZone bits: only speakers in an active
 		// zone play. speakerSnap puts each source on the closest active speaker, full on, and turns objectSize off; it
 		// spreads the source over the active speakers, from point panning at 0 to an even share at 100 %.
@@ -130,6 +136,10 @@ namespace gnubase::engine
 	// then up by pitch, then towards the right shoulder by roll, in degrees. Real-time safe.
 	using RotationGains = std::array<std::array<float, g_maxFormatSpeakers>, g_maxFormatSpeakers>;
 	RotationGains ambisonicsRotation(double yaw, double pitch, double roll) noexcept;
+
+	// The direction in the room (x right, y front, z up) that a listener faces whose head turned by yaw, pitch and
+	// roll as ambisonicsRotation takes them. Real-time safe.
+	RoomPosition ambisonicsHeadDirection(double yaw, double pitch, double roll) noexcept;
 
 	// gains[to][from] weighting an Ambisonics sound field toward a sector around a direction of the room (x right, y
 	// front, z up): directions within size degrees of it stay at 1, the others are lowered to offGain, projected onto

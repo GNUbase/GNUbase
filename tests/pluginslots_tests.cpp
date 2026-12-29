@@ -2277,14 +2277,6 @@ namespace
 	constexpr size_t g_vst3LatencyFrames = 64;
 	constexpr size_t g_vst3RenderFrames = 1024;
 
-	void setPatientDeadlines(Engine& engine)
-	{
-		gnubase::plugin::remote::Deadlines patient;
-		patient.realtimeMinimum = patient.offline;
-		patient.realtimeMaximum = patient.offline;
-		engine.pluginHosts().setDeadlines(patient);
-	}
-
 	std::filesystem::path vst3LatencyPlugin()
 	{
 		return std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3";
@@ -2314,7 +2306,7 @@ namespace
 		Engine engine;
 		Client client(engine);
 		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-		setPatientDeadlines(engine);
+		gnubase::test::setPatientDeadlines(engine);
 		run(client, "pluginhost.setMode", {{"mode", mode}});
 		std::string plugin;
 		if (withPlugin)
@@ -2467,7 +2459,7 @@ TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and 
 	Engine engine;
 	Client client(engine);
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	setPatientDeadlines(engine);
+	gnubase::test::setPatientDeadlines(engine);
 	const std::string path =
 		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-analyzer.clap").u8string();
 	const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});

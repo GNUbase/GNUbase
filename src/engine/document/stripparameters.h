@@ -71,6 +71,10 @@ namespace gnubase::engine
 			DecoderFollowHead = 99,
 			DecoderAzimuth = 100,
 			DecoderElevation = 101,
+			DecoderHeadTracking = 102,
+			DecoderYaw = 103,
+			DecoderPitch = 104,
+			DecoderRoll = 105,
 			// The Object Mode's settings (p. 854), which reach the fader as events.
 			ObjectZones = 107,
 			SpeakerSnap = 108,
@@ -107,7 +111,7 @@ namespace gnubase::engine
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
 	inline bool isSurroundDecoder(uint32_t id)
 	{
-		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderElevation;
+		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderRoll;
 	}
 
 	// Whether a parameter is the Object Mode's speaker zones, Speaker Snap or Object Size.
@@ -133,7 +137,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 22> g_surroundFields = {{{"front", &SurroundPan::front},
+	inline constexpr std::array<SurroundField, 26> g_surroundFields = {{{"front", &SurroundPan::front},
 		{"height", &SurroundPan::height}, {"width", &SurroundPan::width}, {"rotation", &SurroundPan::rotation},
 		{"centerDistribution", &SurroundPan::centerDistribution}, {"frontDivergence", &SurroundPan::frontDivergence},
 		{"sideDivergence", &SurroundPan::sideDivergence}, {"rearDivergence", &SurroundPan::rearDivergence},
@@ -144,7 +148,9 @@ namespace gnubase::engine
 		{"decoderOutput", &SurroundPan::decoderOutput}, {"decoderFrontFocus", &SurroundPan::decoderFrontFocus, true},
 		{"decoderOffFocus", &SurroundPan::decoderOffFocus}, {"decoderSize", &SurroundPan::decoderSize},
 		{"decoderFollowHead", &SurroundPan::decoderFollowHead, true}, {"decoderAzimuth", &SurroundPan::decoderAzimuth},
-		{"decoderElevation", &SurroundPan::decoderElevation}}};
+		{"decoderElevation", &SurroundPan::decoderElevation},
+		{"decoderHeadTracking", &SurroundPan::decoderHeadTracking, true}, {"decoderYaw", &SurroundPan::decoderYaw},
+		{"decoderPitch", &SurroundPan::decoderPitch}, {"decoderRoll", &SurroundPan::decoderRoll}}};
 
 	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
 	// surround.

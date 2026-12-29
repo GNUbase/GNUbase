@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/automation.h"
+#include "engine/audio/headtracking.h"
 #include "engine/audio/sequencer.h"
 #include "engine/document/stripparameters.h"
 #include "engine/processors/builtin.h"
@@ -1412,6 +1413,11 @@ namespace gnubase::engine
 		const double offGain = std::pow(10.0, std::clamp(defaults.decoderOffFocus, -60.0, 0.0) / 20.0);
 		m_focusFrom = ambisonicsFocus(RoomPosition{0.0, 1.0, 0.0}, defaults.decoderSize, offGain);
 		m_focusTo = m_focusFrom;
+		for (size_t i = 0; i < m_rotationFrom.size(); ++i)
+		{
+			m_rotationFrom[i][i] = 1.0f;
+			m_rotationTo[i][i] = 1.0f;
+		}
 		prepare(48000.0);
 	}
 
@@ -1481,6 +1487,12 @@ namespace gnubase::engine
 						m_focusRamp = m_focusDirty ? std::max(m_focusRamp, event.ramp) : event.ramp;
 						m_focusDirty = true;
 					}
+					if (id == StripParameter::DecoderHeadTracking || id == StripParameter::DecoderYaw ||
+						id == StripParameter::DecoderPitch || id == StripParameter::DecoderRoll)
+					{
+						m_rotationRamp = m_rotationDirty ? std::max(m_rotationRamp, event.ramp) : event.ramp;
+						m_rotationDirty = true;
+					}
 				}
 				continue;
 			}
@@ -1511,8 +1523,6 @@ namespace gnubase::engine
 		const bool surround = panning.panner == Panner::Surround;
 		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
 		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
-		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides() || objectGlides;
 		if (!surround)
 		{
 			m_gainsPrimed = false;
@@ -1528,6 +1538,48 @@ namespace gnubase::engine
 		{
 			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
 				[](const Ramp& ramp) { return ramp.length != 0; });
+		};
+		const auto matrixGlides = [this, decoder]() noexcept
+		{
+			return decoder &&
+				(m_focusDone < m_focusLength || m_rotationLength != 0 || (m_focusDirty && m_focusRamp != 0) ||
+					(m_rotationDirty && m_rotationRamp != 0));
+		};
+		const HeadOrientation tracking =
+			decoder && panning.headTracking != nullptr ? panning.headTracking->orientation() : HeadOrientation{};
+		if (decoder &&
+			(tracking.yaw != m_trackingYaw || tracking.pitch != m_trackingPitch || tracking.roll != m_trackingRoll))
+		{
+			m_trackingYaw = tracking.yaw;
+			m_trackingPitch = tracking.pitch;
+			m_trackingRoll = tracking.roll;
+			if (m_surround[surroundField(StripParameter::DecoderHeadTracking)].target > 0.0)
+			{
+				const auto smoothing = static_cast<uint32_t>(std::llround(m_sampleRate * g_faderSmoothing));
+				if (!m_rotationDirty)
+				{
+					m_rotationRamp = smoothing;
+					m_rotationDirty = true;
+				}
+				if (!m_focusDirty)
+				{
+					m_focusRamp = smoothing;
+					m_focusDirty = true;
+				}
+			}
+		}
+		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
+			m_audible.length != 0 || surroundGlides() || objectGlides || matrixGlides();
+		const auto effectiveHead = [this, &tracking]() noexcept
+		{
+			const double amount =
+				std::clamp(m_surround[surroundField(StripParameter::DecoderHeadTracking)].target, 0.0, 1.0);
+			return HeadOrientation{m_surround[surroundField(StripParameter::DecoderYaw)].target +
+					((tracking.yaw - m_surround[surroundField(StripParameter::DecoderYaw)].target) * amount),
+				m_surround[surroundField(StripParameter::DecoderPitch)].target +
+					((tracking.pitch - m_surround[surroundField(StripParameter::DecoderPitch)].target) * amount),
+				m_surround[surroundField(StripParameter::DecoderRoll)].target +
+					((tracking.roll - m_surround[surroundField(StripParameter::DecoderRoll)].target) * amount)};
 		};
 		SurroundGains gains{};
 		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
@@ -1552,16 +1604,19 @@ namespace gnubase::engine
 		bool decoderMoved = true;
 		std::array<float, g_maxFormatSpeakers> signs{};
 		RotationGains focusMatrix{};
+		RotationGains rotationMatrix{};
 		bool focusActive = false;
+		bool rotationActive = false;
 		float outputGain = 1.0f;
 		float lfeGain = 0.0f;
 		std::array<float, g_maxFormatSpeakers> focusInput{};
+		std::array<float, g_maxFormatSpeakers> rotated{};
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
 			// The ramps' next() gives this frame's value and moves on to the next frame's.
 			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
-			const bool decoderMoves = decoder && gliding && decoderGlides();
+			const bool decoderMoves = decoder && gliding && (decoderGlides() || matrixGlides());
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;
@@ -1627,16 +1682,28 @@ namespace gnubase::engine
 					const double elevation = m_surround[surroundField(StripParameter::DecoderElevation)].target;
 					const double size = m_surround[surroundField(StripParameter::DecoderSize)].target;
 					const double offFocus = m_surround[surroundField(StripParameter::DecoderOffFocus)].target;
+					const HeadOrientation head = effectiveHead();
+					const bool followsHead = followHead >= 0.5;
 					if (followHead != m_focusFollowHead || azimuth != m_focusAzimuth || elevation != m_focusElevation ||
-						size != m_focusSize || offFocus != m_focusOffFocus)
+						size != m_focusSize || offFocus != m_focusOffFocus ||
+						(followsHead &&
+							(head.yaw != m_focusHeadYaw || head.pitch != m_focusHeadPitch ||
+								head.roll != m_focusHeadRoll)))
 					{
 						m_focusFollowHead = followHead;
 						m_focusAzimuth = azimuth;
 						m_focusElevation = elevation;
 						m_focusSize = size;
 						m_focusOffFocus = offFocus;
+						m_focusHeadYaw = head.yaw;
+						m_focusHeadPitch = head.pitch;
+						m_focusHeadRoll = head.roll;
 						RoomPosition axis{0.0, 1.0, 0.0};
-						if (followHead < 0.5)
+						if (followsHead)
+						{
+							axis = ambisonicsHeadDirection(head.yaw, head.pitch, head.roll);
+						}
+						else
 						{
 							constexpr double pi = 3.14159265358979323846;
 							const double az = azimuth * pi / 180.0;
@@ -1666,6 +1733,32 @@ namespace gnubase::engine
 				}
 				if (m_focusLength > 0)
 					m_focusDone = std::min(m_focusDone + 1, m_focusLength);
+				if (m_rotationDirty)
+				{
+					m_rotationDirty = false;
+					const HeadOrientation head = effectiveHead();
+					const RotationGains target = ambisonicsRotation(head.yaw, head.pitch, head.roll);
+					if (m_rotationLength > 0 && m_rotationDone < m_rotationLength)
+					{
+						const float done = static_cast<float>(m_rotationDone) / static_cast<float>(m_rotationLength);
+						for (size_t to = 0; to < m_rotationFrom.size(); ++to)
+							for (size_t field = 0; field < m_rotationFrom[to].size(); ++field)
+								m_rotationFrom[to][field] +=
+									(m_rotationTo[to][field] - m_rotationFrom[to][field]) * done;
+					}
+					else
+					{
+						m_rotationFrom = m_rotationTo;
+					}
+					m_rotationTo = target;
+					m_rotationLength = m_rotationRamp;
+					m_rotationDone = 0;
+					m_rotationUsed =
+						std::abs(head.yaw) > 1e-9 || std::abs(head.pitch) > 1e-9 || std::abs(head.roll) > 1e-9;
+					if (m_rotationLength == 0)
+						m_rotationFrom = m_rotationTo;
+					m_rotationRamp = 0;
+				}
 				const float leftRight =
 					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipLeftRight, 0.0, 1.0)));
 				const float frontBack =
@@ -1704,6 +1797,21 @@ namespace gnubase::engine
 											 : 0.0f;
 			}
 			decoderMoved = decoderMoves;
+			if (decoder && m_rotationLength > 0)
+			{
+				m_rotationDone = std::min(m_rotationDone + 1, m_rotationLength);
+				if (m_rotationDone == m_rotationLength)
+					m_rotationLength = 0;
+			}
+			rotationActive = decoder && (m_rotationUsed || m_rotationLength > 0);
+			if (rotationActive && m_rotationLength > 0)
+			{
+				const float done = static_cast<float>(m_rotationDone) / static_cast<float>(m_rotationLength);
+				for (size_t to = 0; to < rotationMatrix.size(); ++to)
+					for (size_t field = 0; field < rotationMatrix[to].size(); ++field)
+						rotationMatrix[to][field] =
+							m_rotationFrom[to][field] + ((m_rotationTo[to][field] - m_rotationFrom[to][field]) * done);
+			}
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
@@ -1740,6 +1848,18 @@ namespace gnubase::engine
 							focusInput[k] = sum;
 						}
 						field = focusInput.data();
+					}
+					if (rotationActive)
+					{
+						const RotationGains& matrix = m_rotationLength > 0 ? rotationMatrix : m_rotationTo;
+						for (size_t k = 0; k < from; ++k)
+						{
+							float sum = 0.0f;
+							for (size_t s = 0; s < from; ++s)
+								sum += matrix[k][s] * field[s];
+							rotated[k] = sum;
+						}
+						field = rotated.data();
 					}
 					for (size_t t = 0; t < to; ++t)
 					{

@@ -7,6 +7,7 @@
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
 #include "testutils/fakeui.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -312,6 +313,34 @@ TEST_CASE("the event display shows events and the project cursor where the engin
 	fixture.call("transport.locate", {{"position", 480000}}); // 10 s: right of the view
 	REQUIRE(fixture.waitUntil([&fixture] { return fixture.display.cursor() == Approx(10.0); }));
 	CHECK(fixture.left(".project-cursor") == Approx(1000.0).margin(0.5));
+}
+
+TEST_CASE("video events show as blocks named after their media file", "[unit]")
+{
+	Fixture fixture;
+	const test::TempDir dir;
+	const auto avi = dir.path() / std::filesystem::u8path(u8"Übung.avi");
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = fixture.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = fixture.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const Json event =
+		fixture
+			.call("videoEvent.add",
+				{{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event");
+	REQUIRE(fixture.waitUntil([&] { return fixture.lanes().size() == 1 && fixture.lanes()[0].events.size() == 1; }));
+	CHECK(fixture.lanes()[0].events[0].start == Approx(1.0));
+	CHECK(fixture.lanes()[0].events[0].length == Approx(2.0));
+	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
+	REQUIRE(names != nullptr);
+	REQUIRE(fixture.waitUntil([&] { return names->lanes().size() == 1 && names->lanes()[0].names.size() == 1; }));
+	CHECK(names->lanes()[0].names[0].text == u8"Übung.avi");
+	CHECK(names->lanes()[0].names[0].start == Approx(1.0));
+
+	// Moving it follows.
+	fixture.call("videoEvent.set", {{"event", event.at("id")}, {"position", 96000}, {"end", 192000}});
+	REQUIRE(fixture.waitUntil(
+		[&] { return fixture.lanes()[0].events.size() == 1 && fixture.lanes()[0].events[0].start == Approx(2.0); }));
 }
 
 TEST_CASE("a warped event ends where its warp ends it", "[unit]")
