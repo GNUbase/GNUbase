@@ -1939,6 +1939,18 @@
 	{
 		background-color: #0969da;
 	}
+	.se-pitch-resize
+	{
+		background-color: #6554c0;
+	}
+	.se-pitch-split
+	{
+		background-color: #17202d;
+	}
+	.se-pitch-glue
+	{
+		background-color: #0969da;
+	}
 	.se-pitch-name
 	{
 		color: #17202d;
