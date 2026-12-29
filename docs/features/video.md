@@ -52,7 +52,8 @@ library Kuhbeat doesn't have yet, so this describes the model, the commands and 
     past the video's last frame.
   - `video.adoptFrameRate` sets the project's frame rate to a video file's (`media`'s `framesPerSecond`, by default
     the first video event's on the upper video track, p. 1529), refused for a rate the project doesn't support and for a
-    variable frame rate; emits `project.changed`, `snap.changed` and `history.changed`.
+    variable frame rate; emits `project.changed`, `snap.changed` and `history.changed`. `video.frameRateFromVideo`
+    returns that frame rate's name without changing the project, with the same refusals.
 - **Frame rates** (p. 1527): 23.976, 24, 24.975, 25, 29.97 and 29.97 drop-frame, 30 and 30 drop-frame, 50, 59.94 and
   60. `time::frameRateFor` maps a video's true rate to the project frame rate that counts its frames the same way (29.97
   fps counts at 29.97, not 30); a variable frame rate video is not supported, and `video.adoptFrameRate` refuses one
@@ -76,6 +77,16 @@ settings, p. 1532), the `colorSpace` of the output device and `filesColorSpace` 
 `double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533). What isn't given stays.
 `video.set` saves the settings file and emits `video.changed` and `settings.changed` with the new values. The output
 device that uses `outputDevice`, `offsetMs` and `colorSpace` and the color space conversion come later.
+`video.frameRateFromVideo` is the query behind Get Frame Rate from Video: it returns the frame rate name that
+`video.adoptFrameRate` would set, without changing the project, and refuses the same videos. The Studio Setup dialog's
+Video Player page (reference manual pp. 1531–1532, [studio-setup.md](studio-setup.md)) edits these settings: its Device
+and Format rows show the always active Onscreen Window with its fixed format, and the page sets the Color Space, the
+Offset in milliseconds, Show Timecode, Position and Video Files Color Space. Apply and OK send what changed with
+`video.set`, Cancel drops it, and in the settings window the page applies and follows the settings. The Project Setup
+dialog's Get Frame Rate from Video button (p. 1529, [project-setup.md](project-setup.md)) asks
+`video.frameRateFromVideo` for the upper video track's first video file's rate, picks it in the Frame Rate list and
+relabels the project start and length at that rate, keeping their times; OK sends the new rate with `project.set` as one
+undo step and Cancel drops it, and a project without a video event or a variable-rate video shows the engine's message.
 
 ## The video player window
 
@@ -118,15 +129,14 @@ timecode, pp. 1538-1541), File > Import > Video File... and the thumbnails and f
 a codec library that isn't in `ext/` yet. The Export Video dialog has the Replace Audio in Video tab only; its Render
 New Video File tab comes with that encoder. The aspect ratio mode has no effect on the window yet, Fullscreen Mode needs
 a real full screen window, and the video track's inspector (Reveal Video Window, Show Frame Numbers, Show Thumbnails, p.
-187) and scrubbing in the player window (p. 1534) come later. Studio Setup's Video Player page, the Project Setup Get
-Frame Rate from Video button, the output device, offset and color space conversion, the editing operations Video Follows
-Editing follows, and File > Import > Video File... with its Extract Audio from Video option and preference come later.
-Extracting the audio of a video file into a WAV file and audio events is in [file-import.md](file-import.md#audio-from-
-video-files). Splitting video events and the range commands (Delete Time, Insert Silence, Cut and Paste), which move the
-music but leave video events where they are, are not there yet, nor are selecting, dragging, copying and trimming video
-events in the project window and importing and exporting video tracks (pp. 201, 205). Track versions for video tracks
-come later. Multiple simultaneous video outputs (#1874) are a proposal beyond the reference manual's single output and
-need a maintainer's decision.
+187) and scrubbing in the player window (p. 1534) come later. The output device that uses the video settings, the offset
+and the color space conversion, the editing operations Video Follows Editing follows, and File > Import > Video File...
+with its Extract Audio from Video option and preference come later. Extracting the audio of a video file into a WAV file
+and audio events is in [file-import.md](file-import.md#audio-from-video-files). Splitting video events and the range
+commands (Delete Time, Insert Silence, Cut and Paste), which move the music but leave video events where they are, are
+not there yet, nor are selecting, dragging, copying and trimming video events in the project window and importing and
+exporting video tracks (pp. 201, 205). Track versions for video tracks come later. Multiple simultaneous video outputs
+(#1874) are a proposal beyond the reference manual's single output and need a maintainer's decision.
 
 ## Tests
 
@@ -136,10 +146,15 @@ need a maintainer's decision.
   controls, folder mute silencing a video track, video events added, listed, moved, trimmed, locked, copied with their
   track, moved between tracks and removed, undo and redo of video edits, the playing track and `video.frameAt`'s mapping
   including the video's own rate, gaps on the playing track, frames past the video's end, pull-down rates and timecode
-  labels, `video.adoptFrameRate`, removing tracks with their events, `media.relink` refusing a video too short for an
-  event offset and the project still saving and loading, `media.conform` leaving video files out, video events in ticks
-  staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with their
-  events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
+  labels, `video.adoptFrameRate`, `video.frameRateFromVideo` reporting the rate adopt would set without changing the
+  project and refusing the same videos, removing tracks with their events, `media.relink` refusing a video too short
+  for an event offset and the project still saving and loading, `media.conform` leaving video files out, video events in
+  ticks staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with
+  their events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
+- `tests/studiosetup_tests.cpp`: the Video Player page's settings and their refusals, read and changed through
+  `video.get` and `video.set`.
+- `tests/projectsetup_tests.cpp`: the Get Frame Rate from Video button, its message without a video event, its relabeled
+  start time, OK applying the rate in one undo step and Cancel dropping it.
 - `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window and its F8 key, Video Follows
   Editing's check mark, the no-picture message, the timecode hidden without Show Timecode and visible in the chosen
   corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the

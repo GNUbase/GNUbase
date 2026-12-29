@@ -12,7 +12,7 @@
 	<style>
 		dialog
 		{
-			width: 720dp;
+			width: 760dp;
 		}
 
 		.content
@@ -51,6 +51,11 @@
 		.field select, .field input.text
 		{
 			width: 170dp;
+		}
+
+		.field button
+		{
+			width: 190dp;
 		}
 
 		.row
@@ -194,10 +199,32 @@
 			select:SetClass("unsupported", rate ~= nil and not rateSupported(rate))
 		end
 
+		-- A new frame rate keeps the start and length times: their timecode labels follow the rate (p. 1529).
+		function setup.frameRateChanged(document)
+			local frameRate = valueOf(document, "setup-frame-rate")
+			if frameRate == setup.frameRate then
+				return
+			end
+			for _, entry in ipairs{{"setup-start", "start"}, {"setup-length", "length"}} do
+				local field = document:GetElementById(entry[1])
+				if field ~= nil then
+					local seconds = gnubase.ui.parseTimecode{text = valueOf(document, entry[1]),
+						frameRate = setup.frameRate}.seconds
+					if seconds ~= nil then
+						local label = timecode(seconds, frameRate)
+						field:SetAttribute("value", label)
+						setup[entry[2]] = label
+					end
+				end
+			end
+			setup.frameRate = frameRate
+		end
+
 		-- Reads the project and fills the dialog.
 		function setup.load(document)
 			local project = gnubase.project.get()
 			setup.project = project
+			setup.frameRate = project.frameRate
 			setup.start = timecode(project.startTime, project.frameRate)
 			setup.length = timecode(project.length, project.frameRate)
 			local device = gnubase.audio.get().device
@@ -216,7 +243,11 @@
 				field(gnubase.ui.translate{id="projectSetup.length"}, text("setup-length", setup.length)) ..
 				section(gnubase.ui.translate{id="projectSetup.projectFrameRate"}) ..
 				field(gnubase.ui.translate{id="projectSetup.frameRate"},
-					dropDown("setup-frame-rate", frameRates, project.frameRate)) ..
+					dropDown("setup-frame-rate", frameRates, project.frameRate,
+						"ProjectSetup.frameRateChanged(document)")) ..
+				field("", '<button id="setup-get-frame-rate" onclick="ProjectSetup.getFrameRateFromVideo(document)" ' ..
+					'help="' .. escape(gnubase.ui.translate{id="help.projectSetup.getFrameRateFromVideo"}) .. '">' ..
+					escape(gnubase.ui.translate{id="projectSetup.getFrameRateFromVideo"}) .. "</button>") ..
 				section(gnubase.ui.translate{id="projectSetup.projectTimeDisplays"}) ..
 				field(gnubase.ui.translate{id="projectSetup.timeFormat"},
 					dropDown("setup-time-format", timeFormats, project.timeFormat)) ..
@@ -267,6 +298,7 @@
 			local project = gnubase.project.get()
 			local before, now = shownValues(setup.project), shownValues(project)
 			setup.project = project
+			setup.frameRate = project.frameRate
 			setup.start, setup.length = now["setup-start"], now["setup-length"]
 			for id, value in pairs(now) do
 				if value ~= before[id] and value ~= valueOf(document, id) then
@@ -373,6 +405,21 @@
 
 		local function report(document, errors)
 			document:GetElementById("project-setup-message").inner_rml = escape(table.concat(errors, "; "))
+		end
+
+		-- Get Frame Rate from Video (p. 1529): sets the frame rate to the upper video track's first video file's.
+		function setup.getFrameRateFromVideo(document)
+			local ok, result = pcall(gnubase.video.frameRateFromVideo, {})
+			if not ok then
+				report(document, {tostring(result)})
+				return
+			end
+			document:GetElementById("setup-frame-rate"):SetAttribute("value", result.frameRate)
+			setup.frameRateChanged(document)
+			report(document, {})
+			if document:IsClassSet("embedded-dialog") then
+				setup.applyChanges(document)
+			end
 		end
 
 		-- OK: sends the changes and closes, unless that failed.

@@ -565,6 +565,48 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 	eventNames(listener);
 }
 
+TEST_CASE(
+	"video.frameRateFromVideo reports the rate video.adoptFrameRate would set without changing the project", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	Client listener(engine);
+	const test::TempDir dir;
+	CHECK_THAT(reject(client, "video.frameRateFromVideo"), ContainsSubstring("no video event"));
+
+	const auto upperMp4 = dir.path() / "thirty.mp4";
+	test::writeBytes(upperMp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
+	const ObjectId thirty = idOf(run(client, "media.add", {{"path", upperMp4.u8string()}}).at("media"));
+	const auto lowerMp4 = dir.path() / "pulldown.mp4";
+	test::writeBytes(lowerMp4, test::makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
+	const ObjectId pulldown = idOf(run(client, "media.add", {{"path", lowerMp4.u8string()}}).at("media"));
+	const ObjectId upper = addVideoTrack(client);
+	const ObjectId lower = addVideoTrack(client);
+	run(client, "videoEvent.add", {{"media", pulldown}, {"track", lower}, {"position", 0}});
+	run(client, "videoEvent.add", {{"media", thirty}, {"track", upper}, {"position", 0}});
+	eventNames(listener);
+
+	// The first video event on the upper track gives the rate; the project keeps its own.
+	CHECK(run(client, "video.frameRateFromVideo").at("frameRate") == "30");
+	CHECK(run(client, "project.get").at("frameRate") == "25");
+	// A given media file gives its own rate.
+	CHECK(run(client, "video.frameRateFromVideo", {{"media", pulldown}}).at("frameRate") == "29.97");
+	CHECK(run(client, "project.get").at("frameRate") == "25");
+	CHECK(eventNames(listener).empty());
+
+	// The same refusals as video.adoptFrameRate: a rate none follows and a variable frame rate.
+	const auto odd = dir.path() / "odd.mp4";
+	test::writeBytes(odd, test::makeMp4(640, 480, 1000, 50, 100)); // 20 fps
+	const ObjectId oddMedia = idOf(run(client, "media.add", {{"path", odd.u8string()}}).at("media"));
+	CHECK_THAT(
+		reject(client, "video.frameRateFromVideo", {{"media", oddMedia}}), ContainsSubstring("none of the supported"));
+	const auto variable = dir.path() / "variable.mp4";
+	test::writeBytes(variable, test::makeMp4Runs(640, 480, 1000, {{20, 25}, {10, 50}}));
+	const ObjectId variableMedia = idOf(run(client, "media.add", {{"path", variable.u8string()}}).at("media"));
+	CHECK_THAT(reject(client, "video.frameRateFromVideo", {{"media", variableMedia}}),
+		ContainsSubstring("variable frame rate"));
+}
+
 TEST_CASE("removing a video track removes its events, and empty tracks include video tracks", "[unit]")
 {
 	Engine engine;

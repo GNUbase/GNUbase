@@ -286,6 +286,24 @@ namespace gnubase::engine
 				throw CommandError("give media, or add a video event first: the project has no video event");
 			return found;
 		}
+
+		// The project frame rate a video file's true rate maps to, for video.frameRateFromVideo and
+		// video.adoptFrameRate: refused for a variable frame rate and a rate none of the supported ones follows.
+		time::FrameRate adoptedRate(const Project& project, const Json& parameters)
+		{
+			const ObjectId mediaId = mediaForFrameRate(project, parameters);
+			const VideoStream& video = videoOf(project, mediaId);
+			require(!video.variableFrameRate,
+				"media file " + idText(mediaId) +
+					" has a variable frame rate, which video.adoptFrameRate does not "
+					"support");
+			const double fps = video.framesPerSecond;
+			const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
+			require(rate.has_value(),
+				"the video's frame rate " + std::to_string(fps) +
+					" is none of the supported ones (reference manual p. 1527)");
+			return *rate;
+		}
 	}
 
 	PlayingVideo videoAt(const Project& project, time::Samples position)
@@ -478,6 +496,18 @@ namespace gnubase::engine
 					{"timecode", time::formatTimecode(frame->timecode, frame->rate)}};
 			});
 		add(engine,
+			{"video.frameRateFromVideo", 1,
+				"The project frame rate that video.adoptFrameRate would set from a video file (Get Frame Rate from "
+				"Video, reference manual p. 1529), without changing the project: media is the pool media file "
+				"(default: the first video event's on the upper video track). The video's true frame rate must be one "
+				"of the project's supported ones (reference manual p. 1527): 23.976, 24, 24.975, 25, 29.97, "
+				"29.97dfps, 30, 30dfps, 50, 59.94 or 60; a variable frame rate is refused, as video.adoptFrameRate "
+				"refuses it. Returns the frame rate's name in frameRate. Emits nothing.",
+				objectSchema({{"media", idSchema}}), objectSchema({{"frameRate", {{"type", "string"}}}}, {"frameRate"}),
+				true},
+			[](const Project& project, CommandContext& context) -> Json
+			{ return {{"frameRate", time::frameRateName(adoptedRate(project, context.parameters()))}}; });
+		add(engine,
 			{"video.adoptFrameRate", 1,
 				"Sets the project's frame rate to a video file's (Get Frame Rate from Video, reference manual p. "
 				"1529): "
@@ -491,23 +521,13 @@ namespace gnubase::engine
 				false},
 			[](Project& project, CommandContext& context) -> Json
 			{
-				const ObjectId mediaId = mediaForFrameRate(project, context.parameters());
-				const VideoStream& video = videoOf(project, mediaId);
-				require(!video.variableFrameRate,
-					"media file " + idText(mediaId) +
-						" has a variable frame rate, which video.adoptFrameRate does not support");
-				const double fps = video.framesPerSecond;
-				const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
-				require(rate.has_value(),
-					"the video's frame rate " + std::to_string(fps) +
-						" is none of the supported ones (reference manual "
-						"p. 1527)");
-				if (project.setup.frameRate == *rate)
+				const time::FrameRate rate = adoptedRate(project, context.parameters());
+				if (project.setup.frameRate == rate)
 				{
 					context.markUnchanged();
-					return {{"frameRate", time::frameRateName(*rate)}};
+					return {{"frameRate", time::frameRateName(rate)}};
 				}
-				project.setup.frameRate = *rate;
+				project.setup.frameRate = rate;
 				Json changed = {{"name", project.name}, {"sampleRate", project.sampleRate},
 					{"autoFades", toJson(project.autoFades)}, {"panLaw", panLawName(project.panLaw)},
 					{"maxVolume", project.maxVolume}, {"colors", toJson(project.colors)},
@@ -515,7 +535,7 @@ namespace gnubase::engine
 				changed.update(toJson(project.setup));
 				context.emit("project.changed", changed);
 				context.emit("snap.changed", toJson(project.snap));
-				return {{"frameRate", time::frameRateName(*rate)}};
+				return {{"frameRate", time::frameRateName(rate)}};
 			});
 	}
 }
