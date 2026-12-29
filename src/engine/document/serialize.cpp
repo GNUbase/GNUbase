@@ -2584,11 +2584,11 @@ namespace gnubase::engine
 					[&lane](const Bus& each) { return each.id == lane.bus; });
 				if (bus == project.busses.end())
 					throw std::invalid_argument(name + " is on no bus");
-				if (const Json& type = item.at("target").at("type");
-					type != "strip" && type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
+				if (const Json& type = item.at("target").at("type"); type != "volume" && type != "strip" &&
+					type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
 					throw std::invalid_argument(name +
-						" is on a bus but its target isn't a strip parameter, a plugin parameter or one of its "
-						"direct routing switches");
+						" is on a bus but its target isn't the bus's volume, a strip parameter, a plugin parameter or "
+						"one of its direct routing switches");
 			}
 			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
 			{
@@ -2633,8 +2633,8 @@ namespace gnubase::engine
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
-				// A VCA fader has a volume without audio, as automationLane.add allows.
-				fits = project.channels.at(track.channel).format != ChannelFormat::None ||
+				// A VCA fader has a volume without audio, as automationLane.add allows; a bus has its volume.
+				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None ||
 					(track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume);
 				minimum = lane.target.type == AutomationTargetType::Volume ? g_minChannelVolume : -1.0;
 				maximum = lane.target.type == AutomationTargetType::Volume ? project.maxVolume : 1.0;
@@ -2729,6 +2729,8 @@ namespace gnubase::engine
 			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
 			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
 				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			if (!trim.empty() && onBus)
+				throw std::invalid_argument(name + " is on a bus, which has no trim curve");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			if (limited && warnings != nullptr)
 				warnings->push_back(name + " had levels beyond the faders' limits, which were set to them");

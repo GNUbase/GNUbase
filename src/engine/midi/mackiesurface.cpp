@@ -4,6 +4,7 @@
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/volumescale.h"
+#include "engine/processors/builtin.h"
 #include "engine/time/timecode.h"
 #include "platform/audio/device.h"
 
@@ -11,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace gnubase::engine::midi::mackie
@@ -22,6 +24,8 @@ namespace gnubase::engine::midi::mackie
 		constexpr size_t g_rowWidth = 56;   // and per device, in each of its two rows
 		constexpr size_t g_subtitleAt = 17; // where a row's title, subtitle and page number stand
 		constexpr size_t g_pageAt = 46;
+		constexpr double g_signalLedDb = -70.0;   // meter levels at or below are silence on the SIGNAL LEDs
+		constexpr double g_meterBottomDb = -44.0; // the first lit segment of the Mackie Control's twelve
 
 		const settings::Format& mackieControlFormat()
 		{
@@ -289,7 +293,7 @@ namespace gnubase::engine::midi::mackie
 			return (parameter.minimum < 0.0 && parameter.maximum == -parameter.minimum ? 0x10 : 0x20) | position;
 		}
 
-		int ringOf(const Cell& cell, const Surface& surface, const Page& page)
+		int ringOf(const Cell& cell, const Surface& surface, const Page& page, const Project& project)
 		{
 			switch (cell.kind)
 			{
@@ -299,6 +303,21 @@ namespace gnubase::engine::midi::mackie
 				return 1 + (page.items > 1 ? surface.item * 10 / (page.items - 1) : 0);
 			case Cell::Kind::Active:
 			case Cell::Kind::Monitor:
+			case Cell::Kind::AllSends:
+				return cell.on ? 0x20 | 11 : 0;
+			case Cell::Kind::CueSend:
+				if (cell.cueSetting == CueSetting::Level)
+				{
+					const double position = volumePosition(
+						std::clamp(cell.value, g_minChannelVolume, project.maxVolume), project.maxVolume);
+					return 0x20 | (1 + static_cast<int>(std::lround(position * 10.0)));
+				}
+				if (cell.cueSetting == CueSetting::Pan)
+				{
+					const int position =
+						1 + static_cast<int>(std::lround(((std::clamp(cell.value, -1.0, 1.0) + 1.0) / 2.0) * 10.0));
+					return (position == 6 ? 0x40 : 0x00) | position;
+				}
 				return cell.on ? 0x20 | 11 : 0;
 			case Cell::Kind::None:
 				break;
@@ -333,14 +352,36 @@ namespace gnubase::engine::midi::mackie
 				{0x90, static_cast<uint8_t>(note), on ? velocity : uint8_t{0}});
 		}
 
+		// The value of a cue send as the display shows it.
+		std::string cueText(const Project& project, const Cell& cell)
+		{
+			processors::ParameterInfo info;
+			if (cell.cueSetting == CueSetting::Level)
+			{
+				info.minimum = g_minChannelVolume;
+				info.maximum = project.maxVolume;
+				info.unit = "dB";
+				return processors::valueToText(info, cell.value);
+			}
+			if (cell.cueSetting == CueSetting::Pan)
+			{
+				info.minimum = -1.0;
+				info.maximum = 1.0;
+				return processors::valueToText(info, cell.value);
+			}
+			return cell.on ? "On" : "Off";
+		}
+
 		// The value of a cell as the display shows it.
 		std::string valueText(const ProjectModel& model, const Cell& cell)
 		{
 			if (cell.kind == Cell::Kind::None)
 				return cell.text;
-			if (cell.kind != Cell::Kind::Parameter)
-				return cell.on ? "On" : "Off";
-			return model.controlText(cell.channel, cell.parameter);
+			if (cell.kind == Cell::Kind::Parameter)
+				return model.controlText(cell.channel, cell.parameter);
+			if (cell.kind == Cell::Kind::CueSend)
+				return cueText(model.project(), cell);
+			return cell.on ? "On" : "Off";
 		}
 
 		// The displays' two rows: the page's title and the channels' names, or for the modes of the selected channel
@@ -384,8 +425,10 @@ namespace gnubase::engine::midi::mackie
 			for (size_t index = 0; index < surface.devices.size(); ++index)
 			{
 				Device& device = surface.devices[index];
-				if (device.output.empty())
+				if (device.output.empty() || displayTextHeld(device, surface))
 					continue;
+				device.textHeld = false;
+				device.textHoldUntil = 0.0;
 				for (size_t row = 0; row < rows.size(); ++row)
 					for (size_t strip = 0; strip < g_strips; ++strip)
 					{
@@ -438,7 +481,8 @@ namespace gnubase::engine::midi::mackie
 			sendLed(model, device, NotePlugins, mode == Mode::Inserts);
 			sendLed(model, device, NoteEq, mode == Mode::Eq || mode == Mode::EqPages, mode == Mode::EqPages);
 			sendLed(model, device, NoteDynamics, mode == Mode::Strip);
-			sendLed(model, device, NoteSends, mode == Mode::EffectInserts);
+			sendLed(model, device, NoteSends, mode == Mode::EffectInserts || mode == Mode::CueSends,
+				mode == Mode::CueSends);
 			sendLed(model, device, NoteInstrument, mode == Mode::Instrument || mode == Mode::Instruments,
 				mode == Mode::Instruments);
 			sendLed(model, device, NoteMaster, mode == Mode::MasterInserts || mode == Mode::QuickControls,
@@ -447,6 +491,7 @@ namespace gnubase::engine::midi::mackie
 			sendLed(model, device, NoteProject, surface.soloListens);
 			sendLed(model, device, NoteMotors, surface.motors);
 			sendLed(model, device, NoteZoom, surface.zoom);
+			sendLed(model, device, NoteScrub, surface.jog);
 			sendLed(model, device, NoteTimecodeLed, surface.timecode);
 			sendLed(model, device, NoteBeatsLed, !surface.timecode);
 			const Track* track = trackOf(project, surface.selected);
@@ -470,18 +515,29 @@ namespace gnubase::engine::midi::mackie
 			int fader = 0;
 			for (const Bus& bus : project.busses)
 				if (bus.id == busId && project.maxVolume > g_minChannelVolume)
-					fader = static_cast<int>(
-						std::lround(volumePosition(std::clamp(bus.volume, g_minChannelVolume, project.maxVolume),
-										project.maxVolume) *
-							g_faderRange));
+				{
+					double volume = bus.volume;
+					if (const auto played = model.playedValue(
+							busId, toJson(AutomationTarget{AutomationTargetType::Volume, 0, 0, 0, 0})))
+						volume = *played;
+					fader = static_cast<int>(std::lround(
+						volumePosition(std::clamp(volume, g_minChannelVolume, project.maxVolume), project.maxVolume) *
+						g_faderRange));
+				}
 			sendFader(model, device, "master", 8, fader);
 		}
+	}
+
+	bool displayTextHeld(const Device& device, const Surface& surface)
+	{
+		return device.textHeld && (device.textHoldUntil == 0.0 || surface.now < device.textHoldUntil);
 	}
 
 	const std::vector<std::string>& modeNames()
 	{
 		static const std::vector<std::string> names{"routing", "sends", "channelSends", "pan", "inserts",
-			"quickControls", "eq", "eqPages", "strip", "effectInserts", "instrument", "instruments", "masterInserts"};
+			"quickControls", "eq", "eqPages", "strip", "effectInserts", "instrument", "instruments", "masterInserts",
+			"cueSends"};
 		return names;
 	}
 
@@ -490,7 +546,8 @@ namespace gnubase::engine::midi::mackie
 		for (const Json& saved : store.value("mackieControl.devices"))
 			devices.push_back(Device{saved.at("id").get<int>(), saved.at("name").get<std::string>(),
 				saved.at("input").get<std::string>(), saved.at("output").get<std::string>(),
-				saved.at("autoSelect").get<bool>(), saved.value("commands", Json::array()), {}});
+				saved.at("autoSelect").get<bool>(), saved.value("relayClick", false),
+				saved.value("smartSwitchDelay", 0), saved.value("commands", Json::array()), {}, {}, false, 0.0, -1});
 	}
 
 	void Surface::setMode(Mode to)
@@ -506,6 +563,10 @@ namespace gnubase::engine::midi::mackie
 	{
 		shift = false;
 		winding = 0;
+		jogPlayback = false;
+		jogUntil = 0.0;
+		for (Device& device : devices)
+			device.held.clear();
 	}
 
 	std::vector<ObjectId> channelsOf(const Surface& surface, const Project& project)
@@ -619,11 +680,94 @@ namespace gnubase::engine::midi::mackie
 			break;
 		case Mode::ChannelSends:
 		{
-			page.items = static_cast<int>(g_maxSends);
-			const auto number = static_cast<size_t>(surface.item) + 1;
-			perChannel("FX Send" + std::to_string(number),
-				{{"Level", sendTarget(Type::SendLevel, number)}, {"Enable", sendTarget(Type::SendOn, number)},
-					{"Pre/Post", sendTarget(Type::SendPreFader, number)}});
+			page.perChannel = true;
+			page.title = "FX Send" + std::to_string(static_cast<size_t>(surface.item) + 1);
+			page.pages = 4;
+			surface.page = std::clamp(surface.page, 0, page.pages - 1);
+			const size_t number = static_cast<size_t>(surface.item) + 1;
+			const std::array<const char*, 4> names{"Level", "Enable", "Pre/Post", "All Sends"};
+			page.subtitle = names[static_cast<size_t>(surface.page)];
+			for (size_t strip = 0; strip < page.cells.size(); ++strip)
+			{
+				const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
+				if (id == 0)
+					continue;
+				if (surface.page == 3)
+				{
+					const Channel* channel = findChannel(project, id);
+					if (channel != nullptr && channel->format != ChannelFormat::None)
+					{
+						page.cells[strip].kind = Cell::Kind::AllSends;
+						page.cells[strip].channel = id;
+						page.cells[strip].text = "All Sends";
+						page.cells[strip].on = std::any_of(
+							channel->sends.begin(), channel->sends.end(), [](const Send& send) { return send.on; });
+					}
+				}
+				else
+				{
+					AutomationTarget target;
+					if (surface.page == 0)
+						target = sendTarget(Type::SendLevel, number);
+					else if (surface.page == 1)
+						target = sendTarget(Type::SendOn, number);
+					else
+						target = sendTarget(Type::SendPreFader, number);
+					page.cells[strip] = cellOf(id, model.controlledParameters(id), target, page.subtitle);
+				}
+			}
+			break;
+		}
+		case Mode::CueSends:
+		{
+			page.perChannel = true;
+			page.title = "Cue Send " + std::to_string(surface.item + 1);
+			for (const CueMix& mix : project.cueMixes)
+				if (mix.slot == surface.item + 1 && !mix.name.empty())
+					page.title = mix.name;
+			page.pages = 5;
+			surface.page = std::clamp(surface.page, 0, page.pages - 1);
+			const std::array<const char*, 5> names{"Level", "Enable", "Pre/Post", "Pan", "All Cues"};
+			page.subtitle = names[static_cast<size_t>(surface.page)];
+			const bool hasCue = std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+				[slot = surface.item + 1](const CueMix& mix) { return mix.slot == slot; });
+			for (size_t strip = 0; strip < page.cells.size(); ++strip)
+			{
+				const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
+				const Channel* channel = findChannel(project, id);
+				if (channel == nullptr || channel->format == ChannelFormat::None)
+					continue;
+				Cell& cell = page.cells[strip];
+				cell.kind = Cell::Kind::CueSend;
+				cell.channel = id;
+				cell.cue = static_cast<uint8_t>(surface.item + 1);
+				if (surface.page == 4)
+				{
+					cell.cueSetting = CueSetting::All;
+					cell.cue = 0;
+					cell.text = "All Cues";
+					cell.on = false;
+					for (const CueMix& mix : project.cueMixes)
+						cell.on = cell.on || channel->cueSends[static_cast<size_t>(mix.slot - 1)].on;
+					continue;
+				}
+				if (!hasCue)
+				{
+					cell.kind = Cell::Kind::None;
+					continue;
+				}
+				const CueSend& send = channel->cueSends[static_cast<size_t>(surface.item)];
+				if (surface.page == 0)
+					cell.cueSetting = CueSetting::Level;
+				else if (surface.page == 1)
+					cell.cueSetting = CueSetting::On;
+				else if (surface.page == 2)
+					cell.cueSetting = CueSetting::PreFader;
+				else
+					cell.cueSetting = CueSetting::Pan;
+				cell.value = cell.cueSetting == CueSetting::Level ? send.level : send.pan;
+				cell.on = cell.cueSetting == CueSetting::On ? send.on : send.preFader;
+			}
 			break;
 		}
 		case Mode::Sends:
@@ -717,12 +861,20 @@ namespace gnubase::engine::midi::mackie
 		return page;
 	}
 
+	namespace
+	{
+		bool playMidi(ProjectModel& model, const Device& device, const std::vector<uint8_t>& bytes)
+		{
+			audio::MidiMessage message;
+			message.size = static_cast<uint8_t>(bytes.size());
+			std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+			return model.playMidiOutput(device.output, message);
+		}
+	}
+
 	void send(ProjectModel& model, Device& device, const std::string& key, const std::vector<uint8_t>& bytes)
 	{
-		audio::MidiMessage message;
-		message.size = static_cast<uint8_t>(bytes.size());
-		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
-		if (model.playMidiOutput(device.output, message))
+		if (playMidi(model, device, bytes))
 			device.sent[key] = bytes;
 		else
 			device.sent.erase(key);
@@ -744,13 +896,91 @@ namespace gnubase::engine::midi::mackie
 		}
 	}
 
+	void sendMeters(ProjectModel& model, Surface& surface, CommandContext& context)
+	{
+		if (std::all_of(surface.devices.begin(), surface.devices.end(),
+				[](const Device& device) { return device.output.empty(); }))
+			return;
+		const Project& project = model.project();
+		const std::vector<ObjectId> channels = channelsOf(surface, project);
+		const int most = channels.size() > surface.width() ? static_cast<int>(channels.size() - surface.width()) : 0;
+		surface.bank = std::clamp(surface.bank, 0, most);
+		std::map<ObjectId, double> peaks;
+		std::vector<ObjectId> ids;
+		for (size_t at = 0; at < surface.width(); ++at)
+			if (const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + at);
+				id != 0 && std::find(ids.begin(), ids.end(), id) == ids.end())
+				ids.push_back(id);
+		if (!ids.empty())
+		{
+			try
+			{
+				const Json meters = context.call("meter.get", {{"channels", ids}});
+				for (const Json& each : meters.at("channels"))
+				{
+					double peak = -std::numeric_limits<double>::infinity();
+					bool any = false;
+					for (const Json& value : each.at("peak"))
+						if (value.is_number())
+						{
+							any = true;
+							peak = std::max(peak, value.get<double>());
+						}
+					if (any)
+						peaks[each.at("channel").get<ObjectId>()] = peak;
+				}
+			}
+			catch (const CommandError&) // NOLINT(bugprone-empty-catch): no graph yet
+			{
+			}
+		}
+		for (size_t index = 0; index < surface.devices.size(); ++index)
+		{
+			Device& device = surface.devices[index];
+			if (device.output.empty())
+				continue;
+			for (size_t strip = 0; strip < g_strips; ++strip)
+			{
+				const size_t at = (g_strips * index) + strip;
+				const size_t position = static_cast<size_t>(surface.bank) + at;
+				const Channel* channel =
+					position < channels.size() ? findChannel(project, channels[position]) : nullptr;
+				const int number = static_cast<int>(strip);
+				// The channel's meter: the hardware lights its SIGNAL LED, and shows the level in the display while
+				// SHIFT and SMPTE/BEATS have the meters on. The channel pressure message holds the strip in its
+				// high nibble and the twelve steps in its low one. The device lowers its bars by itself, so a level
+				// above 0 goes out again with every refresh.
+				uint8_t level = 0;
+				if (const ObjectId id = channel != nullptr ? channel->id : ObjectId{0}; id != 0)
+					if (const auto found = peaks.find(id); found != peaks.end())
+					{
+						if (found->second > g_signalLedDb)
+							level = found->second <= g_meterBottomDb
+								? 1
+								: static_cast<uint8_t>(std::clamp(1 +
+										  static_cast<int>(
+											  (found->second - g_meterBottomDb) * 11.0 / (0.0 - g_meterBottomDb)),
+									  1, 12));
+					}
+				const std::vector<uint8_t> message{0xD0, static_cast<uint8_t>((number << 4) | level)};
+				if (level > 0)
+					send(model, device, "meter:" + std::to_string(number), message);
+				else
+					sendIfChanged(model, device, "meter:" + std::to_string(number), message);
+			}
+		}
+	}
+
 	void sendFeedback(ProjectModel& model, Surface& surface, CommandContext& context)
 	{
 		const std::vector<std::string> events = context.eventNames();
 		if (std::find(events.begin(), events.end(), "midi.changed") != events.end())
 		{
 			for (Device& device : surface.devices)
-				device.sent.clear(); // the device may be back, without what it was sent before
+			{
+				device.sent.clear();
+				device.meterMode = -1; // the device may be back, without what it showed or its meter modes
+			}
 			surface.releaseButtons();
 		}
 		// Nothing to send without a device that has an output.
@@ -768,6 +998,31 @@ namespace gnubase::engine::midi::mackie
 			Device& device = surface.devices[index];
 			if (device.output.empty())
 				continue;
+			const auto meterModel = static_cast<uint8_t>(index == 0 ? 0x14 : 0x15);
+			// The device's own relay click: on or off (reference manual p. 46).
+			sendIfChanged(model, device, "relayClick",
+				{0xF0, 0x00, 0x00, 0x66, meterModel, 0x0A, static_cast<uint8_t>(device.relayClick ? 0x01 : 0x00),
+					0xF7});
+			sendIfChanged(model, device, "meterLine", {0xF0, 0x00, 0x00, 0x66, meterModel, 0x21, 0x01, 0xF7});
+			// Each strip's meter mode: the SIGNAL LED, and the LCD level meter while SHIFT and SMPTE/BEATS have them
+			// on. The device ignores its display for a while after a mode change, so the text waits.
+			const auto meterBits = static_cast<uint8_t>(0x01 | (surface.meters ? 0x04 : 0x00));
+			if (device.meterMode != meterBits)
+			{
+				bool allSent = true;
+				for (size_t strip = 0; strip < g_strips; ++strip)
+				{
+					const std::vector<uint8_t> meterMode{
+						0xF0, 0x00, 0x00, 0x66, meterModel, 0x20, static_cast<uint8_t>(strip), meterBits, 0xF7};
+					allSent = playMidi(model, device, meterMode) && allSent;
+				}
+				if (allSent)
+				{
+					device.meterMode = meterBits;
+					device.textHeld = true;
+					device.textHoldUntil = 0.0;
+				}
+			}
 			for (size_t strip = 0; strip < g_strips; ++strip)
 			{
 				const size_t at = (g_strips * index) + strip;
@@ -789,7 +1044,7 @@ namespace gnubase::engine::midi::mackie
 						onFader.kind == Cell::Kind::Parameter ? faderOf(onFader.parameter) : 0);
 				sendIfChanged(model, device, "ring:" + std::to_string(strip),
 					{0xB0, static_cast<uint8_t>(ControllerVpotRing + number),
-						static_cast<uint8_t>(ringOf(onVpot, surface, page))});
+						static_cast<uint8_t>(ringOf(onVpot, surface, page, project))});
 				// The buttons' LEDs: record arm, solo or listen, mute, and the selected channel's select.
 				sendLed(model, device, NoteRec + number, channel != nullptr && channel->recordEnable);
 				sendLed(model, device, NoteSolo + number,
@@ -802,5 +1057,7 @@ namespace gnubase::engine::midi::mackie
 		}
 		sendDisplays(model, surface, page);
 		sendTime(model, surface, context);
+		sendMeters(model, surface, context);
 	}
+
 }

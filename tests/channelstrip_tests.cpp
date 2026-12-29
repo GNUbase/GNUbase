@@ -567,8 +567,8 @@ TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled",
 			RenderBus bus;
 			bus.sections.limiter.on = enabled;
 			bus.sections.limiter.threshold = -20.0;
-			state->automation.setAutomation(busAutomation(bus));
-			BusStrip strip(state, 0.0, enabled);
+			state->automation.setAutomation(busAutomation(bus, 0.0));
+			BusStrip strip(state, enabled);
 			strip.prepareFor(sampleRate, 256);
 			const auto latency = enabled ? static_cast<uint32_t>(sampleRate / 1000.0) : 0;
 			CHECK(strip.latency() == latency);
@@ -597,13 +597,22 @@ TEST_CASE("a bus takes its volume at once in its first block, and later volumes 
 	// Each strip is the bus's processor in a graph of its own; the state is what the graphs share.
 	const auto play = [&state](double volume, bool rolling)
 	{
-		BusStrip strip(state, volume, false);
+		RenderBus bus;
+		bus.volume = volume;
+		std::unique_ptr<ChannelAutomation> automation = busAutomation(bus, 6.0);
+		for (PlayedLane& lane : automation->lanes)
+			for (const PlayedLane& old : state->automation.latest().lanes)
+				lane.smooth = lane.smooth ||
+					(lane.glides() && lane.target == old.target && lane.points.empty() && old.points.empty() &&
+						lane.staticValue != old.staticValue);
+		state->automation.setAutomation(std::move(automation));
+		BusStrip strip(state, false);
 		strip.prepareFor(48000.0, 512);
 		std::vector<float> audio(512, 1.0F);
 		float* const channels[] = {audio.data()};
 		graph::EventBuffer events;
-		graph::TransportBlock transport;
-		transport.playing = rolling;
+		const graph::TransportSegment segment{0, 512, 0};
+		const graph::TransportBlock transport{rolling, 0, rolling ? &segment : nullptr, rolling ? 1U : 0U};
 		strip.process({channels, 1, 512, events, events, transport});
 		return audio;
 	};
