@@ -493,6 +493,23 @@ TEST_CASE("two stretches of a clip each show the audio they get", "[ui]")
 	CHECK(f.number("#offline-setting-originalTempo") == Approx(120.0));
 }
 
+TEST_CASE("a plug-in tail does not stretch the tempo a process before it shows", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "timeStretch"}, {"settings", {{"ratio", 200}}}});
+	REQUIRE(f.waitTypes(f.clip, {"timeStretch"}));
+	f.app.call("clip.addProcess",
+		{{"clip", f.clip}, {"type", "plugin"}, {"settings", {{"plugin", "builtin:gainPan"}, {"tail", 100.0}}}});
+	REQUIRE(f.waitTypes(f.clip, {"timeStretch", "plugin"}));
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 2; }));
+	f.click(row(0) + " .name");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-setting-originalSamples") == "9600"; }));
+	CHECK(f.number("#offline-setting-originalTempo") == Approx(120.0));
+	CHECK(f.number("#offline-setting-tempo") == Approx(60.0));
+}
+
 TEST_CASE("a length out of range shows the one it can be", "[ui]")
 {
 	Fixture f;
