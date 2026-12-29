@@ -112,10 +112,10 @@ job that fails later shows its progress with Cancel and its error in the project
 
 ## Not yet
 
-The setup assistant (pp. 840–842); importing ADM files (p. 1547); the renderer's own panel, object view, loudness,
-trims, downmix and binaural settings and their metadata (pp. 845–852); objects from surround channels (p. 845);
-external renderers over object busses, the object bus column and auto-connect; the Open/Close Source Track Panner
-column, the Object Group Editor dialog and the Settings dialogs (pp. 851–853); multi-objects from sources with more than
-two channels (p. 844); the object groups and other window settings in the ADM file; choosing a source track doesn't take
-its signal out of the bed (p. 838), so an object whose track still plays into the bed's group is refused at the export.
-The panner's Object Mode panel and its tests are in [surround.md](surround.md).
+The setup assistant (pp. 840–842); the renderer's own panel, object view, loudness, trims, downmix and binaural
+settings and their metadata (pp. 845–852); objects from surround channels (p. 845); external renderers over object
+busses, the object bus column and auto-connect; the Open/Close Source Track Panner column, the Object Group Editor
+dialog and the Settings dialogs (pp. 851–853); multi-objects from sources with more than two channels (p. 844); the
+object groups and other window settings in the ADM file; choosing a source track doesn't take its signal out of the bed
+(p. 838), so an object whose track still plays into the bed's group is refused at the export. The panner's Object Mode
+panel and its tests are in [surround.md](surround.md).

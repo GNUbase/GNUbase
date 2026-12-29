@@ -51,12 +51,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
 - **Object Mode** (pp. 853-854). A channel whose track is the source track of an ADM object has the Object Mode's
-  settings in the same `surround` object: `objectZones`, the active speaker zones (any of `front`, `rear`, `left` and
-  `right`; all by default), which name the four walls of the room as seen from above; `speakerSnap` (default false),
-  which plays each source on the closest active speaker at full power; and `objectSize` (0 to 100 %, default 0), which
-  spreads the source's power from its point towards an even share of the active speakers and is off while `speakerSnap`
-  is on. Speakers outside the active zones are left out of the panning; LFE is not in a zone and keeps its level. They
-  are not automated, but reach the fader as strip parameter events (ids 102 to 104), so changes apply while playing.
+  settings in the same `surround` object: `objectZones`, the active speaker zones (at least one of `front`, `rear`,
+  `left` and `right`; all by default), which name the four walls of the room as seen from above; `speakerSnap` (default
+  false), which plays each source on the closest active speaker at full power; and `objectSize` (0 to 100 %, default
+  0), which spreads the source's power from its point towards an even share of the active speakers and is off while
+  `speakerSnap` is on. Speakers outside the active zones are left out of the panning; LFE is not in a zone and keeps
+  its level. They apply only while the track is an object's source track; otherwise the saved values stay for the next
+  time and the channel plays without them. They reach the fader as strip parameter events (ids 107 to 109), so changes
+  apply while playing, and their gains glide over 5 ms. `channel.set` refuses an empty `objectZones` list.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -147,8 +149,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   too, and Ambisonics has no speaker buttons and ignores the states.
 - **Object Mode panel** (pp. 853-854). While the channel's track is the source track of an ADM object, the panner window
   shows Select Object Zone with a toggle for each speaker zone, Speaker Snap and Object Size, which is disabled while
-  Speaker Snap is on. The top view and the inspector's miniature show the active zones as small squares around the
-  room; the mixer's miniatures use the same view. Removing the object from the structure leaves Object Mode.
+  Speaker Snap is on. The last active zone can't be switched off. The top view and the inspector's miniature show the
+  active zones as small squares around the room; the mixer's miniatures use the same view. Removing the object from
+  the structure leaves Object Mode.
 - **Audio Connections** offers the formats for input and output busses, and for child busses those narrower than their
   parent.
 
@@ -164,7 +167,8 @@ channel panner (pp. 831-833); the format converter's panel and levels, its low-p
 use as an insert effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the
 panner (p. 857), binaural decoding with head-related transfer functions, built in and from SOFA files, head tracking
 and its window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic
-decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
+decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating
+the Object Mode's settings (the manual does not exclude it).
 
 ## Checks
 
@@ -177,8 +181,9 @@ decoder and the decoder as an insert effect, and remote control of a 360-degree 
   states too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values;
   the speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where
   there is no panner; the Object Mode's speaker zones, Speaker Snap and Object Size on the gains, through `channel.set`,
-  undone, saved and shaping the output; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on
-  group channels;
+  undone, saved, refused as an empty list and shaping the output only on an object's source track, also after the
+  object is removed and undone, and their gains gliding over 5 ms while Object Size is dragged and a snapped position
+  moves; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels;
   the Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo
   and 5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; and 25-component
   fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed plugin's delay, and an export
@@ -200,8 +205,8 @@ decoder and the decoder as an insert effect, and remote control of a 360-degree 
   window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
   Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
   the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
-  zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares and the panel leaving Object
-  Mode when the object is removed.
+  zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
+  on and the panel leaving Object Mode when the object is removed.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, the active zone squares in Object Mode, and the section unavailable where the
   channel has no surround panner.
