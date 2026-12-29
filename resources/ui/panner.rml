@@ -213,10 +213,10 @@
 			<div class="panner-object">
 				<div class="panner-row">
 					<span class="label" data-i18n="panner.objectZones" data-i18n-title="panner.objectZonesTip"/>
-					<button type="toggle" class="toggle text panner-zone-toggle" zone="front" checked="checked" data-i18n="panner.zoneFront" data-i18n-title="panner.zoneFrontTip">Front</button>
-					<button type="toggle" class="toggle text panner-zone-toggle" zone="rear" checked="checked" data-i18n="panner.zoneRear" data-i18n-title="panner.zoneRearTip">Rear</button>
-					<button type="toggle" class="toggle text panner-zone-toggle" zone="left" checked="checked" data-i18n="panner.zoneLeft" data-i18n-title="panner.zoneLeftTip">Left</button>
-					<button type="toggle" class="toggle text panner-zone-toggle" zone="right" checked="checked" data-i18n="panner.zoneRight" data-i18n-title="panner.zoneRightTip">Right</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="front" checked="checked" data-i18n="panner.zoneFront" data-i18n-title="panner.zoneFrontTip">Front</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="rear" checked="checked" data-i18n="panner.zoneRear" data-i18n-title="panner.zoneRearTip">Rear</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="left" checked="checked" data-i18n="panner.zoneLeft" data-i18n-title="panner.zoneLeftTip">Left</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" objectzone="right" checked="checked" data-i18n="panner.zoneRight" data-i18n-title="panner.zoneRightTip">Right</button>
 				</div>
 				<div class="panner-row">
 					<button id="panner-speaker-snap" type="toggle" class="toggle text" param="surround.speakerSnap" data-i18n="panner.speakerSnap" data-i18n-title="panner.speakerSnapTip">Speaker Snap</button>

@@ -293,7 +293,7 @@ namespace gnubase::ui
 		for (const engine::ObjectZone zone : g_zones)
 		{
 			Rml::Element* marker = widgets::appendPart(*this, "panner-zone");
-			marker->SetAttribute("zone", engine::objectZoneName(zone));
+			marker->SetAttribute("objectzone", engine::objectZoneName(zone));
 			marker->SetClass("hidden", true);
 			m_zones.push_back(marker);
 		}
@@ -1270,7 +1270,7 @@ namespace gnubase::ui
 		root.QuerySelectorAll(zoneButtons, ".panner-zone-toggle");
 		for (Rml::Element* button : zoneButtons)
 		{
-			const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(attribute(*button, "zone"));
+			const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(attribute(*button, "objectzone"));
 			const bool on = zone.has_value() && (state.settings.objectZones & static_cast<uint8_t>(*zone)) != 0;
 			if (on != button->HasAttribute("checked"))
 			{
@@ -1305,9 +1305,9 @@ namespace gnubase::ui
 			{
 				setRestriction(attribute(*target, "restriction"));
 			}
-			else if (target->IsClassSet("panner-zone-toggle") && target->HasAttribute("zone"))
+			else if (target->IsClassSet("panner-zone-toggle") && target->HasAttribute("objectzone"))
 			{
-				toggleObjectZone(attribute(*target, "zone"));
+				toggleObjectZone(attribute(*target, "objectzone"));
 			}
 			else if (attribute(*target, "id") == "panner-orbit")
 			{

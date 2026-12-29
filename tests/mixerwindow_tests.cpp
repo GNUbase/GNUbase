@@ -2311,38 +2311,38 @@ TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object
 	CHECK(zones() == Json::array({"front", "rear", "left", "right"}));
 
 	// Select Object Zone toggles a speaker zone and its square.
-	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"rear", "left", "right"}); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			return !has(element(app, pannerWindow, "#panner-top .panner-zone[zone=front]"), "active") &&
+			return !has(element(app, pannerWindow, "#panner-top .panner-zone[objectzone=front]"), "active") &&
 				elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 3;
 		}));
 	// Toggling it again puts it back, in the zone list's order.
 	const auto activeZones = [&] { return elements(app, pannerWindow, "#panner-top .panner-zone.active").size(); };
-	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
 	REQUIRE(app.waitUntil(
 		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
 
 	// The last active zone can't be switched off: its toggle stays on and the engine keeps it (p. 854).
-	click(app, pannerWindow, ".panner-zone-toggle[zone=rear]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=rear]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "left", "right"}) && activeZones() == 3; }));
-	click(app, pannerWindow, ".panner-zone-toggle[zone=left]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=left]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "right"}) && activeZones() == 2; }));
-	click(app, pannerWindow, ".panner-zone-toggle[zone=right]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=right]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front"}) && activeZones() == 1; }));
-	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(zones() == Json::array({"front"}));
-	REQUIRE(
-		app.waitUntil([&] { return has(element(app, pannerWindow, ".panner-zone-toggle[zone=front]"), "checked"); }));
+	REQUIRE(app.waitUntil(
+		[&] { return has(element(app, pannerWindow, ".panner-zone-toggle[objectzone=front]"), "checked"); }));
 	CHECK(activeZones() == 1);
-	click(app, pannerWindow, ".panner-zone-toggle[zone=rear]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=rear]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear"}) && activeZones() == 2; }));
-	click(app, pannerWindow, ".panner-zone-toggle[zone=left]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=left]");
 	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear", "left"}) && activeZones() == 3; }));
-	click(app, pannerWindow, ".panner-zone-toggle[zone=right]");
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=right]");
 	REQUIRE(app.waitUntil(
 		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
 

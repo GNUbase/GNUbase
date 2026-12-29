@@ -1763,8 +1763,8 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{
-			return hasClass(window.app, view + " .panner-zone[zone=front]", "active") &&
-				!hasClass(window.app, view + " .panner-zone[zone=rear]", "active");
+			return hasClass(window.app, view + " .panner-zone[objectzone=front]", "active") &&
+				!hasClass(window.app, view + " .panner-zone[objectzone=rear]", "active");
 		}));
 	// Without the surround panner, on a MIDI track, the section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
