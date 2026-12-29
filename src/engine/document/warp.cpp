@@ -1317,7 +1317,7 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				// The clip as the track's Single Voice follow plays the event (#184).
-				const auto followedClip = [&project](const AudioEvent& event, std::vector<dsp::WarpPoint> map)
+				const auto followedClip = [&project](const AudioEvent& event, const std::vector<dsp::WarpPoint>& map)
 				{ return playedClip(project, event, ChordFollower(project, event.track), map); };
 				std::vector<ObjectId> events;
 				for (const ObjectId id : eventList(project, parameters))

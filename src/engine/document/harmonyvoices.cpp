@@ -79,7 +79,7 @@ namespace gnubase::engine
 		// that the singer's intonation stays; without a chord there by the voice's own interval.
 		double shiftOf(const Task& task, int voice, const ClipPitchSegment& segment)
 		{
-			const double at = static_cast<double>(segmentChordFrame(segment, task.media.sampleRate));
+			const auto at = static_cast<double>(segmentChordFrame(segment, task.media.sampleRate));
 			const midi::Harmony* harmony = nullptr;
 			for (const auto& [from, chord] : task.chords)
 				if (from <= at)

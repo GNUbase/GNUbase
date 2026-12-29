@@ -332,7 +332,7 @@ namespace gnubase::engine
 
 	time::Samples segmentChordFrame(const ClipPitchSegment& segment, double sampleRate)
 	{
-		double steady = static_cast<double>(segment.start);
+		auto steady = static_cast<double>(segment.start);
 		if (!segment.curve.empty() && segment.curve.size() > 1)
 		{
 			const auto within = std::find_if(
