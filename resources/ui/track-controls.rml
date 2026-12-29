@@ -165,6 +165,7 @@
 			marker = {"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"},
 			ruler = {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}, -- reference manual p. 159
+			video = {"mute", "lock", "showThumbnails", "showFrameNumbers"}, -- reference manual p. 166
 		}
 		local names = {mute = gnubase.ui.translate{id="trackControls.control.mute"},
 			solo = gnubase.ui.translate{id="trackControls.control.solo"},
@@ -198,6 +199,8 @@
 			editInstrument = gnubase.ui.translate{id="trackControls.control.editInstrument"},
 			instrument = gnubase.ui.translate{id="trackControls.control.instrument"},
 			output = gnubase.ui.translate{id="trackControls.control.output"},
+			showThumbnails = gnubase.ui.translate{id="trackControls.control.showThumbnails"},
+			showFrameNumbers = gnubase.ui.translate{id="trackControls.control.showFrameNumbers"},
 			channelConfiguration = gnubase.ui.translate{id="trackControls.control.channelConfiguration"}}
 		local always = {mute = true, solo = true} -- reference manual p. 190
 
@@ -702,6 +705,7 @@
 				<listitem value="tempo" data-i18n="addTrack.typeTempo">Tempo</listitem>
 				<listitem value="marker" data-i18n="addTrack.typeMarker">Marker</listitem>
 				<listitem value="ruler" data-i18n="addTrack.typeRuler">Ruler</listitem>
+				<listitem value="video" data-i18n="addTrack.typeVideo">Video</listitem>
 			</listview>
 			<div class="controls-list">
 				<div data-i18n="trackControls.hiddenControls">Hidden Controls</div>

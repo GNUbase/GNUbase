@@ -823,6 +823,18 @@ namespace gnubase::app
 	{
 		ui::KeyEditor* keys = keyEditorOf(zone);
 		ui::ListEditor* list = keys == nullptr ? listEditorOf(zone) : nullptr;
+		if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+		{
+			if (id == "tool.combineSelectionTools")
+				return EditorCommand{true, [audio] { audio->toggleCombineSelection(); }};
+			if (id.rfind("tool.", 0) == 0)
+			{
+				const std::string name = id.substr(5);
+				if (name != "next" && name != "previous" && !ui::audioPartToolFromName(name))
+					return EditorCommand{false, {}};
+				return EditorCommand{true, [audio, name] { audio->chooseTool(name); }};
+			}
+		}
 		if (keys == nullptr && list == nullptr)
 			return std::nullopt;
 		const bool selection = keys != nullptr ? keys->hasSelection() : list->hasSelection();
