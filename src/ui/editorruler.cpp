@@ -72,7 +72,10 @@ namespace gnubase::ui
 		for (const auto& [format, label] : g_formats)
 			items += std::string(R"(<menuitem type="toggle" ruler-time-format=")") + format + R"(">)" + label +
 				"</menuitem>";
-		return items;
+		// Use Metronome Click Pattern Level for Grid Line Emphasis (reference manual p. 320).
+		return items +
+			R"(<menuseparator/><menuitem type="toggle" click-emphasis="" data-i18n="timeFormat.clickEmphasis">)"
+			R"(Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>)";
 	}
 
 	void EditorRuler::show(TimeFormat format, const TimeContext& time)

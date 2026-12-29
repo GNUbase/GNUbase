@@ -212,11 +212,12 @@ namespace gnubase::ui
 		bool m_displayRead = false;              // ui.timeDisplay was read or changed
 		engine::RequestId m_sentDisplay = 0;     // the newest change of it that was sent
 		engine::RequestId m_sentTransport = 0;   // the newest change of the transport that a wheel turn sent
+		engine::RequestId m_sentRoom = 0;        // the newest control room level change that was sent
 		const Rml::Element* m_wheelOn = nullptr; // the display the wheel turned last
 		std::chrono::steady_clock::time_point m_wheelAt;
 		double m_wheelRest = 0.0; // of its turns that didn't make a whole step yet
 		std::function<void(int)> m_sized;
-		int m_unanswered = 4; // of the first queries that onShown waits for
+		int m_unanswered = 6; // of the first queries that onShown waits for
 		bool m_projectRead = false;
 		std::function<void()> m_shown;
 		std::string m_holding; // the command of the button held
@@ -243,6 +244,8 @@ namespace gnubase::ui
 		bool m_link = false;                  // link.get's enabled
 		uint64_t m_linkPeers = 0;             // and its peers
 		engine::Json m_clickPatterns = engine::Json::array();
+		engine::Json m_room = engine::Json::object(); // controlRoom.get's state
+		bool m_showRoomVolume = true;                 // audio.controlRoomShowVolume
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds
 		std::string m_tapMode = "auto"; // transport.tapTempoMode

@@ -224,6 +224,38 @@ TEST_CASE("a time limit stops scripts that run too long", "[unit]")
 	run(lua, "assert(gnubase.engine.version())"); // each run gets the full time again
 }
 
+TEST_CASE("a time limit stops scripts that wait for an event", "[unit]")
+{
+	Engine engine;
+	std::ostringstream output;
+	Runtime lua(engine, Trust::Untrusted, output);
+	lua.setTimeLimit(std::chrono::milliseconds(100));
+	const auto start = std::chrono::steady_clock::now();
+	for (const char* const code : {"gnubase.waitFor('no.such', 3600)", "while true do gnubase.waitFor('no.such') end",
+			 "while true do pcall(gnubase.waitFor, 'no.such', 3600) end",
+			 "coroutine.wrap(function() gnubase.waitFor('no.such', 3600) end)()"})
+	{
+		CAPTURE(code);
+		CHECK_THAT(lua.run(code, "waits.lua").value_or(""), ContainsSubstring("ran longer than 100 ms"));
+	}
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(9)); // before a default waitFor ends
+
+	// The next run starts afresh. Its limit is long, so that a busy machine doesn't reach it.
+	lua.setTimeLimit(std::chrono::minutes(1));
+	run(lua, "assert(gnubase.waitFor('no.such', 0.01) == nil)");
+
+	// A late wait that may go on lasts as long as it was asked to.
+	int asked = 0;
+	lua.setTimeLimit(std::chrono::milliseconds(20),
+		[&asked]
+		{
+			++asked;
+			return true;
+		});
+	run(lua, "assert(gnubase.waitFor('no.such', 0.2) == nil)");
+	CHECK(asked >= 1);
+}
+
 TEST_CASE("a time limit asks whether a late script keeps running, and ends with the run", "[unit]")
 {
 	Engine engine;

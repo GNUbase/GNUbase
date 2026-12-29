@@ -148,6 +148,24 @@
 			end
 			if changed then values(st) end
 		end
+		local function sideChain(st)
+			local applicable, enabled = false, false
+			if st.hosted then
+				local ok, info = pcall(gnubase.plugin.sideChainRouting, {slot = st.channel.id})
+				if ok then
+					applicable = #(info.inputs or {}) > 0
+					enabled = info.enabled == true
+				end
+			end
+			st.sideChainApplicable, st.sideChainEnabled = applicable, enabled
+			local toggle = st.document:GetElementById("instrument-sidechain")
+			local routing = st.document:GetElementById("instrument-sidechain-routing")
+			local menu = st.document:GetElementById("instrument-sidechain-menu")
+			for _, element in ipairs({toggle, routing, menu}) do
+				if element then element:SetClass("hidden", not applicable) end
+			end
+			if applicable then checked(toggle, enabled) end
+		end
 		local function pasteState(st)
 			local paste = st.document:GetElementById("instrument-paste")
 			local copied = panels.clipboard
@@ -310,6 +328,20 @@
 			local st = state(document)
 			call(st, gnubase.instrument.setActive, {channel = st.channel.id, active = not st.channel.instrumentActive})
 		end
+		function panels.toggleSideChain(document, event)
+			local st = state(document)
+			if not st or not st.sideChainApplicable then return end
+			local enabled = event and event.parameters and event.parameters.value
+			if enabled == nil then enabled = not st.sideChainEnabled end
+			if call(st, gnubase.instrument.setSideChain, {channel = st.channel.id, sideChainEnabled = enabled}) then
+				sideChain(st)
+			end
+		end
+		function panels.sideChainRouting(document)
+			local st = state(document)
+			if not st or not st.sideChainApplicable then return end
+			gnubase.ui.openDialog{name = "sidechain-routing.rml", slot = st.channel.id, instrument = true}
+		end
 		local function changeBanks(document, builtIn, hosted)
 			local st = state(document)
 			if not st.hosted then
@@ -414,6 +446,7 @@
 			fillQuickControlSlots(document, #listed.quickControls)
 			parameters(st)
 			automation(st)
+			sideChain(st)
 			if st.parameters then play(st, gnubase.automation.values().channels) end
 			st.follow = function(event)
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track) then
@@ -422,7 +455,7 @@
 					local before = st.channel
 					st.channel = event.data.channel
 					if st.channel.instrument == "" then close(st)
-					elseif before.instrument ~= st.channel.instrument then parameters(st); automation(st)
+					elseif before.instrument ~= st.channel.instrument then parameters(st); automation(st); sideChain(st)
 					elseif st.hosted then
 						if before.settingsB ~= st.channel.settingsB or before.instrumentState ~= st.channel.instrumentState or
 							event.data.instrumentPresetLoaded then
@@ -431,9 +464,10 @@
 							if before.instrumentActive ~= st.channel.instrumentActive then status(st) end
 							followHostedValues(st, before, event.data.instrumentParameter)
 						end
+						sideChain(st)
 					else values(st) end
 				elseif event.name == "instrument.parametersChanged" and event.data.channel == channel and st.hosted then
-					if event.data.metadata then parameters(st)
+					if event.data.metadata then parameters(st); sideChain(st)
 					else
 						for _, parameter in ipairs(event.data.values) do
 							setHostedValue(st, parameter.parameter, parameter.value)
@@ -475,6 +509,10 @@
 			data-i18n-title="instrumentPanel.receivedTip"/>
 		<button id="instrument-ab" data-i18n-title="instrumentPanel.abTip" data-i18n="instrumentPanel.settingsA"
 			onclick="InstrumentPanels.switchSettings(document)"/>
+		<button id="instrument-sidechain" class="hidden" type="toggle" data-i18n-title="sideChain.toggleTip"
+			data-i18n="sideChain.toggle" onchange="InstrumentPanels.toggleSideChain(document, event)"/>
+		<button id="instrument-sidechain-routing" class="hidden" data-i18n-title="sideChain.routing"
+			data-i18n="sideChain.routing" onclick="InstrumentPanels.sideChainRouting(document)"/>
 		<button id="instrument-read" data-i18n="instrumentPanel.read"
 			onclick="InstrumentPanels.automation(document, 'read')"/>
 		<button id="instrument-write" disabled data-i18n-title="instrumentPanel.writeTip"
@@ -510,6 +548,8 @@
 			onclick="InstrumentPanels.presets(document)"/>
 		<menuitem id="instrument-copy-ab" data-i18n="instrumentPanel.copyBanks"
 			onclick="InstrumentPanels.copyBanks(document)"/>
+		<menuitem id="instrument-sidechain-menu" class="hidden" data-i18n="sideChain.toggleTip"
+			onclick="InstrumentPanels.toggleSideChain(document)"/>
 		<menuitem id="instrument-copy" data-i18n="instrumentPanel.copySettings"
 			onclick="InstrumentPanels.copy(document)"/>
 		<menuitem id="instrument-paste" disabled data-i18n="instrumentPanel.pasteSettings"

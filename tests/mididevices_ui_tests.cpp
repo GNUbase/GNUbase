@@ -1836,6 +1836,220 @@ TEST_CASE("a device panel's list of snapshots shows the one whose values the dev
 	CHECK(shows("Two", 2));
 }
 
+TEST_CASE("a device panel stores a snapshot in a folder and lists it there", "[ui]")
+{
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()},
+			{"nodes", Json::array({{{"path", ""}, {"parameters", {{{"name", "Level"}, {"controller", 7}}}}}})},
+			{"panels",
+				Json::array({{{"name", "Main"},
+					{"controls", Json::array({{{"name", "Level"}, {"node", ""}, {"parameter", "Level"}}})}}})},
+			{"snapshots",
+				Json::array({{{"name", "Kit"}, {"folder", "Live/Drums"}, {"parameters", {{"", {{"Level", 40}}}}}}})}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	const auto options = [&] { return test::selectOptions(app, "#device-snapshots", panel); };
+	const auto selectedText = [&]
+	{
+		for (const Json& option : options())
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = options();
+			return list.size() == 2 && list[1].at("text") == "Live/Drums / Kit";
+		}));
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto snapshotValue = [&]
+	{ return app.call("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("").at("Level"); };
+
+	// It recalls a snapshot chosen from its folder.
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshotValue() == 40; }));
+	CHECK(selectedText() == "Live/Drums / Kit");
+
+	// A path typed for its name puts the snapshot in a folder, and the minus button removes it when chosen.
+	type("#snapshot-name", "Stage/Lead");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("snapshots").size() == 2; }));
+	CHECK(devices(app).at("Rack").at("snapshots")[1].at("name") == "Lead");
+	CHECK(devices(app).at("Rack").at("snapshots")[1].at("folder") == "Stage");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = options();
+			return list.size() == 3 && list[2].at("text") == "Stage / Lead";
+		}));
+	CHECK(selectedText() == "Stage / Lead");
+	click(app, "#remove-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("snapshots").size() == 1; }));
+	CHECK(devices(app).at("Rack").at("snapshots")[0].at("name") == "Kit");
+
+	// Empty parts between the slashes go, and a name left empty is numbered.
+	type("#snapshot-name", "//Stage//");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("snapshots").size() == 2; }));
+	CHECK(devices(app).at("Rack").at("snapshots")[1].at("folder") == "Stage");
+	CHECK(devices(app).at("Rack").at("snapshots")[1].at("name") == "Snapshot 1");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = options();
+			return list.size() == 3 && list[2].at("text") == "Stage / Snapshot 1";
+		}));
+	click(app, "#remove-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("snapshots").size() == 1; }));
+}
+
+TEST_CASE("a device panel keeps snapshots of one name in different folders apart", "[ui]")
+{
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()},
+			{"nodes", Json::array({{{"path", ""}, {"parameters", {{{"name", "Level"}, {"controller", 7}}}}}})},
+			{"panels",
+				Json::array({{{"name", "Main"},
+					{"controls", Json::array({{{"name", "Level"}, {"node", ""}, {"parameter", "Level"}}})}}})}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	const auto options = [&] { return test::selectOptions(app, "#device-snapshots", panel); };
+	const auto texts = [&]
+	{
+		std::vector<std::string> list;
+		for (const Json& option : options())
+			list.push_back(option.at("text").get<std::string>());
+		return list;
+	};
+	const auto selectedText = [&]
+	{
+		for (const Json& option : options())
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto type = [&](const std::string& text)
+	{
+		click(app, "#snapshot-name", 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto snapshots = [&] { return devices(app).at("Rack").value("snapshots", Json::array()); };
+	const auto find = [&](const std::string& folder, const std::string& name)
+	{
+		for (const Json& each : snapshots())
+			if (each.at("name") == name && each.value("folder", "") == folder)
+				return each;
+		return Json();
+	};
+	const auto level = [&]
+	{ return app.call("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("").at("Level"); };
+	const auto setLevel = [&](int value)
+	{ app.call("midiDevice.setParameter", {{"device", "Rack"}, {"parameter", "Level"}, {"value", value}}); };
+	const auto chooseSnapshot = [&](int down)
+	{
+		click(app, "#device-snapshots", 1, panel);
+		for (int i = 0; i < 20; ++i)
+			app.ui().key(panel, "Up");
+		for (int i = 0; i < down; ++i)
+			app.ui().key(panel, "Down");
+		click(app, "#device-snapshots", 1, panel);
+	};
+	REQUIRE(app.waitUntil([&] { return options().size() == 1; }));
+
+	// Two snapshots of one name in different folders, typed with spaces around the slash.
+	setLevel(10);
+	type("Verse / Drums");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 1; }));
+	CHECK(snapshots()[0].at("name") == "Drums");
+	CHECK(snapshots()[0].at("folder") == "Verse");
+	CHECK(snapshots()[0].at("parameters").at("").at("Level") == 10);
+	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
+	using Options = std::vector<std::string>;
+	CHECK(texts() == Options{"No Snapshot", "Verse / Drums"});
+	CHECK(selectedText() == "Verse / Drums");
+
+	setLevel(20);
+	type("Chorus / Drums");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 2; }));
+	CHECK(find("Chorus", "Drums").at("parameters").at("").at("Level") == 20);
+	CHECK(find("Verse", "Drums").at("parameters").at("").at("Level") == 10);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return options().size() == 3 && selectedText() == "Chorus / Drums" &&
+				texts() == Options{"No Snapshot", "Chorus / Drums", "Verse / Drums"};
+		}));
+
+	// Each recalls its own values, and the chosen one is the one of that folder.
+	setLevel(0);
+	chooseSnapshot(2); // Verse / Drums
+	REQUIRE(app.waitUntil([&] { return level() == 10; }));
+	CHECK(app.waitUntil([&] { return selectedText() == "Verse / Drums"; }));
+	chooseSnapshot(1); // Chorus / Drums
+	REQUIRE(app.waitUntil([&] { return level() == 20; }));
+	CHECK(app.waitUntil([&] { return selectedText() == "Chorus / Drums"; }));
+
+	// Storing Verse / Drums again replaces only that one, leaving Chorus / Drums as it is.
+	chooseSnapshot(2); // Verse / Drums
+	REQUIRE(app.waitUntil([&] { return level() == 10; }));
+	setLevel(11);
+	type("Verse / Drums");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json verse = find("Verse", "Drums");
+			return verse.is_object() && verse.at("parameters").at("").at("Level") == 11;
+		}));
+	CHECK(snapshots().size() == 2);
+	CHECK(find("Chorus", "Drums").at("parameters").at("").at("Level") == 20);
+	REQUIRE(app.waitUntil([&] { return selectedText() == "Verse / Drums"; }));
+
+	// Removing one leaves the other.
+	chooseSnapshot(1); // Chorus / Drums
+	click(app, "#remove-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 1; }));
+	CHECK(find("Chorus", "Drums").is_null());
+	CHECK(find("Verse", "Drums").at("parameters").at("").at("Level") == 11);
+	REQUIRE(app.waitUntil([&] { return options().size() == 2 && texts() == Options{"No Snapshot", "Verse / Drums"}; }));
+
+	// Unnamed snapshots are numbered within their folder: a name in another folder doesn't count.
+	type("Snapshot 1");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 2; }));
+	CHECK(find("", "Snapshot 1").is_object());
+	type("Verse/");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 3; }));
+	CHECK(find("Verse", "Snapshot 1").is_object());
+	type("Verse/");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return snapshots().size() == 4; }));
+	CHECK(find("Verse", "Snapshot 2").is_object());
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return options().size() == 5 &&
+				texts() ==
+				Options{"No Snapshot", "Snapshot 1", "Verse / Drums", "Verse / Snapshot 1", "Verse / Snapshot 2"};
+		}));
+}
+
 namespace
 {
 	// The device "Rack" in the Device Structure window. Its tree: Rack, Vol, Pan, A, C, D, B, C, D, E, F, as B shares
@@ -1960,6 +2174,51 @@ TEST_CASE("the Device Structure window's lists and rows follow what is selected 
 	window.press("#device-structure-apply");
 	REQUIRE(window.app.waitUntil([&] { return window.message().empty(); }));
 	CHECK(window.rack().at("nodes")[1].at("variables") == Json{{"R", 2}});
+}
+
+TEST_CASE("the Device Structure window stores snapshots of the selected node", "[ui]")
+{
+	StructureWindow window;
+	const auto snapshots = [&] { return window.rack().value("snapshots", Json::array()); };
+
+	// The device itself: a snapshot of all of its parameters.
+	window.select(1); // Rack
+	window.type("#device-structure-snapshot-name", "All/Live");
+	window.press("#device-structure-store-snapshot");
+	REQUIRE(window.app.waitUntil([&] { return snapshots().size() == 2; }));
+	CHECK(snapshots()[1].at("name") == "Live");
+	CHECK(snapshots()[1].at("folder") == "All");
+	CHECK(!snapshots()[1].contains("node"));
+	CHECK(snapshots()[1].at("parameters").contains(""));
+
+	// A node: only the parameters in and below it.
+	window.select(4); // A
+	window.type("#device-structure-snapshot-name", "Kit/Part");
+	window.press("#device-structure-store-snapshot");
+	REQUIRE(window.app.waitUntil([&] { return snapshots().size() == 3; }));
+	const Json part = snapshots()[2];
+	CHECK(part.at("name") == "Part");
+	CHECK(part.at("folder") == "Kit");
+	CHECK(part.at("node") == "A");
+	CHECK(part.at("parameters").size() == 1);
+	CHECK(part.at("parameters").contains("A"));
+	CHECK(!part.at("parameters").contains("B")); // shares A's parameters, but isn't below A
+
+	// A node added here has to be applied first.
+	window.press("#add-node");
+	REQUIRE(window.shows(12));
+	window.type("#device-structure-snapshot-name", "New");
+	window.press("#device-structure-store-snapshot");
+	REQUIRE(window.app.waitUntil([&] { return !window.message().empty(); }));
+	CHECK(window.message().find("Apply") != std::string::npos);
+	CHECK(snapshots().size() == 3);
+
+	// The panel window lists them by folder.
+	window.press("#device-structure-close");
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#midi-device-structure", window.panel).empty(); }));
+	REQUIRE(window.app.waitUntil([&] { return window.options("#device-snapshots").size() == 4; }));
+	using Options = std::vector<std::string>;
+	CHECK(window.options("#device-snapshots") == Options{"[No Snapshot]", "One", "All / Live", "Kit / Part"});
 }
 
 TEST_CASE("controls and snapshots follow what the Device Structure window moves and removes", "[ui]")

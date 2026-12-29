@@ -129,7 +129,13 @@ namespace gnubase::engine
 				logging::warning("Reading the sample {} failed: {}", path, error.what());
 			}
 			lock.lock();
-			m_samples[path] = sample ? std::move(sample) : std::make_shared<const processors::Sample>();
+			if (!sample)
+			{
+				auto failed = std::make_shared<processors::Sample>();
+				failed->status = processors::SampleStatus::Unreadable;
+				sample = std::move(failed);
+			}
+			m_samples[path] = std::move(sample);
 			// It leaves the queue before the callback, so that a request made meanwhile, after keepOnly let go of the
 			// sample, reads it again instead of being taken for this read.
 			m_reading = false;

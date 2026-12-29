@@ -15,6 +15,7 @@
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
+#include "engine/midi/controllersurfaces.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/genericremote.h"
@@ -238,6 +239,8 @@ namespace gnubase::engine
 		midi::registerMackieControlCommands(
 			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); },
 			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
+		midi::registerControllerSurfaceCommands(*m_project, *this,
+			[this](const std::vector<std::string>& keys) { m_audio->setControllerSurfaceInputs(keys); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);
@@ -649,6 +652,14 @@ namespace gnubase::engine
 			}
 		}
 		done({id, nullptr, "the engine stopped before " + command + " ran"});
+	}
+
+	bool Engine::waits(const std::string& command) const
+	{
+		rt::assertNotRealtime("engine::Engine::waits");
+		const std::scoped_lock lock(m_mutex);
+		return std::any_of(m_requests.begin(), m_requests.end(),
+			[&command](const Request& request) { return request.command == command; });
 	}
 
 	void Engine::broadcast(std::string name, Json data)

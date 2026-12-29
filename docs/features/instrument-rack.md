@@ -355,13 +355,13 @@ outside this slice; #122, #123 and #195 remain open with partial work merged.
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
 parameters, state, presets and automation wired. Native editors and generic control panels for third-party instruments
-are still to come, as are their A/B settings and the conditional Side-Chaining controls (reference manual pp. 987–988)
-for instruments with side-chain inputs; built-in instruments expose one output and no side-chain input,
-while a hosted instrument's side-chain sources are set with `instrument.setSideChain` through the engine API
-([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). Global quick controls are the instrument's own and shown on
-each loaded instrument; MIDI Channel follows track selection (p. 986) is not in the rack because it has no MIDI channel
-selector yet. Preset attributes are the instrument presets' own; track presets don't have them yet, and nothing searches
-or filters by them before the media browser.
+are still to come, as are their A/B settings. A hosted instrument with side-chain inputs has Activate/Deactivate
+Side-Chaining and Set up Side-Chain Routing in its control panel and the switch in its context menu (reference manual
+pp. 987-988, 996-997), which open the Side-Chain Routing panel of
+[plugin-slots.md](plugin-slots.md#side-chain-sources-74); built-in instruments expose one output and no side-chain
+input. Global quick controls are the instrument's own and shown on each loaded instrument; MIDI Channel follows track
+selection (p. 986) is not in the rack because it has no MIDI channel selector yet. Preset attributes are the instrument
+presets' own; track presets don't have them yet, and nothing searches or filters by them before the media browser.
 
 ## Checks
 
@@ -371,6 +371,10 @@ replacement; a MIDI track routed to the chosen one of two instruments with undo 
 Instrument page, adding a track there, docking it and opening the same page in the right zone. It also counts UI project
 reads for level, pan, send and bus-volume steps with the rack visible and hidden, for routing, mute and record-enable
 changes, and checks that an instrument replacement still refreshes the rack.
+
+`tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
+panel`) checks the side-chain switch, the routing panel button and the context menu item of a hosted instrument with
+side-chain inputs, switching its side-chain and adding a source in the panel.
 
 The panel tests cover opening an existing window again, grouped parameter edits and undo, external value and name
 changes, independent programs and automation controls, instrument replacement, track removal, project replacement and

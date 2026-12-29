@@ -113,6 +113,10 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="delay"><span class="inspector-label">Delay</span>)"
 			R"(<valuefield control="delay" min="-2000" max="2000" default="0" step="1" decimals="2" unit="ms"/>)"
 			R"(</div>)"
+			// An audio track's extension (pp. 706-707, #185).
+			R"(<div class="inspector-row" row="extension" data-i18n-help="help.trackControl.extension")"
+			R"( help-link="extensions.md"><span class="inspector-label">Extension</span>)"
+			R"(<select control="extension" title="Select Extension"/></div>)"
 			R"(</div></div>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.routing" section="routing" label="Routing">)"
 			R"(<button class="section-header">Routing</button><div class="section-body">)"
@@ -2197,6 +2201,13 @@ namespace gnubase::ui
 					stepKey(m_stepOwner, channel->at("id"), "delay"), widgets::format(channel->value("delay", 0.0F))));
 			setDisabled(*delay, frozenLocked);
 		}
+		available("[row=extension]", type == "audio");
+		if (Rml::Element* list = element("select[control=extension]"); list != nullptr && type == "audio")
+		{
+			const Json& extension = track->at("extension");
+			widgets::fill(*list, m_extensions.options(m_strings, extension),
+				extension.is_null() ? std::string() : extension.at("plugin").get<std::string>());
+		}
 		available("[row=input]", type == "audio" || noteTrack);
 		// A MIDI track's patch (pp. 1108, 1113): by its device's patches, or by bank and program without one.
 		const Json* device = nullptr;
@@ -4164,6 +4175,13 @@ namespace gnubase::ui
 			if (m_freezeChannel && m_track != 0)
 				m_freezeChannel(m_track);
 			m_stale = true; // shows the track's frozen state again while the dialog opens
+			return;
+		}
+		if (name == "extension")
+		{
+			m_stale = true; // shows what the track has until the project says otherwise
+			if (m_chooseExtension && m_track != 0)
+				m_chooseExtension(m_track, event.GetParameter<Rml::String>("value", ""));
 			return;
 		}
 		if (name == "inputTransformer")

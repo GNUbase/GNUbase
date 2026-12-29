@@ -570,7 +570,11 @@ namespace gnubase::ui
 			R"(">&gt;</button><button class="insert-ab" title=")" + text("inserts.switchSettings") + R"(">)" +
 			text(settingsB ? "inserts.settingsB" : "inserts.settingsA") +
 			R"(</button><button class="insert-ab-apply" title=")" + text("inserts.applySettings") + R"(">)" +
-			text(settingsB ? "inserts.applyToA" : "inserts.applyToB") + "</button></div>";
+			text(settingsB ? "inserts.applyToA" : "inserts.applyToB") + "</button></div>" +
+			R"(<div class="insert-panel-controls insert-sidechain hidden"><button type="toggle" class="toggle text insert-sidechain-enabled" title=")" +
+			text("sideChain.toggleTip") + R"(">)" + text("sideChain.toggle") +
+			R"(</button><button class="insert-sidechain-routing" title=")" + text("sideChain.routing") + R"(">)" +
+			text("sideChain.routing") + "</button></div>";
 		for (const Json* parameterPtr : parameters)
 		{
 			const Json& parameter = *parameterPtr;
@@ -717,6 +721,26 @@ namespace gnubase::ui
 					return;
 				for (const auto& shown : m_modulation)
 					shown.second->parametersChanged();
+				showAgain();
+			});
+	}
+
+	void InsertRack::requestSideChainRouting(const Json& slot)
+	{
+		const uint64_t id = slot.at("id").get<uint64_t>();
+		const std::string plugin = slot.at("plugin").get<std::string>();
+		m_binding.send("plugin.sideChainRouting", {{"slot", id}},
+			[this, alive = std::weak_ptr<bool>(m_alive), id, plugin](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				const Json* found = findIn(m_project, "slots", id);
+				if (found == nullptr || found->at("plugin") != plugin)
+					return;
+				Json& cached = m_sideChainRouting[id];
+				if (cached == result.value)
+					return;
+				cached = result.value;
 				showAgain();
 			});
 	}
@@ -946,6 +970,19 @@ namespace gnubase::ui
 						if (button->GetInnerRML() != label)
 							button->SetInnerRML(label);
 					}
+			}
+			if (loaded && !external)
+			{
+				if (Rml::Element* sideChain = panel->QuerySelector(".insert-sidechain"))
+				{
+					const auto found = m_sideChainRouting.find(slot->at("id").get<uint64_t>());
+					const bool available = found != m_sideChainRouting.end() && !found->second.at("inputs").empty();
+					setClass(*sideChain, "hidden", !available);
+					if (Rml::Element* toggle = sideChain->QuerySelector(".insert-sidechain-enabled"))
+						checked(*toggle, available && found->second.at("enabled") == true);
+				}
+				if (m_openPanels.count(slot->at("id").get<uint64_t>()) != 0)
+					requestSideChainRouting(*slot);
 			}
 			if (external)
 				showExternalPanel(*panel, *external);
@@ -1636,6 +1673,23 @@ namespace gnubase::ui
 		return dialog;
 	}
 
+	void InsertRack::openSideChainRouting(uint64_t slot)
+	{
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_sideChainPanel.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+		{
+			open->PullToFront();
+			return;
+		}
+		Rml::ElementDocument* dialog = loadDialog("sidechain-routing.rml", "sideChain.title");
+		if (dialog == nullptr)
+			return;
+		m_sideChainPanel = dialog->GetObserverPtr();
+		dialog->SetAttribute("slot", std::to_string(slot));
+		dialog->SetAttribute("instrument", "false");
+		dialog->Show(Rml::ModalFlag::Modal);
+	}
+
 	void InsertRack::openPresetBrowser(uint64_t slot)
 	{
 		if (m_presetBrowser)
@@ -1971,6 +2025,15 @@ namespace gnubase::ui
 						{{"slot", slot->at("id")}}, whenRefused());
 				break;
 			}
+			if (const Rml::Element* button = target->IsClassSet("insert-sidechain-routing")
+					? target
+					: target->Closest(".insert-sidechain-routing");
+				button != nullptr)
+			{
+				if (const Json* slot = slotOf(*button); slot != nullptr)
+					openSideChainRouting(slot->at("id").get<uint64_t>());
+				break;
+			}
 			if (const Rml::Element* button =
 					target->IsClassSet("insert-measure") ? target : target->Closest(".insert-measure");
 				button != nullptr)
@@ -2031,6 +2094,8 @@ namespace gnubase::ui
 					setClass(*box, "open", m_openPanels.count(id) != 0);
 					if (Rml::Element* panel = box->QuerySelector(".insert-panel"))
 						showModulation(*panel, channelId, id);
+					if (m_openPanels.count(id) != 0)
+						requestSideChainRouting(*slot);
 				}
 				break;
 			}
@@ -2041,6 +2106,19 @@ namespace gnubase::ui
 				{
 					filterCollectionMenu(*m_effectMenu.get(), "effect", target->GetAttribute<Rml::String>("value", ""));
 				}
+				break;
+			}
+			if (!m_showing &&
+				(target->IsClassSet("insert-sidechain-enabled") ||
+					target->Closest(".insert-sidechain-enabled") != nullptr))
+			{
+				const Rml::Element* button = target->IsClassSet("insert-sidechain-enabled")
+					? target
+					: target->Closest(".insert-sidechain-enabled");
+				if (const Json* slot = slotOf(*button); slot != nullptr)
+					m_binding.send("plugin.set",
+						{{"slot", slot->at("id")}, {"sideChainEnabled", event.GetParameter<bool>("value", false)}},
+						whenRefused());
 				break;
 			}
 			if (!m_showing && target->HasAttribute("control") &&
