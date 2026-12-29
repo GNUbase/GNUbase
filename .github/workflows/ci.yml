@@ -7,9 +7,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Pull requests take turns in five lanes, by the last digit of the run's number: the next run of a lane starts when the
+# one before is done, so that a pull request's checks finish together instead of all pull requests waiting for each
+# other's jobs. GitHub runs about 40 jobs at once for this account; a pull request's run uses about 5 of them on average
+# and a push's to main about 9 (Dec 2026). To change the number of lanes, change the digits below.
+# A lane keeps the runs that wait in it, which GitHub allows only without cancel-in-progress, so keyword-scan.yml
+# cancels the runs of a pull request's older commits. Of the pushes to main, only the newest one waits.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('ci-{0}', github.ref)
+    || (endsWith(github.run_number, '0') || endsWith(github.run_number, '5')) && 'ci-pull-requests-1'
+    || (endsWith(github.run_number, '1') || endsWith(github.run_number, '6')) && 'ci-pull-requests-2'
+    || (endsWith(github.run_number, '2') || endsWith(github.run_number, '7')) && 'ci-pull-requests-3'
+    || (endsWith(github.run_number, '3') || endsWith(github.run_number, '8')) && 'ci-pull-requests-4'
+    || 'ci-pull-requests-5' }}
+  cancel-in-progress: false
+  queue: ${{ github.event_name == 'pull_request' && 'max' || 'single' }}
 
 permissions:
   contents: read

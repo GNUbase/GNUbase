@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-scripting STATIC
+	controllerscripts.cpp controllerscripts.h
 	reference.cpp reference.h
 	runtime.cpp runtime.h
 	testing.lua)

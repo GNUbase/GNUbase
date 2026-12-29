@@ -690,6 +690,17 @@ TEST_CASE("the studio setup dialog's Cancel drops the changes, Apply sends them 
 	CHECK(status.at("running") == true);
 	CHECK(element(app, "#studio-setup-message").value("text", "").empty());
 
+	// The level of anticipative processing, which shows its latency, applies while the device runs.
+	CHECK(element(app, "#prefetch").at("value") == "off");
+	choose(app, "#prefetch", -4);
+	CHECK_THAT(selected(app, "prefetch"), ContainsSubstring("170.7"));
+	click(app, "#apply");
+	CHECK(open(app));
+	status = app.call("audio.get");
+	CHECK(status.at("prefetch").at("level") == "extra");
+	CHECK(status.at("running") == true);
+	CHECK(element(app, "#prefetch").at("value") == "extra");
+
 	// What the engine refuses stays in the dialog, with the message.
 	type(app, "#record-shift", 0, "soon");
 	click(app, "#ok");
@@ -1302,6 +1313,21 @@ TEST_CASE("the generic remote runs commands of the user interface and selects th
 	move(1);
 	CHECK(app.waitUntil([&] { return app.call("quickControl.remote").at("track") == second; }));
 	move(2);
+	CHECK(app.waitUntil([&] { return open(app); }));
+
+	// And so does a controller surface (#193).
+	click(app, "#cancel");
+	CHECK(closed(app));
+	const Json command = {{"type", "uiCommand"}, {"command", "dialog.studioSetup"}};
+	app.call("controllerSurface.define",
+		{{"vendor", "Acme"}, {"model", "Mini"},
+			{"controls",
+				Json::array(
+					{Json{{"name", "Setup"}, {"type", "button"}, {"message", {{"status", "cc"}, {"number", 3}}}}})},
+			{"pages", Json::array({Json{{"name", "Mix"}, {"mappings", {{"Setup", {{"target", command}}}}}}})}});
+	app.call("controllerSurface.remoteInput",
+		{{"surface", "Acme/Mini"},
+			{"events", Json::array({Json{{"status", 0xB0}, {"channel", 0}, {"data1", 3}, {"data2", 127}}})}});
 	CHECK(app.waitUntil([&] { return open(app); }));
 }
 

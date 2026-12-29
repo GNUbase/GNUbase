@@ -159,6 +159,9 @@ namespace gnubase::ui
 		void fill();
 		PannerState stateOf() const;
 		void changePanner(const Rml::Event& event);
+		void changeControl(Rml::Element& control, const Rml::Event& event);
+		void sendPanner(engine::Json parameters, int gesture);
+		void resetPanner();
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void setRestriction(const std::string& restriction);
 

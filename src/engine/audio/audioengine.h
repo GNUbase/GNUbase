@@ -164,6 +164,11 @@ namespace gnubase::engine
 		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
 		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
 		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
+		// Command thread: the same for the controller surfaces (controllerSurface.remoteInput, #193).
+		void setControllerSurfaceInputs(const std::vector<std::string>& keys)
+		{
+			m_midi.setControllerSurfaceInputs(keys);
+		}
 		// Command thread: when the cue thread posts mackieControl.refresh for those devices' displays.
 		void setRemoteDisplay(midi::RemoteDisplay display)
 		{
@@ -201,6 +206,13 @@ namespace gnubase::engine
 		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
 		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
 		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
+		// Command thread: blocks wait for a prefetch thread as long as it takes, and audio.render processes chains
+		// ahead on threads too, as a running device does (Engine::waitForPrefetch).
+		void waitForPrefetch(bool wait)
+		{
+			m_waitForPrefetch = wait;
+			m_prefetch->setPatient(wait);
+		}
 		// Command thread: calls hook after every transport command ran, with that command's context and name and the
 		// transport's status before and after it. The document uses it to punch running automation write passes out
 		// when playback stops or jumps (reference manual p. 885).
@@ -509,11 +521,13 @@ namespace gnubase::engine
 			int mainNode = -1;          // the main mix's bus, or -1, which an export's private engine meters
 			std::vector<float> monitorBuffer;
 			std::vector<float*> monitorAudio;
-			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
-			int mainOutput = -1;           // the main mix's index in outputs, or -1
-			bool stereoMain = false;       // the main mix is a stereo output bus, the only one the test signal plays on
-			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
-			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
+			std::vector<int> monitorPorts;     // consecutive channels in monitorAudio, in the main bus's format
+			std::vector<float> auditionBuffer; // auditions and previews, in the main bus's format
+			std::vector<float*> auditionAudio;
+			int mainOutput = -1;     // the main mix's index in outputs, or -1
+			bool stereoMain = false; // the main mix is a stereo output bus, the only one the test signal plays on
+			int listenNode = -1;     // the listen bus (graph::NodeKind::ListenBus), or -1
+			bool listening = false;  // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
 			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
 			bool metersMix = false; // the control room plays the main mix or its ports: meter its node, not mainPorts
@@ -770,6 +784,7 @@ namespace gnubase::engine
 			Json controlChanges;
 			Json messages;
 			Json mackie;
+			Json surfaces; // of the controller surfaces' inputs, as controllerSurface.remoteInput takes them
 		};
 		RemoteEvents remoteControlEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
@@ -1123,6 +1138,29 @@ namespace gnubase::engine
 		// and the command thread frees it with the next one.
 		std::shared_ptr<DelayMeasurement> m_measurementOwner;
 		std::atomic<DelayMeasurement*> m_measurement{nullptr};
+
+		// Anticipative processing (#1866, prefetching.cpp): the setting audio.prefetch the threads run with, the chains
+		// of audio tracks' inserts and, in the newest graph, how many of them may run ahead, and the slots whose
+		// editors were open then, which keep their chains from it.
+		std::optional<graph::PrefetchLevel> prefetchLevel() const; // none: off
+		uint32_t prefetchFrames(graph::PrefetchLevel level) const; // its lead on the device
+		void applyPrefetch(bool running);                          // also starts and ends the threads
+		void stopPrefetching(); // once the audio thread has stopped, which kept its graph and voices for them
+		std::set<ObjectId> queuedChains() const; // the channels whose chains hold frames, or may until the next graph
+		void attachPrefetch(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::set<ObjectId>& queued);
+		Json prefetchStatus() const;
+		std::shared_ptr<graph::PrefetchStream> m_prefetch = std::make_shared<graph::PrefetchStream>();
+		std::optional<graph::PrefetchLevel> m_prefetchLevel;
+		struct KeptChain
+		{
+			std::shared_ptr<graph::PrefetchChain> chain;
+			bool ahead = false; // the newest graph lets it run ahead
+		};
+		std::map<ObjectId, KeptChain> m_prefetchChains;
+		size_t m_prefetchedChannels = 0;
+		std::set<uint64_t> m_prefetchEditors;
+		bool m_waitForPrefetch = false;                            // waitForPrefetch
+		std::unique_ptr<graph::PrefetchThreads> m_prefetchThreads; // while the device runs
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's

@@ -3558,6 +3558,24 @@ TEST_CASE("an export that waits for a disk that doesn't answer can be cancelled 
 	CHECK(disk.closed());
 }
 
+TEST_CASE("an export that has all its frames doesn't wait for a disk that stalls after them (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	// The last block empties the first of the stream's buffers, so the disk thread reads on past the range and stalls,
+	// while nothing waits for it. A cancelled export can end between two blocks in the same way.
+	Json range = project.range("mix");
+	range["end"] = 4096;
+	const Result exporting = client.call("mixdown.export", range);
+	REQUIRE(exporting.ok());
+	const auto id = exporting.value.at("job").at("id").get<uint64_t>();
+	CHECK(gnubase::test::waitForJob(client, id).at("state") == "done");
+	CHECK(disk.holding());
+	disk.release();
+	CHECK(disk.closed());
+}
+
 TEST_CASE("an export that a stalled disk ends opens no other file on it (#3193)", "[integration]")
 {
 	StalledSession project;

@@ -924,6 +924,32 @@ namespace gnubase::engine
 		return m_block;
 	}
 
+	time::Samples Transport::steadyFrames(const ArrangerPlan* plan) const noexcept
+	{
+		if (!m_playing || m_countingIn || m_hold > 0 || m_lapAt >= 0 || (plan != nullptr && plan->plays()))
+			return 0;
+		// Recording that began or ended at the end of the last block.
+		if (m_block.segmentCount == 0 || m_segments[m_block.segmentCount - 1].recording != m_recording)
+			return 0;
+		time::Samples frames = std::max<time::Samples>(g_maxPosition - m_position, 0);
+		const auto until = [this, &frames](time::Samples point)
+		{
+			if (point >= m_position)
+				frames = std::min(frames, point - m_position);
+		};
+		if (m_settings.cycle && m_settings.left != m_settings.right)
+			until(m_settings.right);
+		if (!m_recording && m_recordAt >= 0)
+			until(m_recordAt);
+		if (!m_recording && m_settings.punchIn && !m_punchInHeld)
+			until(m_settings.punchInPoint());
+		if (m_recording && m_settings.punchOut)
+			until(m_settings.punchOutPoint());
+		if (m_stopAt >= 0)
+			until(m_stopAt);
+		return frames;
+	}
+
 	void PlayedPositions::add(uint64_t start, uint32_t frames, const graph::TransportBlock& transport) noexcept
 	{
 		const size_t size = m_positions.size();

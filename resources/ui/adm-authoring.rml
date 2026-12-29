@@ -493,6 +493,21 @@
 			apply("remove", {objects = ids})
 		end
 
+		function editor.exportFile()
+			gnubase.ui.chooseAdmExportFile()
+		end
+
+		-- Export ADM File (reference manual pp. 850, 1547): the file chosen, then the saved object structure exported.
+		-- A failed job shows in the project window's render progress.
+		function editor.exportChosen()
+			local document = editor.document
+			if document == nil then return end
+			local path = tostring(document:GetAttribute("file") or "")
+			if path == "" then return end
+			local ok, result = pcall(function() return gnubase.adm.export{path = path, structure = true} end)
+			message(ok and "" or result)
+		end
+
 		function editor.createFromTracks()
 			local tracks = gnubase.ui.projectSelection().tracks or {}
 			if #tracks == 0 then return end
@@ -550,7 +565,8 @@
 		end
 	</script>
 </head>
-<body class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)" onunload="AdmAuthoring.document = nil"
+<body id="adm-authoring" class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)"
+	onunload="AdmAuthoring.document = nil" onadmexportchosen="AdmAuthoring.exportChosen()"
 	data-i18n-document-title="adm.title">
 	<div id="toolbar" class="toolbar">
 		<span data-i18n="adm.format">Format</span>
@@ -561,6 +577,7 @@
 		<button id="adm-add-bed" data-i18n="adm.addBed" onclick="AdmAuthoring.addBed()">Add Bed</button>
 		<button id="adm-remove" data-i18n="common.remove" onclick="AdmAuthoring.removeSelected()">Remove</button>
 		<button id="adm-functions" menu="adm-functions-menu" data-i18n="adm.functions">Functions</button>
+		<button id="adm-export" data-i18n="adm.exportFile" onclick="AdmAuthoring.exportFile()">Export ADM File</button>
 	</div>
 	<div id="adm-message" class="adm-message"/>
 	<div class="adm-row adm-header">
