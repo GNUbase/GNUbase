@@ -679,7 +679,48 @@ TEST_CASE("a stop with a sustain pedal down on an instrument track that runs ahe
 	run(song.client, "transport.stop");
 	song.playUntil(song.played() + 12000);
 	const Json stopped = run(song.client, "midi.capture").at("captured");
-	CHECK(!capturedBytes(stopped, {0xB0, 64, 127}));
+	CHECK((capturedBytes(stopped, {0xB0, 64, 0}) || capturedBytes(stopped, {0xB0, 121, 0})));
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("a short key press while a track that just went live plays out its ring keeps its note-on first",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)track;
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "audio.start");
+	run(song.client, "transport.play");
+	song.playUntil(12000);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", true}}); // live: plays out its ring
+	CHECK(song.prefetch().at("channels") == 0);
+	const int64_t at = song.played();
+	run(song.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", at + (8 * g_block) + 100}, {"bytes", {0x90, 60, 100}}},
+					{{"position", at + (9 * g_block) + 10}, {"bytes", {0x80, 60, 0}}}}}});
+	song.playUntil(song.played() + 16000);
+	const Json captured = run(song.client, "midi.capture").at("captured");
+	int aheadOn = -1;
+	int aheadOff = -1;
+	for (size_t i = 0; i < captured.size(); ++i)
+	{
+		const std::vector<int> bytes = captured[i].at("bytes").get<std::vector<int>>();
+		if (bytes == std::vector<int>{0x90, 60, 100} && aheadOn < 0)
+			aheadOn = static_cast<int>(i);
+		if (bytes == std::vector<int>{0x80, 60, 0} && aheadOff < 0)
+			aheadOff = static_cast<int>(i);
+	}
+	REQUIRE(aheadOn >= 0);
+	REQUIRE(aheadOff >= 0);
+	CHECK(aheadOn < aheadOff);
+	run(song.client, "transport.stop");
 	run(song.client, "audio.stop");
 	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
 }

@@ -50,8 +50,9 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
 - **Going live.** A track that starts monitoring gets a new graph at once. Its chain first plays out what ran ahead,
   then goes on in the device's blocks from exactly there: nothing is lost or played twice, and the input is heard
   after at most the latency. Input that comes while it plays out its ring waits in the sequencer's queue and plays in
-  its first block in the device's block. The same happens as the setting goes off or the last insert goes, for which
-  the track keeps its source node (`graph::describe`'s `sources`) until a graph after that.
+  its first block in the device's block. Input that waits while the ring plays out is recorded where it is taken, so
+  up to the latency late. The same happens as the setting goes off or the last insert goes, for which the track keeps
+  its source node (`graph::describe`'s `sources`) until a graph after that.
 - **Waiting.** When a thread is processing exactly the frames a block needs, the block waits for it: it takes no
   longer than processing them itself would. After half the block's duration it gives up and plays silence for the
   chain, counted in `dropouts`, and the chain starts again where playback is.
@@ -79,10 +80,11 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, for audio and
   instrument tracks and their live inputs, and plays edits, level changes, a track that goes live, a locate and a stop
   on a running device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track
-  starts running ahead, a sustain pedal at a stop and a locate, MIDI inserts above the divider, and `midi.capture`
-  with and without prefetching (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests
-  don't depend on the machine's load). The `[benchmark]` test plays an insert that stalls for longer than High's lead:
-  Extra has fewer dropouts.
+  starts running ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a
+  stop and a locate, MIDI inserts above the divider, and `midi.capture` with and without prefetching
+  (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on the machine's
+  load); `tests/midi_tests.cpp` queues input of two device blocks into one processed block. The `[benchmark]` test
+  plays an insert that stalls for longer than High's lead: Extra has fewer dropouts.
 
 ## Prefetch links
 

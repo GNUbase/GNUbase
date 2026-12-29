@@ -436,15 +436,16 @@ namespace gnubase::engine
 
 		// Audio thread: hands the sequencer's next block its input from outside its parts. It waits in a lock-free
 		// queue that the thread that processes the sequencer (the audio thread or a prefetch thread) empties at the
-		// start of its block, after clearing the input (#3209). Injected: midi.inject's (direct goes to direct(),
-		// mpe through the setup, 0 for none); false if the queue is full, leaving it unqueued. Thru: MIDI thru's
-		// state for the block (on, port), then the events it plays; and the chord pads' events after a source
-		// boundary.
-		bool queueInjected(const graph::ProcessEvent& event, uint64_t mpe, bool direct) noexcept;
-		void queueThru(bool on, uint64_t port) noexcept;
-		void queueThruEvent(const graph::ProcessEvent& event) noexcept;
-		void queuePadsBegin() noexcept;
-		void queuePadEvent(const graph::ProcessEvent& event) noexcept;
+		// start of its block, after clearing the input (#3209). position is the project position of the device block
+		// that queues it, so that an event of an earlier device block can go to the start of the block that plays it.
+		// Injected: midi.inject's (direct goes to direct(), mpe through the setup, 0 for none); false if the queue
+		// is full, leaving it unqueued. Thru: MIDI thru's state for the block (on, port), then the events it plays;
+		// and the chord pads' events after a source boundary.
+		bool queueInjected(const graph::ProcessEvent& event, uint64_t mpe, bool direct, int64_t position) noexcept;
+		void queueThru(bool on, uint64_t port, int64_t position) noexcept;
+		void queueThruEvent(const graph::ProcessEvent& event, int64_t position) noexcept;
+		void queuePadsBegin(int64_t position) noexcept;
+		void queuePadEvent(const graph::ProcessEvent& event, int64_t position) noexcept;
 		// While no audio thread runs: forgets what waits in the queue, e.g. for a new device.
 		void discardQueued() noexcept;
 
@@ -550,10 +551,14 @@ namespace gnubase::engine
 		// reset's, with the sequence it plays.
 		void resetState(const MidiSequence& sequence) noexcept;
 		// Clears the input, direct and overdubbed buffers and empties the queue into them, then runs the input
-		// transformer.
-		void takeQueued(const MidiSequence& sequence) noexcept;
-		// Applies one queued item; false if the buffer it goes to has no room, to retry in the next block.
-		bool applyQueued(const QueuedInput& item) noexcept;
+		// transformer. An event of an earlier device block goes to the start of the block, in the order it came, and
+		// every offset stays below context.frames. Sources start within a device block, not between blocks, so that
+		// rankOf does not sort a later block's note-off before an earlier block's note-on at the same offset.
+		void takeQueued(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
+		// Applies one queued item; false if the buffer it goes to has no room, to retry in the next block. sameBlock:
+		// the item's device block already put events in the input. startSource: the event starts a new source.
+		// touched: it may have put events there.
+		bool applyQueued(const QueuedInput& item, bool sameBlock, bool startSource, bool& touched) noexcept;
 		// Runs the inserts above the divider on m_input, which then holds what they play.
 		void runInputEffects(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
 		// Runs the effects below the divider on the events in m_own and adds what they play to out.
@@ -581,7 +586,7 @@ namespace gnubase::engine
 			const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept;
 		// Forgets the notes the inserts and the sends to the track's output hold.
 		void forgetEffects() noexcept;
-		void releaseThru() noexcept; // ends what MIDI thru holds (thru)
+		void releaseThru(bool newSource = true) noexcept; // ends what MIDI thru holds (thru)
 		// What a layer's filter let through of its source's input (played) or of what is played straight to the
 		// instrument (direct): where each note went, as channel * 128 + pitch, g_notes for nowhere, so that its
 		// note-off follows it whatever the filter does meanwhile, and the pedals that are down.
@@ -709,7 +714,8 @@ namespace gnubase::engine
 				PadEvent,
 			};
 			graph::ProcessEvent event{};
-			uint64_t value = 0; // Mpe: the setup; Thru: the port hash
+			uint64_t value = 0;   // Mpe: the setup; Thru: the port hash
+			int64_t position = 0; // the project position of the device block that queues it
 			Kind kind = Kind::Injected;
 			bool on = false; // Thru
 		};

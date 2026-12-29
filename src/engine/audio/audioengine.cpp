@@ -4147,8 +4147,8 @@ namespace gnubase::engine
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
-		m_tap.deliver(block.position, block.frames, program.sequencers);
-		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru);
+		m_tap.deliver(block.position, block.frames, transport.position, program.sequencers);
+		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru, transport.position);
 		// Snap Playback to Musical Grid: the pads' note-ons wait for the next grid position while playing (#1089).
 		const int64_t snap = program.chordPadKeys.snapTicks;
 		// The pattern player mode plays the pattern at the tempo where the transport is (#1089).
@@ -4170,7 +4170,7 @@ namespace gnubase::engine
 				});
 			m_padPattern.at(player).process(
 				m_padOutput.at(player), program.chordPadKeys.pattern, block.frames, ticksPerFrame);
-			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player));
+			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player), transport.position);
 		}
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
