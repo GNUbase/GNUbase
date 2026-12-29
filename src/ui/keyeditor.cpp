@@ -767,6 +767,8 @@ namespace gnubase::ui
 				menu->SetAttribute("help", m_strings.text("help.keyEditor.menu"));
 			if (menu->GetId() == "key-auto-scroll-menu" + m_menuSuffix)
 				localize(*menu, m_strings);
+			if (menu->GetId() == "key-ruler-format-menu" + m_menuSuffix)
+				localize(*menu, m_strings);
 			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
 			{
 				localize(*menu, m_strings);
@@ -858,6 +860,13 @@ namespace gnubase::ui
 			{
 				m_snapSettings = engine::snapSettingsFrom(event.data, m_snapSettings);
 				m_snapHanded = m_binding.handed();
+				refreshGrid();
+			}));
+		m_subscriptions.push_back(m_binding.on("metronome.changed",
+			[this](const engine::Event& event)
+			{
+				takeClickPatterns(event.data);
+				refreshGrid();
 			}));
 		m_subscriptions.push_back(m_binding.on("nudge.changed",
 			[this](const engine::Event& event)
@@ -1058,6 +1067,9 @@ namespace gnubase::ui
 	void KeyEditor::show(const Json& project, const Json& view, uint64_t read)
 	{
 		m_read = read;
+		// A project read sent before metronome.changed has the patterns from before it: keep those of the event.
+		const Json metronome = project.value("metronome", Json::object());
+		const bool clickPatternsChanged = metronome != m_project.value("metronome", Json::object());
 		m_project = project;
 		m_view = view;
 		m_parts.clear();
@@ -1071,6 +1083,8 @@ namespace gnubase::ui
 			m_snapSettings = engine::snapSettingsFrom(m_project.value("snap", Json::object()), m_snapSettings);
 		if (read > m_nudgeHanded)
 			m_nudgeSettings = engine::nudgeSettingsFrom(m_project.value("nudge", Json::object()), m_nudgeSettings);
+		if (clickPatternsChanged)
+			takeClickPatterns(metronome);
 		m_time = projectTime(m_project, m_userFramesPerSecond);
 		const TimeContext& time = m_time;
 		std::map<uint64_t, const Json*> tracks;
@@ -3791,6 +3805,11 @@ namespace gnubase::ui
 			{
 				if (!m_view.value("trackLoop", false) && m_linkToggle)
 					m_linkToggle();
+			}
+			else if (target->HasAttribute("click-emphasis"))
+			{
+				// Use Metronome Click Pattern Level for Grid Line Emphasis (reference manual p. 320).
+				m_binding.send("snap.set", {{"clickPatternEmphasis", !m_snapSettings.clickPatternEmphasis}});
 			}
 			else if (target->HasAttribute("auto-scroll"))
 			{

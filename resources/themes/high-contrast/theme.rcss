@@ -1502,6 +1502,26 @@
 		color: #202020;
 		stroke-color: transparent;
 	}
+	.editor-grid .grid-accents.accent-1
+	{
+		color: #bebebe;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-2
+	{
+		color: #aaaaaa;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-3
+	{
+		color: #969696;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-accents.accent-4
+	{
+		color: #828282;
+		stroke-color: transparent;
+	}
 	.key-editor-ruler ruler
 	{
 		background-color: #000000;

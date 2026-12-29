@@ -8,7 +8,8 @@
      midiDevice.controlChanged. New Panel, Edit Panel and Remove Panel change the device's panels (midiDevice.set);
      the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). Edit Device opens
      the Device Structure window (midi-device-structure.rml, gnubase.ui.openDeviceStructure). The snapshots of the
-     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot). -->
+     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot);
+     a snapshot in a folder lists as "Folder / Name", and a path typed for its name ("Folder/Name") puts it in one. -->
 <rml>
 <head>
 	<title>Device Panel</title>
@@ -84,6 +85,7 @@
 			margin-bottom: 8dp;
 		}
 	</style>
+	<script src="midi-snapshots.lua"/>
 	<script>
 		DevicePanel = {}
 		-- The shown panel's controls, by the index in their control attribute.
@@ -112,9 +114,9 @@
 			end
 		end
 
-		-- The snapshot whose values the device has, until a control moves, the values that the controls got with it
-		-- (midiDevice.panelValues), and the device it belongs to.
-		local snapshot, snapshotValues, snapshotDevice = "", {}, nil
+		-- The snapshot whose values the device has, its folder and name, until a control moves, the values that the
+		-- controls got with it (midiDevice.panelValues), and the device it belongs to.
+		local snapshot, snapshotFolder, snapshotValues, snapshotDevice = "", "", {}, nil
 
 		local function deviceOf(document)
 			return gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")] or {banks = {}}
@@ -148,9 +150,10 @@
 			return ok and result.panels or {}
 		end
 
-		-- The device has the values of the snapshot with the name now, or of none (""), which can't be removed.
-		local function setSnapshot(document, name)
-			snapshot = name
+		-- The device has the values of the snapshot with the folder and name now, or of none (""), which can't be
+		-- removed.
+		local function setSnapshot(document, folder, name)
+			snapshot, snapshotFolder = name, folder
 			snapshotValues = name ~= "" and panelValues(document) or {}
 			local remove = document:GetElementById("remove-snapshot")
 			if name ~= "" then
@@ -162,7 +165,7 @@
 
 		-- No Snapshot, the first option. The options stay, as one of them may be the one just chosen.
 		local function forgetSnapshot(document)
-			setSnapshot(document, "")
+			setSnapshot(document, "", "")
 			filling = true
 			Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots")).selection = 1
 			filling = false
@@ -171,20 +174,37 @@
 		local function showSnapshots(document)
 			if snapshotDevice ~= document:GetAttribute("device") then -- the window shows another device now
 				snapshotDevice = document:GetAttribute("device")
-				setSnapshot(document, "")
+				setSnapshot(document, "", "")
 			end
 			local list = deviceOf(document).snapshots or {}
+			-- Sorted by folder, keeping the stored order within one; an option's value stays the index in snapshots.
+			local order = {}
+			for i = 1, #list do
+				order[i] = i
+			end
+			table.sort(order, function(a, b)
+				local left, right = list[a].folder or "", list[b].folder or ""
+				if left ~= right then
+					return left < right
+				end
+				return a < b
+			end)
 			local options = {'<option value="0">' .. escape(gnubase.ui.translate{id="devicePanel.noSnapshot"}) ..
 				"</option>"}
 			local selection = 1
-			for i, each in ipairs(list) do
-				options[i + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(each.name) .. "</option>"
-				if each.name == snapshot then
-					selection = i + 1
+			for position, i in ipairs(order) do
+				local each = list[i]
+				local text = each.name
+				if each.folder ~= nil and each.folder ~= "" then
+					text = each.folder .. " / " .. text
+				end
+				options[position + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(text) .. "</option>"
+				if each.name == snapshot and (each.folder or "") == snapshotFolder then
+					selection = position + 1
 				end
 			end
 			if selection == 1 then
-				setSnapshot(document, "")
+				setSnapshot(document, "", "")
 			end
 			local select = Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots"))
 			filling = true
@@ -417,37 +437,38 @@
 			local index = tonumber(document:GetElementById("device-snapshots"):GetAttribute("value"))
 			local chosen = (deviceOf(document).snapshots or {})[index]
 			if chosen == nil then -- No Snapshot
-				setSnapshot(document, "")
+				setSnapshot(document, "", "")
 				return
 			end
 			snapshot = "" -- the last one's values go, whose events may come before this returns
-			local ok, result = pcall(gnubase.midiDevice.recallSnapshot,
-				{device = document:GetAttribute("device"), name = chosen.name})
+			local parameters = {device = document:GetAttribute("device"), name = chosen.name}
+			if chosen.folder ~= nil and chosen.folder ~= "" then
+				parameters.folder = chosen.folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.recallSnapshot, parameters)
 			if ok then
-				setSnapshot(document, chosen.name)
+				setSnapshot(document, chosen.folder or "", chosen.name)
 			else
 				forgetSnapshot(document) -- so that it can be chosen again
 			end
 			reportSent(document, ok, result)
 		end
 
-		-- The plus button: a snapshot with the name typed, or numbered.
+		-- The plus button: a snapshot with the name typed, or numbered in its folder.
 		function DevicePanel.store(document)
-			local taken = {}
-			for _, each in ipairs(deviceOf(document).snapshots or {}) do
-				taken[each.name] = true
-			end
+			local device = deviceOf(document)
 			local field = document:GetElementById("snapshot-name")
-			local name, number = tostring(field:GetAttribute("value") or ""), 1
-			while name == "" or number > 1 and taken[name] do
-				name = gnubase.ui.translate{id="devicePanel.snapshot"} .. " " .. number
-				number = number + 1
+			local typed = tostring(field:GetAttribute("value") or "")
+			local folder, name = MidiSnapshots.name(typed, device.snapshots,
+				gnubase.ui.translate{id="devicePanel.snapshot"})
+			local parameters = {device = document:GetAttribute("device"), name = name}
+			if folder ~= "" then
+				parameters.folder = folder
 			end
-			local ok, result = pcall(gnubase.midiDevice.storeSnapshot,
-				{device = document:GetAttribute("device"), name = name})
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot, parameters)
 			report(document, ok and "" or result, not ok)
 			if ok then
-				setSnapshot(document, name)
+				setSnapshot(document, folder, name)
 				field:SetAttribute("value", "")
 				showSnapshots(document)
 			end
@@ -514,7 +535,7 @@
 			<div id="snapshots">
 				<select id="device-snapshots" title="Snapshots" data-i18n-title="devicePanel.snapshots"
 					onchange="DevicePanel.recall(document)"/>
-				<input type="text" class="text" id="snapshot-name" data-i18n-user="" title="Snapshot Name"
+				<input type="text" class="text" id="snapshot-name" data-i18n-user="" title="Snapshot Name (Folder/Name)"
 					data-i18n-title="devicePanel.snapshotName"/>
 				<button id="store-snapshot" title="Store Snapshot" data-i18n-title="devicePanel.storeSnapshot"
 					onclick="DevicePanel.store(document)">+</button>

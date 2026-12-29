@@ -1246,6 +1246,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         *[(f".editor-grid .grid-{kind}", {"color": mix(c["surface"], c["textMuted"], amount),
                                           "stroke-color": "transparent"})
           for kind, amount in (("bars", .6), ("beats", .32), ("steps", .16))],
+        # The lines on metronome clicks, brighter the stronger the click's accent (reference manual p. 320)
+        *[(f".editor-grid .grid-accents.accent-{accent}",
+           {"color": mix(c["surface"], c["textMuted"], amount), "stroke-color": "transparent"})
+          for accent, amount in ((1, .95), (2, .85), (3, .75), (4, .65))],
         # The ruler's locators (reference manual pp. 313-315) and their range across the note display: muted, in the
         # accent while cycle mode is on, and in the record color while the right one is before the left one
         (".key-editor-ruler ruler", {"background-color": c["surface"]}),
