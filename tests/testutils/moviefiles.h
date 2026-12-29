@@ -609,7 +609,7 @@ namespace gnubase::test
 	inline std::vector<uint8_t> readBytes(const std::filesystem::path& path)
 	{
 		std::ifstream in(path, std::ios::binary);
-		return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	}
 
 	inline bool containsBytes(const std::vector<uint8_t>& bytes, const char* text)

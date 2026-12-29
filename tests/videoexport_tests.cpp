@@ -270,10 +270,11 @@ TEST_CASE("video.replaceAudio keeps the source movie time scale for a video over
 
 	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->width == 160);
-	CHECK(video->height == 120);
-	CHECK(video->frames == 3600);
-	CHECK(video->framesPerSecond == Catch::Approx(29970.0 / 1001.0).epsilon(0.001));
+	const VideoStream stream = video.value_or(VideoStream{});
+	CHECK(stream.width == 160);
+	CHECK(stream.height == 120);
+	CHECK(stream.frames == 3600);
+	CHECK(stream.framesPerSecond == Catch::Approx(29970.0 / 1001.0).epsilon(0.001));
 	const std::pair<uint32_t, uint64_t> times = test::movieHeaderTimes(test::readBytes(output));
 	CHECK(times.first == 29970);
 	CHECK(times.second == static_cast<uint64_t>(3600) * 1001);
@@ -334,7 +335,7 @@ TEST_CASE("video.replaceAudio drops the old audio track and its samples and take
 	CHECK(test::movieHeaderTimes(bytes).second == 2000);
 	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->frames == 50);
+	CHECK(video.value_or(VideoStream{}).frames == 50);
 	CHECK(readAudio(output.u8string()).size() == 96000 * 2);
 }
 
@@ -363,7 +364,7 @@ TEST_CASE("video.replaceAudio writes an MP4 from a MOV without a file type box",
 	CHECK(tops.front().type == test::boxType("ftyp"));
 	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->frames == 50);
+	CHECK(video.value_or(VideoStream{}).frames == 50);
 	CHECK(readAudio(output.u8string()).size() == 48000 * 2);
 }
 
@@ -392,7 +393,8 @@ TEST_CASE("video.replaceAudio writes 64-bit headers for a movie with 64-bit time
 	CHECK(times.second == 5000000000ULL);
 	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->frames == 125);
-	CHECK(video->framesPerSecond == Catch::Approx(25.0).epsilon(0.001));
+	const VideoStream stream = video.value_or(VideoStream{});
+	CHECK(stream.frames == 125);
+	CHECK(stream.framesPerSecond == Catch::Approx(25.0).epsilon(0.001));
 	CHECK(readAudio(output.u8string()).size() == 240000 * 2);
 }

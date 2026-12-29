@@ -983,7 +983,7 @@ namespace gnubase::engine::detail
 				{
 					videoSeconds = mediaDurationSeconds(moov, mdia);
 					const double ticks = videoSeconds * static_cast<double>(scale);
-					if (!(ticks >= 1.0) || ticks > static_cast<double>(std::numeric_limits<uint64_t>::max() / 2))
+					if (!(ticks >= 1.0) || ticks > static_cast<double>(std::numeric_limits<uint64_t>::max()) / 2.0)
 						fail(replacement, "its video has no duration or is too long");
 					videoDurationMovie = static_cast<uint64_t>(std::llround(ticks));
 				}
@@ -1033,15 +1033,14 @@ namespace gnubase::engine::detail
 			if (static_cast<uint64_t>(playable) + audio.delay > rawFrames)
 				fail(replacement, "the audio is longer than the MP3 data");
 			const double delayTicks = replacement.delaySeconds * static_cast<double>(scale);
-			if (!(delayTicks >= 0.0) || delayTicks > static_cast<double>(std::numeric_limits<uint64_t>::max() / 2))
+			if (!(delayTicks >= 0.0) || delayTicks > static_cast<double>(std::numeric_limits<uint64_t>::max()) / 2.0)
 				fail(replacement, "the audio's timing is too long for the video file");
 			const uint64_t emptyEdit =
 				replacement.delaySeconds > 0.0 ? static_cast<uint64_t>(std::llround(delayTicks)) : 0;
 			uint64_t audioEdit = movieTicks(static_cast<uint64_t>(playable), static_cast<uint32_t>(rate), scale);
 			if (emptyEdit >= videoDurationMovie)
 				fail(replacement, "its video ends before the audio starts");
-			if (audioEdit > videoDurationMovie - emptyEdit)
-				audioEdit = videoDurationMovie - emptyEdit;
+			audioEdit = std::min(audioEdit, videoDurationMovie - emptyEdit);
 			if (audioEdit == 0)
 				fail(replacement, "there is no room for the audio in the video");
 
