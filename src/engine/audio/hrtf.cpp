@@ -96,7 +96,7 @@ namespace gnubase::engine
 				size_t components = 0;
 				for (uint32_t order = 1; order <= g_orders; ++order)
 				{
-					const size_t width = static_cast<size_t>(order + 1);
+					const auto width = static_cast<size_t>(order) + 1;
 					components += width * width;
 				}
 				const size_t expected = g_headerSize + (components * g_ears * g_sourceTaps * sizeof(float));
@@ -109,7 +109,7 @@ namespace gnubase::engine
 				const uint8_t* at = data.data() + g_headerSize;
 				for (uint32_t order = 1; order <= g_orders; ++order)
 				{
-					const size_t width = static_cast<size_t>(order + 1);
+					const auto width = static_cast<size_t>(order) + 1;
 					const size_t count = width * width * g_ears * g_sourceTaps;
 					std::vector<float>& values = result->order[order];
 					values.resize(count);
@@ -152,7 +152,8 @@ namespace gnubase::engine
 		const std::scoped_lock lock(mutex);
 		if (const auto found = cache.find(key); found != cache.end())
 			return found->second;
-		const size_t components = static_cast<size_t>(order + 1) * static_cast<size_t>(order + 1);
+		const auto width = static_cast<size_t>(order) + 1;
+		const size_t components = width * width;
 		const std::vector<float>& values = source->order[static_cast<size_t>(order)];
 		const size_t taps =
 			static_cast<size_t>(std::max<int64_t>(1, std::llround(g_sourceTaps * sampleRate / g_sourceRate)));
