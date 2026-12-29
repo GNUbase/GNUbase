@@ -196,6 +196,132 @@ namespace gnubase::test
 		return makeMp4Runs(width, height, timescale, {{frames, frameDuration}});
 	}
 
+	inline void putBig32(std::vector<uint8_t>& out, uint32_t value)
+	{
+		for (int i = 3; i >= 0; --i)
+			out.push_back(static_cast<uint8_t>((value >> (8 * i)) & 0xff));
+	}
+
+	inline void setBig32(std::vector<uint8_t>& out, size_t at, uint32_t value)
+	{
+		for (int i = 0; i < 4; ++i)
+			out[at + static_cast<size_t>(i)] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
+	}
+
+	inline std::vector<uint8_t> bigFullBox(const char* type, uint32_t flags, const std::vector<uint8_t>& content)
+	{
+		std::vector<uint8_t> payload;
+		putBig32(payload, flags);
+		payload.insert(payload.end(), content.begin(), content.end());
+		return box(type, payload);
+	}
+
+	// An H.264 MP4 file with one video track: the given picture size, time scale and frame duration, and frames of
+	// sample data in an mdat box. Its video is a placeholder avc1 sample entry, enough for the video header reader
+	// and the audio replacement's copy; it is not decodable.
+	inline std::vector<uint8_t> makeH264Mp4(
+		int width, int height, uint32_t timescale, uint32_t frameDuration, uint32_t frames)
+	{
+		const uint32_t movieScale = 1000;
+		const uint32_t movieDuration = static_cast<uint32_t>(
+			(static_cast<uint64_t>(frames) * frameDuration * movieScale + timescale / 2) / timescale);
+
+		std::vector<uint8_t> tkhd(84, 0);
+		setBig32(tkhd, 12, 1); // track id
+		setBig32(tkhd, 20, movieDuration);
+		setBig32(tkhd, 76, static_cast<uint32_t>(width) << 16);
+		setBig32(tkhd, 80, static_cast<uint32_t>(height) << 16);
+
+		std::vector<uint8_t> mdhd(24, 0);
+		setBig32(mdhd, 12, timescale);
+		setBig32(mdhd, 16, frames * frameDuration);
+		mdhd[20] = 0x55;
+		mdhd[21] = 0xc4;
+
+		std::vector<uint8_t> hdlr(24, 0);
+		std::memcpy(hdlr.data() + 8, "vide", 4);
+
+		std::vector<uint8_t> avc1(78, 0);
+		avc1[7] = 1; // data reference index
+		avc1[16] = static_cast<uint8_t>(width >> 8);
+		avc1[17] = static_cast<uint8_t>(width);
+		avc1[18] = static_cast<uint8_t>(height >> 8);
+		avc1[19] = static_cast<uint8_t>(height);
+		std::vector<uint8_t> stsd;
+		putBig32(stsd, 1);
+		const std::vector<uint8_t> sampleEntry = box("avc1", avc1);
+		stsd.insert(stsd.end(), sampleEntry.begin(), sampleEntry.end());
+
+		std::vector<uint8_t> stts;
+		putBig32(stts, 1);
+		putBig32(stts, frames);
+		putBig32(stts, frameDuration);
+
+		std::vector<uint8_t> stsc;
+		putBig32(stsc, 1);
+		putBig32(stsc, 1);
+		putBig32(stsc, 1);
+		putBig32(stsc, 1);
+
+		std::vector<uint8_t> stsz;
+		putBig32(stsz, 4);
+		putBig32(stsz, frames);
+
+		const std::vector<uint8_t> ftyp =
+			box("ftyp", {'i', 's', 'o', 'm', 0, 0, 0, 0, 'i', 's', 'o', 'm', 'm', 'p', '4', '2'});
+		const uint32_t chunkOffset = static_cast<uint32_t>(ftyp.size() + 8);
+		std::vector<uint8_t> stco;
+		putBig32(stco, 1);
+		putBig32(stco, chunkOffset);
+
+		const std::vector<uint8_t> vmhd = bigFullBox("vmhd", 1, std::vector<uint8_t>(8, 0));
+		const std::vector<uint8_t> url = bigFullBox("url ", 1, {});
+		std::vector<uint8_t> drefContent;
+		putBig32(drefContent, 1);
+		drefContent.insert(drefContent.end(), url.begin(), url.end());
+		const std::vector<uint8_t> dref = bigFullBox("dref", 0, drefContent);
+		const std::vector<uint8_t> dinf = box("dinf", dref);
+
+		std::vector<uint8_t> stblContent;
+		for (const std::vector<uint8_t>& part : {bigFullBox("stsd", 0, stsd), bigFullBox("stts", 0, stts),
+				 bigFullBox("stsc", 0, stsc), bigFullBox("stsz", 0, stsz), bigFullBox("stco", 0, stco)})
+			stblContent.insert(stblContent.end(), part.begin(), part.end());
+		const std::vector<uint8_t> stbl = box("stbl", stblContent);
+		std::vector<uint8_t> minfContent = vmhd;
+		minfContent.insert(minfContent.end(), dinf.begin(), dinf.end());
+		minfContent.insert(minfContent.end(), stbl.begin(), stbl.end());
+		const std::vector<uint8_t> minf = box("minf", minfContent);
+
+		std::vector<uint8_t> mdiaContent = box("mdhd", mdhd);
+		const std::vector<uint8_t> handler = box("hdlr", hdlr);
+		mdiaContent.insert(mdiaContent.end(), handler.begin(), handler.end());
+		mdiaContent.insert(mdiaContent.end(), minf.begin(), minf.end());
+		const std::vector<uint8_t> mdia = box("mdia", mdiaContent);
+
+		std::vector<uint8_t> trakContent = box("tkhd", tkhd);
+		trakContent.insert(trakContent.end(), mdia.begin(), mdia.end());
+		const std::vector<uint8_t> trak = box("trak", trakContent);
+
+		std::vector<uint8_t> mvhd(100, 0);
+		setBig32(mvhd, 12, movieScale);
+		setBig32(mvhd, 16, movieDuration);
+		setBig32(mvhd, 20, 0x00010000);
+		mvhd[24] = 0x01;
+		setBig32(mvhd, 36, 0x00010000);
+		setBig32(mvhd, 52, 0x00010000);
+		setBig32(mvhd, 68, 0x40000000);
+		setBig32(mvhd, 96, 2);
+		std::vector<uint8_t> moovContent = box("mvhd", mvhd);
+		moovContent.insert(moovContent.end(), trak.begin(), trak.end());
+		const std::vector<uint8_t> moov = box("moov", moovContent);
+
+		const std::vector<uint8_t> mdat = box("mdat", std::vector<uint8_t>(static_cast<size_t>(frames) * 4, 0));
+		std::vector<uint8_t> out = ftyp;
+		out.insert(out.end(), mdat.begin(), mdat.end());
+		out.insert(out.end(), moov.begin(), moov.end());
+		return out;
+	}
+
 	inline void writeBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
 	{
 		std::ofstream out(path, std::ios::binary);

@@ -6112,6 +6112,7 @@ namespace gnubase::engine
 			});
 		registerAnalysisCommands(engine);
 		registerMixdownCommands(engine);
+		registerVideoExportCommands(engine);
 		registerAdmCommands(engine);
 		registerMeterCommands(engine);
 		registerTransportCommands(engine);

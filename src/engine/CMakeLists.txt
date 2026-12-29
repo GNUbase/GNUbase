@@ -265,6 +265,8 @@ add_library(gnubase-audiofile STATIC
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
 	audiofile/moviecontainer.h
+	audiofile/movieexport.cpp
+	audiofile/movieexport.h
 	audiofile/moviereader.cpp
 	audiofile/moviereader.h
 	audiofile/reader.cpp
@@ -331,6 +333,7 @@ add_library(gnubase-engine STATIC
 	audio/transport.cpp audio/transport.h
 	audio/transporthistory.h
 	audio/transportjumps.h
+	audio/videoexport.cpp
 	audio/warploader.cpp audio/warploader.h
 	automationstamp.h
 	clock.cpp clock.h

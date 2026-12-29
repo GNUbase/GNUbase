@@ -2798,3 +2798,11 @@ TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]
 	click(app, window, "#sa-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "spectrum-analyzer"); }));
 }
+
+TEST_CASE("the Export Video dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "file.exportVideo");
+	audit(app, "export-video");
+}

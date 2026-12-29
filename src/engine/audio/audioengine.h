@@ -693,11 +693,12 @@ namespace gnubase::engine
 		// jump mode lets it take over at the next jump point. Returns whether it applied at once (while stopped or
 		// with the jump mode none), not queued for a jump point.
 		bool arrange(const ArrangerState& state);
-		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
-		void registerMeterCommands(Engine& engine);    // metercommands.cpp
-		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
-		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
-		void registerAdmCommands(Engine& engine);      // admexport.cpp
+		void registerAnalysisCommands(Engine& engine);    // analysiscommands.cpp
+		void registerMeterCommands(Engine& engine);       // metercommands.cpp
+		void registerMixdownCommands(Engine& engine);     // mixdown.cpp
+		void registerVideoExportCommands(Engine& engine); // videoexport.cpp (#198)
+		void registerQueueCommands(Engine& engine);       // exportqueue.cpp
+		void registerAdmCommands(Engine& engine);         // admexport.cpp
 		// adm.export's work: exportWork's renders of the bed and the objects, then one file of them.
 		Jobs::Work admWork(const Json& parameters, const Json& project);
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
