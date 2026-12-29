@@ -1918,6 +1918,7 @@ namespace gnubase::ui
 		Rml::Element& root = *m_root.get();
 		const Json* track = m_track == 0 ? nullptr : findIn(m_project, "tracks", m_track);
 		setClass(root, "empty", track == nullptr);
+		m_trackType = track != nullptr ? track->at("type").get<std::string>() : std::string();
 		const Json* channel = track == nullptr ? nullptr : findIn(m_project, "channels", track->at("channel"));
 		m_channel = channel != nullptr ? *channel : Json();
 		if (channel != nullptr)

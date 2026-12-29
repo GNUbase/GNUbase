@@ -127,6 +127,10 @@ namespace gnubase::ui
 		// window that isn't open or has no size. There, while a drag that onDragOut handed to the window system is
 		// dropped, the point is where it was dropped on the other window, whatever x and y; null for other windows.
 		std::optional<Rml::Vector2f> windowPoint(WindowId from, WindowId to, float x, float y) const;
+		// Where a drag that the window system handed over was dropped on another window, while its source window
+		// ends the drag: the window it was dropped on and the point in that window's pixels; null otherwise or for a
+		// drop on the source window itself.
+		std::optional<std::pair<WindowId, Point>> droppedOn() const;
 
 		// Where the window system doesn't know window positions, asks handler whether the drag that just left the
 		// window with the mouse may end in another window. If so, the window system's drag-and-drop goes on with it

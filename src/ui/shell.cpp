@@ -192,6 +192,13 @@ namespace gnubase::ui
 			static_cast<float>((screenY - toRect.y) * toPixels.height / toRect.height));
 	}
 
+	std::optional<std::pair<WindowId, Point>> Shell::droppedOn() const
+	{
+		if (!m_drag || m_drag->target == 0 || m_drag->target == m_drag->source)
+			return std::nullopt;
+		return std::make_pair(m_drag->target, m_drag->dropped);
+	}
+
 	std::vector<Window*> Shell::windows()
 	{
 		std::vector<Window*> result;
