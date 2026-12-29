@@ -1839,8 +1839,8 @@ namespace gnubase::ui
 			const engine::ClipPitchSegment& segment = segments[i];
 			Rml::Element* element = shown->GetChild(static_cast<int>(i) + 1);
 			const bool chosen = m_pitchSelection.count(segment.start) != 0;
-			double start = static_cast<double>(segment.start);
-			double end = static_cast<double>(segment.end);
+			auto start = static_cast<double>(segment.start);
+			auto end = static_cast<double>(segment.end);
 			const bool resized = m_drag == Drag::Pitch && !m_pitchEdge.empty() && segment.start == m_pitchEdgeSegment;
 			if (resized)
 			{

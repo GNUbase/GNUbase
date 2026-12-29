@@ -328,9 +328,10 @@ TEST_CASE("the segment controls split and glue pitch segments, and Backspace del
 	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
 	Json parts = f.segments();
-	const double middle = static_cast<double>(start(0) + end(0)) / 2.0;
+	const double first = static_cast<double>(end(0)) - static_cast<double>(start(0));
+	const double middle = static_cast<double>(start(0)) + (first / 2.0);
 	CHECK(parts.at(0).at("start") == start(0));
-	CHECK(parts.at(0).at("end") == Approx(middle).margin((end(0) - start(0)) * 0.01));
+	CHECK(parts.at(0).at("end") == Approx(middle).margin(first * 0.01));
 	CHECK(parts.at(1).at("start") == parts.at(0).at("end"));
 	CHECK(parts.at(1).at("end") == end(0));
 	CHECK(parts.at(1).at("pitch").get<double>() == Approx(original.at(0).at("pitch").get<double>()).margin(0.05));
@@ -351,11 +352,12 @@ TEST_CASE("the segment controls split and glue pitch segments, and Backspace del
 	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
 	parts = f.segments();
+	const double second = static_cast<double>(end(1)) - static_cast<double>(start(1));
 	const double split = static_cast<double>(start(1)) +
-		(((pressed.x - box.at("x").get<double>()) / box.at("width").get<double>()) * (end(1) - start(1)));
-	const double pixel = (end(1) - start(1)) / box.at("width").get<double>();
+		(((pressed.x - box.at("x").get<double>()) / box.at("width").get<double>()) * second);
+	const double pixel = second / box.at("width").get<double>();
 	CHECK(parts.at(1).at("start") == start(1));
-	CHECK(parts.at(1).at("end") == Approx(split).margin(2.0 * pixel + 2.0));
+	CHECK(parts.at(1).at("end") == Approx(split).margin((2.0 * pixel) + 2.0));
 	CHECK(parts.at(2).at("start") == parts.at(1).at("end"));
 	CHECK(parts.at(2).at("end") == end(1));
 	CHECK(parts.at(2).at("shift").get<double>() == 0.0);
@@ -366,7 +368,7 @@ TEST_CASE("the segment controls split and glue pitch segments, and Backspace del
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 2; }));
 	parts = f.segments();
 	CHECK(parts.at(0).at("start") == start(0));
-	CHECK(parts.at(0).at("end") == Approx(split).margin(2.0 * pixel + 2.0));
+	CHECK(parts.at(0).at("end") == Approx(split).margin((2.0 * pixel) + 2.0));
 	CHECK(parts.at(1).at("start") == parts.at(0).at("end"));
 	CHECK(parts.at(1).at("end") == end(1));
 
@@ -456,10 +458,12 @@ TEST_CASE("Alt and a drag of a segment's edge resizes it, within the clip and it
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("end").get<int64_t>() != e0; }));
 	Json resized = f.segments();
+	const double firstLength = static_cast<double>(e0) - static_cast<double>(s0);
 	const double expected = static_cast<double>(s0) +
-		(((shorter.x - box.at("x").get<double>()) / box.at("width").get<double>()) * (e0 - s0));
+		(((shorter.x - box.at("x").get<double>()) / box.at("width").get<double>()) * firstLength);
 	CHECK(resized.at(0).at("start") == s0);
-	CHECK(resized.at(0).at("end") == Approx(expected).margin((2.0 * (e0 - s0) / box.at("width").get<double>()) + 2.0));
+	CHECK(resized.at(0).at("end") ==
+		Approx(expected).margin(((2.0 * firstLength) / box.at("width").get<double>()) + 2.0));
 	CHECK(resized.at(1).at("start") == s1);
 	CHECK(resized.at(1).at("end") == e1);
 
