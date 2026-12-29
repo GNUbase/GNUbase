@@ -306,19 +306,21 @@ TEST_CASE(
 	// A snapshot of the device has its parameters and the controls without one; a node's has only the node's. Storing
 	// one again replaces it.
 	rack.run("midiDevice.sendControl", move("Cutoff", 20));
-	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}, {"folder", "Studio/Drums"}});
 	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Kit"}, {"node", "Drums"}});
 	rack.run("midiDevice.sendControl", move("Cutoff", 30));
-	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}, {"folder", "Studio/Drums"}});
 	rack.take(2);
 	const Json device = rack.set(Json::object());
 	REQUIRE(device.at("snapshots").size() == 2);
 	CHECK(device.at("snapshots")[0].at("controls") == Json{{"Main", {{"Cutoff", 30}}}});
+	CHECK(device.at("snapshots")[0].at("folder") == "Studio/Drums");
 	CHECK(device.at("snapshots")[1] ==
 		Json{{"name", "Kit"}, {"node", "Drums"},
 			{"parameters", {{"Drums", Json::object()}, {"Drums/Kick", {{"Level", 100}}}}}});
 	CHECK_THAT(rack.reject("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "A"}, {"node", "Other"}}),
 		ContainsSubstring("no node Other"));
+	CHECK_THAT(rack.refused({{"snapshots", {{{"name", "A"}, {"folder", 1}}}}}), ContainsSubstring("folder"));
 
 	rack.run("midiDevice.sendControl", move("Knob", 1));
 	rack.run("midiDevice.sendControl", move("Cutoff", 2));
@@ -326,7 +328,7 @@ TEST_CASE(
 	CHECK(rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Kit"}}) == Json{{"sent", true}});
 	CHECK(rack.take(1) == Bytes{{0xB9, 7, 100}});
 	CHECK(values() == Json{{"Knob", 100}, {"Fader", 100}, {"Mute", 100}, {"Cutoff", 2}});
-	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}, {"folder", "Studio/Drums"}});
 	const Bytes all = rack.take(6);
 	REQUIRE(all.size() == 6); // four SysEx parameters, the kick's level and the controller
 	CHECK(all[4] == std::vector<int>{0xB9, 7, 100});
@@ -344,7 +346,7 @@ TEST_CASE(
 	rack.run("midiDevice.sendControl", move("Knob", 50));
 	rack.run("midiDevice.sendControl", move("Cutoff", 5));
 	rack.take(2);
-	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}, {"folder", "Studio/Drums"}});
 	CHECK(rack.take(4).size() == 4); // the SysEx parameters only
 	CHECK(values().at("Knob") == 50);
 	CHECK(values().at("Cutoff") == 5);
@@ -377,5 +379,147 @@ TEST_CASE(
 		CHECK(imported.at(part) == device.at(part));
 	// Nodes without parameters have no values to write.
 	CHECK(imported.at("snapshots")[0].at("controls") == device.at("snapshots")[0].at("controls"));
+	CHECK(imported.at("snapshots")[0].at("folder") == "Studio/Drums");
 	CHECK(imported.at("snapshots")[1].at("parameters") == Json{{"Drums/Kick", {{"Level", 100}}}});
+}
+
+TEST_CASE("snapshots of one name in different folders are separate", "[integration]")
+{
+	Rack rack;
+	rack.set({{"nodes",
+		Json::array({{{"path", ""},
+			{"parameters", {{{"name", "Level"}, {"controller", 7}}, {{"name", "Tone"}, {"controller", 74}}}}}})}});
+	const auto set = [&](const std::string& parameter, int value)
+	{ rack.run("midiDevice.setParameter", {{"device", "Rack"}, {"parameter", parameter}, {"value", value}}); };
+	const auto value = [&](const std::string& parameter)
+	{
+		return rack.run("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("").at(parameter).get<int>();
+	};
+	const auto place = [](const std::string& name, const std::string& folder)
+	{
+		Json parameters = {{"device", "Rack"}, {"name", name}};
+		if (!folder.empty())
+			parameters["folder"] = folder;
+		return parameters;
+	};
+	const auto store = [&](const std::string& name, const std::string& folder)
+	{ rack.run("midiDevice.storeSnapshot", place(name, folder)); };
+	const auto recall = [&](const std::string& name, const std::string& folder)
+	{ return rack.run("midiDevice.recallSnapshot", place(name, folder)); };
+	const auto snapshots = [&] { return rack.set(Json::object()).at("snapshots"); };
+
+	// The same name in two folders, each with values of its own; a top-level snapshot stays in place when stored
+	// again.
+	set("Level", 5);
+	set("Tone", 1);
+	store("Drums", "");
+	set("Level", 10);
+	set("Tone", 2);
+	store("Drums", "Verse");
+	set("Level", 20);
+	set("Tone", 3);
+	store("Drums", "Chorus");
+	set("Level", 6);
+	set("Tone", 4);
+	store("Drums", "");
+	Json stored = snapshots();
+	REQUIRE(stored.size() == 3);
+	CHECK(stored[0].at("name") == "Drums");
+	CHECK(!stored[0].contains("folder"));
+	CHECK(stored[0].at("parameters").at("") == Json{{"Level", 6}, {"Tone", 4}});
+	CHECK(stored[1].at("folder") == "Verse");
+	CHECK(stored[1].at("parameters").at("") == Json{{"Level", 10}, {"Tone", 2}});
+	CHECK(stored[2].at("folder") == "Chorus");
+	CHECK(stored[2].at("parameters").at("") == Json{{"Level", 20}, {"Tone", 3}});
+
+	// Each recalls its own values; without a folder the top level is meant.
+	set("Level", 0);
+	set("Tone", 0);
+	recall("Drums", "Verse");
+	CHECK(value("Level") == 10);
+	CHECK(value("Tone") == 2);
+	recall("Drums", "Chorus");
+	CHECK(value("Level") == 20);
+	CHECK(value("Tone") == 3);
+	recall("Drums", "");
+	CHECK(value("Level") == 6);
+	CHECK(value("Tone") == 4);
+
+	// A name only in folders names them when it is recalled without one.
+	store("Snare", "Verse");
+	store("Snare", "Chorus");
+	CHECK_THAT(
+		rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Snare"}}), ContainsSubstring("Verse"));
+	CHECK_THAT(
+		rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Snare"}}), ContainsSubstring("Chorus"));
+	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Snare"}, {"folder", "Live"}}),
+		ContainsSubstring("Verse"));
+
+	// Storing one again replaces only that folder's and leaves the others alone and in place.
+	set("Level", 11);
+	set("Tone", 5);
+	store("Drums", "Verse");
+	Json changed = snapshots();
+	REQUIRE(changed.size() == 5);
+	CHECK(changed[0].at("parameters").at("") == Json{{"Level", 6}, {"Tone", 4}});
+	CHECK(changed[1].at("folder") == "Verse");
+	CHECK(changed[1].at("parameters").at("") == Json{{"Level", 11}, {"Tone", 5}});
+	CHECK(changed[2].at("folder") == "Chorus");
+	CHECK(changed[2].at("parameters").at("") == Json{{"Level", 20}, {"Tone", 3}});
+
+	// Equal names in different folders are allowed; the same name twice in one folder is refused.
+	CHECK_THAT(rack.refused({{"snapshots",
+				   {{{"name", "Drums"}, {"folder", "Verse"}}, {{"name", "Drums"}, {"folder", "Verse"}}}}}),
+		ContainsSubstring("more than once"));
+	CHECK_THAT(
+		rack.refused({{"snapshots", {{{"name", "Drums"}}, {{"name", "Drums"}}}}}), ContainsSubstring("more than once"));
+	Json kept = Json::array();
+	for (size_t i = 0; i < changed.size(); ++i)
+		if (i != 2) // removes Chorus / Drums only
+			kept.push_back(changed[i]);
+	Json edited = rack.set({{"snapshots", kept}}).at("snapshots");
+	REQUIRE(edited.size() == 4);
+	CHECK(edited[1].at("folder") == "Verse");
+	CHECK(edited[1].at("parameters").at("") == Json{{"Level", 11}, {"Tone", 5}});
+	for (const Json& snapshot : edited)
+		CHECK(!(snapshot.at("name") == "Drums" && snapshot.value("folder", "") == "Chorus"));
+
+	// Export Setup and Import Setup keep both folders for each name.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	const Json read = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0).at("snapshots");
+	REQUIRE(read.size() == edited.size());
+	for (size_t i = 0; i < read.size(); ++i)
+	{
+		CHECK(read[i].at("name") == edited[i].at("name"));
+		CHECK(read[i].value("folder", "") == edited[i].value("folder", ""));
+		CHECK(read[i].at("parameters") == edited[i].at("parameters"));
+	}
+	rack.run("midiDevice.remove", {{"name", "Rack"}});
+	rack.run("midiDevice.import", {{"path", path}});
+	const Json imported = snapshots();
+	REQUIRE(imported.size() == edited.size());
+	for (size_t i = 0; i < imported.size(); ++i)
+	{
+		CHECK(imported[i].at("name") == edited[i].at("name"));
+		CHECK(imported[i].value("folder", "") == edited[i].value("folder", ""));
+		CHECK(imported[i].at("parameters") == edited[i].at("parameters"));
+	}
+	set("Level", 0);
+	recall("Drums", "Verse");
+	CHECK(value("Level") == 11);
+
+	// Removing Verse / Drums leaves the same-named snapshots in the other folders.
+	Json remaining = Json::array();
+	for (const Json& snapshot : imported)
+		if (!(snapshot.at("name") == "Drums" && snapshot.value("folder", "") == "Verse"))
+			remaining.push_back(snapshot);
+	const Json afterRemove = rack.set({{"snapshots", remaining}}).at("snapshots");
+	REQUIRE(afterRemove.size() == 3);
+	set("Level", 0);
+	recall("Drums", "");
+	CHECK(value("Level") == 6);
+	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Drums"}, {"folder", "Verse"}}),
+		ContainsSubstring("top level"));
 }

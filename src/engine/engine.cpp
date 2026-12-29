@@ -656,6 +656,14 @@ namespace gnubase::engine
 		done({id, nullptr, "the engine stopped before " + command + " ran"});
 	}
 
+	bool Engine::waits(const std::string& command) const
+	{
+		rt::assertNotRealtime("engine::Engine::waits");
+		const std::scoped_lock lock(m_mutex);
+		return std::any_of(m_requests.begin(), m_requests.end(),
+			[&command](const Request& request) { return request.command == command; });
+	}
+
 	void Engine::broadcast(std::string name, Json data)
 	{
 		rt::assertNotRealtime("engine::Engine::broadcast");

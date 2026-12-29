@@ -980,6 +980,8 @@ namespace gnubase::plugin::remote
 			return static_cast<ParamTextQuery*>(this);
 		if (id == GuiCapture::extensionId())
 			return has(Gui::extensionId()) ? static_cast<GuiCapture*>(this) : nullptr;
+		if (id == GuiDock::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiDock*>(this) : nullptr;
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -1045,6 +1047,7 @@ namespace gnubase::plugin::remote
 	ProcessStatus RemotePlugin::process(const Process& process) noexcept
 	{
 		ProcessStatus status = ProcessStatus::Error;
+		m_tookBlock = false;
 		if (failure() == Failure::None && m_processing.load(std::memory_order_relaxed))
 		{
 			m_busy.store(true);
@@ -1059,8 +1062,9 @@ namespace gnubase::plugin::remote
 					const Exchanged block = exchange(*live, &process, flags, process.eventsIn, &process.eventsOut);
 					status = block.status;
 					live->started = live->started || status != ProcessStatus::Error;
+					m_tookBlock = block.sent;
 					// A block the host never got lost its notes and audio: the next one resets the plugin, so no
-					// note hangs.
+					// note hangs. For a plugin that keeps its voices then, the slot sends the lost note-offs again.
 					m_flags = block.sent ? 0 : m_flags | Reset;
 				}
 			}
@@ -2059,6 +2063,22 @@ namespace gnubase::plugin::remote
 			return true;
 		error = "the plugin host sent an invalid picture of the editor";
 		return false;
+	}
+
+	bool RemotePlugin::guiDock(const EditorArea* area)
+	{
+		rt::assertNotRealtime("RemotePlugin::guiDock");
+		const EditorArea place = area != nullptr ? *area : EditorArea{};
+		Writer writer;
+		writer.u8(area != nullptr ? 1 : 0);
+		writer.u32(static_cast<uint32_t>(place.x));
+		writer.u32(static_cast<uint32_t>(place.y));
+		writer.u32(place.width);
+		writer.u32(place.height);
+		// A job, as an editor may build its view anew for another size.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiDock, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
 
 	void RemotePlugin::trackInfoChanged()
