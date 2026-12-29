@@ -428,7 +428,7 @@ namespace gnubase::engine::detail
 			const int64_t total = sizeOf(file.get());
 			if (total <= 0)
 				throw AudioFileError("the MP3 audio is empty");
-			uint64_t end = static_cast<uint64_t>(total);
+			auto end = static_cast<uint64_t>(total);
 			uint64_t at = 0;
 			std::array<uint8_t, 10> tag{};
 			if (readFileAt(file.get(), 0, tag.data(), tag.size()) && std::memcmp(tag.data(), "ID3", 3) == 0)
@@ -469,10 +469,15 @@ namespace gnubase::engine::detail
 				constexpr std::array<int, 14> rates2{8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
 				const int bitrate = (version == 3 ? rates1 : rates2)[bitrateIndex - 1] * 1000;
 				constexpr std::array<int, 3> baseRates{44100, 48000, 32000};
-				const int rate = baseRates[rateIndex] / (version == 3 ? 1 : version == 2 ? 2 : 4);
+				int divisor = 4;
+				if (version == 3)
+					divisor = 1;
+				else if (version == 2)
+					divisor = 2;
+				const int rate = baseRates[rateIndex] / divisor;
 				const int samplesPerFrame = version == 3 ? 1152 : 576;
-				const uint32_t frameSize =
-					static_cast<uint32_t>(((version == 3 ? 144 : 72) * bitrate) / rate + static_cast<int>(padding));
+				const auto frameSize =
+					static_cast<uint32_t>((((version == 3 ? 144 : 72) * bitrate) / rate) + static_cast<int>(padding));
 				if (frameSize <= 4 || at + frameSize > end)
 					throw AudioFileError("the MP3 audio is cut off at byte " + std::to_string(at));
 				const int channels = ((header[3] >> 6U) & 3U) == 3 ? 1 : 2;
@@ -489,8 +494,11 @@ namespace gnubase::engine::detail
 					if (!readFileAt(file.get(), static_cast<int64_t>(at), first.data(), first.size()))
 						throw AudioFileError("the MP3 audio is cut off");
 					const bool mono = channels == 1;
-					const size_t sideInfo =
-						4 + ((header[1] & 1U) == 0 ? 2 : 0) + (version == 3 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+					size_t sideInfo = 4 + ((header[1] & 1U) == 0 ? 2 : 0);
+					if (version == 3)
+						sideInfo += mono ? 17 : 32;
+					else
+						sideInfo += mono ? 9 : 17;
 					if (sideInfo + 8 <= first.size() &&
 						(std::memcmp(first.data() + sideInfo, "Xing", 4) == 0 ||
 							std::memcmp(first.data() + sideInfo, "Info", 4) == 0))
@@ -699,7 +707,7 @@ namespace gnubase::engine::detail
 			std::vector<uint8_t> buffer(1U << 20U);
 			while (length > 0)
 			{
-				const size_t want = static_cast<size_t>(std::min<uint64_t>(length, buffer.size()));
+				const auto want = static_cast<size_t>(std::min<uint64_t>(length, buffer.size()));
 				if (std::fread(buffer.data(), 1, want, source) != want)
 					throw AudioFileError("the source video is cut off");
 				if (std::fwrite(buffer.data(), 1, want, target) != want)
@@ -721,34 +729,41 @@ namespace gnubase::engine::detail
 		}
 	}
 
+	namespace
+	{
+		[[noreturn]] void fail(const MovieAudioReplacement& replacement, const std::string& why)
+		{
+			throw AudioFileError("can't replace the audio of " + replacement.source + ": " + why);
+		}
+	}
+
 	int64_t replaceMovieAudio(const MovieAudioReplacement& replacement)
 	{
-		const auto fail = [&replacement](const std::string& why) -> AudioFileError
-		{ return AudioFileError("can't replace the audio of " + replacement.source + ": " + why); };
 		if (replacement.audioFrames <= 0)
-			throw fail("there is no audio");
+			fail(replacement, "there is no audio");
 		if (replacement.delaySeconds < 0.0)
-			throw fail("the audio starts before the video");
-		const int rate = static_cast<int>(std::llround(replacement.sampleRate));
+			fail(replacement, "the audio starts before the video");
+		const auto rate = static_cast<int>(std::llround(replacement.sampleRate));
 		if (rate != 44100 && rate != 48000)
-			throw fail("video export supports sample rates of 44100 and 48000 Hz only");
+			fail(replacement, "video export supports sample rates of 44100 and 48000 Hz only");
 		std::error_code error;
 		if (fs::u8path(replacement.source) == fs::u8path(replacement.target))
-			throw fail("the output file would be the source video file; choose another folder or add to the file name");
+			fail(replacement,
+				"the output file would be the source video file; choose another folder or add to the file name");
 		if (!replacement.overwrite && fs::exists(fs::u8path(replacement.target), error))
-			throw fail("the file " + replacement.target + " exists already");
+			fail(replacement, "the file " + replacement.target + " exists already");
 		const File source = openFile(replacement.source, "rb");
 		if (!source)
-			throw fail("can't open it: " + lastError());
+			fail(replacement, "can't open it: " + lastError());
 		const int64_t sourceSize = sizeOf(source.get());
 		if (sourceSize < 12)
-			throw fail("it is too small to be a video file");
+			fail(replacement, "it is too small to be a video file");
 		{
 			std::array<uint8_t, 12> magic{};
 			if (!readFileAt(source.get(), 0, magic.data(), magic.size()))
-				throw fail("can't read it: " + lastError());
+				fail(replacement, "can't read it: " + lastError());
 			if (std::memcmp(magic.data(), "RIFF", 4) == 0 && std::memcmp(magic.data() + 8, "AVI ", 4) == 0)
-				throw fail("it is an AVI file; only MOV and MP4 video files can have their audio replaced");
+				fail(replacement, "it is an AVI file; only MOV and MP4 video files can have their audio replaced");
 		}
 
 		// The top-level boxes of the source: where its movie box is, whether a file type box comes first, and which
@@ -765,14 +780,14 @@ namespace gnubase::engine::detail
 			{
 				std::array<uint8_t, 16> header{};
 				if (!readFileAt(source.get(), at, header.data(), 8))
-					throw fail("can't read it: " + lastError());
+					fail(replacement, "can't read it: " + lastError());
 				uint64_t size = big32(header.data());
 				const uint32_t type = big32(header.data() + 4);
 				size_t boxHeader = 8;
 				if (size == 1)
 				{
 					if (!readFileAt(source.get(), at + 8, header.data(), 8))
-						throw fail("the file is cut off");
+						fail(replacement, "the file is cut off");
 					size = big64(header.data());
 					boxHeader = 16;
 				}
@@ -780,7 +795,7 @@ namespace gnubase::engine::detail
 				{
 					size = static_cast<uint64_t>(sourceSize - at);
 					if (size > std::numeric_limits<uint32_t>::max())
-						throw fail("a box without a size is larger than 4 GB");
+						fail(replacement, "a box without a size is larger than 4 GB");
 					Patch patch;
 					patch.offset = static_cast<uint64_t>(at);
 					patch.size = 4;
@@ -788,19 +803,19 @@ namespace gnubase::engine::detail
 					patches.push_back(patch);
 				}
 				if (size < boxHeader || size > static_cast<uint64_t>(sourceSize - at))
-					throw fail("a box reaches beyond the end of the file");
+					fail(replacement, "a box reaches beyond the end of the file");
 				if (tops.empty() && type == fourcc("ftyp"))
 				{
 					if (size < 12)
-						throw fail("its file type box is damaged");
+						fail(replacement, "its file type box is damaged");
 					hasFtyp = true;
 				}
 				if (type == fourcc("moov"))
 				{
 					if (moovSize != 0)
-						throw fail("it has more than one movie box");
+						fail(replacement, "it has more than one movie box");
 					if (size == 0 || size - boxHeader > (64ULL << 20U))
-						throw fail("its movie box is too large");
+						fail(replacement, "its movie box is too large");
 					moovStart = static_cast<uint64_t>(at);
 					moovSize = size;
 					moovHeader = boxHeader;
@@ -809,13 +824,13 @@ namespace gnubase::engine::detail
 				at += static_cast<int64_t>(size);
 			}
 			if (at != sourceSize)
-				throw fail("the file is cut off");
+				fail(replacement, "the file is cut off");
 		}
 		if (moovSize == 0)
-			throw fail("no movie box");
+			fail(replacement, "no movie box");
 		std::vector<uint8_t> moov(static_cast<size_t>(moovSize - moovHeader));
 		if (!readFileAt(source.get(), static_cast<int64_t>(moovStart + moovHeader), moov.data(), moov.size()))
-			throw fail("can't read its movie box");
+			fail(replacement, "can't read its movie box");
 		try
 		{
 			const std::vector<InBox> boxes = scanBoxes(moov.data(), 0, moov.size());
@@ -850,29 +865,29 @@ namespace gnubase::engine::detail
 				const InBox& stsd = requireBox(sampleBoxes, fourcc("stsd"), "sample description (stsd box)");
 				const uint32_t codec = sampleEntryType(moov.data(), stsd);
 				if (codec != fourcc("avc1") && codec != fourcc("avc3"))
-					throw fail("its video is " + fourccText(codec) + ", not H.264");
+					fail(replacement, "its video is " + fourccText(codec) + ", not H.264");
 				videoTrack.assign(moov.begin() + static_cast<std::ptrdiff_t>(box.start),
 					moov.begin() + static_cast<std::ptrdiff_t>(box.end));
 			}
 			if (videoTrack.empty())
-				throw fail("it has no video stream");
+				fail(replacement, "it has no video stream");
 			if (!(videoSeconds > 0.0))
-				throw fail("its video has no duration");
+				fail(replacement, "its video has no duration");
 
 			// A movie time scale divisible by the audio's sample rate makes the audio's edit list exact.
 			const uint64_t scale = static_cast<uint64_t>(header.timeScale) /
 				std::gcd<uint64_t>(header.timeScale, static_cast<uint64_t>(rate)) * static_cast<uint64_t>(rate);
 			if (scale > std::numeric_limits<uint32_t>::max())
-				throw fail("its movie time scale is too large");
+				fail(replacement, "its movie time scale is too large");
 			const uint64_t factor = scale / header.timeScale;
 			const uint64_t oldDuration = header.duration > 0
 				? header.duration
 				: static_cast<uint64_t>(std::llround(videoSeconds * header.timeScale));
 			if (oldDuration > std::numeric_limits<uint64_t>::max() / std::max<uint64_t>(factor, 1))
-				throw fail("its duration is too large");
+				fail(replacement, "its duration is too large");
 			const uint64_t movieDuration = oldDuration * factor;
 			if (!header.wide && movieDuration > std::numeric_limits<uint32_t>::max())
-				throw fail("its duration is too large");
+				fail(replacement, "its duration is too large");
 			const uint32_t audioTrackId = maxTrackId + 1;
 
 			const Mp3Stream audio = [&]
@@ -883,22 +898,22 @@ namespace gnubase::engine::detail
 				}
 				catch (const AudioFileError& problem)
 				{
-					throw fail("its new audio: " + std::string(problem.what()));
+					fail(replacement, "its new audio: " + std::string(problem.what()));
 				}
 			}();
 			const double availableSeconds = videoSeconds - replacement.delaySeconds;
 			if (!(availableSeconds > 0.0))
-				throw fail("its video ends before the audio starts");
+				fail(replacement, "its video ends before the audio starts");
 			const int64_t playable = std::min<int64_t>(replacement.audioFrames,
-				static_cast<int64_t>(std::floor(availableSeconds * replacement.sampleRate + 1e-6)));
+				static_cast<int64_t>(std::floor((availableSeconds * replacement.sampleRate) + 1e-6)));
 			if (playable <= 0)
-				throw fail("there is no room for the audio in the video");
+				fail(replacement, "there is no room for the audio in the video");
 			const uint64_t rawFrames =
 				static_cast<uint64_t>(audio.frames.size()) * static_cast<uint64_t>(audio.samplesPerFrame);
 			if (static_cast<uint64_t>(playable) + audio.delay > rawFrames)
-				throw fail("the audio is longer than the MP3 data");
+				fail(replacement, "the audio is longer than the MP3 data");
 			if (rawFrames > std::numeric_limits<uint32_t>::max())
-				throw fail("the audio is too long");
+				fail(replacement, "the audio is too long");
 			const uint64_t scalePerFrame = scale / static_cast<uint64_t>(rate);
 			const uint64_t audioEdit = static_cast<uint64_t>(playable) * scalePerFrame;
 			const uint64_t emptyEdit = replacement.delaySeconds > 0.0
@@ -906,9 +921,9 @@ namespace gnubase::engine::detail
 				: 0;
 			if (emptyEdit > std::numeric_limits<uint32_t>::max() || audioEdit > std::numeric_limits<uint32_t>::max() ||
 				emptyEdit + audioEdit > std::numeric_limits<uint32_t>::max())
-				throw fail("the audio's timing is too long for the video file");
+				fail(replacement, "the audio's timing is too long for the video file");
 			if (audio.delay > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-				throw fail("the MP3 encoder's delay is too large");
+				fail(replacement, "the MP3 encoder's delay is too large");
 
 			// The video track copied from the source, its movie times in the new scale and its chunk offsets moved if a
 			// file type box goes in front.
@@ -921,7 +936,7 @@ namespace gnubase::engine::detail
 			std::vector<uint8_t> movieHeader(moov.begin() + static_cast<std::ptrdiff_t>(mvhd.start),
 				moov.begin() + static_cast<std::ptrdiff_t>(mvhd.end));
 			{
-				const size_t payload = static_cast<size_t>(mvhd.payload - mvhd.start);
+				const auto payload = static_cast<size_t>(mvhd.payload - mvhd.start);
 				put32(movieHeader.data() + payload + (header.wide ? 20 : 12), static_cast<uint32_t>(scale));
 				if (header.wide)
 					put64(movieHeader.data() + payload + 24, movieDuration);
@@ -948,7 +963,7 @@ namespace gnubase::engine::detail
 				patches.begin(), patches.end(), [](const Patch& a, const Patch& b) { return a.offset < b.offset; });
 			for (size_t i = 1; i < patches.size(); ++i)
 				if (patches[i].offset < patches[i - 1].offset + patches[i - 1].size)
-					throw fail("the file has boxes that overlap");
+					fail(replacement, "the file has boxes that overlap");
 			const uint64_t outputPrefix = ftyp.size() + static_cast<uint64_t>(sourceSize);
 			const uint64_t audioBoxSize = 8 + audio.dataSize;
 			const uint64_t chunkOffset = outputPrefix + (audioBoxSize > std::numeric_limits<uint32_t>::max() ? 16 : 8);
@@ -972,12 +987,12 @@ namespace gnubase::engine::detail
 				{
 					const File target = openFile(tempPath, "wb");
 					if (!target)
-						throw fail("can't write " + tempPath + ": " + lastError());
+						fail(replacement, "can't write " + tempPath + ": " + lastError());
 					uint64_t written = 0;
 					if (!hasFtyp)
 					{
 						if (std::fwrite(ftyp.data(), 1, ftyp.size(), target.get()) != ftyp.size())
-							throw fail("can't write " + tempPath + ": " + lastError());
+							fail(replacement, "can't write " + tempPath + ": " + lastError());
 						written += ftyp.size();
 					}
 					uint64_t position = 0;
@@ -985,15 +1000,16 @@ namespace gnubase::engine::detail
 					{
 						copyRange(source.get(), target.get(), position, patch.offset - position);
 						if (std::fwrite(patch.bytes.data(), 1, patch.size, target.get()) != patch.size)
-							throw fail("can't write " + tempPath + ": " + lastError());
+							fail(replacement, "can't write " + tempPath + ": " + lastError());
 						written += patch.offset - position + patch.size;
 						position = patch.offset + patch.size;
 					}
 					copyRange(source.get(), target.get(), position, static_cast<uint64_t>(sourceSize) - position);
 					written += static_cast<uint64_t>(sourceSize) - position;
 					if (written != outputPrefix)
-						throw fail("internal error: the copied video is " + std::to_string(written) + " bytes, not " +
-							std::to_string(outputPrefix));
+						fail(replacement,
+							"internal error: the copied video is " + std::to_string(written) + " bytes, not " +
+								std::to_string(outputPrefix));
 					// The new audio's movie data box.
 					ByteWriter mdatHeader;
 					if (audioBoxSize > std::numeric_limits<uint32_t>::max())
@@ -1009,23 +1025,23 @@ namespace gnubase::engine::detail
 					}
 					if (std::fwrite(mdatHeader.bytes.data(), 1, mdatHeader.bytes.size(), target.get()) !=
 						mdatHeader.bytes.size())
-						throw fail("can't write " + tempPath + ": " + lastError());
+						fail(replacement, "can't write " + tempPath + ": " + lastError());
 					const File mp3 = openFile(replacement.audio, "rb");
 					if (!mp3)
-						throw fail("can't read its new audio: " + lastError());
+						fail(replacement, "can't read its new audio: " + lastError());
 					copyRange(mp3.get(), target.get(), audio.dataStart, audio.dataSize);
 					if (std::fwrite(movie.bytes.data(), 1, movie.bytes.size(), target.get()) != movie.bytes.size())
-						throw fail("can't write " + tempPath + ": " + lastError());
+						fail(replacement, "can't write " + tempPath + ": " + lastError());
 					if (std::fflush(target.get()) != 0)
-						throw fail("can't write " + tempPath + ": " + lastError());
+						fail(replacement, "can't write " + tempPath + ": " + lastError());
 				}
 				if (!replacement.overwrite && fs::exists(fs::u8path(replacement.target), error))
-					throw fail("the file " + replacement.target + " exists already");
+					fail(replacement, "the file " + replacement.target + " exists already");
 				if (replacement.overwrite)
 					fs::remove(fs::u8path(replacement.target), error);
 				fs::rename(fs::u8path(tempPath), fs::u8path(replacement.target), error);
 				if (error)
-					throw fail("can't write " + replacement.target + ": " + error.message());
+					fail(replacement, "can't write " + replacement.target + ": " + error.message());
 				done = true;
 			}
 			catch (...)
@@ -1041,7 +1057,7 @@ namespace gnubase::engine::detail
 		}
 		catch (const ParseError& problem)
 		{
-			throw fail(problem.what());
+			fail(replacement, problem.what());
 		}
 	}
 }

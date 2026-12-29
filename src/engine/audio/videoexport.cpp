@@ -126,15 +126,15 @@ namespace gnubase::engine
 			{
 				throw CommandError(std::string("can't encode the audio for the video: ") + problem.what());
 			}
-			constexpr size_t g_chunk = 4096;
-			std::vector<float> buffer(g_chunk * 2);
+			constexpr size_t gChunk = 4096;
+			std::vector<float> buffer(gChunk * 2);
 			int64_t frames = 0;
 			try
 			{
 				for (;;)
 				{
 					job.checkCancelled();
-					const size_t got = reader->read(buffer.data(), g_chunk);
+					const size_t got = reader->read(buffer.data(), gChunk);
 					if (got == 0)
 						break;
 					writer->write(buffer.data(), got);
@@ -201,7 +201,7 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const Json project = context.call("project.get");
 				const double projectRate = project.at("sampleRate").get<double>();
-				const int rate = static_cast<int>(std::llround(projectRate));
+				const auto rate = static_cast<int>(std::llround(projectRate));
 				require(rate == 44100 || rate == 48000,
 					"video export supports sample rates of 44100 and 48000 Hz only, not " + std::to_string(rate) +
 						" Hz; set the project's sample rate first");
@@ -271,7 +271,7 @@ namespace gnubase::engine
 					const int64_t end = event->at("endSamples").get<int64_t>();
 					require(end > start, "video event " + std::to_string(events[index]) + " has an empty range");
 					const int64_t offset = event->value("offset", int64_t{0});
-					Json settings = {{"folder", tempFolder}, {"name", "audio-" + std::to_string(index)},
+					const Json settings = {{"folder", tempFolder}, {"name", "audio-" + std::to_string(index)},
 						{"channels", Json::array({busId})}, {"start", start}, {"end", end}, {"format", "wav"},
 						{"sampleFormat", "float32"}, {"sampleRate", projectRate}, {"channelMode", "interleaved"},
 						{"conflicts", "overwrite"}, {"realTime", realTime}, {"afterExport", "nothing"}};
