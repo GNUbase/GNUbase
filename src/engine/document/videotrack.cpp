@@ -302,7 +302,7 @@ namespace gnubase::engine
 			require(rate.has_value(),
 				"the video's frame rate " + std::to_string(fps) +
 					" is none of the supported ones (reference manual p. 1527)");
-			return *rate;
+			return rate.value();
 		}
 	}
 
