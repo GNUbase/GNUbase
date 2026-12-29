@@ -228,7 +228,12 @@ namespace gnubase::engine::processors
 		info = plugin::AudioPortInfo{};
 		const bool main = !input || (index == 0 && mainInputCount() == 1);
 		info.id = 0;
-		info.name = !input ? "Output" : main ? "Input" : "Side-chain In";
+		if (!input)
+			info.name = "Output";
+		else if (main)
+			info.name = "Input";
+		else
+			info.name = "Side-chain In";
 		info.channelCount = m_channels;
 		info.layout = layoutOf(m_channels);
 		info.flags = main ? plugin::AudioPortInfo::Main : plugin::AudioPortInfo::Optional;

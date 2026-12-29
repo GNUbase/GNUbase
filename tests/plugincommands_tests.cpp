@@ -1356,8 +1356,8 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		REQUIRE(job.at("state") == "done");
 		const std::unique_ptr<AudioFileReader> reader =
 			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
-		const size_t frames = static_cast<size_t>(reader->info().frames);
-		const size_t channels = static_cast<size_t>(reader->info().channels);
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		const auto channels = static_cast<size_t>(reader->info().channels);
 		std::vector<float> samples(frames * channels);
 		REQUIRE(reader->read(samples.data(), frames) == frames);
 		const size_t first = frames > 480 ? frames - 480 : 0;

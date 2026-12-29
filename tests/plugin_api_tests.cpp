@@ -281,9 +281,9 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 	std::vector<float> main(size_t{2} * g_frames, 0.01f); // -40 dB, below the threshold
 	std::vector<float> side(size_t{2} * g_frames, 0.5f);  // -6 dB, above the threshold
 	std::vector<float> out(size_t{2} * g_frames, 0.0f);
-	float* mainPointers[] = {main.data(), main.data() + g_frames};
-	float* sidePointers[] = {side.data(), side.data() + g_frames};
-	float* outPointers[] = {out.data(), out.data() + g_frames};
+	float* const mainPointers[] = {main.data(), main.data() + g_frames};
+	float* const sidePointers[] = {side.data(), side.data() + g_frames};
+	float* const outPointers[] = {out.data(), out.data() + g_frames};
 	std::array<AudioBuffer, 2> inputs{{{mainPointers, 2, 0}, {sidePointers, 2, 0}}};
 	AudioBuffer output{outPointers, 2, 0};
 	TransportSegment transport;
