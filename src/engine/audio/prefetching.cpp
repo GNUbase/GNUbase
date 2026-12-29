@@ -141,6 +141,7 @@ namespace gnubase::engine
 			// A hosted instrument is a plugin like an insert: its editor and an external instrument keep it live.
 			if (instrument && channel.instrumentSlot)
 				ahead = ahead && externalSetup(channel.instrumentSlot->plugin) == nullptr &&
+					externalInstrumentSetup(channel.instrumentSlot->plugin) == nullptr &&
 					m_prefetchEditors.count(channel.instrumentSlot->id) == 0;
 			if (source == fader || source < 0 || (!ahead && queued.count(channel.id) == 0) ||
 				(channel.type != TrackType::Audio && !instrument))
