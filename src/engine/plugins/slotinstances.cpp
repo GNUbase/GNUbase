@@ -1173,7 +1173,8 @@ namespace gnubase::engine::plugins
 		return dirty;
 	}
 
-	SlotInstances::PendingEditor SlotInstances::openEditor(uint64_t slot, bool floating, double scale)
+	SlotInstances::PendingEditor SlotInstances::openEditor(
+		uint64_t slot, bool floating, double scale, const std::optional<plugin::EditorArea>& area)
 	{
 		auto promise = std::make_shared<std::promise<EditorResult>>();
 		std::future<EditorResult> future = promise->get_future();
@@ -1191,7 +1192,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, floating = floating, scale]() mutable
+				[shared, instance, promise, floating = floating, scale, area]() mutable
 				{
 					try
 					{
@@ -1206,6 +1207,7 @@ namespace gnubase::engine::plugins
 								result.height = instance->editor->height;
 								result.canResize = instance->editor->canResize;
 								result.shown = instance->editor->shown;
+								result.docked = instance->editor->docked;
 								result.changed = false;
 								promise->set_value(std::move(result));
 								return;
@@ -1242,6 +1244,8 @@ namespace gnubase::engine::plugins
 							else
 							{
 								static_cast<void>(gui->guiSetScale(scale));
+								auto* dock = plugin::extension<plugin::GuiDock>(processor->plugin());
+								result.docked = area && dock != nullptr && dock->guiDock(&*area);
 								if (!gui->guiShow())
 								{
 									gui->guiDestroy();
@@ -1280,6 +1284,31 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	void SlotInstances::dockEditor(uint64_t slot, const std::optional<plugin::EditorArea>& area)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		post(
+			[shared = m_shared, instance = found->second, area]
+			{
+				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
+				if (!processor || processor->failed())
+					return;
+				{
+					const std::scoped_lock lock(instance->mutex);
+					if (!instance->editor || !instance->guiOpen)
+						return;
+				}
+				auto* dock = plugin::extension<plugin::GuiDock>(processor->plugin());
+				if (dock == nullptr || !dock->guiDock(area ? &*area : nullptr))
+					return;
+				const std::scoped_lock lock(instance->mutex);
+				if (instance->editor)
+					instance->editor->docked = area.has_value();
+			});
 	}
 
 	SlotInstances::PendingEditor SlotInstances::closeEditor(uint64_t slot)
@@ -1586,6 +1615,15 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	std::set<uint64_t> SlotInstances::openEditors() const
+	{
+		std::set<uint64_t> open;
+		for (const auto& [slot, instance] : m_instances)
+			if (const std::scoped_lock lock(instance->mutex); instance->editor && instance->guiOpen)
+				open.insert(slot);
+		return open;
 	}
 
 	std::vector<SlotInstances::EditorEvent> SlotInstances::takeEditorEvents()

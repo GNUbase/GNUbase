@@ -35,6 +35,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -259,6 +261,16 @@ namespace
 			m_trigger.store(true, std::memory_order_release);
 		}
 		bool gestureEmitted() const { return m_gestureEmitted.load(std::memory_order_acquire); }
+		// Any thread: turns param up to 1 in a gesture over the next blocks, with a change in each, as an editor's knob
+		// does.
+		void turn(uint32_t param, uint32_t blocks)
+		{
+			m_turnParam.store(param, std::memory_order_relaxed);
+			m_turnBlocks.store(blocks, std::memory_order_relaxed);
+			m_turned.store(0, std::memory_order_release);
+		}
+		// Whether the last turn has ended and the slot has passed all its changes to the engine.
+		bool turned() const { return m_turned.load(std::memory_order_acquire) == g_notTurning; }
 		// The plugin has one parameter more from now on; the caller asks for the rescan.
 		void addParameter() { m_added.store(true, std::memory_order_release); }
 
@@ -288,6 +300,7 @@ namespace
 					process.eventsOut.push(event);
 				}
 			emitTriggered(process.eventsOut, process.frames / 2);
+			emitTurn(process.eventsOut);
 			++m_block;
 			return m_failProcess.load(std::memory_order_relaxed) ? gnubase::plugin::ProcessStatus::Error
 																 : gnubase::plugin::ProcessStatus::Continue;
@@ -453,8 +466,43 @@ namespace
 			}
 		}
 
+		void emitTurn(gnubase::plugin::EventList& out) noexcept
+		{
+			const uint32_t done = m_turned.load(std::memory_order_acquire);
+			if (done == g_notTurning)
+				return;
+			const uint32_t blocks = m_turnBlocks.load(std::memory_order_relaxed);
+			if (done == blocks)
+			{
+				// The slot passes a block's changes on after process(): only now are those of the last one in the
+				// queue.
+				m_turned.store(g_notTurning, std::memory_order_release);
+				return;
+			}
+			gnubase::plugin::Event event;
+			event.param = m_turnParam.load(std::memory_order_relaxed);
+			if (done == 0)
+			{
+				event.type = gnubase::plugin::EventType::ParamGestureBegin;
+				out.push(event);
+			}
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.value = (done + 1.0) / blocks;
+			out.push(event);
+			if (done + 1 == blocks)
+			{
+				event.type = gnubase::plugin::EventType::ParamGestureEnd;
+				out.push(event);
+			}
+			m_turned.store(done + 1, std::memory_order_release);
+		}
+
 		gnubase::plugin::Descriptor m_descriptor;
 		std::vector<Emission> m_emissions;
+		std::atomic<uint32_t> m_turnParam{0};
+		std::atomic<uint32_t> m_turnBlocks{0};
+		static constexpr uint32_t g_notTurning = std::numeric_limits<uint32_t>::max();
+		std::atomic<uint32_t> m_turned{g_notTurning}; // the turn's blocks so far
 		std::atomic<bool> m_added{false};
 		std::atomic<bool> m_failProcess{false};
 		std::atomic<uint32_t> m_triggerParam{0};
@@ -1604,7 +1652,7 @@ TEST_CASE(
 	{
 		const RequestId id = probe.send("transport.get");
 		++probes;
-		if (id >= base + probes + 3) // transport.update, automation.pluginChanges and automation.syncLaps queued
+		if (id >= base + probes + 3) // transport.update, automation.takePluginChanges and automation.syncLaps queued
 			break;
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
@@ -2000,6 +2048,129 @@ TEST_CASE("a plugin gesture whose parameter the slot doesn't know or loses joins
 	CHECK(historySteps(client) == before + 1);
 	run(client, "audio.render", {{"frames", 100}});
 	CHECK(historySteps(client) == before + 2);
+}
+
+namespace
+{
+	// An engine whose command thread a test holds while the plugin in a slot turns its knobs, and the commands that
+	// ran since, up to the stop.
+	struct BusyEngine
+	{
+		gnubase::test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
+		std::mutex mutex;
+		std::map<std::string, size_t> ran; // by name; under mutex
+		bool stopped = false;              // transport.stop ran, and what runs later doesn't count; under mutex
+		Engine engine;
+		Client client{engine};
+		Client holder{engine, "holder"};
+		const gnubase::test::ReleaseHolds releaseHolds{holds};
+		ScriptedSetup setup;
+
+		BusyEngine()
+		{
+			engine.registerCommand(
+				{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+				[this](CommandContext&) { return holds.hold(); });
+			setup = setUpScripted(engine, client);
+			REQUIRE(until([&] { return !parameterOf(client, setup.channel, "Reported").is_null(); }));
+			engine.setCommandRanHook(
+				[this](const std::string& command)
+				{
+					const std::scoped_lock lock(mutex);
+					if (stopped)
+						return;
+					++ran[command];
+					stopped = command == "transport.stop";
+				});
+		}
+
+		// Starts the playback and waits until the audio thread plays, so that every later block is a playing one.
+		void play()
+		{
+			run(client, "transport.play");
+			REQUIRE(until([&] { return run(client, "transport.get").at("position").get<int64_t>() > 0; }));
+		}
+
+		void hold()
+		{
+			holder.send("test.hold");
+			REQUIRE(holds.waitEntered(1));
+			const std::scoped_lock lock(mutex);
+			ran.clear();
+			stopped = false;
+		}
+
+		void turn(uint32_t param, uint32_t blocks) const
+		{
+			setup.plugin->turn(param, blocks);
+			REQUIRE(until([&] { return setup.plugin->turned(); }));
+		}
+
+		// Lets the command thread go on, stops the playback and returns what ran until then, the stop included.
+		std::map<std::string, size_t> stop()
+		{
+			const RequestId sent = client.send("transport.stop");
+			holds.release(1);
+			run(client, "transport.get");
+			INFO("transport.stop was request " << sent);
+			const std::scoped_lock lock(mutex);
+			return ran;
+		}
+	};
+}
+
+TEST_CASE("a stop waits for a few commands only, however much a plugin changed while the engine was busy (#3172)",
+	"[integration]")
+{
+	BusyEngine busy;
+	run(busy.client, "transport.set", {{"left", 0}, {"right", 4800}, {"cycle", true}});
+	run(busy.client, "audio.start");
+	busy.play();
+	busy.hold();
+	// 240 changes in twelve gestures, over several laps of the cycle. A note moved then waits as the stop does (#3171).
+	for (int gesture = 0; gesture < 12; ++gesture)
+		busy.turn(ScriptedPlugin::g_reported, 20);
+	const std::map<std::string, size_t> ran = busy.stop();
+	INFO(Json(ran).dump());
+	for (const auto& [command, count] : ran)
+	{
+		CAPTURE(command);
+		// The gestures, in eight commands at most, and one that waited when the hold began.
+		CHECK(count <= (command == "automation.pluginChanges" ? 9 : 2));
+	}
+	CHECK(parameterOf(busy.client, busy.setup.channel, "Reported").at("value") == 1.0); // the last one's
+	run(busy.client, "audio.stop");
+}
+
+TEST_CASE("the gestures that waited for a busy engine are written with an undo step each (#3172)", "[integration]")
+{
+	BusyEngine busy;
+	const ObjectId lane = run(busy.client, "automationLane.add",
+		{{"track", busy.setup.track},
+			{"target", {{"type", "plugin"}, {"slot", busy.setup.slot}, {"parameter", ScriptedPlugin::g_reported}}},
+			{"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(busy.client, "automation.set", {{"writeMode", "touch"}});
+	run(busy.client, "audio.start");
+	busy.play();
+	const size_t steps = historySteps(busy.client);
+	busy.hold();
+	busy.turn(ScriptedPlugin::g_reported, 10);
+	busy.turn(ScriptedPlugin::g_reported, 10);
+	busy.stop();
+	CHECK(historySteps(busy.client) == steps + 2);
+	const Json points = lanePoints(busy.client, busy.setup.track, lane);
+	INFO(points.dump());
+	// Each ramp is there from a tenth at its first block to its end nine blocks later, which releases the lane.
+	size_t ramps = 0;
+	for (const Json& point : points)
+		if (std::abs(point.at("value").get<double>() - 0.1) < 1e-9 &&
+			pointAt(points, point.at("position").get<int64_t>() + 900) != nullptr)
+			++ramps;
+	CHECK(ramps == 2);
+	run(busy.client, "audio.stop");
 }
 
 TEST_CASE("a stepped plugin parameter with fractional steps keeps its steps", "[integration]")

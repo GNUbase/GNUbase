@@ -993,7 +993,11 @@ namespace gnubase::engine
 			{"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
 			{"showThumbnails", track.showThumbnails}, {"showFrameNumbers", track.showFrameNumbers},
 			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation}, {"mute", track.mute},
-			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
+			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"},
+			{"extension",
+				track.extension.plugin.empty()
+					? Json(nullptr)
+					: Json{{"plugin", track.extension.plugin}, {"name", track.extension.name}}}};
 		Json quickControls = Json::array();
 		for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 		{
@@ -3667,6 +3671,10 @@ namespace gnubase::engine
 			track.solo = track.type == TrackType::Folder && track.channel == 0 && item.value("solo", false);
 			track.patternEvents = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				item.value("eventType", std::string("midiPart")) == "pattern"; // and #1122 MIDI parts
+			// Files from before tracks had extensions (#185) have none.
+			if (const Json extension = item.value("extension", Json(nullptr));
+				track.type == TrackType::Audio && extension.is_object())
+				track.extension = {extension.value("plugin", std::string()), extension.value("name", std::string())};
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)

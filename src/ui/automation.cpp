@@ -360,6 +360,36 @@ namespace gnubase::ui
 		return {{"windows", std::move(list)}, {"cursor", system != nullptr ? system->cursor() : std::string()}};
 	}
 
+	Json Automation::frames(bool clear)
+	{
+		using Frame = FrameTimes::Frame;
+		FrameTimes& times = m_shell.frameTimes();
+		const auto spread = [&times](auto valueOf)
+		{
+			std::vector<double> values;
+			values.reserve(times.frames().size());
+			for (const Frame& frame : times.frames())
+				values.push_back(valueOf(frame));
+			std::sort(values.begin(), values.end());
+			const auto at = [&values](double part)
+			{
+				if (values.empty())
+					return 0.0;
+				return values[static_cast<size_t>(part * static_cast<double>(values.size() - 1))];
+			};
+			return Json{{"median", at(0.5)}, {"p95", at(0.95)}, {"max", at(1.0)}};
+		};
+		Json result{{"count", times.count()}, {"period", spread([](const Frame& frame) { return frame.period; })},
+			{"frame", spread([](const Frame& frame) { return frame.input + frame.tasks + frame.update + frame.draw; })},
+			{"input", spread([](const Frame& frame) { return frame.input; })},
+			{"tasks", spread([](const Frame& frame) { return frame.tasks; })},
+			{"update", spread([](const Frame& frame) { return frame.update; })},
+			{"draw", spread([](const Frame& frame) { return frame.draw; })}};
+		if (clear)
+			times.clear();
+		return result;
+	}
+
 	Json Automation::dom(std::optional<WindowId> window, const std::string& selector, int depth)
 	{
 		Rml::Context& context = updated(resolve(window));

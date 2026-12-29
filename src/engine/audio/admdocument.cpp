@@ -178,7 +178,7 @@ namespace gnubase::engine::adm
 			node.append_attribute(name) = text.c_str();
 			return node;
 		};
-		const auto objectId = [](size_t object) { return "AO_" + hex(g_firstId + static_cast<uint32_t>(object), 4); };
+		const auto objectId = [](int input) { return "AO_" + hex(g_firstId + static_cast<uint32_t>(input - 1), 4); };
 		const std::string end = timeText(scene.frames, scene.sampleRate);
 		const int bedChannels = channelCount(scene.bed.format);
 		const size_t beds = bedChannels > 0 ? 1 : 0;
@@ -190,12 +190,14 @@ namespace gnubase::engine::adm
 		add(programme, "audioContentIDRef", "ACO_1001");
 		const pugi::xml_node content =
 			named("audioContent", "audioContentID", "ACO_1001", "audioContentName", scene.programme);
-		for (size_t object = 0; object < beds + scene.objects.size(); ++object)
-			add(content, "audioObjectIDRef", objectId(object));
+		if (beds > 0)
+			add(content, "audioObjectIDRef", objectId(scene.bed.objectId));
+		for (const Object& object : scene.objects)
+			add(content, "audioObjectIDRef", objectId(object.objectId));
 
-		const auto addObject = [&](size_t object, const std::string& name, const Track& first, size_t track, int count)
+		const auto addObject = [&](int id, const std::string& name, const Track& first, size_t track, int count)
 		{
-			pugi::xml_node node = named("audioObject", "audioObjectID", objectId(object), "audioObjectName", name);
+			pugi::xml_node node = named("audioObject", "audioObjectID", objectId(id), "audioObjectName", name);
 			node.append_attribute("start") = timeText(0, scene.sampleRate).c_str();
 			node.append_attribute("duration") = end.c_str();
 			add(node, "audioPackFormatIDRef", idOf("AP", first.type, first.pack));
@@ -204,11 +206,11 @@ namespace gnubase::engine::adm
 		};
 		const std::vector<Track> tracks = tracksOf(scene);
 		if (beds > 0)
-			addObject(0, scene.bed.name, tracks.front(), 0, bedChannels);
+			addObject(scene.bed.objectId, scene.bed.name, tracks.front(), 0, bedChannels);
 		for (size_t i = 0; i < scene.objects.size(); ++i)
 		{
 			const size_t track = static_cast<size_t>(bedChannels) + i;
-			addObject(beds + i, scene.objects[i].name, tracks[track], track, 1);
+			addObject(scene.objects[i].objectId, scene.objects[i].name, tracks[track], track, 1);
 		}
 
 		const auto typed = [](pugi::xml_node node, int type)

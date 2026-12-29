@@ -97,6 +97,8 @@ namespace gnubase::ui
 		void pluginChanged(const engine::Event& event);
 		void historyChanged(const engine::Event& event);
 		void requestParameters(uint64_t channel, const std::string& key);
+		void requestSideChainRouting(const engine::Json& slot);
+		void openSideChainRouting(uint64_t slot);
 		std::string hostedSlotsKey(const engine::Json& channel) const;
 		std::vector<const engine::Json*> parametersOf(
 			uint64_t channel, uint64_t slot, const engine::Json* builtinPlugin) const;
@@ -204,9 +206,11 @@ namespace gnubase::ui
 		std::set<uint64_t> m_openPanels;
 		std::set<uint64_t> m_openEditors;          // the slots whose plugin's own editor is open
 		std::map<uint64_t, uint64_t> m_editorJobs; // the plugin.openEditor jobs this rack started, and their slots
-		std::map<uint64_t, std::string> m_parametersKey; // per channel, the hosted slots parameter.list is for
-		std::map<uint64_t, engine::Json> m_parameters;   // per channel, parameter.list's parameters
-		std::map<uint64_t, std::string> m_slotStatuses;  // per slot, the status plugin.changed reported last
+		std::map<uint64_t, std::string> m_parametersKey;     // per channel, the hosted slots parameter.list is for
+		std::map<uint64_t, engine::Json> m_parameters;       // per channel, parameter.list's parameters
+		std::map<uint64_t, engine::Json> m_sideChainRouting; // per slot, plugin.sideChainRouting's answer
+		Rml::ObserverPtr<Rml::Element> m_sideChainPanel;
+		std::map<uint64_t, std::string> m_slotStatuses; // per slot, the status plugin.changed reported last
 		PluginProblems m_problems;
 		bool m_showing = false; // while show sets the controls, whose changes aren't the user's
 		Subscription m_reset;

@@ -1102,6 +1102,7 @@ namespace gnubase::engine::midi
 					require(model.project().trackById.count(id) != 0, "no track " + std::to_string(id));
 				}
 				focusTrack(*remote, id);
+				model.setRemoteFocus(id); // for the controller surfaces
 				context.emit("genericRemote.changed", stateOf(*remote));
 				return stateOf(*remote);
 			});

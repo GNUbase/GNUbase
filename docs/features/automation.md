@@ -85,7 +85,11 @@ instrument.
   `ParamGestureBegin`, `ParamValue` and `ParamGestureEnd` (docs/plugin-api.md); the engine writes each change at the
   sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the pass out at
   the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of gestures open
-  at the same time. A change the plugin marks `DontRecord`, such as a controller it mapped to a parameter or a value its
+  at the same time. The engine takes the plugins' changes from the audio thread every few milliseconds, but posts the next
+  `automation.takePluginChanges`, which applies them, only once the one before has begun, and so with its other periodic
+  commands: however much a plugin sends while commands take long, Stop waits behind a few commands only (#3172), and it
+  finds the changes that still wait, as they aren't in the queue. Of the waiting values of a
+  parameter only the last is kept unless they write automation; no gesture is lost. A change the plugin marks `DontRecord`, such as a controller it mapped to a parameter or a value its
   processor reported, updates the document's value but writes no automation. A hosted instrument's changes write its
   track's `instrument` lanes (#3029). `channel.set`'s pre, eq and strip keys write the section parameters whose values
   they change, and those they name whose lanes play another value at the cursor, such as a switch set to off, which it

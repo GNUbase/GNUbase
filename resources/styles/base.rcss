@@ -576,6 +576,11 @@ knob:disabled, fader:disabled, slider:disabled, valuefield:disabled, listview[di
 	tab-index: none;
 }
 
+knob:disabled
+{
+	opacity: 0.4;
+}
+
 knob
 {
 	display: inline-block;
@@ -771,7 +776,7 @@ valuefield.editing .valuefield-text
 	margin-right: 12dp;
 }
 
-.transport-section.hidden
+.transport-section.hidden, .transport-section.off
 {
 	display: none;
 }
@@ -917,12 +922,13 @@ meter .meter
 	height: 100%;
 }
 
+/* As tall as the meter, as are the fill and the slices in it: code moves the level's top edge. */
 meter .meter-level
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -931,17 +937,16 @@ meter .meter-fill
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
+	height: 100%;
 }
 
-/* A meter's RMS level: the fill again over its level, up to the RMS level's height; themes dim the level under it. */
+/* A meter's RMS level: the fill again over its level, up to the RMS level; themes dim the level under it. */
 meter .meter-rms
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
-	height: 0;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -953,14 +958,14 @@ meter.colored .meter-fill
 	display: none;
 }
 
-/* The bar's slices, as tall as the meter and anchored at its bottom (ui/metercolors.cpp), so that a level crops them:
+/* The bar's slices, as tall as the meter (ui/metercolors.cpp), so that a level crops them:
    the colors up to the level show, and the color at its top is the level it reads. */
 meter .meter-colors
 {
 	position: absolute;
 	left: 0;
-	right: 0;
-	bottom: 0;
+	width: 100%;
+	height: 100%;
 }
 
 meter .meter-color-slice
@@ -1199,7 +1204,7 @@ meter .meter-peak
 {
 	position: absolute;
 	top: 0;
-	bottom: 0;
+	height: 100%; /* not bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 }
@@ -2285,6 +2290,28 @@ meter .meter-peak
 	height: 18dp;
 }
 
+/* The mark of a track with an extension (docs/features/extensions.md) before its name, in the name's left padding, so
+   that the controls keep their place. */
+.track-list .track-extension
+{
+	display: none;
+}
+
+.track-list listitem.extended .track-extension
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 12dp;
+	height: 12dp;
+	margin-right: -12dp;
+}
+
+.track-list listitem.extended .track-name
+{
+	box-sizing: border-box;
+	padding-left: 14dp;
+}
+
 .track-list .track-name-field,
 .track-list listitem.renaming .track-name
 {
@@ -3032,6 +3059,23 @@ splitter.column
 	cursor: ns-resize;
 }
 
+/* Keeps the mouse over the splitter while it is dragged. */
+splitter .splitter-cover
+{
+	display: none;
+	position: fixed;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1000;
+}
+
+splitter:active .splitter-cover
+{
+	display: block;
+}
+
 splitter .splitter-grip-horizontal, splitter.column .splitter-grip-vertical
 {
 	display: none;
@@ -3418,6 +3462,13 @@ splitter.column .splitter-grip-horizontal
 	text-overflow: ellipsis;
 }
 
+/* A label longer than the others' column. */
+.inspector-row[row=extension] .inspector-label
+{
+	width: auto;
+	margin-right: 4dp;
+}
+
 .inspector-row select, .inspector-row valuefield, .inspector-row textdisplay
 {
 	flex: 1 1 0;
@@ -3669,11 +3720,18 @@ splitter.column .splitter-grip-horizontal
 }
 
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
-.insert-panel .insert-step, .insert-panel .insert-measure
+.insert-panel .insert-step, .insert-panel .insert-measure,
+.insert-panel .insert-sidechain-enabled, .insert-panel .insert-sidechain-routing
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
+}
+
+/* The side-chain switch and routing panel button of a loaded slot's panel (#74, docs/features/plugin-slots.md). */
+.insert-panel .insert-sidechain.hidden
+{
+	display: none;
 }
 
 /* What an external effect's panel says of its delay measurement, or that the effect isn't set up here. */
@@ -4271,6 +4329,50 @@ listview.history
 .history .history-separator
 {
 	height: 2dp;
+}
+
+/* The Extension panel (ui/extensionpanel.h): a toolbar, and the area that the plug-in's editor, a window of its host
+   process, covers. */
+.extension-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.extension-toolbar
+{
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	padding: 2dp 6dp;
+}
+
+.extension-toolbar .extension-name
+{
+	flex: 1 1 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.extension-toolbar button
+{
+	margin-left: 4dp;
+}
+
+.extension-area
+{
+	flex: 1 1 0;
+	overflow: hidden;
+}
+
+.extension-message
+{
+	padding: 8dp;
 }
 
 /* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the

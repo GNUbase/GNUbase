@@ -464,25 +464,29 @@ namespace gnubase::scripting
 		Runtime& runtime = **static_cast<Runtime**>(lua_getextraspace(state));
 		if (!runtime.m_stopped && lua_gethookcount(state) == 1) // a coroutine that ran when a run was stopped
 			lua_sethook(state, &Runtime::stopWhenLate, LUA_MASKCOUNT, g_hookCount);
-		if (!runtime.m_limited || runtime.m_depth == 0)
-			return;
-		if (!runtime.m_stopped)
+		if (runtime.limited())
+			runtime.checkTimeLimit(state);
+	}
+
+	void Runtime::checkTimeLimit(lua_State* state)
+	{
+		if (!m_stopped)
 		{
-			if (std::chrono::steady_clock::now() <= runtime.m_deadline)
+			if (std::chrono::steady_clock::now() <= m_deadline)
 				return;
-			if (runtime.m_keepRunning && runtime.m_keepRunning())
+			if (m_keepRunning && m_keepRunning())
 			{
-				runtime.m_deadline = std::chrono::steady_clock::now() + runtime.m_timeLimit;
+				m_deadline = std::chrono::steady_clock::now() + m_timeLimit;
 				return;
 			}
 			// Stopped for good: the error comes again at every instruction, so code that catches it, e.g. with pcall,
 			// gets it again right after, in its coroutine and in the main thread that the error goes on to.
-			runtime.m_stopped = true;
-			lua_sethook(runtime.m_state.get(), &Runtime::stopWhenLate, LUA_MASKCOUNT, 1);
+			m_stopped = true;
+			lua_sethook(m_state.get(), &Runtime::stopWhenLate, LUA_MASKCOUNT, 1);
 		}
 		// Every thread that checks a stopped run checks again at its next instruction, also one that wasn't late.
 		lua_sethook(state, &Runtime::stopWhenLate, LUA_MASKCOUNT, 1);
-		luaL_error(state, "the script ran longer than %d ms", static_cast<int>(runtime.m_timeLimit.count()));
+		luaL_error(state, "the script ran longer than %d ms", static_cast<int>(m_timeLimit.count()));
 	}
 
 	Runtime& Runtime::self(lua_State* state)
@@ -637,6 +641,9 @@ namespace gnubase::scripting
 		runtime.takeEvents(state);
 		for (;;)
 		{
+			// The hook sees only Lua code, so a wait checks the time limit itself.
+			if (runtime.limited())
+				runtime.checkTimeLimit(state);
 			const auto event = std::find_if(runtime.m_events.begin(), runtime.m_events.end(),
 				[&name](const engine::Event& candidate) { return candidate.name == name; });
 			if (event != runtime.m_events.end())
@@ -651,8 +658,9 @@ namespace gnubase::scripting
 				lua_pushnil(state);
 				return 1;
 			}
+			const auto until = runtime.limited() ? std::min(deadline, runtime.m_deadline) : deadline;
 			const std::optional<engine::Message> message =
-				runtime.m_client.wait(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+				runtime.m_client.wait(std::max(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), {}));
 			if (message && std::holds_alternative<engine::Event>(*message))
 			{
 				const auto& arrived = std::get<engine::Event>(*message);

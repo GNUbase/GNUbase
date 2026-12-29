@@ -68,6 +68,12 @@ namespace gnubase::ui
 		// mouse (ui/cursors.h), empty for the OS's arrow.
 		engine::Json windows();
 
+		// How long the shell's last frames took (Shell::frameTimes, #3177): count, the frames since the start or since
+		// clear, and of the last FrameTimes::g_kept ones the median, the 95th percentile and the maximum, in
+		// milliseconds, of the period from frame to frame, the whole frame and its parts input, tasks, update and
+		// draw. clear forgets them after reading.
+		engine::Json frames(bool clear);
+
 		// {"elements": [...]}: the window's documents, or the elements the CSS selector matches in them, as trees of
 		// elements with tag, id, classes, the other attributes, a form control's value, a drop-down list's options
 		// (each its value, text, whether it's selected and userData when it's marked data-i18n-user), pseudo-classes

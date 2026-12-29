@@ -528,6 +528,40 @@ TEST_CASE("a window keeps drawing while its document animates", "[unit]")
 	CHECK_FALSE(ui.shell.idleTimeout().has_value());
 }
 
+TEST_CASE("following values takes a step a frame period after the last, whatever a frame's work takes", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.eachStep(
+		[]
+		{
+			std::this_thread::sleep_for(milliseconds(5));
+			return true;
+		});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.idleTimeout().value_or(milliseconds::max()) <= ui::g_framePeriod - milliseconds(4));
+}
+
+TEST_CASE("the shell records how long the frames it drew took", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.step(milliseconds(0)); // draws nothing
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.requestRender();
+	ui.shell.step(milliseconds(0));
+	REQUIRE(ui.shell.frameTimes().count() == 2);
+	// A frame's own work comes after its period, which is no shorter than the work of the frame before.
+	const ui::FrameTimes::Frame& before = ui.shell.frameTimes().frames().front();
+	CHECK(before.update >= 0.0);
+	CHECK(ui.shell.frameTimes().frames().back().period >=
+		Catch::Approx(before.input + before.tasks + before.update + before.draw));
+	ui.shell.frameTimes().clear();
+	CHECK(ui.shell.frameTimes().count() == 0);
+}
+
 TEST_CASE("step tasks run in every step, and once a frame while they have values to follow", "[unit]")
 {
 	Ui ui({primary()});

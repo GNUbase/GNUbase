@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ui/frametimes.h"
 #include "ui/renderer.h"
 #include "ui/windowsystem.h"
 
@@ -115,6 +116,8 @@ namespace gnubase::ui
 		// Where the window is on the desktop, and moving it there (onto a connected monitor if it isn't on one).
 		Rect bounds(WindowId id) const { return m_windows.bounds(id); }
 		void setBounds(WindowId id, const Rect& bounds);
+		// Whether an area of the desktop over the window can't be seen (WindowSystem::covered).
+		bool covered(WindowId id, const Rect& area) const { return m_windows.covered(id, area); }
 		// The connected monitors, the primary one first.
 		std::vector<Display> displays() const { return m_windows.displays(); }
 		// The window system the shell uses.
@@ -295,6 +298,9 @@ namespace gnubase::ui
 		// next event.
 		std::optional<std::chrono::milliseconds> idleTimeout() const;
 
+		// How long the last steps that drew a window took, for ui::Automation (#3177).
+		FrameTimes& frameTimes() { return m_frameTimes; }
+
 	private:
 		using Clock = std::chrono::steady_clock;
 
@@ -365,6 +371,8 @@ namespace gnubase::ui
 			Point dropped;       // where, in that window's pixels
 		};
 		std::optional<Drag> m_drag;
+		FrameTimes m_frameTimes;
+		double m_updating = 0.0; // milliseconds that update() took in this step
 		std::function<void(WindowId)> m_raise;
 	};
 }

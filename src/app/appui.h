@@ -8,6 +8,7 @@
 #include "ui/drummachinepanel.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/extensionpanel.h"
 #include "ui/extensionsmenu.h"
 #include "ui/gpurenderer.h"
 #include "ui/helppanel.h"
@@ -564,7 +565,8 @@ namespace gnubase::app
 		// attribute file, with the first filter's extension if a file to save has none, and then the event.
 		void chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event);
 		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
-		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
+		// commands in the main window and, with Enable Auto Select, select the track of a control that moved. Runs the
+		// controller surfaces' commands (controllerSurface.uiCommand, docs/features/controller-surfaces.md) too.
 		void followGenericRemote();
 		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and mackieControl.uiCommand
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
@@ -633,8 +635,8 @@ namespace gnubase::app
 		void followSelectedAudio();
 		void addAudioProcesses();
 		// Audio > Extensions (#185, docs/features/extensions.md, appextensions.cpp) on the same target: activates the
-		// plugin as the events' extension, or without one removes theirs, one event after the other, and then opens the
-		// first one's editor.
+		// plugin as the events' extension, or without one removes theirs, one event after the other, and then shows the
+		// first one's editor in the Extension panel.
 		void changeExtensions(const ui::Window& window, const ProcessTarget& target, const std::string& plugin);
 		void nextExtensionStep();
 		void extensionJobEnded(const engine::Json& job);
@@ -642,6 +644,23 @@ namespace gnubase::app
 		void openExtension(ui::WindowId window, uint64_t event, uint64_t clip = 0);
 		bool anyExtension(ui::Window& window, Rml::Element* zone);
 		void addExtensions();
+		// Make Extension Permanent on the clips of audio events that have one, for all events that play them, or only
+		// for these events where the extension is also that of a track that plays the clip.
+		void makeExtensionsPermanent(ui::WindowId window, const ProcessTarget& target);
+		// What the info line's Extension field and the inspector's Select Extension chose (ui::ExtensionChoices).
+		void chooseEventExtension(const std::string& choice);
+		void chooseTrackExtension(uint64_t track, const std::string& choice);
+		// The Extension panel in the lower zone (ui::ExtensionPanel), and what it follows once per step: the selected
+		// audio event's extension, or else that of the selected track's first event.
+		std::shared_ptr<void> createExtensionPanel(Rml::Element& element);
+		std::optional<ui::Rect> desktopArea(Rml::Element& element);
+		void showExtensionPanel();
+		// True while an editor lies over the panel, which has to follow the windows' order.
+		bool followExtensions();
+		ui::SelectedExtension selectedExtension(const std::vector<uint64_t>& events) const;
+		// After a drag took events from a track with an extension to one without: asks whether to bounce them (p. 707).
+		void leftExtension(std::vector<uint64_t> events);
+		void askExtensionBounce();
 		struct ExtensionRun
 		{
 			ui::WindowId window = 0;
@@ -650,6 +669,7 @@ namespace gnubase::app
 			uint64_t job = 0;  // the running step's; 0: none runs
 			uint64_t clip = 0; // the first event's, once it has the extension
 			bool open = false;
+			bool running = false;
 		};
 		// Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md).
 		void addHarmonyVoices();
@@ -978,9 +998,9 @@ namespace gnubase::app
 		void addWorkspaces();
 		// The automation commands for all tracks and Automation Follows Events (#2877, appautomation.cpp).
 		void addAutomationCommands();
-		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;         // the project window's Workspaces menu
-		Rml::ObserverPtr<Rml::Element> m_workspaces;                  // the open workspaces organizer's document
-		std::unique_ptr<ui::ExtensionsMenu> m_extensionsMenu;         // the project window's Extensions submenu
+		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;               // the project window's Workspaces menu
+		Rml::ObserverPtr<Rml::Element> m_workspaces;                        // the open workspaces organizer's document
+		std::vector<std::unique_ptr<ui::ExtensionsMenu>> m_extensionsMenus; // the project window's Extensions submenus
 		std::unique_ptr<ui::RecentProjectsMenu> m_recentProjectsMenu; // the project window's Recent Projects submenu
 		Rml::ObserverPtr<Rml::Element> m_profiles;                    // the open profile manager's document
 		Rml::ObserverPtr<Rml::Element> m_windowsDialog;               // the open Windows dialog's document
@@ -1049,6 +1069,18 @@ namespace gnubase::app
 		std::set<uint64_t> m_quickExports;                // the running quick exports it started, by job
 		std::vector<ui::Subscription> m_quickExportEnded; // job.finished, for them
 		ExtensionRun m_extensionRun;
+		uint64_t m_trackExtensionJob = 0; // of chooseTrackExtension
+		std::weak_ptr<ui::ExtensionPanel> m_extensionPanel;
+		// The clip whose editor openExtension asked for, while the same events and tracks are selected.
+		uint64_t m_wantedExtension = 0;
+		std::vector<uint64_t> m_extensionEvents;   // the selection followExtensions saw last
+		std::vector<uint64_t> m_extensionTracks;   // and the tracks'
+		uint64_t m_extensionAnswers = 0;           // and the display's project
+		ui::SelectedExtension m_selectedExtension; // what they say
+		std::vector<uint64_t> m_leftExtension;     // events to ask about, once the project shows them
+		Rml::ObserverPtr<Rml::Element> m_bounceQuestion;
+		std::unique_ptr<Rml::EventListener> m_bounceYes;
+		std::unique_ptr<Rml::EventListener> m_bounceNo;
 		std::vector<ui::Subscription> m_extensionSubscriptions; // job.finished, for it and the editors' edits
 		// The instrument panels' Event Received Indicators (#118), while any panel is open, and whether Window > Hide
 		// Plug-in Windows hid the panels and plugin editors.
