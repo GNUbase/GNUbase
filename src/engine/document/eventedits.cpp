@@ -3682,8 +3682,30 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
+		// Splits the unlocked events of an audio part at a position; returns the pieces after it.
+		std::vector<Item> splitPartEvents(Project& project, ObjectId part, time::Samples at, CommandContext& context)
+		{
+			std::vector<Item> added;
+			std::vector<ObjectId> ids;
+			for (const AudioEvent* event : eventsIn(project, part))
+				if (!isLocked(project, *event))
+					ids.push_back(event->id);
+			for (const ObjectId id : ids)
+			{
+				const Item item = audioItem(project.audioEvents.at(id));
+				if (const Item right = splitAt(project, item, at, false, context))
+				{
+					announce(project, context, item, "changed");
+					announce(project, context, right, "added");
+					added.push_back(right);
+				}
+			}
+			return added;
+		}
+
 		// The comp tool's drag on a lane (p. 228): every take on the track splits at the range's edges, and the takes
-		// of the lane within it come to the front.
+		// of the lane within it come to the front. With part, only that audio part's events split and come to the
+		// front, and the part stays whole (the comp tool in the audio part editor).
 		Json comp(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -3693,15 +3715,40 @@ namespace gnubase::engine
 			const auto end = parameters.at("end").get<time::Samples>();
 			require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
 			require(start >= 0 && end > start, "the range is empty");
-			for (const time::Samples at : {start, end})
-				splitTracks(project, {track}, at, false, false, context);
 			// The splits leave locked takes whole: those are taken only when they lie wholly in the range.
 			std::vector<Item> taken;
-			for (const Item& item : within(project, {track}, start, end, true))
-				if (item.lane() == lane &&
-					(!item.locked(project) ||
-						(samples(project, item.position()) >= start && samples(project, endOf(project, item)) <= end)))
+			if (parameters.contains("part"))
+			{
+				const auto part = parameters.at("part").get<ObjectId>();
+				const auto found = project.audioParts.find(part);
+				require(found != project.audioParts.end(), "no audio part " + std::to_string(part));
+				require(!isLocked(project, found->second), "audio part " + std::to_string(part) + " is locked");
+				require(found->second.track == track,
+					"audio part " + std::to_string(part) + " isn't on track " + std::to_string(track));
+				for (const time::Samples at : {start, end})
+					splitPartEvents(project, part, at, context);
+				for (AudioEvent* event : eventsIn(project, part))
+				{
+					const Item item = audioItem(*event);
+					if (event->lane != lane || !after(project, item, start) || after(project, item, end) ||
+						(isLocked(project, *event) &&
+							(samples(project, event->position) < start ||
+								samples(project, endOf(project, item)) > end)))
+						continue;
 					taken.push_back(item);
+				}
+			}
+			else
+			{
+				for (const time::Samples at : {start, end})
+					splitTracks(project, {track}, at, false, false, context);
+				for (const Item& item : within(project, {track}, start, end, true))
+					if (item.lane() == lane &&
+						(!item.locked(project) ||
+							(samples(project, item.position()) >= start &&
+								samples(project, endOf(project, item)) <= end)))
+						taken.push_back(item);
+			}
 			require(!taken.empty(), "lane " + std::to_string(lane) + " has nothing from start to end");
 			for (const size_t index : stackOrder(project, taken))
 				toFront(project, taken[index], context);
@@ -5331,9 +5378,11 @@ namespace gnubase::engine
 			{"event.comp", 1,
 				"Comps a track's takes (the comp tool's drag on a lane): splits every unlocked audio event and part "
 				"and MIDI part on track at start and end (project samples), then brings what lies on lane between "
-				"them to the front, as event.toFront does. Returns the events brought to the front.",
+				"them to the front, as event.toFront does. With part (an audio part on the track), only that part's "
+				"events split and come to the front, and the part stays whole (the comp tool in the audio part "
+				"editor). Returns the events brought to the front.",
 				schema({{"track", integer()}, {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},
-						   {"start", integer()}, {"end", integer()}},
+						   {"start", integer()}, {"end", integer()}, {"part", integer()}},
 					{"track", "lane", "start", "end"}),
 				eventsResult(), false},
 			"Comp", comp);

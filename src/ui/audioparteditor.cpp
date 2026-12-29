@@ -43,7 +43,7 @@ namespace gnubase::ui
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
 		constexpr double g_borderRoom = 0.25;   // of the parts' range, beyond them on each side with Show Part Borders
 
-		constexpr std::array<std::pair<AudioPartTool, const char*>, 10> g_tools = {{
+		constexpr std::array<std::pair<AudioPartTool, const char*>, 12> g_tools = {{
 			{AudioPartTool::ObjectSelection, "objectSelection"},
 			{AudioPartTool::RangeSelection, "rangeSelection"},
 			{AudioPartTool::Draw, "draw"},
@@ -52,15 +52,18 @@ namespace gnubase::ui
 			{AudioPartTool::Glue, "glue"},
 			{AudioPartTool::Mute, "mute"},
 			{AudioPartTool::Zoom, "zoom"},
-			{AudioPartTool::Play, "play"},
+			{AudioPartTool::Comp, "comp"},
 			{AudioPartTool::Scrub, "scrub"},
+			{AudioPartTool::TimeWarp, "timeWarp"},
+			{AudioPartTool::Play, "play"},
 		}};
-		constexpr std::array<const char*, 10> g_toolTitles = {
-			"Object Selection", "Range Selection", "Draw", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
-		constexpr std::array<const char*, 10> g_toolLabels = {
-			"Select", "Range", "Draw", "Erase", "Split", "Glue", "Mute", "Zoom", "Play", "Scrub"};
-		constexpr std::array<const char*, 10> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-erase",
-			"tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-audition", ""};
+		constexpr std::array<const char*, 12> g_toolTitles = {"Object Selection", "Range Selection", "Draw", "Erase",
+			"Split", "Glue", "Mute", "Zoom", "Comp", "Scrub", "Time Warp", "Play"};
+		constexpr std::array<const char*, 12> g_toolLabels = {
+			"Select", "Range", "Draw", "Erase", "Split", "Glue", "Mute", "Zoom", "Comp", "Scrub", "Time Warp", "Play"};
+		constexpr std::array<const char*, 12> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-erase",
+			"tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-comp", "", "tool-timewarp", "tool-audition"};
+		constexpr std::array<const char*, 3> g_warpModes = {"warpGrid", "warpGridFollow", "freeWarp"};
 
 		double gain(double db)
 		{
@@ -377,9 +380,11 @@ namespace gnubase::ui
 		makeNudgeMenu();
 		makeSnapMenus();
 		makeSoloMenu();
+		makeWarpMenu();
 		makeAutoScrollMenu();
 		makeSizingMenu();
 		makeColorMenu();
+		setWarpMode(WarpMode::Grid);
 		for (const bool nudge : {false, true})
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
@@ -457,6 +462,12 @@ namespace gnubase::ui
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
 		}
+		if (Rml::Element* menu = m_warpMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
 		if (Rml::Element* menu = m_autoScrollMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -483,7 +494,9 @@ namespace gnubase::ui
 
 	void AudioPartEditor::setTool(AudioPartTool tool)
 	{
-		if (tool != m_tool && (rectangleGesture() || m_gesture == Gesture::Range || m_gesture == Gesture::Curve))
+		if (tool != m_tool &&
+			(rectangleGesture() || m_gesture == Gesture::Range || m_gesture == Gesture::Curve ||
+				m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp))
 			cancel();
 		// Switching from a range to another tool selects the events in it (reference manual p. 286).
 		if (m_range && tool != AudioPartTool::RangeSelection)
@@ -510,10 +523,32 @@ namespace gnubase::ui
 				else
 					button->RemoveAttribute("menu");
 			}
+			else if (attribute(*button, "ape-tool") == "timeWarp")
+			{
+				if (tool == AudioPartTool::TimeWarp && m_warpMenu)
+					button->SetAttribute("menu", m_warpMenu->GetId());
+				else
+					button->RemoveAttribute("menu");
+			}
 		}
 		root->SetAttribute("tool", audioPartToolName(tool));
 		if (m_toolbox)
 			m_toolbox->check(audioPartToolName(tool));
+	}
+
+	void AudioPartEditor::setWarpMode(WarpMode mode)
+	{
+		m_warpMode = mode;
+		const std::string chosen = g_warpModes.at(static_cast<size_t>(m_warpMode));
+		if (Rml::Element* root = m_root.get())
+			root->SetAttribute("warp-mode", chosen);
+		if (const Rml::Element* menu = m_warpMenu.get())
+			for (int i = 0; i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				if (item->HasAttribute("ape-warp-mode"))
+					setChecked(item, attribute(*item, "ape-warp-mode") == chosen);
+			}
 	}
 
 	void AudioPartEditor::chooseTool(const std::string& name)
@@ -1313,6 +1348,32 @@ namespace gnubase::ui
 		return {{std::min(x0, x1), std::min(y0, y1)}, {std::max(x0, x1), std::max(y0, y1)}};
 	}
 
+	std::pair<Rml::Vector2f, Rml::Vector2f> AudioPartEditor::compBounds() const
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
+		if (display == nullptr || body == nullptr)
+			return {};
+		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f size = display->GetBox().GetSize(Rml::BoxArea::Padding);
+		const Rml::Vector2f client = body->GetAbsoluteOffset(Rml::BoxArea::Padding);
+		const Rml::Vector2f from(std::max(origin.x, client.x), std::max(origin.y, client.y));
+		const Rml::Vector2f to(std::max(from.x, std::min(origin.x + size.x, client.x + body->GetClientWidth())),
+			std::max(from.y, std::min(origin.y + size.y, client.y + body->GetClientHeight())));
+		const double pressed = snap(m_compStart);
+		const double now = at(m_draggedTo).first;
+		const double rangeStart = std::min(pressed, now);
+		const double rangeEnd = std::max(pressed, now);
+		const float x0 = origin.x + (static_cast<float>((rangeStart - m_zoom.from()) / m_zoom.length()) * size.x);
+		const float x1 = origin.x + (static_cast<float>((rangeEnd - m_zoom.from()) / m_zoom.length()) * size.x);
+		const float ratio = dpRatio();
+		const float y0 = origin.y + (static_cast<float>(m_compLane) * static_cast<float>(g_laneHeight) * ratio);
+		const float y1 = y0 + (static_cast<float>(g_laneHeight) * ratio);
+		return {{std::clamp(x0, from.x, to.x), std::clamp(y0, from.y, to.y)},
+			{std::clamp(x1, from.x, to.x), std::clamp(y1, from.y, to.y)}};
+	}
+
 	void AudioPartEditor::renderRectangle()
 	{
 		Rml::Element* root = m_root.get();
@@ -1320,11 +1381,12 @@ namespace gnubase::ui
 		Rml::Element* rectangle = display != nullptr ? display->QuerySelector(".ape-rectangle") : nullptr;
 		if (rectangle == nullptr)
 			return;
-		const bool shown = rectangleGesture() && m_dragged;
+		const bool comp = m_gesture == Gesture::Comp;
+		const bool shown = (rectangleGesture() || comp) && m_dragged;
 		setClass(rectangle, "shown", shown);
 		if (!shown)
 			return;
-		const auto [from, to] = rectangleBounds();
+		const auto [from, to] = comp ? compBounds() : rectangleBounds();
 		const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
 		rectangle->SetProperty(Rml::PropertyId::Left, dp((from.x - origin.x) / dpRatio()));
 		rectangle->SetProperty(Rml::PropertyId::Top, dp((from.y - origin.y) / dpRatio()));
@@ -1600,6 +1662,58 @@ namespace gnubase::ui
 				Json::array({{{"command", "audioEvent.setVolumeCurve"},
 					{"parameters", {{"event", id}, {"points", engine::toJson(curve)}}}}}));
 		renderVolumes();
+	}
+
+	// The comp tool's release (p. 228): a click brings the take to the front; a drag comps the pressed lane's range
+	// in the pressed event's part (or the active part), snapped to the project's grid.
+	void AudioPartEditor::compUp(Rml::Vector2f mouse, bool moved)
+	{
+		if (!moved)
+		{
+			if (m_pressed)
+				edit("To Front",
+					Json::array({{{"command", "event.toFront"}, {"parameters", {{"events", {m_pressed->id}}}}}}));
+			return;
+		}
+		const double released = at(mouse).first;
+		const int64_t start = samples(std::max(0.0, snap(std::min(m_compStart, released))));
+		const int64_t end = samples(std::max(0.0, snap(std::max(m_compStart, released))));
+		if (end <= start)
+			return;
+		const uint64_t id = m_pressed ? m_pressed->part : m_view.value("activePart", uint64_t{0});
+		const auto part = m_parts.find(id);
+		if (part == m_parts.end() || !part->second.editable)
+			return;
+		edit("Comp",
+			Json::array({{{"command", "event.comp"},
+				{"parameters",
+					{{"track", part->second.track}, {"part", id}, {"lane", m_compLane}, {"start", start},
+						{"end", end}}}}}));
+	}
+
+	// The time warp tool's release (pp. 1465-1466): Warp Grid makes the musical position the press snapped to play
+	// where the mouse is released; Free Warp inserts a warp marker at the audio under the press that plays there.
+	void AudioPartEditor::timeWarpUp(Rml::Vector2f mouse, bool moved)
+	{
+		const double released = at(mouse).first;
+		if (m_warpMode == WarpMode::Free)
+		{
+			if (!m_pressed)
+				return;
+			edit("Insert warp marker",
+				Json::array({{{"command", "audioEvent.addWarpMarker"},
+					{"parameters",
+						{{"event", m_pressed->id}, {"position", samples(m_warpPress)}, {"to", samples(released)}}}}}));
+			return;
+		}
+		if (!moved)
+			return; // a click warps nothing
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		edit("Time Warp",
+			Json::array({{{"command", "tempo.warp"},
+				{"parameters",
+					{{"position", time.tempo.toTicks(snap(m_warpPress))}, {"to", samples(released)},
+						{"follow", m_warpMode == WarpMode::GridFollow}}}}}));
 	}
 
 	void AudioPartEditor::releaseZoomRectangle(Rml::Event& event)
@@ -1879,6 +1993,26 @@ namespace gnubase::ui
 				else
 					item->RemoveAttribute("checked");
 			}
+	}
+
+	void AudioPartEditor::makeWarpMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-time-warp-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-warp-mode="warpGrid" data-i18n="warpMode.warpGrid" checked="">Warp Grid</menuitem>)"
+			R"(<menuitem ape-warp-mode="warpGridFollow" data-i18n="warpMode.warpGridFollow">)"
+			R"(Warp Grid (musical events follow)</menuitem>)"
+			R"(<menuitem ape-warp-mode="freeWarp" data-i18n="warpMode.freeWarp">Free Warp</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_warpMenu = menu->GetObserverPtr();
 	}
 
 	void AudioPartEditor::makeSnapMenus()
@@ -2785,6 +2919,13 @@ namespace gnubase::ui
 			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
 				m_binding.send(
 					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
+			if (event.GetCurrentElement() == m_warpMenu.get() && target->HasAttribute("ape-warp-mode"))
+				for (size_t i = 0; i < g_warpModes.size(); ++i)
+					if (attribute(*target, "ape-warp-mode") == g_warpModes[i])
+					{
+						setWarpMode(static_cast<WarpMode>(i));
+						setTool(AudioPartTool::TimeWarp);
+					}
 			if (event.GetCurrentElement() == m_autoScrollMenu.get() && target->HasAttribute("ape-auto-scroll"))
 				chooseAutoScroll(attribute(*target, "ape-auto-scroll"));
 			else if (const Rml::Element* scroll =
@@ -2841,7 +2982,7 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Keydown:
 			if ((resizing() || rectangleGesture() || draggingBorder() || m_gesture == Gesture::Range ||
-					m_gesture == Gesture::Curve) &&
+					m_gesture == Gesture::Curve || m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp) &&
 				event.GetParameter("key_identifier", 0) == Rml::Input::KI_ESCAPE)
 			{
 				cancel();
@@ -2873,7 +3014,7 @@ namespace gnubase::ui
 		listen(false);
 		const Gesture gesture = std::exchange(m_gesture, Gesture::None);
 		const bool rectangle = gesture == Gesture::SelectRectangle || gesture == Gesture::MuteRectangle ||
-			gesture == Gesture::ZoomRectangle;
+			gesture == Gesture::ZoomRectangle || gesture == Gesture::Comp;
 		renderRectangle();
 		m_rectangleBase.clear();
 		const bool sized = gesture == Gesture::ResizeStart || gesture == Gesture::ResizeEnd;
@@ -3108,6 +3249,21 @@ namespace gnubase::ui
 			if (!inactive)
 				startRectangle(true, false);
 			return;
+		case AudioPartTool::Comp:
+		{
+			// A click brings the take to the front; a drag on a lane comps the range (p. 228).
+			m_compLane = std::clamp(at(event).second, 0, std::max(0, lanes() - 1));
+			m_compStart = seconds;
+			m_draggedTo = m_pressedMouse;
+			m_gesture = Gesture::Comp;
+			return;
+		}
+		case AudioPartTool::TimeWarp:
+			// The drag warps: the musical position pressed plays where the mouse is released, or a warp marker
+			// moves there (pp. 1465-1466).
+			m_warpPress = seconds;
+			m_gesture = Gesture::TimeWarp;
+			return;
 		case AudioPartTool::Zoom:
 			return; // handled above
 		case AudioPartTool::Play:
@@ -3157,6 +3313,14 @@ namespace gnubase::ui
 			m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
 			m_dragged = dragged(event);
 			curveMove(m_draggedTo);
+			return;
+		}
+		if (m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp)
+		{
+			m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			m_dragged = dragged(event);
+			if (m_gesture == Gesture::Comp)
+				renderRectangle();
 			return;
 		}
 		if (m_gesture == Gesture::Zoom)
@@ -3282,6 +3446,20 @@ namespace gnubase::ui
 				clearResize();
 				render();
 			}
+			return;
+		}
+		if (m_gesture == Gesture::Comp || m_gesture == Gesture::TimeWarp)
+		{
+			const Rml::Vector2f mouse{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+			const bool moved = dragged(event);
+			const bool comp = m_gesture == Gesture::Comp;
+			listen(false);
+			m_gesture = Gesture::None;
+			if (comp)
+				compUp(mouse, moved);
+			else
+				timeWarpUp(mouse, moved);
+			renderRectangle();
 			return;
 		}
 		listen(false);

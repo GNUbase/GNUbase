@@ -257,6 +257,83 @@ TEST_CASE(
 		ContainsSubstring("no track"));
 }
 
+TEST_CASE("event.comp in an audio part comps its events and leaves the part and other events alone", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	const int64_t track = f.track("audio");
+	const int64_t first =
+		f.call("audioEvent.add",
+			 {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 1000}, {"lane", 0}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	const int64_t second =
+		f.call("audioEvent.add",
+			 {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 2000}, {"length", 1000}, {"lane", 1}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	const int64_t part = f.call("event.toPart", {{"events", {first, second}}}).at("events").at(0).get<int64_t>();
+	const int64_t outside =
+		f.call(
+			 "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 2000}, {"offset", 0}, {"length", 1000}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	const Json partBefore = f.object("audioParts", part);
+
+	// Comping lane 0 from 300 to 600 splits both takes of the part there; the first take's piece comes to the front.
+	const Json comped =
+		f.call("event.comp", {{"track", track}, {"part", part}, {"lane", 0}, {"start", 300}, {"end", 600}});
+	REQUIRE(comped.at("events").size() == 1);
+	const Json piece = f.object("audioEvents", comped.at("events").at(0));
+	CHECK(piece.at("part") == part);
+	CHECK(piece.at("position") == 300);
+	CHECK(piece.at("length") == 300);
+	CHECK(piece.at("lane") == 0);
+	CHECK(f.object("audioParts", part) == partBefore);
+	CHECK(f.call("project.get").at("audioParts").size() == 1);
+	CHECK(f.object("audioEvents", outside).at("position") == 2000);
+	CHECK(f.object("audioEvents", outside).at("length") == 1000);
+	int inPart = 0;
+	int onSecondLane = 0;
+	Json otherPiece;
+	const Json project = f.call("project.get");
+	for (const Json& event : project.at("audioEvents"))
+	{
+		if (event.at("part") != part)
+			continue;
+		++inPart;
+		if (event.at("lane") != 1)
+			continue;
+		++onSecondLane;
+		if (event.at("position") == 300)
+			otherPiece = event;
+	}
+	CHECK(inPart == 6);
+	CHECK(onSecondLane == 3);
+	REQUIRE(otherPiece.is_object());
+	CHECK(stackPlace(piece) > stackPlace(otherPiece));
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Comp");
+
+	// One undo step takes the splits and the comp back.
+	f.call("history.undo");
+	CHECK(f.call("project.get").at("audioEvents").size() == 3);
+	CHECK(f.object("audioEvents", first).at("length") == 1000);
+	CHECK(f.object("audioEvents", first).at("front") == 0);
+
+	CHECK_THAT(f.fails("event.comp", {{"track", track}, {"part", 999999}, {"lane", 0}, {"start", 0}, {"end", 100}}),
+		ContainsSubstring("no audio part"));
+	CHECK_THAT(f.fails("event.comp", {{"track", track}, {"part", part}, {"lane", 4}, {"start", 0}, {"end", 1000}}),
+		ContainsSubstring("nothing"));
+	f.call("event.set", {{"events", {part}}, {"lock", true}});
+	CHECK_THAT(f.fails("event.comp", {{"track", track}, {"part", part}, {"lane", 0}, {"start", 300}, {"end", 600}}),
+		ContainsSubstring("locked"));
+	f.call("event.set", {{"events", {part}}, {"lock", false}});
+}
+
 TEST_CASE("a split, the project file and undo keep where audio events are in the stack", "[integration]")
 {
 	const gnubase::test::TempDir dir;

@@ -34,10 +34,11 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   takes of its other tracks (p. 275). A selected event shows as selected only where the track's lane shows it, so that
   one behind another doesn't look like the one that plays. Audio parts are drawn, picked and listed at the place of
   their event in front, muted ones behind the others, as they play nothing.
-- **`event.comp`** is the comp tool's drag on a lane (p. 228): it splits every unlocked audio event, audio part and
-  MIDI part on the track at the range's start and end (project samples), as `range.split` does, then brings what
-  lies on the lane between them to the front, as `event.toFront` does; one undo step "Comp". A lane with nothing in
-  the range is refused, so nothing is split.
+- **`event.comp`** is the comp tool's drag on a lane (p. 228): it splits every unlocked audio event, audio part and MIDI
+  part on the track at the range's start and end (project samples), as `range.split` does, then brings what lies on the
+  lane between them to the front, as `event.toFront` does; one undo step "Comp". A lane with nothing in the range is
+  refused, so nothing is split. With `part` (an audio part on the track), only that part's events split and come to the
+  front and the part stays whole (the comp tool in the audio part editor).
 - **Cleaning up** (p. 227, #2894). `track.cleanUpLanes` removes what other takes hide on the lanes of `tracks` and
   closes their empty lanes, one undo step "Clean Up Lanes" (`src/engine/document/lanes.cpp`). On an audio track that is
   what the playlist doesn't play: events hidden whole go, others are cut to what plays of them, crossfade tails
@@ -88,7 +89,9 @@ front, named in both orders; each order undoes its bringing to the front, so tha
 one, audio parts, also with events past their edges, and muted MIDI takes, with undo; and random takes with fades, auto
 fades and crossfades, muted ones and a clip at another sample rate, whose render before and after must be the same bits.
 It makes tracks of lanes with audio parts, crossfades and pattern events, and refuses a frozen track.
-`tests/tracklist_tests.cpp` runs both from the track list's context menu.
+`tests/tracklist_tests.cpp` runs both from the track list's context menu. `tests/comping_tests.cpp` also comps inside an
+audio part, splitting only its takes and leaving the part and other events alone; `tests/audioparteditor_ui_tests.cpp`
+covers the editor's comp tool.
 
 ## Event display and track list
 
@@ -115,6 +118,9 @@ It makes tracks of lanes with audio parts, crossfades and pattern events, and re
   selection tool, as in the reference's toolbar): a click on a take brings it to the front (`event.toFront`), Shift
   and a click selects it, and a drag on a lane of a track whose lanes show comps the range dragged, its edges
   snapped (`event.comp`), showing it as `.tool-rectangle` while dragging. Its pointer is the OS's arrow.
+- **The audio part editor's comp tool** (audio-part-editor.md): a click brings the pressed take to the front and a
+  drag on a lane comps the range in the pressed event's part, or the active part, showing `.ape-rectangle` while
+  dragging; the part stays whole.
 - **Bounce Selection** makes one continuous event of the comped takes ([bounce-selection.md](bounce-selection.md)).
 
 Tests: `tests/eventediting_tests.cpp` shows a track's lanes, checks that the track's lane shows only the take in
@@ -131,5 +137,4 @@ reordering and sizing lanes; clicking a take twice to toggle; the comp tool on t
 takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging adjacent takes of
 matching material in a comp; To Front and Set to Region in the event context menu and the stacked event's handle (p.
 226), which needs regions in the pool; Delete Overlaps as there, which puts all takes on one lane and removes those in
-the background (`event.deleteOverlaps` trims the events that overlap on one lane); the comp tool in the audio part
-editor.
+the background (`event.deleteOverlaps` trims the events that overlap on one lane).
