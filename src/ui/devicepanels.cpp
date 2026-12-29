@@ -60,7 +60,7 @@ namespace gnubase::ui
 		// A panel's name, with the path of its node before it when it belongs to one.
 		std::string panelLabel(const Json& panel)
 		{
-			const auto name = panel.at("name").get<std::string>();
+			auto name = panel.at("name").get<std::string>();
 			const auto node = panel.value("node", std::string());
 			if (node.empty())
 				return name;
