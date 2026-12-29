@@ -5408,6 +5408,19 @@ TEST_CASE("a fader drag follows the mouse without reading the project, in one un
 	CHECK(f.app.waitUntil([&asked] { return asked != 0; }));
 }
 
+TEST_CASE("a fader drag with the MIDI Remote tab open reads the project at most once", "[ui]")
+{
+	DragFixture f;
+	f.app.appUi().docking().open("midiRemote");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("midiRemote"); }));
+	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < 0.0);
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(historyPosition(f.app) == f.position + 1);
+}
+
 TEST_CASE(
 	"a drag of the inspector's volume field follows the mouse without reading the project, in one undo step", "[ui]")
 {

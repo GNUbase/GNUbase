@@ -143,6 +143,9 @@ The project window's lower zone has a MIDI Remote tab, `ui::MidiRemotePanel` in 
   Rectangles adds each control's place to its tile.
 - **Scripting tools.** Reload Scripts sends `controllerSurface.reload`; Open Script Folder opens the folder that
   `controllerSurface.list` names with the OS; Open in Separate Window floats the panel as any docking panel does.
+- **Reads.** The panel reads `controllerSurface.list` and the project only while the tab shows, and takes up what it
+  skipped when it shows again. A step that changed only channels or a bus's volume leaves its channels and parameters
+  as they were (`changedOnly`, [edit-history.md](edit-history.md)), so each step of a fader drag reads no project.
 
 ## Not yet
 
@@ -172,3 +175,4 @@ the info line's controller and page selection, the overview and its incoming ind
 controls and their value, the info line's sections and context menu, zoom and Fit, a mapping to an inserted plug-in's
 parameter that keeps its name while channel parameters change, the surface following the lower zone's splitter, the
 scripting tools, opening it in a separate window, and that it has no untranslated text in pseudo mode.
+`tests/mixerwindow_tests.cpp` checks that a fader drag with the MIDI Remote tab open reads the project at most once.

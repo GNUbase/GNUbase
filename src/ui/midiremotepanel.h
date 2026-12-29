@@ -55,6 +55,8 @@ namespace gnubase::ui
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
+		bool isShown() const;
+		void refresh();
 		void requestList();
 		void showList(const engine::Json& list);
 		void requestProject();
@@ -120,6 +122,8 @@ namespace gnubase::ui
 		std::string m_touchedValue;
 		std::string m_touchedKey;
 		bool m_showing = false;
+		bool m_listStale = true;
+		bool m_projectStale = true;
 		std::vector<Channel> m_channels;
 		std::map<uint64_t, engine::Json> m_parameters;
 		std::set<uint64_t> m_parametersAsked;

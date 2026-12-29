@@ -272,7 +272,10 @@ namespace gnubase::ui
 				[this, alive = std::weak_ptr<bool>(m_alive)]
 				{
 					if (!alive.expired())
+					{
+						refresh();
 						requestSurfaceFit();
+					}
 				});
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
 		{
@@ -292,10 +295,22 @@ namespace gnubase::ui
 			m_binding.on("controllerSurface.touched", [this](const engine::Event& event) { touch(event.data); }));
 		m_subscriptions.push_back(
 			m_binding.on("controllerSurface.failed", [this](const engine::Event&) { requestList(); }));
-		m_subscriptions.push_back(m_binding.on("history.changed", [this](const engine::Event&) { requestProject(); }));
+		// A step that changed only channels or a bus's volume leaves the surface's tracks, channels and parameters as
+		// they were, so each step of a fader drag reads no project (#1881).
+		m_subscriptions.push_back(m_binding.on("history.changed",
+			[this](const engine::Event& changed)
+			{
+				if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
+					requestProject();
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestProject(); }));
-		requestList();
-		requestProject();
+		// A layout change can show the tab again after updates skipped while it was hidden.
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				if (event.data.at("values").contains("ui.layout"))
+					refresh();
+			}));
 	}
 
 	MidiRemotePanel::~MidiRemotePanel()
@@ -331,8 +346,30 @@ namespace gnubase::ui
 		return context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0;
 	}
 
+	bool MidiRemotePanel::isShown() const
+	{
+		const Rml::Element* root = m_root.get();
+		return root != nullptr && root->IsVisible(true);
+	}
+
+	void MidiRemotePanel::refresh()
+	{
+		if (!isShown())
+			return;
+		if (m_listStale)
+			requestList();
+		if (m_projectStale)
+			requestProject();
+	}
+
 	void MidiRemotePanel::requestList()
 	{
+		if (!isShown())
+		{
+			m_listStale = true;
+			return;
+		}
+		m_listStale = false;
 		m_binding.send("controllerSurface.list", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -364,6 +401,12 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::requestProject()
 	{
+		if (!isShown())
+		{
+			m_projectStale = true;
+			return;
+		}
+		m_projectStale = false;
 		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -388,7 +431,7 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::ensureParameters(uint64_t channel)
 	{
-		if (!m_parametersAsked.insert(channel).second)
+		if (!isShown() || !m_parametersAsked.insert(channel).second)
 			return;
 		m_binding.send("parameter.list", {{"channel", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive), channel](const engine::Result& result)
@@ -487,7 +530,7 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::requestParameterText(const Json* mapping, std::function<void(const std::string&)> done)
 	{
-		if (mapping == nullptr || !mapping->is_object() || !mapping->contains("target"))
+		if (!isShown() || mapping == nullptr || !mapping->is_object() || !mapping->contains("target"))
 			return;
 		const Json& target = mapping->at("target");
 		if (target.value("type", std::string()) != "parameter" || !target.contains("target"))
@@ -591,7 +634,7 @@ namespace gnubase::ui
 			m_selected + "\n" + control + "\n" + touched.value("value", Json()).dump() + "\n" + mappingKey(mapping);
 		m_touchedControl = control;
 		m_touchedFunction = describeMapping(mapping);
-		if (key != m_touchedKey)
+		if (key != m_touchedKey && isShown())
 		{
 			m_touchedKey = key;
 			const Json value = touched.value("value", Json());
@@ -637,7 +680,7 @@ namespace gnubase::ui
 		const Json* mapping = mappingOf(*shown, m_hoveredControl);
 		const std::string key = m_selected + "\n" + m_hoveredControl + "\n" + mappingKey(mapping);
 		m_hoveredFunction = describeMapping(mapping);
-		if (key != m_hoveredKey)
+		if (key != m_hoveredKey && isShown())
 		{
 			m_hoveredKey = key;
 			m_hoveredValue.clear();
@@ -918,6 +961,8 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::touch(const Json& data)
 	{
+		if (!isShown())
+			return;
 		const std::string surfaceId = data.value("surface", std::string());
 		const std::string control = data.value("control", std::string());
 		Json touched = Json::object();
@@ -990,6 +1035,7 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Resize:
 		case Rml::EventId::Tabchange:
+			refresh();
 			requestSurfaceFit();
 			return;
 		case Rml::EventId::Click:
