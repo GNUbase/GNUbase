@@ -3,6 +3,7 @@
 // link groups that link them in the engine, and the window in the app, driven with ui::Automation as MCP's UI tools
 // drive it.
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "uiapp.h"
@@ -699,4 +700,53 @@ TEST_CASE(
 	// Ctrl-click gives the send that level.
 	app.ui().click(window, {knob, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("sends")[0].at("level") == -12.0; }));
+}
+
+TEST_CASE("the channel settings window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 800}, true);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added drums = addTrack(app, "group", "Drums");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("channel.set",
+		{{"channel", guitar.channel}, {"output", drums.channel},
+			{"sends", {{{"send", 1}, {"destination", reverb.channel}, {"on", true}}}}});
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{guitar.channel}; }));
+
+	// Direct Routing and Cue Sends are hidden until Set up Window Layout shows them.
+	click(app, window, "#mixer-layout");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-layout-pane").size() == 1; }));
+	for (const char* section : {"directRouting", "cueSends"})
+	{
+		const std::string inWindow = std::string("[section=") + section + "]";
+		if (has(element(app, window, inWindow), "hidden"))
+		{
+			click(app, window, std::string("#mixer-layout-pane [setup-section=") + section + "]");
+			REQUIRE(app.waitUntil([&] { return !has(element(app, window, inWindow), "hidden"); }));
+		}
+	}
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	audit("#mixer-layout-pane");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	audit(".mixer.channel-settings");
+	click(app, window, "#settings-functions");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#settings-functions-menu");
+			return found.size() == 1 && has(found[0], "open");
+		}));
+	audit("#settings-functions-menu");
 }

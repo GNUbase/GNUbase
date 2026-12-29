@@ -3,8 +3,10 @@
 // ahead of the device, and that what they play stays the same.
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #include "engine/plugins/pluginmanager.h"
@@ -25,6 +27,7 @@
 #include <vector>
 
 using namespace gnubase::engine;
+using gnubase::test::ticks;
 
 namespace
 {
@@ -177,6 +180,61 @@ namespace
 		CHECK(status.at("prefetch").at("dropouts") == 0);
 		return song.captured(100000);
 	}
+
+	// An instrument track playing testSynth notes at positions, length samples long, with inserts and automation.
+	std::pair<ObjectId, ObjectId> addInstrument(
+		Song& song, const std::vector<std::pair<int64_t, int64_t>>& notes, int firstPitch, bool inserts)
+	{
+		const Json added = run(
+			song.client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+		const ObjectId track = idOf(added, "track");
+		const ObjectId channel = idOf(added, "channel");
+		if (inserts)
+		{
+			song.insert(channel, "builtin:delay");
+			const ObjectId gain = song.insert(channel, "builtin:gainPan");
+			song.automate(
+				track, {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}, {{0, -6.0}, {1500, 3.0}, {2500, -12.0}});
+		}
+		song.automate(track, {{"type", "volume"}}, {{0, 0.0}, {960, -20.0}, {2000, -3.0}});
+		const ObjectId lane = idOf(
+			run(song.client, "automationLane.add",
+				{{"track", track}, {"target", {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}}}}),
+			"lane");
+		run(song.client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", 0.2}, {"shape", "step"}},
+						{{"position", 6000}, {"value", 0.5}, {"shape", "step"}},
+						{{"position", 18000}, {"value", 0.3}, {"shape", "step"}}}}});
+		const ObjectId part =
+			idOf(run(song.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 100000}}), "part");
+		Json list = Json::array();
+		for (size_t i = 0; i < notes.size(); ++i)
+			list.push_back({{"position", ticks(notes[i].first)}, {"length", ticks(notes[i].second)},
+				{"pitch", firstPitch + static_cast<int>(i)}, {"velocity", 0.8}});
+		run(song.client, "note.add", {{"part", part}, {"notes", list}});
+		return {track, channel};
+	}
+
+	std::vector<float> renderInstruments(const char* level, int threads, bool cycle)
+	{
+		Song song;
+		addInstrument(song, {{0, 6000}, {12000, 6000}, {26000, 4000}, {44000, 12000}, {70000, 8000}}, 60, true);
+		addInstrument(song, {{3000, 4000}, {16000, 8000}, {38000, 6000}, {60000, 10000}}, 67, false);
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 2));
+		run(song.client, "audio.setProcessing", {{"threads", threads}});
+		if (cycle)
+			run(song.client, "transport.set", {{"left", 7000}, {"right", 33333}, {"cycle", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 100000}});
+		const Json status = run(song.client, "audio.get");
+		CHECK(status.at("playbackDropouts") == 0);
+		CHECK(status.at("prefetch").at("dropouts") == 0);
+		return song.captured(100000);
+	}
 }
 
 TEST_CASE("inserts that run ahead leave the output bit-identical, for any level and number of threads", "[integration]")
@@ -187,6 +245,17 @@ TEST_CASE("inserts that run ahead leave the output bit-identical, for any level 
 	const auto [level, threads] = GENERATE(std::pair("low", 1), std::pair("extra", 1), std::pair("extra", 4));
 	CAPTURE(cycle, level, threads);
 	CHECK(render(level, threads, cycle) == reference);
+}
+
+TEST_CASE("instrument tracks that run ahead leave the output bit-identical, for any level and number of threads",
+	"[integration]")
+{
+	const bool cycle = GENERATE(false, true);
+	const std::vector<float> reference = renderInstruments("off", 1, cycle);
+	REQUIRE(std::any_of(reference.begin(), reference.end(), [](float sample) { return sample != 0.0f; }));
+	const auto [level, threads] = GENERATE(std::pair("low", 1), std::pair("extra", 1), std::pair("extra", 4));
+	CAPTURE(cycle, level, threads);
+	CHECK(renderInstruments(level, threads, cycle) == reference);
 }
 
 TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks run ahead", "[integration]")
@@ -258,6 +327,45 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	run(song.client, "plugin.remove", {{"slot", slot}});
 	CHECK(song.prefetch().at("channels") == 0);
 	CHECK(!song.client.call("settings.set", {{"key", "audio.prefetch"}, {"value", "huge"}}).ok());
+}
+
+TEST_CASE("instrument tracks run ahead unless live input, sends or their fader's settings reach them", "[integration]")
+{
+	Song song;
+	const Json added = run(song.client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const ObjectId channel = idOf(added, "channel");
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 1);
+	const auto liveWith = [&](const char* flag)
+	{
+		run(song.client, "channel.set", {{"channel", channel}, {flag, true}});
+		CHECK(song.prefetch().at("channels") == 0);
+		run(song.client, "channel.set", {{"channel", channel}, {flag, false}});
+		CHECK(song.prefetch().at("channels") == 1);
+	};
+	liveWith("monitor");
+	liveWith("recordEnable");
+
+	// A MIDI track that plays into the instrument reaches it in the device's block.
+	const Json midi = run(song.client, "track.add", {{"type", "midi"}});
+	const ObjectId midiTrack = idOf(midi, "track");
+	const ObjectId midiChannel = idOf(midi, "channel");
+	run(song.client, "channel.set", {{"channel", midiChannel}, {"output", channel}});
+	CHECK(song.prefetch().at("channels") == 0);
+	run(song.client, "track.remove", {{"track", midiTrack}});
+	CHECK(song.prefetch().at("channels") == 1);
+
+	// Pre-fader inserts travel with the instrument; an insert after the fader keeps the track live.
+	const ObjectId slot = song.insert(channel, "builtin:gainPan");
+	CHECK(song.prefetch().at("channels") == 1);
+	run(song.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
+	CHECK(song.prefetch().at("channels") == 0);
+	run(song.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 1}});
+	CHECK(song.prefetch().at("channels") == 1);
+	run(song.client, "plugin.remove", {{"slot", slot}});
+	CHECK(song.prefetch().at("channels") == 1); // the instrument itself still runs ahead
+	song.setLevel("off");
+	CHECK(song.prefetch().at("channels") == 0);
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
@@ -456,4 +564,252 @@ TEST_CASE("events soon after a new position play from their start while inserts 
 	song.playUntil(song.played() + 8000);
 	run(song.client, "audio.stop");
 	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+}
+
+namespace
+{
+	std::pair<ObjectId, ObjectId> addSynth(Song& song)
+	{
+		const Json added = run(
+			song.client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+		return {idOf(added, "track"), idOf(added, "channel")};
+	}
+
+	bool capturedBytes(const Json& captured, const std::vector<int>& bytes)
+	{
+		return std::any_of(captured.begin(), captured.end(),
+			[&bytes](const Json& entry) { return entry.at("bytes").get<std::vector<int>>() == bytes; });
+	}
+}
+
+TEST_CASE("MIDI injected into an instrument track that runs ahead plays while stopped and while playing",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)track;
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "audio.start");
+	run(song.client, "midi.capture", {{"start", true}});
+
+	// While the transport stands.
+	const int64_t stoppedAt = song.played();
+	run(song.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", stoppedAt + 200}, {"bytes", {0x90, 60, 100}}},
+					{{"position", stoppedAt + 800}, {"bytes", {0x80, 60, 0}}}}}});
+	song.playUntil(stoppedAt + 2000);
+	Json captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0x90, 60, 100}));
+	CHECK(capturedBytes(captured, {0x80, 60, 0}));
+
+	// While playback runs.
+	run(song.client, "transport.play");
+	song.playUntil(song.played() + 4000);
+	run(song.client, "midi.capture", {{"start", true}});
+	const int64_t playingAt = song.played();
+	run(song.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", playingAt + 100}, {"bytes", {0x91, 64, 90}}},
+					{{"position", playingAt + 500}, {"bytes", {0x81, 64, 0}}}}}});
+	song.playUntil(playingAt + 20000);
+	captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0x91, 64, 90}));
+	CHECK(capturedBytes(captured, {0x81, 64, 0}));
+	run(song.client, "transport.stop");
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("a key held through MIDI input is released when a monitored instrument track goes live to ahead",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)track;
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 0); // monitored: live
+	run(song.client, "audio.start");
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "midi.keyboard", {{"messages", {{{"bytes", {0x90, 60, 100}}}}}});
+	song.playUntil(song.played() + 1000);
+	Json captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0x90, 60, 100}));
+	// Monitor off: the track starts running ahead, and the key it held through MIDI input ends.
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", false}});
+	CHECK(song.prefetch().at("channels") == 1);
+	song.playUntil(song.played() + 12000);
+	captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0x80, 60, 0}));
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("a stop with a sustain pedal down on an instrument track that runs ahead resets its MIDI state",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)channel;
+	const ObjectId part =
+		idOf(run(song.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", ticks(100000)}}), "part");
+	run(song.client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(60000)}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const ObjectId lane = idOf(run(song.client, "automationLane.add",
+								   {{"track", track}, {"target", {{"type", "controller"}, {"number", 64}}}}),
+		"lane");
+	run(song.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(song.client, "settings.set", {{"key", "midi.resetOnStop"}, {"value", true}});
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "audio.start");
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	song.playUntil(12000);
+	const Json played = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(played, {0xB0, 64, 127}));
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.stop");
+	song.playUntil(song.played() + 12000);
+	const Json stopped = run(song.client, "midi.capture").at("captured");
+	CHECK((capturedBytes(stopped, {0xB0, 64, 0}) || capturedBytes(stopped, {0xB0, 121, 0})));
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("a short key press while a track that just went live plays out its ring keeps its note-on first",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)track;
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "audio.start");
+	run(song.client, "transport.play");
+	song.playUntil(12000);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "channel.set", {{"channel", channel}, {"monitor", true}}); // live: plays out its ring
+	CHECK(song.prefetch().at("channels") == 0);
+	const int64_t at = song.played();
+	const int64_t block = g_block;
+	run(song.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", at + (8 * block) + 100}, {"bytes", {0x90, 60, 100}}},
+					{{"position", at + (9 * block) + 10}, {"bytes", {0x80, 60, 0}}}}}});
+	song.playUntil(song.played() + 16000);
+	const Json captured = run(song.client, "midi.capture").at("captured");
+	int aheadOn = -1;
+	int aheadOff = -1;
+	for (size_t i = 0; i < captured.size(); ++i)
+	{
+		const std::vector<int> bytes = captured[i].at("bytes").get<std::vector<int>>();
+		if (bytes == std::vector<int>{0x90, 60, 100} && aheadOn < 0)
+			aheadOn = static_cast<int>(i);
+		if (bytes == std::vector<int>{0x80, 60, 0} && aheadOff < 0)
+			aheadOff = static_cast<int>(i);
+	}
+	REQUIRE(aheadOn >= 0);
+	REQUIRE(aheadOff >= 0);
+	CHECK(aheadOn < aheadOff);
+	run(song.client, "transport.stop");
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("a locate with a sustain pedal down on an instrument track that runs ahead puts the pedal up",
+	"[integration][realtime]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)channel;
+	const ObjectId part =
+		idOf(run(song.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", ticks(100000)}}), "part");
+	run(song.client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(60000)}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	run(song.client, "controller.add",
+		{{"part", part},
+			{"controllers",
+				Json::array({Json{{"position", ticks(1000)}, {"number", 64}, {"value", 1.0}},
+					Json{{"position", ticks(80000)}, {"number", 64}, {"value", 0.0}}})}});
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "audio.start");
+	run(song.client, "transport.play");
+	song.playUntil(12000);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.locate", {{"position", 100}});
+	song.playUntil(song.played() + 12000);
+	const Json captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0xB0, 64, 0}));
+	run(song.client, "transport.stop");
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+}
+
+TEST_CASE("midi.capture returns the same events with and without prefetching for an instrument track",
+	"[integration][realtime]")
+{
+	const auto captured = [](const char* level)
+	{
+		Song song;
+		const auto [track, channel] = addInstrument(song, {{1000, 4000}, {10000, 4000}}, 60, true);
+		(void)track;
+		(void)channel;
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		if (std::string(level) != "off")
+			CHECK(song.prefetch().at("channels") == 1);
+		run(song.client, "midi.capture", {{"start", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.start");
+		song.playUntil(20000);
+		run(song.client, "audio.stop");
+		return run(song.client, "midi.capture").at("captured");
+	};
+	const Json reference = captured("off");
+	REQUIRE(!reference.empty());
+	CHECK(captured("extra") == reference);
+}
+
+TEST_CASE(
+	"MIDI inserts above the divider on an instrument track that runs ahead play injected input once", "[integration]")
+{
+	Song song;
+	const auto [track, channel] = addSynth(song);
+	(void)track;
+	run(song.client, "channel.set",
+		{{"channel", channel},
+			{"midiInserts",
+				{{"divider", 1},
+					{"slots",
+						Json::array({Json{
+							{"effect", "transformer"}, {"parameters", {{"action", "Transpose"}, {"value", 12}}}}})}}}});
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	REQUIRE(song.prefetch().at("channels") == 1);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", 100}, {"bytes", {0x90, 60, 100}}}, {{"position", 600}, {"bytes", {0x80, 60, 0}}}}}});
+	run(song.client, "audio.render", {{"frames", 1280}});
+	const Json captured = run(song.client, "midi.capture").at("captured");
+	CHECK(capturedBytes(captured, {0x90, 72, 100}));
+	CHECK(capturedBytes(captured, {0x80, 72, 0}));
+	int ons = 0;
+	for (const Json& entry : captured)
+		if (entry.at("bytes").at(0) == 0x90)
+			++ons;
+	CHECK(ons == 1);
 }

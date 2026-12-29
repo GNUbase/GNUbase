@@ -1941,6 +1941,18 @@
 	{
 		background-color: #10dff2;
 	}
+	.se-pitch-resize
+	{
+		background-color: #e12ad8;
+	}
+	.se-pitch-split
+	{
+		background-color: #f1f4ff;
+	}
+	.se-pitch-glue
+	{
+		background-color: #10dff2;
+	}
 	.se-pitch-name
 	{
 		color: #f1f4ff;

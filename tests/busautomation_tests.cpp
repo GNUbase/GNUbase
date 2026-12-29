@@ -103,6 +103,68 @@ namespace
 	};
 }
 
+TEST_CASE("a bus's volume lane plays through the bus fader", "[integration]")
+{
+	Output output;
+	const ObjectId lane = output.lane({{"type", "volume"}});
+	run(output.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(output.client, "transport.play");
+	CHECK_THAT(output.render(9600), WithinAbs(-12.0, 0.2));
+	run(output.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	CHECK_THAT(output.render(9600), WithinAbs(-6.0, 0.2));
+}
+
+TEST_CASE("a bus's volume lane keeps playing when the graph is built again", "[integration]")
+{
+	Output output;
+	run(output.client, "bus.set", {{"bus", output.bus}, {"volume", 0.0}});
+	const ObjectId lane = output.lane({{"type", "volume"}});
+	run(output.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -20.0}, {"shape", "step"}}}}});
+	run(output.client, "transport.play");
+	CHECK_THAT(output.render(9600), WithinAbs(-26.0, 0.2));
+	// Adding a track builds the graph again while the lane plays: the fader keeps its value.
+	run(output.client, "track.add", {{"type", "audio"}});
+	CHECK_THAT(output.render(9600), WithinAbs(-26.0, 0.2));
+}
+
+TEST_CASE("a bus's volume lane does not trim, and trim commands refuse it", "[unit]")
+{
+	Output output;
+	const ObjectId lane = output.lane({{"type", "volume"}});
+	run(output.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(output.client, "automation.set", {{"trim", true}});
+	run(output.client, "bus.set", {{"bus", output.bus}, {"writeAutomation", true}});
+	run(output.client, "transport.play");
+	run(output.client, "audio.render", {{"frames", 4800}});
+	run(output.client, "bus.set", {{"bus", output.bus}, {"volume", -12.0}});
+	const Json written = output.lanes().at(0);
+	CHECK(written.at("trim").empty());
+	CHECK(std::any_of(written.at("points").begin(), written.at("points").end(),
+		[](const Json& point) { return point.at("value") == -12.0; }));
+	// Switching Trim off succeeds, also with a volume curve on the bus.
+	run(output.client, "automation.set", {{"trim", false}});
+
+	const Json point = {{"position", 0}, {"value", -3.0}, {"shape", "step"}};
+	const ObjectId pointId = written.at("points").at(0).at("id").get<ObjectId>();
+	CHECK_THAT(reject(output.client, "automationLane.set", {{"lane", lane}, {"trim", Json::array({point})}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(output.client, "automationPoint.add", {{"lane", lane}, {"points", {point}}, {"trim", true}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(output.client, "automationPoint.set",
+				   {{"lane", lane}, {"points", {{{"id", pointId}, {"value", -4.0}}}}, {"trim", true}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(output.client, "automationPoint.remove", {{"lane", lane}, {"points", {pointId}}, {"trim", true}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(output.client, "automationPoint.duplicate",
+				   {{"lane", lane}, {"points", {{{"id", pointId}, {"position", 100}}}}, {"trim", true}}),
+		ContainsSubstring("trim"));
+	CHECK_THAT(reject(output.client, "automationPoint.copy", {{"lanes", {{{"lane", lane}, {"trim", true}}}}}),
+		ContainsSubstring("trim"));
+}
+
 TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 {
 	Output output;
@@ -120,8 +182,8 @@ TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", preGain()}}),
 		ContainsSubstring("already has this automation lane"));
-	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "volume"}}}}),
-		ContainsSubstring("direct routing switches"));
+	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "sendLevel"}}}}),
+		ContainsSubstring("must be volume, strip, plugin or directRoute"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "strip"}}}}),
 		ContainsSubstring("parameter"));
 	CHECK_THAT(
