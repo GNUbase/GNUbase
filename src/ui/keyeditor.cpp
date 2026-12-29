@@ -488,7 +488,7 @@ namespace gnubase::ui
 				R"(" title=")" + Rml::StringUtilities::EncodeRml(m_strings.text(each.titleId)) + R"(">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text(each.labelId)) + "</button>";
 			if (each.setting == std::string("autoSelectControllers"))
-				inputs = section("stepInput", each.titleId, inputs) +
+				inputs = section("stepInput", "keyEditor.input.stepInput", inputs) +
 					section("autoSelect", "keyEditor.input.autoSelect", button);
 			else if (each.setting == std::string("acousticFeedback"))
 				inputs += section("acousticFeedback", each.titleId, button);
@@ -786,7 +786,7 @@ namespace gnubase::ui
 						R"("><menuitem type="toggle" visible-sounds="withEvents" )"
 						R"(data-i18n="keyEditor.showDrumSoundsWithEvents">Show Drum Sounds with Events</menuitem>)"
 						R"(<menuitem type="toggle" visible-sounds="inUse" )"
-						R"(data-i18n="keyEditor.showDrumSoundsInUse">Show Drum Sounds in Use by Instrument)</menuitem>)"
+						R"(data-i18n="keyEditor.showDrumSoundsInUse">Show Drum Sounds in Use by Instrument</menuitem>)"
 						R"(<menuitem type="toggle" setting="reverseSounds" )"
 						R"(data-i18n="keyEditor.reverseDrumSounds">Reverse Drum Sound List</menuitem></menu>)"
 						R"(<menu id="drum-grid-menu)" +

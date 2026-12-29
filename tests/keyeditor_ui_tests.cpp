@@ -4798,6 +4798,14 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
 	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 14);
+	// Each setup row has the name of its section, in English: Step Input and Auto Select Controllers each once.
+	f.app.ui().click(f.window, of(".key-editor-toolbar .key-tool[key-tool=draw]"), ui::MouseButton::Right, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.has("#key-toolbar-setup", "open"); }));
+	std::vector<std::string> labels;
+	for (const Json& item : f.elements("#key-toolbar-setup [setup-section]"))
+		labels.push_back(item.at("text").get<std::string>());
+	CHECK(std::count(labels.begin(), labels.end(), "Step Input") == 1);
+	CHECK(std::count(labels.begin(), labels.end(), "Auto Select Controllers") == 1);
 	// Independent Track Loop shows once the user adds it (p. 1142).
 	CHECK(f.elements(".key-editor-toolbar [section=trackLoop].hidden").size() == 1);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
