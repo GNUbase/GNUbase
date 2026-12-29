@@ -114,11 +114,13 @@ segment, with Shift one more or one less, and a click beside them none; turning 
 selects none either. A drag moves the segment pressed and the others selected with it up or down by the Pitch Snap Mode;
 during the drag, or from its start, Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
 arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after.
-A click on a segment's bottom edge splits it at the frame clicked, and Alt and a click anywhere on it does the same
-(p. 669). A click on its bottom left or right corner glues it to the previous or next segment, or the selected
-contiguous segments into one (p. 670). Backspace (Delete) removes the selected segments (p. 670). Alt and a drag of its
-left or right edge moves its start or end, stopping at its neighbours and the clip's bounds, and the segment previews
-its new extent meanwhile (p. 671). The controls hide on segments narrower than 40 dp. Beside the segments the tools
+While the mouse is over a segment its controls show (p. 667), though not on segments narrower than 40 dp: its bottom
+edge splits it at the frame clicked, or Alt and a click anywhere on it does (p. 669); its bottom corners glue it to the
+previous or next segment, or the selected contiguous segments into one (p. 670); and its ends, with Alt and a drag, move
+its start or end, stopping at its neighbours and the clip's bounds, and the segment previews its new extent meanwhile
+(p. 671). The split and glue controls take at most a third of a segment's height, so that its middle stays clear in a
+low display, and they act on release only if the mouse was not dragged and Shift, Ctrl and Cmd are not held. Backspace
+(Delete) removes the selected segments (p. 670), and a resized segment stays selected. Beside the segments the tools
 work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 
 ## Not yet
@@ -135,8 +137,8 @@ work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
   take `amount` and `what` already.
 - Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
 - Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
-  piano keyboard beside the display and the smart controls shown on the segments with their pop-up menu (pp. 659-668,
-  674-676, 683); the controls for splitting, gluing and resizing respond where they are without showing.
+  piano keyboard beside the display, the smart controls' pop-up menu and their other controls (pp. 659-668, 674-676,
+  683); only the controls for splitting, gluing and resizing show, while the mouse is over a segment.
 - Extracting MIDI (pp. 687-689).
 - Audio tracks that follow the chord track in Single Voice mode; harmony voices are now copies with segments that don't
   follow later changes, and are made from the audio without its pitch edits ([harmony-voices.md](harmony-voices.md)).
@@ -156,7 +158,8 @@ it was; pitch edits through warp markers; saving and loading; segments following
 elsewhere refused.
 `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
 segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
-within the clip and its neighbours, deleting with Backspace, and the pointer over an end with Alt. Segments of a
-conformed file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in
-`hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in
+within the clip and its neighbours, the selection kept after resizing a start, deleting with Backspace, the controls'
+height, clicks and drags in a low display, the controls shown on hover, and the pointers over the controls and with
+Alt. Segments of a conformed file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits
+in `hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in
 `harmonyvoices_tests.cpp`.

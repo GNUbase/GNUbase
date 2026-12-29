@@ -246,7 +246,11 @@ namespace gnubase::ui
 		std::string m_pitchDragSnap;                   // the snap mode it has with the modifier keys held
 		std::string m_pitchEdge;                       // "start" or "end" while a segment's edge is dragged
 		int64_t m_pitchEdgeSegment = 0;                // the segment whose edge is dragged, by start
-		std::optional<int64_t> m_pitchSplitAt;         // the frame Alt+clicked, split on release if no drag
+		std::optional<int64_t> m_pitchSplitAt;         // the frame clicked to split on release if no drag
+		std::string m_pitchGlue;                       // "previous" or "next": gluing clicked on release if no drag
+		bool m_pitchControl = false;                   // the press was on a segment's split or glue control
+		std::optional<std::pair<int64_t, int64_t>> m_pitchPendingStart; // a resized segment's old and new start
+																		// until the project shows it
 		std::array<bool, 2> m_asking = {false, false}; // media.peaks in flight: the display's, the overview's
 		std::array<bool, 2> m_again = {false, false};  // asked again meanwhile
 

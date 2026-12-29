@@ -35,6 +35,13 @@ namespace
 			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * (1.0 - up))))};
 	}
 
+	// A point in the middle of an element's bottom edge.
+	ui::Point bottomOf(const Json& box)
+	{
+		return {static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + box.at("height").get<double>() - 1.0))};
+	}
+
 	// An event of a sung line, a sharp C and a G, or of the audio given, open in the sample editor.
 	struct Fixture
 	{
@@ -115,6 +122,25 @@ namespace
 			click(of("#se-edit-pitch"));
 			REQUIRE(has("#se-edit-pitch", "checked"));
 			REQUIRE(app.waitUntil([&] { return elements(".se-pitch-segment").size() == 2; }));
+		}
+
+		// Makes the window low enough for the display to be dp high, as the sample editor in a lower zone would be.
+		void lowerDisplay(double dp)
+		{
+			const ui::Window* editorWindow = app.shell().find(window);
+			REQUIRE(editorWindow != nullptr);
+			const ui::Rect bounds = app.shell().bounds(window);
+			const float ratio = editorWindow->dpRatio();
+			const double shown = elements(".se-display").at(0).at("box").at("height").get<double>() / ratio;
+			app.shell().setBounds(
+				window, {bounds.x, bounds.y, bounds.width, bounds.height - static_cast<int>(std::lround(shown - dp))});
+			app.shell().step(std::chrono::milliseconds(0));
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const double height = elements(".se-display").at(0).at("box").at("height").get<double>() / ratio;
+					return std::abs(height - dp) < 8.0;
+				}));
 		}
 
 		test::UiApp app{{1200, 800}};
@@ -323,6 +349,16 @@ TEST_CASE("the segment controls split and glue pitch segments, and Backspace del
 	CHECK(f.segments().size() == 2);
 	CHECK(f.app.call("history.get").at("steps").size() == steps);
 
+	// The controls show while the mouse is over a segment, with the split and glue pointers (pp. 667, 669-670).
+	f.app.ui().move(f.window, of(".se-pitch-split"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor") == "tool-split");
+	const Json hovered = f.elements(".se-pitch-segment").at(0).value("pseudoClasses", Json::array());
+	CHECK(std::find(hovered.begin(), hovered.end(), "hover") != hovered.end());
+	f.app.ui().move(f.window, of(".se-pitch-glue[direction=next]"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor") == "tool-glue");
+
 	// The split control along the first segment's bottom edge splits it where it is clicked, at its middle (p. 669).
 	f.click(of(".se-pitch-split"));
 	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
@@ -483,4 +519,97 @@ TEST_CASE("Alt and a drag of a segment's edge resizes it, within the clip and it
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("start").get<int64_t>() == 0; }));
 	CHECK(f.segments().at(0).at("end") == s1);
+}
+
+TEST_CASE("in a low display, the segment controls take only the bottom third and act on release", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	f.lowerDisplay(200.0);
+	const ui::Window* editorWindow = f.app.shell().find(f.window);
+	REQUIRE(editorWindow != nullptr);
+	const float ratio = editorWindow->dpRatio();
+	const Json segmented = f.elements(".se-pitch-segment");
+	const Json splits = f.elements(".se-pitch-split");
+	const Json glues = f.elements(".se-pitch-glue");
+	REQUIRE(segmented.size() == 2);
+	REQUIRE(splits.size() == 2);
+	REQUIRE(glues.size() == 4);
+	for (size_t i = 0; i < segmented.size(); ++i)
+	{
+		const double height = segmented.at(i).at("box").at("height").get<double>();
+		CHECK(height < 10.0 * ratio);
+		CHECK(splits.at(i).at("box").at("height").get<double>() <= (height / 3.0) + (0.5 * ratio));
+		CHECK(splits.at(i).at("box").at("height").get<double>() <= (6.0 * ratio) + (0.5 * ratio));
+		for (size_t j = 0; j < 2; ++j)
+			CHECK(glues.at((i * 2) + j).at("box").at("height").get<double>() <= (height / 3.0) + (0.5 * ratio));
+	}
+
+	// A click in the middle of a segment selects it, without splitting it.
+	const Json first = f.elements(".se-pitch-segment").at(0).at("box");
+	f.app.ui().click(f.window, {"", 0, inBox(first, 0.5, 0.5)}, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.segments().size() == 2);
+	CHECK(f.has(".se-pitch-segment", "selected"));
+	CHECK(!f.has(".se-pitch-segment", "selected", 1));
+
+	// A drag from the bottom edge moves the segment instead of splitting it.
+	const std::vector<double> sung = f.plays();
+	const Json box = f.elements(".se-pitch-segment").at(0).at("box");
+	const ui::Point from = bottomOf(box);
+	const ui::Point up{from.x, static_cast<int>(std::lround(from.y - (box.at("height").get<double>() * 2.0)))};
+	f.app.ui().drag(f.window, {"", 0, from}, {"", 0, up});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) != sung.at(0); }));
+	CHECK(f.plays().at(1) == Approx(sung.at(1)));
+	CHECK(f.segments().size() == 2);
+	CHECK(f.has(".se-pitch-segment", "selected"));
+	CHECK(!f.has(".se-pitch-segment", "selected", 1));
+
+	// Shift and a click on the bottom edge adds the next segment instead of splitting it.
+	const Json second = f.elements(".se-pitch-segment").at(1).at("box");
+	f.app.ui().click(f.window, {"", 0, bottomOf(second)}, ui::MouseButton::Left, 1, {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.segments().size() == 2);
+	CHECK(f.has(".se-pitch-segment", "selected"));
+	CHECK(f.has(".se-pitch-segment", "selected", 1));
+
+	// Ctrl and a click there splits nothing either.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.app.ui().click(f.window, {"", 0, bottomOf(second)}, ui::MouseButton::Left, 1, {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.segments().size() == 2);
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+}
+
+TEST_CASE("resizing a segment's start keeps it selected, so Correct Pitch changes only it", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const int64_t s0 = original.at(0).at("start").get<int64_t>();
+	REQUIRE(s0 > 0);
+	const std::vector<double> sung = f.plays();
+
+	// Alt and a drag of the start handle before the clip's start stops at 0 and keeps the segment selected.
+	const Json box = f.elements(".se-pitch-segment").at(0).at("box");
+	const ui::Point before{
+		1, static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
+	f.app.ui().drag(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"", 0, before}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.segments().at(0).at("start").get<int64_t>() == 0 && f.has(".se-pitch-segment", "selected") &&
+				!f.has(".se-pitch-segment", "selected", 1);
+		}));
+
+	// Correct Pitch changes only that segment; the other keeps its pitch.
+	const std::vector<double> resized = f.plays();
+	CHECK(resized.at(1) == Approx(sung.at(1)));
+	f.click(of("#se-pitch-quantize"));
+	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) != resized.at(0); }));
+	CHECK(f.plays().at(0) == Approx(std::round(resized.at(0))));
+	CHECK(f.plays().at(1) == Approx(resized.at(1)));
 }
