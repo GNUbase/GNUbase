@@ -790,6 +790,7 @@ namespace
 			run(client, "audio.updatePlugins");
 			run(client, "instrument.setSideChain",
 				{{"channel", track.channel}, {"sideChain", {{{"input", 0}, {"channel", source}, {"level", 0.0}}}}});
+			gnubase::test::waitForInstrument(client, track.channel);
 			return track;
 		}
 
