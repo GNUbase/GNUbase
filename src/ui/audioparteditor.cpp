@@ -1404,15 +1404,16 @@ namespace gnubase::ui
 
 	void AudioPartEditor::finishRange(const Rml::Event& event)
 	{
-		if (!m_range)
+		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+		updateRange(m_draggedTo);
+		const std::optional<Range> current = m_range;
+		if (!current)
 		{
 			listen(false);
 			m_gesture = Gesture::None;
 			return;
 		}
-		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
-		updateRange(m_draggedTo);
-		const Range range = m_range.value();
+		const Range range = *current;
 		std::vector<uint64_t> ids;
 		for (const Event& each : m_events)
 		{
