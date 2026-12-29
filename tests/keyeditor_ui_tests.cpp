@@ -3,6 +3,7 @@
 // it: the note display and its keyboard, every tool, the transpose palette, the info line, step and MIDI input and the
 // inspector's Chord Editing section. tests/keyeditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -66,7 +67,8 @@ namespace
 	// A MIDI track (or a track of the type) with a one-bar part at the project start, open in the editor window.
 	struct Fixture
 	{
-		explicit Fixture(ui::Size size = {1200, 800}, const std::string& type = "midi") : app(size)
+		explicit Fixture(ui::Size size = {1200, 800}, const std::string& type = "midi", bool pseudo = false)
+			: app(size, pseudo)
 		{
 			track = app.call("track.add", {{"type", type}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
@@ -5236,4 +5238,45 @@ TEST_CASE("the note context menu quantizes, transposes, sets articulations and o
 	const Json expressions = restored.value("expressions", Json::array());
 	CHECK(expressions.size() == 1);
 	CHECK(expressions.at(0).at("type") == "tuning");
+}
+
+TEST_CASE("the key editor's toolbar, info line and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f({1200, 800}, "midi", true);
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}});
+	f.click(of(noteSelector(ids[0])));
+	REQUIRE(f.app.waitUntil([&] { return f.has(noteSelector(ids[0]), "selected"); }));
+	// Hidden elements still have their text and tooltips audited.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		const Json classes = node.value("classes", Json::array());
+		if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+			node["attributes"]["data-i18n-user"] = "";
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".key-editor-toolbar");
+	audit(".key-editor-info");
+	audit(".key-editor-ruler");
+	for (const char* menu : {"#key-length-menu", "#key-line-menu", "#key-editor-toolbox", "#key-expression-menu",
+			 "#key-event-colors-menu", "#key-toolbar-setup", "#key-info-setup", "#key-select-menu", "#key-solo-menu",
+			 "#key-note-menu", "#key-auto-scroll-menu", "#key-ruler-format-menu", "#key-articulations-menu"})
+	{
+		INFO(menu);
+		audit(menu);
+	}
 }

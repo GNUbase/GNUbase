@@ -16,9 +16,12 @@ namespace gnubase::ui
 
 	std::string trackLoopControls()
 	{
-		return R"(<button class="key-input" setting="trackLoop" title="Independent Track Loop">Loop</button>)"
-			   R"(<textdisplay class="track-loop-time" loop-field="trackLoopStart" title="Loop Start Time"/>)"
-			   R"(<textdisplay class="track-loop-time" loop-field="trackLoopEnd" title="Loop End Time"/>)";
+		return R"(<button class="key-input" setting="trackLoop" title="Independent Track Loop" )"
+			   R"(data-i18n-title="trackLoop.independent" data-i18n="trackLoop.loop">Loop</button>)"
+			   R"(<textdisplay class="track-loop-time" loop-field="trackLoopStart" title="Loop Start Time" )"
+			   R"(data-i18n-title="trackLoop.startTime"/>)"
+			   R"(<textdisplay class="track-loop-time" loop-field="trackLoopEnd" title="Loop End Time" )"
+			   R"(data-i18n-title="trackLoop.endTime"/>)";
 	}
 
 	void showTrackLoop(Rml::Element& root, const Json& view, const Json& project, const TimeContext& time)

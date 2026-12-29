@@ -86,8 +86,9 @@ namespace gnubase::ui
 			{KeyTool::Zoom, "zoom"},
 			{KeyTool::TimeWarp, "timeWarp"},
 		}};
-		constexpr std::array<const char*, 11> g_toolTitles = {"Object Selection", "Range Selection", "Draw", "Line",
-			"Erase", "Trim", "Split", "Glue", "Mute", "Zoom", "Time Warp"};
+		constexpr std::array<const char*, 11> g_toolTitleIds = {"toolbar.objectSelection", "toolbar.rangeSelection",
+			"toolbar.draw", "toolbar.line", "toolbar.erase", "keyEditorMenu.trim", "toolbar.split", "toolbar.glue",
+			"toolbar.mute", "toolbar.zoom", "toolbar.timeWarp"};
 		// The tools' icons (resources/icons), as the project window's toolbar shows them. The drum editor's draw
 		// button keeps its Drumstick label instead: there is no icon for it.
 		constexpr std::array<const char*, 11> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-line",
@@ -110,12 +111,12 @@ namespace gnubase::ui
 			R"(<menuitem key-tool="draw" data-i18n="keyEditorMenu.drumstick">Drumstick</menuitem>)";
 		// The line tool's modes (p. 1186), its menu's.
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_lineModes = {{
-			{"line", "Line"},
-			{"parabola", "Parabola"},
-			{"sine", "Sine"},
-			{"triangle", "Triangle"},
-			{"square", "Square"},
-			{"paint", "Paint"},
+			{"line", "lineMode.line"},
+			{"parabola", "lineMode.parabola"},
+			{"sine", "lineMode.sine"},
+			{"triangle", "lineMode.triangle"},
+			{"square", "lineMode.square"},
+			{"paint", "lineMode.paint"},
 		}};
 
 		// The Length Quantize menu (p. 1196): Quantize Link, then note values; the drum editor's Insert Length also
@@ -123,11 +124,11 @@ namespace gnubase::ui
 		constexpr std::array<const char*, 12> g_lengths = {
 			"link", "drumMap", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4T", "1/8T", "1/16T"};
 
-		const char* lengthLabel(const std::string& length)
+		const char* lengthLabelId(const std::string& length)
 		{
 			if (length == "link")
-				return "Quantize Link";
-			return length == "drumMap" ? "Drum-Map Link" : nullptr;
+				return "keyEditor.quantizeLink";
+			return length == "drumMap" ? "keyEditor.drumMapLink" : nullptr;
 		}
 
 		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
@@ -141,30 +142,33 @@ namespace gnubase::ui
 		struct Input
 		{
 			const char* setting;
-			const char* title;
-			const char* label;
+			const char* titleId;
+			const char* labelId;
 		};
 		constexpr std::array<Input, 9> g_inputs = {{
-			{"stepInput", "Step Input", "Step"},
-			{"midiInput", "MIDI Input", "MIDI"},
-			{"moveInsert", "Move Insert Mode", "Insert"},
-			{"recordPitch", "Record Pitch", "Pitch"},
-			{"recordVelocity", "Record Note On Velocity", "On"},
-			{"recordReleaseVelocity", "Record Note Off Velocity", "Off"},
-			{"keepNotes", "Keep Existing Notes", "Keep"},
-			{"autoSelectControllers", "Auto Select Controllers", "Auto"},
-			{"acousticFeedback", "Acoustic Feedback", "Feedback"},
+			{"stepInput", "keyEditor.input.stepInput", "keyEditor.input.step"},
+			{"midiInput", "keyEditor.input.midiInput", "keyEditor.input.midi"},
+			{"moveInsert", "keyEditor.input.moveInsert", "keyEditor.input.insert"},
+			{"recordPitch", "keyEditor.input.recordPitch", "keyEditor.input.pitch"},
+			{"recordVelocity", "keyEditor.input.recordNoteOn", "keyEditor.input.on"},
+			{"recordReleaseVelocity", "keyEditor.input.recordNoteOff", "keyEditor.input.off"},
+			{"keepNotes", "keyEditor.input.keepNotes", "keyEditor.input.keep"},
+			{"autoSelectControllers", "keyEditor.input.autoSelect", "keyEditor.input.auto"},
+			{"acousticFeedback", "keyEditor.input.acousticFeedback", "keyEditor.input.feedback"},
 		}};
 
 		// The expression editor's first ten labels, by engine::g_pointExpressionNames; the rest are MIDI controllers.
-		constexpr std::array<const char*, 10> g_expressionLabels = {"Volume", "Pan", "Tuning", "Vibrato", "Expression",
-			"Brightness", "Pressure", "Pitchbend", "Aftertouch", "Poly Pressure"};
+		constexpr std::array<const char*, 10> g_expressionLabels = {"keyEditor.expression.volume",
+			"keyEditor.expression.pan", "keyEditor.expression.tuning", "keyEditor.expression.vibrato",
+			"keyEditor.expression.expression", "keyEditor.expression.brightness", "keyEditor.expression.pressure",
+			"keyEditor.expression.pitchbend", "keyEditor.expression.aftertouch", "keyEditor.expression.polyPressure"};
 
-		std::string expressionLabel(size_t index)
+		std::string expressionLabel(const StringTable& strings, size_t index)
 		{
 			if (index < g_expressionLabels.size())
-				return g_expressionLabels.at(index);
-			return "CC " + std::string(engine::g_pointExpressionNames.at(index)).substr(2);
+				return strings.text(g_expressionLabels.at(index));
+			return strings.text(
+				"keyEditor.ccNumber", {{"number", std::string(engine::g_pointExpressionNames.at(index)).substr(2)}});
 		}
 
 		// The values an expression shows, from the bottom to the top: its unit's (docs/features/note-expression.md),
@@ -183,15 +187,15 @@ namespace gnubase::ui
 		struct Transpose
 		{
 			int semitones;
-			const char* title;
+			const char* titleId;
 			const char* label;
 			const char* command;
 		};
 		constexpr std::array<Transpose, 4> g_transpose = {{
-			{1, "Move Up", "+1", "keyEditor.transposeUp"},
-			{-1, "Move Down", "-1", "keyEditor.transposeDown"},
-			{12, "Move Up More", "+12", "keyEditor.transposeOctaveUp"},
-			{-12, "Move Down More", "-12", "keyEditor.transposeOctaveDown"},
+			{1, "keyEditorMenu.moveUp", "+1", "keyEditor.transposeUp"},
+			{-1, "keyEditorMenu.moveDown", "-1", "keyEditor.transposeDown"},
+			{12, "keyEditorMenu.moveUpMore", "+12", "keyEditor.transposeOctaveUp"},
+			{-12, "keyEditorMenu.moveDownMore", "-12", "keyEditor.transposeOctaveDown"},
 		}};
 
 		bool black(int pitch)
@@ -417,7 +421,7 @@ namespace gnubase::ui
 		// timeline in its track's row (p. 1259) and zooms only vertically, from its keyboard (p. 1261): no Zoom
 		// tool there.
 		const bool inPlace = m_inPlace;
-		const auto toolsRml = [drum, inPlace](bool button)
+		const auto toolsRml = [drum, inPlace, &strings](bool button)
 		{
 			const char* tag = button ? "button" : "menuitem";
 			std::string rml;
@@ -428,11 +432,12 @@ namespace gnubase::ui
 				if (drum && !drumTool(g_tools[i].first))
 					continue;
 				const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
-				const char* title = drumstick ? "Drumstick" : g_toolTitles[i];
+				const std::string title = Rml::StringUtilities::EncodeRml(
+					strings.text(drumstick ? "keyEditorMenu.drumstick" : g_toolTitleIds[i]));
 				const std::string classes = button ? "key-tool" : "";
 				if (drumstick)
 					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second +
-						R"(" title=")" + title + R"(">Drumstick</)" + tag + ">";
+						R"(" title=")" + title + R"(">)" + title + "</" + tag + ">";
 				else
 					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "") +
 						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)" +
@@ -444,57 +449,75 @@ namespace gnubase::ui
 		std::string transpose;
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
-				R"(" command=")" + each.command + R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
+				R"(" command=")" + each.command + R"(" title=")" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(each.titleId)) + R"(">)" + each.label + "</button>";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// their own for the key editor, the drum editor and the in-place editors (docs/features/docking.md).
 		std::string kind = drum ? "drumEditor" : "keyEditor";
 		if (m_name.rfind("inPlace:", 0) == 0)
 			kind = "inPlace";
-		const auto section = [](const char* id, const char* label, const std::string& content, bool hidden = false)
+		const auto section = [&strings](
+								 const char* id, const char* labelId, const std::string& content, bool hidden = false)
 		{
-			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label +
-				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" +
+				Rml::StringUtilities::EncodeRml(strings.text(labelId)) + (hidden ? R"(" default="hidden">)" : R"(">)") +
+				content + "</div>";
 		};
 		std::string inputs; // Step Input and MIDI Input with their options, then Auto Select and Acoustic Feedback
 		for (const Input& each : g_inputs)
 		{
 			const std::string button = std::string(R"(<button class="key-input" setting=")") + each.setting +
-				R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
+				R"(" title=")" + Rml::StringUtilities::EncodeRml(m_strings.text(each.titleId)) + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(each.labelId)) + "</button>";
 			if (each.setting == std::string("autoSelectControllers"))
-				inputs = section("stepInput", "Step Input", inputs) +
-					section("autoSelect", "Auto Select Controllers", button);
+				inputs = section("stepInput", each.titleId, inputs) +
+					section("autoSelect", "keyEditor.input.autoSelect", button);
 			else if (each.setting == std::string("acousticFeedback"))
-				inputs += section("acousticFeedback", "Acoustic Feedback", button);
+				inputs += section("acousticFeedback", each.titleId, button);
 			else
 				inputs += button;
 		}
 		std::string info;
-		for (const auto& [field, label] :
-			std::vector<std::pair<const char*, const char*>>{{"start", "Start"}, {"end", "End"}, {"length", "Length"},
-				{"pitch", "Pitch"}, {"articulations", "Articulations"}, {"lyric", "Lyric"}, {"velocity", "Velocity"},
-				{"releaseVelocity", "Off Velocity"}, {"channel", "Channel"}})
+		for (const auto& [field, labelId] : std::vector<std::pair<const char*, const char*>>{
+				 {"start", "undo.field.start"}, {"end", "undo.field.end"}, {"length", "undo.field.length"},
+				 {"pitch", "undo.field.pitch"}, {"articulations", "keyEditorMenu.articulations"},
+				 {"lyric", "keyEditor.lyric"}, {"velocity", "undo.field.velocity"},
+				 {"releaseVelocity", "undo.field.offVelocity"}, {"channel", "undo.field.channel"}})
+		{
+			const std::string label = Rml::StringUtilities::EncodeRml(m_strings.text(labelId));
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +
-				R"(</span><textdisplay class="display" field=")" + field + R"("/>)" +
+				R"(</span><textdisplay class="display" data-i18n-user="" field=")" + field + R"("/>)" +
 				// The warning sign for attributes the track's map doesn't have (.unknown, #1580, p. 1291).
 				(field == std::string("articulations")
 						? R"(<button class="articulation-menu" menu="key-articulations-menu)" + m_menuSuffix +
-							R"(" title="Attributes"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
+							R"(" title=")" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.attributes")) +
+							R"("><svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 							R"(<svg class="icon warning articulation-warning" src="../icons/general-warning.svg" )"
-							R"(title="Not in the track's articulation map"/>)"
+							R"(title=")" +
+							Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.notInArticulationMap")) + R"("/>)"
 						: std::string()) +
 				"</div>";
+		}
 		// The info line for a selected controller event (p. 1181): its Type, Start, Value, Channel and Curve Type.
 		// The first four show; Curve Type is a choice of Step or Ramp, which the info line sets on the selected events.
-		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"controllerType", "Type"},
-				 {"controllerStart", "Start"}, {"controllerValue", "Value"}, {"controllerChannel", "Channel"}})
+		for (const auto& [field, labelId] : std::vector<std::pair<const char*, const char*>>{
+				 {"controllerType", "keyEditor.type"}, {"controllerStart", "undo.field.start"},
+				 {"controllerValue", "undo.field.value"}, {"controllerChannel", "undo.field.channel"}})
+		{
+			const std::string label = Rml::StringUtilities::EncodeRml(m_strings.text(labelId));
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
 				R"(" label=")" + label + R"("><span class="info-label">)" + label +
-				R"(</span><textdisplay class="display" field=")" + field + R"(" disabled/></div>)";
-		info +=
-			R"(<div class="info-field" info-field="curveType" section="curveType" label="Curve Type">)"
-			R"(<span class="info-label">Curve Type</span><select class="display" field="curveType" )"
-			R"(title="Curve Type"><option value="step">Step</option><option value="ramp">Ramp</option></select></div>)";
+				R"(</span><textdisplay class="display" data-i18n-user="" field=")" + field + R"(" disabled/></div>)";
+		}
+		info += R"(<div class="info-field" info-field="curveType" section="curveType" label=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) + R"(">)" +
+			R"(<span class="info-label">)" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) +
+			R"(</span><select class="display" field="curveType" title=")" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) + R"(">)" +
+			R"(<option value="step">)" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.step")) +
+			R"(</option><option value="ramp">)" + Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.ramp")) +
+			R"(</option></select></div>)";
 		// The rows of the grid from the highest pitch down, and the piano keyboard beside them: the white keys, then
 		// the black keys over them. The C keys are labelled (p. 1204). The drum editor's rows are its drum sounds
 		// (render).
@@ -526,76 +549,96 @@ namespace gnubase::ui
 		root.SetInnerRML(
 			R"(<div class="toolbar key-editor-toolbar" data-i18n-help="help.keyEditor.toolbar" sections=")" + kind +
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
-			section("tools", "Tool Buttons", tools) + section("transpose", "Transpose Palette", transpose) + inputs +
+			section("tools", "toolbar.section.tools", tools) + section("transpose", "keyEditor.transpose", transpose) +
+			inputs +
 			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
 			(inPlace ? std::string()
-					 : section("snap", "Snap",
+					 : section("snap", "toolbar.section.snap",
 						   R"(<button class="key-input icon-only" setting="snap" command="edit.snap" )"
-						   R"(title="Snap On/Off"><svg class="icon" src="../icons/general-snap.svg"/></button>)") +
-						section("soloEditor", "Solo Editor",
-							R"(<button class="key-input icon-only" setting="soloEditor" title="Solo Editor">)"
+						   R"(title="Snap On/Off" data-i18n-title="toolbar.snap">)"
+						   R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)") +
+						section("soloEditor", "keyEditor.soloEditor",
+							R"(<button class="key-input icon-only" setting="soloEditor" title="Solo Editor" )"
+							R"(data-i18n-title="keyEditor.soloEditor">)"
 							R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
 							R"(<button class="key-solo-mode icon-only" menu="key-solo-menu)" +
 								m_menuSuffix +
-								R"(" title="Solo Editor Mode"><svg class="icon" src="../icons/general-arrow-down.svg"/>)"
-								R"(</button>)") +
+								R"(" title="Solo Editor Mode" data-i18n-title="keyEditor.soloEditorMode">)"
+								R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
 						// Hidden at first (p. 1142): the toolbar's context menu shows it.
-						section("trackLoop", "Independent Track Loop", trackLoopControls(), true)) +
-			section("lengthQuantize", "Length Quantize",
+						section("trackLoop", "trackLoop.independent", trackLoopControls(), true)) +
+			section("lengthQuantize", "keyEditor.lengthQuantize",
 				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
-					R"(" title="Length Quantize"/>)") +
-			section("insertVelocity", "Insert Velocity",
+					R"(" title="Length Quantize" data-i18n-title="keyEditor.lengthQuantize"/>)") +
+			section("insertVelocity", "keyEditor.insertVelocity",
 				R"(<valuefield id="key-insert-velocity" min="1" max="127" default="100" step="1" decimals="0")"
-				R"( title="Insert Velocity"/>)") +
+				R"( title="Insert Velocity" data-i18n-title="keyEditor.insertVelocity"/>)") +
 			(inPlace ? std::string()
-					 : section("autoScroll", "Auto-Scroll",
+					 : section("autoScroll", "toolbar.section.autoScroll",
 						   (m_name == "lower"
 								   ? std::string(R"(<button class="key-link-cursors icon-only" link-cursors="" )"
 												 R"(command="edit.linkProjectCursors" )"
-												 R"(title="Link Project and Lower Zone Editor Cursors">)"
+												 R"(title="Link Project and Lower Zone Editor Cursors" )"
+												 R"(data-i18n-title="keyEditor.linkCursors">)"
 												 R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
 								   : std::string()) +
-							   R"(<button class="key-auto-scroll" auto-scroll="on" command="view.autoScroll")"
-							   R"( title="Auto-Scroll">Auto-Scroll</button>)"
+							   R"(<button class="key-auto-scroll" auto-scroll="on" command="view.autoScroll" )"
+							   R"(title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" )"
+							   R"(data-i18n="toolbar.autoScroll">Auto-Scroll</button>)"
 							   R"(<button class="key-auto-scroll-settings icon-only" menu="key-auto-scroll-menu)" +
 							   m_menuSuffix +
-							   R"(" title="Select Auto-Scroll Settings"><svg class="icon" )"
-							   R"(src="../icons/general-arrow-down.svg"/></button>)")) +
-			section("eventColors", "Event Colors",
+							   R"(" title="Select Auto-Scroll Settings" )"
+							   R"(data-i18n-title="toolbar.autoScrollSettings">)"
+							   R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)")) +
+			section("eventColors", "keyEditor.eventColors",
 				R"(<button id="key-event-colors" menu="key-event-colors-menu)" + m_menuSuffix +
-					R"(" title="Event Colors"/>)") +
+					R"(" title="Event Colors" data-i18n-title="keyEditor.eventColors"/>)") +
 			// Show Note Expression Data and Double-Click Opens Note Expression Editor (pp. 1303, 1308).
 			(drum ? std::string()
-				  : section("expression", "Note Expression",
-						R"(<button class="key-input" setting="showExpression" title="Show Note Expression Data">)"
-						R"(Expression</button><button class="key-input" setting="expressionDoubleClick")"
-						R"( title="Double-Click Opens Note Expression Editor">Edit Expression</button>)") +
-						section("transpositions", "Indicate Transpositions",
-							R"(<button class="key-input" setting="indicateTranspositions" title="Indicate Transpositions">)"
-							R"(Transpositions</button>)")) +
-			(drum ? section("drumMap", "Drum Map",
-						R"(<button id="drum-map" menu="drum-map-menu)" + m_menuSuffix + R"(" title="Drum Map"/>)") +
-						section("pitchVisibility", "Pitch Visibility",
-							R"(<button class="key-input" setting="pitchVisibility" title="Pitch Visibility On/Off">)"
-							R"(Pitch Visibility</button><button id="drum-pitch-options" menu="drum-pitch-menu)" +
-								m_menuSuffix + R"(" title="Select Pitch Visibility Options">Options</button>)") +
-						section("solo", "Solo Instrument",
-							R"(<button class="key-input" setting="soloInstrument" title="Solo Instrument">Solo</button>)") +
-						section("names", "Names",
+				  : section("expression", "menu.midi.noteExpression",
+						R"(<button class="key-input" setting="showExpression" )"
+						R"(title="Show Note Expression Data" data-i18n-title="keyEditor.showExpressionData" )"
+						R"(data-i18n="keyEditor.expression">Expression</button>)"
+						R"(<button class="key-input" setting="expressionDoubleClick" )"
+						R"(title="Double-Click Opens Note Expression Editor" )"
+						R"(data-i18n-title="keyEditor.expressionDoubleClick" )"
+						R"(data-i18n="keyEditor.editExpression">Edit Expression</button>)") +
+						section("transpositions", "keyEditor.indicateTranspositions",
+							R"(<button class="key-input" setting="indicateTranspositions" )"
+							R"(title="Indicate Transpositions" data-i18n-title="keyEditor.indicateTranspositions" )"
+							R"(data-i18n="keyEditor.transpositions">Transpositions</button>)")) +
+			(drum ? section("drumMap", "keyEditor.drumMap",
+						R"(<button id="drum-map" menu="drum-map-menu)" + m_menuSuffix +
+							R"(" title="Drum Map" data-i18n-title="keyEditor.drumMap"/>)") +
+						section("pitchVisibility", "keyEditor.pitchVisibility",
+							R"(<button class="key-input" setting="pitchVisibility" )"
+							R"(title="Pitch Visibility On/Off" data-i18n-title="keyEditor.pitchVisibilityOnOff" )"
+							R"(data-i18n="keyEditor.pitchVisibility">Pitch Visibility</button>)"
+							R"(<button id="drum-pitch-options" menu="drum-pitch-menu)" +
+								m_menuSuffix +
+								R"(" title="Select Pitch Visibility Options" )"
+								R"(data-i18n-title="keyEditor.pitchVisibilityOptions" )"
+								R"(data-i18n="keyEditor.options">Options</button>)") +
+						section("solo", "keyEditor.soloInstrument",
+							R"(<button class="key-input" setting="soloInstrument" title="Solo Instrument" )"
+							R"(data-i18n-title="keyEditor.soloInstrument" data-i18n="keyEditor.solo">Solo</button>)") +
+						section("names", "keyEditor.names",
 							R"(<button id="drum-names" menu="drum-names-menu)" + m_menuSuffix +
-								R"(" title="Names"/>)") +
-						section("noteLength", "Show Note Length",
-							R"(<button class="key-input" setting="showNoteLength" title="Show Note Length On/Off">)"
-							R"(Note Length</button>)") +
-						section("gridType", "Grid Type",
+								R"(" title="Names" data-i18n-title="keyEditor.names"/>)") +
+						section("noteLength", "keyEditor.showNoteLength",
+							R"(<button class="key-input" setting="showNoteLength" )"
+							R"(title="Show Note Length On/Off" data-i18n-title="keyEditor.showNoteLengthOnOff" )"
+							R"(data-i18n="keyEditor.noteLength">Note Length</button>)") +
+						section("gridType", "toolbar.section.gridType",
 							R"(<button id="drum-grid-type" menu="drum-grid-menu)" + m_menuSuffix +
-								R"(" title="Grid Type"/>)")
+								R"(" title="Grid Type" data-i18n-title="toolbar.gridType"/>)")
 				  : "") +
 			R"(</div>)"
 			R"(<div class="info-line key-editor-info empty" data-i18n-help="help.keyEditor.infoLine" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
-			R"("><span class="info-empty">No Object Selected</span>)" + info + R"(</div><div class="editor-parts"/>)" +
-			(inPlace ? "" : R"(<div class="key-editor-ruler"/>)") + R"(<div class="key-editor-body">)" + keysBeside +
+			R"("><span class="info-empty" data-i18n="keyEditor.noObjectSelected">No Object Selected</span>)" + info +
+			R"(</div><div class="editor-parts"/>)" + (inPlace ? "" : R"(<div class="key-editor-ruler"/>)") +
+			R"(<div class="key-editor-body">)" + keysBeside +
 			R"(<div class="key-editor-grid"><div class="key-editor-rows">)" + rows + "</div>" + g_editorGridRml +
 			R"(<div class="key-editor-locators off"/><div class="key-editor-marker-lines"/>)"
 			R"(<div class="key-editor-notes"/><div class="part-border-lines"/><div class="key-editor-step-cursor off"/>)" +
@@ -603,7 +646,9 @@ namespace gnubase::ui
 			R"(<div class="key-editor-velocity off"/><div class="tool-rectangle"/><div class="key-editor-range"/><div class="key-editor-trim-line"/>)" +
 			(drum ? std::string()
 				  : R"(<div class="key-expression-editor off"><button class="key-expression-type" menu="key-expression-menu)" +
-						m_menuSuffix + R"(" title="Parameter Selection"/><div class="key-expression-area"/></div>)") +
+						m_menuSuffix +
+						R"(" title="Parameter Selection" )"
+						R"(data-i18n-title="keyEditor.parameterSelection"/><div class="key-expression-area"/></div>)") +
 			R"(</div></div>)" +
 			R"(<div class="key-editor-hscroll off"><scrollbarhorizontal class="key-editor-hscroll-control">)"
 			R"(<slidertrack class="key-editor-hscroll-track"/><sliderbar class="key-editor-hscroll-thumb"/>)"
@@ -633,11 +678,17 @@ namespace gnubase::ui
 		std::string items;
 		for (const char* length : g_lengths)
 			if (drum || std::string(length) != "drumMap")
-				items += std::string(R"(<menuitem type="toggle" length=")") + length + R"(">)" +
-					(lengthLabel(length) != nullptr ? lengthLabel(length) : length) + "</menuitem>";
+			{
+				const char* labelId = lengthLabelId(length);
+				items += std::string(R"(<menuitem type="toggle" length=")") + length +
+					(labelId == nullptr ? R"(" data-i18n-user="">)" : R"(">)") +
+					Rml::StringUtilities::EncodeRml(labelId != nullptr ? m_strings.text(labelId) : length) +
+					"</menuitem>";
+			}
 		std::string modes;
-		for (const auto& [mode, label] : g_lineModes)
-			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" + label + "</menuitem>";
+		for (const auto& [mode, labelId] : g_lineModes)
+			modes += std::string(R"(<menuitem type="toggle" line-mode=")") + mode + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(labelId)) + "</menuitem>";
 		// The toolbox: the toolbar's tools, as its buttons show them.
 		std::vector<ToolboxItem> toolboxItems;
 		toolboxItems.reserve(g_tools.size());
@@ -648,14 +699,16 @@ namespace gnubase::ui
 			if (drum && !drumTool(g_tools[i].first))
 				continue;
 			const bool drumstick = drum && g_tools[i].first == KeyTool::Draw;
-			toolboxItems.push_back({g_tools[i].second, drumstick ? "Drumstick" : g_toolTitles[i],
-				drumstick ? std::string() : std::string(g_toolIcons[i]), drumstick ? "Drumstick" : std::string()});
+			const std::string title = m_strings.text(drumstick ? "keyEditorMenu.drumstick" : g_toolTitleIds[i]);
+			toolboxItems.push_back({g_tools[i].second, title, drumstick ? std::string() : std::string(g_toolIcons[i]),
+				drumstick ? m_strings.text("keyEditorMenu.drumstick") : std::string()});
 		}
 		// The expression editor's Parameter Selection (p. 1309).
 		std::string expressions;
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 			expressions += std::string(R"(<menuitem type="toggle" expression-type=")") +
-				engine::g_pointExpressionNames[i] + R"(">)" + expressionLabel(i) + "</menuitem>";
+				engine::g_pointExpressionNames[i] + R"(">)" +
+				Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)) + "</menuitem>";
 		// The note display's context menu, opened on the other right click (p. 65): the toolbox's tools and the
 		// note editing commands, acting on the clicked note or the selection. Its articulations submenu is filled on
 		// a right click, and its items are enabled by updateNoteMenu.
@@ -709,43 +762,60 @@ namespace gnubase::ui
 			R"(</menu><menu id="key-line-menu)" + m_menuSuffix + R"(">)" + modes +
 			R"(</menu><menu id="key-editor-toolbox)" + m_menuSuffix + R"(" class="toolbox"/>)" +
 			(drum ? R"(<menu id="drum-map-menu)" + m_menuSuffix + R"("/><menu id="drum-pitch-menu)" + m_menuSuffix +
-						R"("><menuitem type="toggle" visible-sounds="withEvents">Show Drum Sounds with Events</menuitem>)"
-						R"(<menuitem type="toggle" visible-sounds="inUse">Show Drum Sounds in Use by Instrument</menuitem>)"
-						R"(<menuitem type="toggle" setting="reverseSounds">Reverse Drum Sound List</menuitem></menu>)"
+						R"("><menuitem type="toggle" visible-sounds="withEvents" )"
+						R"(data-i18n="keyEditor.showDrumSoundsWithEvents">Show Drum Sounds with Events</menuitem>)"
+						R"(<menuitem type="toggle" visible-sounds="inUse" )"
+						R"(data-i18n="keyEditor.showDrumSoundsInUse">Show Drum Sounds in Use by Instrument)</menuitem>)"
+						R"(<menuitem type="toggle" setting="reverseSounds" )"
+						R"(data-i18n="keyEditor.reverseDrumSounds">Reverse Drum Sound List</menuitem></menu>)"
 						R"(<menu id="drum-grid-menu)" +
 						m_menuSuffix +
-						R"("><menuitem type="toggle" grid-type="quantize">Use Quantize</menuitem>)"
-						R"(<menuitem type="toggle" grid-type="zoom">Adapt to Zoom</menuitem>)"
-						R"(<menuitem type="toggle" grid-type="drumMap">Use Snap from Drum Map</menuitem></menu>)"
+						R"("><menuitem type="toggle" grid-type="quantize" data-i18n="gridType.quantize">)"
+						R"(Use Quantize</menuitem>)"
+						R"(<menuitem type="toggle" grid-type="zoom" data-i18n="gridType.adaptToZoom">)"
+						R"(Adapt to Zoom</menuitem>)"
+						R"(<menuitem type="toggle" grid-type="drumMap" data-i18n="keyEditor.useDrumMapSnap">)"
+						R"(Use Snap from Drum Map</menuitem></menu>)"
 						R"(<menu id="drum-names-menu)" +
 						m_menuSuffix +
-						R"("><menuitem type="toggle" name-list="none">No Names</menuitem>)"
-						R"(<menuitem type="toggle" name-list="gm">GM Default</menuitem>)"
-						R"(<menuitem type="toggle" name-list="pads">Pad Names</menuitem>)"
-						R"(<menuitem type="toggle" name-list="device">Device Names</menuitem></menu>)"
+						R"("><menuitem type="toggle" name-list="none" data-i18n="keyEditor.noNames">No Names)"
+						R"(</menuitem><menuitem type="toggle" name-list="gm" data-i18n="keyEditor.gmDefault">)"
+						R"(GM Default</menuitem>)"
+						R"(<menuitem type="toggle" name-list="pads" data-i18n="keyEditor.padNames">Pad Names</menuitem>)"
+						R"(<menuitem type="toggle" name-list="device" data-i18n="keyEditor.deviceNames">)"
+						R"(Device Names</menuitem></menu>)"
 				  : R"(<menu id="key-expression-menu)" + m_menuSuffix + R"(">)" + expressions + "</menu>") +
 			// The Event Colors menu (pp. 1133-1134), and Setup for the schemes with colors of their own.
 			R"(<menu id="key-event-colors-menu)" + m_menuSuffix +
-			R"("><menuitem type="toggle" event-colors="velocity">Velocity</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="pitch">Pitch</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="channel">Channel</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="part">Part</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="gridMatch">Grid Match</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="soundSlot">Sound Slot</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="voice">Voice</menuitem>)"
-			R"(<menuitem type="toggle" event-colors="scaleChords">Scale/Chords</menuitem>)"
-			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
+			R"("><menuitem type="toggle" event-colors="velocity" data-i18n="keyEditor.eventColor.velocity">)"
+			R"(Velocity</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="pitch" data-i18n="keyEditor.eventColor.pitch">Pitch</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="channel" data-i18n="keyEditor.eventColor.channel">)"
+			R"(Channel</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="part" data-i18n="keyEditor.eventColor.part">Part</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="gridMatch" data-i18n="keyEditor.eventColor.gridMatch">)"
+			R"(Grid Match</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="soundSlot" data-i18n="keyEditor.eventColor.soundSlot">)"
+			R"(Sound Slot</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="voice" data-i18n="keyEditor.eventColor.voice">Voice</menuitem>)"
+			R"(<menuitem type="toggle" event-colors="scaleChords" data-i18n="keyEditor.eventColor.scaleChords">)"
+			R"(Scale/Chords</menuitem>)"
+			R"(<menuitem event-colors-setup="" data-i18n="editor.setup">Setup...</menuitem></menu>)" +
 			// The toolbar's and the info line's setup panes.
 			setupPaneRml("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
 			setupPaneRml("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
 			// The object selection tool's sizing modes (pp. 266, 1214, #1856).
 			R"(<menu id="key-select-menu)" + m_menuSuffix +
-			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"
-			R"(<menuitem type="toggle" sizing="timeStretch">Sizing Applies Time Stretch</menuitem></menu>)" +
+			R"("><menuitem type="toggle" sizing="normal" data-i18n="objectSelection.normal">)"
+			R"(Normal Sizing</menuitem>)"
+			R"(<menuitem type="toggle" sizing="timeStretch" data-i18n="objectSelection.timeStretch">)"
+			R"(Sizing Applies Time Stretch</menuitem></menu>)" +
 			// Solo Editor Mode (p. 1191).
 			R"(<menu id="key-solo-menu)" + m_menuSuffix +
-			R"("><menuitem type="toggle" solo-mode="allParts">Solo All Parts</menuitem>)"
-			R"(<menuitem type="toggle" solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)" +
+			R"("><menuitem type="toggle" solo-mode="allParts" data-i18n="keyEditor.soloAllParts">)"
+			R"(Solo All Parts</menuitem>)"
+			R"(<menuitem type="toggle" solo-mode="editingMode" data-i18n="keyEditor.soloFollowsMode">)"
+			R"(Solo follows 'Part Editing Mode'</menuitem></menu>)" +
 			noteMenu +
 			// Auto-Scroll's settings (p. 1192), and the ruler's time formats (pp. 69, 1132).
 			R"(<menu id="key-auto-scroll-menu)" + m_menuSuffix +
@@ -754,7 +824,7 @@ namespace gnubase::ui
 			R"(Stationary Cursor</menuitem><menuseparator/>)"
 			R"(<menuitem type="toggle" auto-scroll="suspend" data-i18n="autoScroll.suspendWhenEditing">)"
 			R"(Suspend Auto-Scroll when Editing</menuitem></menu><menu id="key-ruler-format-menu)" +
-			m_menuSuffix + R"(">)" + EditorRuler::formatItems() + "</menu>" +
+			m_menuSuffix + R"(">)" + EditorRuler::formatItems(m_strings) + "</menu>" +
 			// The info line's attributes (renderInfo), the last menu.
 			R"(<menu id="key-articulations-menu)" + m_menuSuffix + R"("/>)");
 		while (holder->HasChildNodes())
@@ -765,13 +835,9 @@ namespace gnubase::ui
 			m_menus.push_back(menu->GetObserverPtr());
 			if (!menu->HasAttribute("help"))
 				menu->SetAttribute("help", m_strings.text("help.keyEditor.menu"));
-			if (menu->GetId() == "key-auto-scroll-menu" + m_menuSuffix)
-				localize(*menu, m_strings);
-			if (menu->GetId() == "key-ruler-format-menu" + m_menuSuffix)
-				localize(*menu, m_strings);
+			localize(*menu, m_strings);
 			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
 			{
-				localize(*menu, m_strings);
 				m_noteMenu = menu->GetObserverPtr();
 				if (Rml::Element* articulations = menu->QuerySelector(".note-articulations"))
 					m_noteArticulations = articulations->GetObserverPtr();
@@ -1893,8 +1959,9 @@ namespace gnubase::ui
 		}
 		showTrackLoop(*root, m_view, m_project, projectTime(m_project, m_userFramesPerSecond));
 		const std::string length = m_view.value("lengthQuantize", std::string("link"));
-		setInner(
-			root->QuerySelector("#key-length-quantize"), lengthLabel(length) != nullptr ? lengthLabel(length) : length);
+		const char* lengthId = lengthLabelId(length);
+		setInner(root->QuerySelector("#key-length-quantize"),
+			Rml::StringUtilities::EncodeRml(lengthId != nullptr ? m_strings.text(lengthId) : length));
 		if (Rml::Element* menu = m_menus.front().get())
 		{
 			Rml::ElementList items;
@@ -1936,14 +2003,14 @@ namespace gnubase::ui
 				}
 			}
 		const std::string nameList = activeTrack().value("nameList", std::string("none"));
-		std::string listName = "No Names";
+		const char* listNameId = "keyEditor.noNames";
 		if (nameList == "gm")
-			listName = "GM Default";
+			listNameId = "keyEditor.gmDefault";
 		else if (nameList == "pads")
-			listName = "Pad Names";
+			listNameId = "keyEditor.padNames";
 		else if (nameList == "device")
-			listName = "Device Names";
-		setInner(root->QuerySelector("#drum-names"), listName);
+			listNameId = "keyEditor.deviceNames";
+		setInner(root->QuerySelector("#drum-names"), Rml::StringUtilities::EncodeRml(m_strings.text(listNameId)));
 		for (const auto& [index, selector, on] :
 			{std::make_tuple(size_t{4}, "menuitem[visible-sounds=withEvents]", visibleSounds == "withEvents"),
 				std::make_tuple(size_t{4}, "menuitem[visible-sounds=inUse]", visibleSounds == "inUse"),
@@ -2028,12 +2095,12 @@ namespace gnubase::ui
 			}
 		// The drum editor's grid type (p. 1227).
 		const std::string gridType = m_view.value("gridType", std::string("quantize"));
-		const char* gridLabel = "Use Quantize";
+		const char* gridLabelId = "gridType.quantize";
 		if (gridType == "drumMap")
-			gridLabel = "Drum Map Snap";
+			gridLabelId = "keyEditor.drumMapSnap";
 		else if (gridType == "zoom")
-			gridLabel = "Adapt to Zoom";
-		setInner(root->QuerySelector("#drum-grid-type"), gridLabel);
+			gridLabelId = "gridType.adaptToZoom";
+		setInner(root->QuerySelector("#drum-grid-type"), Rml::StringUtilities::EncodeRml(m_strings.text(gridLabelId)));
 		if (Rml::Element* menu = m_drum && m_menus.size() > 5 ? m_menus[5].get() : nullptr)
 		{
 			Rml::ElementList items;
@@ -2373,7 +2440,8 @@ namespace gnubase::ui
 		{
 			const std::string name = engine::g_pointExpressionNames[i];
 			if (type == name)
-				setInner(editor->QuerySelector(".key-expression-type"), expressionLabel(i));
+				setInner(editor->QuerySelector(".key-expression-type"),
+					Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)));
 			const bool listed = name == type ||
 				std::any_of(notes.begin(), notes.end(),
 					[&](const Note* note)
@@ -2383,8 +2451,8 @@ namespace gnubase::ui
 								[&](const Json& point) { return point.at("type") == name; });
 					});
 			if (listed)
-				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" + expressionLabel(i) +
-					"</menuitem>";
+				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" +
+					Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)) + "</menuitem>";
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get();
@@ -2586,7 +2654,8 @@ namespace gnubase::ui
 				if (Rml::Element* select = line->QuerySelector("select[field=curveType]"))
 				{
 					// Filling the list sends a change, which is the display's, not the user's.
-					const widgets::Options options = {{"step", "Step"}, {"ramp", "Ramp"}};
+					const widgets::Options options = {
+						{"step", m_strings.text("keyEditor.step")}, {"ramp", m_strings.text("keyEditor.ramp")}};
 					const bool showing = m_infoShowing;
 					m_infoShowing = true;
 					widgets::fill(
@@ -2616,6 +2685,7 @@ namespace gnubase::ui
 		if (Rml::Element* menu = m_menus.back().get(); menu != nullptr && items != m_articulationMenuRml)
 		{
 			menu->SetInnerRML(items);
+			localize(*menu, m_strings);
 			m_articulationMenuRml = items;
 		}
 		for (const auto& [field, text] : texts)
@@ -3214,7 +3284,8 @@ namespace gnubase::ui
 						continue;
 					const std::string name = articulation.at("name").get<std::string>();
 					const std::string encoded = Rml::StringUtilities::EncodeRml(name);
-					items.append(R"(<menuitem type="toggle" note-action="articulation" articulation=")");
+					items.append(
+						R"(<menuitem type="toggle" note-action="articulation" data-i18n-user="" articulation=")");
 					items.append(encoded);
 					items.append(
 						std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked>)" : R"(">)");
@@ -5475,35 +5546,42 @@ namespace gnubase::ui
 		const Json* map = activeMap();
 		const std::vector<std::string> names = map != nullptr ? std::vector<std::string>() : soundNames();
 		std::string rml;
-		const auto field = [](const char* name, const char* title, const std::string& value)
+		const auto field = [this](const char* name, const char* titleId, const std::string& value)
 		{
 			return std::string(R"(<textdisplay class="drum-sound-field drum-sound-)") + name + R"(" sound-field=")" +
-				name + R"(" title=")" + title + R"(" value=")" + Rml::StringUtilities::EncodeRml(value) + R"("/>)";
+				name + R"(" title=")" + Rml::StringUtilities::EncodeRml(m_strings.text(titleId)) +
+				R"(" data-i18n-user="" value=")" + Rml::StringUtilities::EncodeRml(value) + R"("/>)";
 		};
 		for (const int pitch : m_order)
 		{
 			rml += R"(<div class="key-editor-key drum-sound" pitch=")" + std::to_string(pitch) +
-				R"("><span class="drum-sound-pitch">)" + engine::midi::pitchName(pitch) + "</span>";
+				R"("><span class="drum-sound-pitch" data-i18n-user="">)" + engine::midi::pitchName(pitch) + "</span>";
 			if (map != nullptr)
 			{
 				const Json& sound = map->at("sounds").at(static_cast<size_t>(pitch));
 				const Json& channel = sound.at("channel");
 				const std::string channelText =
-					channel.is_null() ? std::string("Any") : std::to_string(channel.get<int>() + 1);
+					channel.is_null() ? m_strings.text("drumMaps.anyChannel") : std::to_string(channel.get<int>() + 1);
 				rml += std::string(R"(<button class="drum-sound-mute)") +
-					(sound.at("mute").get<bool>() ? " checked" : "") + R"(" title="Mute">M</button>)" +
-					R"(<textdisplay class="drum-sound-name" sound-field="name" title="Drum Sound" value=")" +
+					(sound.at("mute").get<bool>() ? " checked" : "") + R"(" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("drumMaps.mute")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("toolbar.muteShort")) + "</button>" +
+					R"(<textdisplay class="drum-sound-name" sound-field="name" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("drumMaps.drumSound")) +
+					R"(" data-i18n-user="" value=")" +
 					Rml::StringUtilities::EncodeRml(sound.at("name").get<std::string>()) + R"("/>)" +
-					field("snap", "Snap", sound.at("snap").get<std::string>()) +
-					field("iNote", "I-Note", engine::midi::pitchName(sound.at("iNote").get<int>())) +
-					field("oNote", "O-Note", engine::midi::pitchName(sound.at("oNote").get<int>())) +
-					field("channel", "Channel", channelText) +
-					R"(<select class="drum-sound-field drum-sound-output" sound-field="output" title="Output" pitch=")" +
+					field("snap", "drumMaps.snap", sound.at("snap").get<std::string>()) +
+					field("iNote", "drumMaps.iNote", engine::midi::pitchName(sound.at("iNote").get<int>())) +
+					field("oNote", "drumMaps.oNote", engine::midi::pitchName(sound.at("oNote").get<int>())) +
+					field("channel", "drumMaps.channel", channelText) +
+					R"(<select class="drum-sound-field drum-sound-output" sound-field="output" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("drumMaps.output")) + R"(" pitch=")" +
 					std::to_string(pitch) + R"("></select>)";
 			}
 			else if (const std::string& name = names.at(static_cast<size_t>(pitch)); !name.empty())
 			{
-				rml += R"(<span class="drum-sound-name">)" + Rml::StringUtilities::EncodeRml(name) + "</span>";
+				rml += R"(<span class="drum-sound-name" data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(name) +
+					"</span>";
 			}
 			rml += "</div>";
 		}
@@ -5538,30 +5616,35 @@ namespace gnubase::ui
 			{
 				const Json& sound = map->at("sounds").at(static_cast<size_t>(std::stoi(attribute(*select, "pitch"))));
 				const std::string output = sound.at("output").get<std::string>();
-				widgets::fill(*select, soundOutputChoices(m_project, m_ports, output), output);
+				widgets::fill(*select, soundOutputChoices(m_project, m_ports, output, m_strings), output);
+				widgets::markUserOptions(*select);
 			}
 		}
-		setInner(root->QuerySelector("#drum-map"),
-			map != nullptr ? Rml::StringUtilities::EncodeRml(map->at("name").get<std::string>()) : "No Drum Map");
+		if (Rml::Element* button = root->QuerySelector("#drum-map"))
+			setInner(button,
+				map != nullptr ? R"(<span data-i18n-user="">)" +
+						Rml::StringUtilities::EncodeRml(map->at("name").get<std::string>()) + "</span>"
+							   : Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.noDrumMap")));
 		// The Map menu (p. 1234): No Drum Map and the project's maps, the track's checked, then the Drum Map Setup's
 		// New Map, New Copy and Remove (p. 1236) for the track's map.
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		const Json current = map != nullptr ? map->at("id") : Json(0);
 		std::string rml = std::string(R"(<menuitem type="toggle" drum-map="0")") + (current == 0 ? " checked" : "") +
-			">No Drum Map</menuitem>";
+			">" + text("keyEditor.noDrumMap") + "</menuitem>";
 		for (const Json& each : m_project.value("drumMaps", Json::array()))
-			rml += R"(<menuitem type="toggle" drum-map=")" + std::to_string(each.at("id").get<uint64_t>()) + "\"" +
-				(each.at("id") == current ? " checked" : "") + ">" +
-				Rml::StringUtilities::EncodeRml(each.at("name").get<std::string>()) + "</menuitem>";
-		rml += R"(<menuseparator/><menuitem drum-map-action="new">New Map</menuitem>)";
+			rml += R"(<menuitem type="toggle" data-i18n-user="" drum-map=")" +
+				std::to_string(each.at("id").get<uint64_t>()) + "\"" + (each.at("id") == current ? " checked" : "") +
+				">" + Rml::StringUtilities::EncodeRml(each.at("name").get<std::string>()) + "</menuitem>";
+		rml += R"(<menuseparator/><menuitem drum-map-action="new">)" + text("drumMaps.newMap") + "</menuitem>";
 		if (map != nullptr)
-			rml += R"(<menuitem drum-map-action="copy">New Copy</menuitem>)"
-				   R"(<menuitem drum-map-action="remove">Remove</menuitem>)";
+			rml += R"(<menuitem drum-map-action="copy">)" + text("drumMaps.newCopy") + "</menuitem>" +
+				R"(<menuitem drum-map-action="remove">)" + text("common.remove") + "</menuitem>";
 		// Create Drum Map from Instrument (p. 1238), for an instrument that tells its sounds.
 		const auto inUse = m_view.find("soundsInUse");
 		rml += std::string(R"(<menuseparator/><menuitem drum-map-action="instrument")") +
-			(inUse != m_view.end() && inUse->is_array() ? "" : " disabled") +
-			">Create Drum Map from Instrument</menuitem>";
-		rml += R"(<menuitem drum-map-action="setup">Drum Map Setup...</menuitem>)";
+			(inUse != m_view.end() && inUse->is_array() ? "" : " disabled") + ">" +
+			text("keyEditor.createDrumMapFromInstrument") + "</menuitem>";
+		rml += R"(<menuitem drum-map-action="setup">)" + text("menu.midi.drumMapSetup") + "</menuitem>";
 		if (Rml::Element* menu = m_drum && m_menus.size() > 3 ? m_menus[3].get() : nullptr;
 			menu != nullptr && rml != m_mapMenuRml)
 		{
