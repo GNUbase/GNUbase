@@ -577,10 +577,8 @@ namespace
 
 	bool capturedBytes(const Json& captured, const std::vector<int>& bytes)
 	{
-		for (const Json& entry : captured)
-			if (entry.at("bytes").get<std::vector<int>>() == bytes)
-				return true;
-		return false;
+		return std::any_of(captured.begin(), captured.end(),
+			[&bytes](const Json& entry) { return entry.at("bytes").get<std::vector<int>>() == bytes; });
 	}
 }
 

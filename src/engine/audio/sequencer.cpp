@@ -1014,9 +1014,12 @@ namespace gnubase::engine
 		QueuedInput item;
 		item.event = event;
 		item.value = mpe;
-		item.kind = direct ? QueuedInput::Kind::Direct
-			: mpe != 0     ? QueuedInput::Kind::Mpe
-						   : QueuedInput::Kind::Injected;
+		if (direct)
+			item.kind = QueuedInput::Kind::Direct;
+		else if (mpe != 0)
+			item.kind = QueuedInput::Kind::Mpe;
+		else
+			item.kind = QueuedInput::Kind::Injected;
 		return m_queued.tryPush(item);
 	}
 

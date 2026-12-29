@@ -1821,7 +1821,9 @@ namespace gnubase::engine::graph
 					instrumentPlayed->add(event);
 			}
 			else if (played != nullptr)
+			{
 				played->add(event);
+			}
 		}
 		link.eventsTail.store(read, std::memory_order_release);
 	}
