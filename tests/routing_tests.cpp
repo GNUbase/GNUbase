@@ -456,7 +456,7 @@ TEST_CASE("a send's surround panner change while playing glides", "[integration]
 
 TEST_CASE("send schemas take only the surround panner fields", "[unit]")
 {
-	Engine engine;
+	const Engine engine;
 	const std::vector<CommandInfo> commands = engine.commands();
 	const auto command = std::find_if(
 		commands.begin(), commands.end(), [](const CommandInfo& info) { return info.name == "channel.set"; });
