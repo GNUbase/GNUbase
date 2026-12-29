@@ -1617,9 +1617,9 @@ TEST_CASE("the Mackie Control with only an input winds and stops its jog playbac
 	// REWIND held: the engine posts refresh even though the device has no output, so it keeps winding.
 	run(client, "mackieControl.remoteInput", {{"events", Json::array({message(0x90, 0, 91, 127)})}});
 	const auto windDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-	while (position() > 480000 - 48000 * 3 && std::chrono::steady_clock::now() < windDeadline)
+	while (position() > 480000 - (48000 * 3) && std::chrono::steady_clock::now() < windDeadline)
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	CHECK(position() <= 480000 - 48000 * 3);
+	CHECK(position() <= 480000 - (48000 * 3));
 	run(client, "mackieControl.remoteInput", {{"events", Json::array({message(0x80, 0, 91, 0)})}});
 	// The jog wheel starts playback, and refresh stops it again when the wheel stands still.
 	run(client, "transport.locate", {{"position", 0}});

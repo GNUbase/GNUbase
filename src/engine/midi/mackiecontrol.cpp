@@ -1406,7 +1406,9 @@ namespace gnubase::engine::midi
 				for (auto each = mackie->edited.begin(); each != mackie->edited.end();)
 					each = each->second <= mackie->now ? mackie->edited.erase(each) : std::next(each);
 				if (mackie->edited.size() != shown || textReady)
+				{
 					sendFeedback(model, *mackie, context);
+				}
 				else
 				{
 					sendTime(model, *mackie, context);
