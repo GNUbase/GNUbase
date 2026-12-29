@@ -278,9 +278,10 @@ namespace gnubase::engine::graph
 					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
 				}
 			}
-			// The player and the internal feed must reach the strip at the same time. Keep the clips on a separate
-			// input so the strip can still apply the monitor gain to the internal feed alone.
-			if (channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None)
+			// The player and the internal feed or a modulator's side-chain input must reach the strip at the same
+			// time. Keep the clips on a separate input so the strip can still apply the monitor gain to the internal
+			// feed alone.
+			if (needsClipPlayer(channel))
 			{
 				const int player = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::ClipPlayer, channel.id, channel.format, nullptr});
