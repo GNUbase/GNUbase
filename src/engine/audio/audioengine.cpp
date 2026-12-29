@@ -3234,10 +3234,25 @@ namespace gnubase::engine
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
 			std::shared_ptr<const BinauralFilters> binaural;
+			std::shared_ptr<BinauralState> binauralState;
 			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
+			{
 				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
+				if (binaural)
+				{
+					const size_t needed = binaural->components * binaural->taps * 2;
+					if (!state->binauralState || state->binauralState->delay.size() != needed)
+					{
+						state->binauralState = std::make_shared<BinauralState>();
+						state->binauralState->delay.assign(needed, 0.0f);
+					}
+					binauralState = state->binauralState;
+				}
+			}
+			if (!binauralState)
+				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, binaural, channel.sections.speakers};
+				channel.panned, decodeGains, binaural, binauralState, channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3366,7 +3381,7 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}, {}},
+						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};

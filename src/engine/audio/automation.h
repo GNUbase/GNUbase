@@ -334,8 +334,9 @@ namespace gnubase::engine
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
 		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
-		// Ambisonics order, computed with the graph off the audio thread.
+		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
 		std::shared_ptr<const BinauralFilters> binaural;
+		std::shared_ptr<BinauralState> binauralState;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
@@ -377,8 +378,6 @@ namespace gnubase::engine
 		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
 		// Off the audio thread: prepares the low-pass filter that generates the decoder's LFE signal.
 		void prepare(double sampleRate) noexcept;
-		// Off the audio thread: sizes the binaural decoding's delay lines for the graph's filters.
-		void prepareBinaural(const std::shared_ptr<const BinauralFilters>& filters);
 
 		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
 			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr, PreFaderTap* positions = nullptr) noexcept;
@@ -417,10 +416,6 @@ namespace gnubase::engine
 		double m_focusSize = 90.0;
 		double m_focusOffFocus = -6.0;
 		double m_focusFollowHead = 0.0;
-		// The binaural decoder's delay lines: two copies per component, so that the past taps read contiguously.
-		std::vector<float> m_binauralState;
-		size_t m_binauralPos = 0;
-		bool m_binauralActive = false;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.
@@ -504,6 +499,9 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
+		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
+		// when the filters have the same size so that the convolution goes on without a gap.
+		std::shared_ptr<BinauralState> binauralState;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
 		// bus's first block, which takes the volume at once (#2950).

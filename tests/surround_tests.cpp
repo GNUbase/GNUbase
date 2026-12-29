@@ -15,12 +15,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <numeric>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1392,6 +1395,15 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
 			 "Size", "Follow Head", "Azimuth", "Elevation", "Headphones"})
 		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
+	// The Headphones switch's id is 106: 102 to 105 are kept for head tracking's parameters.
+	bool headphones = false;
+	for (const Json& parameter : groupParameters)
+		if (parameter.at("name") == "Headphones")
+		{
+			headphones = true;
+			CHECK(parameter.at("target").at("parameter") == 106);
+		}
+	CHECK(headphones);
 }
 
 TEST_CASE("the built-in HRTF set provides binaural filters for every Ambisonics order", "[unit]")
@@ -1415,6 +1427,82 @@ TEST_CASE("the built-in HRTF set provides binaural filters for every Ambisonics 
 	CHECK(high->taps == 512);
 	CHECK(binauralFilters(0, 48000.0) == nullptr);
 	CHECK(binauralFilters(5, 48000.0) == nullptr);
+}
+
+TEST_CASE("the built-in HRTF filters keep their response at 44.1, 48 and 96 kHz", "[unit]")
+{
+	const std::array<double, 9> frequencies = {100.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0, 16000.0};
+	const auto magnitude =
+		[](const BinauralFilters& filters, double frequency, double rate, size_t ear, size_t component)
+	{
+		double real = 0.0;
+		double imaginary = 0.0;
+		const float* values = filters.filters.data() + (((ear * filters.components) + component) * filters.taps);
+		for (size_t tap = 0; tap < filters.taps; ++tap)
+		{
+			const double phase = 2.0 * g_pi * frequency * static_cast<double>(tap) / rate;
+			real += static_cast<double>(values[tap]) * std::cos(phase);
+			imaginary -= static_cast<double>(values[tap]) * std::sin(phase);
+		}
+		return std::sqrt((real * real) + (imaginary * imaginary));
+	};
+	for (int order = 1; order <= 4; ++order)
+	{
+		const std::shared_ptr<const BinauralFilters> reference = binauralFilters(order, 48000.0);
+		REQUIRE(reference != nullptr);
+		for (const double rate : {44100.0, 96000.0})
+		{
+			const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, rate);
+			REQUIRE(filters != nullptr);
+			for (const double frequency : frequencies)
+			{
+				double referencePower = 0.0;
+				double power = 0.0;
+				for (size_t ear = 0; ear < 2; ++ear)
+					for (size_t component = 0; component < reference->components; ++component)
+					{
+						const double expected = magnitude(*reference, frequency, 48000.0, ear, component);
+						const double actual = magnitude(*filters, frequency, rate, ear, component);
+						referencePower += expected * expected;
+						power += actual * actual;
+					}
+				const double difference = 10.0 * std::log10(power / referencePower);
+				INFO(
+					"order " << order << " rate " << rate << " frequency " << frequency << ": " << difference << " dB");
+				CHECK(std::abs(difference) < 0.15);
+			}
+		}
+	}
+}
+
+TEST_CASE("binaural convolution reports its real-time cost", "[unit][benchmark]")
+{
+	for (const int order : {1, 4})
+		for (const double rate : {48000.0, 96000.0})
+		{
+			const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, rate);
+			REQUIRE(filters != nullptr);
+			BinauralState state;
+			state.delay.assign(filters->components * filters->taps * 2, 0.0f);
+			std::array<float, 25> input{};
+			const auto frames = static_cast<size_t>(rate / 4.0);
+			const auto start = std::chrono::steady_clock::now();
+			double checksum = 0.0;
+			for (size_t frame = 0; frame < frames; ++frame)
+			{
+				input[frame % filters->components] = static_cast<float>((frame % 97) - 48) * 0.01f;
+				binauralPush(*filters, state, input.data());
+				float left = 0.0f;
+				float right = 0.0f;
+				binauralConvolve(*filters, state, left, right);
+				checksum += static_cast<double>(left) + static_cast<double>(right);
+			}
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+			const double realTime = static_cast<double>(frames) / rate;
+			std::printf("Binaural convolution %dOA at %.0f Hz: %.1f%% of one core (%.0f ns per frame)\n", order, rate,
+				100.0 * seconds / realTime, (seconds * 1e9) / static_cast<double>(frames));
+			CHECK(std::isfinite(checksum));
+		}
 }
 
 TEST_CASE("the Ambisonics decoder's Headphones mode decodes binaurally on a stereo destination", "[integration]")
@@ -1458,6 +1546,67 @@ TEST_CASE("the Ambisonics decoder's Headphones mode decodes binaurally on a ster
 	const std::vector<double> decoded = wide.levels(6, 500, g_frames);
 	CHECK(decoded[0] > 0.1);
 	CHECK(decoded[1] < decoded[0]);
+}
+
+TEST_CASE("the Ambisonics decoder's Headphones switch glides without a gap", "[integration]")
+{
+	Room room("stereo", "mono", 1000.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", -0.5}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", false}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 4092}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "audio.render", {{"frames", 600}});
+	setDecoder(room, group, {{"decoderHeadphones", false}});
+	run(room.client, "audio.render", {{"frames", 600}});
+	run(room.client, "transport.stop");
+	for (const int output : {2, 3})
+	{
+		const std::vector<float> samples = room.output(output, 0, 5292);
+		double peak = 0.0;
+		double most = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
+		INFO("output " << output << " peak " << peak << " step " << most);
+		CHECK(peak > 0.05);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
+		// The binaural line fills while the speakers fade out, so the level doesn't drop to near silence.
+		const auto rms = [&](size_t begin, size_t length)
+		{
+			double sum = 0.0;
+			for (size_t i = begin; i < begin + length; ++i)
+				sum += static_cast<double>(samples[i]) * samples[i];
+			return std::sqrt(sum / static_cast<double>(length));
+		};
+		const double before = rms(3800, 256);
+		double lowest = before;
+		for (size_t at = 4092; at + 128 <= 5292; at += 32)
+			lowest = std::min(lowest, rms(at, 128));
+		INFO("output " << output << " before " << before << " lowest " << lowest);
+		CHECK(before > 0.02);
+		CHECK(lowest > 0.25 * before);
+	}
+}
+
+TEST_CASE("changing an Ambisonics channel's order while it plays on Headphones runs cleanly", "[integration]")
+{
+	Room room("stereo", "mono", 440.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "audio.start");
+	for (int step = 0; step < 30; ++step)
+	{
+		run(room.client, "channel.set", {{"channel", group}, {"format", step % 2 == 0 ? "3OA" : "1OA"}});
+		std::this_thread::sleep_for(std::chrono::milliseconds(3));
+	}
+	run(room.client, "audio.stop");
 }
 
 TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")

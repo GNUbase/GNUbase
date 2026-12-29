@@ -51,13 +51,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   then between the rows from the rear to the front, then in each row from left to right; every setting keeps the power
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
-- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 102,
-  `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
-  `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
-  the decoder's on a channel that decodes Ambisonics; busses have none. They belong to the pan where that is a choice of
-  its own: link groups that link the pan, mixer snapshots, render in place, resetting mixer channels, and pasting
-  channel settings, which leaves the pan alone. The fader applies them with its volume, gliding frame by frame, so
-  nothing depends on the block size.
+- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101 and 106,
+  `StripParameter::SurroundFront` and on; 102 to 105 are kept for head tracking), so `parameter.list`, automation lanes,
+  quick controls, write automation and `channel.set` treat them as the others. `parameter.list` has the panner's on a
+  channel with the surround panner and the decoder's on a channel that decodes Ambisonics; busses have none. They belong
+  to the pan where that is a choice of its own: link groups that link the pan, mixer snapshots, render in place,
+  resetting mixer channels, and pasting channel settings, which leaves the pan alone. The fader applies them with its
+  volume, gliding frame by frame, so nothing depends on the block size.
 - **Ambisonics.** On an Ambisonics destination the panner encodes the source in its direction in the room. On the walls
   it has its full direction; towards the listener that fades, and in the middle only the omnidirectional component is
   left. Conversions (`ambisonicsGains`) encode wider channels speaker by speaker where the speakers are in the room, LFE
@@ -72,8 +72,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   every order), its output gain scales them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's
   sign and Front Focus's mix glide along their parameter ramps, and the powers, angles and focus matrix are kept until a
   decoder setting moves; the focus matrix is worked out only when one of its settings changes and glides after it. The
-  settings are parameters of the channel strip (ids 91 to 102), so automation, quick controls, write automation and
-  `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
+  settings are parameters of the channel strip (ids 91 to 101 and 106), so automation, quick controls, write automation
+  and `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
   decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
   post-fader slots run in the destination's format.
 - **Binaural decoding** (`decoderHeadphones`, pp. 858-861). In Headphones mode a stereo destination's two outputs carry
@@ -83,10 +83,15 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   (`src/engine/audio/hrtf.h`), derived from the SADIE II Database's KU100 measurements (Apache-2.0,
   [third-party.md](../third-party.md), `resources/hrtf/README.md`): a 26-point Lebedev grid of virtual loudspeakers for
   each Ambisonics order, with max-rE weights, normalized to an average power of 1 over the sphere, 256 taps at 48 kHz
-  and resampled to the project's sample rate when the graph is built. A source on the left is louder on the left ear
-  and one on the right on the right ear. On a mono or wider destination the decoder keeps decoding to its speakers. The
-  built-in set is in Git LFS; the filters are computed off the audio thread and the convolution's delay lines are sized
-  when the graph is prepared, so processing allocates nothing.
+  and resampled to the project's sample rate with the sample-rate converter when the graph is built. A source on the
+  left is louder on the left ear and one on the right on the right ear. On a mono or wider destination the decoder keeps
+  decoding to its speakers. The built-in set is in Git LFS; the filters are computed off the audio thread and the
+  convolution's delay lines belong to the graph: a graph with the same filter size takes the previous graph's lines
+  over, so the sound goes on across a graph change, and another size gets its own, so the graph still playing keeps its
+  lines. The convolution sums in sixteen fixed partial sums, so it vectorizes and gives the same result everywhere.
+  While the decoder plays, the delay lines take every frame, so they hold the sound that played before the switch when
+  Headphones glides over 5 ms: the speakers' decode fades into the binaural one with the switch's value, so the switch
+  neither clicks nor drops out, and processing allocates nothing.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -174,16 +179,18 @@ and the decoder as an insert effect, and remote control of a 360-degree video pl
   over every setting; width, rotation, center distribution, divergence and LFE; the panner window's soloed, muted and
   disabled speakers, including a source moving across the middle with C disabled, solo and mute that keep the others'
   level, and Ambisonics ignoring the states; Ambisonics encoding in ACN and SN3D up to the fourth order, conversion
-  between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order,
-  and rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker
-  states too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values;
-  the speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where
-  there is no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels;
-  the Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo
-  and 5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; its Headphones
-  mode decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them,
-  output gain, a centered front and fourth order, on wider destinations keeping the speakers' decode; and the built-in
-  HRTF filters for every order and sample rate; and 25-component fourth-order Ambisonics through the strip's low cut,
+  between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order, and
+  rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker states
+  too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
+  speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
+  no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the
+  Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and
+  5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; its Headphones mode
+  decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
+  gain, a centered front and fourth order, on wider destinations keeping the speakers' decode; the Headphones switch
+  gliding without a click or a gap, the channel's order switched while it plays on a device, and the built-in HRTF
+  filters for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]`
+  test reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
   limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and

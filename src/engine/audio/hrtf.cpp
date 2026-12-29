@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/hrtf.h"
 
+#include "engine/audiofile/resampler.h"
 #include "platform/log.h"
 #include "platform/process.h"
 
@@ -123,19 +124,6 @@ namespace gnubase::engine
 			}();
 			return set;
 		}
-
-		// One sample of the source filter at a fractional position, zero past its ends.
-		float at(const std::vector<float>& source, size_t offset, double position)
-		{
-			const auto index = static_cast<size_t>(position);
-			if (index >= g_sourceTaps)
-				return 0.0f;
-			const double fraction = position - static_cast<double>(index);
-			float value = source[offset + index];
-			if (fraction > 0.0 && index + 1 < g_sourceTaps)
-				value += static_cast<float>(fraction) * (source[offset + index + 1] - value);
-			return value;
-		}
 	}
 
 	std::shared_ptr<const BinauralFilters> binauralFilters(int order, double sampleRate)
@@ -157,21 +145,118 @@ namespace gnubase::engine
 		const std::vector<float>& values = source->order[static_cast<size_t>(order)];
 		const size_t taps =
 			static_cast<size_t>(std::max<int64_t>(1, std::llround(g_sourceTaps * sampleRate / g_sourceRate)));
-		const double step = static_cast<double>(g_sourceRate) / sampleRate;
-		const auto scale = static_cast<float>(step);
+		// Resampling the impulse responses keeps their response up to 16 kHz at 44.1 kHz; scaling by the rate ratio
+		// keeps their gain the same as at 48 kHz.
+		const auto scale = static_cast<float>(static_cast<double>(g_sourceRate) / sampleRate);
 		auto filters = std::make_shared<BinauralFilters>();
 		filters->components = components;
 		filters->taps = taps;
 		filters->filters.resize(components * g_ears * taps);
+		Resampler resampler(g_sourceRate, sampleRate, 1, g_sourceTaps);
+		std::vector<float> input(g_sourceTaps);
+		std::vector<float> output;
 		for (size_t ear = 0; ear < g_ears; ++ear)
 			for (size_t component = 0; component < components; ++component)
 			{
 				const size_t sourceOffset = ((ear * components) + component) * g_sourceTaps;
+				std::copy_n(values.begin() + static_cast<std::ptrdiff_t>(sourceOffset), g_sourceTaps, input.begin());
+				resampler.reset();
+				output.clear();
+				resampler.process(input.data(), g_sourceTaps, output);
+				resampler.finish(output);
 				float* target = filters->filters.data() + (((ear * components) + component) * taps);
 				for (size_t tap = 0; tap < taps; ++tap)
-					target[tap] = at(values, sourceOffset, static_cast<double>(tap) * step) * scale;
+					target[tap] = tap < output.size() ? output[tap] * scale : 0.0f;
 			}
 		cache.emplace(key, filters);
 		return filters;
+	}
+
+	void binauralPush(const BinauralFilters& filters, BinauralState& state, const float* components) noexcept
+	{
+		const size_t taps = filters.taps;
+		const size_t count = filters.components;
+		const size_t stride = taps * 2;
+		if (taps == 0 || count == 0 || state.delay.size() < count * stride)
+			return;
+		// The lines run backwards, so the past taps read forwards: the newest sample at position, older ones after
+		// it, each copied into the second half so that the window stays contiguous across the wrap.
+		state.position = state.position == 0 ? taps - 1 : state.position - 1;
+		const size_t position = state.position;
+		float* const delay = state.delay.data();
+		for (size_t component = 0; component < count; ++component)
+		{
+			float* line = delay + (component * stride);
+			line[position] = components[component];
+			line[position + taps] = components[component];
+		}
+	}
+
+	void binauralConvolve(
+		const BinauralFilters& filters, const BinauralState& state, float& left, float& right) noexcept
+	{
+		const size_t taps = filters.taps;
+		const size_t count = filters.components;
+		const size_t stride = taps * 2;
+		if (taps == 0 || count == 0 || state.delay.size() < count * stride)
+		{
+			left = 0.0f;
+			right = 0.0f;
+			return;
+		}
+		const size_t position = state.position;
+		const float* const delay = state.delay.data();
+		// Sixteen partial sums in a fixed order: the compiler vectorizes the lanes and everyone gets the same
+		// result, while a single running sum could neither vectorize nor stay deterministic if reassociated.
+		float* const ears[2] = {&left, &right};
+		for (size_t ear = 0; ear < 2; ++ear)
+		{
+			const float* coefficients = filters.filters.data() + (ear * count * taps);
+			float s0 = 0.0f;
+			float s1 = 0.0f;
+			float s2 = 0.0f;
+			float s3 = 0.0f;
+			float s4 = 0.0f;
+			float s5 = 0.0f;
+			float s6 = 0.0f;
+			float s7 = 0.0f;
+			float s8 = 0.0f;
+			float s9 = 0.0f;
+			float s10 = 0.0f;
+			float s11 = 0.0f;
+			float s12 = 0.0f;
+			float s13 = 0.0f;
+			float s14 = 0.0f;
+			float s15 = 0.0f;
+			for (size_t component = 0; component < count; ++component)
+			{
+				const float* c = coefficients + (component * taps);
+				const float* h = delay + (component * stride) + position;
+				size_t tap = 0;
+				for (; tap + 16 <= taps; tap += 16)
+				{
+					s0 += c[tap] * h[tap];
+					s1 += c[tap + 1] * h[tap + 1];
+					s2 += c[tap + 2] * h[tap + 2];
+					s3 += c[tap + 3] * h[tap + 3];
+					s4 += c[tap + 4] * h[tap + 4];
+					s5 += c[tap + 5] * h[tap + 5];
+					s6 += c[tap + 6] * h[tap + 6];
+					s7 += c[tap + 7] * h[tap + 7];
+					s8 += c[tap + 8] * h[tap + 8];
+					s9 += c[tap + 9] * h[tap + 9];
+					s10 += c[tap + 10] * h[tap + 10];
+					s11 += c[tap + 11] * h[tap + 11];
+					s12 += c[tap + 12] * h[tap + 12];
+					s13 += c[tap + 13] * h[tap + 13];
+					s14 += c[tap + 14] * h[tap + 14];
+					s15 += c[tap + 15] * h[tap + 15];
+				}
+				for (; tap < taps; ++tap)
+					s0 += c[tap] * h[tap];
+			}
+			*ears[ear] = (((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7))) +
+				(((s8 + s9) + (s10 + s11)) + ((s12 + s13) + (s14 + s15)));
+		}
 	}
 }

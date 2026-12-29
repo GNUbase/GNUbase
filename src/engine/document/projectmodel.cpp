@@ -225,8 +225,9 @@ namespace gnubase::engine
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
 				{
-					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+					const SurroundField* field = findSurroundField(info.id);
+					if (field != nullptr)
+						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),

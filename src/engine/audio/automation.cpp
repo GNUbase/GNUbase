@@ -1384,7 +1384,7 @@ namespace gnubase::engine
 
 		size_t surroundField(StripParameter::Id id)
 		{
-			return static_cast<size_t>(id - StripParameter::SurroundFront);
+			return surroundFieldIndex(static_cast<uint32_t>(id));
 		}
 	}
 
@@ -1423,19 +1423,6 @@ namespace gnubase::engine
 		m_lfeZ2 = 0.0f;
 	}
 
-	void ChannelFader::prepareBinaural(const std::shared_ptr<const BinauralFilters>& filters)
-	{
-		const size_t needed = filters ? filters->components * filters->taps * 2 : 0;
-		const bool changed = m_binauralState.size() != needed;
-		if (changed)
-		{
-			m_binauralState.assign(needed, 0.0f);
-			m_binauralPos = 0;
-		}
-		if (!filters || changed)
-			m_binauralActive = false;
-	}
-
 	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
 		PreFaderTap* unpanned, PreFaderTap* panned, PreFaderTap* positions) noexcept
 	{
@@ -1457,8 +1444,7 @@ namespace gnubase::engine
 			}
 			if (event.parameter >= g_stripEvents && isSurroundPan(event.parameter - g_stripEvents))
 			{
-				if (const size_t field = event.parameter - g_stripEvents - StripParameter::SurroundFront;
-					field < m_surround.size())
+				if (const size_t field = surroundFieldIndex(event.parameter - g_stripEvents); field < m_surround.size())
 				{
 					m_surround[field].set(event.parameterValue, event.ramp);
 					if (field >= g_focusFields)
@@ -1502,6 +1488,7 @@ namespace gnubase::engine
 		const bool decoder = panning.panner == Panner::Decoder && panning.decodeGains != nullptr && decodeTo > 0 &&
 			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
 		const BinauralFilters* const binauralFilters = panning.binaural.get();
+		BinauralState* const binauralState = panning.binauralState.get();
 		const auto decoderGlides = [this]() noexcept
 		{
 			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
@@ -1661,9 +1648,11 @@ namespace gnubase::engine
 				const std::vector<float>& base = *panning.decodeGains;
 				const auto faderGain = static_cast<float>(volume * audible);
 				std::array<float, g_maxFormatSpeakers> input{};
-				std::array<float, g_maxFormatSpeakers> decoded{};
-				const bool canBinaural = binauralFilters != nullptr && to == 2 && from == binauralFilters->components &&
-					m_binauralState.size() == binauralFilters->components * binauralFilters->taps * 2;
+				std::array<float, g_maxFormatSpeakers> speakersDecoded{};
+				std::array<float, g_maxFormatSpeakers> binauralDecoded{};
+				const bool canBinaural = binauralFilters != nullptr && binauralState != nullptr && to == 2 &&
+					from == binauralFilters->components &&
+					binauralState->delay.size() == binauralFilters->components * binauralFilters->taps * 2;
 				for (uint32_t frame = i; frame < until; ++frame)
 				{
 					for (size_t s = 0; s < from; ++s)
@@ -1680,43 +1669,18 @@ namespace gnubase::engine
 						}
 						field = focusInput.data();
 					}
-					const bool headphones = canBinaural && settings.decoderHeadphones >= 0.5;
-					if (headphones)
+					const float headphoneMix =
+						canBinaural ? static_cast<float>(std::clamp(settings.decoderHeadphones, 0.0, 1.0)) : 0.0f;
+					if (canBinaural)
 					{
-						if (!m_binauralActive)
-						{
-							std::fill(m_binauralState.begin(), m_binauralState.end(), 0.0f);
-							m_binauralPos = 0;
-							m_binauralActive = true;
-						}
-						const size_t components = binauralFilters->components;
-						const size_t taps = binauralFilters->taps;
-						const size_t stride = taps * 2;
-						for (size_t s = 0; s < components; ++s)
-						{
-							float* line = m_binauralState.data() + (s * stride);
-							line[m_binauralPos] = field[s];
-							line[m_binauralPos + taps] = field[s];
-						}
-						for (size_t ear = 0; ear < 2; ++ear)
-						{
-							float sum = 0.0f;
-							for (size_t s = 0; s < components; ++s)
-							{
-								const float* coefficient =
-									binauralFilters->filters.data() + (((ear * components) + s) * taps);
-								const float* history = m_binauralState.data() + (s * stride) + m_binauralPos + taps;
-								for (size_t k = 0; k < taps; ++k)
-									sum += coefficient[k] * *history--;
-							}
-							decoded[ear] = sum;
-						}
-						if (++m_binauralPos == taps)
-							m_binauralPos = 0;
+						// The lines take every frame, also in Speakers mode, so that they hold the sound that played
+						// before the switch when the Headphones glide fades the speakers' decode into this one.
+						binauralPush(*binauralFilters, *binauralState, field);
+						if (headphoneMix > 0.0f)
+							binauralConvolve(*binauralFilters, *binauralState, binauralDecoded[0], binauralDecoded[1]);
 					}
-					else
+					if (headphoneMix < 1.0f)
 					{
-						m_binauralActive = false;
 						for (size_t t = 0; t < to; ++t)
 						{
 							if (t == lfeSpeaker)
@@ -1725,26 +1689,33 @@ namespace gnubase::engine
 							const float* row = base.data() + (t * from);
 							for (size_t s = 0; s < from; ++s)
 								sum += row[s] * field[s];
-							decoded[t] = sum;
+							speakersDecoded[t] = sum;
 						}
 						if (lfeSpeaker < to)
 						{
 							float sum = 0.0f;
 							for (size_t t = 0; t < to; ++t)
 								if (t != lfeSpeaker)
-									sum += decoded[t];
+									sum += speakersDecoded[t];
 							const float filtered = (m_lfeB0 * sum) + m_lfeZ1;
 							m_lfeZ1 = (m_lfeB1 * sum) + m_lfeZ2 - (m_lfeA1 * filtered);
 							m_lfeZ2 = (m_lfeB2 * sum) - (m_lfeA2 * filtered);
-							decoded[lfeSpeaker] = filtered * lfeGain;
+							speakersDecoded[lfeSpeaker] = filtered * lfeGain;
 						}
 					}
 					for (size_t t = 0; t < to; ++t)
 					{
-						const float value = decoded[t] * outputGain;
+						float value = 0.0f;
+						if (headphoneMix >= 1.0f)
+							value = binauralDecoded[t];
+						else if (headphoneMix <= 0.0f)
+							value = speakersDecoded[t];
+						else
+							value = speakersDecoded[t] + ((binauralDecoded[t] - speakersDecoded[t]) * headphoneMix);
+						const float scaled = value * outputGain;
 						if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
-							pannedAudio[t][frame] = value;
-						context.audio[t][frame] = value * faderGain;
+							pannedAudio[t][frame] = scaled;
+						context.audio[t][frame] = scaled * faderGain;
 					}
 				}
 				for (int c = static_cast<int>(to); c < context.channels; ++c)
@@ -1752,7 +1723,6 @@ namespace gnubase::engine
 			}
 			else
 			{
-				m_binauralActive = false;
 				if (pannedChannels > 0)
 				{
 					for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
@@ -1936,10 +1906,7 @@ namespace gnubase::engine
 			m_source->prepareFor(sampleRate, maxFrames);
 		m_state->sections.prepare(sampleRate, maxFrames);
 		if (m_state->fader)
-		{
-			m_state->fader->prepareBinaural(m_panning.binaural);
 			m_state->fader->prepare(sampleRate);
-		}
 		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		m_sampleRate = sampleRate;
 		if (m_tap)
@@ -2074,7 +2041,7 @@ namespace gnubase::engine
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, ChannelFormat::None, {}, {}}, m_pan(pan)
+		  m_panning{panner, StereoPanner::Balance, false, law, ChannelFormat::None, {}, {}, {}}, m_pan(pan)
 	{
 	}
 
