@@ -1003,7 +1003,7 @@ namespace gnubase::engine
 					const double start = parameters.at("seconds").get<double>();
 					const double duration = parameters.at("duration").get<double>();
 					const int64_t left = samplesOf(start);
-					const int64_t right = std::min<int64_t>(left + samplesOf(duration), time::g_maxPosition);
+					const int64_t right = samplesOf(start + duration);
 					context.call("transport.set", {{"left", left}, {"right", right}});
 				}
 				else if (action == "enableCycle")

@@ -95,7 +95,8 @@ namespace gnubase::ui
 			m_dismissed = false;
 		const std::optional<Rect> area = m_area(*place);
 		const bool same = selected.clip == m_shown.clip && selected.plugin == m_shown.plugin;
-		if (selected.clip != 0 && area && (!same || (!m_open && !m_dismissed)))
+		const bool moved = same && selected.event != m_shown.event;
+		if (selected.clip != 0 && area && (!same || (moved && m_open) || (!m_open && !m_dismissed)))
 			open(selected, *area);
 		place->SetClass("covered", docked() && !area);
 		if (!docked())
@@ -124,9 +125,10 @@ namespace gnubase::ui
 		if (!m_separate)
 			parameters["area"] = areaJson(area);
 		m_binding.send("extension.openEditor", std::move(parameters),
-			[this, clip = m_shown.clip, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, clip = m_shown.clip, event = m_shown.event, alive = std::weak_ptr<bool>(m_alive)](
+				const engine::Result& result)
 			{
-				if (alive.expired() || clip != m_shown.clip)
+				if (alive.expired() || clip != m_shown.clip || event != m_shown.event)
 					return;
 				if (!result.ok())
 				{

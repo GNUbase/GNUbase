@@ -954,6 +954,18 @@ TEST_CASE("an extension's editor asks the host to control playback", "[integrati
 	song.close(song.clip);
 }
 
+TEST_CASE("extension playback clamps a cycle range that starts before the project", "[integration]")
+{
+	Song song;
+	std::promise<std::string> done;
+	song.engine.post("extension.playback", {{"action", "setCycleRange"}, {"seconds", -2.0}, {"duration", 4.0}},
+		[&done](const engine::Result& result) { done.set_value(result.error); });
+	CHECK(done.get_future().get().empty());
+	const Json transport = song.call("transport.get");
+	CHECK(transport.at("left") == 0);
+	CHECK(transport.at("right") == 96000);
+}
+
 TEST_CASE("an extension's editor sees the clip where its event plays", "[integration]")
 {
 	Song song;
@@ -1011,6 +1023,36 @@ TEST_CASE("an extension's editor sees the clip where its event plays", "[integra
 	observed = observedOf(song, song.clip);
 	CHECK(observed.updates == 2);
 	CHECK(observed.tempoFirstSeconds == Catch::Approx(-moved));
+}
+
+TEST_CASE("an extension's editor moves to another event of the same clip", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	const time::Ticks bar3 = 8 * time::g_ticksPerQuarter;
+	const int64_t later =
+		song.call("audioEvent.add",
+				{{"track", song.track}, {"clip", song.clip}, {"position", bar3}, {"offset", 0}, {"length", g_frames}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	const Json opened = song.run("extension.openEditor", {{"event", song.event}});
+	CHECK(opened.at("open") == true);
+	const Json edited = song.editEnded();
+	REQUIRE(edited.at("state") == "done");
+	waitForTransport(song, [](const Json& transport) { return transport.at("playing") == true; });
+
+	// Opening it again for the event at bar 3 gives the open editor's plugin the content there.
+	const Json moved = song.run("extension.openEditor", {{"event", later}});
+	CHECK(moved.at("open") == true);
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.close(song.clip);
+	const test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.updates == 2);
+	CHECK(observed.tempoFirstSeconds == Catch::Approx(-4.0));
 }
 
 TEST_CASE("an extension's editor gets the tempo after the last tempo point", "[integration]")

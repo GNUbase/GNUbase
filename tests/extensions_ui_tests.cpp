@@ -248,6 +248,41 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 	REQUIRE(app.waitUntil([&] { return !marked(events[0]) && !marked(events[1]); }));
 }
 
+TEST_CASE("the Extension panel opens the editor of the clip of the event it shows", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	const auto job = [&](const std::string& command, const Json& parameters)
+	{
+		const uint64_t id = app.call(command, parameters).at("job").at("id").get<uint64_t>();
+		REQUIRE(app.waitUntil([&] { return app.call("job.get", {{"job", id}}).at("job").at("state") == "done"; }));
+	};
+	// The first event gets an extension of its own; the second keeps the clip without one.
+	job("extension.set", {{"event", window.events[0]}, {"plugin", window.plugin}, {"sharedCopies", "newVersion"}});
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]) && !window.marked(window.events[1]); }));
+	const uint64_t first = window.item("audioEvents", window.events[0]).at("clip").get<uint64_t>();
+	const uint64_t second = window.item("audioEvents", window.events[1]).at("clip").get<uint64_t>();
+	REQUIRE(first != second);
+
+	window.display.select(window.events);
+	app.shell().step(std::chrono::milliseconds(0));
+	window.choose("[extension]");
+	const auto editorJob = [&]() -> Json
+	{
+		const Json jobs = app.call("job.list").at("jobs");
+		Json found;
+		for (const Json& job : jobs)
+			if (job.at("kind") == "extension.openEditor" && job.at("state") == "done")
+				found = job;
+		return found;
+	};
+	REQUIRE(app.waitUntil([&] { return !editorJob().is_null(); }));
+	const uint64_t shown = window.item("audioEvents", window.events[1]).at("clip").get<uint64_t>();
+	CHECK(shown != window.item("audioEvents", window.events[0]).at("clip").get<uint64_t>());
+	CHECK(editorJob().at("result").at("clip") == shown);
+}
+
 TEST_CASE("the Extension panel opens no editor until every selected event has its extension", "[ui]")
 {
 	Window window;

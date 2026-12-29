@@ -136,18 +136,20 @@ why in a dialog.
   in the test process and in host processes: opening, editing, saving, restoring and playing a file, reading the
   musical context and its changes, asking for playback control, and a move to another process. The plug-in's ARA
   library checks every call of the host.
-- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension
-  (a plug-in effect's process among them), shared clips, saving and opening the project with and without the plug-in,
-  and making the edits permanent; edits that a lock or a frozen track refuses, or that come during a job; an editor
-  opened right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension
-  receives the full output of a length-changing process and preserves its new length when applied, edited or removed.
-  Track extensions: later events, shared clips, parts, locks, saving, removing and making them permanent, and events
-  that leave the track and come back. The musical context that an editor's plug-in receives and its changes, including
-  the clip's place at its event, tempos after the last tempo point, muted and shifted chords, and restoring edits that
-  replace the content; that new content isn't an edit; and playback control that an editor asks for, which starts,
-  locates, cycles and stops the transport.
-- `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add Event,
-  Remove Event and Open in Separate Window, and the question after a drag.
+- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension (a
+  plug-in effect's process among them), shared clips, saving and opening the project with and without the plug-in, and
+  making the edits permanent; edits that a lock or a frozen track refuses, or that come during a job; an editor opened
+  right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension receives the
+  full output of a length-changing process and preserves its new length when applied, edited or removed. Track
+  extensions: later events, shared clips, parts, locks, saving, removing and making them permanent, and events that
+  leave the track and come back. The musical context that an editor's plug-in receives and its changes, including the
+  clip's place at its event, another event of the same clip taking over the open editor, tempos after the last tempo
+  point, muted and shifted chords, and restoring edits that replace the content; that new content isn't an edit; and
+  playback control that an editor asks for, which starts, locates, cycles and stops the transport, also with a range
+  that starts before the project.
+- `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add
+  Event, Remove Event and Open in Separate Window, the question after a drag, and the clip whose editor it opens for
+  several selected events.
 - `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
 
 ## Not yet

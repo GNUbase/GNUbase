@@ -172,6 +172,9 @@ namespace gnubase::app
 				clip = audio->at("clip").get<uint64_t>();
 		m_wantedExtension = clip;
 		m_wantedExtensionEvent = event;
+		if (m_eventDisplay)
+			m_extensionEvents = m_eventDisplay->selection();
+		m_extensionTracks = m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 		m_extensionAnswers = 0; // the next step looks for it
 		showExtensionPanel();
 	}
@@ -316,6 +319,12 @@ namespace gnubase::app
 			if (ui::SelectedExtension wanted = of(m_wantedExtension); wanted.clip != 0)
 			{
 				wanted.event = m_wantedExtensionEvent;
+				if (wanted.event != 0)
+				{
+					const Json* event = find(project, "audioEvents", wanted.event);
+					if (event == nullptr || event->at("clip") != wanted.clip)
+						wanted.event = 0;
+				}
 				if (wanted.event == 0)
 					for (const Json& event : project.at("audioEvents"))
 						if (event.at("clip") == wanted.clip &&
