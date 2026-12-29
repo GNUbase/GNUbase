@@ -10,6 +10,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -641,4 +642,140 @@ TEST_CASE("an envelope copied to stretched audio starts with the section there",
 	CHECK(points.at(0).at("volume") == 0.0);
 	CHECK(points.at(1).at("position") == 3000);
 	CHECK(points.at(1).at("volume") == -6.0);
+}
+
+TEST_CASE("the offline processing window follows On Processing Shared Clips", "[ui]")
+{
+	const std::string preference = GENERATE("createNewVersion", "processExistingClip");
+	CAPTURE(preference);
+	Fixture f;
+	const uint64_t copy = f.addEvent(f.clip, 48000);
+	f.app.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", preference}});
+	f.open();
+	f.add("reverse");
+	REQUIRE(f.app.waitUntil([&] { return f.types(f.clip).size() == 1 || f.types(f.clipOf(f.event)).size() == 1; }));
+	CHECK(!f.visible("#offline-question"));
+	const uint64_t played = f.clipOf(f.event);
+	if (preference == "createNewVersion")
+	{
+		CHECK(played != f.clip);
+		CHECK(f.clipOf(copy) == f.clip);
+		CHECK(f.types(played) == std::vector<std::string>{"reverse"});
+		CHECK(f.types(f.clip).empty());
+	}
+	else
+	{
+		CHECK(played == f.clip);
+		CHECK(f.clipOf(copy) == f.clip);
+		CHECK(f.types(f.clip) == std::vector<std::string>{"reverse"});
+	}
+}
+
+TEST_CASE("favorites save single processes and batches, apply them and are renamed and deleted", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}});
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	f.open(false);
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+
+	// Dragging a process from the process list to the favorites saves it on the selected bank.
+	f.click(row(0) + " .name");
+	f.app.ui().drag(f.window, {row(0) + " .name", 0, std::nullopt}, {"#offline-favorites", 0, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-favorites-list listitem").size() == 1; }));
+	CHECK(f.text("#offline-favorites-list listitem .name") == "Gain");
+	CHECK(f.app.call("clip.favorites").at("favorites").size() == 1);
+
+	// Clicking the favorite applies its process at once, even with Auto Apply off.
+	f.click("#offline-favorites-list listitem .name");
+	REQUIRE(f.waitTypes(f.clip, {"gain", "gain"}));
+	CHECK(f.stack(f.clip).at(1).at("settings").at("gain") == -6.0);
+	f.app.call("history.undo");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+
+	// Several processes saved together are a batch with a name.
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "reverse"}});
+	REQUIRE(f.waitTypes(f.clip, {"gain", "reverse"}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 2; }));
+	f.click(row(0) + " .name");
+	f.key("Mod+A");
+	f.app.ui().drag(f.window, {row(0) + " .name", 0, std::nullopt}, {"#offline-favorites", 0, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-favorites.naming").empty(); }));
+	f.app.ui().click(f.window, {"#offline-favorite-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().text(f.window, "Loud");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.favorites").at("favorites").size() == 2; }));
+	const Json favorites = f.app.call("clip.favorites").at("favorites");
+	CHECK(favorites.at(1).at("name") == "Loud");
+	CHECK(favorites.at(1).at("processes").size() == 2);
+
+	// Applying the batch adds its processes in order.
+	f.app.call("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	REQUIRE(f.waitTypes(f.clip, {}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-favorites-list listitem").size() == 2; }));
+	f.click("#offline-favorites-list listitem:nth-child(2) .name");
+	REQUIRE(f.waitTypes(f.clip, {"gain", "reverse"}));
+	CHECK(f.stack(f.clip).at(0).at("settings").at("gain") == -6.0);
+
+	// A favorite with a plug-in that isn't installed is applied without it.
+	const Json plugin = {{"type", "plugin"}, {"settings", {{"plugin", "missing:effect"}, {"name", "Missing"}}}};
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "silence"}, {"start", 0}, {"end", 100}});
+	REQUIRE(f.waitTypes(f.clip, {"gain", "reverse", "silence"}));
+	f.app.call("clip.saveFavorite",
+		{{"name", "Plugin Batch"}, {"processes", {plugin, {{"type", "gain"}, {"settings", {{"gain", -3.0}}}}}}});
+	f.app.call("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	REQUIRE(f.waitTypes(f.clip, {}));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.favorites").at("favorites").size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-favorites-list listitem").size() == 3; }));
+	f.click("#offline-favorites-list listitem:nth-child(3) .name");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	CHECK(f.stack(f.clip).at(0).at("settings").at("gain") == -3.0);
+
+	// A favorite is renamed and deleted from its context menu.
+	f.click("#offline-favorites-list listitem:nth-child(2) .name", ui::MouseButton::Right);
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#offline-favorite-rename"); }));
+	f.click("#offline-favorite-rename");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-favorites.naming").empty(); }));
+	f.app.ui().click(f.window, {"#offline-favorite-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Quiet");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.favorites").at("favorites").at(1).at("name") == "Quiet"; }));
+	f.click("#offline-favorites-list listitem:nth-child(2) .name", ui::MouseButton::Right);
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#offline-favorite-delete"); }));
+	f.click("#offline-favorite-delete");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.favorites").at("favorites").size() == 2; }));
+
+	// Banks keep their own favorites.
+	f.app.call("clip.saveFavorite",
+		{{"name", "Banked"}, {"bank", 1}, {"processes", {{{"type", "reverse"}, {"settings", Json::object()}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.favorites").at("favorites").size() == 3; }));
+	CHECK(f.visible("#offline-favorites-list listitem .name"));
+	f.click("#offline-bank");
+	f.key("Down");
+	f.click("#offline-bank");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-favorites-list listitem .name") == "Banked"; }));
+}
+
+TEST_CASE("a change to several clips in the offline processing window is one undo step", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 48000);
+	f.open();
+	f.display.select({f.event, second});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-audio") == "take, other"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().empty(); }));
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.add("reverse");
+	REQUIRE(f.app.waitUntil([&] { return f.types(f.clip) == std::vector<std::string>{"reverse"}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.types(other) == std::vector<std::string>{"reverse"}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("history.get").at("steps").size() == steps + 1; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.types(f.clip).empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.types(other).empty(); }));
 }

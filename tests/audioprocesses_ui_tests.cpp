@@ -339,7 +339,10 @@ TEST_CASE(
 	CHECK(sections.at(0).at("end") == 2000);
 	CHECK(sections.at(1).at("start") == 2000);
 	CHECK(sections.at(1).at("end") == 3000);
-	CHECK(f.undoSteps() == before + 3); // one per section
+	CHECK(f.undoSteps() == before + 1); // one step for all sections
+	f.app.call("history.undo");
+	CHECK(f.processes(f.clip) == 0);
+	CHECK(f.processes(other) == 0);
 }
 
 TEST_CASE("the audio process dialog shows its job's progress, and Cancel stops it without a change", "[ui]")
@@ -490,8 +493,8 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 0 && f.processes(other) == 0; }));
 	f.waitClosed();
 	CHECK(f.clipJson(f.clip) == original);
-	// Make Processing Permanent takes the clips that the UI shows as processed. Each undo brings back only one, so the
-	// UI has to show both, and not from before they were removed.
+	// Make Processing Permanent takes the clips that the UI shows as processed. Removing the processing of both clips
+	// was one step, so the UI shows both again.
 	const auto shownProcessed = [&]
 	{
 		const Json& clips = f.display.project().at("clips");
@@ -499,7 +502,6 @@ TEST_CASE(
 			clips.begin(), clips.end(), [](const Json& each) { return !each.at("processes").empty(); });
 	};
 	REQUIRE(f.app.waitUntil([&] { return shownProcessed() == 0; }));
-	f.app.call("history.undo");
 	f.app.call("history.undo");
 	REQUIRE(f.processes(f.clip) == 2);
 	REQUIRE(f.processes(other) == 2);
@@ -746,4 +748,66 @@ TEST_CASE("New Version for an event and its counterpart in a shared part process
 	CHECK(f.processes(version) == 1);
 	CHECK(f.clipOf(outside) == f.clip);
 	CHECK(f.processes(f.clip) == 0);
+}
+
+TEST_CASE("a selection range processes the part of each event it touches", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 4000, 0, 4000);
+	const uint64_t beside =
+		f.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t thirdClip = f.addClip("third");
+	const uint64_t third =
+		f.app
+			.call("audioEvent.add",
+				{{"track", beside}, {"clip", thirdClip}, {"position", 0}, {"offset", 0}, {"length", 4000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.audioEventSpans().count(third) != 0; }));
+
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{2000, 6000, {f.track}});
+	f.run("audio.processReverse");
+	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 1 && f.processes(other) == 1; }));
+	f.waitClosed();
+	CHECK(f.clipJson(f.clip).at("processes").at(0).at("start") == 3000);
+	CHECK(f.clipJson(f.clip).at("processes").at(0).at("end") == 5000);
+	CHECK(f.clipJson(other).at("processes").at(0).at("start") == 0);
+	CHECK(f.clipJson(other).at("processes").at(0).at("end") == 2000);
+	CHECK(f.processes(thirdClip) == 0);
+	checkReversed(f.played(f.clip), 3000, 5000);
+	checkReversed(f.played(other), 0, 2000);
+	CHECK(second != 0);
+}
+
+TEST_CASE("On Processing Shared Clips chooses New Version or the existing clip without asking", "[ui]")
+{
+	const std::string preference = GENERATE("createNewVersion", "processExistingClip");
+	CAPTURE(preference);
+	Fixture f;
+	const uint64_t copy = f.addEvent(f.clip, 48000, 1000, 4000);
+	const Json before = f.app.call("project.get");
+	f.app.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", preference}});
+	f.display.select({f.event});
+	f.menu("audio.processReverse");
+	f.waitClosed();
+	CHECK(f.elements("#audio-process.asking").empty());
+	const uint64_t played = f.clipOf(f.event);
+	if (preference == "createNewVersion")
+	{
+		CHECK(played != f.clip);
+		CHECK(f.clipOf(copy) == f.clip);
+		CHECK(f.processes(played) == 1);
+		CHECK(f.processes(f.clip) == 0);
+		checkReversed(f.played(played), 1000, 5000);
+	}
+	else
+	{
+		CHECK(played == f.clip);
+		CHECK(f.processes(f.clip) == 1);
+		checkReversed(f.played(f.clip), 1000, 5000);
+		CHECK(before.at("clips").at(0).at("id") == f.clip);
+	}
 }

@@ -2483,6 +2483,71 @@ TEST_CASE("plugin process settings and extend are checked", "[integration]")
 	CHECK(f.clipJson().at("processes").empty());
 }
 
+TEST_CASE("offline processing favorites are saved globally on banks, renamed and removed", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const Json gain = {{"type", "gain"}, {"settings", {{"gain", -6.0}}}, {"sampleRate", 48000.0}};
+	const Json reverse = {{"type", "reverse"}, {"settings", Json::object()}};
+	const Json saved = f.call("clip.saveFavorite", {{"name", "Quiet"}, {"bank", 2}, {"processes", {gain}}});
+	CHECK(saved.at("favorite").at("id") == 1);
+	CHECK(saved.at("favorite").at("bank") == 2);
+	const Json batch = f.call("clip.saveFavorite", {{"name", "Batch"}, {"bank", 0}, {"processes", {gain, reverse}}});
+	CHECK(batch.at("favorite").at("id") == 2);
+	Json listed = f.call("clip.favorites");
+	REQUIRE(listed.at("favorites").size() == 2);
+	CHECK(listed.at("favorites").at(0).at("name") == "Quiet");
+	CHECK(listed.at("favorites").at(0).at("processes").at(0).at("settings").at("gain") == -6.0);
+	CHECK(listed.at("favorites").at(1).at("processes").size() == 2);
+	CHECK(f.call("settings.get", {{"key", "editing.offlineProcessingFavorites"}}).at("value").size() == 2);
+
+	const Json renamed = f.call("clip.renameFavorite", {{"id", 1}, {"name", "Soft"}});
+	CHECK(renamed.at("favorite").at("name") == "Soft");
+	f.call("clip.removeFavorite", {{"id", 2}});
+	listed = f.call("clip.favorites");
+	REQUIRE(listed.at("favorites").size() == 1);
+	CHECK(listed.at("favorites").at(0).at("name") == "Soft");
+	CHECK_THAT(f.fails("clip.removeFavorite", {{"id", 2}}), ContainsSubstring("no favorite"));
+	CHECK_THAT(f.fails("clip.renameFavorite", {{"id", 1}, {"name", ""}}), ContainsSubstring("name"));
+	CHECK_THAT(
+		f.fails("clip.saveFavorite", {{"name", "X"}, {"bank", 4}, {"processes", {gain}}}), ContainsSubstring("bank"));
+	CHECK_THAT(
+		f.fails("clip.saveFavorite", {{"name", "X"}, {"processes", Json::array()}}), ContainsSubstring("process"));
+	CHECK_THAT(f.fails("clip.saveFavorite",
+				   {{"name", "X"}, {"processes", {{{"type", "nope"}, {"settings", Json::object()}}}}}),
+		ContainsSubstring("unknown offline process"));
+
+	// A plug-in process stays in a favorite even when it isn't installed on this computer.
+	const Json plugin = {{"type", "plugin"}, {"settings", {{"plugin", "missing:effect"}, {"name", "Missing"}}}};
+	const Json withPlugin = f.call("clip.saveFavorite", {{"name", "Plug"}, {"processes", {plugin}}});
+	CHECK(withPlugin.at("favorite").at("processes").at(0).at("type") == "plugin");
+
+	// Up to 36 favorites.
+	for (int i = 3; i <= 36; ++i)
+		f.call("clip.saveFavorite", {{"name", "Favorite " + std::to_string(i)}, {"processes", {reverse}}});
+	CHECK_THAT(f.fails("clip.saveFavorite", {{"name", "Too many"}, {"processes", {reverse}}}),
+		ContainsSubstring("36 favorites"));
+	CHECK(f.call("clip.favorites").at("favorites").size() == 36);
+}
+
+TEST_CASE("On Processing Shared Clips is an editing preference with three choices", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	CHECK(f.call("settings.get", {{"key", "editing.onProcessingSharedClips"}}).at("value") == "openOptionsDialog");
+	bool preference = false;
+	const Json list = f.call("settings.list");
+	for (const Json& entry : list.at("settings"))
+		if (entry.value("key", std::string()) == "editing.onProcessingSharedClips")
+			preference = entry.value("preference", false);
+	CHECK(preference);
+	f.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", "createNewVersion"}});
+	CHECK(f.call("settings.get", {{"key", "editing.onProcessingSharedClips"}}).at("value") == "createNewVersion");
+	f.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", "processExistingClip"}});
+	CHECK(f.call("settings.get", {{"key", "editing.onProcessingSharedClips"}}).at("value") == "processExistingClip");
+	f.fails("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", "ask"}});
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"

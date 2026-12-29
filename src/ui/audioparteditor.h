@@ -90,6 +90,10 @@ namespace gnubase::ui
 		Rml::Element* zone() const { return m_root.get(); }
 		// The selected events, by id.
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// Whether the range selection tool has a range with a length, and the clip frames of the editable events it
+		// touches, by event id (reference manual p. 575).
+		bool hasRangeSelection() const { return m_range && m_range->end > m_range->start; }
+		std::map<uint64_t, std::pair<int64_t, int64_t>> rangedSelection() const;
 		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected

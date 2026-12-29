@@ -40,10 +40,19 @@
 			display: flex;
 		}
 
-		#offline-list
+		#offline-side
 		{
 			width: 260dp;
 			flex-shrink: 0;
+			min-height: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		#offline-list
+		{
+			flex: 1;
+			min-height: 0;
 			overflow-y: auto;
 		}
 
@@ -53,6 +62,69 @@
 			align-items: center;
 			height: 26dp;
 			padding: 0 6dp;
+		}
+
+		#offline-favorites
+		{
+			flex-shrink: 0;
+			max-height: 220dp;
+			display: flex;
+			flex-direction: column;
+		}
+
+		#offline-favorites-head
+		{
+			display: flex;
+			align-items: center;
+			gap: 6dp;
+			padding: 4dp 6dp;
+		}
+
+		#offline-favorites-head .label
+		{
+			flex: 1;
+		}
+
+		#offline-favorites-list
+		{
+			min-height: 0;
+			overflow-y: auto;
+		}
+
+		#offline-favorites-list listitem
+		{
+			display: flex;
+			align-items: center;
+			height: 24dp;
+			padding: 0 6dp;
+		}
+
+		#offline-favorites-list .name
+		{
+			flex: 1;
+		}
+
+		#offline-favorite-prompt
+		{
+			display: none;
+			flex-direction: column;
+			gap: 4dp;
+			padding: 4dp 6dp;
+		}
+
+		#offline-favorites.naming #offline-favorites-list
+		{
+			display: none;
+		}
+
+		#offline-favorites.naming #offline-favorite-prompt
+		{
+			display: flex;
+		}
+
+		#offline-favorite-prompt .row
+		{
+			margin-top: 0;
 		}
 
 		#offline-list .name
@@ -132,7 +204,8 @@
 		-- Auto Apply and the processes copied stay while GNUbase runs.
 		local resetHooked = OfflineProcessing and OfflineProcessing.resetHooked
 		OfflineProcessing = {autoApply = not OfflineProcessing or OfflineProcessing.autoApply,
-			copied = OfflineProcessing and OfflineProcessing.copied or {}, resetHooked = resetHooked}
+			copied = OfflineProcessing and OfflineProcessing.copied or {}, resetHooked = resetHooked,
+			bankIndex = OfflineProcessing and OfflineProcessing.bankIndex or 0}
 		if not OfflineProcessing.resetHooked then
 			OfflineProcessing.resetHooked = true
 			gnubase.on("project.reset", function() OfflineProcessing.copied = {} end)
@@ -332,11 +405,13 @@
 			enable(element("delete"), #rows > 0 and not window.adding)
 		end
 
+		local readFavorites, renderFavorites, favoriteFrom, queueRefresh
+
 		function window.refresh()
 			window.waiting = false
 			if window.document == nil then return end
 			local values, target = {}, ""
-			for _, name in ipairs({"events", "clips", "start", "end"}) do
+			for _, name in ipairs({"events", "clips", "start", "end", "sections"}) do
 				values[name] = tostring(window.document:GetAttribute(name) or "")
 				target = target .. "/" .. values[name]
 			end
@@ -357,11 +432,13 @@
 			read()
 			showList(added)
 			showPanel()
+			readFavorites()
+			renderFavorites()
 		end
 
 		-- Refreshes once the event handler that asks for it is done, as rebuilding the list or the fields from it
 		-- would take the control away that it is for.
-		local function queueRefresh()
+		queueRefresh = function()
 			if not window.waiting and window.document ~= nil then
 				window.waiting = true
 				gnubase.ui.refreshOfflineProcessing()
@@ -493,6 +570,8 @@
 			queueRefresh()
 		end
 
+		local lastStepId
+
 		local function runStep()
 			local operation = window.running
 			operation.index = operation.index + 1
@@ -511,6 +590,9 @@
 				if operation.replaced then
 					finish()
 				elseif ok then
+					if operation.after ~= nil then
+						pcall(gnubase.history.join, {after = operation.after, action = operation.action})
+					end
 					runStep()
 				else
 					fail(failure)
@@ -525,16 +607,22 @@
 			read()
 			-- Asked once for the audio selected: with New Version, its events have clips of their own afterwards.
 			local versions = forms.sharedClips(window.sources, window.pool)
-			for _, shared in pairs(versions) do
-				if shared and window.answered == nil then
-					window.asking = true
-					window.document:SetClass("asking", true)
-					return
+			local choice = forms.sharedChoice()
+			if choice == "all" or (choice == nil and window.answered == "continue") then
+				versions = {}
+			elseif choice == nil and window.answered == nil then
+				for _, shared in pairs(versions) do
+					if shared then
+						window.asking = true
+						window.document:SetClass("asking", true)
+						return
+					end
 				end
 			end
-			if window.answered == "continue" then versions = {} end
 			window.running = table.remove(window.queue, 1)
 			window.running.index = 0
+			window.running.after = lastStepId()
+			window.running.action = text("offlineProcessing.title")
 			window.running.steps = window.running.make(versions)
 			runStep()
 		end
@@ -556,6 +644,213 @@
 				window.job.stop()
 			end
 			proceed()
+		end
+
+		lastStepId = function()
+			local state = gnubase.history.get()
+			return state.position > 0 and state.steps[state.position].id or 0
+		end
+
+		local function showError(message)
+			element("message").inner_rml = '<span data-i18n-user="">' .. escape(message) .. "</span>"
+		end
+
+		-- Favorites: up to 36 saved processes or batches on 4 banks, kept globally (reference manual pp. 583-585).
+		readFavorites = function()
+			local ok, result = pcall(gnubase.clip.favorites)
+			window.favorites = ok and result.favorites or {}
+			if window.favoriteSelected ~= nil then
+				local found = false
+				for _, favorite in ipairs(window.favorites) do
+					if favorite.id == window.favoriteSelected then found = true end
+				end
+				if not found then window.favoriteSelected = nil end
+			end
+		end
+
+		renderFavorites = function()
+			local rml = {}
+			for _, favorite in ipairs(window.favorites or {}) do
+				if favorite.bank == window.bankIndex then
+					rml[#rml + 1] = '<listitem value="' .. favorite.id .. '" onclick="OfflineProcessing.favoriteClick(' ..
+						favorite.id .. ')"><span class="name" data-i18n-user="">' .. escape(favorite.name) ..
+						"</span></listitem>"
+				end
+			end
+			local html = table.concat(rml)
+			if html ~= window.favoritesShown then
+				window.favoritesShown = html
+				element("favorites-list").inner_rml = html
+			end
+			local bank = element("bank")
+			if tostring(bank:GetAttribute("value") or "") ~= tostring(window.bankIndex) then
+				bank:SetAttribute("value", tostring(window.bankIndex))
+			end
+		end
+
+		local function copiedRows(rows)
+			local copied = {}
+			for _, row in ipairs(rows) do
+				local process = row.process
+				local settings = copy(process.settings)
+				if settings.points then
+					local span = process["end"] - process.start
+					local scale = span ~= 0 and process.inputLength / span or 1
+					settings.points = {}
+					for index, point in ipairs(process.settings.points) do
+						settings.points[index] = copy(point)
+						settings.points[index].position = (point.position - process.start) * scale
+					end
+				end
+				copied[#copied + 1] = {type = row.type, settings = settings, sampleRate = row.clip.source.sampleRate}
+			end
+			return copied
+		end
+
+		local function hidePrompt()
+			window.pendingFavorite = nil
+			if window.document ~= nil then element("favorites"):SetClass("naming", false) end
+		end
+
+		local function promptFor(titleId, value)
+			element("favorites"):SetClass("naming", true)
+			element("favorite-prompt-title").inner_rml = escape(text(titleId))
+			element("favorite-error").inner_rml = ""
+			local field = element("favorite-name")
+			field:SetAttribute("value", value or "")
+			field:Focus()
+		end
+
+		local function saveFavorite(processes, bank, renameId, name)
+			if renameId ~= nil then
+				return pcall(gnubase.clip.renameFavorite, {id = renameId, name = name})
+			end
+			return pcall(gnubase.clip.saveFavorite, {name = name, bank = bank, processes = processes})
+		end
+
+		local function rowsFor(value)
+			local rows = selectedRows()
+			for _, row in ipairs(rows) do
+				if row.value == value then return rows end
+			end
+			for _, row in ipairs(window.rows) do
+				if row.value == value then return {row} end
+			end
+			return {}
+		end
+
+		favoriteFrom = function(rows)
+			if #rows == 0 then return end
+			local processes = copiedRows(rows)
+			if #rows == 1 then
+				local row = rows[1]
+				local ok, failure = saveFavorite(processes, window.bankIndex, nil, names[row.type] or row.type)
+				if not ok then
+					showError(tostring(failure))
+					return
+				end
+				readFavorites()
+				renderFavorites()
+				queueRefresh()
+				return
+			end
+			window.pendingFavorite = {processes = processes, bank = window.bankIndex}
+			promptFor("offlineProcessing.batchName", "")
+		end
+
+		function window.favoriteSelectedRows()
+			local rows = selectedRows()
+			if #rows > 0 then favoriteFrom(rows) end
+		end
+
+		function window.selectBank()
+			window.bankIndex = tonumber(tostring(element("bank"):GetAttribute("value") or "0")) or 0
+			renderFavorites()
+		end
+
+		function window.favoritePress(event)
+			local target = event.target_element
+			while target ~= nil and target.tag_name ~= "listitem" do target = target.parent_node end
+			if target ~= nil then window.favoriteSelected = tonumber(target:GetAttribute("value")) end
+		end
+
+		function window.favoriteClick(id)
+			window.favoriteSelected = id
+			if window.asking then return end
+			local favorite
+			for _, each in ipairs(window.favorites or {}) do
+				if each.id == id then favorite = each end
+			end
+			if favorite == nil or #window.sources == 0 then return end
+			local installed, processes = nil, {}
+			for _, process in ipairs(favorite.processes) do
+				local plugin = process.type == "plugin" and tostring((process.settings or {}).plugin or "") or nil
+				if plugin == nil then
+					processes[#processes + 1] = process
+				else
+					if installed == nil then
+						installed = {}
+						for _, each in ipairs(gnubase.plugins.get().plugins or {}) do installed[each.id] = true end
+					end
+					if installed[plugin] then processes[#processes + 1] = process end
+				end
+			end
+			if #processes == 0 then return end
+			enqueue(function(versions) return addSteps(processes, versions) end)
+		end
+
+		function window.renameFavorite()
+			local favorite
+			for _, each in ipairs(window.favorites or {}) do
+				if each.id == window.favoriteSelected then favorite = each end
+			end
+			if favorite == nil then return end
+			window.pendingFavorite = {renameId = favorite.id, bank = favorite.bank}
+			promptFor("offlineProcessing.renameFavorite", favorite.name)
+		end
+
+		function window.deleteFavorite()
+			if window.favoriteSelected == nil then return end
+			local ok, failure = pcall(gnubase.clip.removeFavorite, {id = window.favoriteSelected})
+			if not ok then
+				showError(tostring(failure))
+				return
+			end
+			window.favoriteSelected = nil
+			readFavorites()
+			renderFavorites()
+			queueRefresh()
+		end
+
+		function window.favoriteOk()
+			local pending = window.pendingFavorite
+			if pending == nil then return end
+			local name = tostring(element("favorite-name"):GetAttribute("value") or "")
+			local ok, failure = saveFavorite(pending.processes, pending.bank, pending.renameId, name)
+			if not ok then
+				element("favorite-error").inner_rml = escape(tostring(failure))
+				return
+			end
+			hidePrompt()
+			readFavorites()
+			renderFavorites()
+			queueRefresh()
+		end
+
+		function window.favoriteCancel()
+			hidePrompt()
+		end
+
+		function window.favoriteKey(event)
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			if pressed == keys.RETURN or pressed == keys.NUMPADENTER then
+				window.favoriteOk()
+			elseif pressed == keys.ESCAPE then
+				window.favoriteCancel()
+			else
+				return
+			end
+			event:StopPropagation()
 		end
 
 		function window.cancelQuestion()
@@ -678,21 +973,7 @@
 		-- file, become frames of the audio it gets, from the start of its section.
 		function window.copy()
 			if #window.clips ~= 1 then return false end
-			local copied = {}
-			for _, row in ipairs(selectedRows()) do
-				local process = row.process
-				local settings = copy(process.settings)
-				if settings.points then
-					local span = process["end"] - process.start
-					local scale = span ~= 0 and process.inputLength / span or 1
-					settings.points = {}
-					for index, point in ipairs(process.settings.points) do
-						settings.points[index] = copy(point)
-						settings.points[index].position = (point.position - process.start) * scale
-					end
-				end
-				copied[#copied + 1] = {type = row.type, settings = settings, sampleRate = row.clip.source.sampleRate}
-			end
+			local copied = copiedRows(selectedRows())
 			if #copied == 0 then return false end
 			window.copied = copied
 			return true
@@ -731,12 +1012,27 @@
 		-- Dragging a process onto another one puts it in that one's place (p. 587).
 		function window.press(event)
 			window.pressed = event.parameters.button == 0 and rowOf(event) or nil
+			window.pressedRows = window.pressed and rowsFor(window.pressed) or nil
+		end
+
+		local function favoritesTarget(target)
+			while target ~= nil do
+				if target.id == "offline-favorites" then return true end
+				target = target.parent_node
+			end
+			return false
 		end
 
 		function window.release(event)
 			local pressed, onto = window.pressed, rowOf(event)
-			window.pressed = nil
-			if pressed == nil or onto == nil or pressed == onto or #window.clips ~= 1 then return end
+			local rows = window.pressedRows
+			window.pressed, window.pressedRows = nil, nil
+			if pressed == nil then return end
+			if favoritesTarget(event.target_element) then
+				favoriteFrom(rows or rowsFor(pressed))
+				return
+			end
+			if onto == nil or pressed == onto or #window.clips ~= 1 then return end
 			local from, to
 			for index, row in ipairs(window.rows) do
 				if row.value == pressed then from = index end
@@ -806,14 +1102,17 @@
 			end})
 			element("auto-apply"):SetClass("checked", window.autoApply)
 			window.handler = queueRefresh
-			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
+			window.pendingFavorite, window.favoriteSelected, window.favoritesShown = nil, nil, nil
+			for _, name in ipairs(
+				{"clip.changed", "clip.added", "audioEvent.changed", "project.reset", "settings.changed"}) do
 				gnubase.on(name, queueRefresh)
 			end
 			window.refresh()
 		end
 
 		function window.close()
-			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
+			for _, name in ipairs(
+				{"clip.changed", "clip.added", "audioEvent.changed", "project.reset", "settings.changed"}) do
 				gnubase.off(name, window.handler)
 			end
 			window.document = nil
@@ -830,8 +1129,35 @@
 		<div id="offline-audio"/>
 	</div>
 	<div id="offline-zones">
-		<listview id="offline-list" multiple="" contextmenu="offline-list-menu" onmousedown="OfflineProcessing.press(event)"
-			onchange="OfflineProcessing.selected()" onkeydown="OfflineProcessing.key(event)"/>
+		<div id="offline-side">
+			<listview id="offline-list" multiple="" contextmenu="offline-list-menu"
+				onmousedown="OfflineProcessing.press(event)" onchange="OfflineProcessing.selected()"
+				onkeydown="OfflineProcessing.key(event)"/>
+			<div id="offline-favorites" onmousedown="OfflineProcessing.favoritePress(event)">
+				<div id="offline-favorites-head">
+					<span class="label" data-i18n="offlineProcessing.favorites">Favorites</span>
+					<select id="offline-bank" onchange="OfflineProcessing.selectBank()"
+						data-i18n-title="offlineProcessing.favoriteBank" title="Bank">
+						<option value="0">1</option>
+						<option value="1">2</option>
+						<option value="2">3</option>
+						<option value="3">4</option>
+					</select>
+				</div>
+				<listview id="offline-favorites-list" contextmenu="offline-favorite-menu"/>
+				<div id="offline-favorite-prompt">
+					<span id="offline-favorite-prompt-title" data-i18n="offlineProcessing.batchName">New Batch</span>
+					<input type="text" id="offline-favorite-name" onkeydown="OfflineProcessing.favoriteKey(event)"/>
+					<div id="offline-favorite-error" data-i18n-user=""/>
+					<div class="row">
+						<button id="offline-favorite-ok" class="primary" onclick="OfflineProcessing.favoriteOk()"
+							data-i18n="common.ok">OK</button>
+						<button id="offline-favorite-cancel" onclick="OfflineProcessing.favoriteCancel()"
+							data-i18n="common.cancel">Cancel</button>
+					</div>
+				</div>
+			</div>
+		</div>
 		<div id="offline-panel">
 			<div id="offline-title"/>
 			<div id="offline-fields" onchange="OfflineProcessing.changed(event)"/>
@@ -870,10 +1196,15 @@
 		<menuitem id="offline-menu-cut" onclick="OfflineProcessing.cut()" data-i18n="menu.edit.cut">Cut</menuitem>
 		<menuitem id="offline-menu-copy" onclick="OfflineProcessing.copy()" data-i18n="menu.edit.copy">Copy</menuitem>
 		<menuitem id="offline-menu-paste" onclick="OfflineProcessing.paste()" data-i18n="menu.edit.paste">Paste</menuitem>
+		<menuitem id="offline-menu-favorite" onclick="OfflineProcessing.favoriteSelectedRows()" data-i18n="offlineProcessing.saveFavorite">Save as Favorite</menuitem>
 		<menuitem id="offline-menu-delete" onclick="OfflineProcessing.remove()" data-i18n="common.delete">Delete</menuitem>
 		<menuitem id="offline-menu-delete-all" onclick="OfflineProcessing.removeAll()" data-i18n="offlineProcessing.deleteAll">Delete All</menuitem>
 		<menuseparator/>
 		<menuitem id="offline-menu-permanent" onclick="OfflineProcessing.makePermanent()" data-i18n="offlineProcessing.makeAllPermanent">Make All Permanent</menuitem>
+	</menu>
+	<menu id="offline-favorite-menu">
+		<menuitem id="offline-favorite-rename" onclick="OfflineProcessing.renameFavorite()" data-i18n="offlineProcessing.renameFavorite">Rename</menuitem>
+		<menuitem id="offline-favorite-delete" onclick="OfflineProcessing.deleteFavorite()" data-i18n="common.delete">Delete</menuitem>
 	</menu>
 </body>
 </rml>

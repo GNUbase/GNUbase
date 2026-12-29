@@ -124,6 +124,17 @@
 				(#dialog.sections > 1 and " " .. escape(dialog.indexText[index]) or "")
 		end
 
+		-- The last done undo step's id, to join what one process on several sections adds into one undo step.
+		local function lastStepId()
+			local state = gnubase.history.get()
+			return state.position > 0 and state.steps[state.position].id or 0
+		end
+
+		local function joinSteps()
+			if dialog.after == nil then return end
+			pcall(gnubase.history.join, {after = dialog.after, action = dialog.action})
+		end
+
 		-- Processes the section at index, and then the next one.
 		local function run(document)
 			local section = dialog.sections[dialog.index]
@@ -153,6 +164,7 @@
 			show(document, dialog.index)
 			dialog.job.start(command, parameters, function(ok, failure)
 				if ok then
+					joinSteps()
 					proceed()
 					return
 				end
@@ -163,6 +175,15 @@
 
 		-- Starts, or asks for New Version or Continue first when something else uses one of the clips.
 		local function start(document)
+			if dialog.after == nil then dialog.after = lastStepId() end
+			local choice = forms.sharedChoice()
+			if choice ~= nil then
+				local shared = dialog.shared
+				dialog.shared = {}
+				if choice == "newVersion" then setSections(shared) end
+				run(document)
+				return
+			end
 			for index, section in ipairs(dialog.sections) do
 				if dialog.shared[section.clip] then
 					show(document, index)
@@ -214,7 +235,8 @@
 			end, {progress = function(data)
 				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
 			end})
-			element(document, "title").inner_rml = escape(text("audioProcess." .. dialog.process))
+			dialog.action = text("audioProcess." .. dialog.process)
+			element(document, "title").inner_rml = escape(dialog.action)
 			local stereo = false
 			for _, source in ipairs(dialog.sources) do
 				stereo = stereo or source.channels > 1

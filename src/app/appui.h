@@ -649,10 +649,13 @@ namespace gnubase::app
 			std::vector<uint64_t> events;
 			std::vector<uint64_t> clips;
 			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+			// A selection range's clip frames for each event it touches, by event id (reference manual p. 575).
+			std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
 
 			bool operator==(const ProcessTarget& other) const
 			{
-				return std::tie(events, clips, range) == std::tie(other.events, other.clips, other.range);
+				return std::tie(events, clips, range, sections) ==
+					std::tie(other.events, other.clips, other.range, other.sections);
 			}
 		};
 		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);

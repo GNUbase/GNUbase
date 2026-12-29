@@ -3,6 +3,8 @@
 // docs/features/offline-processing.md, reference manual pp. 575-598) on the selected audio events, the pool's selected
 // clips or the sample editor's range, and Audio > Generate Harmony Voices.
 #include "app/appui.h"
+#include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "ui/audioparteditor.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
@@ -75,6 +78,76 @@ namespace gnubase::app
 		{
 			return !clip.at("processes").empty();
 		}
+
+		std::string sectionList(const std::map<uint64_t, std::pair<int64_t, int64_t>>& sections)
+		{
+			std::string text;
+			for (const auto& [event, range] : sections)
+				text += std::to_string(event) + ":" + std::to_string(range.first) + ":" + std::to_string(range.second) +
+					" ";
+			return text;
+		}
+
+		// The clip frames of each audio event that the project window's selection range touches, by event id: only
+		// the selected range of each event, through the clip's warp (reference manual p. 575).
+		std::map<uint64_t, std::pair<int64_t, int64_t>> rangeSections(
+			ui::EventDisplay& display, const ui::RangeSelection& range)
+		{
+			std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
+			const Json& project = display.project();
+			if (!project.is_object() || range.end <= range.start)
+				return sections;
+			const ui::TimeContext& time = display.time();
+			std::map<uint64_t, bool> linear;
+			for (const Json& track : project.at("tracks"))
+				linear[track.at("id").get<uint64_t>()] = track.value("timeBase", std::string()) == "linear";
+			std::map<uint64_t, const Json*> media;
+			for (const Json& file : project.at("media"))
+				media[file.at("id").get<uint64_t>()] = &file;
+			std::map<uint64_t, const Json*> clips;
+			for (const Json& clip : project.at("clips"))
+				clips[clip.at("id").get<uint64_t>()] = &clip;
+			for (const Json& event : project.at("audioEvents"))
+			{
+				const uint64_t id = event.at("id").get<uint64_t>();
+				const auto span = display.audioEventSpans().find(id);
+				if (span == display.audioEventSpans().end() ||
+					std::find(range.tracks.begin(), range.tracks.end(), span->second.track) == range.tracks.end())
+					continue;
+				const auto clip = clips.find(event.at("clip").get<uint64_t>());
+				if (clip == clips.end())
+					continue;
+				const auto file = media.find(clip->second->at("media").get<uint64_t>());
+				if (file == media.end())
+					continue;
+				const uint64_t track = event.at("track").get<uint64_t>();
+				const double rate = file->second->at("sampleRate").get<double>();
+				const time::Position position{linear[track] ? time::TimeBase::Linear : time::TimeBase::Musical,
+					event.at("position").get<int64_t>()};
+				const double offset = event.at("offset").get<double>();
+				const double length = event.at("length").get<double>();
+				const engine::EventWarp warp(clip->second->contains("warp")
+						? engine::clipWarpFromJson(clip->second->at("warp"))
+						: engine::ClipWarp{},
+					clip->second->at("definitionTempo").get<double>(), file->second->at("length").get<double>(), rate,
+					time.sampleRate, time.tempo, position, offset, length);
+				const int64_t start = time::toSamples(position, time.tempo, time.sampleRate);
+				const int64_t played = std::llround(length * time.sampleRate / rate);
+				if (start >= range.end || start + played <= range.start)
+					continue;
+				const auto frameAt = [&](int64_t samples)
+				{
+					return static_cast<int64_t>(
+						std::llround(std::clamp(warp.frameAt(static_cast<double>(samples)), offset, offset + length)));
+				};
+				const int64_t from = range.start <= start ? static_cast<int64_t>(offset) : frameAt(range.start - start);
+				const int64_t to =
+					range.end >= start + played ? static_cast<int64_t>(offset + length) : frameAt(range.end - start);
+				if (to > from)
+					sections[id] = {from, to};
+			}
+			return sections;
+		}
 	}
 
 	AppUi::ProcessTarget AppUi::processTarget(ui::Window& window, Rml::Element* zone)
@@ -93,15 +166,34 @@ namespace gnubase::app
 		}
 		else if (const ui::AudioPartEditor* editor = audioPartEditorOf(zone))
 		{
-			target.events = editor->selection();
+			if (editor->hasRangeSelection())
+			{
+				target.sections = editor->rangedSelection();
+				for (const auto& entry : target.sections)
+					target.events.push_back(entry.first);
+			}
+			else
+			{
+				target.events = editor->selection();
+			}
 		}
 		else if (m_eventDisplay)
 		{
-			// Not selected(), which walks every event: the main menu asks for each of its items in every frame.
-			const auto& audio = m_eventDisplay->audioEventSpans();
-			const std::vector<uint64_t>& selection = m_eventDisplay->selection();
-			std::copy_if(selection.begin(), selection.end(), std::back_inserter(target.events),
-				[&audio](uint64_t id) { return audio.count(id) != 0; });
+			const std::optional<ui::RangeSelection>& range = m_eventDisplay->range();
+			if (range && range->end > range->start && m_eventDisplay->project().is_object())
+			{
+				target.sections = rangeSections(*m_eventDisplay, *range);
+				for (const auto& entry : target.sections)
+					target.events.push_back(entry.first);
+			}
+			else
+			{
+				// Not selected(), which walks every event: the main menu asks for each of its items in every frame.
+				const auto& audio = m_eventDisplay->audioEventSpans();
+				const std::vector<uint64_t>& selection = m_eventDisplay->selection();
+				std::copy_if(selection.begin(), selection.end(), std::back_inserter(target.events),
+					[&audio](uint64_t id) { return audio.count(id) != 0; });
+			}
 		}
 		return target;
 	}
@@ -158,6 +250,8 @@ namespace gnubase::app
 			attributes.emplace_back("start", std::to_string(target.range.first));
 			attributes.emplace_back("end", std::to_string(target.range.second));
 		}
+		if (!target.sections.empty())
+			attributes.emplace_back("sections", sectionList(target.sections));
 		return attributes;
 	}
 
@@ -208,7 +302,7 @@ namespace gnubase::app
 
 	void AppUi::showInOfflineWindow(const ProcessTarget& target)
 	{
-		for (const char* name : {"events", "clips", "start", "end"})
+		for (const char* name : {"events", "clips", "start", "end", "sections"})
 			m_offlineDocument->RemoveAttribute(name);
 		for (const auto& [name, value] : processAttributes(target))
 			m_offlineDocument->SetAttribute(name, value);
