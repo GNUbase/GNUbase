@@ -911,6 +911,106 @@ namespace gnubase::plugin
 		uint64_t frames = 0;
 	};
 
+	// Musical context that a plugin with random access to audio sees (ARA 2): the project's tempo map, bar
+	// signatures, key signatures, chords and tuning, in song time. A tempo entry or a bar signature has its position
+	// in seconds (the tempo map) or in quarter notes; a key signature and a chord take effect from their quarter
+	// position.
+	struct MusicalTempoEntry
+	{
+		double seconds = 0.0;
+		double quarters = 0.0;
+
+		bool operator==(const MusicalTempoEntry& other) const
+		{
+			return seconds == other.seconds && quarters == other.quarters;
+		}
+	};
+
+	struct MusicalBarSignature
+	{
+		int32_t numerator = 4;
+		int32_t denominator = 4;
+		double quarters = 0.0;
+
+		bool operator==(const MusicalBarSignature& other) const
+		{
+			return numerator == other.numerator && denominator == other.denominator && quarters == other.quarters;
+		}
+	};
+
+	struct MusicalKeySignature
+	{
+		int32_t root = 0; // circle of fifths, 0 is C
+		std::array<uint8_t, 12> intervals{};
+		double quarters = 0.0;
+
+		bool operator==(const MusicalKeySignature& other) const
+		{
+			return root == other.root && intervals == other.intervals && quarters == other.quarters;
+		}
+	};
+
+	struct MusicalChord
+	{
+		int32_t root = 0; // circle of fifths, 0 is C
+		int32_t bass = 0; // circle of fifths
+		std::array<uint8_t, 12> intervals{};
+		std::string name;
+		double quarters = 0.0;
+
+		bool operator==(const MusicalChord& other) const
+		{
+			return root == other.root && bass == other.bass && intervals == other.intervals && name == other.name &&
+				quarters == other.quarters;
+		}
+	};
+
+	struct MusicalContent
+	{
+		std::vector<MusicalTempoEntry> tempo; // at least two entries, from quarter 0
+		std::vector<MusicalBarSignature> bars;
+		std::vector<MusicalKeySignature> keys;
+		std::vector<MusicalChord> chords;
+		float concertPitch = 440.0f;
+
+		bool operator==(const MusicalContent& other) const
+		{
+			return tempo == other.tempo && bars == other.bars && keys == other.keys && chords == other.chords &&
+				concertPitch == other.concertPitch;
+		}
+		bool operator!=(const MusicalContent& other) const { return !(*this == other); }
+	};
+
+	// What a plugin with random access to audio asks of the host's transport (ARA 2's playback controller).
+	enum class PlaybackAction : uint8_t
+	{
+		Start,
+		Stop,
+		SetPosition,
+		SetCycleRange,
+		EnableCycle,
+	};
+
+	struct PlaybackRequest
+	{
+		PlaybackAction action = PlaybackAction::Stop;
+		double position = 0.0; // seconds: SetPosition's position, or SetCycleRange's start
+		double duration = 0.0; // seconds: SetCycleRange's duration
+		bool enable = false;   // EnableCycle's state
+	};
+
+	class HostPlayback
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.host-playback"; }
+
+		// [main] The plugin asks the host to start or stop playback, locate, or change the cycle range.
+		virtual void playbackRequest(const PlaybackRequest& request) = 0;
+
+	protected:
+		~HostPlayback() = default;
+	};
+
 	// The descriptor feature of plugins with RandomAccess, which is CLAP's name for ARA.
 	inline constexpr std::string_view g_randomAccessFeature = "ara:supported";
 
@@ -925,6 +1025,10 @@ namespace gnubase::plugin
 		// [main, inactive] Gives the plugin its audio, before its first activation, state or editor and only once. From
 		// then on State saves and loads the plugin's edits of it, and HostState::markStateDirty says that they changed.
 		virtual bool openAudioSource(const AudioSource& source) = 0;
+
+		// [main] Gives the plugin the project's musical context (ARA 2's musical content), after openAudioSource and
+		// again whenever it changes while the plugin is alive. False if the plugin refuses.
+		virtual bool setMusicalContent(const MusicalContent& content) = 0;
 
 	protected:
 		~RandomAccess() = default;

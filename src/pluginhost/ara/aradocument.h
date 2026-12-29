@@ -28,10 +28,11 @@ namespace gnubase::pluginhost::ara
 			ARA::ARAPlugInInstanceRoleFlags known, ARA::ARAPlugInInstanceRoleFlags assigned)>;
 
 		// Opens the file as the instance's document. `edited` is called on the main thread, from update(), when the
-		// plugin changed what it plays or what it saves. Null if the plugin or the file can't be used; the log says
-		// why.
+		// plugin changed what it plays or what it saves. `playback` receives the editor's transport requests on the
+		// main thread. Null if the plugin or the file can't be used; the log says why.
 		static std::unique_ptr<Document> open(const ARA::ARAFactory& factory, const plugin::AudioSource& source,
-			const Bind& bind, std::function<void()> edited);
+			const Bind& bind, std::function<void()> edited,
+			std::function<void(const plugin::PlaybackRequest&)> playback = {});
 		// Before the instance is destroyed, once it is inactive and without an editor.
 		~Document();
 		Document(const Document&) = delete;
@@ -43,6 +44,9 @@ namespace gnubase::pluginhost::ara
 		bool save(std::vector<uint8_t>& data);
 		// Replaces the edits by saved ones, which isn't an edit: `edited` isn't called for it.
 		bool load(const uint8_t* data, size_t size);
+		// Gives the plugin the project's musical context (tempo, bars, key signatures, chords, tuning) and tells it
+		// that the content changed. False for content that can't be a valid ARA timeline.
+		bool setMusicalContent(const plugin::MusicalContent& content);
 		// Lets the plugin report its changes; the host calls it regularly.
 		void update();
 

@@ -117,7 +117,31 @@ namespace gnubase::plugin::remote
 			pending.extra = packKey(key);
 			notifications.push_back(pending);
 		}
+		std::vector<PlaybackRequest> playbacks;
+		{
+			const std::scoped_lock lock(m_playbackMutex);
+			playbacks.swap(m_playbacks);
+		}
+		for (const PlaybackRequest& play : playbacks)
+		{
+			PluginNotification pending;
+			pending.notification = Notification::Playback;
+			Writer payload;
+			write(payload, play);
+			pending.payload = payload.data();
+			notifications.push_back(std::move(pending));
+		}
 		return notifications;
+	}
+
+	void PluginStub::playbackRequest(const PlaybackRequest& request)
+	{
+		const std::scoped_lock lock(m_playbackMutex);
+		if (m_playbacks.size() < g_maxPendingPlaybacks)
+		{
+			m_playbacks.push_back(request);
+			notify(Notification::Playback);
+		}
 	}
 
 	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
@@ -901,6 +925,18 @@ namespace gnubase::plugin::remote
 				return false;
 			}
 			reply.u8(access->openAudioSource(source) ? 1 : 0);
+			return true;
+		}
+		case Message::SetMusicalContent:
+		{
+			auto* access = gnubase::plugin::extension<RandomAccess>(plugin);
+			MusicalContent content;
+			if (access == nullptr || !gnubase::plugin::remote::read(request, content))
+			{
+				error = access == nullptr ? "the plugin has no random access to audio" : "invalid request";
+				return false;
+			}
+			reply.u8(access->setMusicalContent(content) ? 1 : 0);
 			return true;
 		}
 		case Message::NoteNames:

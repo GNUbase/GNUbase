@@ -973,7 +973,9 @@ TEST_CASE("a plugin's questions in one request share the time to wait for the en
 	std::atomic<int> questions{0};
 	std::atomic<uint32_t> last{0};
 	host->listen(
-		instance, [](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/) {},
+		instance,
+		[](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/,
+			const std::vector<uint8_t>& /*payload*/) {},
 		[&](plugin::remote::Message /*type*/, uint32_t question, const std::vector<uint8_t>& /*body*/)
 		{
 			last = question;

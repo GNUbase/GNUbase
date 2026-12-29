@@ -10,6 +10,7 @@
 #include "pluginhost/clap/clapformat.h"
 #include "pluginhost/formats.h"
 #include "pluginhost/vst3/vst3format.h"
+#include "testutils/araplugin.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -42,16 +44,31 @@ namespace
 	constexpr size_t g_frames = 1000;
 	constexpr uint32_t g_block = 256;
 
-	class DirtyHost final : public plugin::Host, public plugin::HostState
+	class DirtyHost final : public plugin::Host, public plugin::HostState, public plugin::HostPlayback
 	{
 	public:
 		void requestRestart() override {}
 		void requestProcess() override {}
 		void requestCallback() override {}
-		void* extension(std::string_view id) override { return plugin::provide<plugin::HostState>(this, id); }
+		void* extension(std::string_view id) override
+		{
+			return plugin::provide<plugin::HostState, plugin::HostPlayback>(this, id);
+		}
 		void markStateDirty() override { ++dirty; }
+		void playbackRequest(const plugin::PlaybackRequest& request) override
+		{
+			const std::scoped_lock lock(playbackMutex);
+			playbacks.push_back(request);
+		}
+		std::vector<plugin::PlaybackRequest> takePlaybacks()
+		{
+			const std::scoped_lock lock(playbackMutex);
+			return std::exchange(playbacks, {});
+		}
 
 		int dirty = 0;
+		std::mutex playbackMutex;
+		std::vector<plugin::PlaybackRequest> playbacks;
 	};
 
 	std::string pluginFile(const std::string& format)
@@ -94,6 +111,81 @@ namespace
 		std::vector<uint8_t> data;
 		REQUIRE(plugin::extension<plugin::State>(plugin)->saveState(data, plugin::StateContext::Project));
 		return data;
+	}
+
+	void setPlainParam(plugin::Plugin& plugin, uint32_t index, double value, double maximum)
+	{
+		auto* params = plugin::extension<plugin::Params>(plugin);
+		REQUIRE(params != nullptr);
+		plugin::ParamInfo info;
+		REQUIRE(params->paramInfo(index, info));
+		plugin::EventList in(16);
+		plugin::EventList out(16);
+		plugin::Event event;
+		event.type = plugin::EventType::ParamValue;
+		event.param = info.id;
+		event.value = info.maximum * value / maximum;
+		REQUIRE(in.push(event));
+		params->flushParams(in, out);
+	}
+
+	plugin::MusicalContent musicalContent()
+	{
+		plugin::MusicalContent content;
+		content.tempo = {{0.0, 0.0}, {2.0, 4.0}};
+		content.bars = {{4, 4, 0.0}, {3, 4, 8.0}};
+		plugin::MusicalKeySignature key;
+		key.root = 2;
+		key.quarters = 0.0;
+		for (const int interval : {0, 2, 4, 5, 7, 9, 11})
+			key.intervals[static_cast<size_t>(interval)] = 0xFF;
+		content.keys.push_back(key);
+		plugin::MusicalChord first;
+		first.root = 0;
+		first.bass = 0;
+		first.name = "Cmaj7";
+		first.quarters = 0.0;
+		for (const int interval : {0, 4, 7, 11})
+			first.intervals[static_cast<size_t>(interval)] = 0xFF;
+		content.chords.push_back(first);
+		plugin::MusicalChord second;
+		second.root = 1;
+		second.bass = 5;
+		second.name = "G/B";
+		second.quarters = 4.0;
+		for (const int interval : {0, 4, 7})
+			second.intervals[static_cast<size_t>(interval)] = 0xFF;
+		content.chords.push_back(second);
+		content.concertPitch = 442.0f;
+		return content;
+	}
+
+	void checkMusicalContent(const plugin::MusicalContent& content, const test::AraObserved& observed)
+	{
+		CHECK(observed.tempoCount == content.tempo.size());
+		CHECK(observed.tempoFirstSeconds == content.tempo.front().seconds);
+		CHECK(observed.tempoFirstQuarters == content.tempo.front().quarters);
+		CHECK(observed.tempoLastSeconds == content.tempo.back().seconds);
+		CHECK(observed.tempoLastQuarters == content.tempo.back().quarters);
+		CHECK(observed.barCount == content.bars.size());
+		CHECK(observed.barFirstNumerator == content.bars.front().numerator);
+		CHECK(observed.barFirstDenominator == content.bars.front().denominator);
+		CHECK(observed.barLastNumerator == content.bars.back().numerator);
+		CHECK(observed.barLastDenominator == content.bars.back().denominator);
+		CHECK(observed.barLastQuarters == content.bars.back().quarters);
+		CHECK(observed.keyCount == content.keys.size());
+		CHECK(observed.keyFirstRoot == content.keys.front().root);
+		CHECK(observed.keyFirstIntervals == content.keys.front().intervals);
+		CHECK(observed.chordCount == content.chords.size());
+		CHECK(observed.chordFirstName == content.chords.front().name);
+		CHECK(observed.chordFirstRoot == content.chords.front().root);
+		CHECK(observed.chordFirstBass == content.chords.front().bass);
+		CHECK(observed.chordFirstIntervals == content.chords.front().intervals);
+		CHECK(observed.chordLastRoot == content.chords.back().root);
+		CHECK(observed.chordLastBass == content.chords.back().bass);
+		CHECK(observed.chordLastName == content.chords.back().name);
+		CHECK(observed.chordLastQuarters == content.chords.back().quarters);
+		CHECK(observed.concertPitch == content.concertPitch);
 	}
 
 	// Plays the project from its start, with a block's worth beyond the audio's end, and checks that it is the source
@@ -201,6 +293,84 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 	CHECK_THAT(test::readText(log), !Catch::Matchers::ContainsSubstring("refuses a call"));
 }
 
+TEST_CASE("an ARA plugin reads musical content through its format's adapter and reports updates", "[integration]")
+{
+	const std::string formatName = GENERATE("clap", "vst3");
+	CAPTURE(formatName);
+	const test::TempDir dir;
+	const plugin::AudioSource source = writeSource(dir.path() / "source.wav");
+	const std::unique_ptr<pluginhost::Format> format =
+		formatName == "clap" ? pluginhost::makeClapFormat() : pluginhost::makeVst3Format();
+	const std::unique_ptr<plugin::Factory> factory = format->load(pluginFile(formatName));
+	DirtyHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
+	REQUIRE(access != nullptr);
+	REQUIRE(access->openAudioSource(source));
+	const plugin::MusicalContent content = musicalContent();
+	REQUIRE(access->setMusicalContent(content));
+	plugin->onMainThread();
+	test::AraObserved observed;
+	REQUIRE(test::readAraState(stateOf(*plugin), observed));
+	CHECK(observed.updates == 1);
+	checkMusicalContent(content, observed);
+
+	// A change tells the host that the plugin's saved state changed.
+	plugin::MusicalContent changed = content;
+	changed.tempo.back().seconds = 3.0;
+	changed.tempo.back().quarters = 4.0;
+	changed.chords.back().name = "G/Bm";
+	host.dirty = 0;
+	REQUIRE(access->setMusicalContent(changed));
+	plugin->onMainThread();
+	CHECK(host.dirty == 1);
+	REQUIRE(test::readAraState(stateOf(*plugin), observed));
+	CHECK(observed.updates == 2);
+	checkMusicalContent(changed, observed);
+
+	plugin::MusicalContent invalid = content;
+	invalid.tempo.clear();
+	CHECK(!access->setMusicalContent(invalid));
+}
+
+TEST_CASE("an ARA plugin asks the host to control playback through its format's adapter", "[integration]")
+{
+	const std::string formatName = GENERATE("clap", "vst3");
+	CAPTURE(formatName);
+	const test::TempDir dir;
+	const plugin::AudioSource source = writeSource(dir.path() / "source.wav");
+	const std::unique_ptr<pluginhost::Format> format =
+		formatName == "clap" ? pluginhost::makeClapFormat() : pluginhost::makeVst3Format();
+	const std::unique_ptr<plugin::Factory> factory = format->load(pluginFile(formatName));
+	DirtyHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
+	REQUIRE(access != nullptr);
+	REQUIRE(access->openAudioSource(source));
+
+	const auto request = [&](double value, plugin::PlaybackAction action, double position, double duration, bool enable)
+	{
+		setPlainParam(*plugin, 1, value, 6.0);
+		plugin->onMainThread();
+		const std::vector<plugin::PlaybackRequest> requests = host.takePlaybacks();
+		REQUIRE(requests.size() == 1);
+		CHECK(requests[0].action == action);
+		CHECK(requests[0].position == position);
+		CHECK(requests[0].duration == duration);
+		CHECK(requests[0].enable == enable);
+	};
+	request(1.0, plugin::PlaybackAction::Start, 0.0, 0.0, false);
+	request(2.0, plugin::PlaybackAction::Stop, 0.0, 0.0, false);
+	request(3.0, plugin::PlaybackAction::SetPosition, 1.5, 0.0, false);
+	request(4.0, plugin::PlaybackAction::SetCycleRange, 1.0, 2.0, false);
+	request(5.0, plugin::PlaybackAction::EnableCycle, 0.0, 0.0, true);
+	request(6.0, plugin::PlaybackAction::EnableCycle, 0.0, 0.0, false);
+}
+
 TEST_CASE("a plugin without ARA has no random access", "[integration]")
 {
 	const std::string file =
@@ -235,6 +405,8 @@ TEST_CASE("an ARA plugin works in a plugin host process and moves to another one
 	REQUIRE(access != nullptr);
 	REQUIRE(access->openAudioSource(source));
 	CHECK(!access->openAudioSource(source));
+	const plugin::MusicalContent content = musicalContent();
+	REQUIRE(access->setMusicalContent(content));
 	setGain(*remote, 0.25);
 	const auto giveUp = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (host.dirty == 0 && std::chrono::steady_clock::now() < giveUp)
@@ -244,9 +416,19 @@ TEST_CASE("an ARA plugin works in a plugin host process and moves to another one
 	}
 	CHECK(host.dirty != 0);
 	checkPlays(*remote, source, 0.25f);
+	{
+		test::AraObserved observed;
+		REQUIRE(test::readAraState(stateOf(*remote), observed));
+		checkMusicalContent(content, observed);
+	}
 
 	const uint32_t before = remote->host()->processId();
 	CHECK(manager.setMode(engine::plugins::HostingMode::PerInstance).get().empty());
 	CHECK(remote->host()->processId() != before);
 	checkPlays(*remote, source, 0.25f);
+	{
+		test::AraObserved observed;
+		REQUIRE(test::readAraState(stateOf(*remote), observed));
+		checkMusicalContent(content, observed);
+	}
 }

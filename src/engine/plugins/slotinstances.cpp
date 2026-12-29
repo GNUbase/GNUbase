@@ -191,6 +191,7 @@ namespace gnubase::engine::plugins
 		Factory factory;
 		RemoteFactory remote;
 		std::function<bool(const std::string& plugin)> known;
+		std::function<void(const plugin::PlaybackRequest&)> playback;
 		rt::MpmcQueue<ParameterChange>* changes = nullptr; // where the plugins report their parameter changes
 		std::atomic<bool> closing{false};
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
@@ -216,9 +217,11 @@ namespace gnubase::engine::plugins
 
 		Shared(HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired,
 			Factory make, RemoteFactory remotePlugin, rt::MpmcQueue<ParameterChange>* changeQueue,
-			std::function<bool(const std::string&)> isKnown)
+			std::function<bool(const std::string&)> isKnown,
+			std::function<void(const plugin::PlaybackRequest&)> onPlayback)
 			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)), factory(std::move(make)),
-			  remote(std::move(remotePlugin)), known(std::move(isKnown)), changes(changeQueue)
+			  remote(std::move(remotePlugin)), known(std::move(isKnown)), playback(std::move(onPlayback)),
+			  changes(changeQueue)
 		{
 		}
 
@@ -450,7 +453,8 @@ namespace gnubase::engine::plugins
 											public plugin::HostParams,
 											public plugin::HostNoteNames,
 											public plugin::HostState,
-											public plugin::HostGui
+											public plugin::HostGui,
+											public plugin::HostPlayback
 	{
 	public:
 		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart,
@@ -471,8 +475,8 @@ namespace gnubase::engine::plugins
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui>(
-				this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui,
+				plugin::HostPlayback>(this, id);
 		}
 
 		void markStateDirty() override
@@ -483,6 +487,20 @@ namespace gnubase::engine::plugins
 			{
 				instance->dirty = true;
 				m_shared->changed();
+			}
+		}
+
+		void playbackRequest(const plugin::PlaybackRequest& request) override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing || !m_shared->playback)
+				return;
+			try
+			{
+				m_shared->playback(request);
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("A plugin's playback request failed: {}", error.what());
 			}
 		}
 
@@ -640,9 +658,10 @@ namespace gnubase::engine::plugins
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
 		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote,
-		rt::MpmcQueue<ParameterChange>* changes, std::function<bool(const std::string& plugin)> known)
+		rt::MpmcQueue<ParameterChange>* changes, std::function<bool(const std::string& plugin)> known,
+		std::function<void(const plugin::PlaybackRequest&)> playback)
 		: m_shared(std::make_shared<Shared>(jobs, std::move(changed), std::move(retired), std::move(factory),
-			  std::move(remote), changes, std::move(known))),
+			  std::move(remote), changes, std::move(known), std::move(playback))),
 		  m_retirer([shared = m_shared] { retireWhenDue(*shared); })
 	{
 	}
@@ -1484,6 +1503,22 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	void SlotInstances::setMusicalContent(uint64_t slot, plugin::MusicalContent content)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		static_cast<void>(m_shared->jobs.run(
+			[shared = m_shared, instance = found->second, content = std::move(content)]
+			{
+				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
+				if (!processor || processor->failed())
+					return;
+				if (auto* access = plugin::extension<plugin::RandomAccess>(processor->plugin()); access != nullptr)
+					static_cast<void>(access->setMusicalContent(content));
+			}));
 	}
 
 	std::future<SlotInstances::EditorCapture> SlotInstances::captureEditor(uint64_t slot) const

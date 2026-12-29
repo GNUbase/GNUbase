@@ -78,12 +78,20 @@ Extensions are plug-ins with the wrapper extension `plugin::RandomAccess` ([plug
 to it. From then on the plug-in plays the edited audio at the transport's position, its `State` is its edits of the file,
 and `HostState::markStateDirty` says that they changed. A move to another host process opens the file there again.
 
+`setMusicalContent` gives the plug-in the project's musical context, as ARA 2's content access controller does: the
+tempo map, the bar signatures, the key signatures (the project's root key as a major key), the chord track's chords
+(roots, basses and intervals in the circle of fifths) and static tuning at 440 Hz. The engine builds it from the
+project's tempo map (ramped tempo sections are sampled in quarter notes), signature map, root key and chord track,
+including Shift Chords. While the editor is open, a change of that content reaches its plug-in again. The plug-in asks
+for playback control, as ARA's playback controller does, with `plugin::HostPlayback`: the host process passes its start,
+stop, position and cycle requests to the engine, which runs the transport commands that follow them (reference manual p.
+708).
 The engine knows nothing of ARA: `pluginhost::ara::Document` (`src/pluginhost/ara`) is the host's side of it in the host
 process, for the CLAP and the VST3 adapter. It makes a document with one audio source, one modification and one playback
 region from the project's start, binds the plug-in's instance to it in all three roles, and answers what the plug-in
-asks: samples of the file, archives and change notifications. GNUbase therefore doesn't use a proxy for the ARA API
-itself between the processes: the ARA SDK's releases have none so far, and the engine would talk to a plug-in format
-directly.
+asks: samples of the file, archives, change notifications and the musical context above. GNUbase therefore doesn't use a
+proxy for the ARA API itself between the processes: the ARA SDK's releases have none so far, and the engine would talk
+to a plug-in format directly.
 
 The ARA SDK's interfaces and dispatch classes are submodules, `ext/ara/ARA_API` and `ext/ara/ARA_Library`.
 
@@ -119,15 +127,17 @@ why in a dialog.
 ## Tests
 
 - `tests/randomaccess_tests.cpp`: the ARA test plug-in ([README](../../tests/plugins/README.md)) through both adapters,
-  in the test process and in host processes: opening, editing, saving, restoring and playing a file, a move to another
-  process. The plug-in's ARA library checks every call of the host.
+  in the test process and in host processes: opening, editing, saving, restoring and playing a file, reading the
+  musical context and its changes, asking for playback control, and a move to another process. The plug-in's ARA
+  library checks every call of the host.
 - `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension
   (a plug-in effect's process among them), shared clips, saving and opening the project with and without the plug-in,
   and making the edits permanent; edits that a lock or a frozen track refuses, or that come during a job; an editor
   opened right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension
   receives the full output of a length-changing process and preserves its new length when applied, edited or removed.
   Track extensions: later events, shared clips, parts, locks, saving, removing and making them permanent, and events
-  that leave the track and come back.
+  that leave the track and come back. The musical context that an editor's plug-in receives and its changes, and
+  playback control that its editor asks for, which start, locate, cycle and stop the transport.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add Event,
   Remove Event and Open in Separate Window, and the question after a drag.
 - `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
@@ -136,5 +146,4 @@ why in a dialog.
 
 - The editor in the lower zone on macOS and Linux: there it opens in a window of its own, and the Extension tab says so
   ([plugin-editor-windows.md](plugin-editor-windows.md)).
-- Tempo, chords and other musical content for the plug-in, playback control from its editor, and hearing it play there.
 - Several clips in one document, for plug-ins that edit them together.

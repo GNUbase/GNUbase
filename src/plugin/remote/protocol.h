@@ -71,6 +71,7 @@ namespace gnubase::plugin::remote
 		OpenAudioSource = 39,     // AudioSource; Reply: 1 if the plugin took it, 0 if not. Only while inactive
 		HostMenuClosed = 40,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
 		GuiDock = 41,             // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
+		SetMusicalContent = 42,   // MusicalContent; Reply: 1 if the plugin took it, 0 if not
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -132,9 +133,10 @@ namespace gnubase::plugin::remote
 		GuiKeyUnhandled = 13,  // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
 		ParamFlush = 14,       // HostParams::requestParamFlush while the plugin doesn't process
 		NoteNamesChanged = 15, // HostNoteNames::noteNamesChanged
+		Playback = 16,         // HostPlayback::playbackRequest; payload: PlaybackRequest
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::NoteNamesChanged);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::Playback);
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.
@@ -355,6 +357,10 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages);
 	void write(Writer& writer, const AudioSource& source);
 	bool read(Reader& reader, AudioSource& source);
+	void write(Writer& writer, const MusicalContent& content);
+	bool read(Reader& reader, MusicalContent& content);
+	void write(Writer& writer, const PlaybackRequest& request);
+	bool read(Reader& reader, PlaybackRequest& request);
 	void write(Writer& writer, const WindowHandle& handle);
 	bool read(Reader& reader, WindowHandle& handle);
 
@@ -370,6 +376,10 @@ namespace gnubase::plugin::remote
 	bool validMenu(const std::vector<MenuItem>& items);
 	// The most remote control pages a plugin may have.
 	inline constexpr uint32_t g_maxRemoteControlsPages = 1024;
+	// The most entries a musical context may have in one list, from a host process.
+	inline constexpr uint32_t g_maxMusicalEntries = 1 << 20;
+	// The most playback requests a host or proxy keeps for the next pass over the notifications.
+	inline constexpr size_t g_maxPendingPlaybacks = 64;
 
 	void write(Writer& writer, const EventList& events);
 	// Appends the events to the list; false if they don't fit or are invalid.

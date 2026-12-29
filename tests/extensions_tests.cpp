@@ -4,9 +4,11 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "testutils/araplugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -15,8 +17,10 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 // CMake passes the full paths; the fallbacks only serve tools that compile this file on its own.
@@ -209,6 +213,30 @@ namespace
 		INFO(diff.report);
 		CHECK(diff.equal);
 		return diff.equal;
+	}
+
+	test::AraObserved observedOf(Song& song, int64_t clip)
+	{
+		const Json processes = song.item("clips", clip).at("processes");
+		REQUIRE(!processes.empty());
+		const Json& settings = processes.at(0).at("settings");
+		const std::vector<uint8_t> state =
+			engine::fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
+		test::AraObserved observed;
+		REQUIRE(test::readAraState(state, observed));
+		return observed;
+	}
+
+	void waitForTransport(App& app, const std::function<bool(const Json&)>& matches)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		Json transport = app.call("transport.get");
+		while (!matches(transport) && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			transport = app.call("transport.get");
+		}
+		CHECK(matches(transport));
 	}
 }
 
@@ -818,4 +846,90 @@ TEST_CASE("only audio tracks have an extension, and locks and freezing refuse it
 	song.call("event.toPart", {{"events", {song.event}}});
 	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
 	CHECK(song.item("clips", song.clip).at("processes").empty());
+}
+
+TEST_CASE("an extension's editor gets the project's musical context and its changes", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("project.set", {{"tempo", 90.0}, {"rootKey", "D"}});
+	song.call("signature.add", {{"bar", 2}, {"numerator", 3}, {"denominator", 4}});
+	song.call("chord.add", {{"position", 0}, {"chord", "Cmaj7"}});
+	song.call("chord.add", {{"position", 2 * time::g_ticksPerQuarter}, {"chord", "G/B"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+
+	test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.updates == 1);
+	CHECK(observed.tempoCount == 2);
+	CHECK(observed.tempoFirstSeconds == 0.0);
+	CHECK(observed.tempoFirstQuarters == 0.0);
+	CHECK(observed.tempoLastSeconds == Catch::Approx(60.0 / 90.0));
+	CHECK(observed.tempoLastQuarters == 1.0);
+	CHECK(observed.barCount == 2);
+	CHECK(observed.barFirstNumerator == 4);
+	CHECK(observed.barFirstDenominator == 4);
+	CHECK(observed.barFirstQuarters == 0.0);
+	CHECK(observed.barLastNumerator == 3);
+	CHECK(observed.barLastDenominator == 4);
+	CHECK(observed.barLastQuarters == 8.0);
+	CHECK(observed.keyCount == 1);
+	CHECK(observed.keyFirstRoot == 2); // D major
+	CHECK(observed.keyFirstQuarters == 0.0);
+	CHECK(observed.keyFirstIntervals[0] == 0xFF);
+	CHECK(observed.keyFirstIntervals[2] == 0xFF);
+	CHECK(observed.keyFirstIntervals[1] == 0x00);
+	CHECK(observed.chordCount == 2);
+	CHECK(observed.chordFirstName == "Cmaj7");
+	CHECK(observed.chordFirstRoot == 0);
+	CHECK(observed.chordFirstBass == 0);
+	CHECK(observed.chordFirstQuarters == 0.0);
+	CHECK(observed.chordFirstIntervals[0] == 0xFF);
+	CHECK(observed.chordFirstIntervals[4] == 0xFF);
+	CHECK(observed.chordFirstIntervals[7] == 0xFF);
+	CHECK(observed.chordFirstIntervals[11] == 0xFF);
+	CHECK(observed.chordFirstIntervals[1] == 0x00);
+	CHECK(observed.chordLastName == "G/B");
+	CHECK(observed.chordLastRoot == 1);
+	CHECK(observed.chordLastBass == 5);
+	CHECK(observed.chordLastQuarters == 2.0);
+	CHECK(observed.concertPitch == 440.0f);
+
+	// A change of the musical context reaches the open editor and its plugin reports the update.
+	song.call("project.set", {{"tempo", 120.0}});
+	const Json done = song.editEnded();
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+	observed = observedOf(song, song.clip);
+	CHECK(observed.updates == 2);
+	CHECK(observed.tempoLastSeconds == Catch::Approx(0.5));
+	CHECK(observed.chordLastName == "G/B");
+	song.close(song.clip);
+}
+
+TEST_CASE("an extension's editor asks the host to control playback", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.call("extension.openEditor", {{"clip", song.clip}});
+	waitForTransport(song,
+		[](const Json& transport)
+		{
+			return transport.at("playing") == true && transport.at("cycle") == true && transport.at("left") == 48000 &&
+				transport.at("right") == 144000 && transport.at("position").get<int64_t>() >= 72000;
+		});
+	const Json playing = song.call("transport.get");
+	CHECK(playing.at("playing") == true);
+	CHECK(playing.at("cycle") == true);
+	CHECK(playing.at("left") == 48000);
+	CHECK(playing.at("right") == 144000);
+	CHECK(playing.at("position").get<int64_t>() >= 72000);
+
+	// A change of the musical context in the open editor stops playback and turns its cycle off.
+	song.call("project.set", {{"tempo", 100.0}});
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.close(song.clip);
 }
