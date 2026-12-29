@@ -765,10 +765,14 @@ namespace gnubase::engine
 		void renderAudioPitch(const Project& project, const AudioEvent& event, const Clip& clip,
 			const ChordFollower& follower, RenderSnapshot& snapshot, RenderAudioEvent& render)
 		{
-			if (!follower.singleVoice() && clip.pitchSegments.empty() && !warped(clip) && !mayShift(project, event))
+			const bool follows = follower.singleVoice();
+			if (!follows && clip.pitchSegments.empty() && !warped(clip) && !mayShift(project, event))
 				return;
 			std::vector<dsp::WarpPoint> map = playedMap(project, event);
-			const Clip played = playedClip(project, event, follower, map);
+			Clip pitched;
+			if (follows)
+				pitched.pitchSegments = playedSegments(project, event, follower, map);
+			const Clip& played = pitched.pitchSegments.empty() ? clip : pitched;
 			const bool pitchEdits = playsPitchEdits(played, event);
 			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
 				return;

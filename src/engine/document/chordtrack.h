@@ -57,9 +57,14 @@ namespace gnubase::engine
 		Progression m_to;
 	};
 
-	// The clip as an audio event plays it (#184): its pitch segments that the event reaches, with the track's Single
-	// Voice follow moving each segment's played pitch to the voice's note of the chord where the segment's pitch is
-	// reached, from the event's played map (segmentChordFrame, playedMap). The rest of the clip is the clip's.
+	// The pitch segments an audio event plays (#184): those of its clip that the event reaches, with the track's
+	// Single Voice follow moving each segment's played pitch to the voice's note of the chord where the segment's
+	// pitch is reached, from the event's played map (segmentChordFrame, playedMap).
+	std::vector<ClipPitchSegment> playedSegments(const Project& project, const AudioEvent& event,
+		const ChordFollower& follower, const std::vector<dsp::WarpPoint>& map);
+
+	// The clip as an audio event plays it (#184): its pitch segments replaced by playedSegments; the rest of the
+	// clip is the clip's. Meant for commands that run once per event, not for the render snapshot.
 	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
 		const std::vector<dsp::WarpPoint>& map);
 

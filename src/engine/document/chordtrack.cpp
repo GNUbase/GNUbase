@@ -537,30 +537,39 @@ namespace gnubase::engine
 		return moved;
 	}
 
+	std::vector<ClipPitchSegment> playedSegments(const Project& project, const AudioEvent& event,
+		const ChordFollower& follower, const std::vector<dsp::WarpPoint>& map)
+	{
+		const Clip& clip = project.clips.at(event.clip);
+		std::vector<ClipPitchSegment> segments;
+		if (clip.pitchSegments.empty())
+			return segments;
+		const bool follows = follower.singleVoice();
+		const EventSpan span = follows ? eventSpan(project, event) : EventSpan{};
+		const double sampleRate = follows ? project.media.at(clip.media).sampleRate : 0.0;
+		for (const ClipPitchSegment& segment : clip.pitchSegments)
+		{
+			if (segment.end <= event.offset || segment.start >= event.offset + event.length)
+				continue;
+			segments.push_back(segment);
+			if (!follows)
+				continue;
+			ClipPitchSegment& played = segments.back();
+			const double frame = std::max<double>(
+				static_cast<double>(segmentChordFrame(segment, sampleRate)), static_cast<double>(event.offset));
+			const time::Samples at = span.start + std::llround(dsp::warpTarget(map, frame) * span.ratio);
+			const time::Position position{time::TimeBase::Linear, at};
+			played.shift = follower.playedShift(
+				played.pitch, played.shift, time::toTicks(position, project.tempo, project.sampleRate));
+		}
+		return segments;
+	}
+
 	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
 		const std::vector<dsp::WarpPoint>& map)
 	{
 		Clip played = project.clips.at(event.clip);
-		const EventSpan span = eventSpan(project, event);
-		const double sampleRate = project.media.at(played.media).sampleRate;
-		std::vector<ClipPitchSegment> segments;
-		segments.reserve(played.pitchSegments.size());
-		for (ClipPitchSegment segment : played.pitchSegments)
-		{
-			if (segment.end <= event.offset || segment.start >= event.offset + event.length)
-				continue;
-			if (follower.singleVoice())
-			{
-				const double frame = std::max<double>(
-					static_cast<double>(segmentChordFrame(segment, sampleRate)), static_cast<double>(event.offset));
-				const time::Samples at = span.start + std::llround(dsp::warpTarget(map, frame) * span.ratio);
-				const time::Position position{time::TimeBase::Linear, at};
-				segment.shift = follower.playedShift(
-					segment.pitch, segment.shift, time::toTicks(position, project.tempo, project.sampleRate));
-			}
-			segments.push_back(std::move(segment));
-		}
-		played.pitchSegments = std::move(segments);
+		played.pitchSegments = playedSegments(project, event, follower, map);
 		return played;
 	}
 
