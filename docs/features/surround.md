@@ -42,8 +42,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `decoderFrontFocus` | false, true | false | Front Focus: emphasizes a sector around the axis |
   | `decoderOffFocus` | -60 to 0 dB | -6 | the gain of directions outside the sector |
   | `decoderSize` | 0 to 180° | 90 | the sector's half angle |
-  | `decoderFollowHead` | false, true | false | Focus follows head tracking; until head tracking exists it stays in front |
+  | `decoderFollowHead` | false, true | false | Focus follows head tracking: its sector points where the listener faces |
   | `decoderAzimuth`, `decoderElevation` | -180 to 180°, -90 to 90° | 0°, 0° | the sector's axis, used while `decoderFollowHead` is off; azimuth 0 is the front and positive turns right |
+  | `decoderHeadTracking` | false, true | false | turns the sound field by the head tracking orientation ([head-tracking.md](head-tracking.md)) |
+  | `decoderYaw`, `decoderPitch`, `decoderRoll` | -180 to 180° | 0° | turns the sound field by these angles while `decoderHeadTracking` is off |
 
   So a mono channel starts on C and a stereo one on L and R, as without a panner.
 - **Pan law** (p. 814). Between two neighbors the source is shared with constant power, first between bottom and top,
@@ -68,10 +70,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   in its node after the strip and before the destination's conversion: the fields are decoded by `ambisonicsGains` with
   their max-rE weights, then the decoder's flips mirror the components by their axis parity, its Front Focus weights the
   sound field's directions before decoding (1 inside the sector and Off-Focus outside, projected onto the components of
-  every order), its output gain scales them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's
-  sign and Front Focus's mix glide along their parameter ramps, and the powers, angles and focus matrix are kept until a
-  decoder setting moves; the focus matrix is worked out only when one of its settings changes and glides after it. The
-  settings are parameters of the channel strip (ids 91 to 101), so automation, quick controls, write automation and
+  every order), its head tracking or its yaw, pitch and roll turn the sound field (pp. 860–861), its output gain scales
+  them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's sign, Front Focus's mix and the turn
+  glide along their parameter ramps or over 5 ms for a head tracking orientation change, and the powers, angles, focus
+  matrix and rotation matrix are kept until a decoder setting moves; they are worked out only when one of their settings
+  changes and glide after it from the identity. The head tracking orientation comes from
+  [head-tracking.md](head-tracking.md), and Follow Head points the Focus sector where the listener faces. The settings
+  are parameters of the channel strip (ids 91 to 105), so automation, quick controls, write automation and
   `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
   decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
   post-fader slots run in the destination's format.
@@ -85,7 +90,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   formats with 4 or 9 (quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and 7.0.2), and passes those with any other number
   unchanged.
 - **Exports** (p. 836). Mixdowns write these formats into one interleaved file (WAV and AIFF; FLAC and Ogg Vorbis have
-  at most 8 channels) or one file per channel, named after the speaker or the component (`ACN0` and on).
+  at most 8 channels) or one file per channel, named after the speaker or the component (`ACN0` and on). Exports and
+  renders in place have the head tracking at zero, so the field is unturned there
+  ([head-tracking.md](head-tracking.md)).
 - **Persistence.** GNUbase's entry in the project file has the formats and the panner's settings; `project.xml` only has
   the channel count.
 
@@ -147,17 +154,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area
-in the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag
-stops at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and
-right channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the
-engine's panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation
-patterns (pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the
-channel panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its
-use as an insert effect (pp. 831-836). In Ambisonics: field size and distance in the panner (p. 857), binaural
-decoding with head-related transfer functions, built in and from SOFA files, head tracking and its window, OSC input
-and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder and the decoder as an
-insert effect, and remote control of a 360-degree video player (pp. 858-869).
+The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area in
+the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag stops
+at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
+channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
+panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
+819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the channel panner
+(pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert
+effect (pp. 831-836). In Ambisonics: field size and distance in the panner (p. 857), binaural decoding with head-related
+transfer functions, built in and from SOFA files, the Head Tracking window's UI and tracking devices other than the OSC
+server, head-locked signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote
+control of a 360-degree video player (pp. 858-869).
 
 ## Checks
 
@@ -165,15 +172,17 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   over every setting; width, rotation, center distribution, divergence and LFE; the panner window's soloed, muted and
   disabled speakers, including a source moving across the middle with C disabled, solo and mute that keep the others'
   level, and Ambisonics ignoring the states; Ambisonics encoding in ACN and SN3D up to the fourth order, conversion
-  between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order,
-  and rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker
-  states too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values;
-  the speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where
-  there is no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels;
-  the Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo
-  and 5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; and 25-component
-  fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed plugin's delay, and an export
-  imported again onto a 4OA track.
+  between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for 5.1, stereo and mono by order, and
+  rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker states
+  too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
+  speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
+  no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the
+  Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and
+  5.1, also with a small sector and smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll
+  turning the sound field, head tracking turning it and Follow Head's sector, the first turn starting from no rotation,
+  a yaw, head tracking and Follow Head glide, gliding switches, exports left unturned and listed
+  parameters; and 25-component fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed
+  plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

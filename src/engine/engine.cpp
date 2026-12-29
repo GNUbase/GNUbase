@@ -21,6 +21,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/genericremote.h"
 #include "engine/midi/mackiecontrol.h"
+#include "engine/midi/remotecontroleditor.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -242,6 +243,7 @@ namespace gnubase::engine
 			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
 		midi::registerControllerSurfaceCommands(*m_project, *this,
 			[this](const std::vector<std::string>& keys) { m_audio->setControllerSurfaceInputs(keys); });
+		midi::registerRemoteControlEditorCommands(*m_project, *this);
 		registerJoystickCommands(*m_project, *this);
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
@@ -553,6 +555,7 @@ namespace gnubase::engine
 		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
 		m_audio->syncSettingsChanged();
 		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
+		m_audio->headTracking().apply(context);
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
