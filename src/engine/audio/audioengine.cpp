@@ -1528,6 +1528,7 @@ namespace gnubase::engine
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)
 	{
+		m_graphBuilds.fetch_add(1, std::memory_order_relaxed);
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
