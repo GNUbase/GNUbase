@@ -139,8 +139,8 @@ namespace gnubase::engine
 				if (i > 0 && point.ramp)
 				{
 					const time::TempoPoint& previous = points[i - 1];
-					const double start = static_cast<double>(previous.position);
-					const double end = static_cast<double>(point.position);
+					const auto start = static_cast<double>(previous.position);
+					const auto end = static_cast<double>(point.position);
 					const double beats = (end - start) / static_cast<double>(time::g_ticksPerQuarter);
 					const int steps = std::clamp(static_cast<int>(std::ceil(std::abs(beats))), 1, 64);
 					for (int k = 1; k <= steps; ++k)

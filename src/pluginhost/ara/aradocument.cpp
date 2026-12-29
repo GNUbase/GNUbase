@@ -75,7 +75,7 @@ namespace gnubase::pluginhost::ara
 		}
 	}
 
-	bool validMusicalContent(const plugin::MusicalContent& content)
+	static bool validMusicalContent(const plugin::MusicalContent& content)
 	{
 		if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch))
 			return false;
@@ -111,69 +111,73 @@ namespace gnubase::pluginhost::ara
 		return true;
 	}
 
-	// The content reader of one ARA content type, built when the plugin asks for it.
-	struct ContentReader
+	namespace
 	{
-		enum class Kind : uint8_t
+		// The content reader of one ARA content type, built when the plugin asks for it.
+		struct ContentReader
 		{
-			None,
-			Tempo,
-			Bars,
-			Tuning,
-			Keys,
-			Chords,
+			enum class Kind : uint8_t
+			{
+				None,
+				Tempo,
+				Bars,
+				Tuning,
+				Keys,
+				Chords,
+			};
+
+			Kind kind = Kind::None;
+			std::vector<ARA::ARAContentTempoEntry> tempo;
+			std::vector<ARA::ARAContentBarSignature> bars;
+			std::vector<ARA::ARAContentTuning> tuning;
+			std::vector<ARA::ARAContentKeySignature> keys;
+			std::vector<ARA::ARAContentChord> chords;
+			std::vector<std::string> names; // the chord names that chords point to
+
+			ARA::ARAInt32 count() const
+			{
+				switch (kind)
+				{
+				case Kind::Tempo:
+					return static_cast<ARA::ARAInt32>(tempo.size());
+				case Kind::Bars:
+					return static_cast<ARA::ARAInt32>(bars.size());
+				case Kind::Tuning:
+					return static_cast<ARA::ARAInt32>(tuning.size());
+				case Kind::Keys:
+					return static_cast<ARA::ARAInt32>(keys.size());
+				case Kind::Chords:
+					return static_cast<ARA::ARAInt32>(chords.size());
+				default:
+					return 0;
+				}
+			}
+
+			const void* data(ARA::ARAInt32 index) const
+			{
+				switch (kind)
+				{
+				case Kind::Tempo:
+					return index >= 0 && static_cast<size_t>(index) < tempo.size() ? &tempo[static_cast<size_t>(index)]
+																				   : nullptr;
+				case Kind::Bars:
+					return index >= 0 && static_cast<size_t>(index) < bars.size() ? &bars[static_cast<size_t>(index)]
+																				  : nullptr;
+				case Kind::Tuning:
+					return !tuning.empty() && index == 0 ? &tuning.front() : nullptr;
+				case Kind::Keys:
+					return index >= 0 && static_cast<size_t>(index) < keys.size() ? &keys[static_cast<size_t>(index)]
+																				  : nullptr;
+				case Kind::Chords:
+					return index >= 0 && static_cast<size_t>(index) < chords.size()
+						? &chords[static_cast<size_t>(index)]
+						: nullptr;
+				default:
+					return nullptr;
+				}
+			}
 		};
-
-		Kind kind = Kind::None;
-		std::vector<ARA::ARAContentTempoEntry> tempo;
-		std::vector<ARA::ARAContentBarSignature> bars;
-		std::vector<ARA::ARAContentTuning> tuning;
-		std::vector<ARA::ARAContentKeySignature> keys;
-		std::vector<ARA::ARAContentChord> chords;
-		std::vector<std::string> names; // the chord names that chords point to
-
-		ARA::ARAInt32 count() const
-		{
-			switch (kind)
-			{
-			case Kind::Tempo:
-				return static_cast<ARA::ARAInt32>(tempo.size());
-			case Kind::Bars:
-				return static_cast<ARA::ARAInt32>(bars.size());
-			case Kind::Tuning:
-				return static_cast<ARA::ARAInt32>(tuning.size());
-			case Kind::Keys:
-				return static_cast<ARA::ARAInt32>(keys.size());
-			case Kind::Chords:
-				return static_cast<ARA::ARAInt32>(chords.size());
-			default:
-				return 0;
-			}
-		}
-
-		const void* data(ARA::ARAInt32 index) const
-		{
-			switch (kind)
-			{
-			case Kind::Tempo:
-				return index >= 0 && static_cast<size_t>(index) < tempo.size() ? &tempo[static_cast<size_t>(index)]
-																			   : nullptr;
-			case Kind::Bars:
-				return index >= 0 && static_cast<size_t>(index) < bars.size() ? &bars[static_cast<size_t>(index)]
-																			  : nullptr;
-			case Kind::Tuning:
-				return !tuning.empty() && index == 0 ? &tuning.front() : nullptr;
-			case Kind::Keys:
-				return index >= 0 && static_cast<size_t>(index) < keys.size() ? &keys[static_cast<size_t>(index)]
-																			  : nullptr;
-			case Kind::Chords:
-				return index >= 0 && static_cast<size_t>(index) < chords.size() ? &chords[static_cast<size_t>(index)]
-																				: nullptr;
-			default:
-				return nullptr;
-			}
-		}
-	};
+	}
 
 	// What the plugin calls: the audio file, the archives, the project's musical content and its change
 	// notifications; the plugin's playback requests go to the host's transport.
@@ -501,7 +505,7 @@ namespace gnubase::pluginhost::ara
 			{
 				m_onPlayback(play);
 			}
-			catch (...)
+			catch (...) // NOLINT(bugprone-empty-catch): the callback is noexcept; a failed request leaves the transport
 			{
 			}
 		}

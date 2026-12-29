@@ -204,7 +204,7 @@ namespace gnubase::testplugins
 					Observed next;
 					next.updates = m_observed.updates;
 					{
-						ARA::PlugIn::HostContentReader<ARA::kARAContentTypeTempoEntries> reader(context, range);
+						const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeTempoEntries> reader(context, range);
 						if (reader && reader.getEventCount() > 0)
 						{
 							next.tempoCount = static_cast<uint32_t>(reader.getEventCount());
@@ -217,7 +217,7 @@ namespace gnubase::testplugins
 						}
 					}
 					{
-						ARA::PlugIn::HostContentReader<ARA::kARAContentTypeBarSignatures> reader(context, range);
+						const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeBarSignatures> reader(context, range);
 						if (reader && reader.getEventCount() > 0)
 						{
 							next.barCount = static_cast<uint32_t>(reader.getEventCount());
@@ -232,7 +232,7 @@ namespace gnubase::testplugins
 						}
 					}
 					{
-						ARA::PlugIn::HostContentReader<ARA::kARAContentTypeKeySignatures> reader(context, range);
+						const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeKeySignatures> reader(context, range);
 						if (reader && reader.getEventCount() > 0)
 						{
 							next.keyCount = static_cast<uint32_t>(reader.getEventCount());
@@ -244,7 +244,7 @@ namespace gnubase::testplugins
 						}
 					}
 					{
-						ARA::PlugIn::HostContentReader<ARA::kARAContentTypeSheetChords> reader(context, range);
+						const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeSheetChords> reader(context, range);
 						if (reader && reader.getEventCount() > 0)
 						{
 							next.chordCount = static_cast<uint32_t>(reader.getEventCount());
@@ -265,7 +265,7 @@ namespace gnubase::testplugins
 						}
 					}
 					{
-						ARA::PlugIn::HostContentReader<ARA::kARAContentTypeStaticTuning> reader(context, range);
+						const ARA::PlugIn::HostContentReader<ARA::kARAContentTypeStaticTuning> reader(context, range);
 						if (reader && reader.getEventCount() > 0)
 							next.concertPitch = reader.getDataForEvent(0).concertPitchFrequency;
 					}
@@ -288,7 +288,8 @@ namespace gnubase::testplugins
 						}
 					}
 				}
-				catch (...)
+				catch (
+					...) // NOLINT(bugprone-empty-catch): the callback is noexcept; the observed content stays as it was
 				{
 				}
 			}
@@ -419,7 +420,7 @@ namespace gnubase::testplugins
 			{
 				if (Modification* modification = edited())
 					edit(*modification, modification->gain * 0.5f);
-				Controller* controller = m_extension.getDocumentController<Controller>();
+				auto* controller = m_extension.getDocumentController<Controller>();
 				if (controller == nullptr || controller->observed().chordCount == 0)
 					return;
 				ARA::PlugIn::HostPlaybackController* host = controller->getHostPlaybackController();
@@ -507,7 +508,7 @@ namespace gnubase::testplugins
 		private:
 			void requestPlayback(int action)
 			{
-				Controller* controller = m_extension.getDocumentController<Controller>();
+				auto* controller = m_extension.getDocumentController<Controller>();
 				if (controller == nullptr)
 					return;
 				ARA::PlugIn::HostPlaybackController* host = controller->getHostPlaybackController();
