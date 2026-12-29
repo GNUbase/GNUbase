@@ -189,7 +189,7 @@ namespace gnubase::app
 		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
-		void openDevicePanel(const std::string& device);
+		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
 		ui::WindowId devicePanelWindow() const { return m_devicePanelWindow; }
 		// Opens the offline processing window (resources/ui/offline-processing.rml,
 		// docs/features/offline-processing.md) for the audio selected in window and its focus zone, or closes it if it

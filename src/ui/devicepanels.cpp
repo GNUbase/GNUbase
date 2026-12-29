@@ -4,10 +4,12 @@
 #include "engine/midi/deviceparameters.h"
 #include "platform/log.h"
 #include "ui/stringtable.h"
+#include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -89,8 +91,8 @@ namespace gnubase::ui
 		}
 	}
 
-	DevicePanels::DevicePanels(
-		EngineBinding& binding, const StringTable& strings, std::function<void(const std::string&)> open)
+	DevicePanels::DevicePanels(EngineBinding& binding, const StringTable& strings,
+		std::function<void(const std::string& device, const std::string& panel)> open)
 		: m_binding(binding), m_strings(strings), m_open(std::move(open))
 	{
 		m_subscriptions.push_back(m_binding.on(
@@ -123,6 +125,9 @@ namespace gnubase::ui
 			if (Rml::Element* element = section.element.get())
 				for (const Rml::EventId id : {Rml::EventId::Change, Rml::EventId::Click})
 					element->RemoveEventListener(id, this);
+		for (const Browser& browser : m_browsers)
+			if (Rml::Element* menu = browser.menu.get())
+				menu->RemoveEventListener(Rml::EventId::Click, this);
 	}
 
 	void DevicePanels::takeSettings(const Json& values)
@@ -220,8 +225,9 @@ namespace gnubase::ui
 		for (const Json& each : list)
 		{
 			const auto name = each.at("name").get<std::string>();
+			const auto node = each.value("node", std::string());
 			const std::string number = std::to_string(options.size());
-			options.emplace_back(number, name);
+			options.emplace_back(number, node.empty() ? name : node + " / " + name);
 			if (name != chosen)
 				continue;
 			value = number;
@@ -332,18 +338,70 @@ namespace gnubase::ui
 		}
 	}
 
+	// Ctrl/Cmd-click on Open Device Panels: the panel browser menu, with every panel of the device, named with its
+	// node when it has one. Picking one opens the device's window on it.
+	void DevicePanels::openBrowser(Rml::Element& button, const std::string& device)
+	{
+		Rml::Element* menu = nullptr;
+		Rml::ElementDocument* document = button.GetOwnerDocument();
+		for (const Browser& browser : m_browsers)
+			if (browser.document.get() == document)
+				menu = browser.menu.get();
+		if (menu == nullptr && document != nullptr)
+		{
+			menu = document->AppendChild(document->CreateElement("menu"));
+			menu->SetId("device-panel-browser");
+			menu->AddEventListener(Rml::EventId::Click, this);
+			m_browsers.push_back({document->GetObserverPtr(), menu->GetObserverPtr()});
+		}
+		if (menu == nullptr)
+			return;
+		std::string rml;
+		for (const Json& each : panels(device))
+		{
+			const auto name = each.at("name").get<std::string>();
+			const auto node = each.value("node", std::string());
+			rml += R"(<menuitem device-panel-pick=")" + encode(name) + R"(" device-panel-device=")" + encode(device) +
+				R"(" data-i18n-user="">)" + encode(node.empty() ? name : node + " / " + name) + "</menuitem>";
+		}
+		menu->SetInnerRML(rml);
+		openMenu(*menu, {button.GetAbsoluteLeft(), button.GetAbsoluteTop() + button.GetOffsetHeight()});
+	}
+
 	void DevicePanels::ProcessEvent(Rml::Event& event)
 	{
-		const auto section = std::find_if(m_sections.begin(), m_sections.end(),
-			[&event](const Section& each) { return each.element.get() == event.GetCurrentElement(); });
-		const Rml::Element* target = event.GetTargetElement();
-		if (section == m_sections.end() || target == nullptr)
+		Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr)
 			return;
 		if (event.GetId() == Rml::EventId::Click)
 		{
-			const Rml::Element* button = target->Closest("[device-panel=open]");
-			if (button != nullptr && !button->HasAttribute("disabled") && m_open)
-				m_open(section->device);
+			Rml::Element* item =
+				target->HasAttribute("device-panel-pick") ? target : target->Closest("menuitem[device-panel-pick]");
+			if (item != nullptr)
+			{
+				if (m_open)
+					m_open(item->GetAttribute<Rml::String>("device-panel-device", ""),
+						item->GetAttribute<Rml::String>("device-panel-pick", ""));
+				return;
+			}
+		}
+		const auto section = std::find_if(m_sections.begin(), m_sections.end(),
+			[&event](const Section& each) { return each.element.get() == event.GetCurrentElement(); });
+		if (section == m_sections.end())
+			return;
+		if (event.GetId() == Rml::EventId::Click)
+		{
+			Rml::Element* button = target->GetAttribute<Rml::String>("device-panel", "") == "open"
+				? target
+				: target->Closest("[device-panel=open]");
+			if (button != nullptr && !button->HasAttribute("disabled"))
+			{
+				const bool modified = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+				if (modified && !panels(section->device).empty())
+					openBrowser(*button, section->device);
+				else if (m_open)
+					m_open(section->device, {});
+			}
 			return;
 		}
 		event.StopPropagation(); // the view's other controls have changes of their own

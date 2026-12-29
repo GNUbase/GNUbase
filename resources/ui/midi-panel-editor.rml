@@ -43,6 +43,11 @@
 			width: 44dp;
 		}
 
+		#panel-node, #panel-template
+		{
+			width: 120dp;
+		}
+
 		#edit-area-wrap
 		{
 			margin: 8dp 12dp 0 12dp;
@@ -222,6 +227,10 @@
 		local selected = {}
 		-- The cut or copied controls, for pasting.
 		local clipboard = {}
+		-- The device's panel names, by the value of an option of the All Templates list, and while the window loads,
+		-- whose selections aren't the user's.
+		local templateNames = {}
+		local loading = false
 		-- The drag in progress: its mode ("move", "resize" or "marquee"), where the mouse went down and where each
 		-- selected control started.
 		local drag = nil
@@ -492,6 +501,39 @@
 			document:GetElementById("panel-channel"):SetAttribute("value", tostring(panel.channel or 1))
 			document:GetElementById("panel-width"):SetAttribute("value", tostring(panel.width or generalSize[1]))
 			document:GetElementById("panel-height"):SetAttribute("value", tostring(panel.height or generalSize[2]))
+			loading = true
+			-- The node the panel belongs to: the device itself, or one of its nodes.
+			local nodeSelect = document:GetElementById("panel-node")
+			Element.As.ElementFormControlSelect(nodeSelect):RemoveAll()
+			local nodeOptions = {'<option value=""' .. ((panel.node or "") == "" and " selected" or "") ..
+				' data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</option>"}
+			for _, node in ipairs(device(document) and device(document).nodes or {}) do
+				if node.path ~= "" then
+					nodeOptions[#nodeOptions + 1] = '<option value="' .. escape(node.path) .. '"' ..
+						((panel.node or "") == node.path and " selected" or "") .. ' data-i18n-user="">' ..
+						escape(node.path) .. "</option>"
+				end
+			end
+			nodeSelect.inner_rml = table.concat(nodeOptions)
+			-- All Templates lists every panel of the device, each with its node when it has one.
+			templateNames = {}
+			local templateSelect = document:GetElementById("panel-template")
+			Element.As.ElementFormControlSelect(templateSelect):RemoveAll()
+			local templateOptions, templateSelection = {}, 1
+			for i, candidate in ipairs(device(document) and device(document).panels or {}) do
+				templateNames[i] = candidate.name
+				local label = (candidate.node ~= nil and candidate.node ~= "" and candidate.node .. " / " or "") ..
+					candidate.name
+				if candidate.name == panel.name then
+					templateSelection = i
+				end
+				templateOptions[i] = '<option value="' .. i .. '"' ..
+					(candidate.name == panel.name and " selected" or "") .. ' data-i18n-user="">' ..
+					escape(label) .. "</option>"
+			end
+			templateSelect.inner_rml = table.concat(templateOptions)
+			Element.As.ElementFormControlSelect(templateSelect).selection = templateSelection
+			loading = false
 			local options = {}
 			for i, kind in ipairs(kinds) do
 				options[i] = '<option value="' .. kind .. '"' .. (i == 1 and " selected" or "") .. ">" ..
@@ -543,6 +585,21 @@
 
 		function PanelEditor.unload()
 			PanelEditor.document = nil
+		end
+
+		-- A template chosen from All Templates: that panel opens in the window, as it is saved.
+		function PanelEditor.templateChanged(document)
+			if loading then
+				return
+			end
+			local select = document:GetElementById("panel-template")
+			local index = tonumber(select:GetAttribute("value") or "0")
+			local name = templateNames[index]
+			if name == nil or name == document:GetAttribute("panel") then
+				return
+			end
+			document:SetAttribute("panel", name)
+			PanelEditor.load(document)
 		end
 
 		-- A control's kind changed in its row: the row's kind-dependent fields are drawn again (a background
@@ -1181,12 +1238,14 @@
 				end
 				local panels = {}
 				local found = false
+				local node = value(document, "#panel-node")
 				for i, panel in ipairs(current.panels or {}) do
 					panels[i] = panel
 					if panel.name == document:GetAttribute("panel") then
 						found = true
-						panels[i] = {name = value(document, "#panel-name"), channel = number(value(document, "#panel-channel"),
-							true), width = number(value(document, "#panel-width")), height = number(value(document, "#panel-height")),
+						panels[i] = {name = value(document, "#panel-name"), node = node ~= "" and node or nil,
+							channel = number(value(document, "#panel-channel"), true),
+							width = number(value(document, "#panel-width")), height = number(value(document, "#panel-height")),
 							controls = list}
 					end
 				end
@@ -1218,6 +1277,8 @@
 			<span data-i18n="panelEditor.channel">MIDI Channel</span>
 			<input type="text" class="text" id="panel-channel" title="MIDI Channel"
 				data-i18n-title="panelEditor.channel"/>
+			<span data-i18n="panelEditor.node">Node</span>
+			<select id="panel-node" title="Node" data-i18n-title="panelEditor.node"/>
 			<span data-i18n="panelEditor.width">Width</span>
 			<input type="text" class="text" id="panel-width" title="Width" data-i18n-title="panelEditor.width"
 				onchange="PanelEditor.sizeChanged(document, event)" onblur="PanelEditor.sizeChanged(document, event)"/>
@@ -1244,6 +1305,11 @@
 			<div id="panel-stage" class="panel" data-i18n-title="panelEditor.editArea"
 				onmousedown="PanelEditor.down(document, event)" ondblclick="PanelEditor.openAssignment(document, event)"
 				contextmenu="edit-area-menu"/>
+		</div>
+		<div class="row">
+			<span data-i18n="panelEditor.templates">All Templates</span>
+			<select id="panel-template" title="All Templates" data-i18n-title="panelEditor.templates"
+				onchange="PanelEditor.templateChanged(document)"/>
 		</div>
 		<div class="row control-head">
 			<span class="control-name" data-i18n="common.name">Name</span>

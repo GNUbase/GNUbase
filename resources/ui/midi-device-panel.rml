@@ -56,6 +56,11 @@
 			align-self: center;
 		}
 
+		#device-node-choice
+		{
+			margin-right: 6dp;
+		}
+
 		.row button
 		{
 			margin-right: 6dp;
@@ -91,8 +96,12 @@
 		-- The shown panel's controls, by the index in their control attribute.
 		local controls = {}
 		local shown = nil
-		-- The position of the shown panel in the list, kept for when its name is gone (renamed by the Edit Panel window).
+		-- The node whose panels the window lists, "" for the device itself, and the position of the shown panel in
+		-- the list, kept for when its name is gone (renamed by the Edit Panel window).
+		local nodePath = ""
 		local shownIndex = 1
+		-- While the window rebuilds its lists, whose selections aren't the user's.
+		local loading = false
 		-- While the controls are set, whose changes aren't the user's.
 		local filling = false
 		-- The size an object of each kind gets when the panel doesn't place it, in dp.
@@ -124,6 +133,17 @@
 
 		local function panels(document)
 			return deviceOf(document).panels or {}
+		end
+
+		-- The panels assigned to the node chosen, in the device's order.
+		local function nodePanels(document)
+			local list = {}
+			for _, panel in ipairs(panels(document)) do
+				if (panel.node or "") == nodePath then
+					list[#list + 1] = panel
+				end
+			end
+			return list
 		end
 
 		-- The controls with the range and default of the parameter that they are assigned to, if any.
@@ -215,9 +235,9 @@
 			filling = false
 		end
 
-		-- The panel at index in the device's panels, else the one chosen: its controls at the values they have.
+		-- The panel at index in the chosen node's panels, else the one chosen: its controls at the values they have.
 		function DevicePanel.show(document, index)
-			local list = panels(document)
+			local list = nodePanels(document)
 			local select = document:GetElementById("device-panels")
 			index = index or tonumber(select and select:GetAttribute("value") or "1") or 1
 			index = list[index] and index or 1
@@ -293,11 +313,53 @@
 			filling = false
 		end
 
+		-- The nodes the device has, and whether one of them is the node chosen.
+		local function nodePaths(document)
+			local paths = {[""] = true}
+			for _, node in ipairs(deviceOf(document).nodes or {}) do
+				paths[node.path] = true
+			end
+			return paths
+		end
+
 		function DevicePanel.load(document)
+			loading = true
+			local deviceName = document:GetAttribute("device")
 			document:GetElementById("device-panel-title").inner_rml =
-				'<span data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</span>"
+				'<span data-i18n-user="">' .. escape(deviceName) .. "</span>"
+			-- A panel that another window asked for is shown, on the node it belongs to.
+			local requested = tostring(document:GetAttribute("panel") or "")
+			if requested ~= "" then
+				document:SetAttribute("panel", "")
+				for _, panel in ipairs(panels(document)) do
+					if panel.name == requested then
+						shown = panel.name
+						shownIndex = 1
+						nodePath = panel.node or ""
+					end
+				end
+			end
+			local paths = nodePaths(document)
+			if not paths[nodePath] then
+				nodePath = ""
+			end
+			local nodeOptions = {}
+			nodeOptions[1] = '<option value=""' .. (nodePath == "" and " selected" or "") ..
+				' data-i18n-user="">' .. escape(deviceName) .. "</option>"
+			local position = 1
+			for _, node in ipairs(deviceOf(document).nodes or {}) do
+				if node.path ~= "" then
+					position = position + 1
+					nodeOptions[position] = '<option value="' .. escape(node.path) .. '"' ..
+						(nodePath == node.path and " selected" or "") .. ' data-i18n-user="">' ..
+						escape(node.path) .. "</option>"
+				end
+			end
+			document:GetElementById("device-node-choice").inner_rml = '<select id="device-node-select" title="' ..
+				escape(gnubase.ui.translate{id="devicePanel.node"}) ..
+				'" onchange="DevicePanel.nodeChanged(document)">' .. table.concat(nodeOptions) .. "</select>"
 			local options = {}
-			local list = panels(document)
+			local list = nodePanels(document)
 			local index = nil
 			for i, panel in ipairs(list) do
 				index = panel.name == shown and i or index
@@ -315,6 +377,16 @@
 				'" onchange="DevicePanel.show(document)">' .. table.concat(options) .. "</select>"
 			DevicePanel.show(document, index)
 			showSnapshots(document)
+			loading = false
+		end
+
+		function DevicePanel.nodeChanged(document)
+			if loading then
+				return
+			end
+			nodePath = tostring(document:GetElementById("device-node-select"):GetAttribute("value") or "")
+			shownIndex = 1
+			DevicePanel.load(document)
 		end
 
 		local function reportSent(document, ok, result)
@@ -400,7 +472,11 @@
 				number = number + 1
 				name = base .. " " .. number
 			end
-			list[#list + 1] = {name = name, width = 352, height = 352, controls = {}}
+			local panel = {name = name, width = 352, height = 352, controls = {}}
+			if nodePath ~= "" then
+				panel.node = nodePath
+			end
+			list[#list + 1] = panel
 			shown = name
 			if write(document, list) then
 				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = name}
@@ -531,6 +607,7 @@
 	<div id="midi-device-panel">
 		<div class="row">
 			<span id="device-panel-title" data-i18n="devicePanel.device">Device</span>
+			<span id="device-node-choice"/>
 			<span id="device-panel-choice"/>
 			<div id="snapshots">
 				<select id="device-snapshots" title="Snapshots" data-i18n-title="devicePanel.snapshots"
