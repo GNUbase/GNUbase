@@ -11,6 +11,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
+#include "ui/volumecurve.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -194,6 +195,8 @@ namespace gnubase::ui
 		// Scrolling: the seconds at the left edge, the dp scrolled down.
 		void scrollTo(double start);
 		void scrollVertically(double top);
+		// Shows length seconds from start, as the linked lower zone editor's view does (reference manual p. 89).
+		void setLinkedRange(double start, double length);
 
 		// The lanes, which the track list (ui/tracklist.h) shows beside them: a lane per track that isn't hidden, in
 		// the project's order. Heights are per track, before vertical zoom; lane tops count from the top of the first
@@ -1190,9 +1193,10 @@ namespace gnubase::ui
 		};
 
 		// Event volume and volume curves (eventvolume.cpp). The volume lines go from silence at the bottom of a lane
-		// to g_volumeLineTop at its top; volumeFraction is how far up the event's lane y dp in the event lanes is.
+		// to g_volumeLineTop at its top.
 		void addVolumeActions();
-		double volumeFraction(const Shown& shown, double y) const;
+		VolumeCurveEvent curveEvent(const Shown& shown) const;
+		VolumeCurvePlace curvePlace(const Shown& shown) const;
 		// The event volume control at the bottom left of a selected audio event, at faderOf seconds on events wide
 		// enough for one: dragging it gives every selected audio event the volume in dB that draggedVolume says.
 		std::optional<double> faderOf(const Shown& shown) const;

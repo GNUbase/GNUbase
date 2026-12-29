@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The Modulators tab (ui/modulatorspanel.h, docs/features/modulators.md): the toolbar with Keep track, Activate Track,
-   Bypass All Modulators of Track, Remove All Modulators of Track and the preset name field, and the row of the track's
-   8 modulator slots. An empty slot shows the modulator types as tiles; a filled one its header (bypass, name,
+   Read and Write Automation, Bypass All Modulators of Track, Remove All Modulators of Track, the window button and the
+   preset name field, and the row of the track's 8 modulator slots. A modulator's control panel is .single, one slot
+   without the track's tools. .modulation is the connections section of a control panel (ui/modulationconnections.h),
+   whose .modulation-body shows with .open. An empty slot shows the modulator types as tiles; a filled one its header (bypass, name,
    Functions), its parameters, its side-chain routing if its type takes one, and its connections. The themes color
    them, and the toolbar's message .error; the preset name field shows with .shown. */
 
@@ -20,6 +22,16 @@
 	align-items: center;
 	gap: 4dp;
 	padding: 2dp 4dp;
+}
+
+.modulators.single .track-tool
+{
+	display: none;
+}
+
+.modulators.single .modulator-slot
+{
+	max-width: 100%;
 }
 
 .modulator-save-preset
@@ -91,13 +103,6 @@
 	gap: 4dp;
 }
 
-.modulator-bypass
-{
-	width: 16dp;
-	height: 16dp;
-	flex-shrink: 0;
-}
-
 .modulator-name
 {
 	flex: 1 1 0;
@@ -137,6 +142,7 @@
 .sidechain-source
 {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 4dp;
 	width: 100%;
@@ -149,16 +155,45 @@
 	gap: 2dp;
 }
 
-.modulator-connection
+.modulator-connection, .modulation-row, .modulation-tools, .modulation-add
 {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 4dp;
 }
 
+.sidechain-meter
+{
+	height: 32dp; /* the level's fill grows upwards */
+}
+
+.modulation
+{
+	padding: 4dp;
+}
+
+.modulation-body
+{
+	display: none;
+	flex-direction: column;
+	gap: 4dp;
+	padding: 4dp 0;
+}
+
+.modulation.open .modulation-body
+{
+	display: flex;
+}
+
+.modulation-add select
+{
+	flex: 1 1 160dp;
+}
+
 .connection-target
 {
-	flex: 1 1 0;
+	flex: 1 1 60dp;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
@@ -166,7 +201,5 @@
 
 .modulator-add-connection
 {
-	display: flex;
-	align-items: center;
-	gap: 4dp;
+	align-self: flex-start;
 }

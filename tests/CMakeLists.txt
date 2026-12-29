@@ -154,6 +154,8 @@ add_executable(gnubase-tests
 	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
 	ipc_tests.cpp
+	joystick_tests.cpp
+	joystickinput_tests.cpp
 	keycommands_tests.cpp
 	keycommandsdialog_tests.cpp
 	keyeditor_tests.cpp
@@ -220,6 +222,7 @@ add_executable(gnubase-tests
 	mixersnapshots_ui_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
+	modulation_ui_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
@@ -355,6 +358,7 @@ add_executable(gnubase-tests
 	uithemes_tests.cpp
 	uitools_tests.cpp
 	videotrack_tests.cpp
+	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp

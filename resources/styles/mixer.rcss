@@ -874,6 +874,12 @@ menu input.mixer-find-search
 	width: auto;
 }
 
+/* An effect's open control panel can be taller than the window. */
+.channel-settings .mixer-channels
+{
+	overflow-y: auto;
+}
+
 .channel-settings .mixer-channel-name
 {
 	display: none;

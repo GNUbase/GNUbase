@@ -149,6 +149,10 @@ namespace gnubase::engine::plugins
 		// [command thread] How long a command waits for the plugins' states (Deadlines::states).
 		std::chrono::milliseconds statesDeadline() const { return m_options.deadlines.states; }
 
+		// [any] Whether the caller runs on the job thread, where loadHere and plugin calls run directly instead of
+		// through run().
+		bool onJobThread() const;
+
 		// [any] Runs `job` on the job thread after the jobs before it. The future reports its exception, if any.
 		std::future<void> run(std::function<void()> job);
 

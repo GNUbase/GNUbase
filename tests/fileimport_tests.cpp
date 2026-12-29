@@ -1346,7 +1346,8 @@ TEST_CASE("File > Export > AAF and File > Import > AAF go through their options 
 	CHECK(project.at("audioEvents")[3].at("volume") == -144.0);
 
 	// A file that starts at 01:00:00:00 into a project that starts an hour later: at Relative Position the events are
-	// as far from the project's start as from the file's, at Absolute Position they would lie before it.
+	// as far from the project's start as from the file's; at Absolute Position the project's start moves back to
+	// the earliest imported timecode and the timeline shifts later.
 	const std::filesystem::path hour = dir.path() / "hour.aaf";
 	app.call("project.set", {{"startTime", 3600.0}});
 	app.call("aafFile.export", {{"file", hour.u8string()}, {"tracks", Json::array({track.at("track").at("id")})}});
@@ -1363,10 +1364,11 @@ TEST_CASE("File > Export > AAF and File > Import > AAF go through their options 
 	choose(hour, "#import-current-project");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
 	click(app, "#aaf-import-ok");
-	REQUIRE(app.waitUntil(
-		[&] { return text("#aaf-import-message").find("before the project's start") != std::string::npos; }));
-	click(app, "#aaf-import-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+	project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 6);
+	CHECK(std::abs(project.at("startTime").get<double>() - 3601.0) < 1e-6);
+	CHECK(project.at("audioEvents")[5].at("position") == 0);
 
 	// Into a new project, after the question about the unsaved changes, there is no position to choose.
 	choose(file, "#import-new-project");

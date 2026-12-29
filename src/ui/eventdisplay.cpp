@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -946,6 +947,23 @@ namespace gnubase::ui
 			}
 			m_end = std::max(m_end, end);
 		};
+		// Video events (#198) are only drawn for now, until the event commands can edit them: their span and name on
+		// the video track's lane and their block in a folder's data, but not the selection or the folder parts.
+		const auto drawVideoEvent = [&](const Json& event, double start, double end)
+		{
+			const auto track = event.at("track").get<uint64_t>();
+			const TimeSpan span{start, end - start, colorOf(event)};
+			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
+				if (const auto lane = lanes.find(folder); lane != lanes.end() &&
+					(m_folderMode == "always" || (m_folderMode == "hideWhenExpanded" && folded.count(folder) != 0)))
+					m_folderData[lane->second].events.push_back(span);
+			if (const auto lane = lanes.find(track); lane != lanes.end())
+			{
+				m_tracks[lane->second].events.push_back(span);
+				m_trackNames[lane->second].names.push_back({start, end - start, nameOf(event), 0, false});
+			}
+			m_end = std::max(m_end, end);
+		};
 		// Audio parts (#471) show as parts; their events only as the waveforms within them, in the part's color
 		// (#1312).
 		using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
@@ -1288,6 +1306,28 @@ namespace gnubase::ui
 				m_trackContents[lane->second].parts.push_back(contents);
 			if (const std::optional<size_t> taken = takeLane(part))
 				m_trackContents[*taken].parts.push_back(contents);
+		}
+		// Video events (#198): a block on the video track, named after its media file; they can't be selected or
+		// edited yet. The pictures themselves come when a codec library decodes them.
+		const Json videoEvents = project.value("videoEvents", Json::array());
+		std::set<uint64_t> videoMedia;
+		for (const Json& item : videoEvents)
+			videoMedia.insert(item.at("media").get<uint64_t>());
+		std::map<uint64_t, std::string> videoMediaNames;
+		if (!videoMedia.empty())
+			for (const Json& poolEntry : project.at("media"))
+				if (const auto id = poolEntry.at("id").get<uint64_t>(); videoMedia.count(id) != 0)
+					videoMediaNames[id] =
+						std::filesystem::u8path(poolEntry.at("path").get<std::string>()).filename().u8string();
+		for (const Json& item : videoEvents)
+		{
+			Json event = item;
+			event["name"] = videoMediaNames[item.at("media").get<uint64_t>()];
+			event["color"] = nullptr;
+			const auto track = event.at("track").get<uint64_t>();
+			const double start = seconds(event.at("position").get<int64_t>(), linear[track]);
+			const double end = seconds(event.at("end").get<int64_t>(), linear[track]);
+			drawVideoEvent(event, start, end);
 		}
 		for (std::vector<EventLanes::Lane>* list : {&m_tracks, &m_folderData})
 			for (EventLanes::Lane& lane : *list)
@@ -1795,6 +1835,17 @@ namespace gnubase::ui
 	{
 		TimelineView view = m_view;
 		view.top = top;
+		setView(view);
+	}
+
+	void EventDisplay::setLinkedRange(double start, double length)
+	{
+		const double width = this->width();
+		if (!(width > 0.0) || !(length > 0.0))
+			return;
+		TimelineView view = m_view;
+		view.start = start;
+		view.scale = std::clamp(length / width, g_minScale, g_maxScale);
 		setView(view);
 	}
 
