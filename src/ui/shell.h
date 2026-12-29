@@ -130,7 +130,8 @@ namespace gnubase::ui
 		// Where a drag from the source window released at x, y in its pixels lands: the window it was dropped on and
 		// the point there, in that window's pixels. On a window system that doesn't know where its windows are (native
 		// Wayland), the window the window system handed the drop to, or the source window; elsewhere the topmost open
-		// window that contains the release, mapped with windowPoint. Null if no window contains it.
+		// window that contains the release, mapped with windowPoint, leaving out a window whose point is covered
+		// (WindowSystem::covered). Null if no such window contains it.
 		std::optional<std::pair<WindowId, Point>> dropTarget(WindowId source, float x, float y) const;
 
 		// Where the window system doesn't know window positions, asks handler whether the drag that just left the

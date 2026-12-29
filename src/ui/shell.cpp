@@ -217,6 +217,19 @@ namespace gnubase::ui
 				return std::nullopt;
 			return std::make_pair(source, at);
 		}
+		std::optional<Rect> dropArea;
+		const auto sourceWindow = m_open.find(source);
+		if (sourceWindow != m_open.end())
+		{
+			const Rect bounds = m_windows.bounds(source);
+			const Size pixels = sourceWindow->second->pixelSize();
+			if (bounds.width > 0 && bounds.height > 0 && pixels.width > 0 && pixels.height > 0)
+			{
+				const double screenX = bounds.x + (static_cast<double>(x) * bounds.width / pixels.width);
+				const double screenY = bounds.y + (static_cast<double>(y) * bounds.height / pixels.height);
+				dropArea = Rect{static_cast<int>(std::floor(screenX)), static_cast<int>(std::floor(screenY)), 1, 1};
+			}
+		}
 		for (auto it = m_focusOrder.rbegin(); it != m_focusOrder.rend(); ++it)
 		{
 			const auto found = m_open.find(*it);
@@ -228,6 +241,8 @@ namespace gnubase::ui
 			const std::optional<Rml::Vector2f> point = windowPoint(source, *it, x, y);
 			if (!point || point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(size.width) ||
 				point->y >= static_cast<float>(size.height))
+				continue;
+			if (dropArea && m_windows.covered(*it, *dropArea))
 				continue;
 			return std::make_pair(*it, Point{static_cast<int>(point->x), static_cast<int>(point->y)});
 		}

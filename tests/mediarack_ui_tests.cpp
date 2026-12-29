@@ -1467,3 +1467,53 @@ TEST_CASE("an effect dropped on a mixer window overlapping the track list become
 	REQUIRE(f.app.waitUntil([&] { return f.project().at("tracks").size() == tracks + 1; }));
 	CHECK(f.insertsOf(audio).size() == 1);
 }
+
+TEST_CASE("an effect dropped over the track list under a minimized mixer window adds an effect track", "[ui]")
+{
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	f.app.keys().run("window.mixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId mixer = f.app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip, mixer).empty(); }));
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("mixer1", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]", mixer).empty(); }));
+	const std::string effectName = f.findEffect();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+
+	// Put the mixer window over the project window so that its Sends section lies where the track list is.
+	const ui::WindowId project = f.app.main().id();
+	const Json list = f.elements("#track-list").at(0).at("box");
+	const ui::Point inProject{list.at("x").get<int>() + 20, list.at("y").get<int>() + 20};
+	const ui::Point inMixer = f.pointIn(strip + " [section=sends]", mixer);
+	const ui::Rect projectBounds = f.app.shell().bounds(project);
+	const ui::Size projectPixels = f.app.main().pixelSize();
+	const double screenX =
+		projectBounds.x + (static_cast<double>(inProject.x) * projectBounds.width / projectPixels.width);
+	const double screenY =
+		projectBounds.y + (static_cast<double>(inProject.y) * projectBounds.height / projectPixels.height);
+	const ui::Rect mixerBounds = f.app.shell().bounds(mixer);
+	const ui::Size mixerPixels = f.app.shell().find(mixer)->pixelSize();
+	ui::Rect placed = mixerBounds;
+	placed.x = static_cast<int>(
+		std::lround(screenX - (inMixer.x * static_cast<double>(mixerBounds.width) / mixerPixels.width)));
+	placed.y = static_cast<int>(
+		std::lround(screenY - (inMixer.y * static_cast<double>(mixerBounds.height) / mixerPixels.height)));
+	f.app.shell().setBounds(mixer, placed);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().raise(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().minimize(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	const size_t tracks = f.project().at("tracks").size();
+	f.dropAt(effectName, {"", 0, inProject});
+	REQUIRE(f.app.waitUntil([&] { return f.project().at("tracks").size() == tracks + 1; }));
+	CHECK(f.insertsOf(audio).empty());
+}
