@@ -1174,6 +1174,13 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 	step("modulator.remove", {{"modulator", track.modulator}});
 	CHECK(states.back().at(0).at("connections").size() == 1); // the one to its frequency went along
 	step("modulator.disconnect", {{"connection", connections.at(0).at("id")}});
+	// Assign to Modulator > Add Modulator (p. 1072): a new one with its connection, in one step.
+	const Json assigned = step("modulator.add",
+		{{"track", track.track}, {"type", "random"},
+			{"connections", Json::array({{{"target", {{"type", "pan"}}}, {"depth", 0.5}}})}});
+	CHECK(assigned.at("modulator") == states.back().back());
+	CHECK(states.back().back().at("connections").at(0).at("target") == Json{{"type", "pan"}});
+	CHECK(states.back().back().at("connections").at(0).at("depth") == 0.5);
 	step("modulator.remove", {{"track", track.track}});
 	CHECK(states.back().empty());
 	CHECK(announced == static_cast<int>(states.size()) - 1);
@@ -1361,6 +1368,15 @@ TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")
 		run(track.client, "modulator.add", {{"track", other}, {"type", "lfo"}}).at("modulator").at("id");
 	refused("modulator.add", {{"track", midi}, {"type", "lfo"}}, "audio channel");
 	refused("modulator.add", {{"track", track.track}, {"type", "wobble"}}, "wobble");
+	// With a refused connection, after one that is taken, it adds nothing (Assign to Modulator > Add Modulator).
+	const Json before = track.list();
+	const Json position = run(track.client, "history.get").at("position");
+	refused("modulator.add",
+		{{"track", track.track}, {"type", "random"},
+			{"connections", Json::array({{{"target", {{"type", "pan"}}}}, {{"target", {{"type", "mute"}}}}})}},
+		"target.type");
+	CHECK(track.list() == before);
+	CHECK(run(track.client, "history.get").at("position") == position);
 	refused("modulator.set", {{"modulator", track.modulator}, {"parameters", {{"frequency", 100.0}}}}, "frequency");
 	refused("modulator.set", {{"modulator", track.modulator}, {"parameters", {{"speed", 1.0}}}}, "speed");
 	refused("modulator.set", {{"modulator", track.modulator}, {"nodes", Json::array()}}, "shaper");

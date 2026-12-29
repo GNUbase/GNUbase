@@ -3,6 +3,8 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/modulation.h"
+#include "ui/modulationconnections.h"
 #include "ui/pluginproblems.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -15,6 +17,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Rml
@@ -61,6 +64,10 @@ namespace gnubase::ui
 		void show(const engine::Json& project, const engine::Json& channel, Rml::Element& container, uint64_t read);
 		// Closes the open control panels.
 		void closePanels() { m_openPanels.clear(); }
+		// Shows a slot's control panel, e.g. for Open Destination of a modulation connection.
+		void openPanel(uint64_t slot);
+		// What the modulation connections of the control panels open.
+		void setModulatorActions(ModulatorActions actions) { m_modulatorActions = std::move(actions); }
 		// For a parameter context menu outside the rack (the inspector's MIDI effects): sets what the quick control
 		// items add and turns the slot items off.
 		void setParameterMenu(uint64_t track, const engine::Json& target, const std::string& name);
@@ -149,6 +156,8 @@ namespace gnubase::ui
 			const std::vector<const engine::Json*>& parameters, uint64_t read);
 		// Those of the open panels whose channel's playing values the last automation.values changed.
 		void showPlaying();
+		// The modulation connections of the slot's control panel (#187), made anew with the panel.
+		void showModulation(Rml::Element& panel, uint64_t channel, uint64_t slot);
 		std::string panelRml(
 			const std::string& slot, const std::vector<const engine::Json*>& parameters, bool hosted, bool settingsB);
 		static std::string panelKey(const std::string& pluginId, const engine::Json* builtinPlugin, bool hosted,
@@ -203,6 +212,9 @@ namespace gnubase::ui
 		uint64_t m_dragSlot = 0; // the effect being dragged to another slot
 		engine::Json m_menuParameter;
 		std::string m_menuName;
+		std::unique_ptr<ModulatorMenu> m_modulatorMenu; // in m_insertMenu
+		ModulatorActions m_modulatorActions;
+		std::map<uint64_t, std::unique_ptr<ModulationConnections>> m_modulation; // of the open panels, by slot
 		std::set<uint64_t> m_openPanels;
 		std::set<uint64_t> m_openEditors;          // the slots whose plugin's own editor is open
 		std::map<uint64_t, uint64_t> m_editorJobs; // the plugin.openEditor jobs this rack started, and their slots
