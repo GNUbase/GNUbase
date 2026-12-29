@@ -32,8 +32,10 @@ namespace gnubase::engine
 	// What the project's synchronization destinations send (reference manual pp. 1510-1511), for the generator.
 	struct SyncOptions
 	{
-		bool alwaysSendStart = false; // Start instead of Continue where playback starts after the project start
-		bool clockInStop = false;     // MIDI clock goes on, at the cursor's tempo, while the transport stands
+		bool alwaysSendStart = false;     // Start instead of Continue where playback starts after the project start
+		bool clockInStop = false;         // MIDI clock goes on, at the cursor's tempo, while the transport stands
+		bool clockFollowsPosition = true; // MIDI Clock Follows Project Position: the Song Position Pointer follows
+		bool mtcFollowsTime = true;       // MIDI Timecode Follows Project Time: MTC carries the project's time
 	};
 
 	// MIDI clock and MIDI timecode (quarter frames) for one block, at the frames they fall on. Audio thread; nothing
@@ -59,23 +61,27 @@ namespace gnubase::engine
 
 		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
 		// position if it ran — and if the cursor moved while stopped, so that a locate positions a receiver that
-		// stands still — and the next block that plays starts the clock and MTC afresh.
-		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+		// stands still — and the next block that plays starts the clock and MTC afresh. With options.mtcFollowsTime
+		// off, mtc() gets no full frame.
+		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime,
+			SyncOptions options = {}) noexcept;
 
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
 			const SyncOptions& options) noexcept;
 		void playMtc(
 			const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+		void playMtcFree(uint32_t frames, double sampleRate, time::FrameRate rate) noexcept;
 
 		audio::MidiBuffer m_clock;
 		audio::MidiBuffer m_mtc;
 		bool m_clockRunning = false;
-		int64_t m_clockNext = 0;  // the position the clock's playback goes on from
-		int64_t m_clockTick = 0;  // the next clock, in 24ths of a quarter note
-		int64_t m_clockFirst = 0; // the clock that follows the song position
-		int64_t m_clockAt = 0;    // the samples m_clockTick fell on in the last block
-		double m_stopPhase = 0.0; // while stopped: samples to the next clock
+		bool m_clockStarted = false; // a Start or Continue went out: with no position following, the receiver's place
+		int64_t m_clockNext = 0;     // the position the clock's playback goes on from
+		int64_t m_clockTick = 0;     // the next clock, in 24ths of a quarter note
+		int64_t m_clockFirst = 0;    // the clock that follows the song position
+		int64_t m_clockAt = 0;       // the samples m_clockTick fell on in the last block
+		double m_stopPhase = 0.0;    // while stopped: samples to the next clock
 		bool m_mtcRunning = false;
 		int64_t m_mtcNext = 0;      // the position MTC goes on from
 		int64_t m_quarterFrame = 0; // the next quarter frame, counted from timecode zero
@@ -83,6 +89,8 @@ namespace gnubase::engine
 		int64_t m_mtcAt = 0;        // the samples m_quarterFrame fell on in the last block
 		time::FrameRate m_mtcRate;  // the frame rate MTC runs at
 		int64_t m_stoppedAt = -1;   // the cursor while stopped, -1 while playing: a locate there sends the full frame
+		int64_t m_freeSamples = 0;  // free-running MTC: samples played since playback started
+		int64_t m_freeQuarter = 0;  // free-running MTC: the next quarter frame from 00:00:00:00
 	};
 
 	// The project synchronization setup (reference manual pp. 1507-1512): sync.get and sync.set, the generator that
@@ -186,8 +194,10 @@ namespace gnubase::engine
 		// Record Strobe and Record Exit start and end recording, Write and Masked Write arm the audio tracks, and Read
 		// is answered with the position.
 		void applyMachineCommand(CommandContext& context, uint8_t command, const std::vector<uint8_t>& data);
-		// A response of the machine: its timecode, for the MMC Master Panel.
+		// A response of the machine: its timecode, motion state and record status, for the MMC Master Panel.
 		void applyMachineResponse(CommandContext& context, const std::vector<uint8_t>& message);
+		// Forgets what the machine answered: it is gone or no longer polled.
+		void clearMachineAnswer();
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
 		// Returns whether the output took it.
 		bool mmcSend(const audio::MidiMessage& message);
@@ -229,6 +239,9 @@ namespace gnubase::engine
 		std::atomic<bool> m_machineOnline{false};                // the cue thread polls the machine
 		std::chrono::steady_clock::time_point m_machinePolled;   // cue thread
 		std::chrono::steady_clock::time_point m_machineAnswered; // the last response
-		std::string m_machineTimecode;                           // empty while the machine doesn't answer
+		bool m_machineConnected = false;                         // it answered within the timeout
+		std::string m_machineTimecode;                           // empty while it didn't answer with one
+		std::string m_machineMotion;                             // its Motion Control Tally state, empty while none
+		bool m_machineRecording = false;                         // its Record Status: recording is on
 	};
 }

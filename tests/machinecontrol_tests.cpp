@@ -209,7 +209,7 @@ TEST_CASE("Track Record Ready arms the audio tracks, and Read gets the position"
 		});
 	run(client, "sync.set", {{"machineControlInput", {{"output", "dummy/out/Other"}}}});
 	run(client, "transport.locate", {{"position", 480000 + (3 * 1920) + 480}}); // 00:00:10:03 and a quarter at 25 fps
-	Setup::send(*deck, Setup::mmc(127, {0x42, 0x02, 0x48, 0x01}));
+	Setup::send(*deck, Setup::mmc(127, {0x42, 0x02, 0x02, 0x01}));
 	CHECK(setup.wait(
 		[&]
 		{
@@ -218,6 +218,51 @@ TEST_CASE("Track Record Ready arms the audio tracks, and Read gets the position"
 		}));
 	const std::scoped_lock lock(mutex);
 	CHECK(sent == std::vector<std::vector<uint8_t>>{Setup::mmc(42, {0x01, 0x20, 0x00, 0x0A, 0x03, 0x19}, 0x07)});
+}
+
+TEST_CASE("Read answers with GNUbase's motion state and record status", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	std::vector<std::vector<uint8_t>> sent;
+	std::mutex mutex;
+	const std::unique_ptr<gnubase::midi::Input> other = setup.backend->openInput("Other",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			const std::scoped_lock lock(mutex);
+			sent.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	run(client, "sync.set", {{"machineControlInput", {{"output", "dummy/out/Other"}}}});
+	const auto answered = [&](size_t count)
+	{
+		return setup.wait(
+			[&]
+			{
+				const std::scoped_lock lock(mutex);
+				return sent.size() == count;
+			});
+	};
+	// Stopped: Motion Control Tally (48) with state Stop (01), no process (7F) and both successes achieved (11);
+	// Record Status (4D) with activity none (00); and the Selected Time Code (01) 00:00:00:00 at 25 fps.
+	Setup::send(*deck, Setup::mmc(42, {0x42, 0x03, 0x48, 0x4D, 0x01}));
+	REQUIRE(answered(1));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(sent[0] ==
+			Setup::mmc(42, {0x48, 0x03, 0x01, 0x7F, 0x11, 0x4D, 0x01, 0x00, 0x01, 0x20, 0x00, 0x00, 0x00, 0x00}, 0x07));
+	}
+	// Playing and recording: Play (02) and activity recording (01).
+	Setup::send(*deck, Setup::mmc(42, {0x02}));
+	REQUIRE(setup.wait([&] { return setup.playing(); }));
+	Setup::send(*deck, Setup::mmc(42, {0x06}));
+	REQUIRE(setup.wait([&] { return run(client, "transport.get").at("recording").get<bool>(); }));
+	Setup::send(*deck, Setup::mmc(42, {0x42, 0x02, 0x48, 0x4D}));
+	REQUIRE(answered(2));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(sent[1] == Setup::mmc(42, {0x48, 0x03, 0x02, 0x7F, 0x11, 0x4D, 0x01, 0x01}, 0x07));
+	}
 }
 
 TEST_CASE("Track Record Ready sets each track alone in a link group that links record enable", "[integration]")
@@ -272,7 +317,7 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 			sent.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
 		});
 	// What the machine got since the last call, without the polls for its timecode.
-	const std::vector<uint8_t> poll = Setup::mmc(7, {0x42, 0x01, 0x01});
+	const std::vector<uint8_t> poll = Setup::mmc(7, {0x42, 0x03, 0x01, 0x48, 0x4D});
 	const auto taken = [&]
 	{
 		const std::scoped_lock lock(mutex);
@@ -282,7 +327,8 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 				commands.push_back(std::move(message));
 		return commands;
 	};
-	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"armed", Json::array()}};
+	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"motion", nullptr},
+		{"recording", false}, {"armed", Json::array()}};
 	CHECK(run(client, "sync.machine") == off);
 	CHECK_THAT(client.call("sync.setMachine", {{"online", true}}).error, ContainsSubstring("not connected"));
 	CHECK_THAT(client.call("sync.setMachine", {{"armed", {"1"}}}).error, ContainsSubstring("not connected"));
@@ -321,7 +367,8 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 		}));
 	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
 	Setup::send(*deck, Setup::mmc(8, {0x01, 0x20, 0x00, 0x01, 0x02, 0x00}, 0x07));
-	Setup::send(*deck, Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00}, 0x07));
+	Setup::send(*deck,
+		Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00, 0x48, 0x03, 0x02, 0x7F, 0x11, 0x4D, 0x01, 0x01}, 0x07));
 	run(client, "audio.render", {{"frames", 3 * 4096}});
 	const Json changed = gnubase::test::waitForEvent(client, "sync.machineChanged",
 		[](const Json& data)
@@ -329,9 +376,19 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 			return data.at("connected") == true;
 		}).value_or(off);
 	CHECK(changed.at("timecode") == "01:02:03:04");
+	CHECK(changed.at("motion") == "play");
+	CHECK(changed.at("recording") == true);
+	// A later response with only the motion tally and record status changes those and keeps the timecode.
+	Setup::send(*deck, Setup::mmc(7, {0x48, 0x03, 0x01, 0x7F, 0x11, 0x4D, 0x01, 0x00}, 0x07));
+	run(client, "audio.render", {{"frames", 3 * 4096}});
+	CHECK(run(client, "sync.machine").at("timecode") == "01:02:03:04");
+	CHECK(run(client, "sync.machine").at("motion") == "stop");
+	CHECK(run(client, "sync.machine").at("recording") == false);
 	// Without an answer for a second it is gone.
 	CHECK(setup.wait([&] { return run(client, "sync.machine").at("connected") == false; }));
 	CHECK(run(client, "sync.machine").at("online") == true);
+	CHECK(run(client, "sync.machine").at("motion") == nullptr);
+	CHECK(run(client, "sync.machine").at("recording") == false);
 
 	// Fewer tracks disarm those beyond them, and another device ID is another machine.
 	run(client, "sync.setMachine", {{"armed", {"2", "9"}}});
@@ -370,7 +427,8 @@ TEST_CASE("the MMC Master Panel's machine is offline once its output is gone", "
 	{
 	}
 	setup.backend->removeLoopback("Other"); // within the second that an answer counts
-	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"armed", Json::array()}};
+	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"motion", nullptr},
+		{"recording", false}, {"armed", Json::array()}};
 	CHECK(setup.wait([&] { return run(client, "sync.machine").at("online") == false; }));
 	CHECK(run(client, "sync.machine") == off);
 	CHECK(gnubase::test::waitForEvent(

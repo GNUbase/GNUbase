@@ -17,22 +17,28 @@ they open as a track's port does and wait for a port that isn't connected. The s
   arranger mode), the ports get Stop (`FC`) if the clock ran, the Song Position Pointer (`F2`) of the next sixteenth
   note, and Continue (`FB`), or Start (`FA`) from the project start. The clock (`F8`) then ticks 24 times per quarter
   note from that sixteenth on, at the samples the project's tempo map puts them, ramps included. Where playback stops
-  they get Stop. The receiver's first clock after Start or Continue is the pointer's position, as the MIDI
-  specification has it, so a start between sixteenths waits for the next one. MIDI clock always follows the project
-  position (MIDI Clock Follows Project Position).
+  they get Stop. The receiver's first clock after Start or Continue is the pointer's position, as the MIDI specification
+  has it, so a start between sixteenths waits for the next one.
+- **MIDI Clock Follows Project Position** (`midiClock.followsProjectPosition`, default true): with it on, MIDI clock
+  follows the project position as above; with it off, the ports get no Song Position Pointer, the first start is Start
+  and later starts Continue (or Start with Always Send Start Message), and a locate or cycle while playing sends
+  nothing: the clock ticks on at the tempo at the new position.
 - **Always Send Start Message** (`midiClock.alwaysSendStart`): Start instead of Continue, for devices that don't know
   Continue.
-- **Send MIDI Clock in Stop Mode** (`midiClock.sendInStop`): while the transport stands, the clock runs on at the
-  tempo at the cursor, for arpeggiators and loop generators.
+- **Send MIDI Clock in Stop Mode** (`midiClock.sendInStop`): while the transport stands, the clock runs on at the tempo
+  at the cursor, for arpeggiators and loop generators.
 - **MIDI Timecode Destinations** (`mtc.ports`): quarter frames (`F1`), four per frame, while playing, at the project
   setup's frame rate and from its start time on ([project-setup.md](project-setup.md)). MTC counts 24, 25, 30 drop and
-  30 frames: 23.976 goes as 24, 24.975 as 25, 29.97 as 30 (drop-frame as 30 drop), 50, 59.94 and 60 as 25 and 30, at
-  the pulled-down speed where the rate has it. After a start or a jump the ports first get MTC's full-frame SysEx
+  30 frames: 23.976 goes as 24, 24.975 as 25, 29.97 as 30 (drop-frame as 30 drop), 50, 59.94 and 60 as 25 and 30, at the
+  pulled-down speed where the rate has it. After a start or a jump the ports first get MTC's full-frame SysEx
   (`F0 7F 7F 01 01` hours minutes seconds frames `F7`, the frame rate in the hours byte's bits 5-6), which positions a
   receiver that stands still, and then the quarter frames of the next full timecode (8 quarter frames, 2 frames), so a
   receiver never mixes two positions; a time before 00:00:00:00 waits for it. Where playback stops, and where the
   cursor moves while stopped, the ports get the full frame of that position, which positions a receiver that stands
-  still. MIDI timecode always follows the project time.
+  still.
+- **MIDI Timecode Follows Project Time** (`mtc.followsProjectTime`, default true): with it on, MTC carries the project's
+  time as above; with it off, MTC counts from 00:00:00:00 when playback starts, ignores the project's start time and
+  locates while playing, and sends no full frames: every playback starts it at zero.
 - **Machine Control Output Settings** (`machineControl`, pp. 1512-1513): with **MMC Master Active** (`active`) on and
   external sync on, the transport commands go to the machine control output (`output`, a MIDI output port key) as MIDI
   machine control SysEx (`F0 7F <deviceId> 06 ... F7`) to the machine of `deviceId` (0 to 127, 127 for all): a locate to
@@ -146,10 +152,12 @@ punch in and out as the transport's record command does — recording starts, pl
 leaves playback running. Write (`40`) and Masked Write (`41`) of the Track Record Ready field (`4F`) set the record
 enable of the audio tracks: the master's track 1 is the project's first audio track, and so on in the track list's
 order; tracks whose bytes a Write leaves out are off, and a Masked Write changes only the bits of its mask. Each track
-is set alone, also in a link group that links record enable. Read (`42`) of the Selected Time Code (`01`) is answered
-(`F0 7F <deviceId> 07 01` hours minutes seconds frames subframes `F7`) with the position. A command the transport
-refuses (a locked recording, say) is logged and otherwise left alone. The other commands have no transport equivalent
-here and are ignored.
+is set alone, also in a link group that links record enable. Read (`42`) is answered with the fields asked for, in one
+response in the order asked: the Selected Time Code (`01`) as `F0 7F <deviceId> 07 01` hours minutes seconds frames
+subframes `F7`; the Motion Control Tally (`48`, three bytes: state Stop `01` or Play `02`, process none `7F` and both
+successes achieved `11`); and the Record Status (`4D`, one byte: activity `01` while recording, `00` otherwise). A
+command the transport refuses (a locked recording, say) is logged and otherwise left alone. The other commands have no
+transport equivalent here and are ignored.
 
 ## The MMC Master Panel
 
@@ -159,13 +167,15 @@ it, and `sync.machineChanged` announces every change.
 
 - **1, 2, 3, 4** ... and **A1, A2, TC, VD** (`armed`): the machine's tracks armed for recording, as many audio tracks as
   `machineControl.tracks` says, the two auxiliary tracks, timecode and video. A change sends MMC's Write of the Track
-  Record Ready field with the bitmap of all of them, and so does a smaller `machineControl.tracks` that leaves an
-  armed one out.
+  Record Ready field with the bitmap of all of them, and so does a smaller `machineControl.tracks` that leaves an armed
+  one out.
 - **Online** (`online`): the transport buttons work, which send Rewind (`05`), Fast Forward (`04`), Stop (`01`), Play
   (`02`) and Record Strobe (`06`) with `sync.machineCommand`. While it is online and the audio device runs, the cue
-  thread has the machine asked for its Selected Time Code five times a second (`sync.pollMachine`), and its answers at
-  `machineControl.input` are the panel's time display (`timecode`). Offline there, or after a second without an answer,
-  it shows Offline (`connected` false). An output that disappears switches it offline.
+  thread has the machine asked five times a second for its timecode, motion state and record status (Read of `01`, `48`
+  and `4D`, `sync.pollMachine`), and its answers at `machineControl.input` are the panel's time display (`timecode`),
+  motion state (`motion`: stop, play, fastForward, rewind, pause, eject, variablePlay, search, shuttle or step) and
+  record status (`recording`). Offline there, or after a second without an answer, it shows Offline (`connected` false)
+  with no motion state or record status. An output that disappears switches it offline.
 
 Online and the armed tracks last until GNUbase quits or the output or the device ID changes, which is another machine.
 
@@ -177,11 +187,11 @@ Online and the armed tracks last until GNUbase quits or the output or the device
   counts at once, and Transport Start/Stop tests the system. A value the engine refuses goes back to the one before,
   with the reason below. A chosen port that isn't connected stays in the lists.
 - **The transport bar's External Sync section**, hidden by default as the transport panel's is, has Sync (Activate
-  External Sync), the status and the gear. The status is Waiting until playback locks, then Lock and the frame rate
-  (p. 1514). Transport > Activate External Sync (`sync.toggleExternal`) is the same switch.
-- **The MMC Master Panel** (`resources/ui/mmc-master.rml`): Studio > More Options > MMC Master Panel (`window.mmcMaster`)
-  opens or closes it, in a window of its own that workspaces keep. What the engine refuses, such as an output that isn't
-  connected, shows at the bottom.
+  External Sync), the status and the gear. The status is Waiting until playback locks, then Lock and the frame rate (p.
+  1514). Transport > Activate External Sync (`sync.toggleExternal`) is the same switch.
+- **The MMC Master Panel** (`resources/ui/mmc-master.rml`): Studio > More Options > MMC Master Panel
+  (`window.mmcMaster`) opens or closes it, in a window of its own that workspaces keep; it shows the machine's timecode,
+  motion state and record status. What the engine refuses, such as an output that isn't connected, shows at the bottom.
 
 ## Timing
 
@@ -210,9 +220,6 @@ full frame on the timecode input positions the follower, and MMC on the machine 
 
 - The Sources page's other timecode sources: the ASIO positioning protocol (which needs hardware to check), and system
   link beyond what [Ableton Link](link.md) does.
-- Of what an MMC master can read, only the Selected Time Code is answered, and the MMC Master Panel shows no more of its
-  machine, such as its motion state.
-- MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 
 ## Tests
 
@@ -237,28 +244,29 @@ the cycle's jumps and stops when the timecode drops out. `tests/transport_tests.
 punch in starts where following moves playback past it.
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
-Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC's
-quarter frames from a full timecode on, and its full-frame SysEx on a start, a jump and a stop, with the frame rate
-code in the hours byte; `sync.set` playing both to
-dummy loopback ports through the dummy device, at the frames' times, emitting `sync.changed` and refusing a port listed
-twice; the setup after a restart, and without values that don't fit;
-and a port change while playing, which stops the old port and starts the new one with the song position. MMC master:
-`sync.set`'s `machineControl` and what it refuses, and the locate, play, stop and record SysEx that the transport
-commands send to the machine control output, with Play waiting for the timecode the machine then sends and locking to
-it, and nothing sent without MMC master active. Also: the locate command's `44 06 01` form with the subframes; play
-sent and playback started at once with the timecode source internal; a record from stop that starts recording where
-the timecode locks, and a Re-Record that records again where it locks; the record's locate at the left locator with
-`recordStart` `leftLocator`; a locate while stopped sending the full frame; play refused with the reason when
-the machine control output is missing or gone; the waiting record counted in `transport.get`'s `recordWaiting`,
-cancelled by `transport.toggle` with record, and off when MMC master no longer waits or another project opens; a
-Re-Record refused with the output gone that keeps the running recording; and a record with the source internal and
-no output refused as a play is. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the UMP type-3 packets a SysEx
-becomes, carrying only the bytes between the `F0` and the `F7`, and `midi::SysexInput`, which assembles the type-3
-data packets an input receives back into whole messages, complete or in start-continue-end chunks. `tests/sysex_tests.cpp`
-checks `midi::SysexStream`, the raw-byte assembly WinMM's and JACK's inputs use: whole in one chunk, split over
-chunks with only the `F7` ending a message, one that doesn't fit a message dropped with the rest of it up to its `F7`,
-a chunk that begins in the middle of one dropped the same way, an `F0` always starting a new message after an unfinished
-one — short or too long — and an abort when another status byte ends it.
+Always Send Start Message, at a cycle's jump, with Stop, in stop mode, after a faster and a slower tempo, and with MIDI
+Clock Follows Project Position off (no song position pointer, Start at the receiver's start, Continue after a stop, and
+nothing sent on a locate while playing); MTC's quarter frames from a full timecode on, its full-frame SysEx on a start,
+a jump and a stop, with the frame rate code in the hours byte, and with MIDI Timecode Follows Project Time off (counts
+from 00:00:00:00 when playback starts, no full frames, locates ignored); `sync.set` playing both to dummy loopback ports
+through the dummy device, at the frames' times, emitting `sync.changed` and refusing a port listed twice; the setup
+after a restart, and without values that don't fit; and a port change while playing, which stops the old port and starts
+the new one with the song position. MMC master: `sync.set`'s `machineControl` and what it refuses, and the locate,
+play, stop and record SysEx that the transport commands send to the machine control output, with Play waiting for the
+timecode the machine then sends and locking to it, and nothing sent without MMC master active. Also: the locate
+command's `44 06 01` form with the subframes; play sent and playback started at once with the timecode source internal;
+a record from stop that starts recording where the timecode locks, and a Re-Record that records again where it locks;
+the record's locate at the left locator with `recordStart` `leftLocator`; a locate while stopped sending the full
+frame; play refused with the reason when the machine control output is missing or gone; the waiting record counted in
+`transport.get`'s `recordWaiting`, cancelled by `transport.toggle` with record, and off when MMC master no longer
+waits or another project opens; a Re-Record refused with the output gone that keeps the running recording; and a record
+with the source internal and no output refused as a play is. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the
+UMP type-3 packets a SysEx becomes, carrying only the bytes between the `F0` and the `F7`, and `midi::SysexInput`,
+which assembles the type-3 data packets an input receives back into whole messages, complete or in start-continue-end
+chunks. `tests/sysex_tests.cpp` checks `midi::SysexStream`, the raw-byte assembly WinMM's and JACK's inputs use: whole
+in one chunk, split over chunks with only the `F7` ending a message, one that doesn't fit a message dropped with the
+rest of it up to its `F7`, a chunk that begins in the middle of one dropped the same way, an `F0` always starting a new
+message after an unfinished one — short or too long — and an abort when another status byte ends it.
 
 `tests/ltc_tests.cpp` makes LTC as audio: `LtcReader` at every frame rate and at 44.1 to 192 kHz, with the sample each
 frame ends at, from a tape that is noisy, rounded, quiet, upside down and off speed, nothing from noise and silence, and
@@ -267,18 +275,19 @@ slow tape, and stopped when it ends; a tape that ends before the start time or d
 read with the device at another sample rate than the project; and `sync.set` with `timecode` `ltc` following a file that
 is auditioned into the dummy device's loopback at the second input, to the sample.
 
-`tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControlInput`), sent to
-a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the transport, the
+`tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControlInput`), sent
+to a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the transport, the
 locate moves the cursor to the timecode's position at the project's frame rate, start time and sample rate; a command
 for another device id, one from another input, and a locate that isn't the target-point form are ignored; Record Strobe
 and Record Exit start and end recording as `transport.record` does; Write and Masked Write arm the audio tracks, linked
-ones each alone, cut short messages and other fields do nothing, and Read gets the position; and without a machine
-control input, with MMC Slave Active off or at the port of the machine's responses nothing comes in. Also the MMC Master
-Panel's machine: the bytes of its armed tracks and commands, what is refused offline and without an output, its timecode
-from the polls' answers, gone after a second without one or with its output, fewer tracks, and another device ID
-starting afresh.
+ones each alone, cut short messages and other fields do nothing, Read gets the position, and Read of the Motion Control
+Tally and Record Status answers with the transport's motion state and whether it records; and without a machine control
+input, with MMC Slave Active off or at the port of the machine's responses nothing comes in. Also the MMC Master Panel's
+machine: the bytes of its armed tracks and commands, what is refused offline and without an output, its timecode, motion
+state and record status from the polls' answers, gone after a second without one or with its output, fewer tracks, and
+another device ID starting afresh.
 
-`tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
-shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and
-the Transport menu's switch. Also the audio input for LTC and the Machine Control page, and the MMC Master Panel against a
-machine on dummy loopback ports.
+`tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, the follows options, a refused number, Transport
+Start/Stop and what it shows when it opens again; the transport bar's Sync and its status while timecode comes in and
+drops out, Ctrl-click and the Transport menu's switch. Also the audio input for LTC and the Machine Control page, and
+the MMC Master Panel against a machine on dummy loopback ports, with its motion state and record status.

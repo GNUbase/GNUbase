@@ -87,6 +87,49 @@ namespace gnubase::engine
 			return (at + g_sixteenth - 1) / g_sixteenth;
 		}
 
+		// Adds MTC's quarter frame of the timecode at quarter to buffer.
+		void addMtcQuarter(
+			audio::MidiBuffer& buffer, uint32_t offset, int64_t quarter, time::FrameRate counted, int code) noexcept
+		{
+			const int64_t piece = quarter % 8;
+			const time::Timecode timecode = time::fromFrameNumber((quarter - piece) / 4, counted);
+			const int hours = timecode.hours % 24;
+			const std::array<int, 8> values = {timecode.frames & 0xF, timecode.frames >> 4, timecode.seconds & 0xF,
+				timecode.seconds >> 4, timecode.minutes & 0xF, timecode.minutes >> 4, hours & 0xF,
+				(hours >> 4) | (code << 1)};
+			add(buffer, offset, 0xF1, 2, static_cast<uint8_t>((piece << 4) | values.at(static_cast<size_t>(piece))));
+		}
+
+		// The name of an MMC Motion Control Tally state, as sync.machine reports it, or no name for another code.
+		const char* motionStateName(uint8_t code) noexcept
+		{
+			switch (code)
+			{
+			case 0x01:
+				return "stop";
+			case 0x02:
+				return "play";
+			case 0x04:
+				return "fastForward";
+			case 0x05:
+				return "rewind";
+			case 0x09:
+				return "pause";
+			case 0x0A:
+				return "eject";
+			case 0x45:
+				return "variablePlay";
+			case 0x46:
+				return "search";
+			case 0x47:
+				return "shuttle";
+			case 0x48:
+				return "step";
+			default:
+				return nullptr;
+			}
+		}
+
 		constexpr auto g_machinePoll = std::chrono::milliseconds(200); // the machine is asked for its timecode
 		constexpr auto g_machineTimeout = std::chrono::seconds(1);     // no response for so long: it is gone
 
@@ -103,8 +146,10 @@ namespace gnubase::engine
 
 		Json defaultSettings()
 		{
-			return {{"midiClock", {{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false}}},
-				{"mtc", {{"ports", Json::array()}}},
+			return {{"midiClock",
+						{{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false},
+							{"followsProjectPosition", true}}},
+				{"mtc", {{"ports", Json::array()}, {"followsProjectTime", true}}},
 				{"machineControlInput", {{"active", false}, {"input", ""}, {"output", ""}, {"deviceId", 127}}},
 				{"machineControl",
 					{{"active", false}, {"input", ""}, {"output", ""}, {"deviceId", 127}, {"tracks", 4}}},
@@ -146,10 +191,12 @@ namespace gnubase::engine
 						 {{"type", "object"}, {"additionalProperties", false},
 							 {"properties",
 								 {{"ports", portsSchema()}, {"alwaysSendStart", {{"type", "boolean"}}},
-									 {"sendInStop", {{"type", "boolean"}}}}}}},
+									 {"sendInStop", {{"type", "boolean"}}},
+									 {"followsProjectPosition", {{"type", "boolean"}}}}}}},
 						{"mtc",
 							{{"type", "object"}, {"additionalProperties", false},
-								{"properties", {{"ports", portsSchema()}}}}},
+								{"properties",
+									{{"ports", portsSchema()}, {"followsProjectTime", {{"type", "boolean"}}}}}}},
 						{"machineControlInput",
 							{{"type", "object"}, {"additionalProperties", false},
 								{"properties",
@@ -182,19 +229,22 @@ namespace gnubase::engine
 	{
 	}
 
-	void SyncGenerator::stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept
+	void SyncGenerator::stop(
+		time::Samples position, double sampleRate, time::FrameRate rate, double startTime, SyncOptions options) noexcept
 	{
 		m_clock.clear();
 		m_mtc.clear();
 		if (m_clockRunning)
 			add(m_clock, 0, 0xFC); // Stop
 		// A cursor that moved while stopped gets the full frame too: it positions a receiver that stands still.
-		if (m_mtcRunning || (m_stoppedAt >= 0 && position != m_stoppedAt))
+		if (options.mtcFollowsTime && (m_mtcRunning || (m_stoppedAt >= 0 && position != m_stoppedAt)))
 			addMtcFull(m_mtc, 0, position, sampleRate, rate, startTime);
 		m_stoppedAt = position;
 		m_clockRunning = false;
 		m_mtcRunning = false;
 		m_stopPhase = 0.0;
+		m_freeSamples = 0;
+		m_freeQuarter = 0;
 	}
 
 	void SyncGenerator::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
@@ -203,7 +253,7 @@ namespace gnubase::engine
 		if (!transport.playing)
 		{
 			const double phase = m_stopPhase;
-			stop(transport.position, sampleRate, rate, startTime);
+			stop(transport.position, sampleRate, rate, startTime, options);
 			if (!options.clockInStop)
 				return;
 			const double interval = sampleRate * 60.0 / (std::max(transport.tempo, time::g_minBpm) * 24.0);
@@ -216,10 +266,13 @@ namespace gnubase::engine
 		m_mtc.clear();
 		m_stopPhase = 0.0;
 		m_stoppedAt = -1; // while playing, any stop position is a move from none
+		if (!options.mtcFollowsTime)
+			playMtcFree(frames, sampleRate, rate);
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			playClock(transport.segments[s], tempo, sampleRate, options);
-			playMtc(transport.segments[s], sampleRate, rate, startTime);
+			if (options.mtcFollowsTime)
+				playMtc(transport.segments[s], sampleRate, rate, startTime);
 		}
 	}
 
@@ -242,13 +295,22 @@ namespace gnubase::engine
 		}
 		if (jump)
 		{
-			if (m_clockRunning)
-				add(m_clock, segment.offset, 0xFC);
 			const int64_t sixteenth = sixteenthFrom(begin, tempo, sampleRate);
-			const int64_t pointer = std::min<int64_t>(sixteenth, 0x3FFF);
-			add(m_clock, segment.offset, 0xF2, 3, static_cast<uint8_t>(pointer & 0x7F),
-				static_cast<uint8_t>(pointer >> 7));
-			add(m_clock, segment.offset, sixteenth == 0 || options.alwaysSendStart ? 0xFA : 0xFB);
+			if (options.clockFollowsPosition)
+			{
+				if (m_clockRunning)
+					add(m_clock, segment.offset, 0xFC);
+				const int64_t pointer = std::min<int64_t>(sixteenth, 0x3FFF);
+				add(m_clock, segment.offset, 0xF2, 3, static_cast<uint8_t>(pointer & 0x7F),
+					static_cast<uint8_t>(pointer >> 7));
+				add(m_clock, segment.offset, sixteenth == 0 || options.alwaysSendStart ? 0xFA : 0xFB);
+				m_clockStarted = true;
+			}
+			else if (!m_clockRunning) // a start, not a locate while playing: the clock stays where it is
+			{
+				add(m_clock, segment.offset, !m_clockStarted || options.alwaysSendStart ? 0xFA : 0xFB);
+				m_clockStarted = true;
+			}
 			m_clockTick = sixteenth * 6;
 			m_clockFirst = m_clockTick;
 			m_clockRunning = true;
@@ -264,6 +326,27 @@ namespace gnubase::engine
 			add(m_clock, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)), 0xF8);
 		}
 		m_clockNext = end;
+	}
+
+	void SyncGenerator::playMtcFree(uint32_t frames, double sampleRate, time::FrameRate rate) noexcept
+	{
+		// MTC counts 24, 25 or 30 frames: 50 and 60 fps send every other frame.
+		const time::FrameRate counted = countedRate(rate);
+		const int code = mtcRateCode(counted);
+		const double perSecond =
+			counted.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
+		const int64_t begin = m_freeSamples;
+		const int64_t end = begin + frames;
+		for (;; ++m_freeQuarter)
+		{
+			const int64_t at = std::llround(static_cast<double>(m_freeQuarter) / perSecond * sampleRate);
+			if (at >= end)
+				break;
+			if (at >= begin)
+				addMtcQuarter(m_mtc, static_cast<uint32_t>(at - begin), m_freeQuarter, counted, code);
+		}
+		m_freeSamples = end;
+		m_mtcRunning = true;
 	}
 
 	void SyncGenerator::playMtc(
@@ -312,14 +395,8 @@ namespace gnubase::engine
 				m_mtcAt = at;
 				break;
 			}
-			const int64_t piece = m_quarterFrame % 8;
-			const time::Timecode timecode = time::fromFrameNumber((m_quarterFrame - piece) / 4, counted);
-			const int hours = timecode.hours % 24;
-			const std::array<int, 8> values = {timecode.frames & 0xF, timecode.frames >> 4, timecode.seconds & 0xF,
-				timecode.seconds >> 4, timecode.minutes & 0xF, timecode.minutes >> 4, hours & 0xF,
-				(hours >> 4) | (code << 1)};
-			add(m_mtc, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)), 0xF1, 2,
-				static_cast<uint8_t>((piece << 4) | values.at(static_cast<size_t>(piece))));
+			addMtcQuarter(m_mtc, segment.offset + static_cast<uint32_t>(std::max<int64_t>(at - begin, 0)),
+				m_quarterFrame, counted, code);
 		}
 		m_mtcNext = end;
 	}
@@ -353,11 +430,15 @@ namespace gnubase::engine
 				"where playback starts or jumps they get Stop if the clock ran, the Song Position Pointer of the next "
 				"sixteenth and Continue, or Start from the project start or with alwaysSendStart, then 24 clocks per "
 				"quarter note that follow the tempo, and Stop where playback stops; sendInStop: the clock goes on at "
-				"the cursor's tempo while the transport stands. mtc: ports, the ports that get MIDI timecode as "
+				"the cursor's tempo while the transport stands; followsProjectPosition: with it off the clock sends "
+				"no Song Position Pointer, starts at the receiver's own start and ignores a locate while playing. "
+				"mtc: ports, the ports that get MIDI timecode as "
 				"quarter frames while playing, at the project's frame rate (50 and 60 fps as 25 and 30, 23.976 as "
 				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with MTC's "
 				"full-frame SysEx of the position, and on a stop they end with it, so a receiver that stands still is "
-				"positioned. Up to 16 ports each, each once; a change while playing sends Stop to the clock ports "
+				"positioned; with followsProjectTime off they count from 00:00:00:00 when playback starts, ignoring "
+				"the project's start time and locates, and send no full frames. Up to 16 ports each, each once; a "
+				"change while playing sends Stop to the clock ports "
 				"and starts afresh. machineControl: with active on and externalSync on, the transport commands go to "
 				"the machine control output (output, a MIDI output port key, backend/out/id) as MIDI machine control "
 				"SysEx to the machine of deviceId (0 to 127, 127 for all): a locate to the cursor's position, play, "
@@ -431,9 +512,10 @@ namespace gnubase::engine
 				"or to all (127): stop, play and the locate move the transport, Record Strobe (06) and Record Exit "
 				"(07) start and end recording as transport.record does, Write (40) and Masked Write (41) of the "
 				"Track Record Ready field (4F) set the record enable of the audio tracks, the machine's track 1 being "
-				"the project's first, and Read (42) of the Selected Time Code (01) sends the position back. A "
-				"response (07) with that time code, from the input of machineControl, is the machine's (sync.machine). "
-				"The engine runs it on its own.",
+				"the project's first, Read (42) of the Selected Time Code (01) sends the position back, and Read of "
+				"the Motion Control Tally (48) and Record Status (4D) answers with the transport's motion state and "
+				"whether it records. A response (07), from the input of machineControl, carries the machine's "
+				"timecode, motion state and record status (sync.machine). The engine runs it on its own.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"message": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255},
 						"maxItems": 32}}, "required": ["message"]})"),
@@ -508,6 +590,8 @@ namespace gnubase::engine
 			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
 		config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
 		config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
+		config.options.clockFollowsPosition = m_settings.at("midiClock").at("followsProjectPosition").get<bool>();
+		config.options.mtcFollowsTime = m_settings.at("mtc").at("followsProjectTime").get<bool>();
 		const Json& sources = m_settings.at("sources");
 		if (sources.at("externalSync").get<bool>() && sources.at("timecode") != "internal")
 			config.follow = sources.at("timecode") == "mtc" ? Source::Mtc : Source::Ltc;
@@ -531,7 +615,7 @@ namespace gnubase::engine
 			m_mmcDeviceId = deviceId;
 			// Another machine, which nothing is known of yet.
 			m_machineArmed.reset();
-			m_machineTimecode.clear();
+			clearMachineAnswer();
 			m_machineOnline.store(false, std::memory_order_relaxed);
 		}
 		const MachineTracks armed = m_machineArmed;
@@ -579,7 +663,7 @@ namespace gnubase::engine
 		if (m_config.update())
 		{
 			// New settings: Stop to the ports that had the clock, and the ports that have it now start afresh.
-			m_generator.stop(transport.position, sampleRate, rate, startTime);
+			m_generator.stop(transport.position, sampleRate, rate, startTime, previous.options);
 			for (size_t i = 0; i < previous.clockCount; ++i)
 				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		}
@@ -657,6 +741,27 @@ namespace gnubase::engine
 			message.bytes[at++] = 0x06;
 			for (const uint8_t byte : command)
 				message.bytes[at++] = byte;
+			message.bytes[at++] = 0xF7;
+			message.size = static_cast<uint8_t>(at);
+			return message;
+		}
+
+		// An MMC response (SysEx F0 7F <deviceId> 07 <fields...> F7) with the fields' bytes, each field with its
+		// count where its code has one.
+		audio::MidiMessage mmcResponseMessage(uint8_t deviceId, const std::vector<uint8_t>& fields) noexcept
+		{
+			audio::MidiMessage message;
+			size_t at = 0;
+			message.bytes[at++] = 0xF0;
+			message.bytes[at++] = 0x7F;
+			message.bytes[at++] = deviceId;
+			message.bytes[at++] = 0x07;
+			for (const uint8_t byte : fields)
+			{
+				if (at + 1 >= audio::MidiMessage::g_maxBytes)
+					break;
+				message.bytes[at++] = byte;
+			}
 			message.bytes[at++] = 0xF7;
 			message.size = static_cast<uint8_t>(at);
 			return message;
@@ -834,18 +939,42 @@ namespace gnubase::engine
 		case 0x41: // Masked Write
 			applyTrackRecordReady(context, command, data);
 			break;
-		case 0x42: // Read: the names of the fields to send back, here the Selected Time Code
+		case 0x42: // Read: the fields of the response
 		{
 			const auto output = m_settings.at("machineControlInput").at("output").get<std::string>();
-			if (output.empty() || std::find(data.begin(), data.end(), uint8_t{0x01}) == data.end())
+			if (output.empty())
 				break;
-			const auto position = context.call("transport.get").at("position").get<time::Samples>();
-			const auto [hours, minutes, seconds, frames, subframes] =
-				mmcTimecode(position, m_sampleRate, m_projectRate, m_startTime);
-			audio::MidiMessage response = mmcMessage(m_settings.at("machineControlInput").at("deviceId").get<uint8_t>(),
-				{0x01, hours, minutes, seconds, frames, subframes});
-			response.bytes[3] = 0x07; // a response, not a command
-			m_midi->playOutput(output, response);
+			const Json transport = context.call("transport.get");
+			const bool playing = transport.at("playing").get<bool>();
+			const bool recording = transport.at("recording").get<bool>();
+			std::vector<uint8_t> fields;
+			bool answered = false;
+			for (const uint8_t field : data)
+			{
+				if (field == 0x01) // Selected Time Code: hr mn sc fr sub
+				{
+					const auto position = transport.at("position").get<time::Samples>();
+					const auto [hours, minutes, seconds, frames, subframes] =
+						mmcTimecode(position, m_sampleRate, m_projectRate, m_startTime);
+					fields.insert(fields.end(), {0x01, hours, minutes, seconds, frames, subframes});
+					answered = true;
+				}
+				else if (field == 0x48) // Motion Control Tally: state, process and their successes
+				{
+					fields.insert(fields.end(),
+						{0x48, 0x03, static_cast<uint8_t>(playing ? 0x02 : 0x01), 0x7F,
+							static_cast<uint8_t>((1U << 4) | 1U)});
+					answered = true;
+				}
+				else if (field == 0x4D) // Record Status: activity in bits 0-3
+				{
+					fields.insert(fields.end(), {0x4D, 0x01, static_cast<uint8_t>(recording ? 0x01 : 0x00)});
+					answered = true;
+				}
+			}
+			if (answered)
+				m_midi->playOutput(output,
+					mmcResponseMessage(m_settings.at("machineControlInput").at("deviceId").get<uint8_t>(), fields));
 			break;
 		}
 		case 0x44: // Locate: 01 hr mn ss ff sub, the target point with its subframes in hundredths of a frame
@@ -865,17 +994,76 @@ namespace gnubase::engine
 		}
 	}
 
+	void SyncOutput::clearMachineAnswer()
+	{
+		m_machineConnected = false;
+		m_machineTimecode.clear();
+		m_machineMotion.clear();
+		m_machineRecording = false;
+	}
+
 	void SyncOutput::applyMachineResponse(CommandContext& context, const std::vector<uint8_t>& message)
 	{
-		if (!m_machineOnline.load(std::memory_order_relaxed) || message.size() < 11 || message[4] != 0x01)
-			return; // not the Selected Time Code: 01 hr mn sc fr and the subframes or status
-		const time::Timecode timecode{
-			false, message[5] & 0x1F, message[6] & 0x3F, message[7] & 0x3F, message[8] & 0x1F};
+		if (!m_machineOnline.load(std::memory_order_relaxed) || message.size() < 6)
+			return;
+		const Json before = machine();
+		const size_t end = message.size() - 1; // the F7
+		bool answered = false;
+		for (size_t at = 4; at < end;)
+		{
+			const uint8_t field = message[at++];
+			if (field >= 0x01 && field <= 0x1F) // a five-byte time code, 01 the Selected Time Code
+			{
+				if (at + 5 > end)
+					break;
+				if (field == 0x01)
+				{
+					const time::Timecode timecode{false, message[at] & 0x1F, message[at + 1] & 0x3F,
+						message[at + 2] & 0x3F, message[at + 3] & 0x1F};
+					m_machineTimecode =
+						time::formatTimecode(timecode, SyncFollower::rateOf((message[at] >> 5) & 3, m_projectRate));
+					answered = true;
+				}
+				at += 5;
+			}
+			else if (field >= 0x20 && field <= 0x3F) // a two-byte time code
+			{
+				if (at + 2 > end)
+					break;
+				at += 2;
+			}
+			else if (field >= 0x40 && field <= 0x77) // a counted field
+			{
+				if (at >= end)
+					break;
+				const size_t count = message[at++];
+				if (at + count > end)
+					break;
+				if (field == 0x48 && count >= 3) // Motion Control Tally: state, process, successes
+				{
+					const char* motion = motionStateName(message[at]);
+					m_machineMotion = motion != nullptr ? motion : "";
+					answered = true;
+				}
+				else if (field == 0x4D && count >= 1) // Record Status: activity in bits 0-3
+				{
+					m_machineRecording = (message[at] & 0x0F) != 0;
+					answered = true;
+				}
+				at += count;
+			}
+			else if (field >= 0x78) // no data
+			{
+			}
+			else
+				break;
+		}
+		if (!answered)
+			return;
+		m_machineConnected = true;
 		m_machineAnswered = std::chrono::steady_clock::now();
-		const std::string shown =
-			time::formatTimecode(timecode, SyncFollower::rateOf((message[5] >> 5) & 3, m_projectRate));
-		if (std::exchange(m_machineTimecode, shown) != shown)
-			context.emit("sync.machineChanged", machine());
+		if (const Json now = machine(); now != before)
+			context.emit("sync.machineChanged", now);
 	}
 
 	Json SyncOutput::machine() const
@@ -887,9 +1075,10 @@ namespace gnubase::engine
 		for (const auto& [name, bit] : g_machineExtraTracks)
 			if (m_machineArmed[bit])
 				armed.push_back(name);
-		return {{"online", m_machineOnline.load(std::memory_order_relaxed)}, {"connected", !m_machineTimecode.empty()},
+		return {{"online", m_machineOnline.load(std::memory_order_relaxed)}, {"connected", m_machineConnected},
 			{"timecode", m_machineTimecode.empty() ? Json(nullptr) : Json(m_machineTimecode)},
-			{"armed", std::move(armed)}};
+			{"motion", m_machineMotion.empty() ? Json(nullptr) : Json(m_machineMotion)},
+			{"recording", m_machineRecording}, {"armed", std::move(armed)}};
 	}
 
 	void SyncOutput::sendToMachine(std::initializer_list<uint8_t> command)
@@ -946,9 +1135,9 @@ namespace gnubase::engine
 		if (const bool online = parameters.value("online", m_machineOnline.load(std::memory_order_relaxed));
 			online != m_machineOnline.load(std::memory_order_relaxed))
 		{
-			if (online)
-				sendToMachine({0x42, 0x01, 0x01}); // the first poll, or why there can be none
-			m_machineTimecode.clear();
+			if (online) // the first poll, or why there can be none
+				sendToMachine({0x42, 0x03, 0x01, 0x48, 0x4D});
+			clearMachineAnswer();
 			m_machineOnline.store(online, std::memory_order_relaxed);
 		}
 		if (const Json now = machine(); now != before)
@@ -959,21 +1148,25 @@ namespace gnubase::engine
 	{
 		const Json result = Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 			"online": {"type": "boolean"}, "connected": {"type": "boolean"}, "timecode": {"type": ["string", "null"]},
+			"motion": {"type": ["string", "null"]}, "recording": {"type": "boolean"},
 			"armed": {"type": "array", "items": {"type": "string"}}},
-			"required": ["online", "connected", "timecode", "armed"]})");
+			"required": ["online", "connected", "timecode", "motion", "recording", "armed"]})");
 		m_engine->registerCommand(
 			{"sync.machine", 1,
 				"The external machine that the MMC Master Panel controls over the machine control output (sync.set "
 				"machineControl, reference manual p. 1512): online, whether sync.machineCommand controls it; "
-				"connected, whether it answers, with its timecode (null while it doesn't); and armed, its tracks "
+				"connected, whether it answers, with its timecode (null while it doesn't), its motion state (stop, "
+				"play, fastForward, rewind, pause, eject, variablePlay, search, shuttle or step, null while it "
+				"didn't answer with one) and recording, whether it records; and armed, its tracks "
 				"armed for recording with sync.setMachine.",
 				CommandInfo{}.parameters, result, true},
 			[this](CommandContext&) { return machine(); });
 		m_engine->registerCommand(
 			{"sync.setMachine", 1,
 				"Sets what is given of the MMC Master Panel's machine (sync.machine) and emits sync.machineChanged if "
-				"it changes. online: sync.machineCommand controls the machine, which is asked for its timecode five "
-				"times a second while the audio device runs (MMC Read, which it answers at machineControl.input). "
+				"it changes. online: sync.machineCommand controls the machine, which is asked five times a second "
+				"while the audio device runs for its timecode, motion state and record status (MMC Read, which it "
+				"answers at machineControl.input). "
 				"armed: all tracks of the machine that are armed for recording, 1 to machineControl.tracks, A1 and A2 "
 				"(auxiliary tracks), TC (timecode) and VD (video); the machine gets them as MMC's Track Record Ready "
 				"field. Both need the machine control output to be connected. Another output or device ID starts "
@@ -1006,7 +1199,8 @@ namespace gnubase::engine
 				return Json::object();
 			});
 		m_engine->registerCommand({"sync.pollMachine", 1,
-									  "Asks the MMC Master Panel's machine for its timecode while it is online, and "
+									  "Asks the MMC Master Panel's machine for its timecode, motion state and record "
+									  "status while it is online, and "
 									  "announces with sync.machineChanged when it no longer answers. The engine runs "
 									  "it on its own.",
 									  CommandInfo{}.parameters, Json{{"type", "object"}}, false},
@@ -1017,14 +1211,14 @@ namespace gnubase::engine
 					return Json::object();
 				const Json before = machine();
 				if (std::chrono::steady_clock::now() - m_machineAnswered >= g_machineTimeout)
-					m_machineTimecode.clear();
+					clearMachineAnswer();
 				if (mmcOutputConnected())
 				{
-					sendToMachine({0x42, 0x01, 0x01}); // Read the Selected Time Code
+					sendToMachine({0x42, 0x03, 0x01, 0x48, 0x4D}); // Read timecode, motion tally and record status
 				}
 				else // its port is gone
 				{
-					m_machineTimecode.clear();
+					clearMachineAnswer();
 					m_machineOnline.store(false, std::memory_order_relaxed);
 				}
 				if (const Json now = machine(); now != before)
