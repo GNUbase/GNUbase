@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the track selection follows: the channels selected in the mixers and the other way round (#2923), the tracks
 // the user adds, and the events selected (#2920). docs/features/track-list.md and mixer-window.md describe both.
+#include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
 
@@ -414,6 +415,62 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(!project.list.folded(folder.track));
 	CHECK(project.selection() == Ids{inside.track});
+}
+
+// The engine's answers to the list's earlier changes don't undo its later ones (#3191).
+TEST_CASE("a folder folded and unfolded before the engine answers stays unfolded", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	Project project;
+	const test::ReleaseHolds releaseHolds{holds};
+	auto& app = project.app;
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client other(app.engine(), "other");
+	const uint64_t first = project.add("folder", "First").track;
+	const uint64_t second = project.add("folder", "Second").track;
+	project.rows(2);
+	const auto folded = [&]
+	{ return Ids{project.list.folded(first) ? 1U : 0U, project.list.folded(second) ? 1U : 0U}; };
+	const auto inProject = [&] { return app.call("trackLayout.get").at("folded").get<Ids>(); };
+	// What the list shows after each of the engine's events, which it hears of before this does.
+	std::vector<Ids> shown;
+	const auto subscription = app.appUi().binding().on(
+		"trackLayout.changed", [&](const engine::Event& /*event*/) { shown.push_back(folded()); });
+
+	other.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	project.list.setFolded(first, true);
+	project.list.setFolded(first, false);
+	project.list.setFolded(second, true);
+	holds.release(1);
+	project.settle();
+	CHECK(shown == std::vector<Ids>{{0, 1}, {0, 1}, {0, 1}});
+	CHECK(folded() == Ids{0, 1});
+	CHECK(inProject() == Ids{second});
+
+	// Another client's change after the list's own arrives.
+	shown.clear();
+	other.send("test.hold");
+	REQUIRE(holds.waitEntered(2));
+	project.list.setFolded(second, false);
+	other.send("trackLayout.set", {{"folded", {first}}});
+	holds.release(2);
+	REQUIRE(app.waitUntil([&] { return shown.size() == 2; }));
+	CHECK(folded() == Ids{1, 0});
+
+	// One that the engine refuses, as another client removed a folder of it, leaves what the project has.
+	project.list.setFolded(second, true);
+	project.settle();
+	other.send("test.hold");
+	REQUIRE(holds.waitEntered(3));
+	other.send("track.remove", {{"track", second}});
+	project.list.setFolded(first, false);
+	holds.release(3);
+	project.settle();
+	CHECK(project.list.folded(first));
+	CHECK(inProject() == Ids{first});
 }
 
 TEST_CASE("the track selection follows the selected events while the setting is on", "[ui]")

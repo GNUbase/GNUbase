@@ -561,7 +561,8 @@ namespace gnubase::app
 		// attribute file, with the first filter's extension if a file to save has none, and then the event.
 		void chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event);
 		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
-		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
+		// commands in the main window and, with Enable Auto Select, select the track of a control that moved. Runs the
+		// controller surfaces' commands (controllerSurface.uiCommand, docs/features/controller-surfaces.md) too.
 		void followGenericRemote();
 		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and mackieControl.uiCommand
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select

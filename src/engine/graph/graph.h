@@ -3,14 +3,17 @@
 
 #include "engine/document/document.h"
 #include "engine/graph/events.h"
+#include "engine/graph/prefetch.h"
 #include "engine/graph/processor.h"
 
+#include <array>
 #include <atomic>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -52,7 +55,7 @@ namespace gnubase::engine::graph
 		BusSource,   // what plays into an output bus with plugin slots, before them: the bus's pre section
 		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 		ClickBus,    // the metronome's click, lined up with the device's output busses; the control room reads it
-		ClipPlayer,  // an audio track's playlist, with a separate input to its strip when it records a graph feed
+		ClipPlayer,  // an audio track's playlist, on an input of its own when a feed or side-chain makes it wait
 	};
 
 	const char* toString(NodeKind kind);
@@ -167,6 +170,10 @@ namespace gnubase::engine::graph
 		std::vector<ChannelMap> channelMaps;     // audio connections that map channels
 		double centerGain = 0.70794578438413791; // where mono reaches L and R without C: -3 dB, or the pan law's
 		PrefetchDesc prefetch;                   // none: every node is live
+		// Insert chains that threads of their own process ahead of the device in real time, and the stream they
+		// follow (#1866). Apart from prefetch, whose nodes run ahead in blocks of their own on the calling thread.
+		std::vector<PrefetchChainDesc> chains;
+		std::shared_ptr<PrefetchStream> stream;
 	}; // The graph of a render snapshot: a node per bus in bus order, then a node per channel in track order. Channels
 	// receive audio from their input bus and send it to their output bus or group channel; an audio track that records
 	// a channel or an output bus takes that one's node, after its fader, as another input; MIDI channels send events
@@ -192,9 +199,11 @@ namespace gnubase::engine::graph
 	// a listen node instead follows its channel's node by an event connection, in the channel's format, and reads the
 	// channel's pre-fader tap. fading: channels that stopped listening and still glide
 	// out, which keep their listen node. fadingSends: sends that went or moved to another destination and still glide
-	// out (AudioEngine), each with a node after its channel's other send nodes.
+	// out (AudioEngine), each with a node after its channel's other send nodes. sources: channels that keep a source
+	// node of their own without plugin slots, as audio that ran ahead before the last slot went still plays (#1866).
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
-		const std::vector<FadingSend>& fadingSends = {}, bool listenPreFader = false);
+		const std::vector<FadingSend>& fadingSends = {}, bool listenPreFader = false,
+		const std::set<ObjectId>& sources = {});
 
 	// The order in which nodes are processed: every node after the nodes it receives audio or events from, and
 	// otherwise by index, so the order depends only on the graph and not on the order of its connections. Throws
@@ -309,6 +318,14 @@ namespace gnubase::engine::graph
 		// Events that prefetch dropped because a link had no room for them, or because a system exclusive message is
 		// longer than g_maxLinkedSysex.
 		uint64_t prefetchLostEvents() const noexcept { return m_prefetchLostEvents.load(std::memory_order_relaxed); }
+
+		// The chains of GraphDesc::chains.
+		size_t prefetchChains() const { return m_chains.size(); }
+		// The stream frame up to which any of them has run ahead for the stream's epoch, or 0. Real-time safe.
+		uint64_t prefetchHead() const noexcept;
+		// A prefetch thread, through PrefetchStream::work: processes the next block, of maxFrames frames, of the chain
+		// that is furthest behind of those that may run ahead and have room. False if there is none. Real-time safe.
+		bool prefetchChain() const noexcept;
 
 		// Audio thread. Processes a block of up to maxFrames frames, which plays where transport says, with subnormal
 		// numbers flushed to zero on every thread. With workers, the nodes are tasks on the pool, which lends at most
@@ -470,6 +487,23 @@ namespace gnubase::engine::graph
 			bool toDevice = false;    // a node of an output bus that plays on the device
 			bool deviceInput = false; // device input is written into this node's buffer before it processes
 			bool live = true;         // processed in the device's block; otherwise prefetched
+			int chain = -1;           // into m_chains
+			// Where its receivers read its audio: firstChannel, but channels of their own for a chain's last node, as a
+			// prefetch thread may be writing its buffers.
+			size_t firstSent = 0;
+		};
+
+		// An insert chain, and the audio thread's side of it in the block that plays: which thread processes a node of
+		// it changes, but each comes after the one before.
+		struct Chain
+		{
+			PrefetchChainDesc desc;
+			uint32_t frames = 0; // to process in this block: those that didn't run ahead
+			TransportBlock transport{};
+			std::array<TransportSegment, g_partSegments> segments{};
+			bool claimed = false;
+			bool restarts = false; // at this block, whatever ran ahead
+			bool silent = false;
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its
@@ -497,6 +531,16 @@ namespace gnubase::engine::graph
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
+		// Processes the node itself; without its audio inputs, it starts from silence.
+		void runNode(
+			size_t index, uint32_t frames, const TransportBlock& transport, bool withInputs = true) const noexcept;
+		void compileChains(const GraphDesc& graph, size_t& channels);
+		// What the block needs of the chain beyond what ran ahead, before its first node; and what it plays, after the
+		// last one.
+		void beginChain(Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
+		void endChain(Chain& chain, uint32_t frames) const noexcept;
+		// Adds a processed block to what ran ahead.
+		void push(const Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
 		// Audio thread: fills the prefetched nodes' buffers and events from their links for the next frames frames.
 		void pullLinks(uint32_t frames) const noexcept;
 		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
@@ -532,6 +576,8 @@ namespace gnubase::engine::graph
 		mutable std::atomic<uint64_t> m_prefetchDropouts{0};
 		mutable std::atomic<uint64_t> m_prefetchLostEvents{0};
 		std::vector<std::shared_ptr<Processor>> m_processors; // kept alive while the graph exists
+		mutable std::vector<Chain> m_chains;
+		std::shared_ptr<PrefetchStream> m_stream; // with chains
 
 		// The audio thread's scratch memory: sized here, never resized.
 		mutable std::vector<float> m_samples;

@@ -1588,6 +1588,15 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future)};
 	}
 
+	std::set<uint64_t> SlotInstances::openEditors() const
+	{
+		std::set<uint64_t> open;
+		for (const auto& [slot, instance] : m_instances)
+			if (const std::scoped_lock lock(instance->mutex); instance->editor && instance->guiOpen)
+				open.insert(slot);
+		return open;
+	}
+
 	std::vector<SlotInstances::EditorEvent> SlotInstances::takeEditorEvents()
 	{
 		std::vector<EditorEvent> events;

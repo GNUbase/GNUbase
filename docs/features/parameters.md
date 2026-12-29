@@ -43,7 +43,8 @@ then its defaults.
   `plugin.parameters` (`rescan`), so `parameter.list`, `parameter.get`, `parameter.set`, quick controls and
   `automationLane.targets` show the new names, modules, ranges, options and values without the plugin being made again.
   A rescan takes the plugin's values for every parameter, including one set with `parameter.set`, which follow the
-  plugin as its own changes do, and sends nothing back to it. The change is transient (not an undo step or in the
+  plugin as its own changes do, and sends nothing back to it; a parameter that modulation or a lane that plays moves keeps its
+  own value unless the plugin changed it itself ([modulators.md](modulators.md)). The change is transient (not an undo step or in the
   project file), and automation lanes of parameters a plugin no longer reports are kept. A parameter list change (ids
   added, removed or reordered) applies only while the plugin is inactive. A rescan report whose plugin instance was made
   again since, such as one on its way when undo put the slot's earlier state back, is skipped so that its old values

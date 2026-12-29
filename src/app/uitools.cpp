@@ -181,6 +181,23 @@ namespace gnubase::app
 			object({{"windows", {{"type", "array"}}}, {"cursor", {{"type", "string"}}}}, {"windows", "cursor"}), true,
 			run([](ui::Automation& ui, const Json& /*arguments*/) { return ui.windows(); })});
 
+		const Json spread =
+			object({{"median", {{"type", "number"}}}, {"p95", {{"type", "number"}}}, {"max", {{"type", "number"}}}},
+				{"median", "p95", "max"});
+		tools.push_back({"ui_frames",
+			"How long the UI's frames take: count, the frames drawn since GNUbase started or since the last call with "
+			"clear, and of the last 600 the median, the 95th percentile and the maximum in milliseconds. period is the "
+			"time from one frame to the next, idle time included; frame is the work of one, which input (events and "
+			"their listeners), tasks (the engine's events and values), update (style and layout) and draw (with the "
+			"wait for the display's vsync) add up to. A frame draws every window that changed.",
+			object({{"clear",
+				{{"type", "boolean"}, {"description", "Forget the frames after reading them, to measure anew."}}}}),
+			object({{"count", {{"type", "integer"}}}, {"period", spread}, {"frame", spread}, {"input", spread},
+					   {"tasks", spread}, {"update", spread}, {"draw", spread}},
+				{"count", "period", "frame", "input", "tasks", "update", "draw"}),
+			false,
+			run([](ui::Automation& ui, const Json& arguments) { return ui.frames(arguments.value("clear", false)); })});
+
 		tools.push_back({"ui_dom",
 			"Reads a window's DOM (RmlUi documents): its documents, or with selector the elements that the CSS "
 			"selector matches (like querySelectorAll), each as a tree of elements with tag, id, classes, other "

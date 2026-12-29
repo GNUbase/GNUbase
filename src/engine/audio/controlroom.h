@@ -67,6 +67,7 @@ namespace gnubase::engine
 
 		uint64_t number = 0;            // which channels, formats and ports it was built from (ControlRoom::m_number)
 		bool monitoring = false;        // a monitor channel takes the monitoring over from the main mix's ports
+		bool phonesPreview = false;     // auditions play on the phones (audio.controlRoomPhonesPreview)
 		PanLaw panLaw = PanLaw::Minus3; // the click's pan on a stereo output
 		int clickNode = -1; // the click bus's node in the graph this routing was built for: the metronome's click,
 							// mono, as late as the device's output busses
@@ -126,13 +127,15 @@ namespace gnubase::engine
 		struct Block
 		{
 			const graph::CompiledGraph& graph;
-			float* const* listen; // the listen bus and auditions, in the main mix's format, at the listen level
+			float* const* listen; // the listen bus, without auditions while phonesPreview plays them
 			int listenChannels = 0;
 			float listenDim = 1.0f; // what the main mix is turned down to while channels listen, else 1
 			bool playing = false;
 			bool recording = false;
 			int clickNode = -1;      // the click bus's node in the graph that plays: the click, mono, device-late
 			double sampleRate = 0.0; // the device's
+			const float* const* audition = nullptr; // auditions and previews, in the main mix's format, at their level
+			int auditionChannels = 0;
 		};
 
 		// Audio thread, after the graph played: adds what the control room's channels play to the device's outputs.
@@ -180,6 +183,7 @@ namespace gnubase::engine
 			float talkback = 0.0f;
 			float click = 0.0f;         // the click's level
 			float clickPan[2] = {0, 0}; // its pan gains on a stereo output, left and right
+			float audition = 0.0f;      // auditions and previews on the phones channel (phonesPreview)
 		};
 
 		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
@@ -196,17 +200,18 @@ namespace gnubase::engine
 		Json change(Engine& engine, CommandContext& context, const Json& next);
 		// Sets what parameters give of the channel of that type (cue: a cue channel, by slot), as
 		// controlRoom.setChannel does.
-		static void setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters);
+		void setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters) const;
 		void apply(Json next);
 		Json state() const; // m_state with talk
 
 		const settings::Store& m_settings;
-		Json m_state;           // audio.controlRoom with every member, ahead of the setting during a drag
-		Json m_saved;           // the setting as it was seen last
-		Json m_routed;          // the channels, formats, ports and listen mode a routing is built from
-		uint64_t m_number = 0;  // counts the changes of m_routed
-		uint64_t m_synced = 0;  // m_number at the last sync()
-		bool m_talking = false; // for this session only
+		Json m_state;                 // audio.controlRoom with every member, ahead of the setting during a drag
+		Json m_saved;                 // the setting as it was seen last
+		Json m_routed;                // the channels, formats, ports and listen mode a routing is built from
+		uint64_t m_number = 0;        // counts the changes of m_routed
+		uint64_t m_synced = 0;        // m_number at the last sync()
+		bool m_talking = false;       // for this session only
+		bool m_phonesPreview = false; // audio.controlRoomPhonesPreview, as the routing plays it
 		rt::TripleBuffer<Levels> m_levels;
 		std::atomic<bool> m_enabled{false};  // any thread: meters()
 		std::atomic<bool> m_preFader{false}; // any thread: the graph build reads it

@@ -204,7 +204,7 @@ TEST_CASE("the UI tools are listed, those that only read marked read-only", "[un
 	for (const char* name : {"ui_windows", "ui_dom", "ui_accessibility", "ui_screenshot", "ui_wait"})
 		CHECK(readOnly.value(name, false));
 	for (const char* name : {"ui_move", "ui_click", "ui_drag", "ui_drop", "ui_wheel", "ui_key", "ui_text", "ui_close",
-			 "ui_window", "ui_menu_bar", "ui_file_dialog", "ui_accessibility_action"})
+			 "ui_window", "ui_frames", "ui_menu_bar", "ui_file_dialog", "ui_accessibility_action"})
 		CHECK(readOnly.value(name, true) == false);
 }
 
@@ -227,6 +227,29 @@ TEST_CASE("ui_windows lists the windows with their pixel size, dp ratio and docu
 	CHECK(windows[1].at("main") == false);
 	CHECK(windows[1].at("width") == 800);
 	CHECK(windows[1].at("dpRatio") == 2.0);
+}
+
+TEST_CASE("ui_frames counts the frames drawn and tells what they took", "[unit]")
+{
+	Fixture fixture;
+	const Json before = fixture.call("ui_frames", {{"clear", true}});
+	CHECK(before.at("count").get<int>() > 0);
+	CHECK(fixture.call("ui_frames").at("count") == 0);
+	for (int i = 0; i < 3; ++i)
+	{
+		ui::Shell& shell = fixture.ui.shell;
+		shell.requestRender();
+		shell.step(milliseconds(0));
+	}
+	const Json frames = fixture.call("ui_frames");
+	CHECK(frames.at("count") == 3);
+	for (const char* part : {"period", "frame", "input", "tasks", "update", "draw"})
+	{
+		CAPTURE(part);
+		CHECK(frames.at(part).at("median").get<double>() <= frames.at(part).at("p95").get<double>());
+		CHECK(frames.at(part).at("p95").get<double>() <= frames.at(part).at("max").get<double>());
+	}
+	CHECK(frames.at("frame").at("max").get<double>() >= frames.at("draw").at("max").get<double>());
 }
 
 TEST_CASE("ui_dom reads the DOM: ids, classes, attributes, text, values, visibility and boxes in pixels", "[unit]")

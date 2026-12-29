@@ -92,8 +92,8 @@ file whose end is missing, as an interrupted download), tables that reach beyond
 that is neither AAC nor the PCM or MP3 of video files (such as ALAC), an ADTS stream cut in the middle of a frame or
 with a damaged frame header, and a first block that does not decode. Damage inside a block's data is not found when the
 file is opened, as that would take a decode of the whole file: the block decodes to silence, the rest of the file as it
-is, and the length stays. ponytail: fail the read instead when the readers learn to report errors in the middle of a
-file.
+is, and the length stays. A block that can't be read any more, as when a network drive drops out, plays as silence too,
+but the reader tells of it (`AudioFileReader::padded`), so that an offline render fails with the file's name (#3195).
 
 Not read: fragments that continue another track's data instead of saying where theirs is, ADIF and LATM streams, ADTS
 frames with several raw data blocks, ALAC and other codecs in M4A files, and AAC with the sample description version 2
@@ -106,7 +106,8 @@ MP4 and ADTS; HE-AAC and HE-AACv2) and compares them with the output of a refere
 them, 16-bit) within a tolerance, checks the lengths (a quarter second is 11025 and 12000 frames, with and without an
 edit list or tag), seeking against a sequential read across the grid, cut off and damaged files (including a `co64`
 offset near 2^64 and an out-of-range iTunSMPB length), an unreadable or QuickTime-style tag falling back to the edit
-list, and an ADTS stream with APEv2 and ID3v1 tags appended. Their encoding is in the comment at the top of the test
+list, an ADTS stream with APEv2 and ID3v1 tags appended, and what a stream tells of a file that is cut off or damaged
+while it is open (#3195). Their encoding is in the comment at the top of the test
 file. It also reads 3.1, 5.0, 5.1 and 7.1 files with a level of its own on each speaker, with and without a program config
 element, which come in WAVE's order, also after a seek, and checks the speakers of such elements in the standard's order,
 FFmpeg's and others, and damaged ones (#3117). `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.
