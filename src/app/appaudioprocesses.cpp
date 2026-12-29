@@ -89,7 +89,8 @@ namespace gnubase::app
 		}
 
 		// The clip frames of each audio event that the project window's selection range touches, by event id: only
-		// the selected range of each event, through the clip's warp (reference manual p. 575).
+		// the selected range of each event, through the clip's warp (reference manual p. 575). The event's span, as
+		// the project window shows it, decides whether the range touches it before any warp is made.
 		std::map<uint64_t, std::pair<int64_t, int64_t>> rangeSections(
 			ui::EventDisplay& display, const ui::RangeSelection& range)
 		{
@@ -98,6 +99,8 @@ namespace gnubase::app
 			if (!project.is_object() || range.end <= range.start)
 				return sections;
 			const ui::TimeContext& time = display.time();
+			const double rangeStart = static_cast<double>(range.start) / time.sampleRate;
+			const double rangeEnd = static_cast<double>(range.end) / time.sampleRate;
 			std::map<uint64_t, bool> linear;
 			for (const Json& track : project.at("tracks"))
 				linear[track.at("id").get<uint64_t>()] = track.value("timeBase", std::string()) == "linear";
@@ -113,6 +116,8 @@ namespace gnubase::app
 				const auto span = display.audioEventSpans().find(id);
 				if (span == display.audioEventSpans().end() ||
 					std::find(range.tracks.begin(), range.tracks.end(), span->second.track) == range.tracks.end())
+					continue;
+				if (span->second.end <= rangeStart || span->second.start >= rangeEnd)
 					continue;
 				const auto clip = clips.find(event.at("clip").get<uint64_t>());
 				if (clip == clips.end())
@@ -132,21 +137,24 @@ namespace gnubase::app
 					clip->second->at("definitionTempo").get<double>(), file->second->at("length").get<double>(), rate,
 					time.sampleRate, time.tempo, position, offset, length);
 				const int64_t start = time::toSamples(position, time.tempo, time.sampleRate);
-				const int64_t played = std::llround(length * time.sampleRate / rate);
-				if (start >= range.end || start + played <= range.start)
-					continue;
 				const auto frameAt = [&](int64_t samples)
 				{
 					return static_cast<int64_t>(
 						std::llround(std::clamp(warp.frameAt(static_cast<double>(samples)), offset, offset + length)));
 				};
-				const int64_t from = range.start <= start ? static_cast<int64_t>(offset) : frameAt(range.start - start);
+				const int64_t from =
+					rangeStart <= span->second.start ? static_cast<int64_t>(offset) : frameAt(range.start - start);
 				const int64_t to =
-					range.end >= start + played ? static_cast<int64_t>(offset + length) : frameAt(range.end - start);
+					rangeEnd >= span->second.end ? static_cast<int64_t>(offset + length) : frameAt(range.end - start);
 				if (to > from)
 					sections[id] = {from, to};
 			}
 			return sections;
+		}
+
+		bool sameRange(const ui::RangeSelection& a, const ui::RangeSelection& b)
+		{
+			return a.start == b.start && a.end == b.end && a.tracks == b.tracks;
 		}
 	}
 
@@ -182,7 +190,16 @@ namespace gnubase::app
 			const std::optional<ui::RangeSelection>& range = m_eventDisplay->range();
 			if (range && range->end > range->start && m_eventDisplay->project().is_object())
 			{
-				target.sections = rangeSections(*m_eventDisplay, *range);
+				const uint64_t answers = m_eventDisplay->answers();
+				if (!m_rangeSections.valid || m_rangeSections.answers != answers ||
+					!sameRange(m_rangeSections.range, *range))
+				{
+					m_rangeSections.valid = true;
+					m_rangeSections.answers = answers;
+					m_rangeSections.range = *range;
+					m_rangeSections.sections = rangeSections(*m_eventDisplay, *range);
+				}
+				target.sections = m_rangeSections.sections;
 				for (const auto& entry : target.sections)
 					target.events.push_back(entry.first);
 			}

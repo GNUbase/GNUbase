@@ -57,6 +57,13 @@ namespace gnubase::engine
 
 		constexpr double g_maxPluginTailMs = 600000.0;
 
+		// The sample editor's edits are processes of the clip, but their settings name project objects (Paste a media
+		// file), so they stay out of favorites.
+		bool isSampleEditorEdit(const std::string& type)
+		{
+			return type == "cut" || type == "delete" || type == "insertSilence" || type == "paste" || type == "draw";
+		}
+
 		std::vector<std::string> flipModes()
 		{
 			return {"flipLeftRight", "leftToStereo", "rightToStereo", "merge", "subtract"};
@@ -2049,6 +2056,7 @@ namespace gnubase::engine
 					"each process needs a type");
 				const std::string type = item.at("type").get<std::string>();
 				require(type != g_extensionProcess && isOfflineProcessType(type), "unknown offline process " + type);
+				require(!isSampleEditorEdit(type), "a favorite cannot hold the sample editor edit " + type);
 				const Json settings = item.value("settings", Json::object());
 				require(settings.is_object(), "a process's settings must be an object");
 				Json entry = {{"type", type}, {"settings", settings}};

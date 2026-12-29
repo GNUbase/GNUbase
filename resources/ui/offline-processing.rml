@@ -405,7 +405,7 @@
 			enable(element("delete"), #rows > 0 and not window.adding)
 		end
 
-		local readFavorites, renderFavorites, favoriteFrom, queueRefresh
+		local readFavorites, renderFavorites, favoriteFrom, queueRefresh, settingsChanged
 
 		function window.refresh()
 			window.waiting = false
@@ -443,6 +443,12 @@
 				window.waiting = true
 				gnubase.ui.refreshOfflineProcessing()
 			end
+		end
+
+		-- Only the favorites' setting changes what the window shows; other settings' changes need no project read.
+		settingsChanged = function(event)
+			local values = event ~= nil and event.data ~= nil and event.data.values or nil
+			if values ~= nil and values["editing.offlineProcessingFavorites"] ~= nil then queueRefresh() end
 		end
 
 		-- A change of the processes is a step for each section or clip, made when it is its turn: a step returns its
@@ -572,8 +578,30 @@
 
 		local lastStepId
 
+		-- The steps of one change join into one undo step, but only until something else makes a step: then the steps
+		-- after it begin a new group there, leaving that step out of the join.
+		local function beginGroup(operation)
+			local last = lastStepId()
+			if last ~= operation.expected then
+				operation.after, operation.expected, operation.count = last, last, 0
+			end
+		end
+
+		local function joinStep(operation)
+			local last = lastStepId()
+			if last == operation.expected then return end
+			operation.expected = last
+			operation.count = operation.count + 1
+			-- Joining a single step drops its details and copies the project for nothing.
+			if operation.count > 1 then
+				pcall(gnubase.history.join, {after = operation.after, action = operation.action})
+				operation.expected = lastStepId()
+			end
+		end
+
 		local function runStep()
 			local operation = window.running
+			beginGroup(operation)
 			operation.index = operation.index + 1
 			local step = operation.steps[operation.index]
 			if step == nil then
@@ -590,9 +618,7 @@
 				if operation.replaced then
 					finish()
 				elseif ok then
-					if operation.after ~= nil then
-						pcall(gnubase.history.join, {after = operation.after, action = operation.action})
-					end
+					joinStep(operation)
 					runStep()
 				else
 					fail(failure)
@@ -622,6 +648,7 @@
 			window.running = table.remove(window.queue, 1)
 			window.running.index = 0
 			window.running.after = lastStepId()
+			window.running.expected, window.running.count = window.running.after, 0
 			window.running.action = text("offlineProcessing.title")
 			window.running.steps = window.running.make(versions)
 			runStep()
@@ -1103,18 +1130,18 @@
 			element("auto-apply"):SetClass("checked", window.autoApply)
 			window.handler = queueRefresh
 			window.pendingFavorite, window.favoriteSelected, window.favoritesShown = nil, nil, nil
-			for _, name in ipairs(
-				{"clip.changed", "clip.added", "audioEvent.changed", "project.reset", "settings.changed"}) do
+			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.on(name, queueRefresh)
 			end
+			gnubase.on("settings.changed", settingsChanged)
 			window.refresh()
 		end
 
 		function window.close()
-			for _, name in ipairs(
-				{"clip.changed", "clip.added", "audioEvent.changed", "project.reset", "settings.changed"}) do
+			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.off(name, window.handler)
 			end
+			gnubase.off("settings.changed", settingsChanged)
 			window.document = nil
 			window.job.close()
 		end

@@ -147,7 +147,8 @@ their settings globally, up to 36 on 4 banks (`0` to `3`), in the user setting `
 `sampleRate` an envelope's points are relative to); `clip.saveFavorite` adds one with `name`, `bank` and `processes`,
 `clip.renameFavorite` renames one and `clip.removeFavorite` removes one, by `id`. They emit `settings.changed`. A
 plug-in process may be saved even when its plug-in isn't installed on this computer: applying the favorite or batch
-leaves it out.
+leaves it out. The sample editor's edits (`cut`, `delete`, `insertSilence`, `paste` and `draw`) can't be saved as
+favorites: theirs name media files of the project, so `clip.saveFavorite` refuses them and the window says why.
 
 ## In the UI
 
@@ -194,10 +195,11 @@ They are disabled without a selection they apply to, the last two also without a
 open one modal dialog, `resources/ui/audio-process.rml`, whose settings start with those last used for the process (p.
 576), in the window below too. The settings' controls are in `resources/ui/audio-process-forms.lua`, for both. It runs
 one job after the other, because a job fails when the project changes while it runs, and closes when all are done. All
-sections are one undo step, joined with `history.join`. The dialog shows the clip's name, "(1 of 2)" with several
-sections, and the job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay
-processed. When a job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog
-shows why and stops there; OK goes on with that section.
+sections are one undo step, joined with `history.join`; a step from something else between them begins a new group, so
+that edit stays in its own undo step. The dialog shows the clip's name, "(1 of 2)" with several sections, and the job's
+progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay processed. When a job
+fails or the engine refuses one, for example for a locked event or a frozen track, the dialog shows why and stops there;
+OK goes on with that section.
 
 Make Processing Permanent asks nothing first: the reference warns there because it can't undo it, GNUbase can.
 
@@ -240,10 +242,11 @@ the one that changed to the document.
   In the list also Up and Down, Mod+A, Mod+X, Mod+C, Mod+V, and Delete, which removes the selected processes when no
   settings wait.
 - **Shared copies.** The first change asks for New Version, Continue or Cancel in the panel, as the dialog does; On
-  Processing Shared Clips answers in advance. The answer counts until other audio is selected.
-- Changes run one after the other, each clip or section as a job; the steps of one change are joined into one undo step.
-  When one fails, its reason shows at the bottom and the changes waiting behind it are dropped. Audio selected while
-  they run shows once they are done.
+  Processing Shared Clips answers in advance. The answer counts until other audio is selected. The sample editor
+  answers its shared-copy question the same way (reference manual pp. 1597-1598).
+- Changes run one after the other, each clip or section as a job; the steps of one change are joined into one undo
+  step, and a step from something else begins a new group after it. When one fails, its reason shows at the bottom and
+  the changes waiting behind it are dropped. Audio selected while they run shows once they are done.
 
 ```
 #offline-add, #offline-auto-apply (.checked), #offline-audio   the toolbar; the names of the selected clips
@@ -296,15 +299,17 @@ that the event plays, with undo; the type, settings and section that each comman
 overlapping sections processed once and several clips one after the other; progress and Cancel with a held job; the
 refusal for a locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several
 events, a drum pad as the other user and Remove Processing; disabled items; Remove Processing and Make Processing
-Permanent with undo; the sample editor's range, and its edits added as processes; a warped event; the pool's clips and
-the audio part editor's events; a selection range over several events in the project window; the On Processing Shared
-Clips choices; and one undo step for several clips. `tests/audioparteditor_ui_tests.cpp` checks a selection range over
-several events in the audio part editor. `tests/offlineprocessing_ui_tests.cpp` drives the offline processing window:
-adding, changing, bypassing, resetting and removing processes with and without Auto Apply, dragging, copying to other
-audio, an envelope among them, its keys, several clips at once and one undo step for them, the question about shared
-copies and the preference, a setting changed while it renders, the linked fields of Time Stretch and Resample, also on
-several sections of a clip and with two stretches, and favorites and batches with banks, unavailable plug-ins, renaming
-and deleting them. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
+Permanent with undo; the sample editor's range, and its edits added as processes; a warped event and a selection range
+over a stretched one; the pool's clips and the audio part editor's events; a selection range over several events in the
+project window; the On Processing Shared Clips choices; and one undo step for several clips, also with an edit from
+something else between them. `tests/audioparteditor_ui_tests.cpp` checks a selection range over several events in the
+audio part editor. `tests/offlineprocessing_ui_tests.cpp` drives the offline processing window: adding, changing,
+bypassing, resetting and removing processes with and without Auto Apply, dragging, copying to other audio, an envelope
+among them, its keys, several clips at once and one undo step for them, the question about shared copies and the
+preference, a setting changed while it renders, the linked fields of Time Stretch and Resample, also on several sections
+of a clip and with two stretches, and favorites and batches with banks, unavailable plug-ins, renaming and deleting
+them, and the refusal of a sample editor edit. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and
+the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
 events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections that
@@ -327,5 +332,6 @@ only past its end while the warp and grid in front of the old end stay, also aft
 whose plug-in isn't installed, the event's part of the clip by default and `extend`, and the refusals, including missing
 or instrument plug-ins, bad settings, a tail on a built-in process, `extend` without an event or with a start, and a
 tail with `extend`. It also checks the favorites commands: saving single processes and batches on banks, listing,
-renaming and removing them, refusing a 37th, an empty name, a bad bank or process type, saving a plug-in that isn't
-installed, and the On Processing Shared Clips preference.
+renaming and removing them, refusing a 37th, an empty name, a bad bank or process type, the sample editor's edits,
+saving a plug-in that isn't installed, and the On Processing Shared Clips preference.
+

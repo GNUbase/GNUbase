@@ -761,6 +761,23 @@ TEST_CASE("favorites save single processes and batches, apply them and are renam
 	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-favorites-list listitem .name") == "Banked"; }));
 }
 
+TEST_CASE("the offline processing window says why a sample editor edit cannot be a favorite", "[ui]")
+{
+	Fixture f;
+	const auto job = f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "cut"}, {"start", 1000}, {"end", 2000}})
+						 .at("job")
+						 .at("id")
+						 .get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("job.get", {{"job", job}}).at("job").at("state") == "done"; }));
+	REQUIRE(f.waitTypes(f.clip, {"cut"}));
+	f.open(false);
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	f.app.ui().drag(f.window, {row(0) + " .name", 0, std::nullopt}, {"#offline-favorites", 0, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-message").find("sample editor") != std::string::npos; }));
+	CHECK(f.app.call("clip.favorites").at("favorites").empty());
+}
+
 TEST_CASE("a change to several clips in the offline processing window is one undo step", "[ui]")
 {
 	Fixture f;

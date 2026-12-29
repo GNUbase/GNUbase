@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -438,6 +439,46 @@ TEST_CASE("the audio process dialog goes on with the clip that failed, not with 
 	CHECK(f.processes(other) == 1);
 }
 
+TEST_CASE("an edit made between the clips of one process stays in its own undo step", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 48000, 0, 2000);
+	f.display.select({f.event, second});
+	const size_t steps = f.undoSteps();
+	f.run("audio.processReverse");
+	// The first clip is done before the dialog's next step starts, while the UI has not stepped yet.
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (f.processes(f.clip) == 0 && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	REQUIRE(f.processes(f.clip) == 1);
+	REQUIRE(f.processes(other) == 0);
+	test::HeldJob held(f.app.engine(), "clip.process");
+	for (int i = 0; i < 100 && held.holds() == 0; ++i)
+		f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(held.waitUntilHeld());
+	f.app.call("track.set", {{"track", f.track}, {"name", "renamed"}});
+	CHECK(held.release());
+	REQUIRE(
+		f.app.waitUntil([&] { return f.text("#audio-process-message").find("project changed") != std::string::npos; }));
+	REQUIRE(f.enabled("#audio-process-ok"));
+	CHECK(f.processes(other) == 0);
+	f.click("#audio-process-ok");
+	f.waitClosed();
+	CHECK(f.processes(f.clip) == 1);
+	CHECK(f.processes(other) == 1);
+	CHECK(f.undoSteps() == steps + 3);
+	f.app.call("history.undo");
+	CHECK(f.processes(f.clip) == 1);
+	CHECK(f.processes(other) == 0);
+	const Json project = f.app.call("project.get");
+	bool renamed = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.value("name", std::string()) == "renamed")
+			renamed = true;
+	CHECK(renamed);
+}
+
 TEST_CASE("the audio processes are disabled without a selection they apply to", "[ui]")
 {
 	Fixture f;
@@ -573,6 +614,28 @@ TEST_CASE("a warped event processes the section of its source that it plays", "[
 	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 1; }));
 	f.waitClosed();
 	checkReversed(f.played(f.clip), 1000, 5000);
+}
+
+TEST_CASE("a selection range over a stretched event processes the part of its source that it hears", "[ui]")
+{
+	Fixture f;
+	// At 240 BPM in the project's 120 BPM the clip plays twice as long: 8000 project samples for its 4000 frames.
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"musical", true}, {"tempo", 240.0}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto& span = f.display.audioEventSpans().at(f.event);
+			return span.end - span.start == Approx(8000.0 / 48000.0);
+		}));
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{4000, 8000, {f.track}});
+	f.run("audio.processReverse");
+	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 1; }));
+	f.waitClosed();
+	const Json process = f.clipJson(f.clip).at("processes").at(0);
+	CHECK(process.at("start") == 3000);
+	CHECK(process.at("end") == 5000);
+	checkReversed(f.played(f.clip), 3000, 5000);
 }
 
 TEST_CASE("the audio processes take the pool's clips and the audio part editor's events in their zones", "[ui]")

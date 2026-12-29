@@ -2516,6 +2516,14 @@ TEST_CASE("offline processing favorites are saved globally on banks, renamed and
 	CHECK_THAT(f.fails("clip.saveFavorite",
 				   {{"name", "X"}, {"processes", {{{"type", "nope"}, {"settings", Json::object()}}}}}),
 		ContainsSubstring("unknown offline process"));
+	// The sample editor's edits can't be kept as favorites: their settings name this project's media files.
+	for (const char* edit : {"cut", "delete", "insertSilence", "paste", "draw"})
+	{
+		CAPTURE(edit);
+		CHECK_THAT(f.fails("clip.saveFavorite",
+					   {{"name", "Edit"}, {"processes", {{{"type", edit}, {"settings", Json::object()}}}}}),
+			ContainsSubstring(edit));
+	}
 
 	// A plug-in process stays in a favorite even when it isn't installed on this computer.
 	const Json plugin = {{"type", "plugin"}, {"settings", {{"plugin", "missing:effect"}, {"name", "Missing"}}}};
