@@ -883,9 +883,9 @@ namespace gnubase::engine::settings
 					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
 					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name "
 					"per "
-					"channel or empty for none, its delay in milliseconds on top of the device's latency, and its "
-					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
-					"change them.",
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, its "
+					"sendGain and returnGain in dB, and midiDevice, the installed MIDI device it is associated with "
+					"(empty for none). externalEffect.add, externalEffect.set and externalEffect.remove change them.",
 					externalEffectsSchema(), Json::object()},
 				{"audio.externalEffectFavorites",
 					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "
@@ -2082,8 +2082,8 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, false, true},
 				{"ui.trackControls",
 					"The controls the track list shows, by track type (audio, instrument, midi, group, effect, "
-					"folder, marker, ruler, tempo, signature, transpose, chord, arranger), in order: mute, solo, "
-					"record, monitor "
+					"folder, marker, ruler, tempo, signature, transpose, chord, arranger, video), in order: mute, "
+					"solo, record, monitor "
 					"(audio, instrument "
 					"and MIDI tracks), read, write and trim (automation), volume (the channel's fader in dB, or a MIDI "
 					"channel's midiVolume), pan (the channel's panner, or a MIDI channel's midiPan), timeBase, lock "
@@ -2111,14 +2111,16 @@ namespace gnubase::engine::settings
 					"to Project Cursor Position), and for the transpose track transposeMute (Mute Transpose Events), "
 					"keepInOctave (Keep Transpose in Octave Range) and transposeLock (Lock), for the chord track "
 					"chordRecord (Record Enable), chordMute (Mute Chord Track), chordAudition (Select Track for "
-					"Auditioning) and showScales (Show Scales), for the arranger track arrangerChain (Select Active "
+					"Auditioning) and showScales (Show Scales), for video tracks showThumbnails (Show Thumbnails) and "
+					"showFrameNumbers (Show "
+					"Frame Numbers, reference manual p. 166), and for the arranger track arrangerChain (Select Active "
 					"Arranger Chain), arrangerItem (Current Item), arrangerRepeat (Current Repeat, such as 2/4), "
 					"arrangerMode (Activate Arranger Mode) and arrangerEditor (Open Arranger Editor), for the "
 					"signature "
 					"track signatureLock (Lock) and "
 					"signatureOptions (Signature Track Options), and for "
-					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel; a type "
-					"left out shows none.",
+					"folders groupEditing (Group Editing). Mute and solo always show on tracks with a channel, Mute on "
+					"folders and video tracks; a type left out shows none.",
 					Json{{"type", "object"},
 						{"additionalProperties",
 							{{"type", "array"},
@@ -2135,7 +2137,8 @@ namespace gnubase::engine::settings
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
 												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
-												"editInstrument", "instrument"}}}}}}},
+												"editInstrument", "instrument", "showThumbnails",
+												"showFrameNumbers"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
 						{"instrument",
 							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
@@ -2154,16 +2157,17 @@ namespace gnubase::engine::settings
 						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
 						{"arranger",
 							{"arrangerMode", "timeBase", "arrangerChain", "arrangerItem", "arrangerRepeat",
-								"arrangerEditor"}}}},
+								"arrangerEditor"}},
+						{"video", {"mute", "lock", "showThumbnails", "showFrameNumbers"}}}},
 				{"ui.trackWidths",
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 168 and the chord and arranger tracks' 160. output is "
-					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
-					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
-					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
-					"when the file is read.",
+					"and ruler tracks' 140, the tempo track's 168 and the chord, arranger and video tracks' 160. "
+					"output is the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the "
+					"output control's, and with the channel control beside it the two together (reference manual p. "
+					"191). A width outside those limits, such as one a later GNUbase widened them for, is held at the "
+					"limit when the file is read.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"name", {{"type", "number"}, {"minimum", 20}, {"maximum", 400}}},
@@ -2177,7 +2181,7 @@ namespace gnubase::engine::settings
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
 								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
-								{"arranger", 160}}}}},
+								{"arranger", 160}, {"video", 160}}}}},
 				{"ui.trackControlGroups",
 					"The track list's controls that stay side by side, by track type: each a list of two or more "
 					"controls that are next to each other in ui.trackControls (the track controls settings dialog's "

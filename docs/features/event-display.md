@@ -51,17 +51,17 @@ where the cursors are, and the overview's rectangle. The cross-hair cursor shows
 the lanes and the display has the class `cross-hair` (`setCrossHair`), with the tools that use it ([tools.md](tools.md)). The
 attributes show the view to MCP's `ui_dom`.
 
-- **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
+- - **Data.** On `history.changed` (every change to the project and every undo) and `project.reset` it asks for
   `project.get` again, through the app's shared project reads (`ui::ProjectReads`, #378), so that the views that read
-  the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per
-  change, but not after a step that changed only channels or a bus's volume, whose `channel.changed` and
-  `bus.volume.changed` it takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)),
-  and shows each track's audio events and MIDI parts in
-  seconds: musical positions through the tempo map, linear ones by the sample rate, audio lengths by their media
-  file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over
-  it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
-  `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what
-  the events name can come when projects get large.
+  the whole project after a change (the marker lines, the markers window, the MIDI editors) share one read per change,
+  but not after a step that changed only channels or a bus's volume, whose `channel.changed` and `bus.volume.changed` it
+  takes into the project it read instead (#1881, [ui-engine-binding.md](ui-engine-binding.md)), and shows each track's
+  audio events and MIDI parts in seconds: musical positions through the tempo map, linear ones by the sample rate, audio
+  lengths by their media file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform
+  stretched evenly over it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
+  `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what the
+  events name can come when projects get large. A video track's video events draw as blocks named after the media file
+  ([video.md](video.md)), which can't be selected or edited yet.
 - **Recording takes.** While a recording runs (`recording.changed`, or `recording.get` when the display opens), the
   display draws each track's growing files as events over its lanes with their waveforms in the track's color, from the
   take positions and file frames the recorder reports, and each MIDI and instrument track's takes as parts with their

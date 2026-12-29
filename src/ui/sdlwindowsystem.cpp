@@ -1065,6 +1065,11 @@ namespace gnubase::ui
 			closed.error = std::move(result->error);
 			return closed;
 		}
+		// Joystick events wake the shell so that the joysticks are read in its next step.
+		if (event.type == SDL_EVENT_JOYSTICK_AXIS_MOTION || event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN ||
+			event.type == SDL_EVENT_JOYSTICK_BUTTON_UP || event.type == SDL_EVENT_JOYSTICK_ADDED ||
+			event.type == SDL_EVENT_JOYSTICK_REMOVED)
+			return WindowEvent{WindowEventKind::Wake};
 
 		SDL_Window* window = SDL_GetWindowFromEvent(&event);
 		const WindowId id = window != nullptr ? SDL_GetWindowID(window) : 0;

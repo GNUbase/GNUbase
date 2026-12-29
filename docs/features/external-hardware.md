@@ -4,23 +4,28 @@ Hardware effects used like plugins, routed through the audio device's outputs an
 pp. 45–53, 563). External instruments and one view for each piece of hardware come later.
 
 - **Setup** (pp. 46–47). An external effect has a name, a send and a return with one device port per channel (1 for
-  mono, 2 for stereo, up to 25), a delay in milliseconds, and a send and a return gain in dB. They belong to the
-  computer, not to a project (p. 51): the user setting `audio.externalEffects`, by name, which `externalEffect.add`,
-  `externalEffect.set` and `externalEffect.remove` change. `externalEffect.list` lists them with `used` (a slot of the
-  project has it) and `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive
-  (p. 53): effects and busses may share them, and outputs that share a port add up there.
-- **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51,
-  [routing.md](routing.md)) sets them up: Add External Effect asks for a name and the send and return configurations, and
-  each effect's row has a Device Port selector per send and return channel, value fields for the delay and the gains,
-  Measure Delay (the reference's Check User Delay), whose failure the message line tells, and Remove. Backspace and the
-  context menu remove the selected effects. An effect's name can't be changed, since projects find it by its name. The
-  setup isn't part of the project, so undo doesn't take it back. The steps of a drag in a value field wait for the
-  page's next refresh, which sends the newest value, and a changed effect refreshes the page without reading the project.
+  mono, 2 for stereo, up to 25), a delay in milliseconds, a send and a return gain in dB, and `midiDevice`, the
+  installed MIDI device it is associated with (empty for none). They belong to the computer, not to a project (p. 51):
+  the user setting `audio.externalEffects`, by name, which `externalEffect.add`, `externalEffect.set` and
+  `externalEffect.remove` change. An association stays when its MIDI device is removed, and settings entries from
+  before it load with none. `externalEffect.list` lists them with `used` (a slot of the project has it) and
+  `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive (p. 53): effects and
+  busses may share them, and outputs that share a port add up there.
+- **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51, [routing.md](routing.md))
+  sets them up: Add External Effect asks for a name, the send and return configurations and the MIDI device to associate
+  (pp. 46, 48), and each effect's row has a Device Port selector per send and return channel, value fields for the delay
+  and the gains, a MIDI Device selector, Measure Delay (the reference's Check User Delay), whose failure the message
+  line tells, and Remove. A MIDI device that isn't installed any more shows as such and disconnecting it clears the
+  association. Backspace and the context menu remove the selected effects. An effect's name can't be changed, since
+  projects find it by its name. The setup isn't part of the project, so undo doesn't take it back. The steps of a drag
+  in a value field wait for the page's next refresh, which sends the newest value, and a changed effect or MIDI device
+  refreshes the page without reading the project. The page reads the MIDI devices when it opens and when they change,
+  not at each refresh.
 - **Favorites** (pp. 50–51) keep an effect's settings, by its name, in the user setting `audio.externalEffectFavorites`:
   Favorites > Add Selected Effect to Favorites (`externalEffect.saveFavorite`), a click on one to set the effect up with
   them, a new one or in place of its settings (`externalEffect.applyFavorite`), and Remove Favorite
   (`externalEffect.removeFavorite`). Effects of different names on the same ports keep several configurations of one
-  device. `externalEffect.list` lists them as `favorites`.
+  device. `externalEffect.list` lists them as `favorites`, with their MIDI device.
 - **In a slot** (p. 47). The plugin id `external:<name>` names one, so `plugin.insert` puts it into an insert slot of
   any channel with audio; on an effect channel it is a send effect. The insert effect selector lists the external
   effects under External Plug-ins. The slot's audio goes to the send ports and what arrives at the return ports goes on
@@ -40,7 +45,9 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   second after the device's round trip, and sets `delay` to how much later than that round trip the loudest return came.
   A tenth of a second of silence goes before the click, and all external effects are silent meanwhile. A device that
   reports its latency wrong gets a delay that corrects it, also a negative one. It fails if nothing louder than -54 dBFS
-  comes back or the device stops.
+  comes back or the device stops. When the measurement starts, the command emits `externalEffect.measuring` with the
+  effect's name and its `midiDevice`; the app opens that MIDI device's panel window (p. 48), from the page and from the
+  effect's control panel, unless the device isn't installed.
 - **Missing effects** (p. 51). A project names its external effects. Where one isn't set up, its slot is kept, its status
   is `unavailable` and it passes the audio on; `externalEffect.list` names it in `missing`, and its control panel says
   so. The External Effects page lists it as "(Missing)", and Connect External Effect in its context menu opens Add
@@ -66,7 +73,9 @@ earlier, which is the latency it reports.
   also when that channel gets a file too. So a track with an external effect after the fader can be frozen, and still
   plays through it. Rendering in real time over the device is left.
 - External instruments (pp. 48–50): return busses with a MIDI device, on instrument tracks.
-- A MIDI device for an effect (pp. 46, 48), and one view for each piece of hardware with its ports and sync.
+- One view for each piece of hardware with its ports and sync.
+- The MIDI Device pop-up's Create Device and MIDI Device Manager commands (p. 38), and creating a device from Add
+  External Effect (p. 46).
 
 ## Checks
 
@@ -74,9 +83,11 @@ earlier, which is the latency it reports.
 with another track, with one and with four threads, and bypassed; delay, gains and a new device latency while in use; a
 mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
 same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
-that stops; the commands, the user setting and a project whose effect isn't set up; and the refused exports, previews,
-freezes and renders in place, those that don't need the effect, and favorites. `tests/inserts_ui_tests.cpp`: the insert
-effect selector listing external effects, also as favorites, and inserting one; the control panel's values, a drag,
-Measure Delay with its errors, and an effect that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External
-Effects page, its favorites and connecting a missing effect. `tests/localizeddialogs_ui_tests.cpp` audits the page and
-the add dialog in pseudo mode.
+that stops; the MIDI device association in the settings, favorites and measuring event; the commands, the user setting
+and a project whose effect isn't set up; and the refused exports, previews, freezes and renders in place, those that
+don't need the effect, and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects,
+also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with its errors, and an effect
+that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI device association and
+missing device, favorites, connecting a missing effect, Measure Delay opening the device's window only while the device
+is installed, and the page not reading the MIDI devices on each refresh. `tests/localizeddialogs_ui_tests.cpp` audits
+the page and the add dialog in pseudo mode.

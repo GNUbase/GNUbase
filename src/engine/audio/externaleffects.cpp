@@ -70,7 +70,16 @@ namespace gnubase::engine
 			const Json gain = {{"type", "number"}, {"minimum", -144}, {"maximum", 24}};
 			return {{"sendPorts", portsSchema()}, {"returnPorts", portsSchema()},
 				{"delay", {{"type", "number"}, {"minimum", -1000}, {"maximum", 1000}}}, {"sendGain", gain},
-				{"returnGain", gain}};
+				{"returnGain", gain}, {"midiDevice", {{"type", "string"}}}};
+		}
+
+		Json withMidiDevice(const Json& effect)
+		{
+			if (!effect.is_object() || effect.contains("midiDevice"))
+				return effect;
+			Json result = effect;
+			result["midiDevice"] = "";
+			return result;
 		}
 
 		Json parametersSchema(bool settings)
@@ -85,7 +94,8 @@ namespace gnubase::engine
 		Json newEffect()
 		{
 			const Json none = {"", ""};
-			return {{"sendPorts", none}, {"returnPorts", none}, {"delay", 0.0}, {"sendGain", 0.0}, {"returnGain", 0.0}};
+			return {{"sendPorts", none}, {"returnPorts", none}, {"delay", 0.0}, {"sendGain", 0.0}, {"returnGain", 0.0},
+				{"midiDevice", ""}};
 		}
 
 		Json named(const std::string& name, Json effect)
@@ -336,22 +346,23 @@ namespace gnubase::engine
 		Json effects = Json::array();
 		for (const auto& [name, effect] : m_settings.value(g_setting).items())
 		{
-			Json entry = named(name, effect);
-			entry["used"] = used.erase(name) != 0;
-			entry["missingPorts"] = {{"send", missing(effect.at("sendPorts"), m_outputPorts)},
+			const Json entry = withMidiDevice(effect);
+			Json listed = named(name, entry);
+			listed["used"] = used.erase(name) != 0;
+			listed["missingPorts"] = {{"send", missing(effect.at("sendPorts"), m_outputPorts)},
 				{"return", missing(effect.at("returnPorts"), m_inputPorts)}};
-			effects.push_back(std::move(entry));
+			effects.push_back(std::move(listed));
 		}
 		Json favorites = Json::array();
 		for (const auto& [name, effect] : m_settings.value(g_favorites).items())
-			favorites.push_back(named(name, effect));
+			favorites.push_back(named(name, withMidiDevice(effect)));
 		return {{"effects", std::move(effects)}, {"missing", used}, {"favorites", std::move(favorites)}};
 	}
 
 	void AudioEngine::registerExternalEffectCommands(Engine& engine)
 	{
 		Json effect = parametersSchema(true);
-		effect["required"] = {"name", "sendPorts", "returnPorts", "delay", "sendGain", "returnGain"};
+		effect["required"] = {"name", "sendPorts", "returnPorts", "delay", "sendGain", "returnGain", "midiDevice"};
 		const Json result = {{"type", "object"}, {"properties", {{"effect", effect}}}, {"required", {"effect"}}};
 		const std::string settings =
 			"sendPorts and returnPorts have one device port name per channel (audio.ports: 1 for mono, 2 for stereo, "
@@ -360,7 +371,8 @@ namespace gnubase::engine
 			"several effects and busses may share a port. delay is the hardware's own latency in milliseconds (-1000 "
 			"to "
 			"1000, externalEffect.measureDelay finds it), on top of the device's input and output latency, which is "
-			"always compensated. sendGain and returnGain are in dB (-144 to 24). ";
+			"always compensated. sendGain and returnGain are in dB (-144 to 24). midiDevice is the installed MIDI "
+			"device the effect is associated with, empty for none; Measure Delay opens its window. ";
 		const auto change = [&engine](CommandContext& context, bool add)
 		{
 			const auto name = context.parameters().at("name").get<std::string>();
@@ -371,7 +383,7 @@ namespace gnubase::engine
 					require(value.contains(name) != add,
 						(add ? "there is already an external effect " : "there is no external effect ") + name);
 					Json effects = value;
-					changed = add ? newEffect() : value.at(name);
+					changed = add ? newEffect() : withMidiDevice(value.at(name));
 					changed.update(context.parameters());
 					changed.erase("name");
 					effects[name] = changed;
@@ -424,14 +436,15 @@ namespace gnubase::engine
 			const auto name = context.parameters().at("name").get<std::string>();
 			const Json effects = engine.setting(from);
 			require(effects.contains(name), missing + name);
+			const Json copiedEffect = withMidiDevice(effects.at(name));
 			engine.modifySetting(context, to,
 				[&](const Json& value)
 				{
 					Json copied = value;
-					copied[name] = effects.at(name);
+					copied[name] = copiedEffect;
 					return copied;
 				});
-			return Json{{"effect", named(name, effects.at(name))}};
+			return Json{{"effect", named(name, copiedEffect)}};
 		};
 		engine.registerCommand(
 			{"externalEffect.saveFavorite", 1,
@@ -489,8 +502,9 @@ namespace gnubase::engine
 				"the device's own latency it comes back as the effect's delay and sets it (externalEffect.set). It "
 				"takes "
 				"about a second, in which all external effects are silent. The audio device must run, and the "
-				"effect must let a click through. Returns the job; its result is the effect, and it fails if nothing "
-				"comes back.",
+				"effect must let a click through. Emits externalEffect.measuring with the effect's name and its "
+				"midiDevice when the measurement starts. Returns the job; its result is the effect, and it fails if "
+				"nothing comes back.",
 				parametersSchema(false),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
@@ -512,6 +526,8 @@ namespace gnubase::engine
 					std::make_shared<DelayMeasurement>(std::move(ports), sampleRate, deviceRoundTrip());
 				m_measurementOwner = measurement;
 				m_measurement.store(measurement.get(), std::memory_order_release);
+				context.emit("externalEffect.measuring",
+					{{"name", name}, {"midiDevice", effects.at(name).value("midiDevice", std::string())}});
 				return engine.startJob("externalEffect.measureDelay",
 					[measurement, name, sampleRate](JobContext& job)
 					{

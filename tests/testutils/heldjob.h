@@ -83,6 +83,11 @@ namespace gnubase::test
 	// The same for the hosted instrument of a channel, until it is active.
 	void waitForInstrument(engine::Client& client, const engine::Json& channel);
 
+	// Real-time blocks of the plugins that are loaded from now on wait for their host process as long as offline ones.
+	// A process that a loaded machine doesn't run for a few milliseconds is never late then: a late block is silence,
+	// and what was sent with it, such as a parameter's value, is replaced by a newer one (#950).
+	void setPatientDeadlines(engine::Engine& engine);
+
 	// Starts a job with the command, through client, and holds it at its first job.progress while during runs with the
 	// job's id; then checks that the job still runs and was held all along, lets it go on and returns the job once it
 	// ended (#1154). So what during does comes before anything the job does after its first job.progress, however the
