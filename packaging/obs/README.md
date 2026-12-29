@@ -25,9 +25,9 @@ package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions t
   also build the 32-bit plugin host, `gnubase-pluginhost-x86`, with `-DGNUBASE_BRIDGES=x86`, and install it next
   to `gnubase-pluginhost` (#3079, [docs/features/plugin-bridges.md](../../docs/features/plugin-bridges.md)): the build
   needs the distributions' 32-bit C and C++ libraries (`g++-multilib` on Debian and Ubuntu, `glibc-devel-32bit` and
-  `libstdc++-devel-32bit` on openSUSE, `glibc-devel.i686` and `libstdc++-devel.i686` on Fedora, `gcc-multilib` and
-  `lib32-glibc` on Arch), and the 32-bit runtime libraries are a Recommends/optdepends, not a hard dependency. The
-  build checks that the x86 host is a 32-bit program (`readelf -h`).
+  `libstdc++-devel-32bit` on openSUSE, `gcc-multilib` and `lib32-glibc` on Arch), and the 32-bit runtime libraries
+  are a Recommends/optdepends, not a hard dependency. The build checks that the x86 host is a 32-bit program
+  (`readelf -h`). Fedora's packages come without it: OBS's Fedora x86_64 repositories have no i686 packages.
 
 Watching builds: `osc results home:CharlieStonemountain:kuhbeat kuhbeat` and
 `osc remotebuildlog home:CharlieStonemountain:kuhbeat kuhbeat <repository> x86_64`.
