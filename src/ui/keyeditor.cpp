@@ -549,9 +549,15 @@ namespace gnubase::ui
 				R"( title="Insert Velocity"/>)") +
 			(inPlace ? std::string()
 					 : section("autoScroll", "Auto-Scroll",
-						   R"(<button class="key-auto-scroll" auto-scroll="on" command="view.autoScroll")"
-						   R"( title="Auto-Scroll">Auto-Scroll</button>)"
-						   R"(<button class="key-auto-scroll-settings icon-only" menu="key-auto-scroll-menu)" +
+						   (m_name == "lower"
+								   ? std::string(R"(<button class="key-link-cursors icon-only" link-cursors="" )"
+												 R"(command="edit.linkProjectCursors" )"
+												 R"(title="Link Project and Lower Zone Editor Cursors">)"
+												 R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
+								   : std::string()) +
+							   R"(<button class="key-auto-scroll" auto-scroll="on" command="view.autoScroll")"
+							   R"( title="Auto-Scroll">Auto-Scroll</button>)"
+							   R"(<button class="key-auto-scroll-settings icon-only" menu="key-auto-scroll-menu)" +
 							   m_menuSuffix +
 							   R"(" title="Select Auto-Scroll Settings"><svg class="icon" )"
 							   R"(src="../icons/general-arrow-down.svg"/></button>)")) +
@@ -1148,11 +1154,16 @@ namespace gnubase::ui
 			m_borders->show(m_project, m_view, bordersShown());
 		showRuler();
 		showAutoScroll();
+		showLinkCursors();
 		updateOrder();
 		updateMarkers();
 		render();
 		showLanes();
 		placeCursor(); // again: the lanes have the project's tempo now, which the cursor's place depends on
+		// The project window is where the user works: showing another part, or a part moved or lengthened, doesn't
+		// move its view. It takes the project window's stretch instead, as far as the parts allow.
+		if (m_shown && !m_parts.empty())
+			m_shown();
 	}
 
 	std::vector<std::pair<uint64_t, uint64_t>> KeyEditor::viewSelection() const
@@ -1290,8 +1301,20 @@ namespace gnubase::ui
 		// Only the items' places and the lanes change: the notes' elements stay as they are.
 		placeItems();
 		m_lanes->setRange(m_from, m_to, m_tempo);
+		if (!m_linking && m_viewChanged)
+			m_viewChanged();
 		if (Rml::Context* context = m_root ? m_root->GetContext() : nullptr)
 			context->RequestNextUpdate(0);
+	}
+
+	void KeyEditor::setLinkedRange(int64_t from, int64_t to)
+	{
+		if (!(to > from))
+			return;
+		const bool linking = m_linking;
+		m_linking = true;
+		showRange(static_cast<double>(from), 0.0, static_cast<double>(to - from));
+		m_linking = linking;
 	}
 
 	void KeyEditor::zoomStep(double ticks, double fraction, double length)
@@ -3760,12 +3783,23 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Click:
 			if (target->HasAttribute("ruler-time-format"))
+			{
 				setTimeFormat(attribute(*target, "ruler-time-format"),
 					event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0);
+			}
+			else if (withAttribute(target, "link-cursors", m_root.get()) != nullptr)
+			{
+				if (!m_view.value("trackLoop", false) && m_linkToggle)
+					m_linkToggle();
+			}
 			else if (target->HasAttribute("auto-scroll"))
+			{
 				chooseAutoScroll(attribute(*target, "auto-scroll"));
+			}
 			else
+			{
 				toolbar(*target);
+			}
 			break;
 		case Rml::EventId::Change:
 			if (target->HasAttribute("loop-field"))
