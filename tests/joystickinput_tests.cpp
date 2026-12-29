@@ -104,7 +104,7 @@ TEST_CASE("JoystickInput reads the front axis and the trigger press and release"
 		},
 		[&](const std::string& device, double pan, double front, bool trigger)
 		{ received.inputs.push_back({device, pan, front, trigger}); });
-	VirtualStick stick("Flight Stick");
+	const VirtualStick stick("Flight Stick");
 	input.poll();
 	REQUIRE(received.devices.size() == 1);
 	CHECK(received.devices[0].name == "Flight Stick");
