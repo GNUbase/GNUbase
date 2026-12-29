@@ -118,6 +118,18 @@
 			display: flex;
 		}
 
+		.panner-object
+		{
+			display: none;
+			flex-direction: column;
+			gap: 4dp;
+		}
+
+		#panner.object-mode .panner-object
+		{
+			display: flex;
+		}
+
 		.panner-parameter knob
 		{
 			width: 32dp;
@@ -196,6 +208,20 @@
 				<div class="panner-parameter">
 					<span class="label" data-i18n="panner.sourceSize"/>
 					<knob id="panner-sourceSize" param="surround.sourceSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sourceSize"/>
+				</div>
+			</div>
+			<div class="panner-object">
+				<div class="panner-row">
+					<span class="label" data-i18n="panner.objectZones" data-i18n-title="panner.objectZonesTip"/>
+					<button type="toggle" class="toggle text panner-zone-toggle" zone="front" checked="checked" data-i18n="panner.zoneFront" data-i18n-title="panner.zoneFrontTip">Front</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" zone="rear" checked="checked" data-i18n="panner.zoneRear" data-i18n-title="panner.zoneRearTip">Rear</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" zone="left" checked="checked" data-i18n="panner.zoneLeft" data-i18n-title="panner.zoneLeftTip">Left</button>
+					<button type="toggle" class="toggle text panner-zone-toggle" zone="right" checked="checked" data-i18n="panner.zoneRight" data-i18n-title="panner.zoneRightTip">Right</button>
+				</div>
+				<div class="panner-row">
+					<button id="panner-speaker-snap" type="toggle" class="toggle text" param="surround.speakerSnap" data-i18n="panner.speakerSnap" data-i18n-title="panner.speakerSnapTip">Speaker Snap</button>
+					<span class="label" data-i18n="panner.objectSize" data-i18n-title="panner.objectSizeTip"/>
+					<knob id="panner-objectSize" param="surround.objectSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.objectSizeTip"/>
 				</div>
 			</div>
 			<div class="panner-row">

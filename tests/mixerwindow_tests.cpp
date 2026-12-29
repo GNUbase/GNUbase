@@ -2171,8 +2171,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	const auto value = [&](const char* key)
 	{ return test::controlValue(app, pannerWindow, std::string("#panner-") + key); };
 	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
-	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817).
-	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 12);
+	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817), with Object
+	// Size for the Object Mode (p. 854).
+	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 13);
 	CHECK(value("pan") == Approx(0.0));
 	CHECK(value("front") == Approx(1.0));
 	CHECK(value("height") == Approx(0.0));
@@ -2261,6 +2262,72 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.waitUntil([&] { return !has(element(app, pannerWindow, "#panner-bypass"), "checked"); }));
 	click(app, pannerWindow, "#panner-bypass");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("panBypass") == true; }));
+}
+
+TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object Size for ADM objects", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"channels", 1}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window pannerWindow = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	const auto surround = [&] { return channelJson(app, channel).at("surround"); };
+	const auto zones = [&] { return surround().at("objectZones"); };
+
+	// Without an object using the track as its source there is no Object Mode.
+	CHECK(!has(element(app, pannerWindow, "#panner"), "object-mode"));
+	CHECK(!element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>());
+
+	// Making the track a source track of an ADM object switches the panel to Object Mode (p. 853).
+	const Json structure = app.call("adm.createFromTracks", {{"tracks", {track}}});
+	const uint64_t object = structure.at("objects").at(0).at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return has(element(app, pannerWindow, "#panner"), "object-mode"); }));
+	REQUIRE(
+		app.waitUntil([&] { return element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>(); }));
+	// All four speaker zones are active at first, shown as small blue squares around the top view.
+	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone").size() == 4);
+	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 4);
+	CHECK(zones() == Json::array({"front", "rear", "left", "right"}));
+
+	// Select Object Zone toggles a speaker zone and its square.
+	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"rear", "left", "right"}); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !has(element(app, pannerWindow, "#panner-top .panner-zone[zone=front]"), "active") &&
+				elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 3;
+		}));
+	// Toggling it again puts it back, in the zone list's order.
+	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear", "left", "right"}); }));
+
+	// Speaker Snap disables Object Size, which has its own knob that follows the engine.
+	CHECK(!element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"));
+	click(app, pannerWindow, "[param=\"surround.speakerSnap\"]");
+	REQUIRE(app.waitUntil([&] { return surround().at("speakerSnap") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"); }));
+	click(app, pannerWindow, "[param=\"surround.speakerSnap\"]");
+	REQUIRE(app.waitUntil([&] { return surround().at("speakerSnap") == false; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"); }));
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"objectSize", 40.0}}}});
+	REQUIRE(app.waitUntil([&] { return test::controlValue(app, pannerWindow, "#panner-objectSize") == Approx(40.0); }));
+
+	// Removing the object leaves Object Mode.
+	app.call("adm.remove", {{"objects", {object}}});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, pannerWindow, "#panner"), "object-mode"); }));
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>(); }));
 }
 
 TEST_CASE("the panner window disables the settings the channel and destination have no effect for", "[ui]")

@@ -6,12 +6,32 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <vector>
 
 // The surround panner (#188, #190, docs/features/surround.md, reference manual pp. 814-829, 857): where in the room a
 // mono or stereo channel plays, on a destination in a surround, 3D or Ambisonics format.
 namespace gnubase::engine
 {
+	// The speaker zones of the panner's Object Mode (reference manual p. 854): the four walls of the room as seen from
+	// above, which its speaker buttons and squares stand for. A zone is active when its bit is in
+	// SurroundPan::objectZones.
+	enum class ObjectZone : uint8_t
+	{
+		Front = 1 << 0,
+		Rear = 1 << 1,
+		Left = 1 << 2,
+		Right = 1 << 3,
+	};
+	inline constexpr uint8_t g_objectZonesAll = 0x0f;
+
+	// "front", "rear", "left" and "right"; null for another value.
+	const char* objectZoneName(ObjectZone zone);
+	std::optional<ObjectZone> objectZoneFromName(const std::string& name);
+	// The zone a speaker belongs to; null for LFE, which is none.
+	std::optional<ObjectZone> objectZoneOf(Speaker speaker);
+
 	// The surround panner's settings; its left-right position is the channel's pan (Channel::pan). The room is a box:
 	// left to right, rear to front and bottom to top from -1 to 1, with the listener at 0, 0, 0 and the speakers on its
 	// walls. Percentages from 0 to 100.
@@ -41,6 +61,13 @@ namespace gnubase::engine
 		double decoderFollowHead = 0.0;
 		double decoderAzimuth = 0.0;   // degrees, 0 front
 		double decoderElevation = 0.0; // degrees, 0 ear level
+		// The Object Mode's settings (p. 854), not automatable. objectZones is a mask of ObjectZone bits: only
+		// speakers in an active zone play. speakerSnap puts each source on the closest active speaker, full on, and
+		// turns objectSize off; it spreads the source over the active speakers, from point panning at 0 to an even
+		// share at 100 %.
+		uint8_t objectZones = g_objectZonesAll;
+		bool speakerSnap = false;
+		double objectSize = 0.0;
 	};
 
 	bool operator==(const SurroundPan& a, const SurroundPan& b);

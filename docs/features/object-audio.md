@@ -62,7 +62,10 @@ without a source track is refused, and so are renderer inputs that pass 128 or o
 Positions are the room of the surround panner, ADM's cartesian one, so `pan`, `front` and `height`, with a stereo
 channel's `width` and `rotation`, are the object's X, Y and Z. They follow their automation in blocks of 10 ms, between
 whose ends a renderer interpolates; blocks that stay in place are joined. The job works them out, as that takes a while
-for many objects. A step in the automation so takes up to 10 ms. `panBypass` puts the object in front.
+for many objects. A step in the automation so takes up to 10 ms. `panBypass` puts the object in front. The panner's
+Object Mode settings (p. 854) are written in each of the object's blocks: zones that are off exclude that wall's area
+in `zoneExclusion` (`Front`, `Rear`, `Left`, `Right`), Speaker Snap is a `channelLock` with `maxDistance` 2 and Object
+Size sets `width`, `height` and `depth` to its share of the room, unless Speaker Snap is on.
 
 The `axml` chunk (`src/engine/audio/admdocument.h`) has the Audio Definition Model of ITU-R BS.2076-2: a programme with
 one content, an audio object for the bed (type DirectSpeakers, with BS.2051's speaker labels) and for each object (type
@@ -97,8 +100,8 @@ job that fails later shows its progress with Cancel and its error in the project
   and mono and stereo objects exported with their audio, `chna` entries, ids that all refer to something, speaker labels
   and positions, automated positions in blocks that meet, joining blocks, what is refused, the 128 renderer-input limit
   for the bed and objects together, automatic object IDs that leave room for beds and stereo sources, an object ID
-  moving when its source becomes wider, and exporting the saved structure with the object IDs of its renderer inputs and
-  its refusals.
+  moving when its source becomes wider, exporting the saved structure with the object IDs of its renderer inputs and
+  its refusals, and the Object Mode's zones, Speaker Snap and Object Size in the metadata.
 - `tests/adm_ui_tests.cpp`: the ADM authoring window opened by `window.admAuthoring`, with Create Objects from Selected
   Tracks and Apply Source Track Name, Source Track, Object Group and Object ID choices with a refused ID's message,
   Export ADM File with the OS's save dialog and a refused structure's message, through the UI automation API.
@@ -110,9 +113,9 @@ job that fails later shows its progress with Cancel and its error in the project
 ## Not yet
 
 The setup assistant (pp. 840–842); importing ADM files (p. 1547); the renderer's own panel, object view, loudness,
-trims, downmix and binaural settings and their metadata (pp. 845–852); object size, zones and speaker snap (p. 854),
-also in the exported metadata; objects from surround channels (p. 845); external renderers over object busses, the
-object bus column and auto-connect; the Open/Close Source Track Panner column, the Object Group Editor dialog and the
-Settings dialogs (pp. 851–853); multi-objects from sources with more than two channels (p. 844); the object groups and
-other window settings in the ADM file; choosing a source track doesn't take its signal out of the bed (p. 838), so an
-object whose track still plays into the bed's group is refused at the export.
+trims, downmix and binaural settings and their metadata (pp. 845–852); objects from surround channels (p. 845);
+external renderers over object busses, the object bus column and auto-connect; the Open/Close Source Track Panner
+column, the Object Group Editor dialog and the Settings dialogs (pp. 851–853); multi-objects from sources with more than
+two channels (p. 844); the object groups and other window settings in the ADM file; choosing a source track doesn't take
+its signal out of the bed (p. 838), so an object whose track still plays into the bed's group is refused at the export.
+The panner's Object Mode panel and its tests are in [surround.md](surround.md).

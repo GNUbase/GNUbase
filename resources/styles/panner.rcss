@@ -49,6 +49,22 @@ panner .panner-speaker
 	text-align: center;
 }
 
+/* The active speaker zones of the panner's Object Mode (reference manual p. 854), around the top view's room. */
+panner .panner-zone
+{
+	position: absolute;
+	width: 8dp;
+	height: 8dp;
+	margin: -4dp 0 0 -4dp;
+	border-width: 1dp;
+	pointer-events: none;
+}
+
+panner .panner-zone.hidden
+{
+	display: none;
+}
+
 /* The miniature at the top of a mixer strip's fader section (reference manual p. 820), only while the strip is
    .surround. */
 .mixer-fader panner.mixer-panner-view

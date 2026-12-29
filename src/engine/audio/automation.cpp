@@ -808,6 +808,17 @@ namespace gnubase::engine
 					g_stripEvents + parameter.id, unit(stripValue(channel.sections, parameter.id)),
 					unit(parameter.minimum), unit(parameter.maximum), {}});
 			}
+		if (channel.format != ChannelFormat::None && channel.panner == Panner::Surround)
+		{
+			const SurroundPan& surround = channel.sections.surround;
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectZones, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectZones, static_cast<double>(surround.objectZones), 0.0, 255.0,
+				{}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::SpeakerSnap, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::SpeakerSnap, surround.speakerSnap ? 1.0 : 0.0, 0.0, 1.0, {}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectSize, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectSize, surround.objectSize, 0.0, 100.0, {}});
+		}
 		for (const RenderSlot& slot : channel.slots)
 		{
 			std::set<uint32_t> listed;
@@ -989,7 +1000,8 @@ namespace gnubase::engine
 	{
 		return kind == Kind::Fader ||
 			(kind == Kind::Strip &&
-				(parameter == g_stripEvents + StripParameter::PreGain || isSurroundPan(parameter - g_stripEvents)));
+				(parameter == g_stripEvents + StripParameter::PreGain ||
+					(isSurroundPan(parameter - g_stripEvents) && !isObjectModeParameter(parameter - g_stripEvents))));
 	}
 
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position)
@@ -1444,8 +1456,23 @@ namespace gnubase::engine
 			}
 			if (event.parameter >= g_stripEvents && isSurroundPan(event.parameter - g_stripEvents))
 			{
-				if (const size_t field = event.parameter - g_stripEvents - StripParameter::SurroundFront;
-					field < m_surround.size())
+				const uint32_t id = event.parameter - g_stripEvents;
+				if (id == StripParameter::ObjectZones)
+				{
+					m_objectZones = static_cast<uint8_t>(std::clamp<long>(std::lround(event.parameterValue), 0, 255));
+					continue;
+				}
+				if (id == StripParameter::SpeakerSnap)
+				{
+					m_speakerSnap = event.parameterValue >= 0.5;
+					continue;
+				}
+				if (id == StripParameter::ObjectSize)
+				{
+					m_objectSize = std::clamp(event.parameterValue, 0.0, 100.0);
+					continue;
+				}
+				if (const size_t field = id - StripParameter::SurroundFront; field < m_surround.size())
 				{
 					m_surround[field].set(event.parameterValue, event.ramp);
 					if (field >= g_focusFields)
@@ -1534,6 +1561,9 @@ namespace gnubase::engine
 			SurroundPan settings;
 			for (size_t field = 0; field < m_surround.size(); ++field)
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
+			settings.objectZones = m_objectZones;
+			settings.speakerSnap = m_speakerSnap;
+			settings.objectSize = m_objectSize;
 			if (surround && moved)
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains,

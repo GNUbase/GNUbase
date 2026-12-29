@@ -478,6 +478,79 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 		panned(ChannelFormat::Ambisonics1, 0.0, center));
 }
 
+TEST_CASE("the panner's Object Mode zones, Speaker Snap and Object Size shape the gains (p. 854)", "[unit]")
+{
+	const auto zones = [](std::initializer_list<ObjectZone> active)
+	{
+		uint8_t mask = 0;
+		for (const ObjectZone zone : active)
+			mask |= static_cast<uint8_t>(zone);
+		return mask;
+	};
+	SurroundPan settings;
+	// With front zones active only, a source at the rear plays on the front speakers.
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.front = -1.0;
+	check(panned(ChannelFormat::Surround51, 1.0, settings), {{"R", 1.0}});
+	// A center front source stays at C; the rear speakers are silent.
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"C", 1.0}});
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Rear});
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"Ls", g_minus3}, {"Rs", g_minus3}});
+	// Left and right are the side walls, including their top speakers.
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Left});
+	check(panned(ChannelFormat::Surround71, -1.0, settings), {{"Sl", 1.0}});
+	settings.height = 1.0;
+	check(panned(ChannelFormat::Surround712, -1.0, settings), {{"Tsl", 1.0}});
+	// Front zones include the top front speakers.
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.height = 1.0;
+	check(panned(ChannelFormat::Surround714, -1.0, settings), {{"Tfl", 1.0}});
+	// No active zone leaves the directional speakers silent; LFE is not a speaker zone and keeps its level.
+	settings = {};
+	settings.objectZones = 0;
+	settings.lfe = 50.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"LFE", 0.5}});
+
+	// Speaker Snap places the source on the active speaker closest to its position, at full power.
+	settings = {};
+	settings.speakerSnap = true;
+	settings.front = 0.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"C", 1.0}});
+	check(panned(ChannelFormat::Surround51, 0.9, settings), {{"R", 1.0}});
+	// It snaps to an active speaker only, and Object Size does not apply while it is on.
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.front = -1.0;
+	settings.objectSize = 100.0;
+	check(panned(ChannelFormat::Surround51, -1.0, settings), {{"L", 1.0}});
+	// Each side of a stereo source snaps on its own.
+	settings = {};
+	settings.speakerSnap = true;
+	settings.front = 0.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 0), {{"L", 1.0}});
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 1), {{"R", 1.0}});
+
+	// Object Size spreads the power from the point panning towards an even share of the active speakers.
+	settings = {};
+	settings.objectSize = 50.0;
+	const double fifth = std::sqrt(1.0 / 5.0);
+	check(panned(ChannelFormat::Surround51, 0.0, settings),
+		{{"L", std::sqrt(0.1)}, {"R", std::sqrt(0.1)}, {"C", std::sqrt(0.6)}, {"Ls", std::sqrt(0.1)},
+			{"Rs", std::sqrt(0.1)}});
+	settings.objectSize = 100.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings),
+		{{"L", fifth}, {"R", fifth}, {"C", fifth}, {"Ls", fifth}, {"Rs", fifth}});
+	// The active speakers take the share, and the power stays 1.
+	settings = {};
+	settings.objectSize = 100.0;
+	settings.objectZones = zones({ObjectZone::Front});
+	const double third = std::sqrt(1.0 / 3.0);
+	check(panned(ChannelFormat::Surround51, 1.0, settings), {{"L", third}, {"R", third}, {"C", third}});
+	CHECK(power(panned(ChannelFormat::Surround51, 1.0, settings)) == Approx(1.0).margin(1e-9));
+}
+
 TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 {
 	// Front, left and up are +1 in X (ACN 3), Y (ACN 1) and Z (ACN 2), with W (ACN 0) at 1.
@@ -742,6 +815,73 @@ TEST_CASE("the surround panner's bypass plays stereo on the front speakers", "[i
 		{"speakerStates", {{"L", {{"disabled", true}}}, {"Rs", {{"solo", true}}}}}});
 	run(room.client, "audio.render", {{"frames", 3000}});
 	checkLevels(room.levels(6, 500, g_frames), {1.0, 1.0, 0.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE(
+	"the panner's Object Mode settings are refused where wrong, undone, saved and shape the output", "[integration]")
+{
+	Room room("5.1");
+	const auto surroundOf = [&room]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == room.channel)
+				return channel.at("surround");
+		return Json();
+	};
+	const Json defaults = surroundOf();
+	CHECK(defaults.at("objectZones") == Json::array({"front", "rear", "left", "right"}));
+	CHECK(defaults.at("speakerSnap") == false);
+	CHECK(defaults.at("objectSize") == 0.0);
+
+	// Only the front zone is active: a source at the rear plays on the front speakers.
+	int64_t at = 0;
+	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}, {"objectZones", {"front"}}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Speaker Snap plays the source on the closest active speaker.
+	room.set({{"pan", 0.9},
+		{"surround", {{"front", 0.2}, {"objectZones", {"front", "rear", "left", "right"}}, {"speakerSnap", true}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 1.0, 0.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Object Size spreads the source over all active speakers at constant power.
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"speakerSnap", false}, {"objectSize", 100.0}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	const double fifth = std::sqrt(1.0 / 5.0);
+	checkLevels(room.levels(6, at + 500, g_frames), {fifth, fifth, fifth, 0.0, fifth, fifth});
+
+	const Json surround = {{"objectZones", {"middle"}}};
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", surround}}),
+		ContainsSubstring("objectZones"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"objectSize", 150.0}}}}),
+		ContainsSubstring("objectSize"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"speakerSnap", 3.0}}}}),
+		ContainsSubstring("speakerSnap"));
+
+	room.set({{"surround", {{"objectZones", {"left"}}, {"speakerSnap", true}, {"objectSize", 25.0}}}});
+	const Json changed = surroundOf();
+	CHECK(changed.at("objectZones") == Json::array({"left"}));
+	CHECK(changed.at("speakerSnap") == true);
+	CHECK(changed.at("objectSize") == 25.0);
+	run(room.client, "history.undo");
+	const Json undone = surroundOf();
+	CHECK(undone.at("objectZones") == Json::array({"front", "rear", "left", "right"}));
+	CHECK(undone.at("speakerSnap") == false);
+	CHECK(undone.at("objectSize") == 100.0);
+	run(room.client, "history.redo");
+	CHECK(surroundOf() == changed);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "object-mode.dawproject").u8string();
+	const Json project = run(room.client, "project.get");
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == project);
 }
 
 TEST_CASE("the surround panner's parameters are listed where it is, and its automation plays", "[integration]")

@@ -389,6 +389,9 @@ namespace gnubase::engine
 		Ramp m_panRight;
 		Ramp m_audible;                                       // 1 - mute
 		std::array<Ramp, g_surroundFields.size()> m_surround; // the panner's and decoder's settings (g_stripEvents)
+		uint8_t m_objectZones = g_objectZonesAll;             // the Object Mode's settings (p. 854), from g_stripEvents
+		bool m_speakerSnap = false;
+		double m_objectSize = 0.0;
 		double m_sampleRate = 0.0;
 		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
 		float m_lfeB0 = 0.0f;
