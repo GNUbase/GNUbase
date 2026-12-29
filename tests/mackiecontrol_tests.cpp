@@ -160,7 +160,22 @@ namespace
 		{
 			input = backend->openInput("Lights",
 				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
-				{ received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size); });
+				{
+					const std::scoped_lock lock(receivedMutex);
+					received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+				});
+		}
+
+		std::vector<Bytes> takeReceived()
+		{
+			const std::scoped_lock lock(receivedMutex);
+			return std::exchange(received, {});
+		}
+
+		void clearReceived()
+		{
+			const std::scoped_lock lock(receivedMutex);
+			received.clear();
 		}
 
 		// The messages of the strips and the master fader since the last call: the faders, rings and LEDs, without what
@@ -168,7 +183,7 @@ namespace
 		// there.
 		std::vector<Bytes> sent()
 		{
-			std::vector<Bytes> strips = std::exchange(received, {});
+			std::vector<Bytes> strips = takeReceived();
 			strips.erase(std::remove_if(strips.begin(), strips.end(),
 							 [](const Bytes& message)
 							 {
@@ -181,7 +196,8 @@ namespace
 		}
 
 		gnubase::midi::DummyBackend* backend = nullptr;
-		std::vector<Bytes> received; // written on the command thread, read once it has answered
+		std::mutex receivedMutex;
+		std::vector<Bytes> received; // guarded by receivedMutex
 		std::unique_ptr<Engine> engine;
 		std::unique_ptr<Client> client;
 		std::unique_ptr<gnubase::midi::Input> input;
@@ -241,7 +257,7 @@ namespace
 
 		const Screen& look()
 		{
-			screen.take(std::exchange(received, {}));
+			screen.take(takeReceived());
 			return screen;
 		}
 		void press(std::initializer_list<int> notes, double time = 0.0)
@@ -893,9 +909,9 @@ TEST_CASE("the Mackie Control's displays show the page, the channels and a moved
 
 	// An extender's display goes on with the next strips, under its own model number, and has no time display.
 	run(client, "mackieControl.set", {{"device", unit.id}, {"output", ""}});
-	unit.received.clear();
+	unit.clearReceived();
 	addDevice(client, "dummy/in/XT", "dummy/out/Lights");
-	const std::vector<Bytes> extender = std::exchange(unit.received, {});
+	const std::vector<Bytes> extender = unit.takeReceived();
 	CHECK(std::all_of(extender.begin(), extender.end(),
 		[](const Bytes& message) { return message[0] != 0xF0 || message[4] == 0x15; }));
 	CHECK(std::none_of(
@@ -1527,7 +1543,7 @@ TEST_CASE("the Mackie Control's level meters and SIGNAL LEDs follow the signal",
 		run(client, "meter.get", {{"channels", Json::array({unit.channels[0].channel})}}).at("channels").at(0);
 	REQUIRE(measured.at("peak").at(0).is_number());
 	run(client, "mackieControl.reset", {{"device", unit.id}});
-	const std::vector<Bytes> all = std::exchange(unit.received, {});
+	const std::vector<Bytes> all = unit.takeReceived();
 	run(client, "transport.stop");
 	const auto has = [&all](const Bytes& expected) { return std::find(all.begin(), all.end(), expected) != all.end(); };
 	// The SIGNAL LED is driven by the channel pressure meter message; the channel without a signal stays at 0.
@@ -1546,20 +1562,20 @@ TEST_CASE("the Mackie Control's level meters and SIGNAL LEDs follow the signal",
 	// The hardware meters show in the displays only with SHIFT and SMPTE/BEATS: the channel meter mode has bit 2.
 	CHECK(has({0xF0, 0x00, 0x00, 0x66, 0x14, 0x21, 0x01, 0xF7}));
 	CHECK(has({0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x01, 0xF7}));
-	unit.received.clear();
+	unit.clearReceived();
 	unit.press({g_shift, 53});
-	const std::vector<Bytes> on = std::exchange(unit.received, {});
+	const std::vector<Bytes> on = unit.takeReceived();
 	CHECK(std::find(on.begin(), on.end(), Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x05, 0xF7}) != on.end());
 	unit.press({g_shift, 53});
-	const std::vector<Bytes> off = std::exchange(unit.received, {});
+	const std::vector<Bytes> off = unit.takeReceived();
 	CHECK(std::find(off.begin(), off.end(), Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x01, 0xF7}) != off.end());
 	// A level above 0 is sent again with every refresh: the device lowers its bars by itself.
 	unit.press({g_shift, 53}); // the meters on again, at time 0
-	unit.received.clear();
+	unit.clearReceived();
 	run(client, "mackieControl.refresh", {{"time", 1000.0}});
-	const std::vector<Bytes> firstRefresh = std::exchange(unit.received, {});
+	const std::vector<Bytes> firstRefresh = unit.takeReceived();
 	run(client, "mackieControl.refresh", {{"time", 1040.0}});
-	const std::vector<Bytes> secondRefresh = std::exchange(unit.received, {});
+	const std::vector<Bytes> secondRefresh = unit.takeReceived();
 	const auto levelOf = [](const std::vector<Bytes>& messages)
 	{
 		for (const Bytes& message : messages)
@@ -1585,7 +1601,7 @@ TEST_CASE("the Mackie Control holds its display text back after a meter mode cha
 	Screen screen;
 	const auto take = [&]
 	{
-		const std::vector<Bytes> messages = std::exchange(device.received, {});
+		const std::vector<Bytes> messages = device.takeReceived();
 		screen.take(messages);
 		return messages;
 	};
@@ -1630,7 +1646,7 @@ TEST_CASE("the Mackie Control holds its display text again after a reset and whe
 		return static_cast<int>(std::count_if(messages.begin(), messages.end(),
 			[](const Bytes& message) { return message.size() == 9 && message[0] == 0xF0 && message[5] == 0x20; }));
 	};
-	const auto take = [&] { return std::exchange(device.received, {}); };
+	const auto take = [&] { return device.takeReceived(); };
 	const std::vector<Bytes> first = take();
 	CHECK(modes(first) == 8);
 	CHECK(displays(first) == 0);
@@ -1653,7 +1669,7 @@ TEST_CASE("the Mackie Control holds its display text again after a reset and whe
 	run(client, "midi.refresh");
 	device.backend->addLoopback("Lights");
 	device.listen();
-	device.received.clear();
+	device.clearReceived();
 	run(client, "midi.refresh");
 	const std::vector<Bytes> back = take();
 	CHECK(modes(back) == 8);
@@ -1669,10 +1685,10 @@ TEST_CASE("a channel set shift on the Mackie Control sends no meter mode and its
 	Unit unit(9);
 	Client& client = *unit.client;
 	run(client, "track.set", {{"track", unit.channels[1].track}, {"name", "Drums 02"}});
-	unit.received.clear();
+	unit.clearReceived();
 	unit.press({47}); // BANK RIGHT shifts the channel set by eight channels
 	CHECK(list(client).at("bank") == 1);
-	const std::vector<Bytes> messages = std::exchange(unit.received, {});
+	const std::vector<Bytes> messages = unit.takeReceived();
 	CHECK(std::count_if(messages.begin(), messages.end(), [](const Bytes& message)
 			  { return message.size() == 9 && message[0] == 0xF0 && message[5] == 0x20; }) == 0);
 	Screen screen;
@@ -1718,7 +1734,7 @@ TEST_CASE("the Mackie Control's Relay Click sets the device's relay click option
 	const int id = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
 	const auto setting = [&](int value)
 	{
-		const std::vector<Bytes> all = std::exchange(device.received, {});
+		const std::vector<Bytes> all = device.takeReceived();
 		const Bytes expected{0xF0, 0x00, 0x00, 0x66, 0x14, 0x0A, value, 0xF7};
 		return std::find(all.begin(), all.end(), expected) != all.end();
 	};
@@ -1726,7 +1742,7 @@ TEST_CASE("the Mackie Control's Relay Click sets the device's relay click option
 	CHECK(setting(0));
 	const auto clicks = [&]
 	{
-		const std::vector<Bytes> all = std::exchange(device.received, {});
+		const std::vector<Bytes> all = device.takeReceived();
 		return std::any_of(all.begin(), all.end(),
 			[](const Bytes& message) { return message.size() == 8 && message[5] == 0x0A && message[6] <= 1; });
 	};
