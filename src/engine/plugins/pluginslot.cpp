@@ -91,6 +91,10 @@ namespace gnubase::engine::plugins
 		const SideChainActivation previous = m_wantedSideChain.exchange(wanted, std::memory_order_relaxed);
 		if (previous == wanted || m_portActivation == nullptr || m_sideChainOnAudioThread)
 			return false;
+		// Without an explicit switch the ports stay as they are; from on they stay on, so removing the last
+		// connection needs no restart.
+		if (wanted == SideChainActivation::Default && previous == SideChainActivation::On)
+			return false;
 		const std::scoped_lock lock(m_parameterMutex);
 		return !m_sideChainInfos.empty();
 	}

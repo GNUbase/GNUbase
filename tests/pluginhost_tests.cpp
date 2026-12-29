@@ -2327,6 +2327,20 @@ TEST_CASE("side-chain commands switch inactive-by-default ports and undo restore
 	}
 }
 
+TEST_CASE("removing the last side-chain connection leaves the ports on without a restart", "[unit]")
+{
+	LocalHost host;
+	std::unique_ptr<plugin::Plugin> local = localPlugin("test:sidechainprobe", host);
+	plugins::PluginSlot slot(std::move(local));
+	// Switching on from automatic changes the ports: a plugin that can't switch while processing restarts.
+	CHECK(slot.setSideChainEnabled(true));
+	CHECK(!slot.setSideChainEnabled(std::nullopt)); // on -> automatic: the ports stay on
+	// Off and back on again change them, so they still need the restart.
+	CHECK(slot.setSideChainEnabled(false));
+	CHECK(slot.setSideChainEnabled(std::nullopt));
+	CHECK(slot.setSideChainEnabled(true));
+}
+
 TEST_CASE("a side-chain port switch refused during processing is retried", "[unit]")
 {
 	LocalHost host;

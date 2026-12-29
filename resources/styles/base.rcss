@@ -3720,11 +3720,18 @@ splitter.column .splitter-grip-horizontal
 }
 
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
-.insert-panel .insert-step, .insert-panel .insert-measure
+.insert-panel .insert-step, .insert-panel .insert-measure,
+.insert-panel .insert-sidechain-enabled, .insert-panel .insert-sidechain-routing
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
+}
+
+/* The side-chain switch and routing panel button of a loaded slot's panel (#74, docs/features/plugin-slots.md). */
+.insert-panel .insert-sidechain.hidden
+{
+	display: none;
 }
 
 /* What an external effect's panel says of its delay measurement, or that the effect isn't set up here. */
