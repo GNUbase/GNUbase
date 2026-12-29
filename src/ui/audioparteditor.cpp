@@ -12,6 +12,7 @@
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
+#include "ui/volumecurve.h"
 #include "ui/wheel.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -41,7 +42,6 @@ namespace gnubase::ui
 		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
 		constexpr double g_borderRoom = 0.25;   // of the parts' range, beyond them on each side with Show Part Borders
-		constexpr double g_pointReach = 6.0;    // dp around a curve point that grabs it
 
 		constexpr std::array<std::pair<AudioPartTool, const char*>, 10> g_tools = {{
 			{AudioPartTool::ObjectSelection, "objectSelection"},
@@ -485,9 +485,10 @@ namespace gnubase::ui
 	{
 		if (tool != m_tool && (rectangleGesture() || m_gesture == Gesture::Range || m_gesture == Gesture::Curve))
 			cancel();
-		// Choosing another tool keeps the selection the range made (p. 286) and ends the range.
-		if (m_range && tool != AudioPartTool::RangeSelection && (tool != AudioPartTool::ObjectSelection || !m_combine))
+		// Switching from a range to another tool selects the events in it (reference manual p. 286).
+		if (m_range && tool != AudioPartTool::RangeSelection)
 		{
+			selectRange();
 			m_range.reset();
 			renderRange();
 		}
@@ -537,6 +538,7 @@ namespace gnubase::ui
 		m_combine = !m_combine;
 		if (!m_combine && m_tool == AudioPartTool::ObjectSelection && m_range)
 		{
+			selectRange();
 			m_range.reset();
 			renderRange();
 		}
@@ -1406,14 +1408,17 @@ namespace gnubase::ui
 	{
 		m_draggedTo = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
 		updateRange(m_draggedTo);
-		const std::optional<Range> current = m_range;
-		if (!current)
-		{
-			listen(false);
-			m_gesture = Gesture::None;
+		listen(false);
+		m_gesture = Gesture::None;
+		renderRange();
+	}
+
+	// The editable events on the range's lanes that it touches; a click's range of no length takes the events at it.
+	void AudioPartEditor::selectRange()
+	{
+		if (!m_range)
 			return;
-		}
-		const Range range = *current;
+		const Range range = *m_range;
 		std::vector<uint64_t> ids;
 		for (const Event& each : m_events)
 		{
@@ -1424,10 +1429,7 @@ namespace gnubase::ui
 			if (hit)
 				ids.push_back(each.id);
 		}
-		listen(false);
-		m_gesture = Gesture::None;
 		select(std::move(ids));
-		renderRange();
 	}
 
 	void AudioPartEditor::renderVolumes()
@@ -1478,65 +1480,25 @@ namespace gnubase::ui
 			m_waveforms->setVolumes(std::move(volumes));
 	}
 
-	std::optional<std::pair<double, double>> AudioPartEditor::curvePointDp(
-		const Event& event, const engine::VolumePoint& point, double width) const
+	VolumeCurveEvent AudioPartEditor::curveEvent(const Event& event) const
 	{
-		if (!(event.timeRate > 0.0) || !(width > 0.0) || !(m_zoom.length() > 0.0))
-			return std::nullopt;
-		const double seconds = event.start + (static_cast<double>(point.position - event.offset) / event.timeRate);
-		if (seconds < event.shownStart || seconds > event.shownEnd)
-			return std::nullopt;
-		const double fraction = std::clamp(gain(event.volume) * gain(point.volume) / g_volumeLineTop, 0.0, 1.0);
-		const double bottom = (event.lane + 1) * g_laneHeight;
-		return std::make_pair((seconds - m_zoom.from()) / m_zoom.length() * width, bottom - (fraction * g_laneHeight));
+		return VolumeCurveEvent{
+			event.start, event.shownStart, event.shownEnd, event.offset, event.length, event.timeRate, event.volume};
 	}
 
-	std::optional<size_t> AudioPartEditor::curvePointAt(const Event& event, Rml::Vector2f mouse) const
+	VolumeCurvePlace AudioPartEditor::curvePlace(const Event& event) const
 	{
 		const double width = displayWidthDp();
-		if (!(width > 0.0))
-			return std::nullopt;
-		const auto point = displayPoint(mouse);
-		std::optional<size_t> found;
-		double nearest = g_pointReach;
-		for (size_t i = 0; i < event.volumeCurve.size(); ++i)
-		{
-			const auto at = curvePointDp(event, event.volumeCurve[i], width);
-			if (!at)
-				continue;
-			const double distance = std::max(std::abs(point.first - at->first), std::abs(point.second - at->second));
-			if (distance <= nearest)
-			{
-				nearest = distance;
-				found = i;
-			}
-		}
-		return found;
-	}
-
-	int64_t AudioPartEditor::curveFrameFor(const Event& event, double x, double width) const
-	{
-		if (!(width > 0.0) || !(m_zoom.length() > 0.0) || !(event.timeRate > 0.0))
-			return event.offset;
-		const double seconds = m_zoom.from() + ((x / width) * m_zoom.length());
-		const int64_t frame =
-			event.offset + static_cast<int64_t>(std::llround((seconds - event.start) * event.timeRate));
-		return std::clamp(frame, event.offset, event.offset + event.length);
-	}
-
-	double AudioPartEditor::curveVolumeFor(const Event& event, double y)
-	{
-		const double bottom = (event.lane + 1) * g_laneHeight;
-		const double fraction = std::clamp((bottom - y) / g_laneHeight, 0.0, 1.0);
-		return std::clamp(engine::volumeDb(fraction * g_volumeLineTop / gain(event.volume)), engine::g_minEventVolume,
-			engine::g_maxEventVolume);
+		return VolumeCurvePlace{event.lane * g_laneHeight, (event.lane + 1) * g_laneHeight, m_zoom.from(),
+			width > 0.0 ? m_zoom.length() / width : 0.0};
 	}
 
 	void AudioPartEditor::curveDown(const Event& pressed, bool ctrl)
 	{
-		const double width = displayWidthDp();
-		if (!(width > 0.0) || !(pressed.timeRate > 0.0))
+		const VolumeCurvePlace place = curvePlace(pressed);
+		if (!(place.secondsPerDp > 0.0) || !(pressed.timeRate > 0.0))
 			return;
+		const VolumeCurveEvent wire = curveEvent(pressed);
 		if (!selected(pressed))
 			select({pressed.id});
 		m_curveEvent = pressed.id;
@@ -1544,74 +1506,21 @@ namespace gnubase::ui
 		m_curvePreview = m_curveBase;
 		m_curvePressDp = displayPoint(m_pressedMouse);
 		m_drawnCurve.clear();
-		m_curvePoint = ctrl ? std::nullopt : curvePointAt(pressed, m_pressedMouse);
+		m_curvePoint = ctrl ? std::nullopt
+							: volumeCurvePointAt(wire, place, m_curveBase, m_curvePressDp.first, m_curvePressDp.second);
 		if (ctrl)
 		{
 			m_drawnCurve.emplace_back(m_curvePressDp);
-			m_curvePreview = drawnCurve(pressed);
+			m_curvePreview = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
 		}
-		else if (m_curvePoint && *m_curvePoint < m_curveBase.size())
+		else if (!m_curvePoint)
 		{
-			m_curveOriginDp = curvePointDp(pressed, m_curveBase[*m_curvePoint], width).value_or(m_curvePressDp);
-		}
-		else
-		{
-			m_curveOriginDp = m_curvePressDp;
-			m_curveOriginPoint = {curveFrameFor(pressed, m_curvePressDp.first, width),
-				curveVolumeFor(pressed, m_curvePressDp.second), 0.0};
-			m_curvePreview.push_back(m_curveOriginPoint);
+			m_curvePreview.push_back(volumeCurveNewPoint(wire, place, m_curvePressDp.first, m_curvePressDp.second));
 			std::stable_sort(m_curvePreview.begin(), m_curvePreview.end(),
 				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
 		}
 		m_gesture = Gesture::Curve;
 		renderVolumes();
-	}
-
-	void AudioPartEditor::drawCurveTo(const Event& event, double x, double y, bool release)
-	{
-		const double width = displayWidthDp();
-		if (!(width > 0.0) || !(m_zoom.length() > 0.0))
-			return;
-		const double left = (event.shownStart - m_zoom.from()) / m_zoom.length() * width;
-		const double right = (event.shownEnd - m_zoom.from()) / m_zoom.length() * width;
-		x = std::clamp(x, std::min(left, right), std::max(left, right));
-		if (m_drawnCurve.empty())
-		{
-			m_drawnCurve.emplace_back(x, y);
-			return;
-		}
-		constexpr double step = 4.0;
-		const double from = m_drawnCurve.back().first;
-		if (x == from || (!release && std::abs(x - from) < step))
-			return;
-		const auto passed = [from, x](const std::pair<double, double>& point)
-		{ return x > from ? point.first > from && point.first <= x : point.first >= x && point.first < from; };
-		const auto last = std::prev(m_drawnCurve.end());
-		m_drawnCurve.erase(std::remove_if(m_drawnCurve.begin(), last, passed), last);
-		m_drawnCurve.emplace_back(x, y);
-	}
-
-	std::vector<engine::VolumePoint> AudioPartEditor::drawnCurve(const Event& event) const
-	{
-		const double width = displayWidthDp();
-		std::vector<engine::VolumePoint> drawn;
-		drawn.reserve(m_drawnCurve.size());
-		for (const auto& [x, y] : m_drawnCurve)
-			drawn.push_back({curveFrameFor(event, x, width), curveVolumeFor(event, y), 0.0});
-		std::stable_sort(drawn.begin(), drawn.end(),
-			[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
-		std::vector<engine::VolumePoint> curve = m_curveBase;
-		if (!drawn.empty())
-		{
-			curve.erase(
-				std::remove_if(curve.begin(), curve.end(), [&drawn](const engine::VolumePoint& point)
-					{ return point.position >= drawn.front().position && point.position <= drawn.back().position; }),
-				curve.end());
-			curve.insert(curve.end(), drawn.begin(), drawn.end());
-			std::stable_sort(curve.begin(), curve.end(),
-				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
-		}
-		return curve;
 	}
 
 	void AudioPartEditor::curveMove(Rml::Vector2f mouse)
@@ -1623,34 +1532,26 @@ namespace gnubase::ui
 		if (found == m_events.end() || !found->editable || !(found->timeRate > 0.0))
 			return;
 		const Event& event = *found;
-		const double width = displayWidthDp();
-		if (!(width > 0.0))
+		const VolumeCurvePlace place = curvePlace(event);
+		if (!(place.secondsPerDp > 0.0))
 			return;
+		const VolumeCurveEvent wire = curveEvent(event);
 		const auto point = displayPoint(mouse);
 		if (!m_drawnCurve.empty())
 		{
-			drawCurveTo(event, point.first, point.second, false);
-			m_curvePreview = drawnCurve(event);
+			volumeCurveDrawTo(m_drawnCurve, wire, place, point.first, point.second, false);
+			m_curvePreview = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
 		}
 		else
 		{
 			const double dx = point.first - m_curvePressDp.first;
 			const double dy = point.second - m_curvePressDp.second;
-			const double left = (event.shownStart - m_zoom.from()) / m_zoom.length() * width;
-			const double right = (event.shownEnd - m_zoom.from()) / m_zoom.length() * width;
-			const double x = std::clamp(m_curveOriginDp.first + dx, std::min(left, right), std::max(left, right));
-			engine::VolumePoint moved{
-				curveFrameFor(event, x, width), curveVolumeFor(event, m_curveOriginDp.second + dy), 0.0};
 			m_curvePreview = m_curveBase;
 			if (m_curvePoint && *m_curvePoint < m_curvePreview.size())
-			{
-				moved.curve = m_curveBase[*m_curvePoint].curve;
-				m_curvePreview[*m_curvePoint] = moved;
-			}
+				m_curvePreview[*m_curvePoint] = volumeCurveMovedPoint(wire, place, m_curveBase[*m_curvePoint], dx, dy);
 			else
-			{
-				m_curvePreview.push_back(moved);
-			}
+				m_curvePreview.push_back(
+					volumeCurveNewPoint(wire, place, m_curvePressDp.first + dx, m_curvePressDp.second + dy));
 			std::stable_sort(m_curvePreview.begin(), m_curvePreview.end(),
 				[](const engine::VolumePoint& a, const engine::VolumePoint& b) { return a.position < b.position; });
 		}
@@ -1665,22 +1566,27 @@ namespace gnubase::ui
 		const auto found =
 			std::find_if(m_events.begin(), m_events.end(), [id](const Event& each) { return each.id == id; });
 		std::vector<engine::VolumePoint> curve = m_curvePreview;
-		if (found != m_events.end() && found->editable && found->timeRate > 0.0 && displayWidthDp() > 0.0)
+		if (found != m_events.end() && found->editable && found->timeRate > 0.0)
 		{
-			const auto point = displayPoint(mouse);
-			if (!m_drawnCurve.empty())
+			const VolumeCurvePlace place = curvePlace(*found);
+			if (place.secondsPerDp > 0.0)
 			{
-				drawCurveTo(*found, point.first, point.second, true);
-				curve = drawnCurve(*found);
-			}
-			else if (m_dragged)
-			{
-				curveMove(mouse);
-				curve = m_curvePreview;
-			}
-			else
-			{
-				curve = m_curvePoint ? m_curveBase : m_curvePreview;
+				const VolumeCurveEvent wire = curveEvent(*found);
+				const auto point = displayPoint(mouse);
+				if (!m_drawnCurve.empty())
+				{
+					volumeCurveDrawTo(m_drawnCurve, wire, place, point.first, point.second, true);
+					curve = volumeCurveDrawn(wire, place, m_curveBase, m_drawnCurve);
+				}
+				else if (m_dragged)
+				{
+					curveMove(mouse);
+					curve = m_curvePreview;
+				}
+				else
+				{
+					curve = m_curvePoint ? m_curveBase : m_curvePreview;
+				}
 			}
 		}
 		const bool changed = curve != m_curveBase;
@@ -2362,15 +2268,29 @@ namespace gnubase::ui
 		setClass(m_root ? m_root->QuerySelector(".ape-audition") : nullptr, "checked", m_auditioning);
 	}
 
-	// The Audition button (p. 700): the section from the first to the last selected event, on every track that has a
-	// selected event; with no event selected, from the project cursor to the end of the active part. A second click
-	// ends it, and so does the engine at the section's end (audition.changed), which unchecks the button.
+	// The Audition button (p. 700): the selection range if there is one, on the tracks of the events on its lanes;
+	// else the section from the first to the last selected event, on every track that has a selected event; else
+	// from the project cursor to the end of the active part. A second click ends it, and so does the engine at the
+	// section's end (audition.changed), which unchecks the button.
 	void AudioPartEditor::audition()
 	{
 		if (m_auditioning)
 		{
 			m_binding.send("audition.stop");
 			return;
+		}
+		if (m_range && m_range->end > m_range->start)
+		{
+			std::vector<uint64_t> tracks;
+			for (const Event& each : m_events)
+				if (each.lane >= m_range->topLane && each.lane <= m_range->bottomLane &&
+					std::find(tracks.begin(), tracks.end(), each.track) == tracks.end())
+					tracks.push_back(each.track);
+			if (!tracks.empty())
+			{
+				startAudition(tracks, samples(m_range->start), samples(m_range->end));
+				return;
+			}
 		}
 		const std::vector<const Event*> events = selectedEvents();
 		if (!events.empty())

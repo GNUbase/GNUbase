@@ -823,7 +823,12 @@ namespace gnubase::app
 			if (id == "tool.combineSelectionTools")
 				return EditorCommand{true, [audio] { audio->toggleCombineSelection(); }};
 			if (id.rfind("tool.", 0) == 0)
-				return EditorCommand{true, [audio, name = id.substr(5)] { audio->chooseTool(name); }};
+			{
+				const std::string name = id.substr(5);
+				if (name != "next" && name != "previous" && !ui::audioPartToolFromName(name))
+					return EditorCommand{false, {}};
+				return EditorCommand{true, [audio, name] { audio->chooseTool(name); }};
+			}
 		}
 		if (keys == nullptr && list == nullptr)
 			return std::nullopt;

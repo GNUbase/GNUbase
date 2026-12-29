@@ -9,6 +9,7 @@
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
+#include "ui/volumecurve.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -215,18 +216,14 @@ namespace gnubase::ui
 		bool upperHalf(int lane, Rml::Vector2f mouse) const;
 		void updateRange(Rml::Vector2f mouse);
 		void finishRange(const Rml::Event& event);
+		void selectRange();
 		void renderVolumes();
-		std::optional<std::pair<double, double>> curvePointDp(
-			const Event& event, const engine::VolumePoint& point, double width) const;
-		std::optional<size_t> curvePointAt(const Event& event, Rml::Vector2f mouse) const;
+		VolumeCurveEvent curveEvent(const Event& event) const;
+		VolumeCurvePlace curvePlace(const Event& event) const;
 		std::pair<double, double> displayPoint(Rml::Vector2f mouse) const;
 		double displayWidthDp() const;
-		int64_t curveFrameFor(const Event& event, double x, double width) const;
-		static double curveVolumeFor(const Event& event, double y);
 		void curveDown(const Event& pressed, bool ctrl);
 		void curveMove(Rml::Vector2f mouse);
-		void drawCurveTo(const Event& event, double x, double y, bool release);
-		std::vector<engine::VolumePoint> drawnCurve(const Event& event) const;
 		void curveUp(Rml::Vector2f mouse);
 		void releaseZoomRectangle(Rml::Event& event);
 		bool resizing() const;
@@ -414,8 +411,6 @@ namespace gnubase::ui
 		std::optional<size_t> m_curvePoint;
 		std::vector<std::pair<double, double>> m_drawnCurve;
 		std::pair<double, double> m_curvePressDp;
-		std::pair<double, double> m_curveOriginDp;
-		engine::VolumePoint m_curveOriginPoint;
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
 		std::function<void(uint64_t)> m_openSample;
 		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
