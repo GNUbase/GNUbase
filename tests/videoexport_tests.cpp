@@ -74,7 +74,7 @@ namespace
 		{
 			const double phase = 2.0 * 3.141592653589793 * 440.0 * static_cast<double>(frame) / sampleRate;
 			samples[static_cast<size_t>(frame) * 2] = static_cast<float>(0.25 * std::sin(phase));
-			samples[static_cast<size_t>(frame) * 2 + 1] = static_cast<float>(0.125 * std::sin(phase * 2.0));
+			samples[(static_cast<size_t>(frame) * 2) + 1] = static_cast<float>(0.125 * std::sin(phase * 2.0));
 		}
 		return samples;
 	}
@@ -173,10 +173,11 @@ TEST_CASE("video.replaceAudio embeds a stereo bus mixdown in a copy of the H.264
 	// The video stream is copied unchanged, and the audio is the main mix's 1 s mixdown.
 	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->width == 320);
-	CHECK(video->height == 240);
-	CHECK(video->frames == 50);
-	CHECK(video->framesPerSecond == 25.0);
+	const VideoStream stream = video.value_or(VideoStream{});
+	CHECK(stream.width == 320);
+	CHECK(stream.height == 240);
+	CHECK(stream.frames == 50);
+	CHECK(stream.framesPerSecond == 25.0);
 	const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(output.u8string());
 	CHECK(reader->info().format == AudioFormat::Mp3);
 	CHECK(reader->info().movie);

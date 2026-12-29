@@ -223,8 +223,8 @@ namespace gnubase::test
 		int width, int height, uint32_t timescale, uint32_t frameDuration, uint32_t frames)
 	{
 		const uint32_t movieScale = 1000;
-		const uint32_t movieDuration = static_cast<uint32_t>(
-			(static_cast<uint64_t>(frames) * frameDuration * movieScale + timescale / 2) / timescale);
+		const auto movieDuration = static_cast<uint32_t>(
+			(((static_cast<uint64_t>(frames) * frameDuration) * movieScale) + (timescale / 2)) / timescale);
 
 		std::vector<uint8_t> tkhd(84, 0);
 		setBig32(tkhd, 12, 1); // track id
@@ -269,7 +269,7 @@ namespace gnubase::test
 
 		const std::vector<uint8_t> ftyp =
 			box("ftyp", {'i', 's', 'o', 'm', 0, 0, 0, 0, 'i', 's', 'o', 'm', 'm', 'p', '4', '2'});
-		const uint32_t chunkOffset = static_cast<uint32_t>(ftyp.size() + 8);
+		const auto chunkOffset = static_cast<uint32_t>(ftyp.size() + 8);
 		std::vector<uint8_t> stco;
 		putBig32(stco, 1);
 		putBig32(stco, chunkOffset);
