@@ -747,6 +747,11 @@ namespace gnubase::engine
 		m_audio->renderAcrossNextGraph(frames);
 	}
 
+	uint64_t Engine::graphBuilds() const
+	{
+		return m_audio->graphBuilds();
+	}
+
 	void Engine::waitForPrefetch(bool wait)
 	{
 		m_audio->waitForPrefetch(wait);

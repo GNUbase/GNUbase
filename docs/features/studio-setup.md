@@ -62,23 +62,23 @@ MCP and Lua scripts can do all it does.
   - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
     banks of assignments ([generic-remote.md](generic-remote.md)).
   - *Mackie Control* (#194, Remote Control Devices pp. 5–8, reference manual pp. 1079–1081): the Mackie Control
-    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select and the user commands of
-    their buttons (p. 1082: a button, a category and a command), with Add Device, Remove Device and Reset
-    ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
+    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select, Relay Click (p. 46),
+    Smart Switch Delay (p. 1081) and the user commands of their buttons (p. 1082: a button, a category and a command),
+    with Add Device, Remove Device and Reset ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
     `mackieControl.add`, `mackieControl.set` and `mackieControl.remove`, and Reset sends `mackieControl.reset`.
   - *Joysticks* (#194, reference manual p. 1087): the connected joysticks that the app reported, each with its Enabled
     check box ([joystick.md](joystick.md)); Apply and OK send the switches that changed with `joystick.set`, and Cancel
     drops them. With none connected the page says so.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
-  Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
-  one, so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and
-  running if the old one ran ([audio-devices.md](audio-devices.md), #712), the device's settings with `audio.set`, ports with `audio.setPort`
-  and `midi.setPort`. Multi-processing changes while the device stands, so the dialog stops a running device for it
-  and starts it again. Apply reads everything again from the engine and shows the errors of commands that failed; OK
-  closes the dialog unless one failed. A Generic Remote page that the engine doesn't have yet, e.g. because of a wrong
-  number, stays as the user left it. While a fallback plays because the device chosen last couldn't be used, at
-  startup or when another driver was picked (`failed` in `audio.get`), the message line says which, why and what plays
-  instead: the dummy device, or the backend's default device with the fallback device `default`
+  Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new one,
+  so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and running if
+  the old one ran ([audio-devices.md](audio-devices.md), #712), the device's settings with `audio.set`, ports with
+  `audio.setPort` and `midi.setPort`. Multi-processing changes while the device stands, so the dialog stops a running
+  device for it and starts it again. Apply reads everything again from the engine and shows the errors of commands that
+  failed; OK closes the dialog unless one failed. A Generic Remote page that the engine doesn't have yet, e.g. because
+  of a wrong number, stays as the user left it. While a fallback plays because the device chosen last couldn't be used,
+  at startup or when another driver was picked (`failed` in `audio.get`), the message line says which, why and what
+  plays instead: the dummy device, or the backend's default device with the fallback device `default`
   ([audio-devices.md](audio-devices.md)). The driver list then shows the fallback's driver. Apply or OK with that
   driver picked in the list makes the fallback the user's choice: `audio.setDevice` with `remember`, then `audio.set`
   with what the pages changed. Only once the list was touched, though: an OK only to read the message leaves the

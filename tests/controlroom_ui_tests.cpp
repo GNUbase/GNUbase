@@ -208,6 +208,125 @@ TEST_CASE("the Control Room window sets what the control room, the phones and th
 	CHECK(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
 }
 
+TEST_CASE("the Control Room window sets the speaker solos and the monitor's downmix preset", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"name", "Big"}, {"format", "stereo"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	const auto isDisabled = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "[room=channels]").empty(); }));
+	// The project's main mix is stereo, so the switches for the speakers it lacks are disabled (p. 524).
+	CHECK(isDisabled(field("room", 0, "soloSurround")));
+	CHECK(isDisabled(field("room", 0, "soloSurroundFront")));
+	CHECK(isDisabled(field("room", 0, "soloLfe")));
+	CHECK(!isDisabled(field("room", 0, "soloFront")));
+	CHECK(!isDisabled(field("room", 0, "soloLeftRight")));
+	click(app, window, field("room", 0, "soloFront"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("soloFront") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "soloFront")); }));
+	click(app, window, field("room", 0, "soloLeftRight"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("soloLeftRight") == true; }));
+	click(app, window, field("room", 0, "soloFront"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("soloFront") == false; }));
+
+	// Downmix Presets: the selected monitor's output configuration and the levels of the channels it downmixes.
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
+	enter(app, window, field("monitor", 1, "downmix.centerLevel"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmix").at("centerLevel") == -6.0; }));
+	enter(app, window, field("monitor", 1, "downmix.lfeLevel"), "-3");
+	enter(app, window, field("monitor", 1, "downmix.surroundLevel"), "-12");
+	enter(app, window, field("monitor", 1, "downmix.gain"), "-1");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json downmix = room(app).at("monitors")[0].at("downmix");
+			return downmix.at("lfeLevel") == -3.0 && downmix.at("surroundLevel") == -12.0 && downmix.at("gain") == -1.0;
+		}));
+	choose(app, window, field("monitor", 1, "downmix.format"), 1); // the next configuration after stereo
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmix").at("format") == "LRC"; }));
+	CHECK(room(app).at("monitors")[0].at("format") == "stereo");
+
+	// Another client's change shows.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -6.0}}}});
+	CHECK(app.waitUntil([&] { return shows(field("monitor", 1, "downmix.gain"), -6.0); }));
+	app.call("controlRoom.set", {{"soloLeftRight", true}});
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "soloLeftRight")); }));
+}
+
+TEST_CASE("the Control Room window's Downmix Presets follow the selected monitor", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 4}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel",
+		{{"type", "monitor"}, {"name", "One"}, {"format", "stereo"}, {"ports", {"Output 1", "Output 2"}}});
+	app.call("controlRoom.addChannel",
+		{{"type", "monitor"}, {"name", "Two"}, {"format", "stereo"}, {"ports", {"Output 3", "Output 4"}}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
+	// Select the second monitor in the Monitors section.
+	choose(app, window, field("room", 0, "monitor"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitor") == 2; }));
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, field("monitor", 2, "downmix.centerLevel")).size() == 1; }));
+	enter(app, window, field("monitor", 2, "downmix.centerLevel"), "-9");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("centerLevel") == -9.0; }));
+	CHECK(room(app).at("monitors")[0].at("downmix").at("centerLevel") == 0.0);
+	enter(app, window, field("monitor", 2, "downmix.gain"), "-3");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("gain") == -3.0; }));
+	CHECK(room(app).at("monitors")[0].at("downmix").at("gain") == 0.0);
+	// Its output configuration changes only the preset's format, keeping the monitor's own format and ports.
+	choose(app, window, field("monitor", 2, "downmix.format"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("format") == "LRC"; }));
+	CHECK(room(app).at("monitors")[1].at("format") == "stereo");
+	CHECK(room(app).at("monitors")[1].at("ports") == Json{"Output 3", "Output 4"});
+	CHECK(!room(app).at("monitors")[0].at("downmix").contains("format"));
+}
+
+TEST_CASE("the Control Room window enables the solo switches the main mix has speakers for", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	const Json bus = app.call("bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}}).at("bus");
+	app.call("bus.set", {{"bus", bus.at("id")}, {"mainMix", true}});
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "[room=channels]").empty(); }));
+	const auto isDisabled = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("disabled");
+	};
+	CHECK(!isDisabled(field("room", 0, "soloLeftRight")));
+	CHECK(!isDisabled(field("room", 0, "soloFront")));
+	CHECK(!isDisabled(field("room", 0, "soloSurround")));
+	CHECK(!isDisabled(field("room", 0, "soloSurroundFront")));
+	CHECK(!isDisabled(field("room", 0, "soloLfe")));
+	click(app, window, field("room", 0, "soloLfe"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("soloLfe") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "soloLfe")); }));
+}
+
 TEST_CASE("the Control Room window keeps a source that isn't there and changes nothing by itself", "[ui]")
 {
 	test::UiApp app({1000, 680});

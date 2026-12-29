@@ -3,6 +3,7 @@
 // drive it, with the ARA test plugin. tests/extensions_tests.cpp checks the commands themselves.
 #include "engine/plugins/hostmanager.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "uiapp.h"
@@ -13,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -106,6 +108,17 @@ namespace
 			INFO(selector);
 			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Clicks an item of the submenu Audio > Extensions.
+		void choose(const std::string& item)
+		{
+			const std::string selector = "#extensions-menu menuitem" + item;
+			REQUIRE(app.waitUntil([&] { return enabled(selector); }));
+			click("#menu-bar button[menu=audio-menu]");
+			app.ui().move(std::nullopt, {"#extensions-submenu", 0, std::nullopt});
+			REQUIRE(app.waitUntil([&] { return visible(selector); }));
+			click(selector);
 		}
 
 		// Chooses an option of a drop-down list.
@@ -203,16 +216,7 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 	const auto marked = [&](uint64_t event) { return window.marked(event); };
 	const auto steps = [&] { return window.steps(); };
 	const auto processesOf = [&](uint64_t event) { return window.processesOf(event).size(); };
-	// Clicks an item of the submenu.
-	const auto choose = [&](const std::string& item)
-	{
-		const std::string selector = "#extensions-menu menuitem" + item;
-		REQUIRE(app.waitUntil([&] { return enabled(selector); }));
-		window.click("#menu-bar button[menu=audio-menu]");
-		app.ui().move(std::nullopt, {"#extensions-submenu", 0, std::nullopt});
-		REQUIRE(app.waitUntil([&] { return window.visible(selector); }));
-		window.click(selector);
-	};
+	const auto choose = [&](const std::string& item) { window.choose(item); };
 
 	// The menu lists the plugins with ARA once a scan found them.
 	CHECK(window.elements("#extensions-menu menuitem[extension]").empty());
@@ -242,6 +246,40 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 	REQUIRE(app.waitUntil([&] { return marked(events[0]) && marked(events[1]); }));
 	choose("[command='audio.makeExtensionPermanent']");
 	REQUIRE(app.waitUntil([&] { return !marked(events[0]) && !marked(events[1]); }));
+}
+
+TEST_CASE("the Extension panel opens no editor until every selected event has its extension", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	app.appUi().docking().open("extension");
+	const size_t before = window.steps();
+	window.display.select(window.events);
+	engine::Client client(app.engine());
+	{
+		test::HeldJob first(app.engine(), "clip.process");
+		window.choose("[extension]");
+		REQUIRE(app.waitUntil([&] { return first.held(); }));
+		CHECK(first.release());
+		// Without a step of the UI, which starts the second event's job after this one.
+		REQUIRE(test::waitForJob(client, first.job()).at("state") == "done");
+	}
+	test::HeldJob second(app.engine(), "clip.process");
+	REQUIRE(app.waitUntil([&] { return second.held(); }));
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]); }));
+	// The test plugin's editor makes an edit as it opens, which would make the held job fail.
+	const auto opened = [&]
+	{
+		const Json jobs = app.call("job.list").at("jobs");
+		return std::any_of(
+			jobs.begin(), jobs.end(), [](const Json& job) { return job.at("kind") == "extension.openEditor"; });
+	};
+	CHECK(!app.waitUntil(opened, std::chrono::milliseconds(500)));
+	CHECK(second.release());
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]) && window.marked(window.events[1]); }));
+	REQUIRE(app.waitUntil([&] { return window.steps() == before + 3; })); // and the edit in the first one's editor
+	CHECK(opened());
 }
 
 TEST_CASE("the Extension panel shows the selected event's editor, in the lower zone or a window", "[ui]")

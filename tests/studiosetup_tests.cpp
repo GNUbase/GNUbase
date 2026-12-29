@@ -1432,6 +1432,8 @@ TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes 
 	pick(app, "mackie-output", "dummy - Keys");
 	type(app, "#mackie-name", 0, "Main");
 	click(app, "#mackie-auto-select");
+	click(app, "#mackie-relay-click");
+	type(app, "#mackie-smart-switch", 0, "300");
 	// A user command: the button, the category and the command. The button's list shows what it runs.
 	pick(app, "mackie-button", "F2");
 	pick(app, "mackie-category", "window");
@@ -1453,6 +1455,8 @@ TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes 
 	CHECK(devices[0].at("input") == "dummy/in/Keys");
 	CHECK(devices[0].at("output") == "dummy/out/Keys");
 	CHECK(devices[0].at("autoSelect") == true);
+	CHECK(devices[0].at("relayClick") == true);
+	CHECK(devices[0].at("smartSwitchDelay") == 300);
 	const Json& commands = devices[0].at("commands");
 	REQUIRE(commands.size() == 2);
 	CHECK(commands[0].at("button") == "F2");
@@ -1480,6 +1484,33 @@ TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes 
 	CHECK(devices[0].at("commands").size() == 1);
 	CHECK(devices[0].at("input") == "dummy/in/Keys");
 	CHECK(devices[0].at("autoSelect") == true);
+	CHECK(devices[0].at("relayClick") == true);
+	CHECK(devices[0].at("smartSwitchDelay") == 300);
+}
+
+TEST_CASE("the Mackie Control's EDIT opens and closes the channel settings window", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.appUi().showProject();
+	app.call("mackieControl.add");
+	const Json added = app.call("track.add", {{"type", "audio"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	const auto press = [&]
+	{
+		app.call("mackieControl.remoteInput",
+			{{"events", Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", 51}, {"data2", 127}}})}});
+	};
+	const auto settings = [&] { return app.appUi().channelSettings() != nullptr; };
+	press();
+	REQUIRE(app.waitUntil(settings));
+	press();
+	CHECK(app.waitUntil([&] { return !settings(); }));
 }
 
 TEST_CASE("the Mackie Control's MIXER button opens and closes the mixer", "[ui]")

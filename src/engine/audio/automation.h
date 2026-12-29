@@ -157,10 +157,11 @@ namespace gnubase::engine
 	// curves. maxVolume is the project's, in dB.
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
-	// What an input or output bus's automation plays (#2339): a lane for each parameter of its strip's sections and for
-	// each direct routing switch (#108), with the bus's settings as static values and the points of its lanes, and one
-	// for each parameter of the plugins in its slots (#2911), which have static values only.
-	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
+	// What an input or output bus's automation plays (#2339): a lane for its volume, for each parameter of its strip's
+	// sections and for each direct routing switch (#108), with the bus's settings as static values and the points of
+	// its lanes, and one for each parameter of the plugins in its slots (#2911), which have static values only.
+	// maxVolume is the project's, in dB.
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume);
 
 	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
 	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
@@ -337,6 +338,18 @@ namespace gnubase::engine
 		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+	};
+
+	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
+	// settings.
+	inline constexpr size_t g_pannerPositionChannels = 3 + g_pannerFieldCount;
+
+	// The ramps of a send's or cue send's panner: pan, panLeft, panRight and the surround panner's settings, kept
+	// across graph rebuilds so that changes glide over g_faderSmoothing.
+	struct PannerRamps
+	{
+		std::array<ParameterRamp, 3> pan;
+		std::array<ParameterRamp, g_pannerFieldCount> surround;
 	};
 
 	class PreFaderTap;
@@ -598,12 +611,13 @@ namespace gnubase::engine
 		struct CueGain
 		{
 			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
+			PannerRamps panners;            // audio thread only, across graph rebuilds
 		};
 		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
 		{
-			RenderSend settings;                // command thread only; each graph copies its settings
-			std::array<ParameterRamp, 3> ramps; // audio thread only, across graph rebuilds
+			RenderSend settings; // command thread only; each graph copies its settings
+			PannerRamps ramps;   // audio thread only, across graph rebuilds
 		};
 		std::array<std::array<SendPan, 2>, g_maxSends> sendPanners;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
@@ -959,9 +973,12 @@ namespace gnubase::engine
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
@@ -970,6 +987,8 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_tap;
 		Panning m_panning;
 		double m_pan = 0.0;
+		SurroundPan m_surround;
+		uint32_t m_smoothing = 0;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader
@@ -1022,7 +1041,7 @@ namespace gnubase::engine
 	class BusStrip : public graph::Processor
 	{
 	public:
-		BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead = false,
+		BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead = false,
 			MeterPosition meterPosition = MeterPosition::PostPanner, StripPart part = StripPart::Whole,
 			std::vector<const void*> plugins = {}, std::vector<ObjectId> slots = {});
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -1050,7 +1069,6 @@ namespace gnubase::engine
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
-		double m_volume = 0.0; // dB
 		bool m_lookAhead = false;
 		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
@@ -1061,7 +1079,6 @@ namespace gnubase::engine
 		std::vector<ObjectId> m_slots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
-		bool m_set = false;
 		std::shared_ptr<PreFaderTap> m_switches; // see tapSwitches; none without automated switches
 		bool m_chaseSwitches = true;             // until the first block, whose tap needs the switches' values
 	};

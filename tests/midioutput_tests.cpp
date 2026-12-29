@@ -1954,6 +1954,31 @@ TEST_CASE("MIDI clock starts with the song position and ticks 24 times per quart
 			std::vector<Sent>{{0, {0xFC}}, {0, {0xF2, 8, 0}}, {0, {0xFB}}, {4364, {0xF8}}, {5455, {0xF8}},
 				{6545, {0xF8}}, {7636, {0xF8}}});
 	}
+	SECTION("MIDI Clock Follows Project Position off: no song position, Start first and Continue after a stop")
+	{
+		sync.options.clockFollowsPosition = false;
+		sync.play({{0, 8192, 1500}}, 8192);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xFA}}, {4500, {0xF8}}, {5500, {0xF8}}, {6500, {0xF8}}, {7500, {0xF8}}});
+		sync.play({}, 4096);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xFC}}});
+		sync.play({{0, 1000, 6000}}, 1000);
+		CHECK(sync.clock() == std::vector<Sent>{{0, {0xFB}}, {0, {0xF8}}});
+	}
+	SECTION("MIDI Clock Follows Project Position off: a locate while playing sends nothing")
+	{
+		sync.options.clockFollowsPosition = false;
+		sync.play({{0, 2000, 0}, {2000, 2000, 12000}});
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2000, {0xF8}}, {3000, {0xF8}}});
+	}
+	SECTION("MIDI Clock Follows Project Position off: a locate between sixteenths goes on with the next clock")
+	{
+		sync.options.clockFollowsPosition = false;
+		sync.play({{0, 2000, 0}, {2000, 2000, 13500}}, 4000);
+		CHECK(sync.clock() ==
+			std::vector<Sent>{{0, {0xFA}}, {0, {0xF8}}, {1000, {0xF8}}, {2500, {0xF8}}, {3500, {0xF8}}});
+	}
 }
 
 TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]")
@@ -1995,6 +2020,38 @@ TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]"
 		CHECK(sync.mtc() ==
 			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x0A, 0x02, 0xF7}}, {3584, {0xF1, 0x04}},
 				{4064, {0xF1, 0x10}}});
+	}
+	SECTION("MIDI Timecode Follows Project Time off starts at the project's time and ignores a locate while playing")
+	{
+		sync.options.mtcFollowsTime = false;
+		sync.startTime = 3600.0;
+		sync.play({{0, 4096, 1000}});
+		// The full frame of 01:00:00:00 at the start's position, then the quarter frames from 01:00:00:02 on.
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7}}, {2840, {0xF1, 0x02}},
+				{3320, {0xF1, 0x10}}, {3800, {0xF1, 0x20}}});
+		// A locate while playing sends no full frame, and the quarter frames go on evenly.
+		sync.play({{0, 4096, 96000}});
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{184, {0xF1, 0x30}}, {664, {0xF1, 0x40}}, {1144, {0xF1, 0x50}}, {1624, {0xF1, 0x61}},
+				{2104, {0xF1, 0x72}}, {2584, {0xF1, 0x04}}, {3064, {0xF1, 0x10}}, {3544, {0xF1, 0x20}},
+				{4024, {0xF1, 0x30}}});
+		// The stop sends the full frame of the cursor, and the next start is at the project's time again.
+		sync.play({}, 1000, 48000);
+		CHECK(sync.mtc() == std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x01, 0x00, 0xF7}}});
+		sync.play({{0, 480, 0}}, 480);
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7}}, {0, {0xF1, 0x00}}});
+	}
+	SECTION("MIDI Timecode Follows Project Time off: a cycle's jump sends no full frame and the quarter frames go on")
+	{
+		sync.options.mtcFollowsTime = false;
+		sync.startTime = 3600.0;
+		sync.play({{0, 2000, 0}, {2000, 2000, 48000}}, 4000);
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7}}, {0, {0xF1, 0x00}},
+				{480, {0xF1, 0x10}}, {960, {0xF1, 0x20}}, {1440, {0xF1, 0x30}}, {1920, {0xF1, 0x40}},
+				{2400, {0xF1, 0x50}}, {2880, {0xF1, 0x61}}, {3360, {0xF1, 0x72}}, {3840, {0xF1, 0x02}}});
 	}
 }
 
@@ -2044,6 +2101,8 @@ TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integ
 	const std::unique_ptr<gnubase::midi::Input> mtcInput = setup.backend.openInput("Drums", keepSystem(setup, mtc));
 	const Json defaults = run(setup.client, "sync.get");
 	CHECK(defaults.at("midiClock").at("ports").empty());
+	CHECK(defaults.at("midiClock").at("followsProjectPosition") == true);
+	CHECK(defaults.at("mtc").at("followsProjectTime") == true);
 	const Json set = run(setup.client, "sync.set",
 		{{"midiClock", {{"ports", {"dummy/out/Synth"}}}}, {"mtc", {{"ports", {"dummy/out/Drums"}}}}});
 	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
@@ -2075,14 +2134,16 @@ TEST_CASE("the synchronization setup stays after a restart, without values that 
 		Engine engine(gnubase::audio::makeBackends(), dir.path(), {});
 		Client client(engine);
 		run(client, "sync.set",
-			{{"midiClock", {{"ports", {"dummy/out/Synth"}}, {"sendInStop", true}}},
+			{{"midiClock", {{"ports", {"dummy/out/Synth"}}, {"sendInStop", true}, {"followsProjectPosition", false}}},
 				{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}, {"deviceId", 42}}},
 				{"sources", {{"timecode", "mtc"}, {"lockFrames", 7}}}});
-		set = run(client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+		set = run(client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Drums"}}, {"followsProjectTime", false}}}});
 	}
 	Engine engine(gnubase::audio::makeBackends(), dir.path(), {});
 	Client client(engine);
 	CHECK(run(client, "sync.get") == set);
+	CHECK(run(client, "sync.get").at("midiClock").at("followsProjectPosition") == false);
+	CHECK(run(client, "sync.get").at("mtc").at("followsProjectTime") == false);
 	CHECK(run(client, "sync.get").at("machineControl") ==
 		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 42}, {"tracks", 4}});
 	run(client, "settings.set", {{"key", "sync.setup"}, {"value", {{"sources", {{"lockFrames", "many"}}}}}});

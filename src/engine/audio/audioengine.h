@@ -209,6 +209,8 @@ namespace gnubase::engine
 		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
 		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
 		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
+		// For tests: how many graphs the audio engine has built so far.
+		uint64_t graphBuilds() const { return m_graphBuilds.load(std::memory_order_relaxed); }
 		// Command thread: blocks wait for a prefetch thread as long as it takes, and audio.render processes chains
 		// ahead on threads too, as a running device does (Engine::waitForPrefetch).
 		void waitForPrefetch(bool wait)
@@ -697,11 +699,12 @@ namespace gnubase::engine
 		// jump mode lets it take over at the next jump point. Returns whether it applied at once (while stopped or
 		// with the jump mode none), not queued for a jump point.
 		bool arrange(const ArrangerState& state);
-		void registerAnalysisCommands(Engine& engine); // analysiscommands.cpp
-		void registerMeterCommands(Engine& engine);    // metercommands.cpp
-		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
-		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
-		void registerAdmCommands(Engine& engine);      // admexport.cpp
+		void registerAnalysisCommands(Engine& engine);    // analysiscommands.cpp
+		void registerMeterCommands(Engine& engine);       // metercommands.cpp
+		void registerMixdownCommands(Engine& engine);     // mixdown.cpp
+		void registerVideoExportCommands(Engine& engine); // videoexport.cpp (#198)
+		void registerQueueCommands(Engine& engine);       // exportqueue.cpp
+		void registerAdmCommands(Engine& engine);         // admexport.cpp
 		// adm.export's work: exportWork's renders of the bed and the objects, then one file of them.
 		Jobs::Work admWork(const Json& parameters, const Json& project);
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
@@ -1358,6 +1361,7 @@ namespace gnubase::engine
 		FaderClock m_faderClock; // written only as blocks run
 		rt::TripleBuffer<FaderClock> m_faderClockForWrites;
 		uint64_t m_acrossFrames = 0; // renderAcrossNextGraph
+		std::atomic<uint64_t> m_graphBuilds{0};
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

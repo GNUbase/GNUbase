@@ -10,6 +10,8 @@ Speaker arrangements of busses and channels, and the conversion between them (#2
   - 7.1.2 to 7.1: Tsl into Sl and Tsr into Sr at -1.5 dB (p. 836). Four top channels and two meet at the sides at -3.01 dB each. Ambisonics is encoded and decoded ([surround.md](surround.md)).
   - A surround center (Cs, the S of LRCS and LRS) splits into Ls and Rs at -3.01 dB, and Ls and Rs merge into it at -3.01 dB where the destination has a surround center but no Ls and Rs.
   - L and R merge into mono at -3.01 dB each, so mono to stereo and back keeps its level. Mono goes to C, or to L and R at the pan law's center (-3 dB) where there is no C.
-  - Narrower formats feed wider ones speaker by speaker: 5.1 reaches those speakers of 7.1, which has nothing on its side speakers. Mono and stereo channels are placed by the surround panner ([surround.md](surround.md)) instead, and sends by this conversion.
+  - Narrower formats feed wider ones speaker by speaker: 5.1 reaches those speakers of 7.1, which has nothing on its
+    side speakers. Mono and stereo channels are placed by the surround panner ([surround.md](surround.md)) instead, and
+    so are their sends and cue sends into wider destinations; other sends by this conversion.
 - The gains are worked out when the graph compiles, off the audio thread; summing a node's inputs then multiplies and adds in a fixed order, so rendering stays bit-identical for any number of threads. A connection between equal formats adds without multiplying, as before.
 - **DAWproject** stores only a channel count (`audioChannels`), so the format is saved in GNUbase's extra entry. A project read from `project.xml` alone gets the default format for each count: 6 channels become 5.1, more than 8 become 7.1. Clips keep playing on the track's channels one to one, a mono clip on every channel (`TrackPlayer`); converting a clip's format is not part of this.
