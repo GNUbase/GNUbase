@@ -884,7 +884,20 @@ namespace gnubase::ui
 		if ((flags & SDL_WINDOW_HIDDEN) != 0)
 		{
 			if (HWND hwnd = nativeWindow(sdl); hwnd != nullptr)
-				SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+			{
+				// Behind another program's foreground window, HWND_TOP doesn't put this one in front of it, so put
+				// our other hidden windows directly behind this one instead: their order is what covered() reads.
+				int count = 0;
+				SDL_Window** windows = SDL_GetWindows(&count);
+				for (int i = 0; i < count; ++i)
+				{
+					if (windows[i] == sdl || (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_HIDDEN) == 0)
+						continue;
+					if (HWND other = nativeWindow(windows[i]); other != nullptr)
+						SetWindowPos(other, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+				}
+				SDL_free(windows);
+			}
 		}
 #endif
 		SDL_RaiseWindow(sdl);
