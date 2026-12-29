@@ -2786,7 +2786,7 @@ namespace gnubase::engine
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
 				const Json& resizeAllowed = engine.setting(g_allowWindowResizeKey);
-				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false) == true;
+				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false);
 				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale, allowWindowResize);
 				const auto turn = takeTurn(slotId);
 				const auto result =

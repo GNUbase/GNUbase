@@ -1066,7 +1066,7 @@ namespace
 	// The open plugin editor header's window, or none.
 	std::optional<ui::WindowId> pluginEditorHeader(test::UiApp& app)
 	{
-		for (ui::Window* window : app.shell().windows())
+		for (const ui::Window* window : app.shell().windows())
 		{
 			Rml::Context& context = window->context();
 			for (int index = 0; index < context.GetNumDocuments(); ++index)
@@ -1074,6 +1074,13 @@ namespace
 					return window->id();
 		}
 		return std::nullopt;
+	}
+
+	ui::WindowId requirePluginEditorHeader(test::UiApp& app)
+	{
+		const std::optional<ui::WindowId> header = pluginEditorHeader(app);
+		REQUIRE(header.has_value());
+		return header.value();
 	}
 
 	std::string headerText(test::UiApp& app, ui::WindowId window, const std::string& selector)
@@ -2655,9 +2662,9 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	const Json editor = waitEditorOpen(app, slotId);
 	REQUIRE(editor.contains("frame"));
 	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
-	const ui::WindowId header = *pluginEditorHeader(app);
+	const ui::WindowId header = requirePluginEditorHeader(app);
 	const ui::Rect bounds = app.shell().bounds(header);
-	const Json frame = editor.at("frame");
+	const Json& frame = editor.at("frame");
 	CHECK(bounds.x == frame.at("x").get<int>());
 	CHECK(bounds.y + bounds.height == frame.at("y").get<int>());
 	CHECK(bounds.width == frame.at("width").get<int>());
@@ -2842,7 +2849,7 @@ TEST_CASE("the plugin editor's header switches side-chaining and opens its routi
 			std::chrono::seconds(30)));
 	waitEditorOpen(app, slotId);
 	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
-	const ui::WindowId header = *pluginEditorHeader(app);
+	const ui::WindowId header = requirePluginEditorHeader(app);
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -2877,7 +2884,7 @@ TEST_CASE("the plugin editor's header is the instrument header for a hosted inst
 	test::waitForInstrument(client, channel);
 	waitEditorOpen(app, channel);
 	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
-	const ui::WindowId header = *pluginEditorHeader(app);
+	const ui::WindowId header = requirePluginEditorHeader(app);
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
 	// An instrument has no bypass, and its active switch toggles the instrument's active state.
 	CHECK(has(element(app, header, "#plugin-header-bypass"), "hidden"));
@@ -2929,7 +2936,7 @@ TEST_CASE("the plugin editor's header has no untranslated text in pseudo mode", 
 		std::chrono::seconds(30)));
 	waitEditorOpen(app, slotId);
 	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
-	const ui::WindowId header = *pluginEditorHeader(app);
+	const ui::WindowId header = requirePluginEditorHeader(app);
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, header, "#plugin-header-preset").size() == 1; }, std::chrono::seconds(30)));
 	app.shell().step(std::chrono::milliseconds(0));

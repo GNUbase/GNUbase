@@ -2124,8 +2124,8 @@ namespace gnubase::plugin::remote
 			return false;
 		Reader reader(reply.body);
 		const bool framed = reader.u8() != 0;
-		const int32_t x = static_cast<int32_t>(reader.u32());
-		const int32_t y = static_cast<int32_t>(reader.u32());
+		const auto x = static_cast<int32_t>(reader.u32());
+		const auto y = static_cast<int32_t>(reader.u32());
 		const uint32_t width = reader.u32();
 		const uint32_t height = reader.u32();
 		if (!reader.ok() || !framed || width == 0 || height == 0)

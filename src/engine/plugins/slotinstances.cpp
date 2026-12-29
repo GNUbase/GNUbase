@@ -1273,7 +1273,9 @@ namespace gnubase::engine::plugins
 								if (frame != nullptr)
 									static_cast<void>(frame->guiSetAllowWindowResize(allowWindowResize));
 								if (!gui->guiCreate(api, floating))
+								{
 									result.error = "the plugin cannot open its editor";
+								}
 								else
 								{
 									static_cast<void>(gui->guiSetScale(scale));
