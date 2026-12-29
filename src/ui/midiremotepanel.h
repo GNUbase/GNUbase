@@ -58,8 +58,8 @@ namespace gnubase::ui
 		void showProject(const engine::Json& project);
 		void ensureParameters(uint64_t channel);
 		const engine::Json* surface() const;
-		const engine::Json* pageOf(const engine::Json& surface) const;
-		const engine::Json* mappingOf(const engine::Json& surface, const std::string& control) const;
+		const engine::Json* pageOf(const engine::Json& shown) const;
+		const engine::Json* mappingOf(const engine::Json& shown, const std::string& control) const;
 		std::string describeMapping(const engine::Json* mapping);
 		std::string parameterName(const engine::Json& target);
 		void requestParameterText(const engine::Json* mapping, std::function<void(const std::string&)> done);
@@ -78,7 +78,7 @@ namespace gnubase::ui
 		void setPage(const std::string& page);
 		void zoom(double factor);
 		void zoomFull();
-		void touch(const engine::Json& event);
+		void touch(const engine::Json& data);
 		void hover(Rml::Element* target);
 		void markTouched(const std::string& surfaceId, const std::string& control);
 		Rml::Element* find(const char* selector) const;

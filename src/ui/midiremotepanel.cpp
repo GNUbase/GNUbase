@@ -439,7 +439,7 @@ namespace gnubase::ui
 		if (position >= m_channels.size())
 			return;
 		m_binding.send("parameter.get", {{"channel", m_channels.at(position).id}, {"target", target.at("target")}},
-			[this, alive = std::weak_ptr<bool>(m_alive), done = std::move(done)](const engine::Result& result)
+			[alive = std::weak_ptr<bool>(m_alive), done = std::move(done)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())
 					return;
@@ -882,30 +882,50 @@ namespace gnubase::ui
 						render();
 					}
 					else if (action == "previousController")
+					{
 						stepController(-1);
+					}
 					else if (action == "nextController")
+					{
 						stepController(1);
+					}
 					else if (action == "previousPage")
+					{
 						stepPage(-1);
+					}
 					else if (action == "nextPage")
+					{
 						stepPage(1);
+					}
 					else if (action == "zoomIn")
+					{
 						zoom(1.25);
+					}
 					else if (action == "zoomOut")
+					{
 						zoom(1.0 / 1.25);
+					}
 					else if (action == "zoomFit")
+					{
 						zoomFull();
+					}
 					else if (action == "reloadScripts")
+					{
 						m_binding.send("controllerSurface.reload", Json::object());
+					}
 					else if (action == "openScriptsFolder" && m_openFolder)
+					{
 						m_openFolder(m_list.value("folder", std::string()));
+					}
 					else if (action == "showRectangles")
 					{
 						m_rectangles = !m_rectangles;
 						renderInfo();
 					}
 					else if (action == "separateWindow" && m_separateWindow)
+					{
 						m_separateWindow();
+					}
 					return;
 				}
 			}
