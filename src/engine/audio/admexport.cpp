@@ -98,7 +98,7 @@ namespace gnubase::engine
 				SurroundPan pan;
 				for (const SurroundField& field : g_surroundFields)
 				{
-					const uint32_t id = static_cast<uint32_t>(field.id);
+					const auto id = static_cast<uint32_t>(field.id);
 					pan.*field.member = valueAt(channel, {AutomationTargetType::Strip, id, 0, 0, 0},
 						stripValue(channel.sections, id), position);
 				}
