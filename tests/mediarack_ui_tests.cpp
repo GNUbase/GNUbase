@@ -10,6 +10,7 @@
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -84,57 +86,57 @@ namespace
 			return shown;
 		}
 
-		bool wait(const std::string& selector)
+		bool wait(const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			return app.waitUntil([&] { return !elements(selector).empty(); });
+			return app.waitUntil([&] { return !elements(selector, window).empty(); });
 		}
 
 		void click(const std::string& selector, int count = 1, ui::MouseButton button = ui::MouseButton::Left,
-			const std::vector<std::string>& modifiers = {})
+			const std::vector<std::string>& modifiers = {}, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, button, count, modifiers);
+			app.ui().click(window, {selector, 0, std::nullopt}, button, count, modifiers);
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
-		Names rows()
+		Names rows(std::optional<ui::WindowId> window = std::nullopt)
 		{
 			Names names;
-			for (const Json& name : elements("#media-list listitem span.name"))
+			for (const Json& name : elements("#media-list listitem span.name", window))
 				names.push_back(name.value("text", ""));
 			return names;
 		}
 
-		bool shows(const Names& names)
+		bool shows(const Names& names, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			const bool shown = app.waitUntil([&] { return rows() == names; });
+			const bool shown = app.waitUntil([&] { return rows(window) == names; });
 			if (!shown)
-				UNSCOPED_INFO(Json(rows()).dump());
+				UNSCOPED_INFO(Json(rows(window)).dump());
 			return shown;
 		}
 
 		// The row with the name.
-		std::string row(const std::string& name)
+		std::string row(const std::string& name, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			const Names all = rows();
+			const Names all = rows(window);
 			const auto found = std::find(all.begin(), all.end(), name);
 			REQUIRE(found != all.end());
 			return "#media-list listitem[value='" + std::to_string(found - all.begin()) + "'] span.name";
 		}
 
-		void page(const std::string& tile)
+		void page(const std::string& tile, std::optional<ui::WindowId> window = std::nullopt)
 		{
-			if (elements("#media-tile-" + tile).empty())
+			if (elements("#media-tile-" + tile, window).empty())
 			{
-				click("#media-home");
-				if (elements("#media-tile-" + tile).empty())
+				click("#media-home", 1, ui::MouseButton::Left, {}, window);
+				if (elements("#media-tile-" + tile, window).empty())
 				{
 					// A tile of the Presets page.
-					REQUIRE(wait("#media-tile-presets"));
-					click("#media-tile-presets");
+					REQUIRE(wait("#media-tile-presets", window));
+					click("#media-tile-presets", 1, ui::MouseButton::Left, {}, window);
 				}
 			}
-			REQUIRE(wait("#media-tile-" + tile));
-			click("#media-tile-" + tile);
+			REQUIRE(wait("#media-tile-" + tile, window));
+			click("#media-tile-" + tile, 1, ui::MouseButton::Left, {}, window);
 		}
 
 		void addFavorite()
@@ -206,6 +208,147 @@ namespace
 				if (each.at("id") == track)
 					return app.call("plugin.list", {{"channel", each.at("channel")}}).at("slots");
 			return Json::array();
+		}
+
+		uint64_t channelOf(uint64_t track)
+		{
+			const Json shown = project();
+			for (const Json& each : shown.at("tracks"))
+				if (each.at("id") == track)
+					return each.at("channel").get<uint64_t>();
+			return 0;
+		}
+
+		Json channelValues(uint64_t track)
+		{
+			const uint64_t channel = channelOf(track);
+			const Json shown = project();
+			for (const Json& each : shown.at("channels"))
+				if (each.at("id") == channel)
+					return each;
+			return {};
+		}
+
+		// The id a media rack row of the kind shows, as the rack takes it: built-in instruments without "builtin:".
+		std::string pluginId(const std::string& kind, const std::string& name)
+		{
+			const Json plugins = app.call("plugins.get");
+			for (const Json& plugin : plugins.at("plugins"))
+			{
+				if (plugin.at("kind").get<std::string>() != kind || plugin.at("name").get<std::string>() != name ||
+					plugin.value("hidden", false) || plugin.value("blocklisted", false))
+					continue;
+				std::string id = plugin.at("id").get<std::string>();
+				if (kind == "instrument" && plugin.value("format", std::string()) == "builtin")
+					id.erase(0, std::string("builtin:").size());
+				return id;
+			}
+			return {};
+		}
+
+		void selectTrack(uint64_t track)
+		{
+			app.appUi().trackList()->select({track});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		bool inspectorShows(uint64_t track)
+		{
+			std::string name;
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("tracks"))
+				if (each.at("id") == track)
+					name = each.at("name").get<std::string>();
+			return app.waitUntil(
+				[&]
+				{
+					const Json shown = elements(".inspector textdisplay.inspector-name");
+					return !shown.empty() &&
+						shown[0].value("attributes", Json::object()).value("value", std::string()) == name;
+				});
+		}
+
+		// A point inside the element's box near its top left corner, in the main window.
+		ui::Point pointIn(const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
+		{
+			const Json found = elements(selector, window);
+			REQUIRE(!found.empty());
+			const Json box = found.front().at("box");
+			return {box.at("x").get<int>() + 8, box.at("y").get<int>() + 8};
+		}
+
+		void dropAt(const std::string& name, const ui::Target& to)
+		{
+			app.ui().drag(std::nullopt, {row(name), 0, std::nullopt}, to);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// A point of one window's pixels in another window's pixels, as captured mouse input stays in the window
+		// pressed.
+		ui::Point pixelsIn(ui::WindowId from, const ui::Point& at, ui::WindowId to)
+		{
+			const ui::Window* source = app.shell().find(from);
+			const ui::Window* target = app.shell().find(to);
+			REQUIRE(source != nullptr);
+			REQUIRE(target != nullptr);
+			const ui::Rect fromBounds = app.shell().bounds(from);
+			const ui::Rect toBounds = app.shell().bounds(to);
+			const ui::Size fromPixels = source->pixelSize();
+			const ui::Size toPixels = target->pixelSize();
+			const double screenX = fromBounds.x + (static_cast<double>(at.x) * fromBounds.width / fromPixels.width);
+			const double screenY = fromBounds.y + (static_cast<double>(at.y) * fromBounds.height / fromPixels.height);
+			return {static_cast<int>(std::lround((screenX - toBounds.x) * toPixels.width / toBounds.width)),
+				static_cast<int>(std::lround((screenY - toBounds.y) * toPixels.height / toBounds.height))};
+		}
+
+		// Drops a row of the rack in rackWindow onto a point of the target window, across the windows as on native
+		// Wayland or through known window positions as on Windows, macOS and X11.
+		void dropIn(const std::string& name, std::optional<ui::WindowId> rackWindow, ui::WindowId target,
+			const ui::Point& at, bool wayland)
+		{
+			const ui::WindowId source = rackWindow.value_or(app.main().id());
+			const ui::Target from{row(name, rackWindow), 0, std::nullopt};
+			if (wayland)
+				app.dragAcross(source, from, target, at);
+			else
+				app.ui().drag(source, from, {"", 0, pixelsIn(target, at, source)});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Shows the effects page in the rack's window and searches for the delay effect.
+		std::string findEffect(std::optional<ui::WindowId> window = std::nullopt)
+		{
+			page("effects", window);
+			REQUIRE(app.waitUntil([&] { return !rows(window).empty(); }));
+			click("#media-search", 1, ui::MouseButton::Left, {}, window);
+			app.ui().text(window, "delay");
+			REQUIRE(app.waitUntil([&] { return rows(window).size() == 1; }));
+			return rows(window).front();
+		}
+
+		// Saves the channel's inserts as the FX chain preset "Stage", removes the inserts and shows the User Presets
+		// page in the rack's window.
+		void stageFxChain(uint64_t channel, std::optional<ui::WindowId> window = std::nullopt)
+		{
+			app.call("channel.saveFxChainPreset", {{"channel", channel}, {"name", "Stage"}});
+			REQUIRE(app.waitUntil([&] { return app.call("channel.fxChainPresets").at("presets").size() == 1; }));
+			const Json inserts = app.call("plugin.list", {{"channel", channel}}).at("slots");
+			for (const Json& slot : inserts)
+				app.call("plugin.remove", {{"slot", slot.at("id")}});
+			REQUIRE(app.waitUntil([&] { return app.call("plugin.list", {{"channel", channel}}).at("slots").empty(); }));
+			click("#media-search", 1, ui::MouseButton::Left, {}, window);
+			app.ui().key(window, "Mod+A");
+			app.ui().key(window, "Backspace");
+			app.shell().step(std::chrono::milliseconds(0));
+			click("#media-home", 1, ui::MouseButton::Left, {}, window);
+			REQUIRE(wait("#media-tile-userPresets", window));
+			click("#media-tile-userPresets", 1, ui::MouseButton::Left, {}, window);
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const Json names = elements("#media-list listitem span.name", window);
+					return names.size() == 1 && names[0].at("text") == "Stage";
+				}));
 		}
 	};
 }
@@ -1070,4 +1213,309 @@ TEST_CASE("the media rack's Presets and User Presets pages list the preset files
 			return std::any_of(log.at("commands").begin(), log.at("commands").end(),
 				[](const Json& entry) { return entry.at("command") == "channel.loadFxChainPreset"; });
 		}));
+}
+
+TEST_CASE("instruments, effects and presets drop onto the inspector", "[ui]")
+{
+	Fixture f;
+	f.app.appUi().docking().open("inspector");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t synth = f.addTrack("instrument");
+
+	// An instrument dropped on an instrument track's inspector exchanges its instrument (p. 769).
+	f.selectTrack(synth);
+	REQUIRE(f.inspectorShows(synth));
+	f.page("instruments");
+	REQUIRE(f.app.waitUntil([&] { return !f.rows().empty(); }));
+	const std::string instrumentName = f.rows().front();
+	const std::string instrument = f.pluginId("instrument", instrumentName);
+	REQUIRE(!instrument.empty());
+	f.dropAt(instrumentName, {"", 0, f.pointIn(".inspector .inspector-header")});
+	REQUIRE(f.app.waitUntil([&] { return f.channelValues(synth).at("instrument") == instrument; }));
+	CHECK(f.project().at("tracks").size() == 2);
+	// On an audio track's inspector an instrument changes nothing.
+	f.selectTrack(audio);
+	REQUIRE(f.inspectorShows(audio));
+	f.dropAt(instrumentName, {"", 0, f.pointIn(".inspector .inspector-header")});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(f.project().at("tracks").size() == 2);
+
+	// The Inserts and Sends sections take effects as inserts (p. 770).
+	for (const char* above : {"basics", "routing"})
+	{
+		const std::string section = std::string(".inspector [section=") + above + "]";
+		if (f.elements(section + ".collapsed").empty())
+			f.click(section + " .section-header");
+	}
+	f.page("effects");
+	REQUIRE(f.app.waitUntil([&] { return !f.rows().empty(); }));
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "delay");
+	REQUIRE(f.app.waitUntil([&] { return f.rows().size() == 1; }));
+	const std::string effectName = f.rows().front();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+	f.dropAt(effectName, {"", 0, f.pointIn(".inspector [section=inserts]")});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
+	f.dropAt(effectName, {"", 0, f.pointIn(".inspector [section=sends]")});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 2; }));
+
+	// An FX chain preset dropped on the Inserts section replaces the inserts (p. 803).
+	const uint64_t channel = f.channelOf(audio);
+	f.app.call("channel.saveFxChainPreset", {{"channel", channel}, {"name", "Stage"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("channel.fxChainPresets").at("presets").size() == 1; }));
+	for (const Json& slot : f.insertsOf(audio))
+		f.app.call("plugin.remove", {{"slot", slot.at("id")}});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).empty(); }));
+
+	// A track preset dropped on the inspector gives the shown track its settings (p. 770).
+	f.app.call("channel.set", {{"channel", channel}, {"volume", -12.0}});
+	f.app.call("track.savePreset", {{"tracks", {audio}}, {"name", "Quiet"}});
+	f.app.call("channel.set", {{"channel", channel}, {"volume", 0.0}});
+	REQUIRE(f.app.waitUntil([&] { return f.channelValues(audio).at("volume") == 0.0; }));
+	f.click("#media-search");
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().key(std::nullopt, "Backspace");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.page("userPresets");
+	REQUIRE(f.shows({"Quiet", "Stage"}));
+	f.dropAt("Stage", {"", 0, f.pointIn(".inspector [section=inserts]")});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 2; }));
+	CHECK(f.app.call("history.get").at("steps").back().value("action", std::string()) == "Load FX chain preset");
+	f.dropAt("Quiet", {"", 0, f.pointIn(".inspector .inspector-header")});
+	REQUIRE(f.app.waitUntil([&] { return f.channelValues(audio).at("volume") == -12.0; }));
+}
+
+TEST_CASE("effects and FX chain presets drop onto the mixer's inserts and sends sections", "[ui]")
+{
+	const bool wayland = GENERATE(false, true);
+	const bool floating = GENERATE(false, true);
+	CAPTURE(wayland, floating);
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	f.app.keys().run("window.mixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId mixer = f.app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip, mixer).empty(); }));
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("mixer1", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]", mixer).empty(); }));
+
+	std::optional<ui::WindowId> rackWindow;
+	if (floating)
+	{
+		f.app.ui().key(f.app.main().id(), "F5");
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const ui::Window* found = f.app.appUi().docking().windowOf("media");
+				return found != nullptr && found->id() != f.app.main().id();
+			}));
+		rackWindow = f.app.appUi().docking().windowOf("media")->id();
+	}
+	const std::string effectName = f.findEffect(rackWindow);
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+
+	// The mixer window in front of the rack's window takes the drop.
+	f.app.shell().raise(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropIn(effectName, rackWindow, mixer, f.pointIn(strip + " [section=sends]", mixer), wayland);
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
+
+	// An FX chain preset dropped on the Inserts section replaces the channel's inserts (p. 803).
+	f.stageFxChain(channel, rackWindow);
+	f.app.appUi().docking().setSectionHidden("mixer1", "channel", "inserts", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=inserts]", mixer).empty(); }));
+	f.app.shell().raise(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropIn("Stage", rackWindow, mixer, f.pointIn(strip + " [section=inserts]", mixer), wayland);
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.app.call("history.get").at("steps").back().value("action", std::string()) == "Load FX chain preset");
+}
+
+TEST_CASE("effects and FX chain presets drop onto the channel settings window's inserts and sends sections", "[ui]")
+{
+	const bool wayland = GENERATE(false, true);
+	CAPTURE(wayland);
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	REQUIRE(f.app.appUi().openChannelSettings(audio) != nullptr);
+	const ui::WindowId settings = f.app.appUi().channelSettingsWindow();
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip, settings).empty(); }));
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("channelSettings", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("channelSettings", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]", settings).empty(); }));
+
+	const std::string effectName = f.findEffect();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+	f.app.shell().raise(settings);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropIn(effectName, std::nullopt, settings, f.pointIn(strip + " [section=sends]", settings), wayland);
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
+
+	f.stageFxChain(channel);
+	f.app.appUi().docking().setSectionHidden("channelSettings", "channel", "inserts", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=inserts]", settings).empty(); }));
+	f.app.shell().raise(settings);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropIn("Stage", std::nullopt, settings, f.pointIn(strip + " [section=inserts]", settings), wayland);
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.app.call("history.get").at("steps").back().value("action", std::string()) == "Load FX chain preset");
+}
+
+TEST_CASE("effects and FX chain presets drop onto the lower zone mixer's inserts and sends sections", "[ui]")
+{
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	f.app.ui().key(f.app.main().id(), "Alt+F3");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().lowerZoneMixer() != nullptr; }));
+	const std::string strip = "#lower-zone .mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip).empty(); }));
+	f.app.appUi().docking().setSize("project", "lower", 320);
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("project", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("project", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]").empty(); }));
+
+	const std::string effectName = f.findEffect();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+	f.dropAt(effectName, {"", 0, f.pointIn(strip + " [section=sends]")});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
+
+	f.stageFxChain(channel);
+	f.app.appUi().docking().setSectionHidden("project", "channel", "inserts", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=inserts]").empty(); }));
+	f.dropAt("Stage", {"", 0, f.pointIn(strip + " [section=inserts]")});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.app.call("history.get").at("steps").back().value("action", std::string()) == "Load FX chain preset");
+}
+
+TEST_CASE("an effect dropped on a mixer window overlapping the track list becomes an insert and adds no track", "[ui]")
+{
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	f.app.keys().run("window.mixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId mixer = f.app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip, mixer).empty(); }));
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("mixer1", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]", mixer).empty(); }));
+	const std::string effectName = f.findEffect();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+
+	// Put the mixer window over the project window so that its Sends section lies where the track list is.
+	const ui::WindowId project = f.app.main().id();
+	const Json list = f.elements("#track-list").at(0).at("box");
+	const ui::Point inProject{list.at("x").get<int>() + 20, list.at("y").get<int>() + 20};
+	const ui::Point inMixer = f.pointIn(strip + " [section=sends]", mixer);
+	const ui::Rect projectBounds = f.app.shell().bounds(project);
+	const ui::Size projectPixels = f.app.main().pixelSize();
+	const double screenX =
+		projectBounds.x + (static_cast<double>(inProject.x) * projectBounds.width / projectPixels.width);
+	const double screenY =
+		projectBounds.y + (static_cast<double>(inProject.y) * projectBounds.height / projectPixels.height);
+	const ui::Rect mixerBounds = f.app.shell().bounds(mixer);
+	const ui::Size mixerPixels = f.app.shell().find(mixer)->pixelSize();
+	ui::Rect placed = mixerBounds;
+	placed.x = static_cast<int>(
+		std::lround(screenX - (inMixer.x * static_cast<double>(mixerBounds.width) / mixerPixels.width)));
+	placed.y = static_cast<int>(
+		std::lround(screenY - (inMixer.y * static_cast<double>(mixerBounds.height) / mixerPixels.height)));
+	f.app.shell().setBounds(mixer, placed);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().raise(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// With the mixer in front, the drop over the track list becomes an insert and adds no track.
+	const size_t tracks = f.project().at("tracks").size();
+	f.dropAt(effectName, {"", 0, inProject});
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	CHECK(f.insertsOf(audio)[0].at("plugin").get<std::string>() == effect);
+	CHECK(f.project().at("tracks").size() == tracks);
+
+	// With the project window in front, the same point is the track list: the effect adds an effect track.
+	f.app.shell().raise(project);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.dropAt(effectName, {"", 0, inProject});
+	REQUIRE(f.app.waitUntil([&] { return f.project().at("tracks").size() == tracks + 1; }));
+	CHECK(f.insertsOf(audio).size() == 1);
+}
+
+TEST_CASE("an effect dropped over the track list under a minimized mixer window adds an effect track", "[ui]")
+{
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	const uint64_t channel = f.channelOf(audio);
+	f.app.keys().run("window.mixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId mixer = f.app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip, mixer).empty(); }));
+	for (const char* section : {"pre", "eq", "strip", "inserts"})
+		f.app.appUi().docking().setSectionHidden("mixer1", "channel", section, true);
+	f.app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(strip + " [section=sends]", mixer).empty(); }));
+	const std::string effectName = f.findEffect();
+	const std::string effect = f.pluginId("effect", effectName);
+	REQUIRE(!effect.empty());
+
+	// Put the mixer window over the project window so that its Sends section lies where the track list is.
+	const ui::WindowId project = f.app.main().id();
+	const Json list = f.elements("#track-list").at(0).at("box");
+	const ui::Point inProject{list.at("x").get<int>() + 20, list.at("y").get<int>() + 20};
+	const ui::Point inMixer = f.pointIn(strip + " [section=sends]", mixer);
+	const ui::Rect projectBounds = f.app.shell().bounds(project);
+	const ui::Size projectPixels = f.app.main().pixelSize();
+	const double screenX =
+		projectBounds.x + (static_cast<double>(inProject.x) * projectBounds.width / projectPixels.width);
+	const double screenY =
+		projectBounds.y + (static_cast<double>(inProject.y) * projectBounds.height / projectPixels.height);
+	const ui::Rect mixerBounds = f.app.shell().bounds(mixer);
+	const ui::Size mixerPixels = f.app.shell().find(mixer)->pixelSize();
+	ui::Rect placed = mixerBounds;
+	placed.x = static_cast<int>(
+		std::lround(screenX - (inMixer.x * static_cast<double>(mixerBounds.width) / mixerPixels.width)));
+	placed.y = static_cast<int>(
+		std::lround(screenY - (inMixer.y * static_cast<double>(mixerBounds.height) / mixerPixels.height)));
+	f.app.shell().setBounds(mixer, placed);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().raise(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.shell().minimize(mixer);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	if (!f.app.shell().covered(mixer, {static_cast<int>(screenX), static_cast<int>(screenY), 1, 1}))
+		SKIP("this window system cannot minimize windows");
+
+	const size_t tracks = f.project().at("tracks").size();
+	f.dropAt(effectName, {"", 0, inProject});
+	REQUIRE(f.app.waitUntil([&] { return f.project().at("tracks").size() == tracks + 1; }));
+	CHECK(f.insertsOf(audio).empty());
 }
