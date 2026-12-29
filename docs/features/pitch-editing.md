@@ -66,16 +66,21 @@ starts of the segments to change, by default all; each returns the clip's segmen
 | `clip.resizePitchSegments` | Moves one segment's `start` and/or `end` in clip frames, stopping at the clip's bounds and its neighbours | p. 671 |
 
 Splitting, gluing and resizing recalculate a segment's `pitch` as the median of the stored pitches and curves of the
-pieces over it and its `curve` from that. No audio is read: a part added to a segment carries its first or last value
-on, and a gap between glued segments the previous one's last value. A curve holds its values at most 7 semitones from
-the segment's pitch, so gluing notes further apart than that and splitting them again gives the far one at most 7
-semitones from the merged pitch. `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
+pieces over it and its `curve` from that. Splitting also divides the `shift`, `tiltStart`, `tiltEnd`, `anchor` and
+straighten range between the halves, so that the tilt and shift play as before and the straighten range covers the
+same part of the audio; gluing and resizing keep the edits as they are. No audio is read: a part added to a segment
+carries its first or last value on, and a gap between glued segments the previous one's last value. A curve holds its
+values at most 7 semitones from the segment's pitch, so gluing notes further apart than that and splitting them again
+gives the far one at most 7 semitones from the merged pitch. `clip.detectPitch` with `start` and `end` finds the pitch
+of such a stretch anew.
 
 Warping a segment writes the clip's free warp markers (`clip.addWarpMarker`): one at the edge moved, to where it plays
 now, and anchors on the current map at the segment's other end and at the adjacent segment's outer end, so that the
 segment and that neighbour stretch or squeeze between them. `clip.resetPitchSegments` with `what` `warp` removes the
 markers that warp the chosen segments, and those on the map at segment boundaries, which no longer bend it; `all` does
-that too. Undo and redo and saving and loading cover both, as for the other pitch edits.
+that too. A marker whose target is its position warps nothing and stays, and a marker on a boundary shared by two
+segments belongs to the one that starts there. Undo and redo and saving and loading cover both, as for the other pitch
+edits.
 
 ## Playback
 
@@ -111,7 +116,7 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 #se-pitch-snap         Pitch Snap Mode: menu#se-pitch-snap-menu with a menuitem[pitch-snap] per mode
 #se-pitch-quantize     Correct Pitch: the selected segments, or all, to the nearest semitone
 #se-pitch-straighten   Straighten Curve, a value field in percent, of the selected segments, or all
-#se-pitch-reset        Reset, of the selected segments, or all
+#se-pitch-reset        Reset, of the selected segments, or all: pitch, curve and warp changes (p. 686)
 #se-pitch-analyze      Reanalyze Audio
 .se-pitch              over the waveform while Edit Pitch is on
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
@@ -142,7 +147,8 @@ work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
 - The sample editor's controls for tilting, rotating, the anchor and the straighten range (pp. 679-682), and for
-  warping segments and Reset Warp Changes (pp. 682-683, 686); the engine commands have them.
+  warping segments and Reset Warp Changes (pp. 682-683, 686); the engine commands have them. The played curve it
+  draws uses `straighten` alone, so a tilt, rotation or straighten range set through the API does not show there.
 - Formant shift and volume of a segment, muting it and resetting those changes (pp. 684-686): the segments have no
   fields for them, nor commands or playback.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
@@ -167,11 +173,12 @@ made of segments, alone and with transposition, and with tilt, rotation and a st
 their curves, in a section, with undo; the job returned while it runs, cancelled, and refused by a removed clip and
 another project; moving with each snap mode, quantizing to semitones and scales; splitting, gluing, deleting and
 resizing segments with their pitches recalculated from the stored curves across notes, their edits kept and bounded by
-their neighbours and the clip; tilting and rotating around the anchor, straightening a range and resetting the curve;
-warping segment starts and ends through the clip's warp markers with the neighbour anchored, and Reset Warp Changes
-for a selection; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an
-event without an edited note as it was; pitch edits through warp markers; saving and loading; segments following
-inserted silence; and segments from elsewhere refused.
+their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays;
+tilting and rotating around the anchor, straightening a range and resetting the curve; warping segment starts and ends
+through the clip's warp markers with the neighbour anchored, Reset Warp Changes for a selection leaving markers that
+moved nothing, and Reset All Changes removing warp markers; a render in tune and in time, the same on 1, 2 and 8
+threads, transposed, flattened and reset, and an event without an edited note as it was; pitch edits through warp
+markers; saving and loading; segments following inserted silence; and segments from elsewhere refused.
 `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
 segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
 within the clip and its neighbours, the selection kept after resizing a start, deleting with Backspace, the controls'

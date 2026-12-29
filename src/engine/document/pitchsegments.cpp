@@ -122,26 +122,76 @@ namespace gnubase::engine
 			return segment.straighten != 0.0 || segment.tiltStart != 0.0 || segment.tiltEnd != 0.0;
 		}
 
+		// What the segment's tilt adds to its played pitch at a fraction of its length, in semitones.
+		double tiltAt(const ClipPitchSegment& segment, double position)
+		{
+			const double anchor = std::clamp(segment.anchor, 0.0, 1.0);
+			if (position <= anchor)
+				return anchor > 0.0 ? segment.tiltStart * (anchor - position) / anchor : 0.0;
+			return anchor < 1.0 ? segment.tiltEnd * (position - anchor) / (1.0 - anchor) : 0.0;
+		}
+
 		// What tilting, rotating and straightening add to the segment's played pitch at a clip frame, in semitones.
 		double curveOffset(const ClipPitchSegment& segment, double frame)
 		{
 			const auto span = static_cast<double>(segment.end - segment.start);
 			const double position =
 				span > 0.0 ? std::clamp((frame - static_cast<double>(segment.start)) / span, 0.0, 1.0) : 0.0;
-			const double anchor = std::clamp(segment.anchor, 0.0, 1.0);
-			double offset = 0.0;
-			if (position <= anchor)
-			{
-				if (anchor > 0.0)
-					offset += segment.tiltStart * (anchor - position) / anchor;
-			}
-			else if (anchor < 1.0)
-			{
-				offset += segment.tiltEnd * (position - anchor) / (1.0 - anchor);
-			}
+			double offset = tiltAt(segment, position);
 			if (segment.straighten != 0.0 && position >= segment.straightenFrom && position <= segment.straightenTo)
 				offset -= segment.straighten * deviation(segment, frame);
 			return offset;
+		}
+
+		// Divides a segment's curve edits between its two halves at a fraction of its length, so that they play as it
+		// did. A note without a tilt keeps its anchor.
+		void splitEdits(const ClipPitchSegment& source, double f, ClipPitchSegment& left, ClipPitchSegment& right)
+		{
+			if (source.tiltStart != 0.0 || source.tiltEnd != 0.0)
+			{
+				const double anchor = std::clamp(source.anchor, 0.0, 1.0);
+				const double offset = tiltAt(source, f);
+				if (f <= anchor)
+				{
+					left.shift = source.shift + offset;
+					left.tiltStart = source.tiltStart - offset;
+					left.tiltEnd = 0.0;
+					left.anchor = 1.0;
+					right.tiltStart = offset;
+					right.anchor = f < 1.0 ? (anchor - f) / (1.0 - f) : 0.0;
+				}
+				else
+				{
+					left.tiltEnd = offset;
+					left.anchor = f > 0.0 ? anchor / f : 0.0;
+					right.shift = source.shift + offset;
+					right.tiltStart = 0.0;
+					right.tiltEnd = source.tiltEnd - offset;
+					right.anchor = 0.0;
+				}
+			}
+			if (source.straightenFrom > f)
+			{
+				left.straighten = 0.0;
+				left.straightenFrom = 0.0;
+				left.straightenTo = 1.0;
+			}
+			else
+			{
+				left.straightenFrom = source.straightenFrom / f;
+				left.straightenTo = std::min(source.straightenTo / f, 1.0);
+			}
+			if (source.straightenTo < f)
+			{
+				right.straighten = 0.0;
+				right.straightenFrom = 0.0;
+				right.straightenTo = 1.0;
+			}
+			else
+			{
+				right.straightenFrom = std::max((source.straightenFrom - f) / (1.0 - f), 0.0);
+				right.straightenTo = (source.straightenTo - f) / (1.0 - f);
+			}
 		}
 
 		// The audio's pitch at a clip frame, as a MIDI note with fractions.
@@ -299,22 +349,32 @@ namespace gnubase::engine
 			return segmentsResult(clip);
 		}
 
-		// Reset Warp Changes (reference manual p. 686): removes the warp markers that warp the chosen segments, and
-		// those on the map at segment boundaries, which no longer bend it.
+		// Reset Warp Changes (reference manual p. 686): removes the warp markers that warp the chosen segments (a
+		// marker whose target is its position warps nothing), and those on the map at segment boundaries, which no
+		// longer bend it.
 		void resetSegmentWarps(const Project& project, Clip& clip, const std::vector<ClipPitchSegment*>& picked)
 		{
 			const time::Samples length = project.media.at(clip.media).length;
+			std::set<time::Samples> starts;
 			std::set<time::Samples> boundaries;
 			for (const ClipPitchSegment& segment : clip.pitchSegments)
 			{
+				starts.insert(segment.start);
 				boundaries.insert(segment.start);
 				boundaries.insert(segment.end);
 			}
-			const auto inside = [&picked](time::Samples position)
+			const auto inside = [&picked, &starts](time::Samples position)
 			{
-				return std::any_of(picked.begin(), picked.end(), [position](const ClipPitchSegment* segment)
-					{ return position >= segment->start && position <= segment->end; });
+				return std::any_of(picked.begin(), picked.end(),
+					[&starts, position](const ClipPitchSegment* segment)
+					{
+						if (position < segment->start || position > segment->end)
+							return false;
+						return position != segment->end || starts.count(position) == 0;
+					});
 			};
+			const auto warped = [&inside](const WarpMarker& marker)
+			{ return marker.target != marker.position && inside(marker.position); };
 			std::vector<WarpMarker>& markers = clip.warp.markers;
 			const auto forget = [&clip](time::Samples position)
 			{
@@ -322,11 +382,9 @@ namespace gnubase::engine
 					std::remove(clip.warp.created.begin(), clip.warp.created.end(), position), clip.warp.created.end());
 			};
 			for (const WarpMarker& marker : markers)
-				if (inside(marker.position))
+				if (warped(marker))
 					forget(marker.position);
-			markers.erase(std::remove_if(markers.begin(), markers.end(),
-							  [&inside](const WarpMarker& marker) { return inside(marker.position); }),
-				markers.end());
+			markers.erase(std::remove_if(markers.begin(), markers.end(), warped), markers.end());
 			bool pruned = true;
 			while (pruned)
 			{
@@ -810,6 +868,7 @@ namespace gnubase::engine
 				require(position > 0 && position < length,
 					"the segment's " + std::string(start ? "start" : "end") + " at " + std::to_string(position) +
 						" is at the clip's edge and can't be warped");
+				require(frames > -length && frames < length, "frames must be within the clip's length");
 				const auto index = static_cast<size_t>(&segment - clip.pitchSegments.data());
 				const std::vector<dsp::WarpPoint> map = clipWarpMap(clip.warp, length);
 				const std::vector<WarpMarker> unchanged = clip.warp.markers;
@@ -885,8 +944,8 @@ namespace gnubase::engine
 		edit("clip.splitPitchSegments",
 			"Splits pitch segments at clip frame at (reference manual p. 669): each chosen segment that spans at "
 			"becomes two notes meeting there. Each part's pitch is recalculated as the median of the segment's "
-			"pitch and curve over it, and its curve from that; "
-			"the edits stay. " +
+			"pitch and curve over it, and its curve from that; its shift, tilt, anchor and straighten range are "
+			"divided so that it plays as before. " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
 			{{"segments", starts}, {"at", integer}}, {"at"}, resultSchema, "Split pitch",
 			[](Project& project, Clip& clip, const Json& parameters)
@@ -906,10 +965,13 @@ namespace gnubase::engine
 						continue;
 					}
 					splitAny = true;
+					const double f =
+						static_cast<double>(at - source.start) / static_cast<double>(source.end - source.start);
 					ClipPitchSegment left = source;
 					left.end = at;
 					ClipPitchSegment right = source;
 					right.start = at;
+					splitEdits(source, f, left, right);
 					const std::vector<const ClipPitchSegment*> pieces{&source};
 					recalculate(left, pieces, rate);
 					recalculate(right, pieces, rate);

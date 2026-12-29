@@ -527,6 +527,96 @@ TEST_CASE(
 		ContainsSubstring("one pitch segment"));
 }
 
+TEST_CASE("splitting a note divides its tilt, rotation and straighten range so it plays as before", "[integration]")
+{
+	Fixture line;
+	const auto length = static_cast<int64_t>(line.audio.size());
+	constexpr int64_t start = 4800;
+	constexpr int64_t end = 48000;
+	constexpr int64_t splitAt = start + (((end - start) * 3) / 10);
+	constexpr double f = 0.3;
+	const std::vector<engine::dsp::WarpPoint> unwarped{
+		{0.0, 0.0}, {static_cast<double>(length), static_cast<double>(length)}};
+	const auto set = [&](Json edits)
+	{
+		edits["start"] = start;
+		edits["end"] = end;
+		edits["pitch"] = 60.0;
+		edits["curve"] = "0";
+		line.call("clip.setPitchSegments", {{"clip", line.clip}, {"segments", {edits}}});
+	};
+	const auto pitchMap = [&]
+	{
+		engine::Clip clip;
+		clip.pitchSegments = engine::pitchSegmentsFromJson(line.segments(), length);
+		return engine::withPitchEdits(clip, unwarped, {});
+	};
+	const auto awayFromSplit = [](std::vector<engine::dsp::PitchPoint> points)
+	{
+		points.erase(std::remove_if(points.begin(), points.end(), [](const engine::dsp::PitchPoint& point)
+						 { return std::abs(point.target - static_cast<double>(splitAt)) < 0.5; }),
+			points.end());
+		return points;
+	};
+	const auto sameMap =
+		[](const std::vector<engine::dsp::PitchPoint>& after, const std::vector<engine::dsp::PitchPoint>& before)
+	{
+		REQUIRE(after.size() == before.size());
+		for (size_t i = 0; i < after.size(); ++i)
+		{
+			CHECK(after[i].target == Approx(before[i].target).margin(1e-6));
+			CHECK(after[i].semitones == Approx(before[i].semitones).margin(1e-9));
+			CHECK(after[i].glide == before[i].glide);
+		}
+	};
+
+	// Tilting either side of the anchor, the note's pitch map stays the same away from the split itself.
+	for (const double anchor : {0.5, 0.2})
+	{
+		set({{"anchor", anchor}, {"tiltStart", 2.0}, {"tiltEnd", -1.5}});
+		const std::vector<engine::dsp::PitchPoint> before = pitchMap();
+		line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {start}}, {"at", splitAt}});
+		sameMap(awayFromSplit(pitchMap()), awayFromSplit(before));
+	}
+
+	// The straighten range covers the same part of each half; a half it does not reach is not straightened. Without
+	// a tilt the anchor stays as it was.
+	const auto splitRange = [&](double from, double to)
+	{
+		set({{"anchor", 0.25}, {"straighten", 0.5}, {"straightenFrom", from}, {"straightenTo", to}});
+		line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {start}}, {"at", splitAt}});
+		const Json segments = line.segments();
+		REQUIRE(segments.size() == 2);
+		for (const Json& half : segments)
+		{
+			CHECK(half.at("anchor") == 0.25);
+			CHECK(half.at("shift") == 0.0);
+		}
+		return segments;
+	};
+	Json halves = splitRange(0.25, 0.75);
+	CHECK(halves[0].at("straighten") == 0.5);
+	CHECK(halves[0].at("straightenFrom").get<double>() == Approx(0.25 / f));
+	CHECK(halves[0].at("straightenTo") == 1.0);
+	CHECK(halves[1].at("straighten") == 0.5);
+	CHECK(halves[1].at("straightenFrom") == 0.0);
+	CHECK(halves[1].at("straightenTo").get<double>() == Approx((0.75 - f) / (1.0 - f)));
+	halves = splitRange(0.5, 0.75);
+	CHECK(halves[0].at("straighten") == 0.0);
+	CHECK(halves[0].at("straightenFrom") == 0.0);
+	CHECK(halves[0].at("straightenTo") == 1.0);
+	CHECK(halves[1].at("straighten") == 0.5);
+	CHECK(halves[1].at("straightenFrom").get<double>() == Approx((0.5 - f) / (1.0 - f)));
+	CHECK(halves[1].at("straightenTo").get<double>() == Approx((0.75 - f) / (1.0 - f)));
+	halves = splitRange(0.0, 0.2);
+	CHECK(halves[0].at("straighten") == 0.5);
+	CHECK(halves[0].at("straightenFrom") == 0.0);
+	CHECK(halves[0].at("straightenTo").get<double>() == Approx(0.2 / f));
+	CHECK(halves[1].at("straighten") == 0.0);
+	CHECK(halves[1].at("straightenFrom") == 0.0);
+	CHECK(halves[1].at("straightenTo") == 1.0);
+}
+
 TEST_CASE("pitch is recalculated from the stored curves across notes, not from the audio", "[integration]")
 {
 	const auto curveValues = [](const Json& segment)
@@ -723,6 +813,17 @@ TEST_CASE("pitch segments warp in time through the clip's warp markers and reset
 	line.call("history.redo");
 	line.call("history.undo");
 
+	// Resetting a segment without a warp change of its own leaves the anchor and the markers as they are.
+	warp(secondStart, "start", 4800);
+	const Json anchored = markers();
+	REQUIRE(anchored.size() == 3);
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"what", "warp"}});
+	CHECK(markers() == anchored);
+	CHECK(markers()[0] == Json{{"position", firstStart}, {"target", firstStart}});
+	// Reset with all (the default, which the sample editor's Reset button sends) takes the warp changes too.
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {secondStart}}});
+	CHECK(markers().empty());
+
 	// Warping an end anchors the segment's start and the next segment's end.
 	warp(secondStart, "end", 4800);
 	warpMarkers = markers();
@@ -751,6 +852,9 @@ TEST_CASE("pitch segments warp in time through the clip's warp markers and reset
 		ContainsSubstring("one pitch segment"));
 	CHECK_THAT(line.fails("clip.warpPitchSegments",
 				   {{"clip", line.clip}, {"segments", {secondStart}}, {"edge", "start"}, {"frames", 10000000}}),
+		ContainsSubstring("within the clip"));
+	CHECK_THAT(line.fails("clip.warpPitchSegments",
+				   {{"clip", line.clip}, {"segments", {secondStart}}, {"edge", "start"}, {"frames", -10000000}}),
 		ContainsSubstring("within the clip"));
 	line.call("clip.setPitchSegments",
 		{{"clip", line.clip}, {"segments", {Json{{"start", 0}, {"end", 1000}, {"pitch", 60}}}}});
