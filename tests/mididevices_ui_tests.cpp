@@ -1502,12 +1502,14 @@ TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of
 	CHECK(app.waitUntil([&] { return elements(app, strip + " .device-control", mixer).size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control").size() == 1; }));
 
-	// Open Device Panels opens the device's window; a panel that goes leaves none chosen.
+	// Open Device Panels opens the device's window on the panel the section shows; a panel that goes leaves none
+	// chosen.
 	click(app, section + " button[device-panel=open]");
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId window = app.appUi().devicePanelWindow();
-	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", window).size() == 3; }));
-	CHECK(app.waitUntil([&] { return attribute(app, "#device-controls knob", "value", window) == "9"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", window).size() == 1; }));
+	CHECK(elements(app, ".device-control-name", window)[0].at("text") == "Depth");
+	CHECK(attribute(app, "#device-controls knob", "value", window) == "0");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {filter}}});
 	CHECK(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
 	CHECK(elements(app, section + " .device-control").empty());
@@ -2414,4 +2416,114 @@ TEST_CASE("Ctrl/Cmd-clicking Open Device Panels opens the panel browser", "[ui]"
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
 	CHECK(elements(app, ".device-control-name", panel)[0].at("text") == "Depth");
 	CHECK(test::selectOptions(app, "#device-node-select", panel).size() == 2);
+}
+
+TEST_CASE("All Templates keeps the working copy of each panel until Apply writes them all", "[ui]")
+{
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2}, {"controls", {{{"name", "Cutoff"}, {"controller", 74}}}}};
+	const Json channelPanel = {
+		{"name", "Channel"}, {"node", "Part 1"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"nodes", Json::array({{{"path", ""}}, {{"path", "Part 1"}}})},
+			{"panels", {filter, channelPanel}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#edit-panel", panel).size() == 1 &&
+				!elements(app, "#edit-panel", panel)[0].at("attributes").contains("disabled");
+		}));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !elements(app, "#midi-panel-editor", panel).empty() &&
+				elements(app, ".control-row", panel).size() == 1;
+		}));
+	const auto panels = [&] { return devices(app).at("Rack").at("panels"); };
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto selectedText = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto chooseTo = [&](const std::string& selector, int from, int to)
+	{
+		click(app, selector, 1, panel);
+		for (int i = from; i != to; i += to > from ? 1 : -1)
+			app.ui().key(panel, to > from ? "Down" : "Up");
+		click(app, selector, 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Change the first panel: its name and its control.
+	type("#panel-name", "Filtered");
+	type(R"sel(input.control-name[control="1"])sel", "Cut");
+	// Switch to the other panel, change it and copy its control.
+	chooseTo("#panel-template", 1, 2);
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Channel"; }));
+	CHECK(selectedText("#panel-node") == "Part 1");
+	type("#panel-name", "Ch");
+	click(app, R"sel(.panel-object[object="1"])sel", 1, panel);
+	app.ui().key(panel, "Mod+C");
+	// Back on the first panel, its changes are still there, and the copied control pastes into it.
+	chooseTo("#panel-template", 2, 1);
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Filtered"; }));
+	CHECK(attribute(app, R"sel(input.control-name[control="1"])sel", "value", panel) == "Cut");
+	CHECK(selectedText("#panel-node") == "Rack");
+	click(app, R"sel(.panel-object[object="1"])sel", 1, panel);
+	app.ui().key(panel, "Mod+V");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	// Apply writes both edited panels in one midiDevice.set.
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return panels()[0].at("name") == "Filtered"; }));
+	CHECK(panels()[0].at("controls").size() == 2);
+	CHECK(panels()[0].at("controls")[0].at("name") == "Cut");
+	CHECK(panels()[1].at("name") == "Ch");
+	CHECK(panels()[1].at("node") == "Part 1");
+}
+
+TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
+{
+	test::UiApp app{{1200, 680}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"controls", {{{"name", "Cutoff"}, {"controller", 74}}}}};
+	const Json channelPanel = {
+		{"name", "Channel"}, {"node", "Part 1"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"nodes", Json::array({{{"path", ""}}, {{"path", "Part 1"}}})},
+			{"panels", {filter, channelPanel}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+
+	// Choose the node's panel in the section's list, then click Open Device Panels: the window shows that one.
+	choose(app, section + " select[device-panel=choose]", 2);
+	REQUIRE(
+		app.waitUntil([&] { return selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel"; }));
+	click(app, section + " button[device-panel=open]");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
+	CHECK(elements(app, ".device-control-name", panel)[0].at("text") == "Depth");
+	CHECK(test::selectOptions(app, "#device-node-select", panel).size() == 2);
+	for (const Json& option : test::selectOptions(app, "#device-node-select", panel))
+		CHECK(option.at("selected").get<bool>() == (option.at("text") == "Part 1"));
 }

@@ -411,7 +411,8 @@ namespace gnubase::ui
 				if (modified && !panels(section->device).empty())
 					openBrowser(const_cast<Rml::Element&>(*button), section->device);
 				else if (m_open)
-					m_open(section->device, {});
+					m_open(section->device,
+						section->panel.is_object() ? section->panel.at("name").get<std::string>() : std::string());
 			}
 			return;
 		}

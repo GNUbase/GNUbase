@@ -113,9 +113,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
   device's panels, No Panel at first, a panel of a node shown as "Node / Panel", the panel chosen with its controls, and
-  Open Device Panels, which opens the device's window; Ctrl/Cmd-click on it opens a menu of all the device's panels,
-  named with their nodes, and picking one opens the window on that panel. The choice is the user's for the device
-  (`ui.devicePanels`), so both sections show the same panel.
+  Open Device Panels, which opens the device's window on the chosen panel; Ctrl/Cmd-click on it opens a menu of all the
+  device's panels, named with their nodes, and picking one opens the window on that panel. The choice is the user's for
+  the device (`ui.devicePanels`), so both sections show the same panel.
 - **Building panels** (MIDI Devices pp. 9–12, 18–20). The panel window's New Panel adds a panel to the chosen node, of
   the general size, 352 by 352 dp, without controls, named "Panel" (numbered when that name is taken); Edit Panel and
   Remove Panel work on the panel shown and are disabled without one, and Edit Panel opens the Edit Panel window
@@ -124,33 +124,76 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   with its objects at their places, and below it a row for each control — the Control Parameter Assignment — with its
   name, kind, controller, min, max and default, or for a background its color; a double click on an object opens its
   row. The Node list reassigns the panel to another node or to the device itself. All Templates lists every panel of the
-  device by node and name; choosing one opens that panel in the window, keeping the cut or copied objects for pasting.
-  Add Control adds an object of the kind chosen beside it ("Control N", with the lowest controller number from 1 that
-  the panel's controls don't use) at a free place; Remove takes the selected objects out. A control of a panel made
-  before places were a thing has no place; the Edit Panel window gives the panel's controls without one places, one
-  after the other in rows, when it loads the panel. In the edit area a click selects an object, Shift-click adds to or
-  takes from the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag
-  moves the selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to
-  the raster (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several
-  selected objects makes them all the same size; the context menu aligns them left, center, right, top, middle or
-  bottom, spaces them evenly horizontally or vertically, sends them to front or background, and cuts, copies, pastes and
-  deletes them. Apply writes the panel with `midiDevice.set`, which refuses what isn't valid (the window shows why and
-  changes nothing); the panel window follows the change. Numbers that aren't whole are refused before the call. The
-  window works on a copy until Apply, and doesn't follow other changes to the setting.
+  device by node and name; choosing one opens that panel in the window, keeping the cut or copied objects for pasting
+  and the working copy of every panel edited since the window opened, so switching away and back loses no change. Add
+  Control adds an object of the kind chosen beside it ("Control N", with the lowest controller number from 1 that the
+  panel's controls don't use) at a free place; Remove takes the selected objects out. A control of a panel made before
+  places were a thing has no place; the Edit Panel window gives the panel's controls without one places, one after the
+  other in rows, when it loads the panel. In the edit area a click selects an object, Shift-click adds to or takes from
+  the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag moves the
+  selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to the raster
+  (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several selected objects
+  makes them all the same size; the context menu aligns them left, center, right, top, middle or bottom, spaces them
+  evenly horizontally or vertically, sends them to front or background, and cuts, copies, pastes and deletes them. Apply
+  writes every panel changed in the window, with the current one, in one `midiDevice.set`, which refuses what isn't
+  valid (the window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are
+  refused before the call. The window works on copies until Apply, and doesn't follow other changes to the setting.
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
-  list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself. A
-  node has a MIDI `channel` (its parent's when left out, 1 without any), `variables` (whole numbers by name, which count
-  for the nodes below it too) and `parameters`: each a name, a range (`min` 0, `max` 127), a `default` (`min`) and
-  either the `controller` it sends on the node's channel or `sysex`, the name of a SysEx message of the device. With
-  `sameAs` a node shares the parameters of another one, with variables, a channel and values of its own: these are the
-  reference's identical channels and the subnodes that Create Multiple makes. `midiDevice.setParameter` sends a
+  list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
+  A node has a MIDI `channel` (its parent's when left out, 1 without any), `variables` (whole numbers by name, which
+  count for the nodes below it too) and `parameters`: each a name, a range (`min` 0, `max` 127), a `default` (`min`)
+  and either the `controller` it sends on the node's channel or `sysex`, the name of a SysEx message of the device.
+  With `sameAs` a node shares the parameters of another one, with variables, a channel and values of its own: these are
+  the reference's identical channels and the subnodes that Create Multiple makes. `midiDevice.setParameter` sends a
   parameter's value to the device's `output` and keeps it until GNUbase quits (`midiDevice.parameterValues`);
   `midiDevice.parameterMessage` returns the bytes without sending them. The code is
   `src/engine/midi/deviceparameters.cpp` (schemas, checks, messages) and `src/engine/audio/midiportsdevices.cpp` (values
-  and commands). The Device Structure window moves the node paths of panels along when their node is renamed or moved; a
-  panel whose node is gone is refused as it applies. Like the Edit Panel window, whose rows assign a parameter to a
-  control (Parameter), it works on a copy until Apply.
+  and commands).
+- **SysEx parameters** (pp. 23–32). `sysexMessages` are messages by name: `bytes` from F0 to F7, at most 32 as
+  `audio::MidiMessage` holds, `checksum` `roland` for Roland's in the byte before F7, over the bytes from `checksumFrom`
+  on (5: after manufacturer, device, model and command, for models with a longer id set it), and `values`, the bits that
+  parameters define: `byte`, where the lowest bits go, `bits` (7), `bitsPerByte` (7; the higher bits go into the bytes
+  before, or after with `lowFirst`) and `bitOffset` (0). That covers the reference's Normal and Generic value types; two
+  values can share a byte but not a bit, and the bits of a byte that no value has stay as in `bytes`. A parameter's
+  `values` are a formula for each: whole numbers, variables, `channel` (1 to 16), parameters of the node by name (at the
+  value they have) and `x`, the parameter's own value, with `+`, `-`, `*` and parentheses. Without a formula the last
+  value is `x` and the others are 0. A name that isn't there yet is accepted, as in the reference, but sending fails,
+  as it does for a result that the value's bits can't hold; the parameter then keeps its old value.
+- **Controls with parameters** (pp. 10–11). A panel's control has a `parameter` and its `node` in place of a controller
+  and a range. Controls with the same one move together: `midiDevice.controlChanged` comes for each.
+  `midiDevice.set` refuses a control whose parameter isn't there.
+- **Snapshots** (pp. 21–22, 35). `midiDevice.storeSnapshot` keeps the values that the parameters, and the controls with
+  a controller of their own, have now, or with `node` only those of the parameters in and below a node (a channel's
+  snapshot), as one of the device's `snapshots`; `folder`, a path with `/` between nested folders as a patch's folder,
+  puts it in a folder, and without it the top level is meant. A folder and a name together identify a snapshot, as
+  folders and names identify files, so the same name can be in different folders: storing replaces only the snapshot of
+  the same folder and name, and never one in another folder. `midiDevice.recallSnapshot` takes `folder` too and sets and
+  sends the snapshot's values; without it the top level is meant, and when the name is only in folders the error names
+  them. A value that has left its range since is left out, and when a formula fails, nothing is sent and every old value
+  stays. The reference decides once, when a device is made, whether it can have snapshots; GNUbase's always can. The
+  panel window's first row lists them sorted by folder, the stored order within one, "Folder / Name" for one in a
+  folder: choosing one recalls it, the plus button stores one with the name typed (a path such as `Drums/Loud` or
+  `Drums / Loud` puts it in folder Drums, spaces around the slashes trimmed and empty parts gone, and a name left empty
+  is numbered within its folder), the minus button removes the one chosen. The snapshot that shows as chosen and the
+  numbering go by folder and name. After a control moved, here or elsewhere, it shows No Snapshot, as it does when
+  recalling fails. `midiDevice.set` keeps snapshots unique by folder and name.
+- **The Device Structure window** (pp. 7–8, 28–32): the panel window's Edit Device opens it
+  (`resources/ui/midi-device-structure.rml`, the Lua function `gnubase.ui.openDeviceStructure{device}`). Its tree has
+  the nodes with their parameters, and beside it are the properties of the one selected. Add Subnode and Add Parameter
+  add to the node selected, Remove, or Delete or Backspace in the tree, removes the selection (a node with what is below
+  it; parameters that others share stay with them), and Move takes a parameter to another node, where the reference
+  drags it. Create SysEx gives the parameter a new message, whose bytes are typed as hexadecimal numbers and whose
+  values are rows below them; Message shows what the parameter sends since the last Apply, or why it can't. Unlike in
+  the reference, a message can be edited later, for every parameter that sends it; Apply drops messages that none sends.
+  Create Multiple makes the selection once for each value of a variable's range: nodes that share the parameters, each
+  with its value of the variable (or its MIDI channel, for the variable `channel`), but without the subnodes, which only
+  the first keeps, or parameters in whose formulas the value replaces the variable. Panels' controls and snapshots
+  follow nodes and parameters that are renamed or moved here, and snapshots lose the values of those removed. A panel of
+  a node follows its new path when the node is renamed or moved, and a panel whose node is gone is refused as it
+  applies. Snapshot stores a snapshot of the selected node with `midiDevice.storeSnapshot` `node`, or of the whole
+  device for the root, with the name typed as in the panel window; a node added here has to be applied first. Like the
+  Edit Panel window, whose rows assign a parameter to a control (Parameter), it works on a copy until Apply.
 
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
 instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
@@ -180,9 +223,11 @@ and undo.
   renamed, moved and removed, which controls and snapshots follow.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
-  showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the
-  panel and All Templates opening another panel, a node renamed in the Device Structure window taking its panels' node
-  paths along, and Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that opens the chosen panel.
+  showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel
+  and All Templates opening another panel while keeping the working copy of each edited panel, Apply writing every
+  edited panel in one `midiDevice.set`, a node renamed in the Device Structure window taking its panels' node paths
+  along, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that opens the chosen panel, and Open
+  Device Panels opening the panel chosen in the section.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's

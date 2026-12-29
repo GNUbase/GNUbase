@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117), in a window of its own:
      the MIDI device manager's Open Device and the Device Panel sections' Open Device Panels open it with the device's
-     name (gnubase.ui.openDevicePanel). It shows one of the device's panels (midi.devices) at a time, each control at
+     name (gnubase.ui.openDevicePanel) and, from a section, the panel the section shows. It shows one of the device's
+     panels (midi.devices) at a time, each control at
      its place on the panel when the panel places it (its x), and at the value it has (midiDevice.panelValues), and
      every move of a control sends its value to the device's output (midiDevice.sendControl). A background object's
      color is user data: background-color from Lua (tests/stylerules_tests.cpp). It follows settings.changed and
