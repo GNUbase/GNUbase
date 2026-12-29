@@ -7,6 +7,7 @@
 #include "engine/audio/mixdown.h"
 #include "engine/audio/mixdownfiles.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 
 #include <algorithm>
@@ -223,6 +224,19 @@ namespace gnubase::engine
 			std::string name; // empty for the name of the channel's object in the project
 			int objectId = 0; // the renderer input of the first channel; 0 where adm.export numbers them
 		};
+		// The Object Mode settings saved on a channel, also where the channel isn't an object's source track.
+		const auto savedObjectMode = [&project](ObjectId channelId)
+		{
+			SurroundPan settings;
+			if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
+				for (const Json& channel : *channels)
+					if (channel.at("id") == channelId && channel.contains("surround"))
+					{
+						settings = sectionsFromJson({{"surround", channel.at("surround")}}).surround;
+						break;
+					}
+			return settings;
+		};
 		std::optional<Request> bedRequest;
 		std::vector<Request> objectRequests;
 		if (structure)
@@ -337,14 +351,15 @@ namespace gnubase::engine
 			nextInput = objectId + count;
 			sources.push_back(id);
 			panners.push_back(pannerOf(*channel));
+			const SurroundPan objectMode = savedObjectMode(id);
 			for (int source = 0; source < count; ++source)
 			{
 				adm::Object object;
 				object.name = count == 1 ? name : name + (source == 0 ? " L" : " R");
 				object.objectId = objectId + source;
-				object.objectZones = channel->sections.surround.objectZones;
-				object.speakerSnap = channel->sections.surround.speakerSnap;
-				object.objectSize = channel->sections.surround.objectSize;
+				object.objectZones = objectMode.objectZones;
+				object.speakerSnap = objectMode.speakerSnap;
+				object.objectSize = objectMode.objectSize;
 				scene.objects.push_back(std::move(object));
 			}
 		}

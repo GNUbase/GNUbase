@@ -377,6 +377,8 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
+		// Its track is the source track of an ADM object (p. 853): the Object Mode settings apply to the audio.
+		bool objectMode = false;
 		TrackType type = TrackType::Audio;
 		ChannelFormat format = ChannelFormat::Stereo;
 		int input = -1;      // the index of an input bus into RenderSnapshot::busses, or -1

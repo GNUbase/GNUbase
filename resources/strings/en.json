@@ -4906,7 +4906,7 @@
 	"panner.bypass": "Bypass",
 	"panner.bypassTip": "Bypass Effect: plays the channel without the surround panner.",
 	"panner.objectZones": "Select Object Zone",
-	"panner.objectZonesTip": "Select Object Zone: chooses the speaker zones the object may play in; active zones show as blue squares around the top view.",
+	"panner.objectZonesTip": "Select Object Zone: chooses the speaker zones the object may play in; active zones show as small squares around the top view.",
 	"panner.zoneFront": "Front",
 	"panner.zoneFrontTip": "Front speaker zone",
 	"panner.zoneRear": "Rear",

@@ -61,10 +61,9 @@ namespace gnubase::engine
 		double decoderFollowHead = 0.0;
 		double decoderAzimuth = 0.0;   // degrees, 0 front
 		double decoderElevation = 0.0; // degrees, 0 ear level
-		// The Object Mode's settings (p. 854), not automatable. objectZones is a mask of ObjectZone bits: only
-		// speakers in an active zone play. speakerSnap puts each source on the closest active speaker, full on, and
-		// turns objectSize off; it spreads the source over the active speakers, from point panning at 0 to an even
-		// share at 100 %.
+		// The Object Mode's settings (p. 854). objectZones is a mask of ObjectZone bits: only speakers in an active
+		// zone play. speakerSnap puts each source on the closest active speaker, full on, and turns objectSize off; it
+		// spreads the source over the active speakers, from point panning at 0 to an even share at 100 %.
 		uint8_t objectZones = g_objectZonesAll;
 		bool speakerSnap = false;
 		double objectSize = 0.0;

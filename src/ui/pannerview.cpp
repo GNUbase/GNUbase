@@ -150,6 +150,12 @@ namespace gnubase::ui
 	{
 		if (channel == 0)
 			return false;
+		const auto adm = project.find("adm");
+		if (adm == project.end() || !adm->is_object())
+			return false;
+		const auto objects = adm->find("objects");
+		if (objects == adm->end() || !objects->is_array() || objects->empty())
+			return false;
 		uint64_t trackId = 0;
 		if (const auto tracks = project.find("tracks"); tracks != project.end() && tracks->is_array())
 			for (const Json& track : *tracks)
@@ -159,12 +165,6 @@ namespace gnubase::ui
 					break;
 				}
 		if (trackId == 0)
-			return false;
-		const auto adm = project.find("adm");
-		if (adm == project.end() || !adm->is_object())
-			return false;
-		const auto objects = adm->find("objects");
-		if (objects == adm->end() || !objects->is_array())
 			return false;
 		return std::any_of(objects->begin(), objects->end(), [trackId](const Json& object)
 			{ return !object.value("bed", false) && object.value("track", uint64_t{0}) == trackId; });
@@ -1480,9 +1480,18 @@ namespace gnubase::ui
 			return;
 		uint8_t mask = stateOf().settings.objectZones;
 		if ((mask & static_cast<uint8_t>(*zone)) != 0)
+		{
 			mask &= static_cast<uint8_t>(~static_cast<uint8_t>(*zone));
+			if (mask == 0)
+			{
+				fill();
+				return;
+			}
+		}
 		else
+		{
 			mask |= static_cast<uint8_t>(*zone);
+		}
 		Json zones = Json::array();
 		for (const engine::ObjectZone each : g_zones)
 			if ((mask & static_cast<uint8_t>(each)) != 0)

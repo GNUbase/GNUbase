@@ -1420,6 +1420,7 @@ namespace gnubase::engine
 		if (sampleRate == m_sampleRate)
 			return;
 		m_sampleRate = sampleRate;
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		constexpr double pi = 3.14159265358979323846;
 		constexpr double cutoff = 80.0;
 		constexpr double q = 0.7071067811865476;
@@ -1507,9 +1508,17 @@ namespace gnubase::engine
 			return m_pan.length != 0 ||
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
-		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides();
 		const bool surround = panning.panner == Panner::Surround;
+		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
+		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
+		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
+			m_audible.length != 0 || surroundGlides() || objectGlides;
+		if (!surround)
+		{
+			m_gainsPrimed = false;
+			m_gainRampLength = 0;
+			m_gainRampDone = 0;
+		}
 		const size_t decodeTo =
 			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
 		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
@@ -1565,9 +1574,47 @@ namespace gnubase::engine
 			settings.speakerSnap = m_speakerSnap;
 			settings.objectSize = m_objectSize;
 			if (surround && moved)
+			{
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains,
 					panning.bypass ? SpeakerStates{} : panning.speakers);
+				if (objectGlides)
+				{
+					if (!m_gainsPrimed)
+					{
+						m_gains = gains;
+						m_gainTarget = gains;
+						m_gainRampLength = 0;
+						m_gainRampDone = 0;
+						m_gainsPrimed = true;
+					}
+					else if (gains != m_gainTarget)
+					{
+						if (m_smoothing == 0)
+						{
+							m_gains = gains;
+							m_gainTarget = gains;
+							m_gainRampLength = 0;
+							m_gainRampDone = 0;
+						}
+						else
+						{
+							m_gainStart = m_gains;
+							m_gainTarget = gains;
+							m_gainRampLength = m_smoothing;
+							m_gainRampDone = 0;
+						}
+					}
+				}
+				else
+				{
+					m_gains = gains;
+					m_gainTarget = gains;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+					m_gainsPrimed = true;
+				}
+			}
 			moved = moves;
 			if (decoder && decoderMoved)
 			{
@@ -1660,7 +1707,7 @@ namespace gnubase::engine
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
-					applySurround(to, panning.output, i, until, gain, gains);
+					applySurround(to, panning.output, i, until, gain, m_gains);
 				else
 					applyGains(to, panning, i, until, gain, pan, panLeft, panRight);
 			};
@@ -1752,6 +1799,24 @@ namespace gnubase::engine
 				for (int c = 0; c < std::min(context.channels, unpanned->channels()); ++c)
 					for (uint32_t frame = i; frame < until; ++frame)
 						unpanned->channel(c)[frame] *= static_cast<float>(volume * audible);
+			if (objectGlides && m_gainRampLength > 0)
+			{
+				++m_gainRampDone;
+				if (m_gainRampDone >= m_gainRampLength)
+				{
+					m_gains = m_gainTarget;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+				}
+				else
+				{
+					const float t = static_cast<float>(m_gainRampDone) / static_cast<float>(m_gainRampLength);
+					for (size_t source = 0; source < m_gains.size(); ++source)
+						for (size_t c = 0; c < m_gains[source].size(); ++c)
+							m_gains[source][c] =
+								m_gainStart[source][c] + ((m_gainTarget[source][c] - m_gainStart[source][c]) * t);
+				}
+			}
 			i = until;
 		}
 	}

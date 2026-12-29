@@ -2292,7 +2292,7 @@ TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object
 	REQUIRE(app.waitUntil([&] { return has(element(app, pannerWindow, "#panner"), "object-mode"); }));
 	REQUIRE(
 		app.waitUntil([&] { return element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>(); }));
-	// All four speaker zones are active at first, shown as small blue squares around the top view.
+	// All four speaker zones are active at first, shown as small squares around the top view.
 	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone").size() == 4);
 	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 4);
 	CHECK(zones() == Json::array({"front", "rear", "left", "right"}));
@@ -2307,8 +2307,31 @@ TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object
 				elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 3;
 		}));
 	// Toggling it again puts it back, in the zone list's order.
+	const auto activeZones = [&] { return elements(app, pannerWindow, "#panner-top .panner-zone.active").size(); };
 	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
-	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear", "left", "right"}); }));
+	REQUIRE(app.waitUntil(
+		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
+
+	// The last active zone can't be switched off: its toggle stays on and the engine keeps it (p. 854).
+	click(app, pannerWindow, ".panner-zone-toggle[zone=rear]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "left", "right"}) && activeZones() == 3; }));
+	click(app, pannerWindow, ".panner-zone-toggle[zone=left]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "right"}) && activeZones() == 2; }));
+	click(app, pannerWindow, ".panner-zone-toggle[zone=right]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front"}) && activeZones() == 1; }));
+	click(app, pannerWindow, ".panner-zone-toggle[zone=front]");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(zones() == Json::array({"front"}));
+	REQUIRE(
+		app.waitUntil([&] { return has(element(app, pannerWindow, ".panner-zone-toggle[zone=front]"), "checked"); }));
+	CHECK(activeZones() == 1);
+	click(app, pannerWindow, ".panner-zone-toggle[zone=rear]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear"}) && activeZones() == 2; }));
+	click(app, pannerWindow, ".panner-zone-toggle[zone=left]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear", "left"}) && activeZones() == 3; }));
+	click(app, pannerWindow, ".panner-zone-toggle[zone=right]");
+	REQUIRE(app.waitUntil(
+		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
 
 	// Speaker Snap disables Object Size, which has its own knob that follows the engine.
 	CHECK(!element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"));

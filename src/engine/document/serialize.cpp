@@ -3280,6 +3280,8 @@ namespace gnubase::engine
 			const Json& list = surround.at("objectZones");
 			if (!list.is_array())
 				throw std::invalid_argument("surround.objectZones must be an array");
+			if (list.empty())
+				throw std::invalid_argument("surround.objectZones must name at least one zone");
 			uint8_t mask = 0;
 			for (const Json& item : list)
 			{

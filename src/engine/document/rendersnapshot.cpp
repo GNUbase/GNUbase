@@ -2014,6 +2014,10 @@ namespace gnubase::engine
 		for (const auto& [id, clip] : project.clips)
 			snapshot->clips.push_back({id, clip.media, clip.fadeIn, clip.fadeOut});
 
+		std::set<ObjectId> objectSources;
+		for (const AdmObject& object : project.adm.objects)
+			if (!object.bed && object.track != 0)
+				objectSources.insert(object.track);
 		std::map<ObjectId, int> channelIndex;
 		std::map<ObjectId, int> trackChannel;
 		// The event edges (channel, instrument output) already left out below because they would close a loop, so
@@ -2087,6 +2091,13 @@ namespace gnubase::engine
 			render.panRight = channel.panRight;
 			render.panBypass = channel.panBypass;
 			render.sections = channel.sections;
+			render.objectMode = objectSources.count(trackId) != 0;
+			if (!render.objectMode)
+			{
+				render.sections.surround.objectZones = g_objectZonesAll;
+				render.sections.surround.speakerSnap = false;
+				render.sections.surround.objectSize = 0.0;
+			}
 			render.midiVolume = channel.midiVolume;
 			render.midiPan = channel.midiPan;
 			render.program = channel.program;

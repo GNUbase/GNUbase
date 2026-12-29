@@ -333,7 +333,8 @@ namespace gnubase::engine
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
 		SpeakerStates speakers =
-			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
 	};
 
 	class PreFaderTap;
@@ -392,6 +393,14 @@ namespace gnubase::engine
 		uint8_t m_objectZones = g_objectZonesAll;             // the Object Mode's settings (p. 854), from g_stripEvents
 		bool m_speakerSnap = false;
 		double m_objectSize = 0.0;
+		// While Object Mode is on, changes to the surround gains glide over g_faderSmoothing frames.
+		SurroundGains m_gains{};
+		SurroundGains m_gainStart{};
+		SurroundGains m_gainTarget{};
+		uint32_t m_gainRampLength = 0;
+		uint32_t m_gainRampDone = 0;
+		bool m_gainsPrimed = false;
+		uint32_t m_smoothing = 0;
 		double m_sampleRate = 0.0;
 		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
 		float m_lfeB0 = 0.0f;

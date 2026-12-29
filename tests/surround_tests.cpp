@@ -834,6 +834,9 @@ TEST_CASE(
 	CHECK(defaults.at("speakerSnap") == false);
 	CHECK(defaults.at("objectSize") == 0.0);
 
+	// The settings apply while the track is the source track of an ADM object (p. 853).
+	REQUIRE(run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}}).at("objects").size() == 1);
+
 	// Only the front zone is active: a source at the rear plays on the front speakers.
 	int64_t at = 0;
 	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}, {"objectZones", {"front"}}}}});
@@ -856,6 +859,9 @@ TEST_CASE(
 
 	const Json surround = {{"objectZones", {"middle"}}};
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", surround}}),
+		ContainsSubstring("objectZones"));
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"objectZones", Json::array()}}}}),
 		ContainsSubstring("objectZones"));
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"objectSize", 150.0}}}}),
 		ContainsSubstring("objectSize"));
@@ -882,6 +888,105 @@ TEST_CASE(
 	run(room.client, "project.new");
 	run(room.client, "project.load", {{"path", file}});
 	CHECK(run(room.client, "project.get") == project);
+}
+
+TEST_CASE("the panner's Object Mode stops applying when the track is no longer an object's source", "[integration]")
+{
+	Room room("5.1");
+	const auto zonesOf = [&room]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == room.channel)
+				return channel.at("surround").at("objectZones");
+		return Json();
+	};
+	int64_t at = 0;
+	// Saved without an object, the settings don't reach the audio: the rear source plays on the rear speakers.
+	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}, {"objectZones", {"front"}}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+	at += 3000;
+
+	// As an object's source track the front zone applies.
+	const Json structure = run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+	const ObjectId object = structure.at("objects").at(0).at("id").get<ObjectId>();
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Removing the object restores the plain panner and keeps the saved values for the next time.
+	run(room.client, "adm.remove", {{"objects", {object}}});
+	CHECK(zonesOf() == Json::array({"front"}));
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+	at += 3000;
+
+	// Undo makes the track an object's source again, with the saved zone.
+	run(room.client, "history.undo");
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE("the panner's Object Mode changes glide while playing", "[integration]")
+{
+	const auto largestStep = [](Room& room, int channels, int64_t frames)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (int c = 0; c < channels; ++c)
+		{
+			const std::vector<float> samples = room.output(2 + c, 0, frames);
+			for (size_t i = 0; i < samples.size(); ++i)
+			{
+				peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+				if (i > 0)
+					most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+			}
+		}
+		return std::pair{most, peak};
+	};
+	const auto checkGlide = [](const std::pair<double, double>& steps)
+	{
+		const auto [most, peak] = steps;
+		INFO("peak " << peak << " step " << most);
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
+		CHECK(peak > 0.1);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
+	};
+	{
+		// Dragging Object Size spreads the source smoothly over the active speakers.
+		Room room("5.1", "mono", 1000.0);
+		run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"objectSize", 0.0}}}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 4092}}); // the 1 kHz sine at a peak
+		for (const double size : {100.0, 0.0, 100.0, 0.0})
+		{
+			room.set({{"surround", {{"objectSize", size}}}});
+			run(room.client, "audio.render", {{"frames", 192}});
+		}
+		run(room.client, "transport.stop");
+		checkGlide(largestStep(room, 6, 4092 + (4 * 192)));
+	}
+	{
+		// With Speaker Snap on, an automated position moving to another speaker glides there.
+		Room room("5.1", "mono", 1000.0);
+		run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+		room.set({{"pan", -1.0}, {"surround", {{"front", 1.0}, {"speakerSnap", true}}}});
+		run(room.client, "track.set", {{"track", room.trackId}, {"timeBase", "linear"}});
+		const ObjectId lane =
+			run(room.client, "automationLane.add", {{"track", room.trackId}, {"target", {{"type", "pan"}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(room.client, "automationPoint.add",
+			{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 24048}, {"value", 1.0}}}}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 24048}});
+		run(room.client, "transport.stop");
+		checkGlide(largestStep(room, 6, 24048));
+	}
 }
 
 TEST_CASE("the surround panner's parameters are listed where it is, and its automation plays", "[integration]")

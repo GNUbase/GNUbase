@@ -71,11 +71,10 @@ namespace gnubase::engine
 			DecoderFollowHead = 99,
 			DecoderAzimuth = 100,
 			DecoderElevation = 101,
-			// The Object Mode's settings (p. 854), which reach the fader as events but aren't listed or
-			// automated.
-			ObjectZones = 102,
-			SpeakerSnap = 103,
-			ObjectSize = 104,
+			// The Object Mode's settings (p. 854), which reach the fader as events.
+			ObjectZones = 107,
+			SpeakerSnap = 108,
+			ObjectSize = 109,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
