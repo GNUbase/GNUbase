@@ -588,7 +588,18 @@ TEST_CASE("the MIDI Remote surface follows the lower zone's splitter", "[ui]")
 	REQUIRE(splitter.at("height").get<int>() > 0);
 	const ui::Point at{splitter.at("x").get<int>() + (splitter.at("width").get<int>() / 2),
 		splitter.at("y").get<int>() + (splitter.at("height").get<int>() / 2)};
-	window.app.ui().drag(std::nullopt, {"", 0, at}, {"", 0, ui::Point{at.x, at.y - 30}});
+	window.app.ui().press(std::nullopt, {"", 0, at}, ui::MouseButton::Left);
+	ui::Point to = at;
+	for (int step = 1; step <= 8; ++step)
+	{
+		to = {at.x, at.y - (step * 4)};
+		window.app.ui().move(std::nullopt, {"", 0, to});
+		const Json controls = window.elements(".midi-control");
+		REQUIRE(controls.size() == 2);
+		for (const Json& control : controls)
+			CHECK(control.at("box").at("width").get<double>() > 0.0);
+	}
+	window.app.ui().release(std::nullopt, {"", 0, to}, ui::MouseButton::Left);
 	window.step();
 	const double after = window.box(".midi-control[control=\"Knob\"]").at("width").get<double>();
 	CHECK(after > before + 1.0);

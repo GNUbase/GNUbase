@@ -44,6 +44,8 @@ namespace gnubase::ui
 				Rml::Element::OnResize();
 				if (m_onResize)
 					m_onResize();
+				if (Rml::Context* context = GetContext())
+					context->RequestNextUpdate(0.0);
 			}
 
 		private:
@@ -270,7 +272,7 @@ namespace gnubase::ui
 				[this, alive = std::weak_ptr<bool>(m_alive)]
 				{
 					if (!alive.expired())
-						fitSurface();
+						requestSurfaceFit();
 				});
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
 		{
@@ -713,7 +715,6 @@ namespace gnubase::ui
 		const double extentWidth = layout.maxX - layout.minX;
 		const double extentHeight = layout.maxY - layout.minY;
 		const std::pair<double, double> available = availableSize();
-		m_fittedSize = available;
 		double unit = g_fallbackUnit;
 		if (available.first > 0.0 && available.second > 0.0)
 			unit = std::min(available.first / extentWidth, available.second / extentHeight);
@@ -886,14 +887,6 @@ namespace gnubase::ui
 			return {0.0, 0.0};
 		return {std::max(0.0, (body->GetClientWidth() / ratio) - (2.0 * g_padding)),
 			std::max(0.0, (body->GetClientHeight() / ratio) - (2.0 * g_padding))};
-	}
-
-	void MidiRemotePanel::fitSurface()
-	{
-		const std::pair<double, double> available = availableSize();
-		if (available.first <= 0.0 || available.second <= 0.0 || available == m_fittedSize)
-			return;
-		renderSurface();
 	}
 
 	void MidiRemotePanel::requestSurfaceFit()

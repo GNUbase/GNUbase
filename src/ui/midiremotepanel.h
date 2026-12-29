@@ -77,7 +77,6 @@ namespace gnubase::ui
 		void showTouchedText();
 		void updateIncoming();
 		void clearIncoming();
-		void fitSurface();
 		void requestSurfaceFit();
 		std::pair<double, double> availableSize() const;
 		void selectSurface(const std::string& id);
@@ -111,7 +110,6 @@ namespace gnubase::ui
 		std::chrono::steady_clock::time_point m_incomingAt;
 		std::optional<Subscription> m_incomingWatch;
 		std::optional<Subscription> m_layoutWatch;
-		std::pair<double, double> m_fittedSize{0.0, 0.0};
 		std::string m_hoveredSurface;
 		std::string m_hoveredControl;
 		std::string m_hoveredFunction;
