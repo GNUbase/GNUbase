@@ -799,6 +799,7 @@ namespace gnubase::engine
 			{
 				m_pre = std::make_shared<MidiSequencer>(m_factory);
 				m_pre->m_expandsParameters = false; // the sends before the modifiers see them as events too
+				m_pre->m_takesQueued = false;       // its track fills its input
 				m_pre->setChase(m_chaseSetting);
 				// Its sequences' slotsSerial is this one's, so that it keeps the sound slot it takes (takeSlot).
 				m_pre->m_mapId = m_mapId;
@@ -836,6 +837,7 @@ namespace gnubase::engine
 				m_feeder = std::make_shared<MidiSequencer>(m_factory);
 				m_feeder->m_expandsParameters = false; // this one does as it ends
 				m_feeder->m_feeds = true;
+				m_feeder->m_takesQueued = false; // the layer's sequencer fills its input
 				m_feeder->setChase(m_chaseSetting);
 				// It gets the source's map with every sequence, so its slotsSerial stays the one of the source's
 				// sequencer, whose sound slot it takes (takeSlot).
@@ -1007,6 +1009,126 @@ namespace gnubase::engine
 		}
 	}
 
+	bool MidiSequencer::queueInjected(const graph::ProcessEvent& event, uint64_t mpe, bool direct) noexcept
+	{
+		QueuedInput item;
+		item.event = event;
+		item.value = mpe;
+		item.kind = direct ? QueuedInput::Kind::Direct
+			: mpe != 0     ? QueuedInput::Kind::Mpe
+						   : QueuedInput::Kind::Injected;
+		return m_queued.tryPush(item);
+	}
+
+	void MidiSequencer::queueThru(bool on, uint64_t port) noexcept
+	{
+		QueuedInput item;
+		item.kind = QueuedInput::Kind::Thru;
+		item.value = port;
+		item.on = on;
+		m_queued.tryPush(item);
+	}
+
+	void MidiSequencer::queueThruEvent(const graph::ProcessEvent& event) noexcept
+	{
+		QueuedInput item;
+		item.kind = QueuedInput::Kind::ThruEvent;
+		item.event = event;
+		m_queued.tryPush(item);
+	}
+
+	void MidiSequencer::queuePadsBegin() noexcept
+	{
+		QueuedInput item;
+		item.kind = QueuedInput::Kind::PadsBegin;
+		m_queued.tryPush(item);
+	}
+
+	void MidiSequencer::queuePadEvent(const graph::ProcessEvent& event) noexcept
+	{
+		QueuedInput item;
+		item.kind = QueuedInput::Kind::PadEvent;
+		item.event = event;
+		m_queued.tryPush(item);
+	}
+
+	void MidiSequencer::discardQueued() noexcept
+	{
+		QueuedInput item;
+		while (m_queued.tryPop(item))
+		{
+		}
+	}
+
+	bool MidiSequencer::applyQueued(const QueuedInput& item) noexcept
+	{
+		using Type = graph::ProcessEvent::Type;
+		constexpr std::array<uint8_t, 3> pedals = {64, 66, 69};
+		switch (item.kind)
+		{
+		case QueuedInput::Kind::Injected:
+			if (m_input.size() >= m_input.capacity())
+				return false;
+			m_input.add(item.event);
+			return true;
+		case QueuedInput::Kind::Direct:
+			if (m_direct.size() >= m_direct.capacity())
+				return false;
+			m_direct.add(item.event);
+			return true;
+		case QueuedInput::Kind::Mpe:
+			if (m_input.size() + m_injectedMpe.maxEvents(item.event) > m_input.capacity())
+				return false;
+			injectMpe(item.value, item.event);
+			return true;
+		case QueuedInput::Kind::Thru:
+			if (m_thruHolds && (!item.on || item.value != m_thruPort))
+				releaseThru();
+			m_thruPort = item.value;
+			if (item.on)
+				m_input.nextSource();
+			return true;
+		case QueuedInput::Kind::ThruEvent:
+			if (graph::endsNotes(item.event))
+				m_input.addEnd(item.event);
+			else
+				m_input.add(item.event);
+			if (item.event.type == Type::NoteOn || item.event.type == Type::NoteOff)
+				m_thruDown[((item.event.channel % 16) * 128) + (item.event.key % 128)] =
+					item.event.type == Type::NoteOn;
+			else if (item.event.type == Type::Controller && graph::holdsNotes(item.event.key))
+				m_thruPedals[(size_t{item.event.channel % 16U} * 3) +
+					static_cast<size_t>(std::find(pedals.begin(), pedals.end(), item.event.key) - pedals.begin())] =
+					!graph::endsNotes(item.event);
+			m_thruHolds = true;
+			return true;
+		case QueuedInput::Kind::PadsBegin:
+			m_input.nextSource();
+			return true;
+		case QueuedInput::Kind::PadEvent:
+			m_input.add(item.event);
+			return true;
+		}
+		return true;
+	}
+
+	void MidiSequencer::takeQueued(const MidiSequence& sequence) noexcept
+	{
+		m_input.clear();
+		m_direct.clear();
+		m_overdubbed.clear();
+		for (;;)
+		{
+			const QueuedInput* queued = m_queued.peek();
+			if (queued == nullptr || !applyQueued(*queued))
+				break;
+			QueuedInput done;
+			m_queued.tryPop(done);
+		}
+		if (sequence.inputTransformer)
+			sequence.inputTransformer->process(m_input, sequence.inputTransformerRules);
+	}
+
 	void MidiSequencer::process(const graph::ProcessContext& context) noexcept
 	{
 		processEvents(context);
@@ -1024,6 +1146,8 @@ namespace gnubase::engine
 		const MidiSequence& sequence = m_sequence.acquire(context.transport.generation);
 		if (m_resetRequested.exchange(false, std::memory_order_acquire))
 			resetState(sequence);
+		if (m_takesQueued)
+			takeQueued(sequence);
 		const bool sequenceChanged = sequence.serial != m_serial;
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())

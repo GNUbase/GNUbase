@@ -199,6 +199,18 @@ namespace gnubase::engine
 				state->prefetchedEvents = graph::EventBuffer(graph::g_maxEventsPerBlock);
 			chain.made = std::shared_ptr<const graph::EventBuffer>(state, &state->faderEvents);
 			chain.played = std::shared_ptr<graph::EventBuffer>(state, &state->prefetchedEvents);
+			if (instrument)
+			{
+				const auto found = m_instruments.find(channel.id);
+				if (found != m_instruments.end() && found->second.channel)
+				{
+					chain.instrumentMade = std::shared_ptr<const graph::EventBuffer>(
+						found->second.channel, &found->second.channel->played());
+					if (state->prefetchedPlayed.capacity() == 0)
+						state->prefetchedPlayed = graph::EventBuffer(graph::g_maxEventsPerBlock);
+					chain.instrumentPlayed = std::shared_ptr<graph::EventBuffer>(state, &state->prefetchedPlayed);
+				}
+			}
 			if (postFader)
 				chain.direct = std::shared_ptr<graph::EventBuffer>(state, &state->pluginEvents);
 			if (auto* const strip = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(fader)].processor.get()))

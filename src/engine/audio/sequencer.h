@@ -10,6 +10,7 @@
 #include "engine/processors/builtinplugin.h"
 #include "engine/processors/midieffects.h"
 #include "platform/rt/snapshotpublisher.h"
+#include "platform/rt/spscqueue.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
@@ -267,7 +268,10 @@ namespace gnubase::engine
 		// channel, for a note's own expression its pitch, and expression) and then position, and the runs of a kind.
 		std::vector<ChasedExpression> chasedExpressions;
 		std::vector<ChaseLane> expressionLanes;
-		midi::Modifiers modifiers;           // for the notes played into the track (input); notes has them applied
+		midi::Modifiers modifiers; // for the notes played into the track (input); notes has them applied
+		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies.
+		std::shared_ptr<processors::InputTransformerProcessor> inputTransformer;
+		std::vector<midi::LogicalRules> inputTransformerRules;
 		std::vector<LiveHarmony> liveInput;  // Live Input: what the notes played into the track move to, by position
 		std::vector<LiveDrumNote> drumInput; // RenderChannel::drumInput: by I-note, then by sound; or empty
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
@@ -426,6 +430,23 @@ namespace gnubase::engine
 		void reset() noexcept override;
 		// Any thread while another processes it (a prefetched chain): resets at the start of its next block.
 		void requestReset() noexcept { m_resetRequested.store(true, std::memory_order_release); }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: the reset a prefetch thread
+		// may have taken on a block that was thrown away (#3209).
+		void resetMidi() noexcept override { requestReset(); }
+
+		// Audio thread: hands the sequencer's next block its input from outside its parts. It waits in a lock-free
+		// queue that the thread that processes the sequencer (the audio thread or a prefetch thread) empties at the
+		// start of its block, after clearing the input (#3209). Injected: midi.inject's (direct goes to direct(),
+		// mpe through the setup, 0 for none); false if the queue is full, leaving it unqueued. Thru: MIDI thru's
+		// state for the block (on, port), then the events it plays; and the chord pads' events after a source
+		// boundary.
+		bool queueInjected(const graph::ProcessEvent& event, uint64_t mpe, bool direct) noexcept;
+		void queueThru(bool on, uint64_t port) noexcept;
+		void queueThruEvent(const graph::ProcessEvent& event) noexcept;
+		void queuePadsBegin() noexcept;
+		void queuePadEvent(const graph::ProcessEvent& event) noexcept;
+		// While no audio thread runs: forgets what waits in the queue, e.g. for a new device.
+		void discardQueued() noexcept;
 
 		// Audio thread: whether the note, channel * 128 + pitch, sounds.
 		bool sounds(uint16_t index) const noexcept;
@@ -510,6 +531,7 @@ namespace gnubase::engine
 		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
+		struct QueuedInput;
 		// The track's own events: its input's and, by the transport, its parts'.
 		void playOwn(const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out,
 			bool sequenceChanged) noexcept;
@@ -527,6 +549,11 @@ namespace gnubase::engine
 		void processEvents(const graph::ProcessContext& context) noexcept;
 		// reset's, with the sequence it plays.
 		void resetState(const MidiSequence& sequence) noexcept;
+		// Clears the input, direct and overdubbed buffers and empties the queue into them, then runs the input
+		// transformer.
+		void takeQueued(const MidiSequence& sequence) noexcept;
+		// Applies one queued item; false if the buffer it goes to has no room, to retry in the next block.
+		bool applyQueued(const QueuedInput& item) noexcept;
 		// Runs the inserts above the divider on m_input, which then holds what they play.
 		void runInputEffects(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
 		// Runs the effects below the divider on the events in m_own and adds what they play to out.
@@ -668,6 +695,27 @@ namespace gnubase::engine
 			uint8_t channel = 0;
 		};
 
+		// What the audio thread hands the next block: see queueInjected, queueThru and queuePadsBegin.
+		struct QueuedInput
+		{
+			enum class Kind : uint8_t
+			{
+				Injected,
+				Direct,
+				Mpe,
+				Thru,
+				ThruEvent,
+				PadsBegin,
+				PadEvent,
+			};
+			graph::ProcessEvent event{};
+			uint64_t value = 0; // Mpe: the setup; Thru: the port hash
+			Kind kind = Kind::Injected;
+			bool on = false; // Thru
+		};
+		static constexpr size_t g_queued = 2048;
+		rt::SpscQueue<QueuedInput> m_queued{g_queued};
+
 		// The effects' plugin host, which the effects keep: before the sequences and slots that hold them, so it goes
 		// after them. Their factory.
 		MidiEffectHost m_host;
@@ -710,6 +758,7 @@ namespace gnubase::engine
 		std::array<uint16_t, 3> m_layerPedals{}; // MidiSequence::layerPedals of the last block
 		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
 		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
+		bool m_takesQueued = true;               // takes its input from the queue (not the pre or feeder sequencer)
 		graph::EventBuffer m_feedOut;            // what the feeder played in the block
 		graph::EventBuffer m_feedEvents;         // its effects' parameter events
 		graph::EventBuffer m_switches; // the output events of the sound slots its input's triggers selected, for layers
@@ -920,6 +969,13 @@ namespace gnubase::engine
 		bool hasInstrument() const noexcept { return m_instrument != nullptr; }
 		// Audio thread: the next block ends held notes and resets controllers before playing new events.
 		void reset() noexcept override { m_resetMidi.store(true, std::memory_order_release); }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: the same for the instrument
+		// and its sequencer, which a prefetch thread may have reset on a block that was thrown away (#3209).
+		void resetMidi() noexcept override
+		{
+			m_sequencer->requestReset();
+			m_resetMidi.store(true, std::memory_order_release);
+		}
 
 		// Command thread, before the graph compiles: the events of the channel's drum sounds that play on an
 		// output of their own (SoundTap or MIDI output port) leave for those outputs here, before its own instrument

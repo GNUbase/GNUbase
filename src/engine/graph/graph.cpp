@@ -1695,14 +1695,20 @@ namespace gnubase::engine::graph
 				link.head.load(std::memory_order_acquire) >= next + frames;
 		};
 		if (ready())
+		{
+			chain.resetOnRestart = false;
 			return;
+		}
 		// A prefetch thread may be processing these very frames: it is done sooner than this block's side would be if
 		// it had only started now, as the blocks are the same.
 		const auto start = std::chrono::steady_clock::now();
 		while (link.claimed.exchange(true, std::memory_order_acq_rel))
 		{
 			if (ready())
+			{
+				chain.resetOnRestart = false;
 				return;
+			}
 			if (m_stream->waitedTooLong(start, frames / m_sampleRate))
 			{
 				chain.silent = true;
@@ -1718,8 +1724,13 @@ namespace gnubase::engine::graph
 			chain.restarts = true;
 			chain.frames = frames;
 			chain.transport = transport;
+			if (std::exchange(chain.resetOnRestart, false))
+				for (const int node : chain.desc.nodes)
+					if (Processor* const processor = m_nodes[static_cast<size_t>(node)].processor)
+						processor->resetMidi();
 			return;
 		}
+		chain.resetOnRestart = false;
 		if (head >= next + frames)
 			return; // it was done meanwhile
 		const auto ahead = static_cast<uint32_t>(head - next);
@@ -1735,6 +1746,9 @@ namespace gnubase::engine::graph
 		EventBuffer* const played = chain.desc.played.get();
 		if (played != nullptr)
 			played->clear();
+		EventBuffer* const instrumentPlayed = chain.desc.instrumentPlayed.get();
+		if (instrumentPlayed != nullptr)
+			instrumentPlayed->clear();
 		if (EventBuffer* const direct = chain.desc.direct.get(); direct != nullptr)
 		{
 			if (chain.frames == 0)
@@ -1770,6 +1784,9 @@ namespace gnubase::engine::graph
 			if (played != nullptr && chain.desc.made != nullptr)
 				for (const ProcessEvent& event : *chain.desc.made)
 					played->add(event);
+			if (instrumentPlayed != nullptr && chain.desc.instrumentMade != nullptr)
+				for (const ProcessEvent& event : *chain.desc.instrumentMade)
+					instrumentPlayed->add(event);
 			link.eventsTail.store(link.eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
 			link.position.store(positionAfter(chain.transport), std::memory_order_release);
 			link.head.store(next + frames, std::memory_order_release);
@@ -1798,7 +1815,12 @@ namespace gnubase::engine::graph
 				break;
 			ProcessEvent event = made.event;
 			event.offset = made.frame > next ? static_cast<uint32_t>(made.frame - next) : 0;
-			if (played != nullptr)
+			if (made.instrument)
+			{
+				if (instrumentPlayed != nullptr)
+					instrumentPlayed->add(event);
+			}
+			else if (played != nullptr)
 				played->add(event);
 		}
 		link.eventsTail.store(read, std::memory_order_release);
@@ -1818,17 +1840,21 @@ namespace gnubase::engine::graph
 			std::memcpy(ring + from, in, first * sizeof(float));
 			std::memcpy(ring, in + first, (frames - first) * sizeof(float));
 		}
-		if (chain.desc.made != nullptr)
+		// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
+		// out what came before.
+		const auto addEvents = [&link, head](const EventBuffer* const made, bool instrument)
 		{
-			// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
-			// out what came before.
+			if (made == nullptr)
+				return;
 			uint64_t written = link.eventsHead.load(std::memory_order_relaxed);
 			const uint64_t read = link.eventsTail.load(std::memory_order_acquire);
-			for (const ProcessEvent& event : *chain.desc.made)
+			for (const ProcessEvent& event : *made)
 				if (written - read < link.events.size())
-					link.events[written++ % link.events.size()] = {head + event.offset, event};
+					link.events[written++ % link.events.size()] = {head + event.offset, event, instrument};
 			link.eventsHead.store(written, std::memory_order_release);
-		}
+		};
+		addEvents(chain.desc.made.get(), false);
+		addEvents(chain.desc.instrumentMade.get(), true);
 		link.position.store(positionAfter(transport), std::memory_order_release);
 		link.head.store(head + frames, std::memory_order_release);
 	}

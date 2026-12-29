@@ -139,6 +139,11 @@ namespace gnubase::engine::graph
 		// parameters keep their values. For hosts that must not let earlier audio ring on, e.g. after a locate.
 		virtual void reset() noexcept {}
 
+		// Audio thread, when a chain restarts in the device's block and is claimed, after a MIDI reset or a stop
+		// with Reset on Stop: resets the MIDI state in this block, which a prefetch thread may have taken on a block
+		// that was thrown away (#3209).
+		virtual void resetMidi() noexcept {}
+
 		// Compiling a graph calls this off the audio thread. It prepares the processor the first time and when the
 		// sample rate or the maximum block size changes, which may only happen while no graph is processing.
 		void prepareFor(double sampleRate, uint32_t maxFrames)

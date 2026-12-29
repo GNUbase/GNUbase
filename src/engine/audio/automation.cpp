@@ -2203,6 +2203,13 @@ namespace gnubase::engine
 			m_instrument = std::move(instrument);
 	}
 
+	void ChannelStrip::resetMidi() noexcept
+	{
+		m_state->automation.midiReset();
+		if (m_source)
+			m_source->resetMidi();
+	}
+
 	void ChannelStrip::delayAutomation(const AutomationDelays& delays)
 	{
 		m_delays = delays;

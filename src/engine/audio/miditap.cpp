@@ -282,12 +282,6 @@ namespace gnubase::engine
 
 	void MidiTap::deliver(uint64_t position, uint32_t frames, const Sequencers& sequencers) noexcept
 	{
-		for (const auto& entry : sequencers)
-		{
-			entry.second->input().clear();
-			entry.second->direct().clear();
-			entry.second->clearOverdubbed();
-		}
 		while (m_waitingCount < m_waiting.size() && m_injected.tryPop(m_waiting[m_waitingCount]))
 			++m_waitingCount;
 
@@ -308,14 +302,7 @@ namespace gnubase::engine
 				event.attributeType = message.attributeType;
 				event.attributeData = message.attributeData;
 				if (found != sequencers.end() && found->first == message.channel)
-				{
-					MidiSequencer& sequencer = *found->second;
-					if (message.direct)
-						wait = !sequencer.direct().add(event);
-					else
-						wait =
-							message.mpe != 0 ? !sequencer.injectMpe(message.mpe, event) : !sequencer.input().add(event);
-				}
+					wait = !found->second->queueInjected(event, message.mpe, message.direct);
 			}
 			if (wait)
 				m_waiting[kept++] = message;
@@ -332,12 +319,12 @@ namespace gnubase::engine
 		{
 			if (thru[i] == 0)
 				continue;
-			graph::EventBuffer& events = sequencers[i].second->input();
-			events.nextSource();
+			MidiSequencer& sequencer = *sequencers[i].second;
+			sequencer.queuePadsBegin();
 			for (const audio::MidiMessage& message : input)
 				if (message.size == gnubase::midi::messageSize(message.bytes[0]) && message.bytes[0] >= 0x80 &&
 					message.bytes[0] < 0xF0)
-					events.add(toEvent(message, message.offset));
+					sequencer.queuePadEvent(toEvent(message, message.offset));
 		}
 	}
 
@@ -348,12 +335,17 @@ namespace gnubase::engine
 		{
 			const uint8_t from = i < thru.size() ? thru[i] : 0;
 			// By the port's hash, not its index, which moves when other tracks change their input.
-			sequencers[i].second->thru(
-				from >= 2 ? ports.events.at(from - 2U) : input, from != 0, from >= 2 ? ports.hashes.at(from - 2U) : 0);
+			MidiSequencer& sequencer = *sequencers[i].second;
+			sequencer.queueThru(from != 0, from >= 2 ? ports.hashes.at(from - 2U) : 0);
+			if (from == 0)
+				continue;
+			const graph::EventBuffer& events = from >= 2 ? ports.events.at(from - 2U) : input;
+			for (const graph::ProcessEvent& event : events)
+				sequencer.queueThruEvent(event);
 		}
 	}
 
-	void MidiTap::capture(uint64_t position, const Instruments& instruments) noexcept
+	void MidiTap::capture(uint64_t position, const Played& instruments) noexcept
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		for (const auto& [channel, instrument] : instruments)
@@ -367,7 +359,7 @@ namespace gnubase::engine
 			};
 			// The expression of a note that starts at the same frame, which follows its note-on, as MPE before it:
 			// its initial pitch bend, pressure and CC 74 (docs/features/note-expression.md).
-			const graph::EventBuffer& played = instrument->played();
+			const graph::EventBuffer& played = *instrument;
 			const auto initial = [&played](size_t expression, size_t noteOn)
 			{
 				const graph::ProcessEvent& a = played[expression];
