@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
@@ -332,6 +333,9 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
+		// Ambisonics order, computed with the graph off the audio thread.
+		std::shared_ptr<const BinauralFilters> binaural;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
@@ -373,6 +377,8 @@ namespace gnubase::engine
 		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
 		// Off the audio thread: prepares the low-pass filter that generates the decoder's LFE signal.
 		void prepare(double sampleRate) noexcept;
+		// Off the audio thread: sizes the binaural decoding's delay lines for the graph's filters.
+		void prepareBinaural(const std::shared_ptr<const BinauralFilters>& filters);
 
 		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
 			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr, PreFaderTap* positions = nullptr) noexcept;
@@ -411,6 +417,10 @@ namespace gnubase::engine
 		double m_focusSize = 90.0;
 		double m_focusOffFocus = -6.0;
 		double m_focusFollowHead = 0.0;
+		// The binaural decoder's delay lines: two copies per component, so that the past taps read contiguously.
+		std::vector<float> m_binauralState;
+		size_t m_binauralPos = 0;
+		bool m_binauralActive = false;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.

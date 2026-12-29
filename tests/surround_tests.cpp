@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 3D and Ambisonics formats and the surround panner (#188, #190, docs/features/surround.md).
+#include "engine/audio/hrtf.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/stripparameters.h"
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1388,15 +1390,83 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	const std::vector<std::string> ambisonics = names(groupParameters);
 	CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string("Rear-Front Pan")) == 0);
 	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
-			 "Size", "Follow Head", "Azimuth", "Elevation"})
+			 "Size", "Follow Head", "Azimuth", "Elevation", "Headphones"})
 		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
+}
+
+TEST_CASE("the built-in HRTF set provides binaural filters for every Ambisonics order", "[unit]")
+{
+	for (int order = 1; order <= 4; ++order)
+	{
+		const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, 48000.0);
+		REQUIRE(filters != nullptr);
+		CHECK(filters->components == static_cast<size_t>((order + 1) * (order + 1)));
+		CHECK(filters->taps == 256);
+		CHECK(filters->filters.size() == 2 * filters->components * filters->taps);
+		const double energy = std::accumulate(filters->filters.begin(), filters->filters.end(), 0.0,
+			[](double sum, float value) { return sum + (static_cast<double>(value) * value); });
+		CHECK(energy > 1.0);
+		CHECK(std::all_of(
+			filters->filters.begin(), filters->filters.end(), [](float value) { return std::isfinite(value); }));
+	}
+	const std::shared_ptr<const BinauralFilters> high = binauralFilters(1, 96000.0);
+	REQUIRE(high != nullptr);
+	CHECK(high->components == 4);
+	CHECK(high->taps == 512);
+	CHECK(binauralFilters(0, 48000.0) == nullptr);
+	CHECK(binauralFilters(5, 48000.0) == nullptr);
+}
+
+TEST_CASE("the Ambisonics decoder's Headphones mode decodes binaurally on a stereo destination", "[integration]")
+{
+	const auto levels =
+		[](const std::string& format, double pan, double front, bool headphones, bool flip, double output)
+	{
+		Room room("stereo", "mono", 2000.0);
+		const ObjectId group = decodedGroup(room, format);
+		room.set({{"pan", pan}, {"surround", {{"front", front}}}});
+		setDecoder(room, group,
+			{{"decoderHeadphones", headphones}, {"decoderFlipLeftRight", flip}, {"decoderOutput", output}});
+		run(room.client, "audio.render", {{"frames", 4000}});
+		return room.levels(2, 500, g_frames);
+	};
+	const std::vector<double> left = levels("1OA", -1.0, 0.0, true, false, 0.0);
+	const std::vector<double> right = levels("1OA", 1.0, 0.0, true, false, 0.0);
+	REQUIRE(left[0] > 0.1);
+	CHECK(left[0] > 2.0 * left[1]);
+	CHECK(right[1] > 2.0 * right[0]);
+	// Flip L/R swaps the ears of a binaural decode, as it mirrors the sound field.
+	const std::vector<double> flipped = levels("1OA", -1.0, 0.0, true, true, 0.0);
+	CHECK(flipped[0] == Approx(right[0]).margin(5e-3));
+	CHECK(flipped[1] == Approx(right[1]).margin(5e-3));
+	// Output gain scales the binaural output.
+	const std::vector<double> quieter = levels("1OA", -1.0, 0.0, true, false, -6.0206);
+	CHECK(quieter[0] == Approx(left[0] * 0.5).margin(5e-3));
+	CHECK(quieter[1] == Approx(left[1] * 0.5).margin(5e-3));
+	// A source in front is heard equally on both ears, also in fourth order.
+	const std::vector<double> front = levels("4OA", 0.0, 1.0, true, false, 0.0);
+	CHECK(front[0] == Approx(front[1]).margin(0.06));
+	// Speakers mode stays the default, and Headphones mode is a different decode.
+	const std::vector<double> speakers = levels("1OA", -1.0, 0.0, false, false, 0.0);
+	CHECK(std::abs(left[0] - speakers[0]) > 0.05);
+	// On a wider destination the channel decodes to its speakers in either mode.
+	Room wide("5.1", "mono", 2000.0);
+	const ObjectId group = decodedGroup(wide, "1OA");
+	wide.set({{"pan", -1.0}, {"surround", {{"front", 0.0}}}});
+	setDecoder(wide, group, {{"decoderHeadphones", true}});
+	run(wide.client, "audio.render", {{"frames", 4000}});
+	const std::vector<double> decoded = wide.levels(6, 500, g_frames);
+	CHECK(decoded[0] > 0.1);
+	CHECK(decoded[1] < decoded[0]);
 }
 
 TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")
 {
 	Room room("5.1");
 	const ObjectId group = decodedGroup(room);
-	setDecoder(room, group, {{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true}});
+	setDecoder(room, group,
+		{{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true},
+			{"decoderHeadphones", true}});
 	const auto groupJson = [&]
 	{
 		const Json project = run(room.client, "project.get");
@@ -1409,11 +1479,13 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 	CHECK(changed.at("surround").at("decoderFlipLeftRight") == true);
 	CHECK(changed.at("surround").at("decoderOutput") == -3.0);
 	CHECK(changed.at("surround").at("decoderFrontFocus") == true);
+	CHECK(changed.at("surround").at("decoderHeadphones") == true);
 	run(room.client, "history.undo");
 	const Json undone = groupJson();
 	CHECK(undone.at("surround").at("decoderFlipLeftRight") == false);
 	CHECK(undone.at("surround").at("decoderOutput") == 0.0);
 	CHECK(undone.at("surround").at("decoderFrontFocus") == false);
+	CHECK(undone.at("surround").at("decoderHeadphones") == false);
 	run(room.client, "history.redo");
 	CHECK(groupJson() == changed);
 

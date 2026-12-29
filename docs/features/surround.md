@@ -44,13 +44,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `decoderSize` | 0 to 180° | 90 | the sector's half angle |
   | `decoderFollowHead` | false, true | false | Focus follows head tracking; until head tracking exists it stays in front |
   | `decoderAzimuth`, `decoderElevation` | -180 to 180°, -90 to 90° | 0°, 0° | the sector's axis, used while `decoderFollowHead` is off; azimuth 0 is the front and positive turns right |
+  | `decoderHeadphones` | false, true | false | Headphones mode: binaural decoding with the built-in HRTF set on a stereo destination |
 
   So a mono channel starts on C and a stereo one on L and R, as without a panner.
 - **Pan law** (p. 814). Between two neighbors the source is shared with constant power, first between bottom and top,
   then between the rows from the rear to the front, then in each row from left to right; every setting keeps the power
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
-- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101,
+- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 102,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
   the decoder's on a channel that decodes Ambisonics; busses have none. They belong to the pan where that is a choice of
@@ -71,10 +72,21 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   every order), its output gain scales them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's
   sign and Front Focus's mix glide along their parameter ramps, and the powers, angles and focus matrix are kept until a
   decoder setting moves; the focus matrix is worked out only when one of its settings changes and glides after it. The
-  settings are parameters of the channel strip (ids 91 to 101), so automation, quick controls, write automation and
+  settings are parameters of the channel strip (ids 91 to 102), so automation, quick controls, write automation and
   `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
   decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
   post-fader slots run in the destination's format.
+- **Binaural decoding** (`decoderHeadphones`, pp. 858-861). In Headphones mode a stereo destination's two outputs carry
+  the binaural signals for the left and the right ear instead of the two speakers' decoding: the decoder's flips and
+  Front Focus apply first, then every Ambisonics component is convolved with a filter for each ear, and the output gain
+  and fader apply as in Speakers mode. The filters come from the built-in head-related transfer function set
+  (`src/engine/audio/hrtf.h`), derived from the SADIE II Database's KU100 measurements (Apache-2.0,
+  [third-party.md](../third-party.md), `resources/hrtf/README.md`): a 26-point Lebedev grid of virtual loudspeakers for
+  each Ambisonics order, with max-rE weights, normalized to an average power of 1 over the sphere, 256 taps at 48 kHz
+  and resampled to the project's sample rate when the graph is built. A source on the left is louder on the left ear
+  and one on the right on the right ear. On a mono or wider destination the decoder keeps decoding to its speakers. The
+  built-in set is in Git LFS; the filters are computed off the audio thread and the convolution's delay lines are sized
+  when the graph is prepared, so processing allocates nothing.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -96,8 +108,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Surround Pan section** (`.mixer-surround`, `section="surround"`). A knob for each of the panner's other settings, in
   the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is gone on
   strips without the surround panner.
-- **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, on strips of
-  channels that decode an Ambisonics source into a speaker destination, in the same places as the Surround Pan section.
+- **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, including
+  the Headphones switch for binaural decoding (p. 859), on strips of channels that decode an Ambisonics source into a
+  speaker destination, in the same places as the Surround Pan section.
 - **The panner's views** (`src/ui/pannerview.h`, `resources/styles/panner.rcss`, reference manual pp. 815-829). A
   `<panner>` element shows the room from the top (`view="top"`) or from the rear (`view="rear"`), the latter with the
   floor at the bottom and the top speakers at the top of a speaker format, with the destination's speaker buttons
@@ -151,9 +164,9 @@ engine's panner, not just width and rotation); signal depth and height, tilting,
 patterns (pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the
 channel panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its
 use as an insert effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the
-panner (p. 857), binaural decoding with head-related transfer functions, built in and from SOFA files, head tracking
-and its window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic
-decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
+panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), head tracking and
+its window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder
+and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
 
 ## Checks
 
@@ -167,9 +180,11 @@ decoder and the decoder as an insert effect, and remote control of a 360-degree 
   the speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where
   there is no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels;
   the Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo
-  and 5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; and 25-component
-  fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed plugin's delay, and an export
-  imported again onto a 4OA track.
+  and 5.1, also with a small sector and smooth azimuth steps, gliding switches and listed parameters; its Headphones
+  mode decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them,
+  output gain, a centered front and fourth order, on wider destinations keeping the speakers' decode; and the built-in
+  HRTF filters for every order and sample rate; and 25-component fourth-order Ambisonics through the strip's low cut,
+  limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

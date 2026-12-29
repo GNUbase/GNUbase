@@ -501,6 +501,8 @@ namespace gnubase::ui
 							label = "T/B";
 						else if (key == "decoderFrontFocus")
 							label = "Focus";
+						else if (key == "decoderHeadphones")
+							label = "Phones";
 						decoderRow += toggle(param, info.name.c_str(), label);
 					}
 					else

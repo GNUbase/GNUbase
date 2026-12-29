@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/audioengine.h"
 
+#include "engine/audio/hrtf.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -3232,8 +3233,11 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
+			std::shared_ptr<const BinauralFilters> binaural;
+			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
+				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, channel.sections.speakers};
+				channel.panned, decodeGains, binaural, channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),

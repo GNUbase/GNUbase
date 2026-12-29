@@ -39,8 +39,9 @@ namespace gnubase::engine
 		double decoderOffFocus = -6.0;  // dB, for directions outside the sector
 		double decoderSize = 90.0;      // degrees, the sector's half angle
 		double decoderFollowHead = 0.0;
-		double decoderAzimuth = 0.0;   // degrees, 0 front
-		double decoderElevation = 0.0; // degrees, 0 ear level
+		double decoderAzimuth = 0.0;    // degrees, 0 front
+		double decoderElevation = 0.0;  // degrees, 0 ear level
+		double decoderHeadphones = 0.0; // binaural decoding with the built-in HRTF set on a stereo destination
 	};
 
 	bool operator==(const SurroundPan& a, const SurroundPan& b);

@@ -2037,7 +2037,7 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
 	CHECK(elements(app, window, section + " knob").size() == 6);
-	CHECK(elements(app, window, section + " button.toggle").size() == 5);
+	CHECK(elements(app, window, section + " button.toggle").size() == 6);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
 	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderOutput", -6.0}}}});
 	CHECK(channelJson(app, group).at("surround").at("decoderOutput").get<double>() == -6.0);
@@ -2045,6 +2045,8 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 		[&] { return element(app, window, control("decoderOutput")).at("attributes").at("value") == "-6"; }));
 	click(app, window, control("decoderFlipLeftRight"));
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderFlipLeftRight") == true; }));
+	click(app, window, control("decoderHeadphones"));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderHeadphones") == true; }));
 }
 
 TEST_CASE("the panner's miniature in a strip and the panner's window", "[ui]")

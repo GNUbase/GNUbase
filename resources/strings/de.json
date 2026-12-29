@@ -203,7 +203,7 @@
 	"help.sideChainClose": "Schließt das Fenster Side-Chain Routing und behält die Verbindungen, wie sie sind.",
 	"help.sideChainEnabled": "Schaltet die Sidechain-Eingänge des Plug-ins ein oder aus und behält ihre Verbindungen.",
 	"help.sideChainInput": "Wählt den Sidechain-Eingang, dessen Verbindungen das Fenster auflistet.",
-	"help.mixer.decoder": "Der Ambisonics-Dekoder: die Spiegelungen des Schallfelds nach links/rechts, vorn/hinten und oben/unten, die LFE- und Ausgangspegel sowie Richtung, Größe und Pegel außerhalb des Front-Fokus-Sektors, mit Folge Kopf.",
+	"help.mixer.decoder": "Der Ambisonics-Dekoder: die Spiegelungen des Schallfelds nach links/rechts, vorn/hinten und oben/unten, die LFE- und Ausgangspegel, die Richtung, Größe und der Pegel außerhalb des Front-Fokus-Sektors, mit Folge Kopf, und Kopfhörer für die binaurale Dekodierung mit dem eingebauten HRTF-Satz.",
 	"language.name": "Deutsch",
 	"mediaRack.doubleSpeed": "Doppelte Geschwindigkeit",
 	"mediaRack.fxChainPresets": "Effektketten-Voreinstellungen",

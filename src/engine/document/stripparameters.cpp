@@ -99,7 +99,8 @@ namespace gnubase::engine
 					number(P::DecoderOffFocus, "Off-Focus", -60.0, 0.0, -6.0, "dB"),
 					number(P::DecoderSize, "Size", 0.0, 180.0, 90.0, "°"), onOff(P::DecoderFollowHead, "Follow Head"),
 					number(P::DecoderAzimuth, "Azimuth", -180.0, 180.0, 0.0, "°"),
-					number(P::DecoderElevation, "Elevation", -90.0, 90.0, 0.0, "°")});
+					number(P::DecoderElevation, "Elevation", -90.0, 90.0, 0.0, "°"),
+					onOff(P::DecoderHeadphones, "Headphones")});
 			return list;
 		}
 

@@ -1309,7 +1309,7 @@
 	"help.inspector.surround": "The surround panner's miniature view of the channel; double-click it to open the panner's window.",
 	"help.inspector.trackVersions": "The track's versions: the active version's name and ID, the list of versions, and adding, duplicating and deleting them.",
 	"help.mixer.cueSends": "The cue sends: what each cue mix gets from this channel, before or after the fader.",
-	"help.mixer.decoder": "The Ambisonics decoder: the flips that mirror the sound field left/right, front/back and top/bottom, the LFE and output gains, and the Front Focus sector's direction, size and off-focus gain, with Follow Head.",
+	"help.mixer.decoder": "The Ambisonics decoder: the flips that mirror the sound field left/right, front/back and top/bottom, the LFE and output gains, the Front Focus sector's direction, size and off-focus gain, with Follow Head, and Headphones for binaural decoding with the built-in HRTF set.",
 	"help.mixer.devicePanel": "The panels of the MIDI device the channel plays, whose controls send to it.",
 	"help.mixer.directRouting": "The channel's direct routing outputs: each slot's destination and on/off.",
 	"help.mixer.eq": "The channel's equalizer: bypass, and each band's on/off, type, gain, frequency and Q.",
