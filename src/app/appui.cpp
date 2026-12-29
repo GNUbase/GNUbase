@@ -1063,6 +1063,19 @@ namespace gnubase::app
 		addSettingsWindow();
 		addWorkspaces();
 		addAutomationCommands();
+		m_joystickInput = std::make_unique<ui::JoystickInput>(
+			[this](const std::vector<ui::JoystickDeviceInfo>& devices)
+			{
+				engine::Json list = engine::Json::array();
+				for (const ui::JoystickDeviceInfo& device : devices)
+					list.push_back({{"id", device.id}, {"name", device.name}});
+				m_binding.sendState("joystick.devices", {{"devices", std::move(list)}});
+			},
+			[this](const std::string& device, double pan, double front, bool trigger)
+			{
+				m_binding.send(
+					"joystick.input", {{"device", device}, {"pan", pan}, {"front", front}, {"trigger", trigger}});
+			});
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1087,6 +1100,8 @@ namespace gnubase::app
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
 				bool follows = m_binding.update();
+				if (m_joystickInput)
+					m_joystickInput->poll();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
 				{
 					if (!it->second.document || it->second.document->GetParentNode() == nullptr ||
@@ -1205,6 +1220,7 @@ namespace gnubase::app
 							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
+						m_binding.sendState("joystick.focus", focus);
 					}
 					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
 					if (tracks != m_recordFocus)
