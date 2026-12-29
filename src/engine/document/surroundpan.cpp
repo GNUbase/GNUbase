@@ -405,7 +405,9 @@ namespace gnubase::engine
 			else
 			{
 				if (settings.speakerSnap)
+				{
 					snapToClosestSpeaker(layout, at, settings, speakerStates, found);
+				}
 				else
 				{
 					panToSpeakers(layout, at, settings, found, speakerStates);

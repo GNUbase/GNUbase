@@ -166,10 +166,8 @@ namespace gnubase::ui
 		const auto objects = adm->find("objects");
 		if (objects == adm->end() || !objects->is_array())
 			return false;
-		for (const Json& object : *objects)
-			if (!object.value("bed", false) && object.value("track", uint64_t{0}) == trackId)
-				return true;
-		return false;
+		return std::any_of(objects->begin(), objects->end(), [trackId](const Json& object)
+			{ return !object.value("bed", false) && object.value("track", uint64_t{0}) == trackId; });
 	}
 
 	engine::SpeakerStates speakerStatesOf(const engine::Json& channel)
