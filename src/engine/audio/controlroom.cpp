@@ -65,9 +65,9 @@ namespace gnubase::engine
 			return std::find(g_soloFields.begin(), g_soloFields.end(), key) != g_soloFields.end();
 		}
 
-		Json downmixDefaults(const std::string& format)
+		Json downmixDefaults()
 		{
-			return {{"format", format}, {"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"gain", 0.0}};
+			return {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"gain", 0.0}};
 		}
 
 		Json defaults()
@@ -93,7 +93,7 @@ namespace gnubase::engine
 			}
 			else if (std::string(type.type) == "monitor")
 			{
-				channel["downmix"] = downmixDefaults("stereo");
+				channel["downmix"] = downmixDefaults();
 			}
 			return channel;
 		}
@@ -115,12 +115,11 @@ namespace gnubase::engine
 					Json whole = channelDefaults(type);
 					if (whole.contains("downmix"))
 					{
-						const std::string monitorFormat = channel.contains("format") && channel.at("format").is_string()
-							? channel.at("format").get<std::string>()
-							: std::string("stereo");
-						Json downmix = downmixDefaults(monitorFormat);
+						Json downmix = downmixDefaults();
 						if (channel.contains("downmix") && channel.at("downmix").is_object())
 							downmix.update(channel.at("downmix"));
+						if (!channel.contains("format") || !channel.at("format").is_string())
+							whole["format"] = "stereo";
 						whole.update(channel);
 						whole["downmix"] = std::move(downmix);
 					}
@@ -234,6 +233,15 @@ namespace gnubase::engine
 		ChannelFormat formatOf(const Json& channel)
 		{
 			return formatFromName(channel.at("format").get<std::string>()).value_or(ChannelFormat::Stereo);
+		}
+
+		// A monitor's downmix preset format: the one chosen, or the monitor's own until one is chosen.
+		std::string downmixFormatName(const Json& channel)
+		{
+			const Json& downmix = channel.at("downmix");
+			if (downmix.contains("format") && downmix.at("format").is_string())
+				return downmix.at("format").get<std::string>();
+			return channel.at("format").get<std::string>();
 		}
 
 		// The Channels section's speaker solos (reference manual pp. 524-525, 834).
@@ -369,29 +377,30 @@ namespace gnubase::engine
 			}
 		}
 
-		// The gains of a monitor's conversion from the main mix's format to its downmix preset's format, with the
-		// downmix format's speakers played on the monitor's speakers of the same name (reference manual pp. 526,
-		// 834-835). The preset's levels scale them while mixing, as they change without a new graph.
+		// The gains of a monitor's conversion from the main mix's format to its downmix preset's format and from that
+		// to the monitor's format, converted twice with conversionGains (reference manual pp. 526, 834-835): speakers
+		// of the same name stay as they are, the others fold as on the busses. The preset's levels scale them while
+		// mixing, as they change without a new graph.
 		std::vector<float> monitorGains(
 			ChannelFormat room, ChannelFormat downmix, ChannelFormat monitor, double centerGain)
 		{
-			const std::vector<float> converted = conversionGains(room, downmix, centerGain);
 			const auto sources = static_cast<size_t>(channelCount(room));
 			const auto folded = static_cast<size_t>(channelCount(downmix));
 			const auto targets = static_cast<size_t>(channelCount(monitor));
 			std::vector<float> gains(targets * sources, 0.0f);
 			if (sources == 0 || folded == 0 || targets == 0)
 				return gains;
-			const std::vector<Speaker>& downmixLayout = speakers(downmix);
-			const std::vector<Speaker>& monitorLayout = speakers(monitor);
+			const std::vector<float> toDownmix = conversionGains(room, downmix, centerGain);
+			const std::vector<float> toMonitor = conversionGains(downmix, monitor, centerGain);
 			for (size_t t = 0; t < targets; ++t)
 				for (size_t d = 0; d < folded; ++d)
-					if (monitorLayout[t] == downmixLayout[d])
-					{
-						for (size_t c = 0; c < sources; ++c)
-							gains[(t * sources) + c] = converted[(d * sources) + c];
-						break;
-					}
+				{
+					const float fold = toMonitor[(t * folded) + d];
+					if (fold == 0.0f)
+						continue;
+					for (size_t c = 0; c < sources; ++c)
+						gains[(t * sources) + c] += fold * toDownmix[(d * sources) + c];
+				}
 			return gains;
 		}
 
@@ -450,7 +459,7 @@ namespace gnubase::engine
 			{
 				Json entry = {{"format", channel.at("format")}, {"ports", channel.at("ports")}};
 				if (std::string(type.type) == "monitor")
-					entry["downmixFormat"] = channel.at("downmix").at("format");
+					entry["downmixFormat"] = downmixFormatName(channel);
 				routed[type.list].push_back(std::move(entry));
 			}
 		if (routed != m_routed)
@@ -654,8 +663,7 @@ namespace gnubase::engine
 			routing->roomAudio.push_back(routing->room.data() + (c * blockSize));
 		for (const Json& monitor : m_state.at("monitors"))
 		{
-			const ChannelFormat downmix =
-				formatFromName(monitor.at("downmix").at("format").get<std::string>()).value_or(formatOf(monitor));
+			const ChannelFormat downmix = formatFromName(downmixFormatName(monitor)).value_or(formatOf(monitor));
 			routing->monitors.push_back(
 				{ports(monitor, outputs), monitorGains(formats[0], downmix, formatOf(monitor), centerGain)});
 			taking(routing->monitors.back().ports);
@@ -1060,9 +1068,6 @@ namespace gnubase::engine
 				Json added = channelDefaults(type);
 				added["name"] = type.most == 1 ? type.name : type.name + (" " + std::to_string(list.size() + 1));
 				added["format"] = type.format != nullptr ? type.format : "stereo";
-				if (added.contains("downmix"))
-					added["downmix"]["format"] =
-						parameters.value("format", std::string(type.format != nullptr ? type.format : "stereo"));
 				list.push_back(std::move(added));
 				setChannel(next, type.type, list.size(), parameters);
 				return change(engine, context, next);
@@ -1082,12 +1087,10 @@ namespace gnubase::engine
 				"source (its cue mix by default), level, talkback, whether the talkback plays there, and "
 				"talkbackLevel, "
 				"as well as click with clickLevel and clickPan. A monitor also has downmix, its downmix preset: its "
-				"format, the output configuration the main mix is converted to (the monitor's format by default), "
-				"whose "
-				"speakers then play on the monitor's speakers of the same name; centerLevel, lfeLevel and "
-				"surroundLevel "
-				"in dB on those channels of the main mix, and gain over all of them. A format with another number of "
-				"channels clears the ports. save is as in controlRoom.set.",
+				"format, the output configuration the main mix is converted to (the monitor's format by default and "
+				"while it is not set), which is then converted to the monitor's format as on the busses; centerLevel, "
+				"lfeLevel and surroundLevel in dB on those channels of the main mix, and gain over all of them. A "
+				"format with another number of channels clears the ports. save is as in controlRoom.set.",
 				schema(std::move(changes), {"type"}), result, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -1201,9 +1204,10 @@ namespace gnubase::engine
 		if (parameters.contains("downmix"))
 		{
 			Json& downmix = channel["downmix"];
+			const Json members = downmixSchema().at("properties");
 			for (const auto& item : parameters.at("downmix").items())
 			{
-				if (!downmix.contains(item.key()))
+				if (!members.contains(item.key()))
 					throw CommandError("a monitor channel's downmix has no " + item.key());
 				downmix[item.key()] = item.value();
 			}

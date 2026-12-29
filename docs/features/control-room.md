@@ -33,12 +33,13 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   last block's to this one's, without a new graph.
 - **Downmix presets** (pp. 525–526, 834–835). Each monitor has a `downmix` object, its downmix preset, saved with the
   user settings: its `format`, the output configuration the main mix is converted to (the monitor's `format` by
-  default), `centerLevel`, `lfeLevel` and `surroundLevel` in dB on the center, LFE and surround (including side and
-  top) channels of the main mix, and `gain` over all of them. The monitor keeps its own `format` and `ports`: the
-  downmix format's speakers play on the monitor's speakers of the same name, and the monitor's other speakers stay
-  silent. The conversion is plain gains in the routing; the levels reach the audio thread through the levels buffer and
-  scale the source speakers while mixing, gliding over a block, so a drag builds no graph. A change of the downmix
-  `format` builds the graph again.
+  default and while it is not set), `centerLevel`, `lfeLevel` and `surroundLevel` in dB on the center, LFE and
+  surround (including side and top) channels of the main mix, and `gain` over all of them. The monitor keeps its own
+  `format` and `ports`: the main mix is converted to the downmix format and then that to the monitor's format, both
+  with `conversionGains`, so speakers of the same name stay as they are and the others fold as on the busses. The
+  conversion is plain gains in the routing; the levels reach the audio thread through the levels buffer and scale the
+  source speakers while mixing, gliding over a block, so a drag builds no graph. A change of the downmix `format` or of
+  the monitor's while no downmix format is set builds the graph again.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
@@ -115,7 +116,7 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## In the app
 
-  - **Control Room window** (pp. 523–529). `resources/ui/control-room.rml`, a window of its own that the UI command
+- **Control Room window** (pp. 523–529). `resources/ui/control-room.rml`, a window of its own that the UI command
   `window.controlRoom` opens and closes: Studio > Control Room, and Open Control Room on the page below. It has a
   section for the control room channel, the phones, the talkback and each of the project's cue mixes, with their
   switches, source, levels and, for the control room channel, the monitor, the reference level (Ref sets it) and the
@@ -193,7 +194,7 @@ the display of the speakers (p. 524).
 
 ## Checks
 
-  - `tests/controlroom_tests.cpp`, sample by sample against the device's input: the metronome click on the control room
+- `tests/controlroom_tests.cpp`, sample by sample against the device's input: the metronome click on the control room
   channel, the phones and the cue channels, at its level and panned, gliding in; the listen bus after the fader and pan
   (AFL) or before them (PFL), in the control room channel and in the phones; the signal meter and the sources'
   indicators in `meter.get` and their reset; the control room channel's level, dim and switch on the monitor while the
@@ -207,8 +208,9 @@ the display of the speakers (p. 524).
   Phones Channel as Preview Channel is on, and on the monitors while it is off; the speaker solos on a 5.1 main mix,
   their groups adding up, in the center and on the front channels, fading over a block without a new graph, and leaving
   out speakers a stereo main mix lacks; a monitor's downmix preset levels gliding over a block without a new graph, its
-  output configuration playing its speakers on the monitor's own speakers while the monitor keeps its format and ports,
-  with a saved setting from before them, a restart, and the solos lasting only for the session.
+  output configuration converted to the monitor's format so speakers the monitor lacks fold as on the busses, the
+  preset's format following the monitor's until one is chosen, with a saved setting from before them, a restart, and
+  the solos lasting only for the session.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen

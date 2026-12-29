@@ -227,15 +227,14 @@
 		end
 
 		-- The speakers of the main mix bus, which the Channels section's solos follow (reference manual p. 524).
-		local function mainMixSpeakers()
-			local project = gnubase.project.get()
+		local function mainMixSpeakers(project)
 			for _, bus in ipairs(project.busses or {}) do
 				if bus.mainMix then return bus.speakers or {} end
 			end
 			return {"L", "R"}
 		end
 
-		local function markup(room, cues)
+		local function markup(room, cues, speakers)
 			local sources = {option("mix", text("mix"))}
 			for _, cue in ipairs(cues) do
 				sources[#sources + 1] = option("cue" .. cue.slot, escape(cue.name), true)
@@ -273,7 +272,6 @@
 				'<meter class="room-meter" min="-60" max="6" value="-60" peak="-60" rms="-60" room-meter=""/>')
 			-- The Channels section's speaker solos (reference manual pp. 524-525): only the switches for speakers the
 			-- main mix has are enabled.
-			local speakers = mainMixSpeakers()
 			local function has(names)
 				for _, name in ipairs(speakers) do
 					if names[name] then return true end
@@ -357,9 +355,10 @@
 
 		function ControlRoom.refresh(document)
 			local room = gnubase.controlRoom.get()
-			local cues = gnubase.project.get().cueMixes
+			local project = gnubase.project.get()
+			local cues = project.cueMixes
 			document:SetClass("disabled", not room.enabled)
-			local rml, menuRml = markup(room, cues)
+			local rml, menuRml = markup(room, cues, mainMixSpeakers(project))
 			filling = true
 			if rml ~= shown then
 				document:GetElementById("control-room-sections").inner_rml = rml
@@ -386,6 +385,9 @@
 					local channel = type == "room" and room or room[lists[type]][number]
 					local sub = field:match("^downmix%.(.+)$")
 					value = sub and channel.downmix[sub] or channel[field]
+					if sub == "format" and channel.downmix[sub] == nil then
+						value = channel.format -- the preset follows the monitor's format until one is chosen
+					end
 				end
 				if control.tag_name ~= "button" then
 					control:SetAttribute("given", tostring(value))

@@ -296,7 +296,7 @@ TEST_CASE("the Control Room window's Downmix Presets follow the selected monitor
 	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("format") == "LRC"; }));
 	CHECK(room(app).at("monitors")[1].at("format") == "stereo");
 	CHECK(room(app).at("monitors")[1].at("ports") == Json{"Output 3", "Output 4"});
-	CHECK(room(app).at("monitors")[0].at("downmix").at("format") == "stereo");
+	CHECK(!room(app).at("monitors")[0].at("downmix").contains("format"));
 }
 
 TEST_CASE("the Control Room window enables the solo switches the main mix has speakers for", "[ui]")
