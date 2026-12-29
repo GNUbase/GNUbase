@@ -110,6 +110,7 @@ namespace gnubase::test
 		void setDrags(bool drags) { m_drags = drags; }
 		const std::vector<std::pair<ui::WindowId, std::string>>& begunDrags() const { return m_begunDrags; }
 		void raise(ui::WindowId window) override;
+		bool covered(ui::WindowId window, const ui::Rect& area) const override;
 		ui::Size pixelSize(ui::WindowId window) const override;
 		float scale(ui::WindowId window) const override { return m_windows.at(window).scale; }
 		void setInputTarget(ui::WindowId window, Rml::Context* context) override;

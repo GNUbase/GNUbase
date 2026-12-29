@@ -230,6 +230,15 @@ namespace gnubase::app
 			return html.str();
 		}
 
+		// Whether an editor view can link its cursors and zoom with the project window (reference manual p. 89): the
+		// lower zone's key, drum or audio part editor, not the list editor or the sample editor.
+		bool linksCursors(const engine::Json& view)
+		{
+			const std::string content = view.value("content", std::string("key"));
+			return view.value("open", false) && !view.value("trackLoop", false) &&
+				(content == "key" || content == "drum" || content == "audioPart");
+		}
+
 		struct ProjectPanel
 		{
 			const char* id;
@@ -256,7 +265,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 123> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -279,6 +288,10 @@ namespace gnubase::app
 				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
 				"or off.",
 				"F"},
+			{"edit.linkProjectCursors",
+				"Links the timelines and zoom of the project window and the lower zone's key, drum or audio part "
+				"editor.",
+				nullptr},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
@@ -1086,7 +1099,7 @@ namespace gnubase::app
 					logging::warning("A Lua event handler of the UI failed: {}", *error);
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
-				const bool follows = m_binding.update();
+				bool follows = m_binding.update();
 				if (m_joystickInput)
 					m_joystickInput->poll();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
@@ -1186,6 +1199,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				follows = followExtensions() || follows;
 				followQuantizeSelection();
 				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
@@ -1398,7 +1412,11 @@ namespace gnubase::app
 					shown->setCommandRunner([this](const std::string& command, Rml::Element* zone)
 						{ m_keys.run(command, engine::Json::object(), m_main, zone); });
 					if (editor)
+					{
 						m_lowerEditor = shown;
+						shown->setLinkCursors([this] { return m_linkCursors; }, [this] { toggleLinkCursors(); },
+							[this] { lowerViewChanged(); }, [this] { followLinkedCursors(); });
+					}
 					return std::shared_ptr<void>(shown);
 				};
 			// The left zone's Editor tab: the lower zone editor's inspector sections, the key editor's Chord
@@ -1470,6 +1488,9 @@ namespace gnubase::app
 							});
 					});
 			}});
+		// The editor of the selected event's extension (reference manual pp. 707-708, docs/features/extensions.md).
+		m_docking.add({"extension", "panel.extension", "project", "lower",
+			[this](Rml::Element& element) { return createExtensionPanel(element); }, true});
 		// The sampler panel (reference manual pp. 710-730, docs/features/sampler-track.md) in the lower zone, for the
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
 		m_docking.add({"sampler", "panel.sampler", "project", "lower", [this](Rml::Element& element)
@@ -2904,6 +2925,7 @@ namespace gnubase::app
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
 		floating->line->followSignatures([this]
 			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
+		floating->line->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
 		m_docking.arrangeSections(*floating->element.get());
 	}
 
@@ -3603,7 +3625,7 @@ namespace gnubase::app
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
 		m_recentProjectsMenu.reset();
-		m_extensionsMenu.reset();
+		m_extensionsMenus.clear();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -3661,12 +3683,14 @@ namespace gnubase::app
 		if (root == nullptr)
 			throw std::runtime_error("the project window has no #event-display");
 		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, m_strings, *root);
+		m_eventDisplay->onViewChanged([this] { followLinkedCursors(); });
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
 		m_eventDisplay->onOpenEditor(
 			[this](const std::vector<uint64_t>& parts) { openEditor(doubleClickEditor(), parts); });
 		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
+		m_eventDisplay->onLeftExtension([this](std::vector<uint64_t> events) { leftExtension(std::move(events)); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)
 		{
@@ -3698,6 +3722,7 @@ namespace gnubase::app
 		if (Rml::Element* info = document.GetElementById("info-line"))
 		{
 			m_infoLine = std::make_unique<ui::InfoLine>(*m_eventDisplay, m_binding, m_strings, *info);
+			m_infoLine->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
@@ -3729,10 +3754,11 @@ namespace gnubase::app
 		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
 			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
 				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
-		if (Rml::Element* extensions = document.GetElementById("extensions-menu"))
-			m_extensionsMenu = std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
-				[this](const std::string& plugin)
-				{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); });
+		for (const char* menu : {"extensions-menu", "event-extensions-menu"})
+			if (Rml::Element* extensions = document.GetElementById(menu))
+				m_extensionsMenus.push_back(std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
+					[this](const std::string& plugin)
+					{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); }));
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -4230,6 +4256,30 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("window.channelSettings",
 			[this](ui::Window&, Rml::Element*) { return m_trackList != nullptr && !m_trackList->selection().empty(); });
+		// Edit Channel Settings for a track named by a control outside the track list, such as a side-chain source in
+		// the Side-Chain Routing panel (#74).
+		m_lua.addFunction("ui.editChannel",
+			[this](const engine::Json& parameters)
+			{
+				const auto track = parameters.at("track").get<uint64_t>();
+				m_shell.post([this, track] { openChannelSettings(track); });
+				return engine::Json::object();
+			});
+		// The audio channels that can be a side-chain source of a slot or hosted instrument (#74): those whose audio
+		// doesn't come back to it (ui::routesTo), for the Side-Chain Routing panel
+		// (resources/ui/sidechain-routing.rml).
+		m_lua.addFunction("ui.sideChainSources",
+			[](const engine::Json& parameters)
+			{
+				const engine::Json& project = parameters.at("project");
+				const uint64_t slot = parameters.at("slot").get<uint64_t>();
+				engine::Json channels = engine::Json::array();
+				for (const engine::Json& channel : project.at("channels"))
+					if (channel.at("format") != "none" &&
+						!ui::routesTo(project, slot, channel.at("id").get<uint64_t>()))
+						channels.push_back(channel.at("id"));
+				return engine::Json{{"channels", std::move(channels)}};
+			});
 	}
 
 	ui::MixerActions AppUi::mixerActions()
@@ -4860,6 +4910,83 @@ namespace gnubase::app
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(window.id()), *document);
 	}
 
+	void AppUi::toggleLinkCursors()
+	{
+		if (!m_linkCursors)
+		{
+			const ui::MidiEditor* lower = lowerZoneEditor();
+			if (lower == nullptr || !linksCursors(lower->view()))
+				return;
+		}
+		setLinkCursors(!m_linkCursors);
+	}
+
+	void AppUi::setLinkCursors(bool on)
+	{
+		if (m_linkCursors == on)
+			return;
+		m_linkCursors = on;
+		if (ui::MidiEditor* lower = lowerZoneEditor())
+		{
+			lower->refreshLinkCursors();
+			if (on)
+				followLinkedCursors();
+		}
+	}
+
+	// The project window's stretch shown goes to the lower zone's key, drum or audio part editor (reference manual
+	// p. 89).
+	void AppUi::followLinkedCursors()
+	{
+		if (!m_linkCursors || m_linkingCursors || m_eventDisplay == nullptr)
+			return;
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr || !lower->view().value("open", false))
+			return;
+		const double length = m_eventDisplay->visibleLength();
+		if (!(length > 0.0))
+			return;
+		const double start = m_eventDisplay->view().start;
+		const bool linking = std::exchange(m_linkingCursors, true);
+		if (ui::KeyEditor* keys = lower->keyEditor())
+		{
+			const time::TempoMap& tempo = m_eventDisplay->time().tempo;
+			keys->setLinkedRange(tempo.toTicks(start), tempo.toTicks(start + length));
+		}
+		else if (ui::AudioPartEditor* audio = lower->audioPartEditor())
+		{
+			audio->setLinkedRange(start, length);
+		}
+		m_linkingCursors = linking;
+	}
+
+	// The lower zone editor's zoom or scroll goes back to the project window while they are linked.
+	void AppUi::lowerViewChanged()
+	{
+		if (!m_linkCursors || m_linkingCursors || m_eventDisplay == nullptr)
+			return;
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr)
+			return;
+		const bool linking = std::exchange(m_linkingCursors, true);
+		if (const ui::KeyEditor* keys = lower->keyEditor())
+		{
+			const auto [from, to] = keys->shownTicks();
+			const time::TempoMap& tempo = m_eventDisplay->time().tempo;
+			const double start = tempo.toSeconds(from);
+			const double end = tempo.toSeconds(to);
+			if (end > start)
+				m_eventDisplay->setLinkedRange(start, end - start);
+		}
+		else if (const ui::AudioPartEditor* audio = lower->audioPartEditor())
+		{
+			const auto [from, to] = audio->shownRange();
+			if (to > from)
+				m_eventDisplay->setLinkedRange(from, to - from);
+		}
+		m_linkingCursors = linking;
+	}
+
 	void AppUi::followEditor(const engine::Json& view)
 	{
 		const std::string editor = view.at("editor").get<std::string>();
@@ -4878,6 +5005,8 @@ namespace gnubase::app
 				m_docking.open("editor");
 			if (!open && wasOpen)
 				m_emptyEditorTab = false; // so that the tab shows the selection again, even if it opened in between
+			if (m_linkCursors && !linksCursors(view))
+				setLinkCursors(false);
 			return;
 		}
 		const bool shown = m_editor.window != 0 && m_shell.find(m_editor.window) != nullptr;
@@ -5475,6 +5604,8 @@ namespace gnubase::app
 			});
 		inspector->setOpenDevicePanel(
 			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
+		inspector->setExtension(
+			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
@@ -5858,6 +5989,16 @@ namespace gnubase::app
 		return *document;
 	}
 
+	void AppUi::askExtensionBounce()
+	{
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
+		m_bounceYes = std::make_unique<DialogAnswer>(
+			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });
+		m_bounceNo = std::make_unique<DialogAnswer>(
+			dialog, "no", [this, events = std::move(events)] { changeExtensions(m_main, events, ""); });
+	}
+
 	void AppUi::openRepeatEvents(ui::Window& window, Rml::Element& zone)
 	{
 		Rml::ElementDocument& dialog = openOnce(window, "repeat-events.rml", m_repeatEvents);
@@ -5883,6 +6024,11 @@ namespace gnubase::app
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 		{
 			m_sampleEditor.editor->process(id.substr(5));
+			return;
+		}
+		if (id == "edit.linkProjectCursors")
+		{
+			toggleLinkCursors();
 			return;
 		}
 		if (const std::optional<EditorCommand> command = editorCommand(id, window, zone))
@@ -5989,6 +6135,11 @@ namespace gnubase::app
 
 	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
 	{
+		if (id == "edit.linkProjectCursors")
+		{
+			const ui::MidiEditor* lower = lowerZoneEditor();
+			return lower != nullptr && linksCursors(lower->view());
+		}
 		if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
 			poolAudioTarget(window, zone))
 		{

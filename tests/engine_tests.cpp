@@ -619,6 +619,18 @@ TEST_CASE("schema uniqueBy refuses a repeated property among the items", "[unit]
 			  "controllers") == "controllers[1] lists controller 1 more than once");
 	CHECK(validate(Json::array({first, "not an object", {{"other", 3}}}), byController, "controllers").empty());
 	CHECK(validate("not an array", byController, "controllers") == "controllers must be array");
+
+	// Several properties together are unique: a missing string counts as empty.
+	const Json byFolderAndName = Json::parse(R"({"type": "array", "uniqueBy": ["folder", "name"],
+		"items": {"type": "object", "properties": {"folder": {"type": "string"}, "name": {"type": "string"}}}})");
+	CHECK(validate(
+		Json::array({{{"folder", "A"}, {"name", "X"}}, {{"folder", "B"}, {"name", "X"}}}), byFolderAndName, "snapshots")
+			.empty());
+	CHECK(validate(Json::array({{{"name", "X"}}, {{"name", "X"}, {"folder", ""}}}), byFolderAndName, "snapshots") ==
+		"snapshots[1] lists folder, name more than once");
+	CHECK(validate(
+		Json::array({{{"folder", "A"}, {"name", "X"}}, {{"folder", "A"}, {"name", "Y"}}}), byFolderAndName, "snapshots")
+			.empty());
 }
 
 TEST_CASE("every keyword in a command's or setting's schema is one validate checks", "[unit]")

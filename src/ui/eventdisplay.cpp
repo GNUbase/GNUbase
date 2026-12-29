@@ -1798,6 +1798,17 @@ namespace gnubase::ui
 		setView(view);
 	}
 
+	void EventDisplay::setLinkedRange(double start, double length)
+	{
+		const double width = this->width();
+		if (!(width > 0.0) || !(length > 0.0))
+			return;
+		TimelineView view = m_view;
+		view.start = start;
+		view.scale = std::clamp(length / width, g_minScale, g_maxScale);
+		setView(view);
+	}
+
 	void EventDisplay::setView(TimelineView view)
 	{
 		view.start = std::max(view.start, 0.0); // nothing before the project start
