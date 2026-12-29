@@ -1500,7 +1500,7 @@ namespace
 			transport.segmentCount = 1;
 		}
 		for (const ProcessEvent& event : events)
-			sequencer.input().add(event);
+			sequencer.queueInjected(event, 0, false, transport.position);
 		{
 			const gnubase::rt::ScopedRealtimeContext audioThread;
 			sequencer.process({nullptr, 0, 128, in, out, transport});

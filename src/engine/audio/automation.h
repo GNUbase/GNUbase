@@ -275,7 +275,7 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
-		void midiReset() noexcept { m_midiReset = true; }
+		void midiReset() noexcept { m_midiReset.store(true, std::memory_order_release); }
 
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
@@ -301,9 +301,9 @@ namespace gnubase::engine
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
-		uint64_t m_played = 0;    // the revision played last
-		bool m_quiet = false;     // the quiet of the automation played last
-		bool m_midiReset = false; // see midiReset
+		uint64_t m_played = 0;                // the revision played last
+		bool m_quiet = false;                 // the quiet of the automation played last
+		std::atomic<bool> m_midiReset{false}; // see midiReset; a prefetch thread may play the automation
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.
@@ -338,6 +338,18 @@ namespace gnubase::engine
 		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
 			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+	};
+
+	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
+	// settings.
+	inline constexpr size_t g_pannerPositionChannels = 3 + g_pannerFieldCount;
+
+	// The ramps of a send's or cue send's panner: pan, panLeft, panRight and the surround panner's settings, kept
+	// across graph rebuilds so that changes glide over g_faderSmoothing.
+	struct PannerRamps
+	{
+		std::array<ParameterRamp, 3> pan;
+		std::array<ParameterRamp, g_pannerFieldCount> surround;
 	};
 
 	class PreFaderTap;
@@ -535,6 +547,9 @@ namespace gnubase::engine
 		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
 		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
 		graph::EventBuffer prefetchedEvents;
+		// Audio thread: what the channel's instrument played, carried with the audio from a chain that runs ahead
+		// for midi.capture (#3209). No room before the channel's first such graph.
+		graph::EventBuffer prefetchedPlayed;
 		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
 		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
 		// before the source and their events for it go with this block; only such a follower's come with the next
@@ -599,12 +614,13 @@ namespace gnubase::engine
 		struct CueGain
 		{
 			std::atomic<float> gain{-1.0f}; // audio thread: the send's gain after the last block, -1 before the first
+			PannerRamps panners;            // audio thread only, across graph rebuilds
 		};
 		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan
 		{
-			RenderSend settings;                // command thread only; each graph copies its settings
-			std::array<ParameterRamp, 3> ramps; // audio thread only, across graph rebuilds
+			RenderSend settings; // command thread only; each graph copies its settings
+			PannerRamps ramps;   // audio thread only, across graph rebuilds
 		};
 		std::array<std::array<SendPan, 2>, g_maxSends> sendPanners;
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
@@ -784,6 +800,9 @@ namespace gnubase::engine
 		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
 		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
 		void followsPrefetched() { m_followsPrefetched = true; }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: a MIDI reset's, which a
+		// prefetch thread may have taken on a block that was thrown away (#3209).
+		void resetMidi() noexcept override;
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
 		bool readyAhead(const graph::TransportBlock& transport) const noexcept override
@@ -960,9 +979,12 @@ namespace gnubase::engine
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+
+	protected:
+		void prepare(double sampleRate, uint32_t maxFrames) override;
 
 	private:
 		std::shared_ptr<ChannelState> m_state;
@@ -971,6 +993,8 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> m_tap;
 		Panning m_panning;
 		double m_pan = 0.0;
+		SurroundPan m_surround;
+		uint32_t m_smoothing = 0;
 	};
 
 	// The processor of a side-chain source's node (#74, graph::NodeKind::Send): a source after the channel's fader

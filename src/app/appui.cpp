@@ -2229,6 +2229,9 @@ namespace gnubase::app
 		// file chosen in the OS's file dialog.
 		m_keys.add({"file.exportMixdown", "Opens the Export Audio Mixdown dialog.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-mixdown.rml"); }});
+		m_keys.add({"file.exportVideo", "Opens the Export Video dialog, which replaces the audio in video files.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-video.rml"); }});
+		m_keys.enableWhen("file.exportVideo", [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		m_keys.add({"file.quickExport", "Exports the main mix of the whole project into a WAV file.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{

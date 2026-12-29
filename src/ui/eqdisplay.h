@@ -14,6 +14,7 @@ namespace gnubase::ui
 {
 	class Curve;
 	class RmlUi;
+	class StringTable;
 
 	// <eqdisplay>: the curve display of a channel's equalizer (reference manual p. 480, docs/features/widgets.md): the
 	// response of the equalizer's bands and the low and high cuts that are on, over a logarithmic frequency axis, from
@@ -62,5 +63,5 @@ namespace gnubase::ui
 		int m_gesture = 0;                       // of the press, 0 until it changes something
 	};
 
-	void registerEqDisplay(RmlUi& rmlui);
+	void registerEqDisplay(RmlUi& rmlui, const StringTable& strings);
 }

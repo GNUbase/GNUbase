@@ -2314,7 +2314,8 @@ namespace gnubase::engine
 					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
-					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0});
+					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0,
+					sends[s].surround});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -2327,7 +2328,7 @@ namespace gnubase::engine
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
 					send.preFader, send.pan,
-					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
+					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format), send.surround});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.
