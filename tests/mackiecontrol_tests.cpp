@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -1632,7 +1633,12 @@ TEST_CASE("the Mackie Control holds its display text back after a meter mode cha
 
 TEST_CASE("the Mackie Control holds its display text again after a reset and when the device returns", "[integration]")
 {
+	gnubase::test::CommandHolds holds;
 	Device device;
+	const gnubase::test::ReleaseHolds releaseHolds{holds};
+	device.engine->registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
 	Client& client = *device.client;
 	addTrack(client);
 	const int id = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
@@ -1663,13 +1669,19 @@ TEST_CASE("the Mackie Control holds its display text again after a reset and whe
 	CHECK(displays(take()) == 0);
 	run(client, "mackieControl.refresh", {{"time", 1600.0}});
 	CHECK(displays(take()) > 0);
-	// The device unplugged and back gets the meter modes again, which hold its text back as well.
+	// The device unplugged and back gets the meter modes again, which hold its text back as well. The backend posts a
+	// midi.refresh of its own when the port returns: hold the command thread so that it waits until the input listens
+	// and the received messages are cleared.
 	device.input.reset();
 	device.backend->removeLoopback("Lights");
 	run(client, "midi.refresh");
+	Client holder(*device.engine, "holder");
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
 	device.backend->addLoopback("Lights");
 	device.listen();
 	device.clearReceived();
+	holds.release(1);
 	run(client, "midi.refresh");
 	const std::vector<Bytes> back = take();
 	CHECK(modes(back) == 8);
