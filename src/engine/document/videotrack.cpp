@@ -299,10 +299,10 @@ namespace gnubase::engine
 					"support");
 			const double fps = video.framesPerSecond;
 			const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
-			require(rate.has_value(),
-				"the video's frame rate " + std::to_string(fps) +
+			if (!rate.has_value())
+				throw CommandError("the video's frame rate " + std::to_string(fps) +
 					" is none of the supported ones (reference manual p. 1527)");
-			return rate.value();
+			return *rate;
 		}
 	}
 
