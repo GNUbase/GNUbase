@@ -369,7 +369,7 @@ namespace gnubase::engine
 					: context.call("transport.get").at("position").get<int64_t>();
 				for (const VideoOutput& output : settings.outputs)
 				{
-					const int64_t offset = static_cast<int64_t>(std::llround(output.offsetMs * sampleRate / 1000.0));
+					const auto offset = static_cast<int64_t>(std::llround(output.offsetMs * sampleRate / 1000.0));
 					const Json frame =
 						context.call("video.frameAt", {{"position", std::max<int64_t>(0, base + offset)}});
 					const bool connected =
