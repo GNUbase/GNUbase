@@ -358,14 +358,14 @@ namespace gnubase::engine::graph
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
 			const ChannelFormat output = channel.panned;
-			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain)
+			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain, Panner panner)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				const ChannelFormat target = bus >= 0 ? snapshot.busses[static_cast<size_t>(bus)].format
 													  : snapshot.channels[static_cast<size_t>(destination)].format;
-				const ChannelFormat format =
-					pannerFor(channel.format, target) == Panner::Mono ? ChannelFormat::Stereo : channel.format;
-				graph.nodes.push_back({NodeKind::Send, channel.id, format, nullptr, ChannelFormat::None, identity});
+				const ChannelFormat format = panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
+				const ChannelFormat sendOutput = panner == Panner::Surround ? target : ChannelFormat::None;
+				graph.nodes.push_back({NodeKind::Send, channel.id, format, nullptr, sendOutput, identity});
 				graph.events.push_back({from, node});
 				if (sideChain != 0)
 					toSideChain(node, sideChain, destination);
@@ -389,19 +389,22 @@ namespace gnubase::engine::graph
 								: entry[static_cast<size_t>(route.target.index)]});
 				}
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number), send.sideChain);
+				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number), send.sideChain, send.panner);
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
 					addSend(send.destination, send.bus,
-						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot, send.sideChain);
+						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot, send.sideChain, send.panner);
 			for (const RenderCueSend& cue : channel.cueSends)
 			{
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
 					continue;
 				const ChannelFormat format = cue.panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
+				const ChannelFormat cueOutput = cue.panner == Panner::Surround
+					? snapshot.busses[static_cast<size_t>(cue.destination)].format
+					: ChannelFormat::None;
 				const int node = static_cast<int>(graph.nodes.size());
-				graph.nodes.push_back({NodeKind::CueSend, channel.id, format, nullptr, ChannelFormat::None,
-					static_cast<uint32_t>(cue.slot)});
+				graph.nodes.push_back(
+					{NodeKind::CueSend, channel.id, format, nullptr, cueOutput, static_cast<uint32_t>(cue.slot)});
 				graph.events.push_back({from, node});
 				graph.audio.push_back({node, cue.destination});
 			}

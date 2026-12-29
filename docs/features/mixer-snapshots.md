@@ -94,4 +94,7 @@ unchanged, Cancel recalls nothing and shows no message, Recall recalls and shows
 Recall Snapshot 1 key command asks first too, a recall through the engine API opens no dialog, the dialog's option
 turns the warning off and reaches `mixer.snapshotRecall`, and the next recall warns no more (each of the last two of
 a renamed snapshot, so that its message is new).
-`tests/keycommandsdialog_tests.cpp` checks Save Mixer Snapshot is listed among the commands a key can run.
+`tests/keycommandsdialog_tests.cpp` checks Save Mixer Snapshot is listed among the commands a key can run. The snapshot
+buttons, Snapshot Functions menu, Snapshots tab and recalled message take their text from the string table
+(`snapshot.*`), with snapshot names as user data, and `tests/mixerwindow_tests.cpp` audits the buttons, menu and tab in
+pseudo mode.

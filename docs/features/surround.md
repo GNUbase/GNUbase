@@ -53,6 +53,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   then between the rows from the rear to the front, then in each row from left to right; every setting keeps the power
   over all speakers but LFE at 1. The project's pan law doesn't apply. Positions outside of the room play on its wall.
   `panBypass` plays mono channels in front and stereo ones on L and R.
+- **Surround panners on sends and cue sends.** A mono or stereo send or cue send whose destination is wider than stereo
+  has the surround panner, with the same settings in its own `surround` object (left-right is the send's `pan`; without
+  settings a mono send starts on C and a stereo one on L and R). Its node puts out the destination's format, so the
+  destination adds it directly; sends from wider channels are converted as before. A linked send panner follows the
+  channel's pan values, surround settings and bypass; a channel without the surround panner gives its linked sends only
+  its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format converter
+  in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. Changes glide over 5 ms, kept
+  across graph rebuilds. Speaker solo, mute and disable on send panners are not there yet.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -179,9 +187,9 @@ the views (p. 822; overview mode shows positions outside the room that automatio
 at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
-819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the channel panner
-(pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert
-effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the panner (p. 857), binaural
+819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
+panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836); speaker solo,
+mute and disable on send panners (p. 829). In Ambisonics: field size and distance in the panner (p. 857), binaural
 decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more
 than one core with MSVC and Clang and which partitioned convolution would solve, the Head Tracking window's UI and
 tracking devices other than the OSC server, head-locked signals, the Control Room's automatic decoder and the decoder as
@@ -228,3 +236,10 @@ an insert effect, and remote control of a 360-degree video player (pp. 858-869).
   the output, and the extended display hiding Bottom-Top Pan and Height Divergence.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.
+- `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination (C, Ls and L), saved, loaded, undone and
+  refused out of range, unknown surround fields refused by the schema, and `sendPannerFor`'s choices; linked sends
+  following the channel's room position, front automation and bypass, a channel without the surround panner giving them
+  the default surround settings after its output changes and in a new session, the send schemas taking only the panner
+  fields, and a send's surround change gliding over 5 ms. `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix
+  at Ls then L with its own surround settings, the project round-trip, undo and refused values, unknown surround fields
+  refused, and pan and surround changes gliding over 5 ms.
