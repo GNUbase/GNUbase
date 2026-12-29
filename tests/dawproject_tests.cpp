@@ -129,6 +129,29 @@ namespace
 		return test::readText(std::filesystem::u8path(path));
 	}
 
+	// Writes a file as writeZip does, with one more entry whose name starts with a slash or a backslash. The zip
+	// library writes no name with a slash at its start, so the entry goes in with '#' there, and the names are changed
+	// in the written file: an entry's name is no part of its checksum.
+	void writeZipWithRootedEntry(const std::string& path, std::map<std::string, std::string> entries,
+		const std::string& rooted, const std::string& data)
+	{
+		const std::string placeholder = "#" + rooted.substr(1);
+		entries[placeholder] = data;
+		writeZip(path, entries);
+		std::string bytes = fileText(path);
+		size_t changed = 0;
+		for (size_t at = bytes.find(placeholder); at != std::string::npos; at = bytes.find(placeholder, at + 1))
+		{
+			bytes[at] = rooted.front();
+			++changed;
+		}
+		REQUIRE(changed == 2); // the entry's own header and the central directory
+		std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		REQUIRE(static_cast<bool>(out));
+	}
+
 	// A project with every kind of object GNUbase has, and gaps in its ids.
 	void buildProject(Client& client, const std::string& audioFile)
 	{
@@ -1445,6 +1468,87 @@ TEST_CASE("unsafe and broken DAWproject files are refused", "[integration]")
 		ContainsSubstring("project.xml"));
 	CHECK_THAT(reject(client, "project.load", {{"path", utf8(dir.path() / "missing.dawproject")}}),
 		ContainsSubstring("missing.dawproject"));
+}
+
+TEST_CASE("embedded files with a rooted path are never extracted outside the media folder", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const std::string mediaFolder = utf8(dir.path() / "media");
+
+	// A project of GNUbase's own, whose entry names its media files, freeze files and track pictures.
+	const std::string audio = utf8(dir.path() / "take.wav");
+	writeWav(audio, 44100.0, 1, 4410);
+	const ObjectId track = idOf(run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}}), "track");
+	const ObjectId media = idOf(run(client, "media.add", {{"path", audio}}), "media");
+	const std::string saved = utf8(dir.path() / "song.dawproject");
+	run(client, "project.save", {{"path", saved}});
+	const std::map<std::string, std::string> own = readZip(saved);
+
+	int cases = 0;
+	for (const bool backslashes : {false, true})
+	{
+		// The file names its entry in project.xml, or in one of the lists of GNUbase's entry.
+		for (const std::string list : {"project.xml", "media", "frozen", "pictures"})
+		{
+			// On Windows a path with a root directory but no drive is not absolute and has no root name, and the media
+			// folder with it appended is that path on the folder's drive. The entry's name leads into a folder of this
+			// case's own beside the media folder, so that a load which extracts it leaves nothing elsewhere.
+			const std::filesystem::path outside = dir.path() / ("outside" + std::to_string(++cases));
+			std::string rooted = "/" + (outside / "escaped.wav").relative_path().generic_u8string();
+			if (backslashes)
+				std::replace(rooted.begin(), rooted.end(), '/', '\\');
+			CAPTURE(rooted, list);
+			// Outside Windows a backslash is a character of a file name like any other: that path has no root there,
+			// and its file goes into the media folder under that name.
+			const bool hasRoot = std::filesystem::u8path(rooted).has_root_path();
+
+			std::map<std::string, std::string> entries;
+			if (list == "project.xml")
+			{
+				std::string xml = g_bitwigExample;
+				const std::string inside = "audio/Drumfunk3 170bpm.wav";
+				xml.replace(xml.find(inside), inside.size(), rooted);
+				entries["project.xml"] = xml;
+			}
+			else
+			{
+				entries = own;
+				Json extension = Json::parse(own.at("gnubase.json"));
+				extension[list][std::to_string(list == "media" ? media : track)] = rooted;
+				if (list == "frozen")
+				{
+					for (Json& each : extension.at("project").at("tracks"))
+					{
+						if (each.at("id") == track)
+							each["frozen"] = {{"path", "freeze.wav"}, {"sampleRate", 44100.0}, {"channels", 1},
+								{"length", 4410}, {"inserts", true}};
+					}
+				}
+				entries["gnubase.json"] = extension.dump();
+			}
+			const std::string file = utf8(dir.path() / ("rooted" + std::to_string(cases) + ".dawproject"));
+			writeZipWithRootedEntry(file, entries, rooted, "data");
+			const Result result = client.call("project.load", {{"path", file}, {"mediaFolder", mediaFolder}});
+			CHECK(!std::filesystem::exists(outside));
+			if (!hasRoot)
+				continue;
+			if (list == "project.xml")
+			{
+				// Named by project.xml, the file is refused.
+				CHECK(!result.ok());
+				CHECK_THAT(result.error, ContainsSubstring("unsafe"));
+			}
+			else
+			{
+				// Named by GNUbase's entry, the entry isn't used: the project opens from its project.xml, with a
+				// warning that says why.
+				REQUIRE(result.ok());
+				CHECK_THAT(result.value.at("warnings").dump(), ContainsSubstring("unsafe"));
+			}
+		}
+	}
 }
 
 TEST_CASE(
