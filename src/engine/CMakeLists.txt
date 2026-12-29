@@ -320,6 +320,7 @@ add_library(gnubase-engine STATIC
 	audio/modulation.cpp audio/modulation.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
+	audio/prefetching.cpp
 	audio/preview.cpp audio/preview.h
 	audio/recorder.cpp audio/recorder.h
 	audio/sampleloader.cpp audio/sampleloader.h
@@ -400,6 +401,7 @@ add_library(gnubase-engine STATIC
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
+	document/trackextensions.cpp
 	document/trackpresets.cpp document/trackpresets.h
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
@@ -417,7 +419,6 @@ add_library(gnubase-engine STATIC
 	dsp/dsp.h
 	dsp/dynamics.cpp dsp/dynamics.h
 	dsp/equalizer.cpp dsp/equalizer.h
-	dsp/pitchvoice.cpp dsp/pitchvoice.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/spectralstretch.cpp dsp/spectralstretch.h
 	dsp/timestretch.cpp dsp/timestretch.h
@@ -425,6 +426,7 @@ add_library(gnubase-engine STATIC
 	engine.cpp engine.h
 	graph/events.h
 	graph/graph.cpp graph/graph.h
+	graph/prefetch.cpp graph/prefetch.h
 	graph/processor.h
 	jobs/jobs.cpp jobs/jobs.h
 	media/audiocd.cpp media/audiocd.h
@@ -444,6 +446,7 @@ add_library(gnubase-engine STATIC
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
+	midi/controllersurfaces.cpp midi/controllersurfaces.h
 	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h

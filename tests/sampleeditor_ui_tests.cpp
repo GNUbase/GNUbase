@@ -4,6 +4,7 @@
 // inspector's Range and Process sections, the regions list and the window layout. tests/sampleeditor_tests.cpp checks
 // the engine's side.
 #include "testutils/heldjob.h"
+#include "testutils/layoutprobe.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
@@ -1616,6 +1617,18 @@ TEST_CASE("the sample editor shows the project cursor and Auto-Scroll follows it
 	f.app.call("transport.play");
 	play(1500);
 	REQUIRE(f.app.waitUntil([&] { return cursorAt(1500); }));
+	{
+		// A new place of the cursors every frame, so without a layout of the window (#3177).
+		const test::LayoutProbe probe(f.app.shell().find(f.window)->context(), ".se-cursor");
+		REQUIRE(cursorAt(1500));
+		CHECK(test::LayoutProbe::take() > 0);
+		for (int64_t frame = 1550; frame <= 1900; frame += 50)
+		{
+			play(frame);
+			REQUIRE(f.app.waitUntil([&] { return cursorAt(static_cast<double>(frame)); }));
+		}
+		CHECK(test::LayoutProbe::take() == 0);
+	}
 	// Without Auto-Scroll the view stays when the cursor leaves it.
 	play(4000);
 	REQUIRE(f.app.waitUntil([&] { return cursorAt(4000); }));

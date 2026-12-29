@@ -3690,6 +3690,72 @@ TEST_CASE("a block its host can't take yet passes its parameter changes on, and 
 	CHECK(savedValue(plugin, "test:stall", g_resets) > resets);
 }
 
+TEST_CASE("a plugin's slow note ends though its host was still busy with it at the note-off (#3168)", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:slownote", "", "GNUbase"});
+	const plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph synth(std::move(remote), plugin::ProcessMode::Realtime);
+	const std::vector<float> input(128, 0.0f);
+	std::vector<float> output; // of the last block
+	// Any block can miss its deadline on a busy machine, and is silent then: these wait for one that came in time.
+	const auto answers = [&]
+	{
+		return eventually(
+			[&]
+			{
+				std::this_thread::sleep_for(5ms);
+				output = synth.render(input);
+				return !synth.slot().failed();
+			});
+	};
+	const auto becomes = [&](bool sounding)
+	{
+		return (!synth.slot().failed() && silent(output) != sounding) ||
+			eventually([&] { return answers() && silent(output) != sounding; });
+	};
+	const auto note = [](graph::ProcessEvent::Type type, uint16_t velocity)
+	{
+		graph::ProcessEvent event;
+		event.type = type;
+		event.key = 60;
+		event.velocity = velocity;
+		return event;
+	};
+	const graph::ProcessEvent slow = note(graph::ProcessEvent::Type::NoteOn, 0xFFFF);
+	const graph::ProcessEvent quick = note(graph::ProcessEvent::Type::NoteOn, 0x8000);
+	const graph::ProcessEvent off = note(graph::ProcessEvent::Type::NoteOff, 0x8000);
+	REQUIRE(answers());
+
+	// The host works on the note while two more blocks come: it can take one, and the note-off is in the other. When
+	// this thread was held up for so long that the host took that one too, the note is played again.
+	REQUIRE(eventually(
+		[&]
+		{
+			synth.render(input, {slow});
+			synth.render(input);
+			synth.render(input, {off});
+			if (!plugin.tookBlock())
+				return true;
+			REQUIRE(answers());
+			return false;
+		}));
+	// The first block that comes in time is silent, as the note ended at its start.
+	REQUIRE(answers());
+	CHECK(silent(output));
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+
+	// The next note plays and ends as usual.
+	output = synth.render(input, {quick});
+	CHECK(becomes(true));
+	output = synth.render(input, {off});
+	CHECK(becomes(false));
+}
+
 TEST_CASE("a values rescan keeps the parameter changes of a block its host can't take yet", "[integration]")
 {
 	plugins::HostManager::Options options = testOptions();

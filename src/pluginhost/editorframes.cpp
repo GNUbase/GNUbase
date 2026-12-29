@@ -515,6 +515,34 @@ namespace gnubase::pluginhost
 				return captured;
 			}
 
+			bool dock(const plugin::EditorArea* area, uint32_t& width, uint32_t& height) override
+			{
+				const ThreadDpi dpi(m_scales);
+				m_docked = area != nullptr;
+				const LONG_PTR shown = GetWindowLongPtrW(m_window, GWL_STYLE) & WS_VISIBLE;
+				SetWindowLongPtrW(m_window, GWL_STYLE,
+					static_cast<LONG_PTR>(area != nullptr ? WS_POPUP | WS_CLIPCHILDREN : g_style) | shown);
+				const bool before = std::exchange(m_setting, true);
+				const UINT keep = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+				if (area == nullptr)
+				{
+					SetWindowPos(m_window, nullptr, 0, 0, 0, 0, keep | SWP_NOMOVE | SWP_NOSIZE);
+				}
+				else
+				{
+					// GNUbase's area is in the monitors' own pixels, whatever the frame sees.
+					const ThreadDpi pixels(true);
+					SetWindowPos(m_window, nullptr, g_visible ? area->x : g_nowhere, g_visible ? area->y : g_nowhere,
+						static_cast<int>(area->width), static_cast<int>(area->height), keep);
+				}
+				m_setting = before;
+				RECT content = {};
+				GetClientRect(m_window, &content);
+				width = static_cast<uint32_t>(content.right);
+				height = static_cast<uint32_t>(content.bottom);
+				return true;
+			}
+
 			// Before a key's message goes to a view of the editor: passes it to GNUbase if that view has no use for
 			// it. Returns whether the view must not get it then.
 			static bool pass(const MSG& message)
@@ -591,7 +619,8 @@ namespace gnubase::pluginhost
 			{
 				if (!m_scales)
 					return;
-				if (suggested != nullptr) // its size is the old one scaled, and the editor decides on that
+				// Its size is the old one scaled, and the editor decides on that. A docked one stays over its area.
+				if (suggested != nullptr && !m_docked)
 				{
 					const bool before = std::exchange(m_setting, true);
 					SetWindowPos(m_window, nullptr, suggested->left, suggested->top, 0, 0,
@@ -682,6 +711,7 @@ namespace gnubase::pluginhost
 			std::function<void()> m_serve;
 			HWND m_window = nullptr;
 			bool m_setting = false; // the size changes by a call, not by the user
+			bool m_docked = false;  // over an area of the desktop
 			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
 			KeyState m_keyState;
 		};

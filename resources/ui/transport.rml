@@ -76,6 +76,9 @@
 <div class="transport-section" section="clickPattern" data-i18n-help="help.transportClickPattern" help-link="metronome.md" data-i18n-label="transport.section.clickPattern" data-i18n-title="transport.section.clickPattern" default="hidden">
 	<button id="click-pattern" field="clickPattern" data-i18n-title="transport.clickPatternAtCursor"/>
 </div>
+<div class="transport-section" id="transport-control-room" data-i18n-help="help.transportControlRoom" help-link="control-room.md" data-i18n-title="transport.section.controlRoom">
+	<valuefield id="control-room-level" field="controlRoomLevel" min="-144" max="6" step="0.5" decimals="1" default="0" unit="dB" data-i18n-title="transport.controlRoomLevel"/>
+</div>
 <menu id="transport-setup" data-i18n-help="help.setupPane" help-link="docking.md" class="setup-pane">
 	<div setup-presets="transport"/>
 	<button setup-preset-save="transport" data-i18n="setup.savePreset"/>

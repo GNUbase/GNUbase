@@ -1193,6 +1193,7 @@ namespace gnubase::engine::plugins
 		m_dryWrite = 0;
 		m_maxFrames = maxFrames;
 		m_bypassed = bypassed();
+		m_keptNoteOffs = m_sounding;
 		if (m_active)
 		{
 			m_activeRate.store(sampleRate, std::memory_order_relaxed);
@@ -1359,6 +1360,56 @@ namespace gnubase::engine::plugins
 		}
 	}
 
+	namespace
+	{
+		// The index of a note in PluginSlot::Notes, none for a note event with a wildcard.
+		std::optional<size_t> noteIndex(int channel, int key)
+		{
+			if (channel < 0 || channel > 15 || key < 0 || key > 127)
+				return std::nullopt;
+			return (static_cast<size_t>(channel) * 128) + static_cast<size_t>(key);
+		}
+	}
+
+	void PluginSlot::keepNoteOffs(const graph::EventBuffer& events) noexcept
+	{
+		if (m_sounding.none())
+			return;
+		for (const graph::ProcessEvent& event : events)
+			if (event.type == graph::ProcessEvent::Type::NoteOff)
+				if (const std::optional<size_t> note = noteIndex(event.channel, event.key); note && m_sounding[*note])
+					m_keptNoteOffs[*note] = true;
+	}
+
+	void PluginSlot::addKeptNoteOffs() noexcept
+	{
+		if (m_keptNoteOffs.none())
+			return;
+		for (size_t note = 0; note < m_keptNoteOffs.size(); ++note)
+		{
+			if (!m_keptNoteOffs[note])
+				continue;
+			plugin::Event off;
+			off.type = plugin::EventType::NoteOff;
+			off.port = 0;
+			off.channel = static_cast<int16_t>(note / 128);
+			off.key = static_cast<int16_t>(note % 128);
+			off.value = g_defaultReleaseVelocity / 65535.0;
+			if (!m_eventsIn.push(off))
+				return; // the rest in the next block
+			m_keptNoteOffs[note] = false;
+		}
+	}
+
+	void PluginSlot::followNotes() noexcept
+	{
+		for (const plugin::Event& event : m_eventsIn)
+			if (event.space == plugin::g_coreEventSpace &&
+				(event.type == plugin::EventType::NoteOn || event.type == plugin::EventType::NoteOff))
+				if (const std::optional<size_t> note = noteIndex(event.channel, event.key))
+					m_sounding[*note] = event.type == plugin::EventType::NoteOn;
+	}
+
 	void PluginSlot::convertEvents(const graph::ProcessContext& context) noexcept
 	{
 		m_eventsIn.clear();
@@ -1398,6 +1449,7 @@ namespace gnubase::engine::plugins
 				m_sentHeldSerial = heldSerial;
 			}
 		}
+		addKeptNoteOffs();
 		for (const graph::ProcessEvent& event : context.eventsIn)
 		{
 			if (event.type == graph::ProcessEvent::Type::Parameter)
@@ -1574,6 +1626,7 @@ namespace gnubase::engine::plugins
 		m_played = false;
 		if (!m_active || context.frames == 0)
 		{
+			keepNoteOffs(context.eventsIn);
 			silence(context);
 			return;
 		}
@@ -1582,6 +1635,7 @@ namespace gnubase::engine::plugins
 		bool free = false;
 		if (!m_pluginBusy.compare_exchange_strong(free, true, std::memory_order_acq_rel))
 		{
+			keepNoteOffs(context.eventsIn);
 			silence(context);
 			return;
 		}
@@ -1665,6 +1719,22 @@ namespace gnubase::engine::plugins
 			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
 			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
+		// A host process that is still busy with the blocks before, as with a plugin's first note, never gets this one.
+		const auto* const remote = status == plugin::ProcessStatus::Error
+			? dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get())
+			: nullptr;
+		if (!m_started || (remote != nullptr && !remote->tookBlock()))
+		{
+			for (const plugin::Event& event : m_eventsIn)
+				if (event.type == plugin::EventType::NoteOff)
+					if (const std::optional<size_t> note = noteIndex(event.channel, event.key);
+						note && m_sounding[*note])
+						m_keptNoteOffs[*note] = true;
+		}
+		else
+		{
+			followNotes();
+		}
 		if (m_sentHeldSerial != 0)
 			m_heldTable->heldDelivered.store(m_sentHeldSerial, std::memory_order_release);
 		m_processed.store(true, std::memory_order_release);

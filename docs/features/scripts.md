@@ -23,13 +23,14 @@ scripts plug into. The code is `src/app/appscripts.cpp` (`app::AppUi`), the cons
   `onclick="f()"`, compile in the global table and don't see the script's globals: a script makes a function global
   for them with `_G.f = f`. Commands run one after the other and wait for their results. `gnubase.ui.wait` fails in a
   script run from a key or a button, since that runs inside a step of the UI.
-- **Runaway scripts.** A script or console line that has run for 10 s (time in engine commands counts too) asks in a
-  warning message box whether to stop it or keep it running for another 10 s; stopping fails it with "the script ran
-  longer than 10000 ms", and its changes stay one undo step. Once stopped, the error comes again at every instruction
-  of that run without asking, so a script that catches it with `pcall` can't go on. Scripts that it runs share its
-  time. With the windows hidden, e.g. in tests, it stops without asking (`AppUi::keepScriptsRunningWith` answers in
-  tests). Lua that a script leaves behind and that runs later outside a run has no time limit: `gnubase.on` handlers,
-  which the UI calls from its steps, and `rmlui` event listeners. `while true do end` in one of them freezes the UI.
+- **Runaway scripts.** A script or console line that has run for 10 s (time in engine commands and `gnubase.waitFor`
+  counts too) asks in a warning message box whether to stop it or keep it running for another 10 s; stopping fails it
+  with "the script ran longer than 10000 ms", and its changes stay one undo step. Once stopped, the error comes again at
+  every instruction of that run without asking, so a script that catches it with `pcall` can't go on. Scripts that it
+  runs share its time. With the windows hidden, e.g. in tests, it stops without asking (`AppUi::keepScriptsRunningWith`
+  answers in tests). Lua that a script leaves behind and that runs later outside a run has no time limit: `gnubase.on`
+  handlers, which the UI calls from its steps, and `rmlui` event listeners. `while true do end` in one of them freezes
+  the UI.
 - **One undo step.** Whatever a script changes is one undo step named after the script, also when it fails halfway:
   before it runs, the UI notes the id of the last done step (`history.get`), and afterwards `history.join` joins the
   done steps after it ([edit-history.md](edit-history.md)). Changes that end where they started leave no step. Ids grow

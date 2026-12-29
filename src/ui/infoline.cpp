@@ -80,6 +80,10 @@ namespace gnubase::ui
 			R"(<div class="info-field" info-field="lock" section="lock" label="Lock">)"
 			R"(<button type="toggle" field="lock")"
 			R"( title="Lock">Lock</button></div>)"
+			// An audio event's extension (pp. 703-705, #185).
+			R"(<div class="info-field" info-field="extension" section="extension" label="Extension">)"
+			R"(<span class="info-label">Extension</span>)"
+			R"(<select field="extension" title="Extension"/></div>)"
 			// A MIDI part's transpose and velocity (p. 1107), added to the track's MIDI modifiers; an audio event's
 			// transpose (p. 420, #1555), within the time stretcher's real-time range.
 			R"(<div class="info-field" info-field="transpose" section="transpose" label="Transpose">)"
@@ -689,6 +693,7 @@ namespace gnubase::ui
 			setClass(*shown, "unavailable", !audio);
 		if (Rml::Element* button = root.QuerySelector("button[field=invertPhase]"); button != nullptr && audio)
 			setFlag(*button, "checked", first.at("invertPhase").get<bool>());
+		showExtension(audio ? first.at("id").get<uint64_t>() : 0);
 		// A MIDI part's transpose and velocity, an audio event's transpose (#1555).
 		const bool midi = first.at("kind") == "midi";
 		for (const char* field : {"transpose", "velocity"})
@@ -755,6 +760,37 @@ namespace gnubase::ui
 		}
 	}
 
+	// An audio event's extension: No Extension, or one of the installed ones. The extension of the event's track can't
+	// be changed for one event (p. 706).
+	void InfoLine::showExtension(uint64_t event)
+	{
+		Rml::Element* root = m_root.get();
+		if (Rml::Element* shown = root->QuerySelector("[info-field=extension]"))
+			setClass(*shown, "unavailable", event == 0);
+		Rml::Element* list = root->QuerySelector("select[field=extension]");
+		if (event == 0 || list == nullptr)
+			return;
+		Json extension;
+		bool tracks = false;
+		const auto find = [&project = m_display.project()](const char* kind, const Json& id) -> const Json*
+		{
+			for (const Json& each : project.at(kind))
+				if (each.at("id") == id)
+					return &each;
+			return nullptr;
+		};
+		if (const Json* audio = find("audioEvents", event))
+		{
+			if (const Json* clip = find("clips", audio->at("clip")))
+				extension = extensionOf(*clip);
+			const Json* track = find("tracks", audio->at("track"));
+			tracks = track != nullptr && !track->at("extension").is_null() && audio->value("part", uint64_t{0}) == 0;
+		}
+		widgets::fill(*list, m_extensions.options(m_strings, extension),
+			extension.is_null() ? std::string() : extension.at("plugin").get<std::string>());
+		setFlag(*list, "disabled", tracks);
+	}
+
 	void InfoLine::ProcessEvent(Rml::Event& event)
 	{
 		const Rml::Element* target = event.GetTargetElement();
@@ -788,6 +824,16 @@ namespace gnubase::ui
 		if (target == nullptr || !target->HasAttribute("field") || !shows() || m_dropping || m_showing)
 			return;
 		const auto field = target->GetAttribute<Rml::String>("field", "");
+		if (field == "extension")
+		{
+			const auto choice = event.GetParameter<Rml::String>("value", "");
+			m_showing = true; // what it has until the project says otherwise
+			showExtension(m_events.empty() ? 0 : m_events.front().at("id").get<uint64_t>());
+			m_showing = false;
+			if (m_chooseExtension)
+				m_chooseExtension(choice);
+			return;
+		}
 		m_absolute = m_absoluteTake && m_absoluteTake->first == field;
 		m_absoluteTake.reset();
 		if (m_showsRange)
@@ -834,8 +880,9 @@ namespace gnubase::ui
 		for (const char* field : {"end", "length"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", !first.cycle);
-		for (const char* field : {"volume", "mute", "lock", "invertPhase", "transpose", "velocity", "pitch",
-				 "releaseVelocity", "channel", "rootKey", "globalTranspose", "value", "terminator", "clickPattern"})
+		for (const char* field :
+			{"volume", "mute", "lock", "invertPhase", "transpose", "velocity", "pitch", "releaseVelocity", "channel",
+				"rootKey", "globalTranspose", "value", "terminator", "clickPattern", "extension"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 	}
@@ -1303,7 +1350,7 @@ namespace gnubase::ui
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", false);
 		for (const char* field : {"name", "volume", "mute", "lock", "invertPhase", "transpose", "rootKey",
-				 "globalTranspose", "value", "terminator", "clickPattern"})
+				 "globalTranspose", "value", "terminator", "clickPattern", "extension"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
 		if (Rml::Element* velocity = root.QuerySelector("valuefield[field=velocity]"))

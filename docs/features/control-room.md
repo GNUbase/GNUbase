@@ -14,7 +14,8 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `monitor`s and 6 `external` inputs in any format, one stereo `phones` and one mono `talkback`, each with a `name`, a
   `format`, its device `ports` by name (none: silent), an input `gain` from -24 to 24 dB and `phase`, which inverts it
   (pp. 529–530). They are addressed by type and number; removing one moves the later ones up, with what plays them. A
-  port belongs to one channel: setting it takes it from the others, except that monitors can share theirs (p. 521).
+  port belongs to one channel: setting it takes it from the others, except that monitors can share theirs (p. 521),
+  unless the user setting `audio.controlRoomExclusiveMonitorPorts` is on, which makes monitor ports exclusive too.
 - **What they play** (`controlRoom.set` for the control room channel, `controlRoom.setChannel` for the phones and, with
   the type `cue` and the slot as its number, the cue channels, pp. 524–528). Each has `on`, a `level` and a `source`:
   `mix` (the main mix), `cue1` to `cue8` or `external1` to `external6`. A cue channel plays its own cue mix by default.
@@ -140,6 +141,18 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 - **Functions menu** (p. 462). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per cue
   mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or its click's pan in
   the cue value dialog (`controlRoom.setChannel` `level` or `clickPan`, the only pan p. 524 gives a cue channel).
+- **Preferences** (pp. 1624–1625). The VST - Control Room page of the preferences dialog
+  ([preferences.md](preferences.md)) has Show Control Room Volume in Transport Panel (`audio.controlRoomShowVolume`, on
+  by default): while the control room is enabled, the transport bar and transport panel show its level in a field that
+  sets it (Ctrl-click sets the reference level; a drag's steps are heard at once and saved when it ends)
+  ([transport-bar.md](transport-bar.md)). Use Phones Channel as Preview Channel (`audio.controlRoomPhonesPreview`, off
+  by default): while the control room is enabled with a phones channel, auditions and previews play on the phones
+  channel at its level instead of on the control room channel's monitors ([audition.md](audition.md)). Exclusive Device
+  Ports for Monitor Channels (`audio.controlRoomExclusiveMonitorPorts`, off by default): monitor channels take a device
+  port from every other channel, monitors included, instead of sharing it with them (p. 521). The page's other four
+  settings, Auto Disable Talkback Mode, Dim Cue during Talkback, Reference Level and Main Dim Volume (p. 1625), are in
+  the Control Room window, as Auto Disable Talkback, Dim Cues, Reference Level and Dim Volume (`autoDisableTalkback`,
+  `dimCues`, `referenceLevel` and `dimLevel`).
 - **Cue value dialog** (`resources/ui/cue-value.rml`, pp. 462, 531-532). One `<dialog>` document serves both: with its
   attribute `mode` "sends" it is Change Cue Sends Levels (pp. 531-532) for the channels selected in the mixers, with
   the cue mix's `slot`, or all of them with `all`, and OK sends `cue.applyToSends` `changeLevels` with the level and
@@ -153,22 +166,22 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
 presets that save them (pp. 528–530), the Control Room in the right zones of the mixer and the project window (p. 520),
-its level in the transport panel, the phones as the preview channel and Exclusive Device Ports for Monitor Channels (pp.
-1624–1625), recording an external input or the talkback as a track's input (p. 522), and cue send automation.
+recording an external input or the talkback as a track's input (p. 522), and cue send automation.
 
 ## Checks
 
 - `tests/controlroom_tests.cpp`, sample by sample against the device's input: the metronome click on the control room
   channel, the phones and the cue channels, at its level and panned, gliding in; the listen bus after the fader and pan
   (AFL) or before them (PFL), in the control room channel and in the phones; the signal meter and the sources'
-  indicators in `meter.get` and their reset; the control room channel's level, dim and
-  switch on the monitor while the main mix plays on as it is, gliding over a block; a second, mono monitor with input
-  gain and inverted phase instead of the first; monitors taking the main mix's ports; everything as before once
-  disabled; the control room, the phones and a cue channel playing the mix, a cue mix or an external input, and one that
-  is gone; the talkback on the cue channels that have it, the talk dim and Auto Disable Talkback; listening channels in
-  the control room and the phones, and the main mix's meter; a removed channel's levels waiting for the new graph; and
-  the commands: limits, refusals, shared and taken ports, renumbering, unsaved steps, a restart, `audio.ports` and a
-  change of the setting itself.
+  indicators in `meter.get` and their reset; the control room channel's level, dim and switch on the monitor while the
+  main mix plays on as it is, gliding over a block; a second, mono monitor with input gain and inverted phase instead of
+  the first; monitors taking the main mix's ports; everything as before once disabled; the control room, the phones and
+  a cue channel playing the mix, a cue mix or an external input, and one that is gone; the talkback on the cue channels
+  that have it, the talk dim and Auto Disable Talkback; listening channels in the control room and the phones, and the
+  main mix's meter; a removed channel's levels waiting for the new graph; and the commands: limits, refusals, shared and
+  taken ports, renumbering, unsaved steps, a restart, `audio.ports` and a change of the setting itself; Exclusive Device
+  Ports for Monitor Channels keeping monitors from sharing their ports; auditions playing on the phones channel when Use
+  Phones Channel as Preview Channel is on, and on the monitors while it is off.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
@@ -199,3 +212,7 @@ its level in the transport panel, the phones as the preview channel and Exclusiv
   menu's Control Room Cue Channels: the cue channel's on, its level, and its click pan read back from `controlRoom.get`.
 - `tests/channelsettings_tests.cpp`: the Cue Sends section in the channel settings window, with its Cue Sends Bypass
   button.
+- `tests/preferences_tests.cpp`: the Control Room preferences' defaults, types and preference flags.
+  `tests/transportbar_tests.cpp`: the transport bar and panel showing the control room's level while it is enabled and
+  `audio.controlRoomShowVolume` is on, setting it by typing and Ctrl-click, and hiding it with the setting or when the
+  control room is disabled.

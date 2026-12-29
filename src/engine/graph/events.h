@@ -68,6 +68,7 @@ namespace gnubase::engine::graph
 		// (InstrumentChannel::followHolds).
 		uint32_t send = 0;
 		bool endsSendOnly = false;
+		bool keySwitch = false; // notes: a sound slot's key switch (#175), which the track's MIDI inserts leave alone
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The
@@ -200,6 +201,13 @@ namespace gnubase::engine::graph
 				if (heardAgain && event.offset == 0 && event.type == ProcessEvent::Type::Controller && endsNotes(event))
 					event.endsSendOnly = true;
 			}
+		}
+
+		// Moves all the events later by frames.
+		void delay(uint32_t frames) noexcept
+		{
+			for (size_t i = 0; i < m_size; ++i)
+				m_events[i].offset += frames;
 		}
 
 		size_t size() const { return m_size; }

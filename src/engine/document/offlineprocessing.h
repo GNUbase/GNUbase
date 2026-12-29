@@ -28,6 +28,10 @@ namespace gnubase::engine
 	// The clip that a command's parameters name, by clip or by event, an audio event that plays it.
 	const Clip& clipOf(const Project& project, const Json& parameters);
 
+	// Throws a CommandError if a locked event or part or a frozen track plays the clip, or with newVersion, an audio
+	// event, if it is that event.
+	void requireEditable(const Project& project, const Clip& clip, ObjectId newVersion);
+
 	// Changes the ids of the Insert Silence processes that a process's section and envelope points name.
 	void remapOfflinePositions(OfflineProcess& process, const std::map<ObjectId, ObjectId>& ids);
 

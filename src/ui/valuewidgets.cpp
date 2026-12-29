@@ -36,6 +36,7 @@ namespace gnubase::ui
 		using widgets::format;
 		using widgets::number;
 		using widgets::parse;
+		using widgets::showText;
 
 		// How far the mouse moves for the whole range of a knob or a value field, in dp.
 		constexpr float g_dragRange = 200.0F;
@@ -820,7 +821,7 @@ namespace gnubase::ui
 			void show()
 			{
 				if (m_text != nullptr)
-					m_text->SetInnerRML(Rml::StringUtilities::EncodeRml(GetAttribute<Rml::String>("value", "")));
+					showText(*m_text, GetAttribute<Rml::String>("value", ""));
 			}
 
 			void finishEditing(bool take)
@@ -858,9 +859,9 @@ namespace gnubase::ui
 			{
 				appendPart(*this, "meter");
 				m_level = appendPart(*this, "meter-level");
-				m_fill = appendPart(*m_level, "meter-fill");
+				appendPart(*m_level, "meter-fill");
 				m_rms = appendPart(*this, "meter-rms");
-				m_rmsFill = appendPart(*m_rms, "meter-fill");
+				appendPart(*m_rms, "meter-fill");
 				m_peak = appendPart(*this, "meter-peak");
 				show();
 			}
@@ -870,16 +871,6 @@ namespace gnubase::ui
 			{
 				Rml::Element::OnAttributeChange(changed);
 				show();
-			}
-
-			// The fill, and the slices of the color handles, are as tall as the meter, so that the level crops them
-			// rather than squeezing them.
-			void OnResize() override
-			{
-				Rml::Element::OnResize();
-				m_fill->SetProperty("height", format(GetClientHeight()) + "px");
-				m_rmsFill->SetProperty("height", format(GetClientHeight()) + "px");
-				sizeMeterColors(*this);
 			}
 
 		private:
@@ -895,10 +886,21 @@ namespace gnubase::ui
 			{
 				if (m_peak == nullptr)
 					return;
-				m_level->SetProperty("height", percent(fraction("value")));
-				m_rms->SetProperty("height", percent(fraction("rms")));
-				m_peak->SetProperty("bottom", percent(fraction("peak")));
 				showColors();
+				place(*m_level, fraction("value"));
+				place(*m_rms, fraction("rms"));
+				m_peak->SetProperty("bottom", percent(fraction("peak")));
+			}
+
+			// Moves a bar's top edge to its level. The bar is as tall as the meter, which crops what hangs out below:
+			// a height of its own would have RmlUi lay out the whole document for every new level (#3177). The fill,
+			// and the slices of the color handles, stay where the meter is, so that the level crops them rather than
+			// squeezing them.
+			static void place(Rml::Element& bar, float fraction)
+			{
+				bar.SetProperty("top", percent(1.0F - fraction));
+				for (int i = 0; i < bar.GetNumChildren(); ++i)
+					bar.GetChild(i)->SetProperty("top", percent(fraction - 1.0F));
 			}
 
 			// The bar's slices, when the handles or the scale changed: a slice per decibel and bar would cost much to
@@ -917,9 +919,7 @@ namespace gnubase::ui
 			}
 
 			Rml::Element* m_level = nullptr;
-			Rml::Element* m_fill = nullptr;
 			Rml::Element* m_rms = nullptr;
-			Rml::Element* m_rmsFill = nullptr;
 			Rml::Element* m_peak = nullptr;
 			std::string m_handles;    // the handles the slices were drawn for
 			float m_minimum = -60.0F; // the scale the slices were drawn for

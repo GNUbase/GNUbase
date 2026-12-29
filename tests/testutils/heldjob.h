@@ -80,6 +80,9 @@ namespace gnubase::test
 	// on unchanged (#725, #1777).
 	void waitForPlugin(engine::Client& client, const engine::Json& slot, const std::string& status = "active");
 
+	// The same for the hosted instrument of a channel, until it is active.
+	void waitForInstrument(engine::Client& client, const engine::Json& channel);
+
 	// Starts a job with the command, through client, and holds it at its first job.progress while during runs with the
 	// job's id; then checks that the job still runs and was held all along, lets it go on and returns the job once it
 	// ended (#1154). So what during does comes before anything the job does after its first job.progress, however the
