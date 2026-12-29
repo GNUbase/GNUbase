@@ -364,6 +364,49 @@ TEST_CASE("an editor's frame gives a picture of what the editor paints, also on 
 	f.gui->guiDestroy();
 }
 
+TEST_CASE("an editor's frame covers an area without a border, and is a window of its own again", "[integration]")
+{
+	Fixture f;
+	auto* dock = plugin::extension<plugin::GuiDock>(*f.remote);
+	REQUIRE(dock != nullptr);
+	const plugin::EditorArea area{100, 200, 640, 320};
+	CHECK(!dock->guiDock(&area)); // no editor is open
+
+	HWND frame = f.open();
+	REQUIRE(dock->guiDock(&area));
+	CHECK((GetWindowLongPtrW(frame, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) == 0);
+	CHECK(IsWindowVisible(frame) != FALSE);
+	// Tests' frames stay where no monitor shows them, with the area's size, which the editor gets too.
+	CHECK(MonitorFromWindow(frame, MONITOR_DEFAULTTONULL) == nullptr);
+	RECT content = {};
+	GetClientRect(frame, &content);
+	RECT outer = {};
+	GetWindowRect(frame, &outer);
+	CHECK(content.right == outer.right - outer.left);
+	CHECK(content.bottom == outer.bottom - outer.top);
+	uint32_t width = 0;
+	uint32_t height = 0;
+	REQUIRE(f.gui->guiSize(width, height));
+	const std::pair<uint32_t, uint32_t> docked(width, height);
+	CHECK(docked == contentOf(frame));
+
+	// The editor's own size leaves the frame as it is.
+	REQUIRE(f.gui->guiSetSize(816, 608));
+	CHECK(contentOf(frame) == docked);
+	REQUIRE(f.gui->guiHide());
+	CHECK(IsWindowVisible(frame) == FALSE);
+	REQUIRE(f.gui->guiShow());
+
+	REQUIRE(dock->guiDock(nullptr));
+	CHECK((GetWindowLongPtrW(frame, GWL_STYLE) & WS_CAPTION) == WS_CAPTION);
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(816, 608));
+	CHECK(f.host.size == 0); // nothing of it was the user's doing
+	f.gui->guiDestroy();
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	CHECK(!dock->guiDock(&area)); // a floating editor has no frame
+	f.gui->guiDestroy();
+}
+
 TEST_CASE("resizing and closing an editor's frame reaches the plugin and the engine", "[integration]")
 {
 	Fixture f;
@@ -758,6 +801,37 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 	CHECK(awareness(view) == 1);
 	REQUIRE(f.gui->guiSetSize(800, 600));
 	CHECK(awareness(view) == 1);
+	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+}
+
+TEST_CASE("a docked editor that takes a scale covers its area in the monitor's pixels", "[integration]")
+{
+	Fixture f("test:editor");
+	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	f.set({{g_scale, 1.0}});
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(f.gui->guiSetScale(1.0));
+	auto* dock = plugin::extension<plugin::GuiDock>(*f.remote);
+	REQUIRE(dock != nullptr);
+	const plugin::EditorArea area{100, 200, 640, 320};
+	REQUIRE(dock->guiDock(&area));
+	REQUIRE(f.gui->guiShow());
+	HWND frame = frameOf(*f.remote);
+	REQUIRE(frame != nullptr);
+	CHECK((GetWindowLongPtrW(frame, GWL_STYLE) & WS_CAPTION) == 0);
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(640, 320));
+
+	// A new scale is the editor's, and the frame stays over its area.
+	RECT before = {};
+	GetWindowRect(frame, &before);
+	DWORD_PTR result = 0;
+	RECT suggested = {-31000, -31000, -30000, -30000};
+	REQUIRE(SendMessageTimeoutW(frame, WM_DPICHANGED, MAKEWPARAM(192, 192), reinterpret_cast<LPARAM>(&suggested),
+				SMTO_NORMAL, 30000, &result) != 0);
+	RECT after = {};
+	GetWindowRect(frame, &after);
+	CHECK(EqualRect(&before, &after) != FALSE);
+	f.gui->guiDestroy();
 	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 }
 

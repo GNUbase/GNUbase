@@ -2,6 +2,7 @@
 // The time axis of the key, drum and list editors, driven with ui::Automation as MCP's UI tools drive it: the lines of
 // bars, beats and the grid (#2895), the ruler with the locators (#2883), the project cursor with Auto-Scroll (#2880)
 // and Show Part Borders (#2900). docs/features/key-editor.md describes them.
+#include "engine/metronome/clicks.h"
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
@@ -99,6 +100,8 @@ namespace
 			const double from = std::stod(canvas->GetAttribute<Rml::String>("start", ""));
 			const double to = std::stod(canvas->GetAttribute<Rml::String>("end", ""));
 			std::vector<double> found;
+			if (canvas->lanes().empty())
+				return found;
 			for (const ui::TimeSpan& line : canvas->lanes().at(lane).events)
 				found.push_back(place.at("x").get<double>() +
 					((line.start - from) / (to - from) * place.at("width").get<double>()));
@@ -310,6 +313,48 @@ TEST_CASE("an editor's grid has lines at bars, beats and grid steps, none closer
 	CHECK(grid.steps.at(0) == std::vector<time::Ticks>{3 * g_quarter / 2, 5 * g_quarter / 2});
 }
 
+TEST_CASE("an editor's grid lines on metronome clicks take the accent of the click pattern there", "[unit]")
+{
+	// Reference manual p. 320: lines on a metronome click take the level of the click pattern's accent there. Bar 2 has
+	// an own pattern with a muted second click: its line stays plain.
+	const time::SignatureMap signatures({{0, {4, 4}}, {1, {4, 4}, {1, 0, 3, 4}}});
+	const time::TempoMap tempo(120.0);
+	const engine::metronome::PatternTable defaultPatterns; // no project patterns: the default pattern clicks
+	ui::EditorGrid grid = ui::editorGrid(signatures, 0, 2 * g_bar, &tempo, {g_quarter / 4}, 0.0);
+	ui::emphasizeEditorGrid(grid, signatures, tempo, 48000.0, defaultPatterns);
+	const auto lines = [](const std::vector<time::Ticks>& row)
+	{ return std::vector<time::Ticks>(row.begin(), row.end()); };
+	CHECK(grid.bars.empty());
+	CHECK(grid.beats == std::vector<time::Ticks>{5 * g_quarter});
+	CHECK(lines(grid.accents.at(0).at(0)) == std::vector<time::Ticks>{0, 4 * g_quarter, 2 * g_bar});
+	CHECK(lines(grid.accents.at(1).at(0)) == std::vector<time::Ticks>{g_quarter, 2 * g_quarter, 3 * g_quarter});
+	CHECK(lines(grid.accents.at(2).at(0)) == std::vector<time::Ticks>{6 * g_quarter});
+	CHECK(lines(grid.accents.at(3).at(0)) == std::vector<time::Ticks>{7 * g_quarter});
+	// The grid's own steps between clicks stay plain.
+	REQUIRE(grid.steps.size() == 1);
+	CHECK_FALSE(grid.steps.at(0).empty());
+
+	// Rows of their own snaps (the drum editor's Use Snap from Drum Map): a click on a row's line is that row's, and
+	// the bars and beats every row shows are on every row.
+	const time::SignatureMap eighths({{0, {4, 4}, {1, 2, 3, 4, 1, 2, 3, 4}}});
+	ui::EditorGrid rows = ui::editorGrid(eighths, 0, g_bar, &tempo, {g_quarter / 2, g_quarter / 4}, 0.0);
+	ui::emphasizeEditorGrid(rows, eighths, tempo, 48000.0, defaultPatterns);
+	CHECK(rows.bars.empty());
+	CHECK(rows.beats.empty());
+	REQUIRE(rows.accents.at(0).size() == 2);
+	for (size_t row = 0; row < 2; ++row)
+	{
+		CHECK(lines(rows.accents.at(0).at(row)) == std::vector<time::Ticks>{0, 2 * g_quarter, 4 * g_quarter});
+		CHECK(lines(rows.accents.at(1).at(row)) == std::vector<time::Ticks>{g_quarter / 2, 5 * g_quarter / 2});
+		CHECK(lines(rows.accents.at(2).at(row)) == std::vector<time::Ticks>{g_quarter, 3 * g_quarter});
+		CHECK(lines(rows.accents.at(3).at(row)) == std::vector<time::Ticks>{3 * g_quarter / 2, 7 * g_quarter / 2});
+	}
+	CHECK(rows.steps.at(0).empty());
+	CHECK(rows.steps.at(1) ==
+		std::vector<time::Ticks>{g_quarter / 4, 3 * g_quarter / 4, 5 * g_quarter / 4, 7 * g_quarter / 4,
+			9 * g_quarter / 4, 11 * g_quarter / 4, 13 * g_quarter / 4, 15 * g_quarter / 4});
+}
+
 TEST_CASE("the key editor's lines are where notes at bars, beats and grid steps are", "[ui]")
 {
 	Fixture f;
@@ -340,6 +385,89 @@ TEST_CASE("the key editor's lines are where notes at bars, beats and grid steps 
 	CHECK_FALSE(f.lineAt("bars", fourth));
 	f.app.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
 	REQUIRE(f.app.waitUntil([&] { return f.lineAt("bars", fourth); }));
+}
+
+TEST_CASE("the key and drum editors' ruler menus turn grid line emphasis from the click pattern on and off", "[ui]")
+{
+	// Reference manual p. 320: Use Metronome Click Pattern Level for Grid Line Emphasis, the snap setting
+	// clickPatternEmphasis, in the key and drum editors' ruler context menus too.
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	const auto near = [](const std::vector<double>& lines, double expected)
+	{
+		return std::any_of(
+			lines.begin(), lines.end(), [expected](double line) { return std::abs(line - expected) < 1.5; });
+	};
+	const std::vector<double> bars = f.lines(".key-editor-grid .grid-bars");
+	const std::vector<double> beats = f.lines(".key-editor-grid .grid-beats");
+	const std::vector<double> laneBars = f.lines(".controller-lane-area .grid-bars");
+	const std::vector<double> laneBeats = f.lines(".controller-lane-area .grid-beats");
+	REQUIRE(bars.size() == 3);
+	REQUIRE(beats.size() == 6);
+	REQUIRE(laneBars == bars);
+	REQUIRE(laneBeats == beats);
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-1").empty());
+	CHECK(f.lines(".controller-lane-area .grid-accents.accent-1").empty());
+
+	// The ruler's arrow button and a right click in the ruler open its menu, with the emphasis item unchecked.
+	const std::string item = "#key-ruler-format-menu [click-emphasis]";
+	f.click(of(".key-editor-ruler .ruler-format"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item).at(0).at("visible").get<bool>(); }));
+	CHECK_FALSE(f.checked(item));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("clickPatternEmphasis") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.checked(item); }));
+
+	// The default pattern: bars on accent 1, the other beats on accent 2, no line left plain; the lanes show the same.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.lines(".key-editor-grid .grid-accents.accent-1") == bars &&
+				f.lines(".controller-lane-area .grid-accents.accent-1") == laneBars;
+		}));
+	CHECK(f.lines(".key-editor-grid .grid-bars").empty());
+	CHECK(f.lines(".key-editor-grid .grid-beats").empty());
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-2") == beats);
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-3").empty());
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-4").empty());
+	CHECK(f.lines(".controller-lane-area .grid-bars").empty());
+	CHECK(f.lines(".controller-lane-area .grid-beats").empty());
+	CHECK(f.lines(".controller-lane-area .grid-accents.accent-2") == laneBeats);
+
+	// A project pattern with a muted click on beat 2 and accents 3 and 4 on beats 3 and 4: the lines follow the
+	// metronome's change while the editor is open.
+	f.app.call("metronome.setPattern", {{"numerator", 4}, {"denominator", 4}, {"accents", {1, 0, 3, 4}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.lines(".key-editor-grid .grid-accents.accent-1") == bars &&
+				f.lines(".key-editor-grid .grid-accents.accent-3").size() == 2 &&
+				f.lines(".key-editor-grid .grid-accents.accent-4").size() == 2;
+		}));
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-2").empty());
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-3").at(0) == beats.at(1));
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-3").at(1) == beats.at(4));
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-4").at(0) == beats.at(2));
+	CHECK(f.lines(".key-editor-grid .grid-accents.accent-4").at(1) == beats.at(5));
+	REQUIRE(f.lines(".key-editor-grid .grid-beats").size() == 2);
+	CHECK(near(f.lines(".key-editor-grid .grid-beats"), beats.at(0)));
+	CHECK(near(f.lines(".key-editor-grid .grid-beats"), beats.at(3)));
+	CHECK(f.lines(".controller-lane-area .grid-accents.accent-3").size() == 2);
+	CHECK(f.lines(".controller-lane-area .grid-beats").size() == 2);
+
+	// Another client's change shows in the menu and the lines; off again, every line is plain.
+	f.app.call("snap.set", {{"clickPatternEmphasis", false}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return !f.checked(item) && f.lines(".key-editor-grid .grid-accents.accent-1").empty() &&
+				f.lines(".key-editor-grid .grid-accents.accent-3").empty();
+		}));
+	CHECK(f.lines(".key-editor-grid .grid-bars") == bars);
+	CHECK(f.lines(".key-editor-grid .grid-beats") == beats);
+	CHECK(f.lines(".controller-lane-area .grid-accents.accent-3").empty());
+	CHECK(f.lines(".controller-lane-area .grid-accents.accent-1").empty());
 }
 
 TEST_CASE(

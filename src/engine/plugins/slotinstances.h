@@ -149,6 +149,7 @@ namespace gnubase::engine::plugins
 			bool shown = true;
 			bool changed = false;
 			std::string error;
+			bool docked = false; // its frame covers the area it was opened with or docked to
 		};
 		struct PendingEditor
 		{
@@ -262,7 +263,12 @@ namespace gnubase::engine::plugins
 		std::future<EditorCapture> captureEditor(uint64_t slot) const;
 		// [command thread] Starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
+		// With an area, a new editor opens docked over it (plugin::GuiDock) if it can.
+		PendingEditor openEditor(
+			uint64_t slot, bool floating, double scale, const std::optional<plugin::EditorArea>& area = std::nullopt);
+		// [command thread] Starts docking the slot's open editor over an area, or without one making it a window of
+		// its own again, on the plugin job thread. Nothing happens if it can't.
+		void dockEditor(uint64_t slot, const std::optional<plugin::EditorArea>& area);
 		PendingEditor closeEditor(uint64_t slot);
 		PendingEditor setEditorShown(uint64_t slot, bool shown);
 		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);

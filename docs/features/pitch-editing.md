@@ -130,8 +130,8 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
 - Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
   piano keyboard beside the display and the smart controls on the segments (pp. 659-668, 674-676, 683).
 - Extracting MIDI (pp. 687-689).
-- Harmony voices as segments to edit, and audio tracks that follow the chord track. Harmony voices are made from the
-  audio without its pitch edits; flatten the event first to include them.
+- Audio tracks that follow the chord track in Single Voice mode; harmony voices are now copies with segments that don't
+  follow later changes, and are made from the audio without its pitch edits ([harmony-voices.md](harmony-voices.md)).
 - Notes shorter than about 90 ms go to their neighbours.
 - Offline processes that change the pitch or reverse the audio leave the segments' pitches and curves as they were:
   reanalyze the audio after them. Auditioning in the sample editor plays the clip without pitch edits, as without warp.

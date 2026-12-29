@@ -359,9 +359,10 @@ namespace gnubase::engine
 		// (automation.writeInput).
 		std::vector<ControllerAutomationInput> takeControllerAutomationInput();
 		// Command thread or cue thread: the parameter changes the slots' plugins made themselves since the last call,
-		// one automation.pluginChanges parameter object per gesture or run of changes without one, in the order they
-		// happened. The command thread drains it before a stop or jump punches the write passes out, so changes that
-		// played just before join the pass that command ends (#70).
+		// automation.pluginChanges parameter objects, one per slot for each of the first gesture sessions and the rest
+		// in the last one, each parameter's changes in the order they happened. The command thread drains it before a
+		// stop or jump punches the write passes out, so changes that played just before join the pass that command ends
+		// (#70).
 		std::vector<Json> takePluginChanges();
 
 		// Audio thread.
@@ -788,9 +789,13 @@ namespace gnubase::engine
 			Json surfaces; // of the controller surfaces' inputs, as controllerSurface.remoteInput takes them
 		};
 		RemoteEvents remoteControlEvents();
-		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
-		// (automation.pluginChanges), one command per gesture or run of changes without one.
+		// [cue thread] Has the command thread apply what the slots' plugins changed themselves
+		// (automation.takePluginChanges), unless it is still to do so: a plugin that changes faster than the command
+		// thread applies it can't fill its queue (#3172). The changes wait here and not in the queue, so that a stop or
+		// jump queued before finds them.
 		void postPluginChanges();
+		// Moves what the audio thread queued to m_waitingChanges. Under m_pluginChangesMutex.
+		void collectPluginChanges();
 		void startDevice();
 		void stopDevice();
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
@@ -1182,6 +1187,15 @@ namespace gnubase::engine
 		// when the first gesture begins after none runs.
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
+		// What the plugins changed and no command took yet, in the order it happened, each with the gesture session it
+		// belongs to (0 for a change no gesture is open during), and where each parameter's last one is.
+		struct WaitingChange
+		{
+			plugins::ParameterChange change;
+			uint64_t session = 0;
+		};
+		std::vector<WaitingChange> m_waitingChanges;
+		std::map<std::pair<uint64_t, uint32_t>, size_t> m_lastWaiting;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;

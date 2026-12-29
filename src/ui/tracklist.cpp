@@ -1809,7 +1809,11 @@ namespace gnubase::ui
 			const bool versions = hasVersions(row.type);
 			rml += R"(<listitem value=")" + std::to_string(row.id) + R"(" level=")" + std::to_string(row.level) +
 				R"(" type=")" + row.type + (versions ? R"(" class="versions")" : R"(")") +
-				R"(><span class="track-color"/><span class="track-name" data-i18n-user=""/><input type="text" class="track-name-field" )"
+				R"(><span class="track-color"/>)" +
+				// The mark of a track with an extension (#185, reference manual p. 706), shown while it has one.
+				(row.type == "audio" ? R"(<svg class="icon track-extension" src="../icons/part-extension.svg"/>)"
+									 : "") +
+				R"(<span class="track-name" data-i18n-user=""/><input type="text" class="track-name-field" )"
 				R"(data-i18n-help="help.trackList.name"/>)" +
 				// The Track Versions pop-up menu's arrow, at the right end of the name of a track with versions
 				// (reference manual p. 231). It sits in the name's own right padding, so that the name keeps the width
@@ -1911,6 +1915,7 @@ namespace gnubase::ui
 			const Json& track = tracks[static_cast<size_t>(i)];
 			setClass(*element, "disabled", !track.at("enabled").get<bool>());
 			setClass(*element, "frozen", !track.value("frozen", Json()).is_null());
+			setClass(*element, "extended", !track.value("extension", Json()).is_null());
 			setClass(*element, "rendering", m_rendering.count(row.id) != 0);
 			const bool expanded = !folded(row.id);
 			if (expanded != element->HasAttribute("expanded"))

@@ -1559,7 +1559,7 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 	const ui::Point at{box.at("x").get<int>() + 100, box.at("y").get<int>() + 20};
 	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(auditVisibleMenu(app, "event-display-menu") == 3);
+	CHECK(auditVisibleMenu(app, "event-display-menu") == 4);
 
 	// The toolbar's pop-up menus.
 	CHECK(auditPopupMenu(app, "#global-automation-mode", "automation-mode-menu") == 0);
