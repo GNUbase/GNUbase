@@ -45,6 +45,7 @@ namespace
 	constexpr uint32_t g_attachTime = 9;
 	constexpr uint32_t g_scale = 10; // 0 takes a scale and keeps its size, 1 follows it, 2 refuses
 	constexpr uint32_t g_early = 11; // 1 makes the view in guiCreate, not in its parent, 2 too, but only once
+	constexpr uint32_t g_side = 12;  // 1 makes a window beside the editor, which it keeps top-level
 
 	// The engine's side of the editor: what the host process reports.
 	class EditorHost final : public plugin::Host, public plugin::HostGui
@@ -137,6 +138,33 @@ namespace
 			GetWindowTextW(window, title, 64);
 			if (isFrame(window) && processOf(window) == remote.host()->processId() &&
 				utf8(title) == remote.descriptor().name)
+				return window;
+		}
+		return nullptr;
+	}
+
+	// The window a floating editor made for itself, or null.
+	HWND floatingWindowOf(const plugin::remote::RemotePlugin& remote)
+	{
+		for (HWND window : windows())
+		{
+			wchar_t title[64] = {};
+			GetWindowTextW(window, title, 64);
+			if (!isFrame(window) && processOf(window) == remote.host()->processId() &&
+				utf8(title) == remote.descriptor().name)
+				return window;
+		}
+		return nullptr;
+	}
+
+	// The window a test plug-in made beside its editor, or null.
+	HWND sideWindowOf(const plugin::remote::RemotePlugin& remote)
+	{
+		for (HWND window : windows())
+		{
+			wchar_t title[64] = {};
+			GetWindowTextW(window, title, 64);
+			if (processOf(window) == remote.host()->processId() && utf8(title) == "GNUbase Test Editor Side")
 				return window;
 		}
 		return nullptr;
@@ -661,6 +689,144 @@ TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 	keys = f.host.keys();
 	CHECK(keys[keys.size() - 4].character == 'G');
 	CHECK(keys[keys.size() - 3].character == 'G');
+}
+
+TEST_CASE("the keys a floating editor doesn't use reach the engine", "[integration]")
+{
+	using plugin::KeyEvent;
+	Fixture f("test:editor");
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	REQUIRE(f.gui->guiShow());
+	HWND window = floatingWindowOf(*f.remote);
+	REQUIRE(window != nullptr);
+	CHECK(IsWindowVisible(window) != FALSE);
+	HWND view = FindWindowExW(window, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	const auto scancodes = [&f]
+	{
+		std::string result;
+		for (const KeyEvent& key : f.host.keys())
+			result += std::to_string(key.scancode) + (key.down ? "+ " : "- ");
+		return result;
+	};
+
+	// The floating window and its view say nothing about keys: they reach GNUbase by their place on the keyboard.
+	press(view, VK_SPACE);
+	PostMessageW(view, WM_SYSKEYDOWN, VK_F5, keyDetails(VK_F5, true, false, true));
+	PostMessageW(view, WM_SYSKEYUP, VK_F5, keyDetails(VK_F5, false, false, true));
+	std::string expected = "44+ 44- 62+ 62- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	std::vector<KeyEvent> keys = f.host.keys();
+	CHECK(keys[0].character == ' ');
+	CHECK((keys[2].modifiers & KeyEvent::Alt) != 0);
+
+	// A view that wants the keys, as a text field does, keeps those it uses. The Enter to the window shows that the
+	// keys after them are through.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{1}));
+	press(view, VK_SPACE);
+	press(window, VK_RETURN);
+	expected += "40+ 40- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// It sends the others on to its floating window.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{2}));
+	press(view, VK_SPACE);
+	expected += "44+ 44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// One that sends them on without saying that it wants them: GNUbase gets each once.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{3}));
+	PostMessageW(view, WM_KEYDOWN, VK_SPACE, keyDetails(VK_SPACE, true));
+	expected += "44+ ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	PostMessageW(view, WM_KEYUP, VK_SPACE, keyDetails(VK_SPACE, false));
+	expected += "44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	press(window, VK_RETURN);
+	expected += "40+ 40- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// A view that wants its keys and sends them on with SendMessage: GNUbase gets each once.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{4}));
+	press(view, VK_SPACE);
+	expected += "44+ 44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	RemovePropW(view, L"keys");
+
+	// The release of Alt doesn't open the floating window's menu, which would take the next key.
+	PostMessageW(view, WM_APP + 1, 0, 0);
+	PostMessageW(view, WM_SYSKEYDOWN, VK_MENU, keyDetails(VK_MENU, true, false, true));
+	PostMessageW(view, WM_SYSKEYDOWN, VK_F5, keyDetails(VK_F5, true, false, true));
+	PostMessageW(view, WM_SYSKEYUP, VK_F5, keyDetails(VK_F5, false, false, true));
+	PostMessageW(view, WM_SYSKEYUP, VK_MENU, keyDetails(VK_MENU, false));
+	press(view, VK_SPACE);
+	expected += "62+ 62- 44+ 44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// A key that is down when another window becomes the active one is up for GNUbase, once, with its character.
+	// Windows sends activation to the window, not through the message queue.
+	PostMessageW(view, WM_KEYDOWN, 'G', keyDetails('G', true));
+	expected += "10+ ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	SendMessageW(window, WM_ACTIVATE, WA_INACTIVE, 0);
+	expected += "10- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	PostMessageW(view, WM_KEYUP, 'G', keyDetails('G', false));
+	press(window, VK_RETURN);
+	expected += "40+ 40- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	keys = f.host.keys();
+	CHECK(keys[keys.size() - 4].character == 'G');
+	CHECK(keys[keys.size() - 3].character == 'G');
+
+	f.gui->guiDestroy();
+	CHECK(IsWindow(window) == FALSE);
+}
+
+TEST_CASE("showing a floating editor again doesn't take another plugin's windows", "[integration]")
+{
+	using plugin::KeyEvent;
+	Fixture f("test:editor");
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	REQUIRE(f.gui->guiShow());
+	HWND window = floatingWindowOf(*f.remote);
+	REQUIRE(window != nullptr);
+	REQUIRE(f.gui->guiHide());
+
+	// Another plugin of the same host process opens a window while the editor is hidden.
+	Editor other(f.manager, "test:editor");
+	REQUIRE(other.remote->host()->processId() == f.remote->host()->processId());
+	other.set({{g_side, 1.0}});
+	REQUIRE(other.gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(other.gui->guiShow());
+	HWND side = sideWindowOf(*other.remote);
+	REQUIRE(side != nullptr);
+
+	// Showing the floating editor again leaves the other plugin's window out: its keys aren't GNUbase's.
+	REQUIRE(f.gui->guiShow());
+	press(side, VK_SPACE);
+	HWND view = FindWindowExW(window, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	press(view, VK_SPACE);
+	REQUIRE(eventually([&] { return f.host.keys().size() >= 2; }));
+	CHECK(f.host.keys().size() == 2);
+	const std::vector<KeyEvent> keys = f.host.keys();
+	CHECK(keys[0].character == ' ');
+	CHECK(keys[0].down);
+	CHECK(keys[1].character == ' ');
+	CHECK(!keys[1].down);
+
+	other.gui->guiDestroy();
+	f.gui->guiDestroy();
+	CHECK(IsWindow(window) == FALSE);
+	CHECK(IsWindow(side) == FALSE);
 }
 
 TEST_CASE("an editor hides while GNUbase is minimized", "[integration]")
