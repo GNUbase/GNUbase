@@ -222,6 +222,7 @@ add_executable(gnubase-tests
 	mixersnapshots_ui_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
+	modulation_ui_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp

@@ -10,7 +10,7 @@ another modulator of the track. A track with an audio channel has up to 8 (p. 10
 |---|---|
 | `modulator.types` | The types with their parameters: key, name, range, default, unit and the names of a choice's values |
 | `modulator.list` | A track's modulators, or all, with their settings and connections |
-| `modulator.add` | A new modulator of a type on a `track`, or a `copy` of one without its connections (Duplicate) |
+| `modulator.add` | A new modulator of a type on a `track`, with `connections` if given, or a `copy` of one without its connections (Duplicate) |
 | `modulator.set` | Its name, bypass, place, parameters, a shaper's nodes and the track whose notes trigger it |
 | `modulator.remove` | Removes one, or all of a track |
 | `modulator.connect` | Connects it to a parameter (`target`), with `depth`, `bipolar` and `bypass` |
@@ -135,27 +135,72 @@ emit `modulator.presetsChanged`.
 
 ## User interface
 
-The Modulators tab (pp. 1064-1073) is a panel of the lower zone; `window.modulators` from the Project menu or a key
-command shows or hides it, and `window.modulatorsWindow` opens it in a window of its own. Its toolbar has Keep track
-(pins the shown track instead of following the selection), Activate Track, Bypass All Modulators of Track and Remove All
-Modulators of Track (one undo step, as one `history.transaction`). The track's 8 slots show the types as tiles while
-empty; a filled one shows its bypass, name and Functions menu (Remove, Duplicate, Load/Save Preset,
-Save/Reset/Remove Default Preset), its parameters, its side-chain routing pane if its type takes one, and its
-connections with destination, depth, polarity, bypass and remove, and Add Connection. The side-chain pane shows every
-source as its own row, with its source, level and pre-fader and one to remove it, and one to add another (eight at
-most); switching side-chaining off and on keeps them. A value field's drag, wheel turns and arrow keys are one undo
-step (`EngineBinding::sendStep`), and the destinations offered are the ones `modulator.connect` takes. A refused change
-shows in the toolbar's message and the real state comes back. It follows `modulators.changed` and sends the
-`modulator.*` commands.
+The Modulators tab (pp. 1064-1067, `ui::ModulatorsPanel`) is a panel of the lower zone; `window.modulators` from the
+Project menu or a key command shows or hides it, and `window.modulatorsWindow` opens it in a window of its own, as does
+the button at the end of its toolbar, which there brings it back into the lower zone. The toolbar also has Keep track
+(pins the shown track instead of following the selection, until another project is opened), Activate Track, Read and Write Automation of the track as the
+inspector has them, Bypass All Modulators of Track and Remove All Modulators of Track (one undo step, as one
+`history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
+shows the types as tiles.
+
+A slot shows its modulator's bypass, name, parameters and connections. Its Functions menu has Remove, Replace by (removes
+it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to another
+slot, Copy and Paste Setting between modulators of a type (`modulator.set` with the parameters and nodes that
+`modulator.list` gave), the presets, and Open in Separate Window. A value field's drag, wheel turns and arrow keys are
+one undo step (`EngineBinding::sendStep`). A refused change shows in the toolbar's message and the real state comes back.
+
+A connection shows, in its row,
+
+- its destination, whose name opens the list of destinations: Learn Parameter, the track's parameters that
+  `modulator.connect` takes and the parameters of the track's other modulators;
+- Open for a parameter of an effect, the instrument or a modulator (Open Destination, p. 1067): the plugin's own editor,
+  or the control panel for what has none, a built-in effect's in the channel settings window;
+- the destination's own value before modulation, which is read with `parameter.get` after each undo step and set with
+  `parameter.set` or, for a modulator's parameter, `modulator.set`;
+- the depth, polarity, bypass and removal.
+
+Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
+as `automation.touched` tells, or a parameter of another modulator that is moved in the panel, becomes the destination.
+Another click on the lit button cancels it.
+
+The side-chain pane shows every source as its own row, with its source, track type, meter, level, pre-fader, Edit
+(Channel Settings) and one to remove it, and one to add another (eight at most); switching side-chaining off and on
+keeps them.
+
+**Control panels** (p. 1068): Open in Separate Window and Open Destination open one modulator in a window of its own
+(`resources/ui/modulator-panel.rml`), the same view with one slot and without the track's tools. It closes with its
+modulator or project.
+
+**Assign to Modulator** (p. 1072, `ui::ModulatorMenu`) is in the context menus of the parameters: the fader, pan, send
+levels and the channel strip's knobs in the mixer, the channel settings and the inspector, and the parameters on the
+control panels of effects and instruments. It adds a modulator of a type that is connected to the parameter, one undo
+step with `modulator.add`'s `connections`, or connects one that the track has.
+
+**Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
+instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
+parameters. It shows them with their modulator, whose control panel it opens, their parameter, depth, polarity, bypass
+and removal; Bypass All and Remove All for the panel's connections, each one undo step; Show Modulators, which opens the
+Modulators tab and selects the panel's track, unless another track is pinned there; and a new connection from a
+modulator of the track, or a new one, to a parameter of the panel that is chosen or learned.
 
 ## Not yet
 
 - The scripted modulator, which needs Lua kept off the audio thread.
 
-- The modulator control panels in their own windows, modulation connections on plugin panels, and Assign to Modulator
-  in the parameters' context menus (pp. 1064-1073).
-
 - A/B settings of modulators, and automation of the modulators' own parameters.
+
+- The waveform displays, and what the modulation adds and its possible range around a connection's value (p. 1067): the
+  engine doesn't announce what the modulators play.
+
+- Dragging a modulator to another slot or out of the panel (pp. 1072, 1077), and the modulator slots of the inspector and
+  the mixer (p. 1068).
+
+- Choosing another destination in the connections of a control panel (p. 1073), as in the tab's.
+
+- A control panel's event received indicator, previous and next program and preset browser (p. 1069).
+
+- Learn mode doesn't notice the channel strip's pre, equalizer and dynamics settings, which `automation.touched` leaves
+  out; their context menus and the list of destinations have them.
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
 
@@ -176,7 +221,9 @@ and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSe
 connects and removes modulators of every type, with side-chain sources, while they play. A bypassed modulator's
 side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset
 commands, the project sync of both, and a render of an envelope follower side-chained from another track are in
-`tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab.
+`tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab, and
+`tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and the connections on
+control panels.
 `tests/pluginpresets_tests.cpp` checks that presets, copied settings
 and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
 while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
