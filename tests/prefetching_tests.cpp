@@ -700,11 +700,12 @@ TEST_CASE("a short key press while a track that just went live plays out its rin
 	run(song.client, "channel.set", {{"channel", channel}, {"monitor", true}}); // live: plays out its ring
 	CHECK(song.prefetch().at("channels") == 0);
 	const int64_t at = song.played();
+	const int64_t block = g_block;
 	run(song.client, "midi.inject",
 		{{"channel", channel},
 			{"messages",
-				{{{"position", at + (8 * g_block) + 100}, {"bytes", {0x90, 60, 100}}},
-					{{"position", at + (9 * g_block) + 10}, {"bytes", {0x80, 60, 0}}}}}});
+				{{{"position", at + (8 * block) + 100}, {"bytes", {0x90, 60, 100}}},
+					{{"position", at + (9 * block) + 10}, {"bytes", {0x80, 60, 0}}}}}});
 	song.playUntil(song.played() + 16000);
 	const Json captured = run(song.client, "midi.capture").at("captured");
 	int aheadOn = -1;
