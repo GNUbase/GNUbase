@@ -24,6 +24,7 @@ namespace gnubase::engine::midi::mackie
 	inline constexpr size_t g_strips = 8;      // one device's channel strips; together the devices form one surface
 	inline constexpr size_t g_maxDevices = 8;  // a main unit and its extenders
 	inline constexpr int g_faderRange = 16383; // the faders' 14-bit range
+	inline constexpr double g_meterModeHold = 600.0; // ms: the device ignores its display after a meter mode change
 
 	// The protocol's messages, on MIDI channel 0: the buttons as notes, which also switch their LEDs, the V-pots as
 	// control changes 16 to 23 (48 to 55 are their LED rings, output only), the faders as pitch bends on the strip's
@@ -138,11 +139,10 @@ namespace gnubase::engine::midi::mackie
 		std::map<std::string, std::vector<uint8_t>> sent;
 		// User command buttons held now, for the smart switch: the command's button name and when it was pressed.
 		std::map<int, HeldCommand> held;
-		// ms: the device ignores its display after a meter mode change, so its text waits until then. In the time base
-		// of Surface::now, until the first time arrives at the start; otherwise on the steady clock.
+		// The display text waits after a meter mode change: textHeld marks it, and the next refresh sets textHoldUntil
+		// to its own now plus g_meterModeHold, in the time base of Surface::now.
+		bool textHeld = false;
 		double textHoldUntil = 0.0;
-		bool textHoldClock = false;
-		double textHoldClockUntil = 0.0;
 		int meterMode = -1; // the last meter mode bits sent, 1 or 5
 	};
 
@@ -173,12 +173,10 @@ namespace gnubase::engine::midi::mackie
 		bool jog = false;             // SCRUB: the jog wheel plays while it moves the cursor
 		bool jogPlayback = false;     // the jog wheel started playback
 		double jogUntil = 0.0;        // ms: playback stops after this when the wheel stands still
-		int64_t jogPosition = 0;      // samples: where the wheel last put the cursor while jogging
-		bool jogging = false;         // the wheel has moved the cursor in this jogged playback
+		int64_t jogPosition = 0;      // samples: where the wheel last put the cursor while it was moving
 		int winding = 0;              // the REWIND (-1) or FAST FWD (1) button is held
 		double woundAt = 0.0;         // ms: up to when the held button has wound
 		double now = 0.0;             // ms: when the last input or refresh came
-		bool timed = false;           // now is an explicit time, not the steady clock
 		std::map<int, double> edited; // the V-pots that were just moved: until when (ms) the display shows the value
 		// The parameters that the current movement has changed, by channel and target, and when (ms) it last changed
 		// one.

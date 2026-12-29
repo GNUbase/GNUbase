@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -27,13 +26,6 @@ namespace gnubase::engine::midi::mackie
 		constexpr size_t g_pageAt = 46;
 		constexpr double g_signalLedDb = -70.0;   // meter levels at or below are silence on the SIGNAL LEDs
 		constexpr double g_meterBottomDb = -44.0; // the first lit segment of the Mackie Control's twelve
-		constexpr double g_meterModeHold = 600.0; // ms: the device ignores its display after a meter mode change
-
-		double steadyMillis()
-		{
-			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
-				.count();
-		}
 
 		const settings::Format& mackieControlFormat()
 		{
@@ -392,18 +384,6 @@ namespace gnubase::engine::midi::mackie
 			return cell.on ? "On" : "Off";
 		}
 
-		// Whether the device's display text still waits after a meter mode change.
-		bool textHeld(const Device& device, const Surface& surface)
-		{
-			if (device.textHoldClock)
-			{
-				if (!surface.timed)
-					return (surface.now == 0.0 ? steadyMillis() : surface.now) < device.textHoldClockUntil;
-				return surface.now < device.textHoldUntil;
-			}
-			return device.textHoldUntil > 0.0 && surface.now < device.textHoldUntil;
-		}
-
 		// The displays' two rows: the page's title and the channels' names, or for the modes of the selected channel
 		// the parameters' names and the page's title. A V-pot that was just moved shows its value, and all do with
 		// NAME/VALUE (Remote Control Devices pp. 16-45).
@@ -445,10 +425,10 @@ namespace gnubase::engine::midi::mackie
 			for (size_t index = 0; index < surface.devices.size(); ++index)
 			{
 				Device& device = surface.devices[index];
-				if (device.output.empty() || textHeld(device, surface))
+				if (device.output.empty() || displayTextHeld(device, surface))
 					continue;
+				device.textHeld = false;
 				device.textHoldUntil = 0.0;
-				device.textHoldClock = false;
 				for (size_t row = 0; row < rows.size(); ++row)
 					for (size_t strip = 0; strip < g_strips; ++strip)
 					{
@@ -550,7 +530,7 @@ namespace gnubase::engine::midi::mackie
 
 	bool displayTextHeld(const Device& device, const Surface& surface)
 	{
-		return textHeld(device, surface);
+		return device.textHeld && (device.textHoldUntil == 0.0 || surface.now < device.textHoldUntil);
 	}
 
 	const std::vector<std::string>& modeNames()
@@ -567,8 +547,7 @@ namespace gnubase::engine::midi::mackie
 			devices.push_back(Device{saved.at("id").get<int>(), saved.at("name").get<std::string>(),
 				saved.at("input").get<std::string>(), saved.at("output").get<std::string>(),
 				saved.at("autoSelect").get<bool>(), saved.value("relayClick", false),
-				saved.value("smartSwitchDelay", 0), saved.value("commands", Json::array()), {}, {}, 0.0, false, 0.0,
-				-1});
+				saved.value("smartSwitchDelay", 0), saved.value("commands", Json::array()), {}, {}, false, 0.0, -1});
 	}
 
 	void Surface::setMode(Mode to)
@@ -585,7 +564,7 @@ namespace gnubase::engine::midi::mackie
 		shift = false;
 		winding = 0;
 		jogPlayback = false;
-		jogging = false;
+		jogUntil = 0.0;
 		for (Device& device : devices)
 			device.held.clear();
 	}
@@ -882,12 +861,20 @@ namespace gnubase::engine::midi::mackie
 		return page;
 	}
 
+	namespace
+	{
+		bool playMidi(ProjectModel& model, const Device& device, const std::vector<uint8_t>& bytes)
+		{
+			audio::MidiMessage message;
+			message.size = static_cast<uint8_t>(bytes.size());
+			std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+			return model.playMidiOutput(device.output, message);
+		}
+	}
+
 	void send(ProjectModel& model, Device& device, const std::string& key, const std::vector<uint8_t>& bytes)
 	{
-		audio::MidiMessage message;
-		message.size = static_cast<uint8_t>(bytes.size());
-		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
-		if (model.playMidiOutput(device.output, message))
+		if (playMidi(model, device, bytes))
 			device.sent[key] = bytes;
 		else
 			device.sent.erase(key);
@@ -990,7 +977,10 @@ namespace gnubase::engine::midi::mackie
 		if (std::find(events.begin(), events.end(), "midi.changed") != events.end())
 		{
 			for (Device& device : surface.devices)
-				device.sent.clear(); // the device may be back, without what it was sent before
+			{
+				device.sent.clear();
+				device.meterMode = -1; // the device may be back, without what it showed or its meter modes
+			}
 			surface.releaseButtons();
 		}
 		// Nothing to send without a device that has an output.
@@ -1014,6 +1004,25 @@ namespace gnubase::engine::midi::mackie
 				{0xF0, 0x00, 0x00, 0x66, meterModel, 0x0A, static_cast<uint8_t>(device.relayClick ? 0x01 : 0x00),
 					0xF7});
 			sendIfChanged(model, device, "meterLine", {0xF0, 0x00, 0x00, 0x66, meterModel, 0x21, 0x01, 0xF7});
+			// Each strip's meter mode: the SIGNAL LED, and the LCD level meter while SHIFT and SMPTE/BEATS have them
+			// on. The device ignores its display for a while after a mode change, so the text waits.
+			const auto meterBits = static_cast<uint8_t>(0x01 | (surface.meters ? 0x04 : 0x00));
+			if (device.meterMode != meterBits)
+			{
+				bool allSent = true;
+				for (size_t strip = 0; strip < g_strips; ++strip)
+				{
+					const std::vector<uint8_t> meterMode{
+						0xF0, 0x00, 0x00, 0x66, meterModel, 0x20, static_cast<uint8_t>(strip), meterBits, 0xF7};
+					allSent = playMidi(model, device, meterMode) && allSent;
+				}
+				if (allSent)
+				{
+					device.meterMode = meterBits;
+					device.textHeld = true;
+					device.textHoldUntil = 0.0;
+				}
+			}
 			for (size_t strip = 0; strip < g_strips; ++strip)
 			{
 				const size_t at = (g_strips * index) + strip;
@@ -1042,28 +1051,6 @@ namespace gnubase::engine::midi::mackie
 					channel != nullptr && (surface.soloListens ? channel->listen : channel->solo));
 				sendLed(model, device, NoteMute + number, channel != nullptr && channel->mute);
 				sendLed(model, device, NoteSelect + number, channel != nullptr && surface.selected == channel->id);
-				// The channel's meter mode: the SIGNAL LED, and the LCD level meter while SHIFT and SMPTE/BEATS have
-				// them on. The device ignores its display for a while after a mode change, so the text waits.
-				const std::string meterKey = "meterMode:" + std::to_string(number);
-				const auto bits = static_cast<uint8_t>(0x01 | (surface.meters ? 0x04 : 0x00));
-				const std::vector<uint8_t> meterMode{
-					0xF0, 0x00, 0x00, 0x66, meterModel, 0x20, static_cast<uint8_t>(number), bits, 0xF7};
-				if (device.meterMode != bits)
-				{
-					device.meterMode = bits;
-					if (surface.timed || surface.now != 0.0)
-					{
-						device.textHoldUntil = surface.now + g_meterModeHold;
-						device.textHoldClock = false;
-					}
-					else
-					{
-						device.textHoldClock = true;
-						device.textHoldClockUntil = steadyMillis() + g_meterModeHold;
-						device.textHoldUntil = g_meterModeHold;
-					}
-				}
-				sendIfChanged(model, device, meterKey, meterMode);
 			}
 			if (index == 0)
 				sendMaster(model, surface, context.call("transport.get"));

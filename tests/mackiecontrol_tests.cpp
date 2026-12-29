@@ -233,7 +233,9 @@ namespace
 				channels.push_back(addTrack(*client));
 			run(*client, "track.set", {{"track", channels.front().track}, {"name", "Drums 01"}});
 			id = addDevice(*client, "dummy/in/Keys", "dummy/out/Lights");
-			// After the device's first meter mode it ignores its display for 600 ms, so flush the text once.
+			// After the device's first meter mode it ignores its display for 600 ms: the first refresh starts the
+			// hold and the second sends the text again.
+			run(*client, "mackieControl.refresh", {{"time", 0.0}});
 			run(*client, "mackieControl.refresh", {{"time", 600.0}});
 		}
 
@@ -881,9 +883,12 @@ TEST_CASE("the Mackie Control's displays show the page, the channels and a moved
 	unit.press({52});
 	CHECK(unit.look().upperCell(0) == "Pan    ");
 
-	// Reset sends the whole display again.
+	// Reset sends the whole display again, after the meter modes it sends again make the text wait once more.
 	unit.screen = {};
 	run(client, "mackieControl.reset", {{"device", unit.id}});
+	run(client, "mackieControl.refresh", {{"time", 3500.0}});
+	unit.look();
+	run(client, "mackieControl.refresh", {{"time", 4100.0}});
 	CHECK(unit.look().upper() == "Pan              Left-Right                   Page:01/02");
 
 	// An extender's display goes on with the next strips, under its own model number, and has no time display.
@@ -1584,11 +1589,14 @@ TEST_CASE("the Mackie Control holds its display text back after a meter mode cha
 		screen.take(messages);
 		return messages;
 	};
-	// The first feedback sends the meter mode; the text waits for the 600 ms the device ignores its display.
+	// The first feedback sends the meter mode; the text waits for the 600 ms the device ignores its display, from
+	// the refresh after the mode change.
 	CHECK(displayMessages(take()) == 0);
 	run(client, "mackieControl.refresh", {{"time", 100.0}});
 	CHECK(displayMessages(take()) == 0);
-	run(client, "mackieControl.refresh", {{"time", 600.0}});
+	run(client, "mackieControl.refresh", {{"time", 300.0}});
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 700.0}});
 	CHECK(displayMessages(take()) > 0);
 	// SHIFT and SMPTE/BEATS change the mode: a display change in the following 600 ms waits too.
 	inputAt(client, 1000.0,
@@ -1599,9 +1607,77 @@ TEST_CASE("the Mackie Control holds its display text back after a meter mode cha
 	run(client, "mackieControl.refresh", {{"time", 1300.0}});
 	CHECK(displayMessages(take()) == 0);
 	run(client, "mackieControl.refresh", {{"time", 1600.0}});
+	CHECK(displayMessages(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 1900.0}});
 	const std::vector<Bytes> shown = take();
 	CHECK(displayMessages(shown) > 0);
 	CHECK(screen.upper().substr(46) == "Page:02/02");
+}
+
+TEST_CASE("the Mackie Control holds its display text again after a reset and when the device returns", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	addTrack(client);
+	const int id = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	const auto displays = [](const std::vector<Bytes>& messages)
+	{
+		return static_cast<int>(std::count_if(messages.begin(), messages.end(),
+			[](const Bytes& message) { return message.size() > 6 && message[0] == 0xF0 && message[5] == 0x12; }));
+	};
+	const auto modes = [](const std::vector<Bytes>& messages)
+	{
+		return static_cast<int>(std::count_if(messages.begin(), messages.end(),
+			[](const Bytes& message) { return message.size() == 9 && message[0] == 0xF0 && message[5] == 0x20; }));
+	};
+	const auto take = [&] { return std::exchange(device.received, {}); };
+	const std::vector<Bytes> first = take();
+	CHECK(modes(first) == 8);
+	CHECK(displays(first) == 0);
+	run(client, "mackieControl.refresh", {{"time", 100.0}});
+	CHECK(displays(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 700.0}});
+	CHECK(displays(take()) > 0);
+	// Reset sends the meter modes again, and they hold the text back once more.
+	run(client, "mackieControl.reset", {{"device", id}});
+	const std::vector<Bytes> reset = take();
+	CHECK(modes(reset) == 8);
+	CHECK(displays(reset) == 0);
+	run(client, "mackieControl.refresh", {{"time", 1000.0}});
+	CHECK(displays(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 1600.0}});
+	CHECK(displays(take()) > 0);
+	// The device unplugged and back gets the meter modes again, which hold its text back as well.
+	device.input.reset();
+	device.backend->removeLoopback("Lights");
+	run(client, "midi.refresh");
+	device.backend->addLoopback("Lights");
+	device.listen();
+	device.received.clear();
+	run(client, "midi.refresh");
+	const std::vector<Bytes> back = take();
+	CHECK(modes(back) == 8);
+	CHECK(displays(back) == 0);
+	run(client, "mackieControl.refresh", {{"time", 2000.0}});
+	CHECK(displays(take()) == 0);
+	run(client, "mackieControl.refresh", {{"time", 2600.0}});
+	CHECK(displays(take()) > 0);
+}
+
+TEST_CASE("a channel set shift on the Mackie Control sends no meter mode and its names at once", "[integration]")
+{
+	Unit unit(9);
+	Client& client = *unit.client;
+	run(client, "track.set", {{"track", unit.channels[1].track}, {"name", "Drums 02"}});
+	unit.received.clear();
+	unit.press({47}); // BANK RIGHT shifts the channel set by eight channels
+	CHECK(list(client).at("bank") == 1);
+	const std::vector<Bytes> messages = std::exchange(unit.received, {});
+	CHECK(std::count_if(messages.begin(), messages.end(), [](const Bytes& message)
+			  { return message.size() == 9 && message[0] == 0xF0 && message[5] == 0x20; }) == 0);
+	Screen screen;
+	screen.take(messages);
+	CHECK(screen.lower().substr(0, 6) == "Drum02");
 }
 
 TEST_CASE("the Mackie Control with only an input winds and stops its jog playback", "[integration][realtime]")
@@ -1811,6 +1887,27 @@ TEST_CASE("the Mackie Control's jog wheel counts from where it last moved the cu
 	const Json transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
 	CHECK(transport.at("position") == 36000); // stopped at the wheel's place, not 300 ms later
+}
+
+TEST_CASE("the Mackie Control's jog wheel counts from the cursor when playback was not started by it", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	run(client, "project.set", {{"sampleRate", 48000}});
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "transport.locate", {{"position", 48000}});
+	unit.press({94});  // PLAY
+	unit.press({101}); // SCRUB
+	CHECK(run(client, "transport.get").at("playing") == true);
+	inputAt(client, 1000.0, Json::array({message(0xB0, 0, 60, 0x40 | 1)}));
+	CHECK(run(client, "transport.get").at("position") == 42000);
+	run(client, "audio.render", {{"frames", 96000}}); // two seconds of playback
+	CHECK(run(client, "transport.get").at("position") == 138000);
+	// The wheel has stood still for longer than its release time: the click counts from the cursor.
+	inputAt(client, 3000.0, Json::array({message(0xB0, 0, 60, 0x40 | 1)}));
+	CHECK(run(client, "transport.get").at("position") == 132000);
+	CHECK(run(client, "transport.get").at("playing") == true);
+	run(client, "transport.stop");
 }
 
 TEST_CASE("the Mackie Control's time display follows playback on its own", "[integration]")

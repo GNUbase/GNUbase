@@ -354,8 +354,7 @@ namespace gnubase::engine::midi
 				: m_model(model), m_surface(surface), m_context(context), m_project(model.project())
 			{
 				const auto time = context.parameters().find("time");
-				m_surface.timed = time != context.parameters().end();
-				m_surface.now = m_surface.timed ? time->get<double>() : steadyNow();
+				m_surface.now = time != context.parameters().end() ? time->get<double>() : steadyNow();
 			}
 
 			void take(const Json& event);
@@ -752,7 +751,7 @@ namespace gnubase::engine::midi
 			else if (note == NoteScrub)
 			{
 				m_surface.jog = !m_surface.jog;
-				m_surface.jogging = false;
+				m_surface.jogUntil = 0.0;
 				changed();
 			}
 			else if (note >= NoteFaderBank && note < NoteUndo)
@@ -962,17 +961,17 @@ namespace gnubase::engine::midi
 				break;
 			case NoteStop:
 				m_surface.jogPlayback = false;
-				m_surface.jogging = false;
+				m_surface.jogUntil = 0.0;
 				stop();
 				break;
 			case NotePlay:
 				m_surface.jogPlayback = false;
-				m_surface.jogging = false;
+				m_surface.jogUntil = 0.0;
 				run("transport.play");
 				break;
 			case NoteRecord:
 				m_surface.jogPlayback = false;
-				m_surface.jogging = false;
+				m_surface.jogUntil = 0.0;
 				run("transport.toggle", {{"setting", "record"}});
 				break;
 			default:
@@ -1024,7 +1023,8 @@ namespace gnubase::engine::midi
 			const Json transport = m_context.call("transport.get");
 			const auto position = transport.at("position").get<time::Samples>();
 			const bool jogging = m_surface.jog;
-			const time::Samples from = jogging && m_surface.jogging ? m_surface.jogPosition : position;
+			const bool moving = m_surface.jogPlayback || m_surface.now <= m_surface.jogUntil;
+			const time::Samples from = jogging && moving ? m_surface.jogPosition : position;
 			time::Samples to = 0;
 			if (m_surface.timecode)
 				to = from + std::llround(clicks * m_project.sampleRate / time::realRate(m_project.setup.frameRate));
@@ -1035,14 +1035,10 @@ namespace gnubase::engine::midi
 			to = std::max(to, time::Samples{0});
 			run("transport.locate", {{"position", to}});
 			if (!jogging)
-			{
-				m_surface.jogging = false;
 				return;
-			}
 			// The jog function hears playback while the wheel moves (p. 47): start it, and stop it after the wheel
-			// stands still. The clicks count from where the wheel last put the cursor, not from where playback ran
-			// on in between.
-			m_surface.jogging = true;
+			// stands still. While it moves, the clicks count from where the wheel last put the cursor, not from where
+			// playback ran on in between.
 			m_surface.jogPosition = to;
 			if (!transport.at("playing").get<bool>())
 			{
@@ -1210,7 +1206,10 @@ namespace gnubase::engine::midi
 					[id](const Device& device) { return device.id == id; }));
 				// The channel set's strips move up: everything the devices show is sent again.
 				for (Device& device : mackie->devices)
+				{
 					device.sent.clear();
+					device.meterMode = -1;
+				}
 				mackie->bank = 0;
 				mackie->selected = 0;
 				mackie->releaseButtons();
@@ -1287,6 +1286,7 @@ namespace gnubase::engine::midi
 				Device* device = findDevice(*mackie, id);
 				require(device != nullptr, "no device " + std::to_string(id));
 				device->sent.clear();
+				device->meterMode = -1;
 				context.emit("mackieControl.changed", listOf(*mackie, model.project()));
 				return listOf(*mackie, model.project());
 			});
@@ -1373,8 +1373,7 @@ namespace gnubase::engine::midi
 			{
 				context.leaveOutOfLog(); // the engine's own run, many times a second
 				const auto given = context.parameters().find("time");
-				mackie->timed = given != context.parameters().end();
-				mackie->now = mackie->timed ? given->get<double>() : steadyNow();
+				mackie->now = given != context.parameters().end() ? given->get<double>() : steadyNow();
 				if (mackie->winding != 0 && mackie->now > mackie->woundAt)
 				{
 					const double seconds = (mackie->now - mackie->woundAt) / 1000.0 * g_windSpeed * mackie->winding;
@@ -1384,7 +1383,6 @@ namespace gnubase::engine::midi
 				if (mackie->jogPlayback && mackie->now > mackie->jogUntil)
 				{
 					mackie->jogPlayback = false;
-					mackie->jogging = false;
 					const int64_t position = mackie->jogPosition;
 					try
 					{
@@ -1396,12 +1394,12 @@ namespace gnubase::engine::midi
 						logging::warning("The Mackie Control's jog playback didn't stop: {}", error.what());
 					}
 				}
-				const bool textReady = std::any_of(mackie->devices.begin(), mackie->devices.end(),
-					[&](const Device& device)
-					{
-						return !device.output.empty() && (device.textHoldUntil != 0.0 || device.textHoldClock) &&
-							!displayTextHeld(device, *mackie);
-					});
+				for (Device& device : mackie->devices)
+					if (device.textHeld && device.textHoldUntil == 0.0)
+						device.textHoldUntil = mackie->now + g_meterModeHold;
+				const bool textReady =
+					std::any_of(mackie->devices.begin(), mackie->devices.end(), [&](const Device& device)
+						{ return !device.output.empty() && device.textHeld && !displayTextHeld(device, *mackie); });
 				const size_t shown = mackie->edited.size();
 				for (auto each = mackie->edited.begin(); each != mackie->edited.end();)
 					each = each->second <= mackie->now ? mackie->edited.erase(each) : std::next(each);
