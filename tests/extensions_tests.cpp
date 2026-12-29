@@ -1129,7 +1129,7 @@ TEST_CASE("restoring edits gives the editor's plugin the current musical content
 	song.call("extension.openEditor", {{"clip", song.clip}});
 	const Json done = song.editEnded();
 	REQUIRE(done.at("state") == "done");
-	test::AraObserved observed = observedOf(song, song.clip);
+	const test::AraObserved observed = observedOf(song, song.clip);
 	CHECK(observed.updates == 2);
 	CHECK(observed.tempoLastSeconds == Catch::Approx(0.5));
 
