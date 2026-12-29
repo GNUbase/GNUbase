@@ -116,14 +116,18 @@ namespace
 			call("history.transaction", {{"description", "Lock"}, {"commands", commands}});
 		}
 
-		std::vector<Json> itemsOn(const char* kind, int64_t onTrack)
+		static std::vector<Json> itemsOn(const Json& project, const char* kind, int64_t onTrack)
 		{
 			std::vector<Json> found;
-			const Json project = call("project.get");
 			for (const Json& item : project.at(kind))
 				if (item.at("track") == onTrack)
 					found.push_back(item);
 			return found;
+		}
+
+		std::vector<Json> itemsOn(const char* kind, int64_t onTrack)
+		{
+			return itemsOn(call("project.get"), kind, onTrack);
 		}
 
 		std::vector<Json> parts(int64_t onTrack) { return itemsOn("midiParts", onTrack); }
@@ -131,11 +135,11 @@ namespace
 		// The events, parts and patterns of the tracks vox and keys, and their versions.
 		Json contents()
 		{
+			const Json project = call("project.get");
 			Json all = Json::array();
 			for (const int64_t id : {vox, keys})
 				for (const char* kind : {"audioEvents", "audioParts", "midiParts", "patterns"})
-					all.push_back(itemsOn(kind, id));
-			const Json project = call("project.get");
+					all.push_back(itemsOn(project, kind, id));
 			for (const Json& each : project.at("tracks"))
 				if (each.at("id") == vox || each.at("id") == keys)
 					all.push_back({each.at("versions"), each.at("activeVersion")});
