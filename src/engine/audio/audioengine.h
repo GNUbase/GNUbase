@@ -5,6 +5,7 @@
 #include "engine/audio/automation.h"
 #include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/headtracking.h"
 #include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
@@ -130,6 +131,8 @@ namespace gnubase::engine
 		void setStopAfterPunchOut(bool stop);
 		// Command thread: the synchronization setup, for its user setting.
 		SyncOutput& syncSetup() { return m_sync; }
+		// Head tracking, for its user settings and the decoder.
+		HeadTracking& headTracking() { return m_headTracking; }
 		// Command thread: Ableton Link, for its user settings and tests.
 		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
@@ -1280,6 +1283,7 @@ namespace gnubase::engine
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
 		ControlRoom m_controlRoom{m_settings};
+		HeadTracking m_headTracking{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
