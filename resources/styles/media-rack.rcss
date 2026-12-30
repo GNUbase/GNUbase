@@ -47,6 +47,67 @@
 	flex: 1 0 96dp;
 }
 
+/* The logical filter (reference manual pp. 791-793): filter lines instead of the attribute lists, each with what it
+   looks at, how it compares it and the value, and the upper limit of in range. */
+.media-rack .media-logical
+{
+	display: none;
+}
+
+.page-library.logical .media-logical
+{
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 auto;
+	max-height: 50%;
+	overflow-y: auto;
+	gap: 4dp;
+	padding: 0 6dp 4dp 6dp;
+}
+
+/* Logical and Attribute are the two ways of filtering (p. 791). */
+.page-library.logical .media-filters .media-filter
+{
+	display: none;
+}
+
+/* A line of the logical filter: what it looks at and how above, the value with the line's buttons below, which fits
+   the rack's narrow window. */
+.media-logical-line
+{
+	display: flex;
+	flex-direction: column;
+	gap: 4dp;
+}
+
+.media-logical-head, .media-logical-values
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+}
+
+.media-logical-line select, .media-logical-line input
+{
+	flex: 1;
+	min-width: 0;
+}
+
+.media-logical-line .media-logical-to
+{
+	display: none;
+}
+
+.media-logical-line.range .media-logical-to
+{
+	display: block;
+}
+
+.media-logical-line button
+{
+	flex-shrink: 0;
+}
+
 #media-level
 {
 	flex: 1;

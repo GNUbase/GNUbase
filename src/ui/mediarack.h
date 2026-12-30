@@ -92,6 +92,17 @@ namespace gnubase::ui
 		};
 
 	private:
+		// A line of the logical filter (reference manual pp. 791-793): the attribute it looks at, or every one of them
+		// for Any Attribute, one of the operators in mediarack.cpp, and the value with which it compares it, with a
+		// second one for inRange.
+		struct LogicalCondition
+		{
+			std::string attribute; // empty: any attribute
+			std::string op = "contains";
+			std::string value;
+			std::string to;
+		};
+
 		// Where the rack is: a page, and the folder the Library or Browser page shows (empty for all of the library or
 		// the folders to start from), with the name the user knows it by and the media type a preset page shows.
 		struct Place
@@ -116,6 +127,13 @@ namespace gnubase::ui
 		void ask(const std::string& command, const engine::Json& parameters,
 			std::function<void(const engine::Json& value)> show);
 		void showSearch(const engine::Json& found);
+		// The attributes a filter line can name, as mediaLibrary.get lists them (reference manual pp. 793-800).
+		void loadAttributes();
+		// Builds the logical filter's lines, and fills in what they show.
+		void showLogical();
+		void fillLogical();
+		// The logical filter's lines as mediaLibrary.search takes them: those that the user filled in.
+		engine::Json logicalFilter() const;
 		void showFolder(const engine::Json& folder);
 		void showPlugins(const engine::Json& plugins);
 		void showFavorites(const engine::Json& library);
@@ -158,15 +176,18 @@ namespace gnubase::ui
 		Place m_place;
 		std::vector<Place> m_back;
 		std::string m_search;
-		std::string m_type;                           // the media type shown, empty for all
-		std::map<std::string, std::string> m_filters; // the attribute filter: values by attribute
-		std::vector<MediaItem> m_items;               // the rows
-		std::vector<MediaItem> m_favorites;           // the tiles of the Favorites page
-		MediaItem m_shownFolder;                      // whether the folder that the File Browser shows is scanned
-		std::string m_menuFolder;                     // the favorite whose menu is open
-		uint64_t m_asked = 0;                         // counts the queries, so that only the last one's answer shows
-		std::string m_previewing;                     // the file that plays
-		bool m_localPreview = true;                   // Space previews (transport.playbackToggleLocalPreview)
+		std::string m_type;                                // the media type shown, empty for all
+		std::map<std::string, std::string> m_filters;      // the attribute filter: values by attribute
+		engine::Json m_attributes = engine::Json::array(); // what a filter line can name, from mediaLibrary.get
+		std::vector<LogicalCondition> m_logical{{}};       // the logical filter's lines, at least one
+		bool m_logicalOn = false;                          // Logical, where the attribute lists don't filter
+		std::vector<MediaItem> m_items;                    // the rows
+		std::vector<MediaItem> m_favorites;                // the tiles of the Favorites page
+		MediaItem m_shownFolder;                           // whether the folder that the File Browser shows is scanned
+		std::string m_menuFolder;                          // the favorite whose menu is open
+		uint64_t m_asked = 0;       // counts the queries, so that only the last one's answer shows
+		std::string m_previewing;   // the file that plays
+		bool m_localPreview = true; // Space previews (transport.playbackToggleLocalPreview)
 		bool m_loop = false;
 		bool m_autoPlay = false;
 		bool m_waitForPlay = false; // Wait for Project Play (p. 784)

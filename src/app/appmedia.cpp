@@ -275,6 +275,23 @@ namespace gnubase::app
 
 	void AppUi::editMediaAttributes(const std::vector<ui::MediaItem>& items)
 	{
+		// The user's own attributes are the dialog's too, so the library names them with their types (reference
+		// manual p. 800).
+		m_binding.send("mediaLibrary.get", Json::object(),
+			[this, items](const engine::Result& result)
+			{
+				std::string users;
+				if (result.ok())
+					for (const Json& attribute : result.value.value("attributes", Json::array()))
+						if (attribute.value("group", std::string()) == "user")
+							users += (users.empty() ? "" : ";") + attribute.at("name").get<std::string>() + ":" +
+								attribute.at("type").get<std::string>();
+				showMediaAttributes(items, users);
+			});
+	}
+
+	void AppUi::showMediaAttributes(const std::vector<ui::MediaItem>& items, const std::string& users)
+	{
 		std::string files;
 		std::set<std::string> names;
 		for (const ui::MediaItem& item : items)
@@ -285,7 +302,15 @@ namespace gnubase::app
 		}
 		// The values that all the files share, and the names of those that differ. The prefix keeps them apart from the
 		// dialog's own attributes: a style would change how it looks.
-		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
+		const auto text = [](const Json& value) -> std::string
+		{
+			if (value.is_string())
+				return value.get<std::string>();
+			if (value.is_boolean())
+				return value.get<bool>() ? "yes" : "no";
+			return ui::widgets::format(value.get<float>());
+		};
+		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}, {"user-attributes", users}};
 		std::string different;
 		for (const std::string& name : names)
 		{
@@ -294,8 +319,7 @@ namespace gnubase::app
 					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
 				different += (different.empty() ? "" : ",") + name;
 			else
-				attributes.emplace_back("value-" + name,
-					first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
+				attributes.emplace_back("value-" + name, text(first));
 		}
 		attributes.emplace_back("different", different);
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaAttributes.get());

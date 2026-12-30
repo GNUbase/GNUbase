@@ -48,12 +48,50 @@
 	</style>
 	<script>
 		MediaAttributes = {names = {"category", "subCategory", "style", "subStyle", "character", "key", "tempo", "rating",
-			"author", "comment"}}
+			"author", "comment"}, user = {}}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
 		local function field(document, name)
 			return document:GetElementById("media-attribute-" .. name)
+		end
+		local function message(document, text)
+			document:GetElementById("media-attributes-message").inner_rml = escape(text)
+		end
+		-- The attributes the user defined have rows of their own (reference manual p. 800): text, a number, or yes and
+		-- no. Their names and types come as name:type, separated by semicolons.
+		function MediaAttributes.openUser(document)
+			MediaAttributes.user = {}
+			MediaAttributes.beforeUser = {}
+			local rows = {}
+			for name, kind in tostring(document:GetAttribute("user-attributes") or ""):gmatch("([^:;]+):([^;]+)") do
+				local index = #MediaAttributes.user + 1
+				MediaAttributes.user[index] = {name = name, kind = kind}
+				local id = "media-user-" .. index
+				local control
+				if kind == "boolean" then
+					control = '<select id="' .. id .. '"><option value=""></option>' .. '<option value="yes">' ..
+						gnubase.ui.translate{id = "mediaAttributes.yes"} .. '</option>' .. '<option value="no">' ..
+						gnubase.ui.translate{id = "mediaAttributes.no"} .. '</option></select>'
+				else
+					control = '<input type="text" id="' .. id .. '"/>'
+				end
+				rows[#rows + 1] = '<div class="row"><label for="' .. id .. '" data-i18n-user="">' .. escape(name) ..
+					'</label>' .. control .. '</div>'
+			end
+			document:GetElementById("media-attributes-user").inner_rml = table.concat(rows)
+			local different = {}
+			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^,]+") do different[name] = true end
+			for index, attribute in ipairs(MediaAttributes.user) do
+				local value = document:GetAttribute("value-" .. attribute.name)
+				value = value and tostring(value) or ""
+				local element = document:GetElementById("media-user-" .. index)
+				element:SetAttribute("value", value)
+				if different[attribute.name] then
+					element:SetAttribute("placeholder", gnubase.ui.translate{id = "mediaAttributes.different"})
+				end
+				MediaAttributes.beforeUser[index] = value
+			end
 		end
 		function MediaAttributes.open(document)
 			MediaAttributes.before = {}
@@ -64,11 +102,43 @@
 				MediaAttributes.before[name] = value
 			end
 			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^,]+") do
-				if name ~= "rating" then
+				if name ~= "rating" and field(document, name) then
 					field(document, name):SetAttribute("placeholder",
 						gnubase.ui.translate{id="mediaAttributes.different"})
 				end
 			end
+			MediaAttributes.openUser(document)
+		end
+		-- The values of the user's own attributes that the user changed.
+		function MediaAttributes.userValues(document)
+			local user = {}
+			for index, attribute in ipairs(MediaAttributes.user) do
+				local element = document:GetElementById("media-user-" .. index)
+				local value = element and tostring(element:GetAttribute("value") or "") or ""
+				if value ~= MediaAttributes.beforeUser[index] then
+					if attribute.kind == "boolean" then
+						if value == "yes" then
+							user[attribute.name] = true
+						elseif value == "no" then
+							user[attribute.name] = false
+						else
+							user[attribute.name] = ""
+						end
+					elseif attribute.kind == "number" then
+						if value == "" then
+							user[attribute.name] = ""
+						elseif tonumber(value) then
+							user[attribute.name] = tonumber(value)
+						else
+							message(document, gnubase.ui.translate{id = "mediaAttributes.badNumber"})
+							return nil
+						end
+					else
+						user[attribute.name] = value
+					end
+				end
+			end
+			return user
 		end
 		function MediaAttributes.save(document)
 			local attributes, any = {}, false
@@ -79,8 +149,7 @@
 					if value ~= "" and (name == "tempo" or name == "rating") then
 						value = tonumber(value)
 						if not value then
-							document:GetElementById("media-attributes-message").inner_rml =
-								escape(gnubase.ui.translate{id="mediaAttributes.badTempo"})
+							message(document, gnubase.ui.translate{id="mediaAttributes.badTempo"})
 							return
 						end
 						if name == "rating" then value = math.tointeger(value) end
@@ -88,13 +157,19 @@
 					attributes[name] = value
 				end
 			end
+			local user = MediaAttributes.userValues(document)
+			if not user then
+				return
+			end
+			for _ in pairs(user) do any = true end
 			if any then
 				local files = {}
 				for file in document:GetAttribute("files"):gmatch("[^\n]+") do files[#files + 1] = file end
-				local ok, message = pcall(gnubase.mediaLibrary.setAttributes, {files = files, attributes = attributes})
+				local ok, failed = pcall(gnubase.mediaLibrary.setAttributes,
+					{files = files, attributes = attributes, user = user})
 				if not ok then
 					document:GetElementById("media-attributes-message").inner_rml =
-						'<span data-i18n-user="">' .. escape(message) .. "</span>"
+						'<span data-i18n-user="">' .. escape(failed) .. "</span>"
 					return
 				end
 			end
@@ -133,6 +208,7 @@
 			<input type="text" id="media-attribute-author"/></div>
 		<div class="row"><label for="media-attribute-comment" data-i18n="instrumentPresets.comment"/>
 			<input type="text" id="media-attribute-comment"/></div>
+		<div id="media-attributes-user"/>
 		<div id="media-attributes-message"/>
 		<div class="row buttons">
 			<button result="cancel" data-i18n="common.cancel"/>

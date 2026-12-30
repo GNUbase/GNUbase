@@ -411,6 +411,9 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 		{{"files", {f.path("Bass.wav"), f.path("Drums.wav")}}, {"attributes", {{"style", style}}}});
 	f.app.call("mediaLibrary.setAttributes",
 		{{"files", {f.path("Drums.wav")}}, {"attributes", {{"category", "Drums"}, {"comment", "old"}}}});
+	// The user's own attributes have rows of their own in the dialog (reference manual p. 800).
+	f.app.call("mediaLibrary.addUserAttribute", {{"name", "Mood"}, {"type", "text"}});
+	f.app.call("mediaLibrary.addUserAttribute", {{"name", "Loop"}, {"type", "boolean"}});
 	f.openFavorite();
 	f.click(f.row("Bass.wav"));
 	f.click(f.row("Drums.wav"), 1, ui::MouseButton::Left, {"ctrl"});
@@ -422,6 +425,13 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	CHECK(value("comment") == "old");
 	CHECK(value("style") == style);
 	CHECK(value("category").empty()); // the files' differ
+	// A text attribute is a field, a yes-and-no one a list.
+	REQUIRE(f.wait("#media-user-1"));
+	f.click("#media-user-1");
+	f.app.ui().text(std::nullopt, "calm");
+	f.click("#media-user-2");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-user-2");
 	f.click("#media-attribute-tempo");
 	f.app.ui().text(std::nullopt, "fast");
 	f.click("#media-attributes-save");
@@ -433,9 +443,11 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	const Json files = f.app.call("mediaLibrary.search", {{"text", "old"}}).at("files");
 	REQUIRE(files.size() == 2);
 	CHECK(files[0].at("attributes") ==
-		Json{{"category", "Bass"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}});
+		Json{{"category", "Bass"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}, {"Mood", "calm"},
+			{"Loop", true}});
 	CHECK(files[1].at("attributes") ==
-		Json{{"category", "Drums"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}});
+		Json{{"category", "Drums"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}, {"Mood", "calm"},
+			{"Loop", true}});
 	CHECK(f.app.waitUntil(
 		[&f] { return f.elements("#media-list listitem span.detail")[1].at("text") == "2 s, 120.5 BPM"; }));
 }
@@ -1518,4 +1530,123 @@ TEST_CASE("an effect dropped over the track list under a minimized mixer window 
 	f.dropAt(effectName, {"", 0, inProject});
 	REQUIRE(f.app.waitUntil([&] { return f.project().at("tracks").size() == tracks + 1; }));
 	CHECK(f.insertsOf(audio).empty());
+}
+
+TEST_CASE("the media rack filters its results with logical filter lines", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Drums.wav")}}, {"attributes", {{"category", "Drums"}, {"rating", 5}}}});
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Bass.wav")}}, {"attributes", {{"category", "Bass"}, {"rating", 3}}}});
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// A line's drop-down list, by the place of its option: the first click opens the list, the last one commits.
+	const auto choose = [&f](const std::string& id, int place)
+	{
+		f.click(id);
+		for (int i = 0; i < place; ++i)
+			f.app.ui().key(std::nullopt, "Down");
+		f.click(id);
+	};
+
+	// Logical puts filter lines in place of the attribute lists (reference manual pp. 791-793).
+	REQUIRE(f.wait("#media-logical-toggle"));
+	f.click("#media-logical-toggle");
+	REQUIRE(f.wait("#media-logical-value-0"));
+	CHECK(f.elements("#media-filter-category").empty());
+
+	// A line of Any Attribute that contains a word: the name or one of the attributes.
+	f.click("#media-logical-value-0");
+	f.app.ui().text(std::nullopt, "drum");
+	CHECK(f.shows({"Drums.wav"}));
+	f.click("#media-logical-value-0");
+	f.app.ui().key(std::nullopt, "Ctrl+A");
+	f.app.ui().text(std::nullopt, "bass");
+	CHECK(f.shows({"Bass.wav"}));
+
+	// Another line, of the rating at least 4, which every file must fit too: Bass.wav's rating is 3.
+	f.click("#media-logical-add-0");
+	REQUIRE(f.wait("#media-logical-value-1"));
+	choose("#media-logical-attribute-1", 13); // Any Attribute, Name, Media Type, ..., Rating
+	choose("#media-logical-operator-1", 4);   // contains, matchesWords, omits, equals, atLeast
+	f.click("#media-logical-value-1");
+	f.app.ui().text(std::nullopt, "4");
+	CHECK(f.app.waitUntil([&f] { return f.rows().empty(); }));
+
+	// Without the Bass line, the rating leaves Drums.wav.
+	f.click("#media-logical-remove-0");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-logical-attribute-0").size() == 1; }));
+	CHECK(f.shows({"Drums.wav"}));
+
+	// in range compares two numbers, and the line shows its upper limit only then.
+	f.click("#media-logical-add-0");
+	REQUIRE(f.wait("#media-logical-attribute-1"));
+	CHECK(f.elements("#media-logical-to-1").empty());
+	choose("#media-logical-attribute-1", 13);
+	choose("#media-logical-operator-1", 6); // inRange
+	REQUIRE(f.wait("#media-logical-to-1"));
+	f.click("#media-logical-value-1");
+	f.app.ui().text(std::nullopt, "4");
+	f.click("#media-logical-to-1");
+	f.app.ui().text(std::nullopt, "5");
+	CHECK(f.shows({"Drums.wav"}));
+
+	// Reset Filter goes back to the attribute lists and to every file.
+	f.click("#media-filter-reset");
+	REQUIRE(f.wait("#media-filter-category"));
+	CHECK(f.elements("#media-logical-value-0").empty());
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+}
+
+TEST_CASE("the media rack filters by the attributes the user defined", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// An attribute of the user's own joins those a filter line shows (reference manual p. 800).
+	REQUIRE(f.app.call("mediaLibrary.addUserAttribute", {{"name", "Mood"}, {"type", "text"}}).contains("attribute"));
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Groove.mid")}}, {"user", {{"Mood", "calm"}}}});
+	f.click("#media-logical-toggle");
+	REQUIRE(f.wait("#media-logical-attribute-0"));
+	const auto options = [&f]
+	{
+		const Json shown = f.elements("#media-logical-attribute-0");
+		return shown.empty() ? Json::array() : shown.at(0).at("options");
+	};
+	REQUIRE(f.app.waitUntil(
+		[&options]
+		{
+			const Json all = options();
+			return std::any_of(all.begin(), all.end(), [](const Json& option) { return option.at("value") == "Mood"; });
+		}));
+	const Json all = options();
+	const auto place =
+		std::find_if(all.begin(), all.end(), [](const Json& option) { return option.at("value") == "Mood"; });
+	f.click("#media-logical-attribute-0");
+	for (auto at = all.begin(); at != place; ++at)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-logical-attribute-0");
+	f.click("#media-logical-value-0");
+	f.app.ui().text(std::nullopt, "calm");
+	CHECK(f.shows({"Groove.mid"}));
+
+	// Taking the attribute away takes it out of the list, and the line then fits every file.
+	REQUIRE(f.app.call("mediaLibrary.removeUserAttribute", {{"name", "Mood"}}).is_object());
+	CHECK(f.app.waitUntil(
+		[&options]
+		{
+			const Json others = options();
+			return std::none_of(
+				others.begin(), others.end(), [](const Json& option) { return option.at("value") == "Mood"; });
+		}));
+	CHECK(f.app.waitUntil([&f] { return f.rows().empty(); }));
+
+	// Reset Filter goes back to every file.
+	f.click("#media-filter-reset");
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
 }

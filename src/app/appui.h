@@ -514,6 +514,8 @@ namespace gnubase::app
 		void dropMedia(const std::vector<ui::MediaItem>& items, float x, float y);
 		void addMediaPlugin(const ui::MediaItem& item);
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// The dialog itself, after the library named the user's own attributes.
+		void showMediaAttributes(const std::vector<ui::MediaItem>& items, const std::string& users);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
