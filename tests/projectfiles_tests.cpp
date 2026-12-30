@@ -42,6 +42,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -2539,6 +2540,13 @@ TEST_CASE("the user hears why a recording failed, also when quitting ends it (#3
 	}
 	SECTION("before it quits")
 	{
+		// Something is recorded, and the UI hears nothing of it yet, as it doesn't step here.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (app.call("transport.get").at("position").get<int64_t>() < 4800)
+		{
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		app.shell().requestQuit();
 		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
 		CHECK_THAT(errorShown(app), ContainsSubstring("can't create the record folder"));
@@ -2714,10 +2722,13 @@ TEST_CASE("a quit question cancelled before the engine answered its second look 
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
 	app.ui().close(std::nullopt, false);
+	REQUIRE(app.waitUntil([&binding] { return binding.waiting("recording.finish") != 0; }));
+	holder.send("test.hold");
+	holds.release(1); // no recording runs
 	REQUIRE(app.waitUntil([&binding] { return binding.waiting("project.revision") != 0; }));
 	holder.send("test.hold");
-	holds.release(1);
-	REQUIRE(holds.waitEntered(2));
+	holds.release(2);
+	REQUIRE(holds.waitEntered(3));
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
 
 	// Cancel before the engine answered, and quit again, as dialog.lua's test does at once (#1454): the request asks
@@ -2727,7 +2738,7 @@ TEST_CASE("a quit question cancelled before the engine answered its second look 
 	app.ui().close(std::nullopt, true);
 	for (int i = 0; i < 5; ++i)
 		app.shell().step(std::chrono::milliseconds(0));
-	holds.release(2);
+	holds.release(3);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
 	click(app, "#discard-changes");
 	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
@@ -2862,9 +2873,13 @@ namespace
 	// Lets the shell run what it posted and the engine answered before, as the waiting tests above do.
 	void settle(test::UiApp& app)
 	{
-		app.call("project.revision"); // after the engine answered whatever the UI asked
-		for (int i = 0; i < 5; ++i)
-			app.shell().step(std::chrono::milliseconds(0));
+		// Twice, as the unsaved changes question sends recording.finish first and project.revision once it is answered.
+		for (int round = 0; round < 2; ++round)
+		{
+			app.call("project.revision"); // after the engine answered whatever the UI asked
+			for (int i = 0; i < 5; ++i)
+				app.shell().step(std::chrono::milliseconds(0));
+		}
 	}
 }
 
@@ -3138,6 +3153,7 @@ TEST_CASE("the dialogs that wait open in the order they came", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	app.keys().run("file.open", Json::object(), app.main(), nullptr);
 	answer(app, {file});
+	settle(app); // the question comes once a recording would have ended
 	app.keys().run("file.saveAs", Json::object(), app.main(), nullptr);
 	answer(app, {notFolder / "Other.dawproject"});
 	settle(app);
