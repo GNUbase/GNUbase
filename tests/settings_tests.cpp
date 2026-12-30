@@ -245,7 +245,7 @@ TEST_CASE("a file is replaced only by one that reached the disk", "[unit]")
 	CHECK_FALSE(fs::exists(temporary));
 
 	// A temporary file that can be renamed but not flushed (#3287).
-#if defined(_WIN32)
+#ifdef _WIN32
 	writeText(temporary, "unflushed");
 	fs::permissions(temporary, fs::perms::owner_write, fs::perm_options::remove); // flushing needs write access
 	CHECK_THROWS_AS(files::replaceDurably(temporary, file), std::system_error);
