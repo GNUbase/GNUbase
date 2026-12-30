@@ -394,20 +394,24 @@ namespace gnubase::ui
 	{
 		if (listening == m_documentListening)
 			return;
-		Rml::ElementDocument* document = GetOwnerDocument();
-		if (document == nullptr)
-			return;
-		m_documentListening = listening;
 		if (listening)
 		{
-			document->AddEventListener(Rml::EventId::Mousemove, &m_listener, true);
-			document->AddEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			Rml::ElementDocument* document = GetOwnerDocument();
+			if (document == nullptr)
+				return;
+			m_document = document->GetObserverPtr();
+			m_documentListening = true;
+			m_document->AddEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			m_document->AddEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			return;
 		}
-		else
+		m_documentListening = false;
+		if (m_document)
 		{
-			document->RemoveEventListener(Rml::EventId::Mousemove, &m_listener, true);
-			document->RemoveEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			m_document->RemoveEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			m_document->RemoveEventListener(Rml::EventId::Mouseup, &m_listener, true);
 		}
+		m_document.reset();
 	}
 
 	void PannerView::show(const PannerState& state)

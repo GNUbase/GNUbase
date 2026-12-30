@@ -139,8 +139,9 @@ namespace gnubase::ui
 		bool m_relative = false; // move by the mouse's delta from the press, as Jump to Positioning Handle does
 		bool m_jump = false;     // Ctrl/Cmd+Alt/Opt+Shift: the modifiers don't restrict the drag
 		bool m_documentListening = false;
-		Rml::Vector2<double> m_at;         // the source's displayed coordinates when the drag started
-		Rml::Vector2<double> m_startMouse; // the mouse's room coordinates when the drag started
+		Rml::ObserverPtr<Rml::Element> m_document; // where the middle-button drag listens, while it is out
+		Rml::Vector2<double> m_at;                 // the source's displayed coordinates when the drag started
+		Rml::Vector2<double> m_startMouse;         // the mouse's room coordinates when the drag started
 		double m_hidden = 0.0;   // what a middle-button drag changes: height in the top view, front in the rear view
 		double m_roomLeft = 0.0; // the room's area within the view, in fractions across and down
 		double m_roomRight = 1.0;

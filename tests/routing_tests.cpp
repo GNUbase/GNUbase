@@ -385,6 +385,9 @@ TEST_CASE("a channel without the surround panner gives its linked send the defau
 	SurroundSend mixer(true);
 	mixer.render(3000);
 	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, front -1
+	// Speaker states saved on the channel stay off the send once the channel has no surround panner.
+	mixer.set({{"speakerStates", {{"L", {{"mute", true}}}}}});
+	CHECK(channel(mixer.client, mixer.track).at("speakerStates").contains("L"));
 	const Json busses = run(mixer.client, "project.get").at("busses");
 	ObjectId stereo = 0;
 	for (const Json& bus : busses)

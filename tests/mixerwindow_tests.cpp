@@ -7472,6 +7472,37 @@ TEST_CASE("a send into a surround channel has the surround panner's miniature an
 	REQUIRE(app.waitUntil([&] { return !element(app, panner, ".panner-controls").at("visible").get<bool>(); }));
 }
 
+TEST_CASE("removing a send's panner miniature during a middle-button drag leaves nothing behind", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added stereo = addTrack(app, "effect", "Stereo");
+	const uint64_t hall = app.call("track.add", {{"type", "effect"}, {"name", "Hall"}, {"format", "5.1"}})
+							  .at("channel")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	app.call("channel.set",
+		{{"channel", guitar.channel}, {"sends", {{{"send", 2}, {"destination", hall}, {"linkPan", false}}}}});
+	showSection(app, window, guitar.channel, "sends");
+	const std::string section = strip(guitar.channel) + " [section=sends]";
+	click(app, window, section + " [control=sendPanning]");
+	const std::string view = section + " [send-pan='2'] panner.send-panner-view";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, view + " .panner-handle").size() == 1; }));
+	app.ui().move(window, {view, 0, std::nullopt}); // scrolls it into view
+	const Json box = element(app, window, view).at("box");
+	const int x = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
+	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	app.ui().press(window, {"", 0, ui::Point{x, y}}, ui::MouseButton::Middle, {});
+	app.call("channel.set", {{"channel", guitar.channel}, {"sends", {{{"send", 2}, {"destination", stereo.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, view).empty(); }));
+	app.ui().move(window, {"", 0, ui::Point{x + 40, y + 20}}, {});
+	app.ui().release(window, {"", 0, ui::Point{x + 40, y + 20}}, ui::MouseButton::Middle, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(channelJson(app, guitar.channel).at("sends").at(1).at("destination") == Json(stereo.channel));
+}
+
 TEST_CASE("a cue send into a surround cue mix has the surround panner's miniature and window", "[ui]")
 {
 	test::UiApp app({1200, 900});

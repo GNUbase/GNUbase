@@ -3458,6 +3458,8 @@ namespace gnubase::engine
 				if (item.contains("speakerStates") && !followsPan)
 					settings["speakerStates"] = item.at("speakerStates");
 				readSendPanning(send, settings);
+				if (absolute && item.contains("speakerStates") && !followsPan)
+					send.speakers = after.sends[index].speakers;
 			}
 		}
 

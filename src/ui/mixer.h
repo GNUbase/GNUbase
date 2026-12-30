@@ -155,7 +155,7 @@ namespace gnubase::ui
 		// Edit Channel Settings (reference manual p. 500): open the channel settings window for the track's channel.
 		std::function<void(uint64_t track)> editChannel;
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
-		// channel.
+		// channel, a send or a cue send.
 		std::function<void(const PannerSource& source)> openPanner;
 		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
 		// the plug-in in the slot.

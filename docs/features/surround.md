@@ -59,9 +59,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   destination adds it directly; sends from wider channels are converted as before. Its destination's speakers are
   soloed, muted and disabled on their own, in its `speakerStates` (p. 829). A linked send panner follows the channel's
   pan values, surround settings, speaker states and bypass; a channel without the surround panner gives its linked sends
-  only its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format converter
-  in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. Changes glide over 5 ms, kept
-  across graph rebuilds.
+  only its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format
+  converter in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. The pan and the
+  surround settings glide over 5 ms, kept across graph rebuilds.
 - **Object Mode** (pp. 853-854). A channel whose track is the source track of an ADM object has the Object Mode's
   settings in the same `surround` object: `objectZones`, the active speaker zones (at least one of `front`, `rear`,
   `left` and `right`; all by default), which name the four walls of the room as seen from above; `speakerSnap` (default
@@ -262,19 +262,21 @@ an insert effect, and remote control of a 360-degree video player (pp. 858-869);
   Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
   the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
   zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
-  on and the panel leaving Object Mode when the object is removed; a send's and a cue send's miniature, there only with a
-  surround destination, a drag in it that changes the send alone in one undo step, and the window for the send: its
-  name, its own speaker buttons and settings, Reset, no Bypass, following the channel and its automation unchanged while
-  linked, and empty once the destination is stereo or the cue mix is gone.
+  on and the panel leaving Object Mode when the object is removed; a send's and a cue send's miniature, there only with
+  a surround destination, a drag in it that changes the send alone in one undo step, a miniature removed during a
+  middle-button drag, and the window for the send: its name, its own speaker buttons and settings, Reset, no Bypass,
+  following the channel and its automation unchanged while linked, and empty once the destination is stereo or the cue
+  mix is gone.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, the active zone squares in Object Mode, and the section unavailable where the
   channel has no surround panner.
 - `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination (C, Ls and L), saved, loaded, undone and
   refused out of range, unknown surround fields refused by the schema, and `sendPannerFor`'s choices; linked sends
   following the channel's room position, front automation and bypass, a channel without the surround panner giving them
-  the default surround settings after its output changes and in a new session, the send schemas taking only the panner
-  fields, a send's surround change gliding over 5 ms, and a send's own soloed, muted and disabled speakers, saved,
-  undone and refused while linked, when it has its channel's. `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix
-  at Ls then L with its own surround settings, the project round-trip, undo and refused values, unknown surround fields
-  refused, pan and surround changes gliding over 5 ms, and a muted speaker. `tests/linkgroups_tests.cpp`: a send's
-  speaker states going on to a linked channel's send.
+  the default surround settings after its output changes and in a new session, also with speaker states saved on the
+  channel, the send schemas taking only the panner fields, a send's surround change gliding over 5 ms, and a send's own
+  soloed, muted and disabled speakers, saved, undone and refused while linked, when it has its channel's.
+  `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix at Ls then L with its own surround settings, the
+  project round-trip, undo and refused values, unknown surround fields refused, pan and surround changes gliding over 5
+  ms, and a muted speaker. `tests/linkgroups_tests.cpp`: a send's speaker states going on to a linked channel's send, or
+  the whole state with `absolute`.

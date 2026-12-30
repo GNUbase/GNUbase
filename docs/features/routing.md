@@ -558,7 +558,7 @@ release and belong to milestone M19.
   selection, for one and two selected channels, in one undo step. `tests/channelsettings_tests.cpp`: the section in the
   Channel Settings window switching a slot.
 - `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel, the pans by as much as they moved,
-  stopping at 1, or as they are with `absolute`, a linked send panner keeping its settings until the command unlinks it,
-  one undo step and `linked` false. `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination placing a
-  mono send at C, Ls and L as its pan and front change, saved, loaded and refused out of range, and `sendPannerFor`'s
-  choices for room destinations and Ambisonics.
+  stopping at 1, or as they are with `absolute`, the whole speaker states with `absolute`, a linked send panner keeping
+  its settings until the command unlinks it, one undo step and `linked` false. `tests/routing_tests.cpp`: a send's
+  surround panner on a 5.1 destination placing a mono send at C, Ls and L as its pan and front change, saved, loaded and
+  refused out of range, and `sendPannerFor`'s choices for room destinations and Ambisonics.

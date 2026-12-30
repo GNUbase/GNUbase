@@ -339,7 +339,7 @@ namespace gnubase::engine
 		double pan = 0.0;
 		Panner panner = Panner::None;
 		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
-		SpeakerStates speakers = {}; // that panner's speaker states, a linked send's from its channel
+		SpeakerStates speakers = {}; // that panner's speaker states
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

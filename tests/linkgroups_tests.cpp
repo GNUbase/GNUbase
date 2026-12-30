@@ -958,8 +958,11 @@ TEST_CASE("linked channels take a send panner's settings as given, except on a s
 	groupOf(run(client, "linkGroup.add", {{"channels", {a, b}}}));
 	const auto send = [&client](ObjectId channel, int number)
 	{ return channelJson(client, channel).at("sends").at(number - 1); };
-	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true)
-	{ run(client, "channel.set", {{"channel", channel}, {"sends", {fields}}, {"linked", linked}}); };
+	const auto set = [&client](ObjectId channel, const Json& fields, bool linked = true, bool absolute = false)
+	{
+		run(client, "channel.set",
+			{{"channel", channel}, {"sends", {fields}}, {"linked", linked}, {"absolute", absolute}});
+	};
 
 	// Send 2 of b follows b's pan, a's does not.
 	set(b, {{"send", 2}, {"linkPan", true}}, false);
@@ -973,6 +976,10 @@ TEST_CASE("linked channels take a send panner's settings as given, except on a s
 	CHECK(send(b, 1).at("speakerStates") == Json{{"Ls", muted}});
 	set(a, {{"send", 2}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
 	CHECK(!send(b, 2).contains("speakerStates"));
+	// With absolute, a linked send takes the whole state, not only the flags given.
+	set(b, {{"send", 1}, {"speakerStates", {{"C", {{"disabled", true}}}}}}, false);
+	set(a, {{"send", 1}, {"speakerStates", {{"Ls", {{"solo", true}, {"mute", false}}}}}}, true, true);
+	CHECK(send(b, 1).at("speakerStates") == Json{{"Ls", {{"solo", true}, {"mute", false}, {"disabled", false}}}});
 
 	// A send that follows its channel's pan keeps its settings, and takes the link switch.
 	set(a, {{"send", 2}, {"pan", -0.75}});
@@ -1166,6 +1173,11 @@ TEST_CASE("quickLink passes the cue sends on, which no group links (Q-Link, p. 4
 	// Only what the command gives goes on; with absolute as given.
 	change(a, {{"cue", 2}, {"level", -3.0}}, {{"quickLink", {b}}, {"absolute", true}});
 	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", false}, {"level", -3.0}, {"pan", 0.5}, {"preFader", false}});
+	// Surround settings and speaker states go on as given.
+	change(a, {{"cue", 2}, {"surround", {{"front", -1.0}}}, {"speakerStates", {{"Ls", {{"mute", true}}}}}},
+		{{"quickLink", {b}}});
+	CHECK(cue(b, 2).at("surround").at("front") == -1.0);
+	CHECK(cue(b, 2).at("speakerStates") == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
 	// A group doesn't link them.
 	run(client, "linkGroup.add", {{"channels", {a, b}}, {"sends", true}});
 	change(a, {{"cue", 2}, {"level", 0.0}});
