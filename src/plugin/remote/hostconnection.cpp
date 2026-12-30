@@ -244,7 +244,7 @@ namespace gnubase::plugin::remote
 			{
 				Reader replyReader(message.body);
 				reply.ok = replyReader.u8() != 0;
-				reply.error = replyReader.string();
+				reply.error = replyReader.text(g_maxErrorText);
 				if (!replyReader.ok())
 					reply = {false, "the plugin host sent an invalid reply", {}, false};
 				else
