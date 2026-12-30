@@ -686,9 +686,21 @@ TEST_CASE("plugin.set split routes a slot's stereo output to two mono channels",
 	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
 		Json{{"left", left.channel}, {"right", left.channel}});
 
+	// One side alone keeps the other, and its destination must be a mono channel too.
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"left", right.channel}}}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
+		Json{{"left", right.channel}, {"right", left.channel}});
+	run(client, "plugin.set", {{"slot", gain}, {"split", {{"right", right.channel}}}});
+	CHECK(run(client, "plugin.get", {{"slot", gain}}).at("slot").at("split") ==
+		Json{{"left", right.channel}, {"right", right.channel}});
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", stereo.channel}}}}),
+		ContainsSubstring("mono"));
+
 	// Off again with null.
 	run(client, "plugin.set", {{"slot", gain}, {"split", nullptr}});
 	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("split"));
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"right", right.channel}}}}),
+		ContainsSubstring("both left and right"));
 
 	// A loop through another slot's split is refused, whichever end is set last: a mono source whose slot splits to a
 	// mono group that plays into an effect channel whose own slot splits back to the source.

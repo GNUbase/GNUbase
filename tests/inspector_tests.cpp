@@ -2000,6 +2000,18 @@ TEST_CASE(
 		[&] { return listed()[0].at("split") == Json{{"left", rightChannel}, {"right", leftChannel}}; }));
 	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, leftSelect) == "Right"; }));
 
+	// A choice keeps the other side as the engine has it, also while that side's list still shows an older one: the
+	// engine changes the right side, and the choice for the left comes before the window has heard of it.
+	window.call("plugin.set", {{"slot", slot}, {"split", {{"right", rightChannel}}}});
+	Rml::Context& context = window.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select =
+				dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(leftSelect)))
+			select->SetValue(leftChannel.dump());
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("split").at("left") == leftChannel; }));
+	CHECK(listed()[0].at("split") == Json{{"left", leftChannel}, {"right", rightChannel}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, rightSelect) == "Right"; }));
+
 	// Turning the split off sends split null: the slot's own stereo output plays on its channel again.
 	window.click(toggle);
 	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));

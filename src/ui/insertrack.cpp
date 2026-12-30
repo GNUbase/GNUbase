@@ -1119,7 +1119,6 @@ namespace gnubase::ui
 		}
 		if (field == "split")
 		{
-			const Json* current = slotAt(*channel, static_cast<int>(index));
 			const std::string base = path[0] + "-" + path[1];
 			const auto selectValue = [box, &base](const char* side) -> std::string
 			{
@@ -1160,15 +1159,9 @@ namespace gnubase::ui
 			}
 			if (path.size() == 4 && (path[3] == "left" || path[3] == "right"))
 			{
-				const char* otherSide = path[3] == "left" ? "right" : "left";
-				std::string other = selectValue(otherSide);
-				if (other.empty() && current != nullptr && current->contains("split"))
-					other = current->at("split").at(otherSide).dump();
-				if (other.empty())
-					return;
+				// This side only: the other list may still show an older choice, and sending it would undo the newer.
 				Json split = Json::object();
 				split[path[3]] = std::stoull(event.GetParameter<Rml::String>("value", "0"));
-				split[otherSide] = std::stoull(other);
 				m_binding.send("plugin.set", {{"slot", slot}, {"split", std::move(split)}}, whenRefused());
 			}
 			return;

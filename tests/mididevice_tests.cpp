@@ -41,9 +41,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -230,10 +232,21 @@ namespace
 		for (const PortInfo& port : ports)
 		{
 			INFO("port " << port.id);
-			if (port.input)
-				CHECK(backend.openInput(port.id, inbox.receiver()) != nullptr);
-			else
-				CHECK(backend.openOutput(port.id) != nullptr);
+			try
+			{
+				const bool opened = port.input ? backend.openInput(port.id, inbox.receiver()) != nullptr
+											   : backend.openOutput(port.id) != nullptr;
+				CHECK(opened);
+			}
+			catch (const std::runtime_error& error)
+			{
+				// Ports of other programs, such as the other tests running now, may go once they are listed: only a
+				// port that is still there must open.
+				INFO(error.what());
+				const std::vector<PortInfo> now = backend.ports();
+				CHECK(std::none_of(now.begin(), now.end(), [&port](const PortInfo& each)
+					{ return each.id == port.id && each.input == port.input && each.device == port.device; }));
+			}
 		}
 		if (sendTo.empty())
 			return;
@@ -1582,7 +1595,16 @@ TEST_CASE("MIDI status bytes tell how long their message is", "[unit]")
 
 TEST_CASE("the MIDI backends of this build come with the dummy backend last", "[unit]")
 {
-	const std::vector<std::unique_ptr<Backend>> backends = makeBackends();
+	const auto environment = [](bool isolated)
+	{
+		return [isolated](const char* name) -> std::optional<std::filesystem::path>
+		{
+			if (isolated && std::string_view(name) == gnubase::midi::g_noSystemMidiVariable)
+				return "1";
+			return std::nullopt;
+		};
+	};
+	const std::vector<std::unique_ptr<Backend>> backends = makeBackends(environment(false));
 	REQUIRE(!backends.empty());
 	CHECK(backends.back()->name() == "dummy");
 #ifdef __linux__
@@ -1590,6 +1612,13 @@ TEST_CASE("the MIDI backends of this build come with the dummy backend last", "[
 	CHECK(backends[0]->name() == "alsa");
 	CHECK(backends[1]->name() == "jack");
 #endif
+
+	// Without the system's, as the engines of the tests run.
+	for (const auto& isolated : {makeBackends(environment(true)), makeBackends()})
+	{
+		REQUIRE(isolated.size() == 1);
+		CHECK(isolated[0]->name() == "dummy");
+	}
 }
 
 TEST_CASE("only inputs that belong to all MIDI inputs reach them", "[unit]")
