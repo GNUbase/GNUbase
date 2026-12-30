@@ -1215,7 +1215,7 @@ namespace gnubase::ui
 			if (status != "pitchBend" && status != "channelPressure")
 				rml += textInput("midiRemote.editor.number", "midi-prop-number", "number",
 					std::to_string(message.value("number", 0)));
-			if (messageChoice == "cc")
+			if (status == "cc")
 			{
 				std::vector<std::pair<std::string, std::string>> modes;
 				for (const char* mode :
@@ -1368,7 +1368,7 @@ namespace gnubase::ui
 				}
 			}
 			changes["message"] = {{"status", status}, {"channel", channel}, {"number", number},
-				{"valueMode", choice == "cc" ? value("#midi-prop-valueMode", "absolute") : std::string("absolute")},
+				{"valueMode", status == "cc" ? value("#midi-prop-valueMode", "absolute") : std::string("absolute")},
 				{"minimum", minimum}, {"maximum", maximum}};
 			const Rml::Element* transmit = find("#midi-prop-transmit");
 			changes["transmit"] = transmit != nullptr && transmit->HasAttribute("checked");
