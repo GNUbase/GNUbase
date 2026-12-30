@@ -37,7 +37,7 @@ if [ "${1:-}" = --wsl ]; then
 		git submodule sync -q && git submodule update -q --init --recursive &&
 		git submodule update -q --init --checkout ext/vst3sdk &&
 		git -C ext/vst3sdk submodule update -q --init base cmake pluginterfaces public.sdk &&
-		git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**"; } > "$source/build/ci-local/wsl.log" 2>&1; then
+		git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**"; } > "$source/build/ci-local/wsl.log" 2>&1; then
 		echo "Preparing the clone in WSL failed, see build/ci-local/wsl.log"
 		exit 1
 	fi
@@ -247,7 +247,7 @@ if git submodule status --recursive | grep -q '^+' || git submodule status | gre
 	git submodule update -q --init --recursive && git submodule update -q --init --checkout ext/vst3sdk &&
 		git -C ext/vst3sdk submodule update -q --init base cmake pluginterfaces public.sdk || exit 2
 fi
-git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**" || exit 2
+git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**" || exit 2
 # The Windows jobs build the working tree, so only a clean one marks HEAD as passed.
 clean=false
 [ -z "$(git status --porcelain --untracked-files=no)" ] && clean=true

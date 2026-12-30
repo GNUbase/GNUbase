@@ -508,7 +508,7 @@ namespace gnubase::ui
 				if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id) &&
 					info.id != engine::StripParameter::SurroundFront)
 				{
-					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
+					const char* key = engine::findSurroundField(info.id)->key;
 					surroundRow += engineKnob(std::string("surround.") + key, info.name,
 						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
 					if (!surroundRow.empty() && info.id % 3 == 2)
@@ -523,8 +523,7 @@ namespace gnubase::ui
 			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 				if (engine::isSurroundDecoder(info.id))
 				{
-					const engine::SurroundField& field =
-						engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront);
+					const engine::SurroundField& field = *engine::findSurroundField(info.id);
 					const std::string param = std::string("surround.") + field.key;
 					if (field.flag)
 					{
@@ -542,6 +541,8 @@ namespace gnubase::ui
 							label = "mixer.decoderFollowHead";
 						else if (key == "decoderHeadTracking")
 							label = "mixer.decoderHeadTracking";
+						else if (key == "decoderHeadphones")
+							label = "mixer.decoderHeadphones";
 						decoderRow += R"(<button type="toggle" class="toggle" data-i18n-user="" param=")" + param +
 							R"(" title=")" + encode(info.name) + R"(">)" + t(label) + "</button>";
 					}

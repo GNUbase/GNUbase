@@ -1355,8 +1355,7 @@ namespace gnubase::ui
 		Json surround = Json::object();
 		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
-				surround[engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key] =
-					info.defaultValue;
+				surround[engine::findSurroundField(info.id)->key] = info.defaultValue;
 		m_binding.send("channel.set", {{"channel", m_channel}, {"pan", 0.0}, {"surround", std::move(surround)}});
 	}
 
