@@ -160,6 +160,9 @@ button.media-tile
 listview.media-list
 {
 	flex: 1;
+	/* More columns can show than the rack's width holds: the rows scroll sideways to reach them, and the titles above
+	   them go with them (media-rack.md). */
+	overflow-x: auto;
 }
 
 .media-list listitem
@@ -188,15 +191,17 @@ listview.media-list
 	padding-right: 6dp;
 }
 
-.media-rack .media-filters, .media-rack .media-folders, #media-up, #media-scan, #media-rescan, .media-tiles,
-.media-previewer
+.media-rack .media-filters, .media-rack .media-folders, .media-rack .media-view, #media-up, #media-scan,
+#media-rescan, .media-tiles, .media-previewer, #media-columns-head
 {
 	display: none;
 }
 
 .page-library .media-filters, .page-browser .media-folders, .page-favorites .media-folders, .page-home .media-tiles,
 .page-presets .media-tiles, .page-favorites .media-tiles, .page-library .media-previewer,
-.page-browser .media-previewer, .page-trackPresets .media-previewer, .page-userPresets .media-previewer
+.page-browser .media-previewer, .page-trackPresets .media-previewer, .page-userPresets .media-previewer,
+.page-library .media-view, .page-browser .media-view, .page-library #media-columns-head,
+.page-browser #media-columns-head
 {
 	display: flex;
 }
@@ -206,27 +211,27 @@ listview.media-list
 	display: inline-block;
 }
 
-.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list,
-.page-home #media-columns-head, .page-favorites #media-columns-head, .page-presets #media-columns-head
+.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list
 {
 	display: none;
 }
 
 /* The result columns (reference manual p. 778): their titles above the rows, and a value in each row, in the same
-   order and as wide. */
+   order and as wide. A column is as wide as its values need, which leaves the default ones far less than the room they
+   had, so that they fit the rack's width beside a long file name; what more columns need is reached by scrolling. */
 .media-columns
 {
 	display: flex;
 	flex-shrink: 0;
 	padding: 2dp 10dp;
 	white-space: nowrap;
+	overflow: hidden;
 }
 
 .media-columns span
 {
 	display: block;
 	flex-shrink: 0;
-	width: 88dp;
 	padding-right: 6dp;
 	overflow: hidden;
 	white-space: nowrap;
@@ -238,10 +243,25 @@ listview.media-list
 	min-width: 60dp;
 }
 
+.media-columns span.col, .media-list listitem span.col
+{
+	width: 64dp;
+}
+
 .media-list listitem span.col
 {
-	width: 88dp;
 	padding-right: 6dp;
+}
+
+/* The length and the tempo, the columns that show until the user sets them up. */
+.media-columns span.col-length, .media-list listitem span.col-length
+{
+	width: 46dp;
+}
+
+.media-columns span.col-tempo, .media-list listitem span.col-tempo
+{
+	width: 68dp;
 }
 
 /* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */
