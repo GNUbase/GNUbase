@@ -1928,6 +1928,82 @@
 	"panel.sampler": "Sampler",
 	"panel.visibility": "Visibility",
 	"panel.zones": "Zones",
+	"pool.actionCancelled": "{action} was cancelled.",
+	"pool.actionFailed": "{action} failed: {error}",
+	"pool.actionRunning": "{action}...",
+	"pool.attributeRootKey": "Root Key",
+	"pool.attributes": "View/Attributes",
+	"pool.cleanedUp": "Removed {files}, {size}, from the disk",
+	"pool.cleanupFailed": "couldn't remove {files}",
+	"pool.clips": {
+		"one": "{count} clip",
+		"other": "{count} clips"
+	},
+	"pool.columnInfo": "Info",
+	"pool.columnKey": "Key",
+	"pool.columnMedia": "Media",
+	"pool.columnPath": "Path",
+	"pool.columnStatus": "Status",
+	"pool.columnUsed": "Used",
+	"pool.conform": "Conform Files",
+	"pool.conformed": "Conformed {files} to the project's sample rate.",
+	"pool.copied": "Copied {files} into the project folder",
+	"pool.copiedChanged": {
+		"one": "{count} file changed meanwhile and was left as it is",
+		"other": "{count} files changed meanwhile and were left as they are"
+	},
+	"pool.copiedChangedTracks": {
+		"one": "{count} track changed meanwhile and was left as it is",
+		"other": "{count} tracks changed meanwhile and were left as they are"
+	},
+	"pool.copiedMissing": {
+		"one": "{count} missing file wasn't copied",
+		"other": "{count} missing files weren't copied"
+	},
+	"pool.events": {
+		"one": "{count} event",
+		"other": "{count} events"
+	},
+	"pool.files": {
+		"one": "{count} file",
+		"other": "{count} files"
+	},
+	"pool.findMissing": "Find Missing Files",
+	"pool.folderAudio": "Audio",
+	"pool.folderTrash": "Trash",
+	"pool.folders": {
+		"one": "{count} folder",
+		"other": "{count} folders"
+	},
+	"pool.import": "Import",
+	"pool.info": "{rate} kHz, {format}, {seconds} s",
+	"pool.infoAudioFiles": "Audio Files: {count}",
+	"pool.infoChannels": {
+		"one": "{count} Channel",
+		"other": "{count} Channels"
+	},
+	"pool.infoExternalFiles": "External Files: {count}",
+	"pool.infoMissingFiles": "Missing: {count}",
+	"pool.infoMono": "Mono",
+	"pool.infoStereo": "Stereo",
+	"pool.infoTotalSize": "Total Size: {count}",
+	"pool.infoUsedFiles": "Used: {count}",
+	"pool.jobProgress": "{action}: {percent} %",
+	"pool.listAnd": " and ",
+	"pool.listComma": ", ",
+	"pool.missingFiles": {
+		"one": "{count} missing file",
+		"other": "{count} missing files"
+	},
+	"pool.moveToTrash": "Move to Trash",
+	"pool.newFolder": "New Folder",
+	"pool.removeMissing": "Remove Missing Files",
+	"pool.removeUnusedMedia": "Remove Unused Media",
+	"pool.removedFromPool": "Removed {items} from the pool.",
+	"pool.removedFromProject": "Removed {items} from the pool and {events} from the project.",
+	"pool.removedMissing": "Removed {media} with {clips} and {events}.",
+	"pool.statusExternal": "External",
+	"pool.statusMissing": "Missing",
 	"projectSetup.barOffset": "Bar Offset",
 	"projectSetup.barOffsetInvalid": "Bar Offset must be a whole number of bars",
 	"projectSetup.bitDepth": "Bit Depth",
