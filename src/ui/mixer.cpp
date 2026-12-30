@@ -1658,6 +1658,7 @@ namespace gnubase::ui
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		m_insertRack->setModulatorActions(m_actions.modulators);
+		m_insertRack->setOpenRemoteControlEditor(m_actions.openRemoteControlEditor);
 		if (!settings)
 		{
 			requestView();

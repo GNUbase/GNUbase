@@ -387,10 +387,11 @@ assigns it to a modulator ([modulators.md](modulators.md)).
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
 Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
 labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,
-`.insert-menu-paste`). The Inserts header, the inspector section's and the one on top of the section in a mixer strip
-and in the channel settings window (`.mixer-inserts-header`, p. 478), has a context menu, `#inspector-chain-menu` or
-`#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset (pp. 570-571)
-and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+`.insert-menu-paste`) and Remote Control Editor (`.insert-menu-remote-editor`, which opens the editor's window for the
+plug-in, [remote-control-editor.md](remote-control-editor.md)). The Inserts header, the inspector section's and the one
+on top of the section in a mixer strip and in the channel settings window (`.mixer-inserts-header`, p. 478), has a
+context menu, `#inspector-chain-menu` or `#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name
+dialog), Load FX Chain Preset (pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
 
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step

@@ -154,6 +154,9 @@ namespace gnubase::ui
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
 		// channel.
 		std::function<void(uint64_t channel)> openPanner;
+		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
+		// the plug-in in the slot.
+		std::function<void(uint64_t slot)> openRemoteControlEditor;
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;

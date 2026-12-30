@@ -4198,6 +4198,24 @@ namespace gnubase::app
 		return m_markers.get();
 	}
 
+	void AppUi::openRemoteControlEditor(uint64_t slot)
+	{
+		ui::RemoteControlEditorWindow* editor = remoteControlEditor();
+		if (editor == nullptr)
+		{
+			Rml::ElementDocument& document = openWindow(m_remoteControlEditorWindow, "remoteControlEditor",
+				m_strings.text("remoteControlEditor.title"), {760, 480}, "remote-control-editor.rml");
+			document.Show();
+			m_remoteEditor =
+				std::make_unique<ui::RemoteControlEditorWindow>(m_binding, m_strings, m_contextHelp, document);
+			editor = m_remoteEditor.get();
+			m_docking.saveWindows();
+		}
+		// The plug-in that the window shows, and the window in front of the others.
+		editor->show(slot);
+		m_shell.raise(m_remoteControlEditorWindow);
+	}
+
 	ui::VideoPlayer* AppUi::toggleVideoPlayer()
 	{
 		const bool open = m_videoPlayer != nullptr && m_shell.find(m_videoPlayerWindow) != nullptr;
@@ -4633,6 +4651,9 @@ namespace gnubase::app
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
 		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
+		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
+		actions.openRemoteControlEditor = [this](uint64_t slot)
+		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
 		actions.openDevicePanel = [this](const std::string& device, const std::string& panel)
 		{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
@@ -5970,6 +5991,8 @@ namespace gnubase::app
 			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
+		inspector->setRemoteControlEditor(
+			[this](uint64_t slot) { m_shell.post([this, slot] { openRemoteControlEditor(slot); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(
