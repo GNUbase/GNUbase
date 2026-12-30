@@ -184,8 +184,16 @@ namespace
 					desc.audio.push_back({first + n, first + n + 1});
 				desc.audio.push_back({first + 3, 0});
 				if (chains)
-					desc.chains.push_back({{first, first + 1, first + 2}, links[i], ahead, made[i], played[i],
-						ahead ? nullptr : sources[i]->direct});
+				{
+					PrefetchChainDesc chain;
+					chain.nodes = {first, first + 1, first + 2};
+					chain.chain = links[i];
+					chain.ahead = ahead;
+					chain.made = made[i];
+					chain.played = played[i];
+					chain.direct = ahead ? nullptr : sources[i]->direct;
+					desc.chains.push_back(chain);
+				}
 			}
 			return std::make_unique<CompiledGraph>(desc, g_rate, g_frames);
 		}
@@ -580,7 +588,12 @@ TEST_CASE("a graph refuses a chain that something else plays into", "[unit]")
 	for (int n = 0; n < 4; ++n)
 		desc.nodes.push_back({NodeKind::Builtin, 0, ChannelFormat::Stereo, nullptr});
 	desc.audio = {{0, 1}, {1, 2}, {3, 1}};
-	desc.chains.push_back({{0, 1}, song.links[0]});
+	{
+		PrefetchChainDesc chain;
+		chain.nodes = {0, 1};
+		chain.chain = song.links[0];
+		desc.chains.push_back(chain);
+	}
 	CHECK_THROWS_AS(CompiledGraph(desc, g_rate, g_frames), std::invalid_argument);
 }
 
@@ -600,7 +613,10 @@ TEST_CASE("the highest level rides out stalls that the one below it doesn't", "[
 		desc.nodes.push_back({NodeKind::PluginSlot, 0, ChannelFormat::Stereo,
 			std::make_shared<Stalling>(static_cast<int>(g_rate / block), std::chrono::milliseconds(130))});
 		desc.audio = {{1, 2}, {2, 0}};
-		desc.chains.push_back({{1, 2}, std::make_shared<PrefetchChain>(2, 16384U)});
+		PrefetchChainDesc chain;
+		chain.nodes = {1, 2};
+		chain.chain = std::make_shared<PrefetchChain>(2, 16384U);
+		desc.chains.push_back(chain);
 		const CompiledGraph graph(desc, g_rate, block);
 		const PrefetchThreads threads(*stream, 1, block / g_rate);
 		int64_t position = 0;

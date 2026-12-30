@@ -1667,7 +1667,6 @@ namespace gnubase::engine
 		attachMidi(snapshot, desc, generation);
 		std::vector<ExternalInstrument*> externalInstruments = externalInstrumentSlots();
 		attachStrips(snapshot, desc, going);
-		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -1724,6 +1723,7 @@ namespace gnubase::engine
 				hardware[b].push_back(std::move(link));
 			}
 		}
+		attachPrefetch(snapshot, desc, queued);
 
 		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
@@ -5835,12 +5835,15 @@ namespace gnubase::engine
 				"its name "
 				"while it was open, the reason it can't be opened and whether it ran and restarts), while the engine "
 				"waits for it to return (see audio.reset); otherwise null. While a device is lost, device is the "
-				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how audio "
-				"tracks' inserts are processed ahead of the device: level (the user setting audio.prefetch), latency "
-				"(how many frames ahead that is, 0 with off, and so how much later changes of these tracks are "
-				"heard), latencies (that of each level on this device), channels (on how many channels inserts may "
-				"run ahead now) and dropouts (the blocks of a channel that played silence because processing it "
-				"ahead took too long).",
+				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how "
+				"tracks', "
+				"groups', effect channels' and busses' strips are processed ahead of the device: level (the user "
+				"setting "
+				"audio.prefetch), latency (how many frames ahead that is, 0 with off, and so how much later changes of "
+				"these strips are heard), latencies (that of each level on this device), channels (on how many "
+				"channels "
+				"and busses strips may run ahead now) and dropouts (the blocks of a chain that played silence because "
+				"processing it ahead took too long).",
 				noParameters(), statusSchema(), true},
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(

@@ -59,12 +59,14 @@ namespace
 	// the notes that arrive at the loopbacks' inputs.
 	struct Setup
 	{
-		Setup() : Setup(synth()) {}
+		Setup() : Setup(synth(), 4096) {}
 
-		explicit Setup(std::unique_ptr<gnubase::midi::DummyBackend> dummy)
+		explicit Setup(int blockSize) : Setup(synth(), blockSize) {}
+
+		explicit Setup(std::unique_ptr<gnubase::midi::DummyBackend> dummy, int blockSize = 4096)
 			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, backends(std::move(dummy)))
 		{
-			run(client, "audio.setDevice", {{"blockSize", 4096}, {"inputChannels", 0}});
+			run(client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 0}});
 			// These loopbacks observe outputs only; feeding their scheduled messages back into MIDI thru would
 			// queue future input ahead of keyboard releases during offline rendering.
 			for (const char* port : {"Synth", "Drums"})
@@ -163,6 +165,34 @@ namespace
 			const gnubase::HostTime before = gnubase::hostTime();
 			run(client, "audio.render", {{"frames", 4096}});
 			return {before, gnubase::hostTime()};
+		}
+
+		void prefetch(const char* level)
+		{
+			run(client, "settings.set", {{"key", "audio.prefetch"}, {"value", level}});
+			engine.waitForPrefetch(true);
+		}
+
+		// Plays on the running device until it played frames frames, then stops the transport and the device.
+		void playRunning(int64_t frames)
+		{
+			run(client, "transport.play");
+			run(client, "audio.start");
+			const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+			while (run(client, "audio.get").at("position").get<int64_t>() < frames &&
+				std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			run(client, "audio.stop");
+			run(client, "transport.stop");
+		}
+
+		// The notes relative to the first one.
+		static std::vector<Arrived> relative(std::vector<Arrived> notes)
+		{
+			const gnubase::HostTime first = notes.empty() ? 0 : notes.front().time;
+			for (Arrived& note : notes)
+				note.time -= first;
+			return notes;
 		}
 
 		Json channel(ObjectId id)
@@ -943,6 +973,76 @@ TEST_CASE("the metronome's MIDI click plays to a MIDI output port", "[integratio
 	CHECK(back.at("midi").at("destination").is_null());
 	CHECK_THAT(reject(client, "metronome.set", {{"midi", {{"destination", synth}, {"port", "dummy/out/Synth"}}}}),
 		ContainsSubstring("not both"));
+}
+
+TEST_CASE(
+	"the metronome's MIDI click stays in the device's block when the output bus runs ahead", "[integration][realtime]")
+{
+	Setup setup(1024);
+	Client& client = setup.client;
+	run(client, "transport.set", {{"metronome", true}});
+	run(client, "metronome.set", {{"midi", {{"enabled", true}, {"port", "dummy/out/Synth"}, {"channel", 10}}}});
+	const Json project = run(client, "project.get");
+	ObjectId main = 0;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix").get<bool>())
+			main = bus.at("id").get<ObjectId>();
+	REQUIRE(main != 0);
+	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:gainPan"}});
+	setup.prefetch("extra");
+	CHECK(run(client, "audio.get").at("prefetch").at("channels") == 0);
+	setup.playRunning(60000);
+	const std::vector<Arrived> arrived = Setup::relative(setup.wait(6));
+	REQUIRE(arrived.size() >= 6);
+	const std::vector<std::vector<int>> bytes{{0x99, 76}, {0x89, 76}, {0x99, 77}, {0x89, 77}, {0x99, 77}, {0x89, 77}};
+	const std::array<int64_t, 6> frames{0, 2400, 24000, 26400, 48000, 50400};
+	for (size_t i = 0; i < 6; ++i)
+	{
+		INFO(i);
+		CHECK(arrived[i].bytes == bytes[i]);
+		const gnubase::HostTime expected = frames[i] * 1000000000LL / 48000;
+		const gnubase::HostTime difference = arrived[i].time - expected;
+		CHECK(difference < 60000000LL);
+		CHECK(difference > -60000000LL);
+	}
+}
+
+TEST_CASE("an instrument track's drum sound on a MIDI port stays in the device's block", "[integration][realtime]")
+{
+	Setup setup(1024);
+	Client& client = setup.client;
+	const Json added = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	const ObjectId part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_quarter}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter / 10}, {"pitch", 38}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter / 10}, {"pitch", 38}, {"velocity", 0.5}},
+					{{"position", 2 * g_quarter}, {"length", g_quarter / 10}, {"pitch", 38}, {"velocity", 0.5}}}}});
+	setup.prefetch("extra");
+	CHECK(run(client, "audio.get").at("prefetch").at("channels") == 1);
+	drumMap(setup, channel, toDrums(38));
+	CHECK(run(client, "audio.get").at("prefetch").at("channels") == 0);
+	setup.playRunning(60000);
+	const std::vector<Arrived> arrived = Setup::relative(setup.waitForDrums(6));
+	REQUIRE(arrived.size() == 6);
+	const std::vector<std::vector<int>> bytes{{0x90, 38}, {0x80, 38}, {0x90, 38}, {0x80, 38}, {0x90, 38}, {0x80, 38}};
+	const std::array<int64_t, 6> frames{0, 2400, 24000, 26400, 48000, 50400};
+	for (size_t i = 0; i < 6; ++i)
+	{
+		INFO(i);
+		CHECK(arrived[i].bytes == bytes[i]);
+		const gnubase::HostTime expected = frames[i] * 1000000000LL / 48000;
+		const gnubase::HostTime difference = arrived[i].time - expected;
+		CHECK(difference < 60000000LL);
+		CHECK(difference > -60000000LL);
+	}
 }
 
 TEST_CASE("midi.reset sends All Notes Off and Reset All Controllers to the MIDI output ports", "[integration]")
