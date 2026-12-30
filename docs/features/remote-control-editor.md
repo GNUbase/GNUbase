@@ -19,13 +19,18 @@ the window `src/ui/remotecontroleditor.cpp`.
   (up to 128, 8 and 4 characters), the parameter of its knob with the knob's control type, Invert Control Value and
   Hide When Inactive, and the same for each of its switches. A click on a cell selects it, a change of a label, a
   parameter or a control type changes the cell, and the status bar (`#remote-status`) tells what the element under the
-  mouse does.
+  mouse does. A cell whose parameter the plug-in doesn't have at the moment, such as a hidden one or one of a plug-in
+  that isn't loaded, offers it as Not Available and keeps it. The window of the slot whose plug-in it already shows
+  only comes to the front, with the changes in it, and `project.reset` closes it, as its slot may hold another
+  plug-in then.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
   Layout sends the copy with `remoteControlEditor.set`, so the window shows what the engine saved, and a change that
-  the user makes while that answer is on its way stays. The hardware types' names are the engine's, not the string
-  table's.
+  the user makes while that answer is on its way stays. A set that the engine refuses, such as one for a slot that
+  went, keeps the copy and the changes in it, and Apply on; its message stays in the status bar until the next action
+  on the window, while a read that the engine refuses leaves nothing to show. The hardware types' names are the
+  engine's, not the string table's.
 - **Layouts and cells** (pp. 1083-1086). `remoteControlEditor.get` takes `slot`, an insert slot or a hosted instrument's
   channel, and returns `plugin` and `name`, the plug-in's assignable `parameters` (each with `id` and `name`), the
   `hardware` types the editor offers (`mackieControl`, "Mackie Control"), the `layouts` saved for the plug-in (empty
@@ -58,8 +63,9 @@ the window `src/ui/remotecontroleditor.cpp`.
   exists); Learn mode, the Assignment Inspection View and the Cell Layout Configuration; the editing of pages and cells
   (moving, copying and swapping cells, Add New Page and Remove Current Page, cursor keys and drag and drop); hardware
   types other than Mackie Control and the hardware controllers reading the layouts (the Mackie Control surface and
-  controller surfaces).
-
+  controller surfaces); an entry for the editor in a hosted instrument's panel (the engine reads its layouts by the
+  channel); and a plug-in that finishes loading while the window is open, which keeps showing Not Available for the
+  parameters that it didn't have yet until the window is opened again.
 - **Tests:** `tests/remotecontroleditor_tests.cpp` covers the parameters, hardware types and factory layout that
   `remoteControlEditor.get` returns: a plug-in with more than 8 parameters paged by 8, at most 32 pages, long labels cut
   at 128 characters, and that the factory layout fits `remoteControlEditor.set`; a plug-in's own remote control pages
@@ -73,5 +79,8 @@ the window `src/ui/remotecontroleditor.cpp`.
   cells, its pages, the selected cell in the inspector, nothing to apply yet); assigning a parameter, a label and a
   control type to an empty cell and saving them with Apply Current Layout, and Apply on only while there are changes
   to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply; the switches of a saved
-  layout's cell; another plug-in of the same channel in the window that is open; the status bar's help for the
-  element under the mouse; and that the window has no untranslated text in pseudo mode.
+  layout's cell; another plug-in of the same channel in the window that is open; a knob and a switch of a parameter
+  that the plug-in hides keeping their assignment as Not Available through a label and Apply; an Apply that the engine
+  refuses keeping the changes and its message until the next action; the window of a slot that is chosen again
+  keeping them; the window going with `project.new`; the status bar's help for the element under the mouse; and that
+  the window has no untranslated text in pseudo mode.
