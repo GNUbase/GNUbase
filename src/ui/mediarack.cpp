@@ -1093,19 +1093,38 @@ namespace gnubase::ui
 		{
 			const std::string index = std::to_string(i);
 			// What the line looks at and how, and below them the value with the line's own buttons.
-			rml += R"(<div class="media-logical-line)" + std::string(m_logical[i].op == "inRange" ? " range" : "") +
-				R"(" id="media-logical-row-)" + index +
-				R"("><div class="media-logical-head"><select id="media-logical-attribute-)" + index + R"(" title=")" +
-				text("mediaRack.lineAttribute") + R"("/><select id="media-logical-operator-)" + index + R"(" title=")" +
-				text("mediaRack.lineOperator") + R"("/></div><div class="media-logical-values">)";
-			rml += R"(<input type="text" id="media-logical-value-)" + index + R"(" title=")" +
-				text("mediaRack.lineValue") + R"("/><input type="text" id="media-logical-to-)" + index +
-				R"(" class="media-logical-to" title=")" + text("mediaRack.lineTo") + R"("/>)";
+			rml += R"(<div class="media-logical-line)";
+			rml += m_logical[i].op == "inRange" ? " range" : "";
+			rml += R"(" id="media-logical-row-)";
+			rml += index;
+			rml += R"("><div class="media-logical-head"><select id="media-logical-attribute-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineAttribute");
+			rml += R"("/><select id="media-logical-operator-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineOperator");
+			rml += R"("/></div><div class="media-logical-values"><input type="text" id="media-logical-value-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineValue");
+			rml += R"("/><input type="text" id="media-logical-to-)";
+			rml += index;
+			rml += R"(" class="media-logical-to" title=")";
+			rml += text("mediaRack.lineTo");
+			rml += R"("/>)";
 			// Another line after this one, up to seven, and taking this one away (p. 792).
-			rml += R"(<button id="media-logical-add-)" + index + R"(" class="icon-only" title=")" +
-				text("mediaRack.addLine") + R"(">+</button>)";
-			rml += R"(<button id="media-logical-remove-)" + index + R"(" class="icon-only" title=")" +
-				text("mediaRack.removeLine") + R"(">-</button></div></div>)";
+			rml += R"(<button id="media-logical-add-)";
+			rml += index;
+			rml += R"(" class="icon-only" title=")";
+			rml += text("mediaRack.addLine");
+			rml += R"(">+</button>)";
+			rml += R"(<button id="media-logical-remove-)";
+			rml += index;
+			rml += R"(" class="icon-only" title=")";
+			rml += text("mediaRack.removeLine");
+			rml += R"(">-</button></div></div>)";
 		}
 		lines->SetInnerRML(rml);
 		fillLogical();

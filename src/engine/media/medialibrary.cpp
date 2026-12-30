@@ -1118,10 +1118,13 @@ namespace gnubase::engine
 				require(type.has_value(), "there is no user attribute " + item.key());
 				if (emptyValue(item.value()))
 					continue;
-				const bool fits = *type == "text" ? item.value().is_string()
-					: *type == "number"           ? item.value().is_number()
-												  : item.value().is_boolean();
-				require(fits, item.key() + " is a " + *type + " attribute");
+				const std::string kind = type.value();
+				bool fits = item.value().is_boolean();
+				if (kind == "text")
+					fits = item.value().is_string();
+				else if (kind == "number")
+					fits = item.value().is_number();
+				require(fits, item.key() + " is a " + kind + " attribute");
 			}
 			library.modify(g_files,
 				[&parameters, &given, &user](const Json& before)
@@ -1615,7 +1618,7 @@ namespace gnubase::engine
 					[&name](const Json& before)
 					{
 						Json after = before;
-						for (auto& item : after.items())
+						for (const auto& item : after.items())
 							if (const auto attributes = item.value().find("attributes");
 								attributes != item.value().end())
 								attributes->erase(name);
