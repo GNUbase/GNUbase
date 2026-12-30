@@ -3094,7 +3094,11 @@ namespace gnubase::engine
 			if (!type && loading)
 				continue;
 			if (!type)
-				throw std::invalid_argument(where + ".type: there is no expression " + typeName);
+			{
+				std::string message = where + ".type: there is no expression ";
+				message += typeName;
+				throw std::invalid_argument(message);
+			}
 			ExpressionPoint point;
 			point.type = *type;
 			point.position = item.at("position").get<time::Ticks>();

@@ -952,7 +952,7 @@ namespace gnubase::engine
 
 	std::optional<uint32_t> expressionFromName(std::string_view name)
 	{
-		const size_t index =
+		const auto index =
 			static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name) -
 				g_pointExpressionNames.begin());
 		if (index < g_pointExpressionNames.size())

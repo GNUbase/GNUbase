@@ -1910,7 +1910,7 @@ namespace gnubase::ui
 						order.push_back(each.type);
 				for (const std::string& type : used)
 					if (std::find(order.begin(), order.end(), type) == order.end())
-						order.push_back(type);
+						order.emplace_back(type);
 				for (const std::string& type : order)
 					if (!expressionHidden(note.part, type))
 						rml += stepsRml(note.expressions, type, 0, note.length, note.length, pixel,
@@ -2394,13 +2394,20 @@ namespace gnubase::ui
 
 	std::string KeyEditor::expressionLabel(const std::string& type) const
 	{
-		const auto known =
-			std::find(engine::g_pointExpressionNames.begin(), engine::g_pointExpressionNames.end(), type);
-		if (known != engine::g_pointExpressionNames.end())
-			return knownExpressionLabel(m_strings, static_cast<size_t>(known - engine::g_pointExpressionNames.begin()));
+		const auto index = static_cast<size_t>(
+			std::find(engine::g_pointExpressionNames.begin(), engine::g_pointExpressionNames.end(), type) -
+			engine::g_pointExpressionNames.begin());
+		if (index < engine::g_pointExpressionNames.size())
+			return knownExpressionLabel(m_strings, index);
 		for (const PluginExpression& each : m_pluginExpressions)
 			if (each.type == type)
-				return !each.name.empty() ? each.name : (!each.shortName.empty() ? each.shortName : type);
+			{
+				if (!each.name.empty())
+					return each.name;
+				if (!each.shortName.empty())
+					return each.shortName;
+				return type;
+			}
 		return type;
 	}
 
