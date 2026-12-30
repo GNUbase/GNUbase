@@ -269,8 +269,10 @@ namespace gnubase::app
 		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
-			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
-			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
+			{"zoom.inVertically", "Makes the project window's tracks or the focused audio part editor's lanes taller.",
+				"Shift+H"},
+			{"zoom.outVertically", "Makes the project window's tracks or the focused audio part editor's lanes lower.",
+				"Shift+G"},
 			{"zoom.full",
 				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
 				"part or sample editor.",
@@ -2595,7 +2597,7 @@ namespace gnubase::app
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
-					std::string(command.id) == "edit.snap")
+					ui::AudioPartEditor::zoomVerticalAction(command.id) || std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
@@ -6505,6 +6507,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The vertical zoom commands make the focused audio part editor's lanes taller or lower.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		// The zoom commands zoom the focused sample editor's or audio part editor's time axis.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
@@ -6569,6 +6578,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
