@@ -2037,7 +2037,7 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
 	CHECK(elements(app, window, section + " knob").size() == 9);
-	CHECK(elements(app, window, section + " button.toggle").size() == 6);
+	CHECK(elements(app, window, section + " button.toggle").size() == 7);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
 	CHECK(element(app, window, control("decoderFollowHead")).at("text") == "Follow");
 	CHECK(element(app, window, control("decoderHeadTracking")).at("text") == "Head");
@@ -2047,6 +2047,8 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 		[&] { return element(app, window, control("decoderOutput")).at("attributes").at("value") == "-6"; }));
 	click(app, window, control("decoderFlipLeftRight"));
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderFlipLeftRight") == true; }));
+	click(app, window, control("decoderHeadphones"));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderHeadphones") == true; }));
 }
 
 namespace

@@ -226,8 +226,9 @@ namespace gnubase::engine
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
 				{
-					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+					const SurroundField* field = findSurroundField(info.id);
+					if (field != nullptr)
+						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
@@ -9722,8 +9723,9 @@ namespace gnubase::engine
 				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
 				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
 				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
-				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
-				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
+				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
+				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
 				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
