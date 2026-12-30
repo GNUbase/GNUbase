@@ -369,11 +369,6 @@ namespace gnubase::ui
 		const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto button = [&text](const char* id, const char* label, const char* attributes = "")
 		{ return std::string(R"(<button id=")") + id + R"(" )" + attributes + ">" + text(label) + "</button>"; };
-		const auto toggle = [&text](const char* id, const char* label, const char* help)
-		{
-			return std::string(R"(<button id=")") + id + R"(" type="toggle" help=")" + text(help) + R"(">)" +
-				text(label) + "</button>";
-		};
 		const auto icon = [&text](const char* id, const char* title, const char* file, const char* attributes)
 		{
 			return std::string(R"(<button id=")") + id + R"(" class="icon-only" )" + attributes + R"( title=")" +
@@ -392,7 +387,8 @@ namespace gnubase::ui
 			text("mediaRack.columnsTip") + R"(">)" + text("mediaRack.columns") +
 			R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
 			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") + R"(</button>)" +
-			toggle("media-shuffle", "mediaRack.shuffle", "mediaRack.shuffleHelp") +
+			icon("media-shuffle", "mediaRack.shuffle", "general-shuffle.svg",
+				(std::string(R"(type="toggle" help=")") + text("mediaRack.shuffleHelp") + R"(")").c_str()) +
 			R"(</div><div class="toolbar media-filters">)"
 			R"(<select id="media-type" title=")" +
 			text("mediaRack.types") + R"("/><select id="media-rating" title=")" + text("mediaRack.rating") + R"("/>)";
@@ -699,7 +695,7 @@ namespace gnubase::ui
 		{
 			// Leaving the field that edits a cell of the results sends what was typed (p. 807), not what another
 			// element loses as it does.
-			if (Rml::Element* cell = m_editCell.get();
+			if (const Rml::Element* cell = m_editCell.get();
 				cell != nullptr && (target == cell || target->GetParentNode() == cell))
 				commitEdit();
 			return;
@@ -979,7 +975,7 @@ namespace gnubase::ui
 	{
 		// The field that edits a cell of the results: Enter sends what was typed, and a list of yes and no its choice
 		// at once (p. 807).
-		if (Rml::Element* cell = m_editCell.get(); cell != nullptr && target.GetParentNode() == cell)
+		if (const Rml::Element* cell = m_editCell.get(); cell != nullptr && target.GetParentNode() == cell)
 		{
 			commitEdit();
 			return;
@@ -1940,13 +1936,13 @@ namespace gnubase::ui
 			if (m_editCell)
 				return;
 		}
-		Rml::Element* editing = const_cast<Rml::Element*>(&cell);
+		auto* editing = const_cast<Rml::Element*>(&cell);
 		editing->SetInnerRML(
 			R"(<input type="text" class="media-cell-edit" value=")" + encode(editText(item, attribute)) + R"("/>)");
 		m_editCell = editing->GetObserverPtr();
 		m_editRow = row;
 		m_editAttribute = attribute;
-		Rml::Element* field = editing->GetFirstChild();
+		auto* field = editing->GetFirstChild();
 		if (field == nullptr)
 			return;
 		field->Focus();
@@ -1957,7 +1953,7 @@ namespace gnubase::ui
 
 	void MediaRack::commitEdit()
 	{
-		Rml::Element* cell = m_editCell.get();
+		const Rml::Element* cell = m_editCell.get();
 		const size_t row = m_editRow;
 		const std::string attribute = m_editAttribute;
 		m_editCell.reset();
@@ -1969,7 +1965,7 @@ namespace gnubase::ui
 		if (cell == nullptr || row >= m_items.size() || attribute.empty())
 			return;
 		const MediaItem item = m_items[row];
-		Rml::Element* field = cell->GetFirstChild();
+		const Rml::Element* field = cell->GetFirstChild();
 		const std::string typed = field != nullptr ? field->GetAttribute<Rml::String>("value", "") : std::string();
 		const std::string before = editText(item, attribute);
 		if (typed == before)
