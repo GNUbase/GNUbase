@@ -241,7 +241,13 @@ namespace gnubase::files
 			CloseHandle(handle);
 #else
 		const int descriptor = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+#ifdef __APPLE__
+		// macOS' fsync leaves the data in the drive's cache; F_FULLFSYNC writes that out too. Some file systems,
+		// network drives among them, don't support it.
+		const bool flushed = descriptor >= 0 && (fcntl(descriptor, F_FULLFSYNC) != -1 || fsync(descriptor) == 0);
+#else
 		const bool flushed = descriptor >= 0 && fsync(descriptor) == 0;
+#endif
 		const std::error_code error(errno, std::generic_category());
 		if (descriptor >= 0)
 			close(descriptor);

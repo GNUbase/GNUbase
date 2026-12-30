@@ -55,7 +55,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   only then renamed over the file (`files::replaceDurably`, which `files::writeAtomically` uses too), so that a power
   loss or a system crash leaves the old project or the new one (#3287). If writing, closing or flushing fails, as on a
   full disk or a network drive, the save fails and the project stays modified. Tempo track files and ADM exports are
-  replaced the same way, and mixdown and video exports that overwrite files flush theirs before they replace the first.
+  replaced the same way. Mixdowns and the export queue flush all of their files before they replace the first, and a
+  video export flushes each file before it replaces the old one.
 - **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
   locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
   into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a
