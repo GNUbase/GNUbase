@@ -1029,7 +1029,7 @@ namespace gnubase::engine::processors
 			std::memset(context.audio[c] + begin, 0, (end - begin) * sizeof(float));
 		if (context.channels == 0 || m_trim.frames == 0)
 			return;
-		const Modulations& modulations = *m_modulations.acquire();
+		const Modulations& modulations = *m_current;
 		// The amp envelope's nodes of this block: its attack, sustain and release nodes from the Attack, Decay,
 		// Sustain and Release parameters, then its own nodes from the channel's values (p. 726).
 		const EnvelopeShape& ampShape = modulations.envelopes[AmpEnvelope];
@@ -1276,6 +1276,7 @@ namespace gnubase::engine::processors
 			m_playingFrames = sample.frames();
 		}
 		m_playing = &sample;
+		// Only here: acquiring again would let the command thread free the one the block still uses (#3290).
 		const Modulations& modulations = *m_modulations.acquire();
 		m_current = &modulations;
 		m_trim = trimmedFrames(modulations.trimStart, modulations.trimEnd, sample.frames());

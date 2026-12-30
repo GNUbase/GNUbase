@@ -120,7 +120,9 @@ namespace gnubase::ipc
 
 		// Engine: waits for the answer to block `sequence`, like waitForBlock, and drops late answers to older blocks
 		// on the way, with their events. Ready means receiveBlock returns that answer, or Corrupt if the host broke
-		// the protocol, e.g. by answering a block that was never sent. Sequence numbers count up by block.
+		// the protocol, e.g. by answering a block that was never sent, or with more late answers than its ring holds
+		// (Config::blockSlots), however many calls wait for that block: an engine that waits for each block before it
+		// sends the next never has more ahead of it. Sequence numbers count up by block.
 		WaitResult waitForAnswer(uint64_t sequence, std::chrono::nanoseconds timeout) noexcept;
 
 		// Control path, not real-time. sendControl wakes the peer's control thread.
@@ -152,6 +154,11 @@ namespace gnubase::ipc
 		bool blockReady() noexcept;
 		bool answerReady(uint64_t sequence) noexcept;
 		bool dropEvents(uint32_t count) noexcept;
+		// A block's events are all in the ring before the block is: more than fit are impossible.
+		uint32_t maxBlockEvents() const noexcept
+		{
+			return m_config.eventRingSize / static_cast<uint32_t>(sizeof(MessageHeader));
+		}
 		bool controlReady() noexcept;
 
 		platform::SharedMemory m_memory;
@@ -160,6 +167,8 @@ namespace gnubase::ipc
 		Layout m_layout;
 		std::array<Lane, 2> m_lanes;
 		platform::ProcessWatch m_engineProcess; // the host's view of the engine
+		uint64_t m_awaited = 0;                 // the block waitForAnswer waited for last
+		uint32_t m_lateAnswers = 0;             // the older ones' answers it dropped meanwhile
 		bool m_corrupt = false;                 // an incoming block header was impossible
 		bool m_attached = false; // this side announced itself in the segment header, so close() tells the peer
 	};

@@ -631,6 +631,92 @@ TEST_CASE("late answers to blocks whose deadline passed are dropped", "[unit]")
 	}
 }
 
+TEST_CASE("a host that answers more late blocks than the ring holds breaks the protocol", "[unit]")
+{
+	ipc::Connection engine = ipc::Connection::create(smallConfig());
+	ipc::Connection host = ipc::Connection::open(engine.name());
+	const auto send = [](ipc::Connection& connection, uint64_t sequence)
+	{
+		ipc::AudioBlock block;
+		REQUIRE(connection.beginBlock(block));
+		block.sequence = sequence;
+		connection.sendBlock(block);
+	};
+	const auto late = [&](uint32_t count)
+	{
+		for (uint32_t i = 0; i < count; ++i)
+			send(host, 1);
+	};
+	const uint32_t slots = smallConfig().blockSlots;
+	send(engine, 1);
+	send(engine, 2);
+
+	// As many as the ring holds are fine, however many waits it takes to get them.
+	late(slots - 1);
+	CHECK(engine.waitForAnswer(2, 0ns) == ipc::WaitResult::Timeout);
+	late(1);
+	CHECK(engine.waitForAnswer(2, 0ns) == ipc::WaitResult::Timeout);
+
+	SECTION("one more fails the wait at once, though it came in a wait of its own")
+	{
+		late(1);
+		REQUIRE(engine.waitForAnswer(2, 10s) == ipc::WaitResult::Ready);
+		ipc::AudioBlock block;
+		CHECK(engine.receiveBlock(block) == ipc::ReadStatus::Corrupt);
+	}
+	SECTION("the next block's wait counts anew")
+	{
+		send(engine, 3);
+		late(slots);
+		CHECK(engine.waitForAnswer(3, 0ns) == ipc::WaitResult::Timeout);
+		send(host, 3);
+		REQUIRE(engine.waitForAnswer(3, 1s) == ipc::WaitResult::Ready);
+		ipc::AudioBlock block;
+		REQUIRE(engine.receiveBlock(block) == ipc::ReadStatus::Ok);
+		CHECK(block.sequence == 3);
+	}
+}
+
+TEST_CASE("a block with more events than the ring holds is refused before any is read", "[unit]")
+{
+	ipc::Connection engine = ipc::Connection::create(smallConfig());
+	ipc::Connection host = ipc::Connection::open(engine.name());
+	const auto most = static_cast<uint32_t>(smallConfig().eventRingSize / sizeof(ipc::MessageHeader));
+	for (uint32_t i = 0; i < most; ++i)
+		REQUIRE(host.sendEvent(7, 1, nullptr, 0));
+	const auto answer = [&host](uint32_t eventCount)
+	{
+		ipc::AudioBlock block;
+		REQUIRE(host.beginBlock(block));
+		block.sequence = 1;
+		block.eventCount = eventCount;
+		host.sendBlock(block);
+	};
+	ipc::AudioBlock block;
+
+	SECTION("a full ring of events is fine")
+	{
+		answer(most);
+		CHECK(engine.receiveBlock(block) == ipc::ReadStatus::Ok);
+		CHECK(engine.waitForAnswer(2, 0ns) == ipc::WaitResult::Timeout); // drops it with all of them
+		ipc::MessageHeader header;
+		CHECK(engine.receiveEvent(header, nullptr, 0) == ipc::ReadStatus::Empty);
+	}
+	SECTION("one more is not")
+	{
+		answer(most + 1);
+		CHECK(engine.receiveBlock(block) == ipc::ReadStatus::Corrupt);
+	}
+	SECTION("nor in a late answer, whose events stay unread")
+	{
+		answer(most + 1);
+		REQUIRE(engine.waitForAnswer(2, 1s) == ipc::WaitResult::Ready);
+		CHECK(engine.receiveBlock(block) == ipc::ReadStatus::Corrupt);
+		ipc::MessageHeader header;
+		CHECK(engine.receiveEvent(header, nullptr, 0) == ipc::ReadStatus::Ok);
+	}
+}
+
 TEST_CASE("a refused second host leaves the first host's process id alone", "[unit]")
 {
 	const ipc::Connection engine = ipc::Connection::create(smallConfig());
