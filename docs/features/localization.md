@@ -6,11 +6,11 @@ dialogs, the track and bus dialogs, the export and render dialogs, the mixer dia
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
 dialog, the preferences and key commands dialogs, the mixer's strips, snapshot controls and channel settings window, the
 Audio Connections dialog, the track controls settings dialog, the track list, the inspector, the info line, the list
-editor, the sample and audio part editors, the chord pads, the sampler and drum machine panels, the pattern editor, the
-history panel, the meter display and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar,
-toolbar and layout menus are migrated, as are the panels' and strips' titles, the windows' native titles, the undo step
-names the UI gives its transactions, the Track Versions pop-up menu and the Tap Tempo message. The rest of the UI
-follows in later slices of #52.
+editor, the sample and audio part editors, the controller lanes, the chord pads, the sampler and drum machine panels,
+the pattern editor, the history panel, the pool panel, the meter display and the project window's File, Edit, Media,
+Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
+the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the
+Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -601,4 +601,8 @@ follows in later slices of #52.
   range, and `tests/listeditor_ui_tests.cpp` audits the list editor's toolbar, filters bar, status line, columns and
   every menu in pseudo mode, checking the buttons that show the chosen event type, length, snap type and colors, and
   `tests/sampleeditor_ui_tests.cpp` and `tests/audioparteditor_ui_tests.cpp` audit the sample editor's and the audio
-  part editor's toolbars, info lines, sections, setup panes and menus in pseudo mode.
+  part editor's toolbars, info lines, sections, setup panes and menus in pseudo mode, and
+  `tests/controllerlanes_ui_tests.cpp` audits the controller lanes' names, their headers' controls, the footer's buttons
+  and every lane menu there, with a lane of a controller whose name stays the user's and an articulation lane's names.
+  `tests/poolpanel_tests.cpp` audits the pool panel's toolbar, its message line, its column headers and rows and its
+  View/Attributes menu in pseudo mode, with a missing clip and an external one.

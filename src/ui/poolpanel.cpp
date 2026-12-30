@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/infoline.h"
+#include "ui/localization.h"
 #include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -40,13 +41,14 @@ namespace gnubase::ui
 			bool ui;
 		};
 
+		// The strings of the toolbar's buttons, which are their commands' names too where a message tells of one.
 		constexpr Button g_buttons[] = {
-			{"pool-import", "Import", "pool.import", true},
-			{"pool-new-folder", "New Folder", "poolFolder.add", false},
-			{"pool-remove-unused", "Remove Unused Media", "pool.removeUnusedMedia", true},
-			{"pool-find-missing", "Find Missing Files", "pool.findMissing", true},
-			{"pool-remove-missing", "Remove Missing Files", "media.removeMissing", false},
-			{"pool-conform", "Conform Files", "media.conform", false},
+			{"pool-import", "pool.import", "pool.import", true},
+			{"pool-new-folder", "pool.newFolder", "poolFolder.add", false},
+			{"pool-remove-unused", "pool.removeUnusedMedia", "pool.removeUnusedMedia", true},
+			{"pool-find-missing", "pool.findMissing", "pool.findMissing", true},
+			{"pool-remove-missing", "pool.removeMissing", "media.removeMissing", false},
+			{"pool-conform", "pool.conform", "media.conform", false},
 		};
 
 		constexpr Rml::EventId g_events[] = {Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change,
@@ -68,8 +70,9 @@ namespace gnubase::ui
 			bool shown;
 		};
 
-		constexpr Attribute g_attributes[] = {{"used", "Used", true}, {"status", "Status", true},
-			{"key", "Root Key", false}, {"info", "Info", true}, {"path", "Path", true}};
+		constexpr Attribute g_attributes[] = {{"used", "pool.columnUsed", true}, {"status", "pool.columnStatus", true},
+			{"key", "pool.attributeRootKey", false}, {"info", "pool.columnInfo", true},
+			{"path", "pool.columnPath", true}};
 
 		std::string encode(const std::string& text)
 		{
@@ -83,22 +86,24 @@ namespace gnubase::ui
 				cell.SetInnerRML(rml);
 		}
 
-		// E.g. "44.1 kHz, Stereo, 1.500 s".
-		std::string info(const Json& clip)
+		// E.g. "44.1 kHz, Stereo, 1.500 s", in the words of the table (pool.info).
+		std::string info(const Json& clip, const StringTable& strings)
 		{
-			std::ostringstream text;
-			text << std::setprecision(4) << clip.at("sampleRate").get<double>() / 1000.0 << " kHz, ";
+			std::ostringstream rate;
+			rate << std::setprecision(4) << clip.at("sampleRate").get<double>() / 1000.0;
 			const int channels = clip.at("channels").get<int>();
+			std::string format;
 			if (channels == 1)
-				text << "Mono";
+				format = strings.text("pool.infoMono");
 			else if (channels == 2)
-				text << "Stereo";
+				format = strings.text("pool.infoStereo");
 			else
-				text << channels << " Channels";
+				format = strings.plural("pool.infoChannels", static_cast<uint64_t>(channels));
 			const double seconds =
 				static_cast<double>(clip.at("length").get<int64_t>()) / clip.at("sampleRate").get<double>();
-			text << ", " << std::fixed << std::setprecision(3) << seconds << " s";
-			return text.str();
+			std::ostringstream length;
+			length << std::fixed << std::setprecision(3) << seconds;
+			return strings.text("pool.info", {{"rate", rate.str()}, {"format", format}, {"seconds", length.str()}});
 		}
 
 		// A size in megabytes without the unit, e.g. "1.50".
@@ -107,11 +112,6 @@ namespace gnubase::ui
 			std::ostringstream text;
 			text << std::fixed << std::setprecision(2) << static_cast<double>(bytes) / (1024.0 * 1024.0);
 			return text.str();
-		}
-
-		std::string megabytes(uint64_t bytes)
-		{
-			return megabyteNumber(bytes) + " MB";
 		}
 
 		// The same in a dialog's words (pool.megabytes).
@@ -139,11 +139,11 @@ namespace gnubase::ui
 		}
 
 		// The Status column: Missing, or External for a file outside the project folder.
-		std::string status(const Json& clip)
+		std::string status(const Json& clip, const StringTable& strings)
 		{
 			if (clip.at("missing").get<bool>())
-				return "Missing";
-			return clip.at("external").get<bool>() ? "External" : "";
+				return strings.text("pool.statusMissing");
+			return clip.at("external").get<bool>() ? strings.text("pool.statusExternal") : "";
 		}
 
 		uint64_t idOf(const std::string& value)
@@ -151,27 +151,41 @@ namespace gnubase::ui
 			return value.size() > 1 ? std::stoull(value.substr(1)) : 0;
 		}
 
-		// "1 clip", "2 clips".
-		std::string counted(size_t count, const std::string& noun)
+		// "1 clip", "2 clips": a counted noun of the table, such as pool.clips.
+		std::string counted(const StringTable& strings, const char* id, size_t count)
 		{
-			return std::to_string(count) + " " + noun + (count == 1 ? "" : "s");
+			return strings.plural(id, count);
 		}
 
-		// What the toolbar and the Media menu call what a pool command does.
+		// The counted nouns of a list, joined as English joins them: "1 clip, 2 files and 1 folder".
+		std::string joined(const StringTable& strings, const std::vector<std::string>& parts)
+		{
+			std::string text;
+			for (size_t i = 0; i < parts.size(); ++i)
+			{
+				if (i > 0)
+					text += strings.text(i + 1 == parts.size() ? "pool.listAnd" : "pool.listComma");
+				text += parts[i];
+			}
+			return text;
+		}
+
+		// What the toolbar and the Media menu call what a pool command does: the id of its message, or the command
+		// itself for one the panel doesn't know.
 		std::string actionOf(const std::string& command)
 		{
 			if (command == "media.prepareArchive")
-				return "Prepare Archive";
+				return "pool.archiveTitle";
 			if (command == "media.cleanup")
-				return "Clean Up Media Folders";
+				return "pool.cleanupTitle";
 			if (command == "pool.remove")
-				return "Delete";
+				return "common.delete";
 			if (command == "pool.trash")
-				return "Move to Trash";
+				return "pool.moveToTrash";
 			if (command == "pool.removeUnused")
-				return "Remove Unused Media";
+				return "pool.removeUnusedMedia";
 			if (command == "media.emptyTrash")
-				return "Empty Trash";
+				return "pool.emptyTrashTitle";
 			for (const Button& button : g_buttons)
 				if (command == button.command)
 					return button.label;
@@ -238,7 +252,8 @@ namespace gnubase::ui
 				  if (job == m_jobs.end())
 					  return;
 				  const auto percent = static_cast<int>(event.data.at("progress").get<double>() * 100.0);
-				  std::string text = actionOf(job->second) + ": " + std::to_string(percent) + " %";
+				  std::string text = m_strings.text("pool.jobProgress",
+					  {{"action", m_strings.text(actionOf(job->second))}, {"percent", std::to_string(percent)}});
 				  if (const auto& detail = event.data.at("detail").get_ref<const std::string&>(); !detail.empty())
 					  text += ", " + detail;
 				  showMessage(text, false);
@@ -250,15 +265,27 @@ namespace gnubase::ui
 						  R"(<button id="pool-audition" class="toggle">)" +
 			encode(m_strings.text("pool.audition")) +
 			R"(</button>)"
-			R"(<button id="pool-attributes" menu="pool-attributes-menu">View/Attributes</button>)";
+			R"(<button id="pool-attributes" menu="pool-attributes-menu" data-i18n="pool.attributes">)" +
+			encode(m_strings.text("pool.attributes")) + "</button>";
 		for (const Button& button : g_buttons)
-			rml += std::string(R"(<button id=")") + button.id + R"(">)" + button.label + "</button>";
+			rml += std::string(R"(<button id=")") + button.id + R"(" data-i18n=")" + button.label + R"(">)" +
+				encode(m_strings.text(button.label)) + "</button>";
 		rml += R"(</div><div class="pool-status"><div id="pool-message" class="pool-message"/>)"
-			   R"(<button id="pool-stop">Stop</button></div><div id="pool-info" class="pool-info"/>)"
-			   R"(<div class="pool-header"><span class="name">Media</span><span class="used">Used</span>)"
-			   R"(<span class="status">Status</span><span class="key">Key</span><span class="info">Info</span>)"
-			   R"(<span class="path">Path</span></div>)"
-			   R"(<listview id="pool" class="pool-list" multiple/></div>)";
+			   R"(<button id="pool-stop" data-i18n="common.stop">)" +
+			encode(m_strings.text("common.stop")) + "</button></div>" +
+			R"(<div id="pool-info" class="pool-info"/>)"
+			R"(<div class="pool-header"><span class="name" data-i18n="pool.columnMedia">)" +
+			encode(m_strings.text("pool.columnMedia")) + R"(</span><span class="used" data-i18n="pool.columnUsed">)" +
+			encode(m_strings.text("pool.columnUsed")) +
+			R"(</span>)"
+			R"(<span class="status" data-i18n="pool.columnStatus">)" +
+			encode(m_strings.text("pool.columnStatus")) + R"(</span><span class="key" data-i18n="pool.columnKey">)" +
+			encode(m_strings.text("pool.columnKey")) + R"(</span><span class="info" data-i18n="pool.columnInfo">)" +
+			encode(m_strings.text("pool.columnInfo")) +
+			R"(</span>)"
+			R"(<span class="path" data-i18n="pool.columnPath">)" +
+			encode(m_strings.text("pool.columnPath")) +
+			R"(</span></div><listview id="pool" class="pool-list" multiple/></div>)";
 		element.SetInnerRML(rml);
 		Rml::Element* root = element.GetFirstChild();
 		m_root = root->GetObserverPtr();
@@ -273,8 +300,9 @@ namespace gnubase::ui
 		{
 			std::string items;
 			for (const Attribute& attribute : g_attributes)
-				items += std::string(R"(<menuitem type="toggle" pool-column=")") + attribute.column + R"(">)" +
-					attribute.label + "</menuitem>";
+				items += std::string(R"(<menuitem type="toggle" pool-column=")") + attribute.column +
+					R"(" data-i18n=")" + attribute.label + R"(">)" + encode(m_strings.text(attribute.label)) +
+					"</menuitem>";
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(R"(<menu id="pool-attributes-menu">)" + items + "</menu>");
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
@@ -654,7 +682,9 @@ namespace gnubase::ui
 	{
 		if (!result.ok())
 		{
-			showMessage(actionOf(command) + " failed: " + result.error, true);
+			showMessage(m_strings.text("pool.actionFailed",
+							{{"action", m_strings.text(actionOf(command))}, {"error", result.error}}),
+				true);
 			return;
 		}
 		const Json& value = result.value;
@@ -664,7 +694,7 @@ namespace gnubase::ui
 			const auto id = value.at("job").at("id").get<uint64_t>();
 			m_jobs[id] = command;
 			showRunning();
-			showMessage(actionOf(command) + "...", false);
+			showMessage(m_strings.text("pool.actionRunning", {{"action", m_strings.text(actionOf(command))}}), false);
 			m_binding.send("job.get", {{"job", id}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& state)
 				{
@@ -676,8 +706,11 @@ namespace gnubase::ui
 		std::string text;
 		if (command == "pool.removeUnused")
 		{
-			text = "Removed " + counted(value.at("clips").size(), "clip") + " and " +
-				counted(value.at("media").size(), "file") + " from the pool.";
+			text = m_strings.text("pool.removedFromPool",
+				{{"items",
+					joined(m_strings,
+						{counted(m_strings, "pool.clips", value.at("clips").size()),
+							counted(m_strings, "pool.files", value.at("media").size())})}});
 		}
 		else if (command == "pool.trash")
 		{
@@ -701,52 +734,53 @@ namespace gnubase::ui
 		else if (command == "pool.remove")
 		{
 			std::vector<std::string> parts;
-			for (const auto& [key, noun] :
-				{std::pair{"clips", "clip"}, std::pair{"media", "file"}, std::pair{"folders", "folder"}})
+			for (const auto& [key, id] : {std::pair{"clips", "pool.clips"}, std::pair{"media", "pool.files"},
+					 std::pair{"folders", "pool.folders"}})
 				if (const size_t count = value.at(key).size(); count > 0)
-					parts.push_back(counted(count, noun));
-			text = "Removed ";
-			for (size_t i = 0; i < parts.size(); ++i)
-			{
-				if (i > 0)
-					text += i + 1 == parts.size() ? " and " : ", ";
-				text += parts[i];
-			}
-			text += " from the pool";
-			if (const size_t events = value.at("events").size(); events > 0)
-				text += " and " + counted(events, "event") + " from the project";
-			text += ".";
+					parts.push_back(counted(m_strings, id, count));
+			text = value.at("events").empty()
+				? m_strings.text("pool.removedFromPool", {{"items", joined(m_strings, parts)}})
+				: m_strings.text("pool.removedFromProject",
+					  {{"items", joined(m_strings, parts)},
+						  {"events", counted(m_strings, "pool.events", value.at("events").size())}});
 		}
 		else if (command == "media.removeMissing")
 		{
-			text = "Removed " + counted(value.at("media").size(), "missing file") + " with " +
-				counted(value.at("clips").size(), "clip") + " and " + counted(value.at("events").size(), "event") + ".";
+			text = m_strings.text("pool.removedMissing",
+				{{"media", counted(m_strings, "pool.missingFiles", value.at("media").size())},
+					{"clips", counted(m_strings, "pool.clips", value.at("clips").size())},
+					{"events", counted(m_strings, "pool.events", value.at("events").size())}});
 		}
 		else if (command == "media.conform")
 		{
-			text = "Conformed " + counted(value.at("media").size(), "file") + " to the project's sample rate.";
+			text = m_strings.text(
+				"pool.conformed", {{"files", counted(m_strings, "pool.files", value.at("media").size())}});
 		}
 		else if (command == "media.prepareArchive")
 		{
 			const size_t missing = value.at("missing").size();
-			text = "Copied " + counted(value.at("copied").size(), "file") + " into the project folder";
+			text =
+				m_strings.text("pool.copied", {{"files", counted(m_strings, "pool.files", value.at("copied").size())}});
 			if (missing > 0)
-				text += "; " + counted(missing, "missing file") + (missing == 1 ? " wasn't" : " weren't") + " copied";
+				text += "; " + m_strings.plural("pool.copiedMissing", missing);
 			// Media files and tracks whose freeze file or picture changed meanwhile keep what they have now.
-			for (const auto& [key, noun] : {std::pair{"changed", "file"}, std::pair{"changedTracks", "track"}})
+			for (const auto& [key, id] :
+				{std::pair{"changed", "pool.copiedChanged"}, std::pair{"changedTracks", "pool.copiedChangedTracks"}})
 				if (const size_t changed = value.at(key).size(); changed > 0)
-					text += "; " + counted(changed, noun) +
-						(changed == 1 ? " changed meanwhile and was left as it is"
-									  : " changed meanwhile and were left as they are");
+					text += "; " + m_strings.plural(id, changed);
 			text += ".";
 		}
 		else if (command == "media.cleanup")
 		{
-			text = "Removed " + counted(value.at("files").size(), "file") + ", " +
-				megabytes(value.at("size").get<uint64_t>()) + ", from the disk";
+			text = m_strings.text("pool.cleanedUp",
+				{{"files", counted(m_strings, "pool.files", value.at("files").size())},
+					{"size", megabytes(m_strings, value.at("size").get<uint64_t>())}});
 			const Json& failed = value.at("failed");
-			for (size_t i = 0; i < failed.size(); ++i)
-				text += (i == 0 ? "; couldn't remove " : ", ") + failed[i].get<std::string>();
+			std::vector<std::string> names;
+			for (const Json& file : failed)
+				names.push_back(file.get<std::string>());
+			if (!failed.empty())
+				text += "; " + m_strings.text("pool.cleanupFailed", {{"files", joined(m_strings, names)}});
 			showMessage(text + ".", !failed.empty());
 			return;
 		}
@@ -765,7 +799,7 @@ namespace gnubase::ui
 		if (state == "done")
 			report(command, {0, job.at("result"), {}});
 		else if (state == "cancelled")
-			showMessage(actionOf(command) + " was cancelled.", false);
+			showMessage(m_strings.text("pool.actionCancelled", {{"action", m_strings.text(actionOf(command))}}), false);
 		else if (const Json& error = job.at("error"); error.is_string())
 			report(command, {0, nullptr, error.get<std::string>()});
 	}
@@ -794,14 +828,16 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
-	void PoolPanel::send(const char* action, const std::string& command, const Json& parameters)
+	void PoolPanel::send(const char* actionId, const std::string& command, const Json& parameters)
 	{
 		m_binding.send(command, parameters,
-			[this, action, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, action = std::string(actionId), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired())
-					showMessage(
-						result.ok() ? std::string() : std::string(action) + " failed: " + result.error, !result.ok());
+					showMessage(result.ok() ? std::string()
+											: m_strings.text("pool.actionFailed",
+												  {{"action", m_strings.text(action)}, {"error", result.error}}),
+						!result.ok());
 			});
 	}
 
@@ -994,7 +1030,7 @@ namespace gnubase::ui
 
 		// The tree's rows: the Audio folder, then in each folder its folders and its clips, and the Trash folder with
 		// its clips.
-		std::vector<Row> rows(const Json& pool)
+		std::vector<Row> rows(const Json& pool, const StringTable& strings)
 		{
 			// Folders first, then clips, each by name.
 			std::multimap<uint64_t, const Json*> folders;
@@ -1018,13 +1054,14 @@ namespace gnubase::ui
 				return items;
 			};
 			std::vector<Row> result;
-			result.push_back({g_audioFolder, 0, "Audio", "", "", "", "", false, "", false, false});
-			const auto addClip = [&result](const Json& clip, int level)
+			result.push_back(
+				{g_audioFolder, 0, strings.text("pool.folderAudio"), "", "", "", "", false, "", false, false});
+			const auto addClip = [&result, &strings](const Json& clip, int level)
 			{
 				const int used = clip.at("used").get<int>();
 				result.push_back({"c" + std::to_string(clip.at("id").get<uint64_t>()), level,
-					clip.at("name").get<std::string>(), used == 0 ? "" : std::to_string(used), status(clip), info(clip),
-					clip.at("path").get<std::string>(), clip.at("missing").get<bool>(),
+					clip.at("name").get<std::string>(), used == 0 ? "" : std::to_string(used), status(clip, strings),
+					info(clip, strings), clip.at("path").get<std::string>(), clip.at("missing").get<bool>(),
 					clip.value("rootKey", std::string()), clip.value("rootKeysDiffer", false),
 					clip.value("audioEvents", 0) > 0});
 			};
@@ -1041,7 +1078,8 @@ namespace gnubase::ui
 					addClip(*clip, level);
 			};
 			add(0, 1);
-			result.push_back({g_trashFolder, 0, "Trash", "", "", "", "", false, "", false, false});
+			result.push_back(
+				{g_trashFolder, 0, strings.text("pool.folderTrash"), "", "", "", "", false, "", false, false});
 			for (const Json* clip : trash)
 				addClip(*clip, 1);
 			return result;
@@ -1054,7 +1092,7 @@ namespace gnubase::ui
 		if (view == nullptr)
 			return;
 		m_pool = pool;
-		const std::vector<Row> all = rows(pool);
+		const std::vector<Row> all = rows(pool, m_strings);
 		std::vector<std::string> values;
 		values.reserve(all.size());
 		for (const Row& row : all)
@@ -1074,11 +1112,14 @@ namespace gnubase::ui
 					(folder ? "folder" : "clip") + R"("><span class="name">)" +
 					(row.value == g_audioFolder || row.value == g_trashFolder ? encode(row.name)
 																			  : R"(<input type="text"/>)") +
-					R"(</span><span class="used"/><span class="status"/><span class="key">)" +
-					(folder ? "" : R"(<select field="rootKey" title="Root Key"/>)") +
-					R"(</span><span class="info"/><span class="path"/></listitem>)";
+					R"(</span><span class="used"/><span class="status"/><span class="key" data-i18n-user="">)" +
+					(folder ? ""
+							: R"(<select field="rootKey" title=")" + encode(m_strings.text("pool.attributeRootKey")) +
+								R"("/>)") +
+					R"(</span><span class="info"/><span class="path" data-i18n-user=""/></listitem>)";
 			}
 			view->SetInnerRML(rml);
+			localize(*view, m_strings); // the Key column's tooltip (#52)
 			m_values = std::move(values);
 		}
 		for (size_t i = 0; i < all.size(); ++i)
@@ -1105,6 +1146,7 @@ namespace gnubase::ui
 				}
 				widgets::fill(*key, keyOptions(data.key, data.differ, key->IsPseudoClassSet("focus")),
 					data.differ ? std::string(g_differentRootKeys) : data.key);
+				widgets::markUserOptions(*key); // a root key is the user's data
 			}
 			const std::string texts[] = {data.used, data.status, data.info, data.path};
 			for (size_t column = 0; column < std::size(g_columns); ++column)
@@ -1112,14 +1154,18 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* line = m_root ? m_root->GetElementById("pool-info") : nullptr)
 		{
-			const std::string rml = R"(<span class="audio-files">Audio Files: )" +
-				std::to_string(pool.at("audioFiles").get<int>()) + R"(</span><span class="used-files">Used: )" +
-				std::to_string(pool.at("usedFiles").get<int>()) + R"(</span><span class="total-size">Total Size: )" +
-				megabytes(pool.at("totalSize").get<uint64_t>()) +
-				R"(</span><span class="external-files">External Files: )" +
-				std::to_string(pool.at("externalFiles").get<int>()) +
-				R"(</span><span class="missing-files">Missing: )" + std::to_string(pool.at("missingFiles").get<int>()) +
-				"</span>";
+			// The numbers of the pool are the user's data, which a translation leaves as they are.
+			const auto span = [this](const char* kind, const char* id, const std::string& value)
+			{
+				return std::string(R"(<span class=")") + kind + R"(" data-i18n-user="">)" +
+					localizedRml(m_strings, id, {{"count", value}}) + "</span>";
+			};
+			const std::string rml =
+				span("audio-files", "pool.infoAudioFiles", std::to_string(pool.at("audioFiles").get<int>())) +
+				span("used-files", "pool.infoUsedFiles", std::to_string(pool.at("usedFiles").get<int>())) +
+				span("total-size", "pool.infoTotalSize", megabytes(m_strings, pool.at("totalSize").get<uint64_t>())) +
+				span("external-files", "pool.infoExternalFiles", std::to_string(pool.at("externalFiles").get<int>())) +
+				span("missing-files", "pool.infoMissingFiles", std::to_string(pool.at("missingFiles").get<int>()));
 			if (line->GetInnerRML() != rml)
 				line->SetInnerRML(rml);
 		}
@@ -1145,7 +1191,7 @@ namespace gnubase::ui
 			if (name.empty()) // a name typed away keeps the old one
 				field.SetAttribute("value", current);
 			else if (name != current)
-				send("Rename", folder ? "poolFolder.set" : "clip.set",
+				send("common.rename", folder ? "poolFolder.set" : "clip.set",
 					{{folder ? "folder" : "clip", id}, {"name", name}});
 		}
 	}
@@ -1157,7 +1203,7 @@ namespace gnubase::ui
 		const uint64_t id = idOf(row);
 		for (const Json& clip : m_pool.value("clips", Json::array()))
 			if (clip.at("id").get<uint64_t>() == id && keyValue(clip) != key)
-				send("Root Key", "clip.set", {{"clip", id}, {"rootKey", key}});
+				send("pool.attributeRootKey", "clip.set", {{"clip", id}, {"rootKey", key}});
 	}
 
 	void PoolPanel::fillKey(Rml::Element& list)
@@ -1268,9 +1314,9 @@ namespace gnubase::ui
 			commands.push_back({{"command", "clip.set"},
 				{"parameters", {{"clip", idOf(clip)}, {"folder", target}, {"trash", false}}}});
 		if (commands.size() == 1)
-			send("Move", "clip.set", commands[0].at("parameters"));
+			send("menu.edit.move", "clip.set", commands[0].at("parameters"));
 		else
-			send("Move", "history.transaction",
+			send("menu.edit.move", "history.transaction",
 				{{"description", m_strings.text("undo.moveClips")}, {"commands", commands}});
 	}
 
@@ -1285,6 +1331,6 @@ namespace gnubase::ui
 			for (const Json& clip : m_pool.value("clips", Json::array()))
 				if (clip.at("id").get<uint64_t>() == idOf(selected[0]))
 					parent = clip.at("folder").get<uint64_t>();
-		send("New Folder", "poolFolder.add", {{"parent", parent}});
+		send("pool.newFolder", "poolFolder.add", {{"parent", parent}});
 	}
 }
