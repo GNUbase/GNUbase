@@ -428,7 +428,7 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("instrument.parametersChanged",
 			[this](const engine::Event& event)
 			{
-				if (event.data.value("metadata", false) != true)
+				if (!event.data.value("metadata", false))
 					return;
 				const auto channel = event.data.find("channel");
 				if (channel == event.data.end() || !channel->is_number())
@@ -592,7 +592,9 @@ namespace gnubase::ui
 			else if (shown != nullptr && !m_edit.selected.empty() &&
 				std::none_of(shown->at("controls").begin(), shown->at("controls").end(),
 					[this](const Json& control) { return control.value("name", std::string()) == m_edit.selected; }))
+			{
 				m_edit.selected.clear();
+			}
 		}
 		render();
 	}
@@ -1057,10 +1059,11 @@ namespace gnubase::ui
 		if (!active)
 			return;
 		const Json learn = shown->value("learn", Json());
-		setText(find(".midi-controller-editor-message"),
-			m_strings.text(!learn.is_null() && learn.is_string() && !learn.get<std::string>().empty()
-					? "midiRemote.editor.learning"
-					: (m_edit.placement ? "midiRemote.editor.messagePlacement" : "midiRemote.editor.messageEdit")));
+		const char* messageId =
+			m_edit.placement ? "midiRemote.editor.messagePlacement" : "midiRemote.editor.messageEdit";
+		if (!learn.is_null() && learn.is_string() && !learn.get<std::string>().empty())
+			messageId = "midiRemote.editor.learning";
+		setText(find(".midi-controller-editor-message"), m_strings.text(messageId));
 
 		std::string palette;
 		for (const PaletteType& type : g_palette)
@@ -1142,8 +1145,8 @@ namespace gnubase::ui
 			const Place& place = found->second;
 			element->SetProperty(Rml::PropertyId::Left, dp(place.x * g_gridCell));
 			element->SetProperty(Rml::PropertyId::Top, dp(place.y * g_gridCell));
-			element->SetProperty(Rml::PropertyId::Width, dp(std::max(8.0, place.width * g_gridCell - 2.0)));
-			element->SetProperty(Rml::PropertyId::Height, dp(std::max(8.0, place.height * g_gridCell - 2.0)));
+			element->SetProperty(Rml::PropertyId::Width, dp(std::max(8.0, (place.width * g_gridCell) - 2.0)));
+			element->SetProperty(Rml::PropertyId::Height, dp(std::max(8.0, (place.height * g_gridCell) - 2.0)));
 		}
 		if (Rml::Element* cursor = grid->QuerySelector(".midi-controller-editor-cursor"))
 		{
