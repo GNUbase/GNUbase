@@ -131,8 +131,10 @@ transport's record state and the record mode setting.
 - **Lost input** (#3288). A block that finds no free chunk, as the disk thread fell behind by more than the pool holds
   (over a second), is lost: silence takes its place if the recording goes on. Once the recording ended,
   `recording.inputLost` tells how much its tracks lost (`frames` and their `seconds` of audio, `midiEvents`), and the log
-  has it too. Input that no recording takes isn't counted. The UI shows it, and every `recording.failed`'s reason, in the
-  main window (`ProjectFiles::recordingProblem`): one message, which what follows joins until the user closed it.
+  has it too. Input that comes while nothing records isn't counted; `midiEvents` does include the input of MIDI and
+  instrument tracks that only monitor, as the audio thread hands over the input of them all. The UI shows it, and every
+  `recording.failed`'s reason, in the main window (`ProjectFiles::recordingProblem`): one message, which what follows
+  joins until the user closed it.
 - **Losing the audio device**, or its input to another one, as when the system's default input changes, ends a
   recording: the take up to then is kept, and nothing records from the new input, the fallback device or once the device
   returns until recording starts again ([audio-devices.md](audio-devices.md), #2952). Tests: `tests/audio_tests.cpp`,

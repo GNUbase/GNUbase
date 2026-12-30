@@ -2548,6 +2548,30 @@ TEST_CASE("the user hears why a recording failed, also when quitting ends it (#3
 	}
 }
 
+TEST_CASE("the user reads that a locked track's take isn't added before quitting (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	const Json track = app.call("recording.get").at("tracks").at(0).at("track");
+	// Another track, record-enabled too late for this recording, keeps it going when the one that records is locked.
+	const Json other = app.call("track.add", {{"type", "audio"}});
+	app.call("channel.set", {{"channel", other.at("channel").at("id")}, {"recordEnable", true}});
+	app.call("track.set", {{"track", track}, {"lock", true}});
+	app.call("project.save");
+	REQUIRE(recording(app));
+	REQUIRE(!app.call("recording.get").at("tracks").empty());
+	REQUIRE(!shown(app, "#project-error-dialog"));
+	app.shell().requestQuit();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("is locked"));
+	// Nothing is unsaved, but it doesn't quit behind the message.
+	CHECK(!app.waitUntil([&app] { return !app.shell().running(); }, std::chrono::milliseconds(500)));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+}
+
 TEST_CASE("the user hears what a recording lost, in one message (#3288)", "[ui]")
 {
 	test::UiApp app({900, 640});

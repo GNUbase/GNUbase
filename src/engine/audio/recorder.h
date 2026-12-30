@@ -303,8 +303,8 @@ namespace gnubase::engine
 
 		// Input frames that recordings lost because the disk thread fell behind.
 		uint64_t dropped() const { return m_dropped.load(std::memory_order_relaxed); }
-		// MIDI input events of the tracks that recordings lost because the disk thread fell behind: a block found no
-		// free MIDI chunk.
+		// MIDI input events that came while recording and were lost because the disk thread fell behind: a block found
+		// no free MIDI chunk. Those of every MIDI and instrument track, also of one that only monitors.
 		uint64_t droppedMidi() const { return m_droppedMidi.load(std::memory_order_relaxed); }
 
 		// Command thread: what the retrospective buffer of the channel holds, oldest first; channel 0 for all MIDI

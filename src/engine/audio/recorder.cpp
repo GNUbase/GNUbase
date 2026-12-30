@@ -566,7 +566,8 @@ namespace gnubase::engine
 				m_sending = !send(block, 0, 0, -1, true);
 			if (m_midiSending || m_sending)
 			{
-				if (played.recorderAt(static_cast<int64_t>(block.position) - offset) >= 0)
+				if (m_armed.load(std::memory_order_acquire) &&
+					played.recorderAt(static_cast<int64_t>(block.position) - offset) >= 0)
 					m_dropped.fetch_add(block.frames, std::memory_order_relaxed);
 				return; // no free chunk: at the next block
 			}

@@ -2493,6 +2493,14 @@ namespace gnubase::ui
 			{
 				if (!result.ok() || !result.value.at("modified").get<bool>())
 				{
+					if (!m_recordingProblems.empty())
+					{
+						// recording.add, which ran after recording.finish, refused a take, such as a locked track's:
+						// the user reads that before the action closes the project, which is asked about again then.
+						m_afterRecordingNotice.emplace_back(
+							[this, question, id, action, asked] { askUnsaved(question, id, action, asked); });
+						return;
+					}
 					if (asked)
 						asked(nullptr);
 					action();

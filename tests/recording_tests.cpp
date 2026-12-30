@@ -2140,6 +2140,35 @@ TEST_CASE("a MIDI recording whose end finds no free MIDI chunk ends all the same
 	CHECK(tracks[0].at("takes")[0].at("length") == blocks * g_blockFrames);
 }
 
+TEST_CASE("Re-Record without a free MIDI chunk loses no audio if only MIDI tracks record (#3288)", "[unit]")
+{
+	using namespace std::chrono_literals;
+	namespace engine = gnubase::engine;
+	const gnubase::test::TempDir dir;
+	SlowDisk disk;
+	engine::Recorder recorder(disk.notify());
+	recorder.prepare(1, g_blockFrames);
+	recorder.setup(recordInto(dir.path()));
+	engine::PlayedPositions played(size_t{4} * g_blockFrames);
+	processBlock(recorder, played, 0, true);
+	processBlock(recorder, played, 1, false);
+	disk.finished(1);
+
+	engine::RecordSetup setup = recordInto(dir.path());
+	setup.tracks.clear();
+	setup.midiTracks = {{2, 2, false, {}}};
+	recorder.setup(setup);
+	const auto keys = std::make_shared<engine::MidiSequencer>();
+	keys->input().add({});
+	uint64_t index = 2;
+	for (; index < 2 + 256; ++index) // as many as there are chunks
+		processBlock(recorder, played, index, true, {{2, keys}});
+	processBlock(recorder, played, index++, true, {{2, keys}}, 0, 1);
+	CHECK(recorder.dropped() == 0);
+	disk.release();
+	REQUIRE(recorder.waitForChunks(20s));
+}
+
 TEST_CASE("recording.finish ends the recording and returns with its takes in the project (#3289)", "[integration]")
 {
 	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
@@ -2170,6 +2199,28 @@ TEST_CASE("recording.finish ends the recording and returns with its takes in the
 		CHECK(run(client, "recording.finish").at("finished") == true);
 		CHECK(!recording());
 		CHECK(eventsOn(client, setup.track).size() == 1);
+	}
+	SECTION("while a device runs, with only a MIDI track record-enabled")
+	{
+		run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}});
+		const Json added = run(client, "track.add", {{"type", "midi"}});
+		run(client, "channel.set", {{"channel", idOf(added, "channel")}, {"recordEnable", true}});
+		run(client, "audio.start");
+		run(client, "transport.record");
+		run(client, "midi.inject",
+			{{"channel", idOf(added, "channel")}, {"messages", {{{"position", 0}, {"bytes", {0x90, 60, 100}}}}}});
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (run(client, "recording.get").at("tracks").empty())
+		{
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(run(client, "recording.finish").at("finished") == true);
+		CHECK(!recording());
+		const Json parts = run(client, "project.get").at("midiParts");
+		REQUIRE(parts.size() == 1);
+		CHECK(parts[0].at("track") == idOf(added, "track"));
+		CHECK(parts[0].at("notes").size() == 1);
 	}
 	SECTION("while the device stands, with what came in")
 	{
