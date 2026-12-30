@@ -428,6 +428,7 @@ namespace gnubase::ui
 			if (control == nullptr)
 				return;
 		}
+		const Json before = *control;
 		const bool parameter =
 			target.IsClassSet("remote-switch-parameter") || target.GetId() == "remote-knob-parameter";
 		const bool type = target.IsClassSet("remote-switch-type") || target.GetId() == "remote-knob-type";
@@ -455,6 +456,8 @@ namespace gnubase::ui
 		{
 			control->at("hideWhenInactive") = target.HasAttribute("checked");
 		}
+		if (*control == before) // a new drop-down list sends a Change for the option it shows
+			return;
 		++m_edits;
 		showActions();
 	}

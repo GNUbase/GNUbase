@@ -348,6 +348,28 @@ TEST_CASE("the Remote Control Editor keeps the factory layout that is chosen whi
 	CHECK_FALSE(disabled(app, window, "#remote-apply"));
 }
 
+TEST_CASE("the Remote Control Editor shows the last of two layouts that another client saves in a row", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+	const auto save = [&](const std::string& label)
+	{
+		app.call("remoteControlEditor.set",
+			{{"slot", editor.slot},
+				{"layouts", layout(cell(label, control(0, "standard")), cell("Pan", control(1, "standard")))}});
+	};
+
+	// One step brings the first layout, whose new drop-down lists send events of their own, and the news of the second,
+	// which the editor then reads.
+	save("First");
+	app.shell().step(std::chrono::milliseconds(0));
+	save("Second");
+	test::whileCommandsHeld(app.engine(), [&] { app.shell().step(std::chrono::milliseconds(0)); });
+	CHECK(app.waitUntil(
+		[&] { return text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-label") == "Second"; }));
+}
+
 TEST_CASE("the Remote Control Editor edits the switches of a saved layout's cell", "[ui]")
 {
 	test::UiApp app;
