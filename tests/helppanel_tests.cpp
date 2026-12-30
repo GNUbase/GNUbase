@@ -485,7 +485,7 @@ TEST_CASE("the dialogs' controls describe themselves instead of sharing their di
 		const std::filesystem::path file = std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / name;
 		Rml::ElementDocument* document = context.LoadDocument(file.generic_u8string());
 		REQUIRE(document != nullptr);
-		const std::string dialogHelp = document->GetAttribute<Rml::String>("help", "");
+		const auto dialogHelp = document->GetAttribute<Rml::String>("help", "");
 		REQUIRE(!dialogHelp.empty());
 		Rml::ElementList found;
 		document->QuerySelectorAll(found, g_interactive);
