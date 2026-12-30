@@ -2545,8 +2545,8 @@ namespace gnubase::ui
 	{
 		if (m_zoomPresetDialog)
 			return;
-		Rml::Element* root = m_root.get();
-		Rml::ElementDocument* owner = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		const Rml::Element* root = m_root.get();
+		const Rml::ElementDocument* owner = root != nullptr ? root->GetOwnerDocument() : nullptr;
 		Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
 		if (owner == nullptr || context == nullptr)
 			return;
