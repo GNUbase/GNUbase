@@ -1274,7 +1274,8 @@ namespace gnubase::ui
 		std::string layout;
 		if (m_kind == MixerKind::Window)
 			layout += R"(<button type="toggle" toggle="menuBar">)" + t("windowLayout.menuBar") +
-				R"(</button><button type="toggle" toggle="left">)" + t("windowLayout.leftZone") + "</button>";
+				R"(</button><button type="toggle" toggle="left">)" + t("windowLayout.leftZone") +
+				R"(</button><button type="toggle" toggle="right">)" + t("windowLayout.rightZone") + "</button>";
 		layout += R"(<button type="toggle" trim-toggle="">)" + t("automation.showTrim") + "</button>" +
 			R"(<div setup-presets="channel"/><button setup-preset-save="channel">)" + t("setup.savePreset") +
 			R"(</button><button setup-all="channel">)" + t("setup.showAll") +

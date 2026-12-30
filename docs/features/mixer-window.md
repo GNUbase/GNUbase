@@ -263,14 +263,14 @@ matches nothing before that.
   Link Mixer Windows (p. 462) sends `mixer.set` `linked` and is checked while the window is linked, and is not in the
   lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
-- **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
-  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a window), Direct
-  Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
-  ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting `mixer.showTrimAutomation` (off by
-  default), which shows the strips' Trim Automation button ([automation.md](automation.md)). In a window it also shows
-  and hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the
-  reduced menus are in [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1`
-  to `mixer4`, and `project` for the lower zone's).
+- **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left and right
+  zones (in a window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a
+  window), Direct Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset
+  All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting
+  `mixer.showTrimAutomation` (off by default), which shows the strips' Trim Automation button
+  ([automation.md](automation.md)). In a window it also shows and hides the menu bar, GNUbase's own addition for
+  platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in [main-menu.md](main-menu.md)).
+  The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and `project` for the lower zone's).
 - **Routing** (pp. 471-473): Input Routing picks what an audio track records: an input bus, or an output bus, group or
   effect channel whose audio doesn't come back to it (`routesTo`). Output Routing picks where a channel plays: an output
   bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not
@@ -330,8 +330,9 @@ matches nothing before that.
 
 ## Windows and the lower zone
 
-- **Mixer windows** (pp. 437–438): `resources/ui/mixer.rml`, a docking window with the left zone and the main zone
-  with the mixer. `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
+- **Mixer windows** (pp. 437–438): `resources/ui/mixer.rml`, a docking window with the left zone, the main zone
+  with the mixer, and the right zone, where the control room shows (p. 520, [control-room.md](control-room.md)).
+  `window.mixer` (F3, Studio > Mixer) opens the first one in a window of its own, or closes it;
   `window.mixer2` to `window.mixer4` (Studio > Mixer 2 to 4) the others, each with its own view and layout. Like every
   window, each opens on any monitor and renders at its monitor's scale (architecture.md, "UI shell"). The left zone
   has the Visibility, History and Snapshots tabs at the top of its left zone (`mixer1Visibility` to

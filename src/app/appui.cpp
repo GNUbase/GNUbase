@@ -4566,6 +4566,10 @@ namespace gnubase::app
 						found->showZones(element);
 					return std::shared_ptr<void>();
 				}});
+			// The control room in the window's right zone (reference manual p. 520, docs/features/control-room.md),
+			// which Show/Hide Right Zone shows there.
+			m_docking.add({name + "ControlRoom", "panel.controlRoom", name, "right", [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); }});
 			m_keys.add({number == 1 ? std::string("window.mixer") : "window.mixer" + std::to_string(number),
 				number == 1 ? std::string("Opens or closes the mixer window.")
 							: "Opens or closes mixer window " + std::to_string(number) + ".",

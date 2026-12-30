@@ -172,10 +172,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   goes to the other selected channels, as `panBypass` does. It is document state: it undoes with its channel and
   saves with the project.
 
-- **Control Room panel** (pp. 520, 524–528). The control room in the project window's right zone
-  (`src/ui/controlroompanel.h`, `resources/styles/control-room-panel.rcss`), which the UI command
-  `window.controlRoomPanel` shows as the right zone's active tab with the zone: the reference opens it there with
-  Show/Hide Right Zone as well as in the mixers' right zones, which the mixers have no zone for yet. A section per
+- **Control Room panel** (pp. 520, 524–528). The control room in the right zone of the project window and of the
+  mixer windows (`src/ui/controlroompanel.h`, `resources/styles/control-room-panel.rcss`): the UI command
+  `window.controlRoomPanel` shows it as the project window's right-zone tab with the zone, and a mixer window shows it
+  there too, since its right zone has it as its only tab (p. 520, [mixer-window.md](mixer-window.md)): `window.rightZone`
+  (Mod+Alt+R) or Set up Window Layout's Right Zone shows and hides that zone. A section per
   channel that plays something, the control room channel first, with its controls named as the window's, by `room-type`,
   `room-number` and `room-field`, so that a test finds them the same way: On, Dim, Listen and Click, its source with its
   signal indicator, lit from `controlRoom.meters`, its level, the monitor it plays on when the control room has
@@ -213,10 +214,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), the Control Room in
-the mixers' right zones, which their windows have no zone for yet (p. 520), recording an external input or the talkback
-as a track's input (p. 522), cue send automation, and the LFE low-pass filter and Lt/Rt encoding of a downmix preset
-(p. 835).
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
+external input or the talkback as a track's input (p. 522), cue send automation, and the LFE low-pass filter and Lt/Rt
+encoding of a downmix preset (p. 835).
 
 ## Checks
 
@@ -251,6 +251,8 @@ as a track's input (p. 522), cue send automation, and the LFE low-pass filter an
   stereo main mix with the switches for the ones it lacks off, a 5.1 main mix with all of them, its solo, the control
   room channel's switches, source, level and the level saved when its drag ends, the phones' switch, the cue channel's
   level, another client's change, and the Enable Control Room button on the disabled panel.
+  `tests/mixerwindow_tests.cpp` has a mixer window's right zone showing it, opened by the toolbar's Show/Hide Right
+  Zone, and its switches setting the control room.
   `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
