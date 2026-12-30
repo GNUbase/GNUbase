@@ -454,9 +454,7 @@ TEST_CASE("an edit made between the clips of one process stays in its own undo s
 	REQUIRE(f.processes(f.clip) == 1);
 	REQUIRE(f.processes(other) == 0);
 	test::HeldJob held(f.app.engine(), "clip.process");
-	for (int i = 0; i < 100 && held.holds() == 0; ++i)
-		f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(held.waitUntilHeld());
+	REQUIRE(f.app.waitUntil([&] { return held.held(); }));
 	f.app.call("track.set", {{"track", f.track}, {"name", "renamed"}});
 	CHECK(held.release());
 	REQUIRE(
