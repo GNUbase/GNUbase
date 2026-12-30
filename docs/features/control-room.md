@@ -37,8 +37,8 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `lfeLevel`, `surroundLevel`, `sideLevel` and `topLevel` in dB on the center, LFE, surround, side and top channels of
   the main mix, and `gain` over all of them. A monitor keeps at least one preset: `controlRoom.addDownmixPreset` adds
   one after the others, at 0 dB in the monitor's own configuration, and selects it, and
-  `controlRoom.removeDownmixPreset` removes one and refuses the last, the preset selected becoming the previous one or
-  the first. `controlRoom.setChannel` `downmix` changes the levels and the format of the selected preset, and its
+  `controlRoom.removeDownmixPreset` removes one and refuses the last, the preset selected staying selected, the next
+  one if it is the one removed, or the last. `controlRoom.setChannel` `downmix` changes the levels and the format of the selected preset, and its
   `downmixPreset` selects another. A setting saved before a monitor kept several has its `downmix` as the first preset.
   The monitor keeps its own `format` and `ports`: the main mix is converted to the selected preset's format and then
   that to the monitor's format, both with `conversionGains`, so speakers of the same name stay as they are and the

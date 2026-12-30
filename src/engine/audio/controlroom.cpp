@@ -134,7 +134,16 @@ namespace gnubase::engine
 						{
 							Json preset = downmixDefaults();
 							if (channel.contains("downmix") && channel.at("downmix").is_object())
-								preset.update(channel.at("downmix"));
+							{
+								const Json& downmix = channel.at("downmix");
+								preset.update(downmix);
+								// Its surroundLevel reached the side and top channels too, which had levels of
+								// their own only later.
+								if (!downmix.contains("sideLevel"))
+									preset["sideLevel"] = preset.at("surroundLevel");
+								if (!downmix.contains("topLevel"))
+									preset["topLevel"] = preset.at("surroundLevel");
+							}
 							presets.push_back(std::move(preset));
 						}
 						if (!channel.contains("format") || !channel.at("format").is_string())
@@ -238,10 +247,12 @@ namespace gnubase::engine
 			return properties;
 		}
 
-		// What the state of a channel also has, which no command sets of its own: a monitor's downmix presets.
+		// What the state of a channel also has, which no command sets of its own: a monitor's downmix presets. The
+		// downmix of controlRoom.setChannel is no member of the state, the presets holding their levels.
 		Json channelResultSchema()
 		{
 			Json properties = channelSchema();
+			properties.erase("downmix");
 			properties["downmixPresets"] = {{"type", "array"}, {"items", downmixSchema()}};
 			return properties;
 		}
@@ -1187,7 +1198,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"controlRoom.removeDownmixPreset", 1,
 				"Removes a downmix preset of a monitor channel, which keeps its last one. The presets after it move "
-				"up, and the selected one becomes the previous one, or the first. Returns the control room.",
+				"up, and the selected one stays selected; if it is the one removed, the next one is, or the last. "
+				"Returns the control room.",
 				schema(std::move(removal), Json::array()), result, false},
 			[this, &engine](CommandContext& context)
 			{

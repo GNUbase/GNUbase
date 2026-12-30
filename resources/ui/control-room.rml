@@ -522,8 +522,8 @@
 		end
 
 		-- The Downmix Presets section's Add and Remove (pp. 527-528): a new preset after the ones the selected monitor
-		-- has, which plays at once, or the selected one removed, which leaves the previous one or the first; a monitor
-		-- keeps one preset.
+		-- has, which plays at once, or the selected one removed, which stays selected, the next one if it is the one
+		-- removed, or the last; a monitor keeps one preset.
 		function ControlRoom.addDownmixPreset(document)
 			send(document, gnubase.controlRoom.addDownmixPreset, {number = gnubase.controlRoom.get().monitor})
 		end
