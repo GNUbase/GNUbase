@@ -111,7 +111,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   node's panels, one panel at a time, chosen by name, at its size when it has one, each control at its place when the
   panel places it, as a knob, a fader, a value field or a check box for a switch, at the value it has, which shows below
   it, and each background as a rectangle of its color; a subpanel's own objects show in the panel that embeds them, at
-  the subpanel's place plus their own, and send on the panel that they belong to, on its channel. Every change of a
+  the subpanel's place plus their own, and send on the panel that they belong to, on its channel. A panel without a
+  width and height, which the general size stands for, shows its placed objects as they are: the area they are placed
+  on has a size of its own only when the panel has one, and only then clips them at it. Every change of a
   control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels
   are a format of its own, as the reference's panel files have no published schema.
 
@@ -120,7 +122,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   device's panels, No Panel at first, a panel of a node shown as "Node / Panel", the panel chosen with its controls, and
   Open Device Panels, which opens the device's window on the chosen panel; Ctrl/Cmd-click on it opens a menu of all the
   device's panels, named with their nodes, and picking one opens the window on that panel. The choice is the user's for
-  the device (`ui.devicePanels`), so both sections show the same panel.
+  the device (`ui.devicePanels`), so both sections show the same panel. The area the panel's objects are placed on is
+  the panel's size when it has one, so that a panel wider than the section scrolls its list of controls, and clips the
+  objects at it; without a size it keeps the controls that have no place flowing and wrapping as before.
 - **Building panels** (MIDI Devices pp. 9–12, 18–20). The panel window's New Panel adds a panel to the chosen node, of
   the general size, 352 by 352 dp, without controls, named "Panel" (numbered when that name is taken); Edit Panel and
   Remove Panel work on the panel shown and are disabled without one, and Edit Panel opens the Edit Panel window
@@ -244,8 +248,9 @@ and undo.
   that embeds it clipped in the edit area and saved by Apply, a renamed panel that the panels embedding it follow, two
   panels that take each other's names in one Apply renaming an embedded panel once, Add Control without a
   panel below the node, the section of a panel whose object follows a subpanel with each object under its own panel and
-  the embedded panel's change showing, and the panel window showing an embedded object at the subpanel's place and
-  sending on its own panel.
+  the embedded panel's change showing, the panel window showing an embedded object at the subpanel's place and
+  sending on its own panel, and a panel without a width and height showing its placed control in the section and in
+  the panel window, which takes a click and the key after it and sends.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
   showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel

@@ -338,7 +338,7 @@
 			local body = document:GetElementById("device-controls")
 			local area, close = '<div class="device-panel-area">', "</div>"
 			if panel ~= nil and panel.width ~= nil and panel.height ~= nil then
-				area = string.format('<div class="device-panel-area" style="width:%ddp;height:%ddp">', panel.width,
+				area = string.format('<div class="device-panel-area sized" style="width:%ddp;height:%ddp">', panel.width,
 					panel.height)
 			end
 			filling = true

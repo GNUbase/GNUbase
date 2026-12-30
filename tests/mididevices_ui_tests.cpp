@@ -1553,6 +1553,86 @@ TEST_CASE("a panel wider than the inspector's Device Panel section scrolls the s
 	CHECK(controls->GetScrollWidth() >= static_cast<float>(area.at("width").get<int>()));
 }
 
+TEST_CASE("a panel without a width and height shows its placed control in the section and the panel window", "[ui]")
+{
+	// A panel may leave out its size, which is then 352 by 352 (docs/features/midi-devices.md): neither view gives
+	// the area its objects are placed on a size then, and its objects are absolute, so the area is 0 dp high. Only an
+	// area that has the panel's size clips the objects at it (resources/styles/base.rcss, .device-panel-area.sized),
+	// so the placed control shows and takes a click and its key here and in the panel window, and sends.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1000, 760}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> received;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			received.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto sent = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return received;
+	};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json plain = {{"name", "Plain"}, {"channel", 2},
+		{"controls", {{{"name", "Cutoff"}, {"controller", 74}, {"x", 8}, {"y", 12}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {plain}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
+	const auto sized = [&](const Json& element)
+	{
+		const Json classes = element.value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "sized") != classes.end();
+	};
+
+	// The section's area has no size of its own, and the control stands at its place on it, showing its value. The
+	// panel is the user's for the device, as the section's list sets it.
+	app.call("settings.set", {{"key", "ui.devicePanels"}, {"value", {{"Rack", "Plain"}}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control.placed").size() == 1; }));
+	const Json area = elements(app, section + " .device-panel-area")[0];
+	CHECK(!sized(area));
+	const Json placed = elements(app, section + " .device-control.placed")[0];
+	CHECK(placed.at("box").at("x").get<int>() - area.at("box").at("x").get<int>() == 8);
+	CHECK(placed.at("box").at("y").get<int>() - area.at("box").at("y").get<int>() == 12);
+	CHECK(placed.at("box").at("height").get<int>() > 0);
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-value")[0].at("text") == "0"; }));
+
+	// It takes the click and the key that follows, and sends on the panel's channel.
+	click(app, section + " .device-control.placed knob");
+	app.ui().key(std::nullopt, "Up");
+	REQUIRE(app.waitUntil([&] { return sent().size() == 1; }));
+	CHECK(sent()[0] == std::vector<int>{0xB1, 74, 1});
+	CHECK(app.waitUntil([&] { return elements(app, section + " .device-value")[0].at("text") == "1"; }));
+
+	// The panel window shows the same panel without a size: its area has no size either, and the control sends there.
+	click(app, section + " button[device-panel=open]");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().devicePanelWindow();
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, "#device-controls .device-control.placed", window).size() == 1; }));
+	CHECK(!sized(elements(app, ".device-panel-area", window)[0]));
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#device-controls knob", "value", window) == "1"; }));
+	click(app, "#device-controls .device-control.placed knob", 1, window);
+	app.ui().key(window, "Up");
+	REQUIRE(app.waitUntil([&] { return sent().size() == 2; }));
+	CHECK(sent()[1] == std::vector<int>{0xB1, 74, 2});
+	CHECK(app.waitUntil([&] { return elements(app, ".device-value", window)[0].at("text") == "2"; }));
+}
+
 TEST_CASE(
 	"the Device Structure window builds a device's nodes and SysEx parameters, which a panel's control takes", "[ui]")
 {

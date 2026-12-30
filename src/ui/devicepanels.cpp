@@ -355,6 +355,8 @@ namespace gnubase::ui
 				{
 					area->SetProperty(Rml::PropertyId::Width, dp(width));
 					area->SetProperty(Rml::PropertyId::Height, dp(height));
+					// Only an area that has the panel's size clips its objects (resources/styles/base.rcss).
+					area->SetClass("sized", true);
 				}
 				for (size_t i = 0; i < section.objects.size(); ++i)
 				{
