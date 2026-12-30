@@ -141,10 +141,7 @@ namespace gnubase::ui
 	// minimum apart, also where a slower tempo brings the real-time steps closer.
 	RulerScale rulerScaleInQuarters(TimeFormat format, const TimeContext& context);
 
-	// What the grid type menu and its button, and the nudge settings menu, call a grid type (reference manual
-	// pp. 107-108): "Bar", "Use Quantize", "100ms", and the engine's name for the rest.
-	const char* gridTypeText(engine::GridType grid);
-
-	// The string table's id for that name, as the grid type menus and the buttons that show the chosen one have it.
+	// What the grid type menus and the buttons that show the chosen grid type call it (reference manual pp. 107-108):
+	// the string table's id for its name, such as "gridType.bar".
 	const char* gridTypeMessageId(engine::GridType grid);
 }
