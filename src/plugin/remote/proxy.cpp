@@ -1310,9 +1310,13 @@ namespace gnubase::plugin::remote
 	ipc::WaitResult RemotePlugin::waitForAnswer(
 		ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
 	{
+		// One deadline for all of it, however many late answers come first.
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto remaining = [deadline]
+		{ return std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()); };
 		while (m_late)
 		{
-			const ipc::WaitResult wait = audio.waitForBlock(timeout);
+			const ipc::WaitResult wait = audio.waitForBlock(remaining());
 			if (wait != ipc::WaitResult::Ready)
 				return wait;
 			ipc::AudioBlock answer;
@@ -1326,11 +1330,15 @@ namespace gnubase::plugin::remote
 			}
 			audio.releaseBlock();
 		}
-		return audio.waitForAnswer(sequence, timeout);
+		return audio.waitForAnswer(sequence, remaining());
 	}
 
 	bool RemotePlugin::keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept
 	{
+		// At most the two blocks before are unanswered when a block goes out: a host with more late answers than its
+		// ring holds makes them up, and could go on for ever.
+		if (++m_lateAnswers > audio.config().blockSlots)
+			return false;
 		// Its audio and notes belong to a block that was silence. But the plugin's own parameter changes and gestures
 		// still hold: without a gesture's end, touch automation would go on recording. A value that changed since that
 		// block went out is newer than the plugin's then, and stays.
@@ -1426,6 +1434,7 @@ namespace gnubase::plugin::remote
 		}
 		if (std::exchange(binding.reloaded, false))
 			dropCrashed();
+		m_lateAnswers = 0;
 		const auto sentAt = std::chrono::steady_clock::now();
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
