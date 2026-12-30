@@ -31,15 +31,21 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   as they are. They last for the session only, as talk does, and solos whose speakers the main mix does not have are
   left out. A change of them reaches the audio thread through the levels buffer and fades the whole solo matrix from the
   last block's to this one's, without a new graph.
-- **Downmix presets** (pp. 525–526, 834–835). Each monitor has a `downmix` object, its downmix preset, saved with the
-  user settings: its `format`, the output configuration the main mix is converted to (the monitor's `format` by
-  default and while it is not set), `centerLevel`, `lfeLevel` and `surroundLevel` in dB on the center, LFE and
-  surround (including side and top) channels of the main mix, and `gain` over all of them. The monitor keeps its own
-  `format` and `ports`: the main mix is converted to the downmix format and then that to the monitor's format, both
-  with `conversionGains`, so speakers of the same name stay as they are and the others fold as on the busses. The
-  conversion is plain gains in the routing; the levels reach the audio thread through the levels buffer and scale the
-  source speakers while mixing, gliding over a block, so a drag builds no graph. A change of the downmix `format` or of
-  the monitor's while no downmix format is set builds the graph again.
+- **Downmix presets** (pp. 525–528, 834–835). Each monitor keeps downmix presets of its own, saved with the user
+  settings, in `downmixPresets`, and `downmixPreset` says which of them plays. A preset has a `format`, the output
+  configuration the main mix is converted to (the monitor's `format` by default and while it is not set), `centerLevel`,
+  `lfeLevel`, `surroundLevel`, `sideLevel` and `topLevel` in dB on the center, LFE, surround, side and top channels of
+  the main mix, and `gain` over all of them. A monitor keeps at least one preset: `controlRoom.addDownmixPreset` adds
+  one after the others, at 0 dB in the monitor's own configuration, and selects it, and
+  `controlRoom.removeDownmixPreset` removes one and refuses the last, the preset selected becoming the previous one or
+  the first. `controlRoom.setChannel` `downmix` changes the levels and the format of the selected preset, and its
+  `downmixPreset` selects another. A setting saved before a monitor kept several has its `downmix` as the first preset.
+  The monitor keeps its own `format` and `ports`: the main mix is converted to the selected preset's format and then
+  that to the monitor's format, both with `conversionGains`, so speakers of the same name stay as they are and the
+  others fold as on the busses. The conversion is plain gains in the routing; the levels reach the audio thread
+  through the levels buffer and scale the source speakers while mixing, gliding over a block, so a drag builds no
+  graph. A change of the selected preset's `format`, of the preset selected, or of the monitor's format while no preset
+  has one, builds the graph again.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
@@ -126,9 +132,12 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   listen level and dim; the control room channel's section also has the metronome click's switch, level and pan, the
   AFL/PFL listen mode and its signal meter, and every source select has its signal indicator, lit from
   `controlRoom.meters`; a Channels section has the speaker solo switches, disabled for speakers the main mix does not
-  have (p. 524), and a Downmix Presets section the selected monitor's output configuration and downmix levels, which
-  follow the selected monitor and change `controlRoom.set` and `controlRoom.setChannel`; below them each channel's input
-  gain and phase, which the reference has on an Inserts tab. While the control room is disabled it offers to enable it.
+  have (p. 524), and a Downmix Presets section the selected preset of the selected monitor (pp. 527–528): a selector of
+  the monitor's presets (`[room-field=downmixPreset]`) with Add (`#downmix-add`) and Remove (`#downmix-remove`), which
+  send `controlRoom.addDownmixPreset` and `controlRoom.removeDownmixPreset` and is off for a monitor's last preset, then
+  the preset's output configuration and downmix levels, the center, LFE, surround, side and top ones and the global
+  gain. They follow the selected monitor and change `controlRoom.setChannel`; below them each channel's input gain and
+  phase, which the reference has on an Inserts tab. While the control room is disabled it offers to enable it.
   A level's drag is heard at once and saved when it ends. Ctrl-click sets the control room's and the phones' level to
   the reference level (pp. 526–527) and the others to their defaults. A source without its cue mix or external input
   stays and is listed as missing. The Talk button latches the talkback on a click and is momentary when held (p. 528). A
@@ -191,9 +200,8 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), the Control Room in
 the right zones of the mixer and the project window (p. 520), recording an external input or the talkback as a track's
-input (p. 522), cue send automation, levels of their own for the side and top channels (p. 835; here they go with
-Surround), the LFE low-pass filter and Lt/Rt encoding (p. 835), several downmix presets to switch between (p. 528), and
-the display of the speakers (p. 524).
+input (p. 522), cue send automation, the LFE low-pass filter and Lt/Rt encoding of a downmix preset (p. 835), and the
+display of the speakers (p. 524).
 
 ## Checks
 
@@ -213,13 +221,18 @@ the display of the speakers (p. 524).
   out speakers a stereo main mix lacks; a monitor's downmix preset levels gliding over a block without a new graph, its
   output configuration converted to the monitor's format so speakers the monitor lacks fold as on the busses, the
   preset's format following the monitor's until one is chosen, with a saved setting from before them, a restart, and
-  the solos lasting only for the session.
+  the solos lasting only for the session; the side and top levels of a 7.1.4 main mix moving those speakers alone; a
+  monitor's several presets, each with its own levels and output configuration, a new one at 0 dB in the monitor's own
+  configuration and selected, the preset selected playing and building the graph only when its configuration differs,
+  the last preset kept, and a saved setting whose downmix becomes the first preset.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
   mode, signal meter and source indicators, and the Talk button latching on a click and going momentary when held; its
   speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
-  selected monitor's levels and output configuration without changing the monitor's own format or ports.
+  selected monitor's levels and output configuration without changing the monitor's own format or ports, with its side
+  and top levels, and its preset selector with Add and Remove, which add a selected preset and remove one, off for a
+  monitor's last.
   `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
