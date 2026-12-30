@@ -5,6 +5,7 @@
 // tests/drummaps_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -64,7 +65,13 @@ namespace
 			return backends;
 		}
 
-		explicit Fixture(const std::string& type = "midi") : app({1200, 800}, loopback(ports))
+		explicit Fixture(const std::string& type = "midi", bool pseudo = false)
+			: app({1200, 800}, loopback(ports), pseudo)
+		{
+			setUp(type);
+		}
+
+		void setUp(const std::string& type)
 		{
 			track = app.call("track.add", {{"type", type}}).at("track").at("id").get<uint64_t>();
 			const Json project = app.call("project.get");
@@ -1917,4 +1924,48 @@ TEST_CASE("the drum editor's note context menu edits its clicked notes without c
 	CHECK(stepName() == "Remove notes");
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 1; }));
+}
+
+TEST_CASE("the drum editor's toolbar, info line, sounds and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f("midi", true);
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		const Json classes = node.value("classes", Json::array());
+		if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+			node["attributes"]["data-i18n-user"] = "";
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".key-editor-toolbar");
+	audit(".key-editor-info");
+	audit(".key-editor-ruler");
+	audit(".drum-editor .drum-sound[pitch=\"36\"]");
+	// The fields' value displays are user data; their tooltips are translated.
+	const Json fields = f.elements(".drum-editor .drum-sound[pitch=\"36\"] .drum-sound-field");
+	CHECK(fields.size() == 5);
+	for (const Json& field : fields)
+		CHECK(test::translated(field.at("attributes").value("title", std::string())));
+	for (const char* menu : {"#key-length-menu", "#key-line-menu", "#key-editor-toolbox", "#drum-map-menu",
+			 "#drum-pitch-menu", "#drum-grid-menu", "#drum-names-menu", "#key-event-colors-menu", "#key-toolbar-setup",
+			 "#key-info-setup", "#key-select-menu", "#key-solo-menu", "#key-note-menu", "#key-auto-scroll-menu",
+			 "#key-ruler-format-menu", "#key-articulations-menu"})
+	{
+		INFO(menu);
+		audit(menu);
+	}
 }

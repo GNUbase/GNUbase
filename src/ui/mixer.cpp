@@ -1041,9 +1041,10 @@ namespace gnubase::ui
 		return options;
 	}
 
-	widgets::Options soundOutputChoices(const Json& project, const Json& ports, const std::string& selected)
+	widgets::Options soundOutputChoices(
+		const Json& project, const Json& ports, const std::string& selected, const StringTable& strings)
 	{
-		widgets::Options options{{"", "Default"}};
+		widgets::Options options{{"", strings.text("drumMaps.defaultOutput")}};
 		for (const Json& track : project.value("tracks", Json::array()))
 			if (takesNotes(project, track))
 				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
@@ -1051,7 +1052,7 @@ namespace gnubase::ui
 		options.insert(options.end(), portChoices.begin(), portChoices.end());
 		if (!selected.empty() &&
 			std::none_of(options.begin(), options.end(), [&](const auto& choice) { return choice.first == selected; }))
-			options.emplace_back(selected, selected + " (unavailable)");
+			options.emplace_back(selected, strings.text("drumMaps.unavailable", {{"name", selected}}));
 		return options;
 	}
 
