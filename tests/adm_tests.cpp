@@ -247,6 +247,74 @@ TEST_CASE("adm.export writes a bed and objects with their audio and their positi
 	CHECK(coordinate(blockOf("AC_00031003"), "X") == Approx(1.0));
 }
 
+TEST_CASE("adm.export writes an object's Object Mode settings into the metadata (p. 854)", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	pugi::xml_document document;
+	const auto objectBlock = [&session, &document]
+	{
+		document.reset();
+		REQUIRE(document.load_string(chunksOf(session.path()).at("axml").c_str()));
+		const pugi::xml_node format =
+			document.child("ebuCoreMain").child("coreMetadata").child("format").child("audioFormatExtended");
+		pugi::xml_node block;
+		for (const pugi::xml_node& channel : format.children("audioChannelFormat"))
+			if (std::string(channel.attribute("typeDefinition").value()) == "Objects")
+			{
+				block = channel.child("audioBlockFormat");
+				break;
+			}
+		REQUIRE(!block.empty());
+		return block;
+	};
+	const Json object = {{{"channel", session.voice}}};
+
+	// Object Size and the active speaker zones: zones that are not active are excluded.
+	run(client, "channel.set",
+		{{"channel", session.voice}, {"surround", {{"objectSize", 50.0}, {"objectZones", {"front", "left"}}}}});
+	session.exported({{"objects", object}, {"start", 0}, {"end", 100}});
+	pugi::xml_node block = objectBlock();
+	CHECK(block.child("width").text().get() == std::string("0.500"));
+	CHECK(block.child("height").text().get() == std::string("0.500"));
+	CHECK(block.child("depth").text().get() == std::string("0.500"));
+	std::vector<std::string> excluded;
+	for (const pugi::xml_node& zone : block.child("zoneExclusion").children("zone"))
+	{
+		INFO(zone.text().get());
+		excluded.emplace_back(zone.text().get());
+	}
+	CHECK(excluded == std::vector<std::string>{"Rear", "Right"});
+	const pugi::xml_node rear = block.child("zoneExclusion").find_child_by_attribute("zone", "maxY", "-0.500");
+	REQUIRE(!rear.empty());
+	CHECK(rear.attribute("minX").value() == std::string("-1.000"));
+	CHECK(rear.attribute("maxX").value() == std::string("1.000"));
+	CHECK(rear.attribute("minY").value() == std::string("-1.000"));
+	CHECK(rear.attribute("minZ").value() == std::string("-1.000"));
+	CHECK(rear.attribute("maxZ").value() == std::string("1.000"));
+	CHECK(block.child("channelLock").empty());
+
+	// Speaker Snap is a channel lock; with all zones active there is no zone exclusion.
+	run(client, "channel.set",
+		{{"channel", session.voice},
+			{"surround",
+				{{"speakerSnap", true}, {"objectSize", 0.0}, {"objectZones", {"front", "rear", "left", "right"}}}}});
+	session.exported({{"objects", object}, {"start", 0}, {"end", 100}});
+	block = objectBlock();
+	CHECK(block.child("channelLock").text().get() == std::string("1"));
+	CHECK(block.child("channelLock").attribute("maxDistance").value() == std::string("2.000"));
+	CHECK(block.child("width").empty());
+	CHECK(block.child("zoneExclusion").empty());
+
+	// At their defaults none of them is written.
+	run(client, "channel.set", {{"channel", session.voice}, {"surround", {{"speakerSnap", false}}}});
+	session.exported({{"objects", object}, {"start", 0}, {"end", 100}});
+	block = objectBlock();
+	CHECK(block.child("width").empty());
+	CHECK(block.child("zoneExclusion").empty());
+	CHECK(block.child("channelLock").empty());
+}
+
 TEST_CASE("an object's position follows the panner's automation in blocks that meet", "[integration]")
 {
 	Session session;

@@ -1529,6 +1529,7 @@ namespace gnubase::ui
 		if (const auto destination = destinationFormatOf(*m_project, m_channel))
 			state.destination = *destination;
 		state.stereo = m_channel.at("format").get<std::string>() == "stereo";
+		state.objectMode = objectSourceChannel(*m_project, m_channel.at("id").get<uint64_t>());
 		state.pan = m_binding.playing(m_channel, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(m_channel, "surround").at("surround")}}).surround;
