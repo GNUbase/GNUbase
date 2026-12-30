@@ -848,12 +848,13 @@ TEST_CASE("the Remote Control Editor's Learn mode steps through a cell's control
 	app.ui().key(window, "Shift+Right");
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, sw), "selected"); }));
 	app.ui().key(window, "Delete");
-	REQUIRE(app.waitUntil([&] { return element(app, window, swParameter).at("value").empty(); }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, swParameter).at("value").get<std::string>().empty(); }));
 	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "0");
 	app.ui().key(window, "Shift+Left");
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, knob), "selected"); }));
 	app.ui().key(window, "Delete");
-	REQUIRE(app.waitUntil([&] { return element(app, window, "#remote-knob-parameter").at("value").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, "#remote-knob-parameter").at("value").get<std::string>().empty(); }));
 	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter").empty());
 	CHECK(text(app, window, cellAt(0) + " .remote-cell-label") == "Gain");
 
