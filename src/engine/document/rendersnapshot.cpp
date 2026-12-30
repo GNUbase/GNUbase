@@ -733,13 +733,14 @@ namespace gnubase::engine
 		// An event of a warped clip, or one that global transposition or its clip's pitch edits shift, plays a file of
 		// its own (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve
 		// where its audio plays. ponytail: its own fades keep their length in clip frames, whatever the stretch there.
-		void warpEvent(const Project& project, const AudioEvent& event, std::vector<dsp::WarpPoint> map,
-			std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot, RenderAudioEvent& render)
+		void warpEvent(const Project& project, const AudioEvent& event, const Clip& pitched,
+			std::vector<dsp::WarpPoint> map, std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot,
+			RenderAudioEvent& render)
 		{
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				playedAlgorithm(clip, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
+				playedAlgorithm(pitched, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -757,6 +758,29 @@ namespace gnubase::engine
 			render.offset = 0;
 			render.length = media.length;
 			snapshot.media.push_back(std::move(media));
+		}
+
+		// An audio event's pitch map as it plays (#1368, #183, #184): its warped clip, global transposition and its
+		// clip's pitch segments, with those of its track's Single Voice follow.
+		void renderAudioPitch(const Project& project, const AudioEvent& event, const Clip& clip,
+			const ChordFollower& follower, RenderSnapshot& snapshot, RenderAudioEvent& render)
+		{
+			const bool follows = follower.singleVoice();
+			if (!follows && clip.pitchSegments.empty() && !warped(clip) && !mayShift(project, event))
+				return;
+			std::vector<dsp::WarpPoint> map = playedMap(project, event);
+			Clip pitched;
+			if (follows)
+				pitched.pitchSegments = playedSegments(project, event, follower, map);
+			const Clip& played = pitched.pitchSegments.empty() ? clip : pitched;
+			const bool pitchEdits = playsPitchEdits(played, event);
+			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
+				return;
+			std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
+			if (pitchEdits)
+				pitch = withPitchEdits(played, map, pitch);
+			if (warped(clip) || !pitch.empty())
+				warpEvent(project, event, played, std::move(map), std::move(pitch), snapshot, render);
 		}
 
 		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
@@ -1708,6 +1732,10 @@ namespace gnubase::engine
 			render.active = slot.active;
 			render.sideChainEnabled =
 				sideChainEnabled(slot.sideChainEnabled, !slot.sideChain.empty(), sideChainDestinations, slot.id);
+			// A built-in effect switches its side-chain input between blocks, so with nothing connected an unset
+			// switch means off; leaving it on would feed the detector silence.
+			if (processors::findBuiltinPlugin(slot.plugin) != nullptr)
+				render.sideChainEnabled = render.sideChainEnabled.value_or(false);
 			render.preFader = preFader;
 			render.parameters = slot.parameters;
 			render.state = slot.state;
@@ -1836,6 +1864,17 @@ namespace gnubase::engine
 		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
 		void finishChannel(const Project& project, RenderChannel& channel, bool early)
 		{
+			// The Object Mode's settings reach the audio only on an ADM object's source track (p. 853); the saved
+			// values stay on the project's channel.
+			channel.objectMode =
+				std::any_of(project.adm.objects.begin(), project.adm.objects.end(), [&channel](const AdmObject& object)
+					{ return !object.bed && object.track != 0 && object.track == channel.track; });
+			if (!channel.objectMode)
+			{
+				channel.sections.surround.objectZones = g_objectZonesAll;
+				channel.sections.surround.speakerSnap = false;
+				channel.sections.surround.objectSize = 0.0;
+			}
 			if (channel.delay != 0)
 				moveAudio(channel.audioEvents, channel.delay);
 			if (early)
@@ -2402,6 +2441,11 @@ namespace gnubase::engine
 		markSilent(project, std::move(feeds), unsilenced, *snapshot);
 		markLayers(project, channelIndex, *snapshot);
 
+		// What each track's notes and pitch segments play as it follows the chord track, made once per track, not once
+		// per part or event.
+		std::map<ObjectId, ChordFollower> followers;
+		const auto follower = [&](ObjectId track) -> const ChordFollower&
+		{ return followers.try_emplace(track, project, track).first->second; };
 		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
@@ -2418,16 +2462,7 @@ namespace gnubase::engine
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
-			const bool pitchEdits = playsPitchEdits(clip, event);
-			if (warped(clip) || pitchEdits || mayShift(project, event))
-			{
-				std::vector<dsp::WarpPoint> map = playedMap(project, event);
-				std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
-				if (pitchEdits)
-					pitch = withPitchEdits(clip, map, pitch);
-				if (warped(clip) || !pitch.empty())
-					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
-			}
+			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
 			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&
@@ -2444,10 +2479,6 @@ namespace gnubase::engine
 				std::any_of(sends.slots.begin(), sends.slots.end(),
 					[](const midi::EffectSlot& slot) { return slot.on && !slot.effect.empty(); });
 		};
-		// What each track's notes play as it follows the chord track, made once per track, not once per part.
-		std::map<ObjectId, ChordFollower> followers;
-		const auto follower = [&](ObjectId track) -> const ChordFollower&
-		{ return followers.try_emplace(track, project, track).first->second; };
 		// The part as it plays, where that isn't as it is.
 		const auto playedPart = [&project](const MidiPart& part) -> std::optional<MidiPart>
 		{

@@ -124,8 +124,36 @@
 				(#dialog.sections > 1 and " " .. escape(dialog.indexText[index]) or "")
 		end
 
+		-- The last done undo step's id, to join what one process on several sections adds into one undo step.
+		local function lastStepId()
+			local state = gnubase.history.get()
+			return state.position > 0 and state.steps[state.position].id or 0
+		end
+
+		-- The steps of this change join into one undo step, but only until something else makes a step: then the
+		-- sections after it begin a new group there, leaving that step out of the join.
+		local function beginGroup()
+			local last = lastStepId()
+			if dialog.after == nil or last ~= dialog.expected then
+				dialog.after, dialog.expected, dialog.count = last, last, 0
+			end
+		end
+
+		local function joinSteps()
+			local last = lastStepId()
+			if last == dialog.expected then return end
+			dialog.expected = last
+			dialog.count = dialog.count + 1
+			-- Joining a single step drops its details and copies the project for nothing.
+			if dialog.count > 1 then
+				pcall(gnubase.history.join, {after = dialog.after, action = dialog.action})
+				dialog.expected = lastStepId()
+			end
+		end
+
 		-- Processes the section at index, and then the next one.
 		local function run(document)
+			beginGroup()
 			local section = dialog.sections[dialog.index]
 			local function proceed()
 				if dialog.index == #dialog.sections then
@@ -153,6 +181,7 @@
 			show(document, dialog.index)
 			dialog.job.start(command, parameters, function(ok, failure)
 				if ok then
+					joinSteps()
 					proceed()
 					return
 				end
@@ -163,6 +192,15 @@
 
 		-- Starts, or asks for New Version or Continue first when something else uses one of the clips.
 		local function start(document)
+			beginGroup()
+			local choice = forms.sharedChoice()
+			if choice ~= nil then
+				local shared = dialog.shared
+				dialog.shared = {}
+				if choice == "newVersion" then setSections(shared) end
+				run(document)
+				return
+			end
 			for index, section in ipairs(dialog.sections) do
 				if dialog.shared[section.clip] then
 					show(document, index)
@@ -200,6 +238,7 @@
 			dialog.process = tostring(document:GetAttribute("process"))
 			dialog.form = nil
 			dialog.index = 1
+			dialog.after, dialog.expected, dialog.count = nil, nil, 0
 			dialog.sources = analysisSources(document)
 			dialog.shared = forms.sharedClips(dialog.sources, tostring(document:GetAttribute("clips") or "") ~= "")
 			setSections({})
@@ -214,7 +253,8 @@
 			end, {progress = function(data)
 				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
 			end})
-			element(document, "title").inner_rml = escape(text("audioProcess." .. dialog.process))
+			dialog.action = text("audioProcess." .. dialog.process)
+			element(document, "title").inner_rml = escape(dialog.action)
 			local stereo = false
 			for _, source in ipairs(dialog.sources) do
 				stereo = stereo or source.channels > 1

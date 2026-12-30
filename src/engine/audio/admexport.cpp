@@ -7,6 +7,7 @@
 #include "engine/audio/mixdown.h"
 #include "engine/audio/mixdownfiles.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 
 #include <algorithm>
@@ -223,6 +224,19 @@ namespace gnubase::engine
 			std::string name; // empty for the name of the channel's object in the project
 			int objectId = 0; // the renderer input of the first channel; 0 where adm.export numbers them
 		};
+		// The Object Mode settings saved on a channel, also where the channel isn't an object's source track.
+		const auto savedObjectMode = [&project](ObjectId channelId)
+		{
+			SurroundPan settings;
+			if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
+				for (const Json& channel : *channels)
+					if (channel.at("id") == channelId && channel.contains("surround"))
+					{
+						settings = sectionsFromJson({{"surround", channel.at("surround")}}).surround;
+						break;
+					}
+			return settings;
+		};
 		std::optional<Request> bedRequest;
 		std::vector<Request> objectRequests;
 		if (structure)
@@ -337,9 +351,17 @@ namespace gnubase::engine
 			nextInput = objectId + count;
 			sources.push_back(id);
 			panners.push_back(pannerOf(*channel));
+			const SurroundPan objectMode = savedObjectMode(id);
 			for (int source = 0; source < count; ++source)
-				scene.objects.push_back(
-					{count == 1 ? name : name + (source == 0 ? " L" : " R"), objectId + source, {}});
+			{
+				adm::Object object;
+				object.name = count == 1 ? name : name + (source == 0 ? " L" : " R");
+				object.objectId = objectId + source;
+				object.objectZones = objectMode.objectZones;
+				object.speakerSnap = objectMode.speakerSnap;
+				object.objectSize = objectMode.objectSize;
+				scene.objects.push_back(std::move(object));
+			}
 		}
 		// The bed as it plays, and the objects after their faders but before their panners, whose settings are
 		// metadata.
@@ -417,16 +439,19 @@ namespace gnubase::engine
 				"(pan "
 				"and channel.set's surround front, height, width and rotation, with their automation in steps of 10 "
 				"ms) "
-				"is the object's position; the other panner settings aren't exported. An object's channel must not "
+				"is the object's position; the other panner settings aren't exported, except the Object Mode's "
+				"objectZones, speakerSnap and objectSize (reference manual p. 854): inactive zones exclude their "
+				"areas, Speaker Snap is a channel lock and Object Size sets width, height and depth. An object's "
+				"channel must not "
 				"play into the bed, nor have a plugin in a post-fader slot that is active and not bypassed, which the "
 				"file would lack. start and end are the range in project samples (default: the left to the right "
 				"locator). "
 				"With structure true, no bed or objects are given: the bed and the objects of the ADM object "
 				"structure saved with the project are exported, from their source tracks and names. Each item's "
 				"objectId is the renderer input of its first channel: the bed takes one input per speaker of its "
-				"format and a stereo source two, the inputs after its object ID. The bed and objects together pass 128 "
-				"renderer inputs the same way. The bed's channels come first in the file, then the objects by object "
-				"ID, "
+				"format and a stereo source two, the inputs after its object ID. Together the bed and objects may pass "
+				"at most 128 renderer inputs, as without structure. The bed's channels come first in the file, then "
+				"the objects by object ID, "
 				"and each audio object's ID is 0x1000 plus its renderer input. An item without a source track, or "
 				"whose "
 				"renderer inputs pass 128 or overlap another item's, is refused. "

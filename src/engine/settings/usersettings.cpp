@@ -768,6 +768,18 @@ namespace gnubase::engine::settings
 						{"controllers", {{"type", "array"}, {"items", ccController}, {"uniqueBy", "controller"}}}}},
 				{"required", Json::array({"recordDestinationOnConflict", "globalMergeMode", "controllers"})},
 				{"additionalProperties", false}};
+			const Json favoriteProcess = {{"type", "object"},
+				{"properties",
+					{{"type", {{"type", "string"}, {"minLength", 1}}}, {"settings", {{"type", "object"}}},
+						{"sampleRate", {{"type", "number"}, {"exclusiveMinimum", 0}}}}},
+				{"required", Json::array({"type", "settings"})}, {"additionalProperties", false}};
+			const Json offlineFavorite = {{"type", "object"},
+				{"properties",
+					{{"id", {{"type", "integer"}, {"minimum", 1}}},
+						{"bank", {{"type", "integer"}, {"minimum", 0}, {"maximum", 3}}},
+						{"name", {{"type", "string"}, {"minLength", 1}}},
+						{"processes", {{"type", "array"}, {"minItems", 1}, {"items", favoriteProcess}}}}},
+				{"required", Json::array({"id", "bank", "name", "processes"})}, {"additionalProperties", false}};
 			Format result;
 			result.name = "settings";
 			result.version = 4;
@@ -1092,6 +1104,21 @@ namespace gnubase::engine::settings
 					"Stretch, -1 to 1: 0 is linear, above 0 a ritardando, the notes coming gradually further apart, "
 					"below 0 an accelerando.",
 					Json{{"type", "number"}, {"minimum", -1}, {"maximum", 1}}, 0.0, true},
+				{"editing.offlineProcessingFavorites",
+					"The favorites of the offline processing window (reference manual pp. 578, 583-585), saved "
+					"globally: up to 36 single processes or process batches on 4 banks (0 to 3), each with its name, "
+					"the settings it keeps and, for an envelope's points, the sample rate they are relative to. "
+					"clip.favorites, clip.saveFavorite, clip.renameFavorite and clip.removeFavorite change them.",
+					Json{{"type", "array"}, {"maxItems", 36}, {"items", offlineFavorite}}, Json::array()},
+				{"editing.onProcessingSharedClips",
+					"On Processing Shared Clips (reference manual pp. 1597-1598): what applying offline processing to "
+					"an audio event whose clip another event, sampler track or drum pad uses does. openOptionsDialog "
+					"asks whether the selected events get new versions of the clip or all its users change; "
+					"createNewVersion and processExistingClip choose without asking. The dialogs pass the choice as "
+					"sharedCopies newVersion or all.",
+					Json{
+						{"type", "string"}, {"enum", {"openOptionsDialog", "createNewVersion", "processExistingClip"}}},
+					"openOptionsDialog", true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "

@@ -44,6 +44,15 @@ namespace gnubase::engine::processors
 			: std::true_type
 		{
 		};
+
+		template <typename Core, typename = void> struct HasSideChain : std::false_type
+		{
+		};
+		template <typename Core> struct HasSideChain<Core,
+			std::void_t<decltype(std::declval<Core&>().process(std::declval<float* const*>(), 0, uint32_t{0},
+				uint32_t{0}, uint32_t{0}, std::declval<const float* const*>(), 0))>> : std::true_type
+		{
+		};
 	}
 
 	// Runs a DSP core as a graph::Processor: parameter events take effect at their sample, a core that follows the
@@ -65,8 +74,19 @@ namespace gnubase::engine::processors
 				},
 				[this, &context](uint32_t begin, uint32_t end)
 				{
-					if (context.audio != nullptr && context.channels > 0)
-						m_core.process(context.audio, context.channels, begin, end);
+					if (context.audio == nullptr || context.channels <= 0)
+						return;
+					if constexpr (detail::HasSideChain<Core>::value)
+					{
+						if (context.sideChain != nullptr && context.sideChainCount > 0 &&
+							context.sideChain[0].audio != nullptr && context.sideChain[0].channels > 0)
+						{
+							m_core.process(context.audio, context.channels, begin, end, 0, context.sideChain[0].audio,
+								context.sideChain[0].channels);
+							return;
+						}
+					}
+					m_core.process(context.audio, context.channels, begin, end);
 				});
 		}
 

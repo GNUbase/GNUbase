@@ -858,6 +858,17 @@ namespace gnubase::engine
 					g_stripEvents + parameter.id, unit(stripValue(channel.sections, parameter.id)),
 					unit(parameter.minimum), unit(parameter.maximum), {}});
 			}
+		if (channel.format != ChannelFormat::None && channel.panner == Panner::Surround)
+		{
+			const SurroundPan& surround = channel.sections.surround;
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectZones, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectZones, static_cast<double>(surround.objectZones), 0.0, 255.0,
+				{}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::SpeakerSnap, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::SpeakerSnap, surround.speakerSnap ? 1.0 : 0.0, 0.0, 1.0, {}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectSize, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectSize, surround.objectSize, 0.0, 100.0, {}});
+		}
 		for (const RenderSlot& slot : channel.slots)
 		{
 			std::set<uint32_t> listed;
@@ -1041,7 +1052,8 @@ namespace gnubase::engine
 	{
 		return kind == Kind::Fader ||
 			(kind == Kind::Strip &&
-				(parameter == g_stripEvents + StripParameter::PreGain || isSurroundPan(parameter - g_stripEvents)));
+				(parameter == g_stripEvents + StripParameter::PreGain ||
+					(isSurroundPan(parameter - g_stripEvents) && !isObjectModeParameter(parameter - g_stripEvents))));
 	}
 
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position)
@@ -1465,6 +1477,7 @@ namespace gnubase::engine
 		if (sampleRate == m_sampleRate)
 			return;
 		m_sampleRate = sampleRate;
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		constexpr double pi = 3.14159265358979323846;
 		constexpr double cutoff = 80.0;
 		constexpr double q = 0.7071067811865476;
@@ -1502,6 +1515,21 @@ namespace gnubase::engine
 			if (event.parameter >= g_stripEvents)
 			{
 				const uint32_t id = event.parameter - g_stripEvents;
+				if (id == StripParameter::ObjectZones)
+				{
+					m_objectZones = static_cast<uint8_t>(std::clamp<long>(std::lround(event.parameterValue), 0, 255));
+					continue;
+				}
+				if (id == StripParameter::SpeakerSnap)
+				{
+					m_speakerSnap = event.parameterValue >= 0.5;
+					continue;
+				}
+				if (id == StripParameter::ObjectSize)
+				{
+					m_objectSize = std::clamp(event.parameterValue, 0.0, 100.0);
+					continue;
+				}
 				if (const size_t field = surroundFieldIndex(id); field < m_surround.size())
 				{
 					m_surround[field].set(event.parameterValue, event.ramp);
@@ -1544,6 +1572,14 @@ namespace gnubase::engine
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
 		const bool surround = panning.panner == Panner::Surround;
+		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
+		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
+		if (!surround)
+		{
+			m_gainsPrimed = false;
+			m_gainRampLength = 0;
+			m_gainRampDone = 0;
+		}
 		const size_t decodeTo =
 			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
 		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
@@ -1586,7 +1622,7 @@ namespace gnubase::engine
 			}
 		}
 		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides() || matrixGlides();
+			m_audible.length != 0 || surroundGlides() || objectGlides || matrixGlides();
 		const auto effectiveHead = [this, &tracking]() noexcept
 		{
 			const double amount =
@@ -1642,10 +1678,51 @@ namespace gnubase::engine
 			SurroundPan settings;
 			for (size_t field = 0; field < m_surround.size(); ++field)
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
+			settings.objectZones = m_objectZones;
+			settings.speakerSnap = m_speakerSnap;
+			settings.objectSize = m_objectSize;
 			if (surround && moved)
+			{
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains,
 					panning.bypass ? SpeakerStates{} : panning.speakers);
+				if (objectGlides)
+				{
+					if (!m_gainsPrimed)
+					{
+						m_gains = gains;
+						m_gainTarget = gains;
+						m_gainRampLength = 0;
+						m_gainRampDone = 0;
+						m_gainsPrimed = true;
+					}
+					else if (gains != m_gainTarget)
+					{
+						if (m_smoothing == 0)
+						{
+							m_gains = gains;
+							m_gainTarget = gains;
+							m_gainRampLength = 0;
+							m_gainRampDone = 0;
+						}
+						else
+						{
+							m_gainStart = m_gains;
+							m_gainTarget = gains;
+							m_gainRampLength = m_smoothing;
+							m_gainRampDone = 0;
+						}
+					}
+				}
+				else
+				{
+					m_gains = gains;
+					m_gainTarget = gains;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+					m_gainsPrimed = true;
+				}
+			}
 			moved = moves;
 			if (decoder && decoderMoved)
 			{
@@ -1791,7 +1868,7 @@ namespace gnubase::engine
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
-					applySurround(to, panning.output, i, until, gain, gains);
+					applySurround(to, panning.output, i, until, gain, m_gains);
 				else
 					applyGains(to, panning, i, until, gain, pan, panLeft, panRight);
 			};
@@ -1926,6 +2003,24 @@ namespace gnubase::engine
 				for (int c = 0; c < std::min(context.channels, unpanned->channels()); ++c)
 					for (uint32_t frame = i; frame < until; ++frame)
 						unpanned->channel(c)[frame] *= static_cast<float>(volume * audible);
+			if (objectGlides && m_gainRampLength > 0)
+			{
+				++m_gainRampDone;
+				if (m_gainRampDone >= m_gainRampLength)
+				{
+					m_gains = m_gainTarget;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+				}
+				else
+				{
+					const float t = static_cast<float>(m_gainRampDone) / static_cast<float>(m_gainRampLength);
+					for (size_t source = 0; source < m_gains.size(); ++source)
+						for (size_t c = 0; c < m_gains[source].size(); ++c)
+							m_gains[source][c] =
+								m_gainStart[source][c] + ((m_gainTarget[source][c] - m_gainStart[source][c]) * t);
+				}
+			}
 			i = until;
 		}
 	}
@@ -2329,8 +2424,8 @@ namespace gnubase::engine
 		m_state->played.store(true, std::memory_order_relaxed);
 		if (m_part == StripPart::Fader)
 		{
-			// The source node played the automation in this block already, or ahead of it.
-			fade(context, m_followsPrefetched ? m_state->prefetchedEvents : m_state->faderEvents);
+			// The source node played the automation in this block already, or ahead of it in the same chain.
+			fade(context, m_state->faderEvents);
 			return;
 		}
 		m_sourceEvents.clear();

@@ -76,6 +76,10 @@ namespace gnubase::engine
 			DecoderPitch = 104,
 			DecoderRoll = 105,
 			DecoderHeadphones = 106,
+			// The Object Mode's settings (p. 854), which reach the fader as events.
+			ObjectZones = 107,
+			SpeakerSnap = 108,
+			ObjectSize = 109,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -114,6 +118,12 @@ namespace gnubase::engine
 	inline bool isSurroundDecoder(uint32_t id)
 	{
 		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderHeadphones;
+	}
+
+	// Whether a parameter is the Object Mode's speaker zones, Speaker Snap or Object Size.
+	inline bool isObjectModeParameter(uint32_t id)
+	{
+		return id >= StripParameter::ObjectZones && id <= StripParameter::ObjectSize;
 	}
 
 	// Whether a panner has a parameter: the surround panner its encoder settings and the Ambisonics decoder its decoder

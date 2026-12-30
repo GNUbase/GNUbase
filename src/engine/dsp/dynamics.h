@@ -27,8 +27,9 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// With a side-chain input, the gate opens and closes by its level and the audio passes at the gain it gives.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// The gain applied to the last sample, linear: for tests and meters.
 		double gain() const { return m_gain; }
@@ -86,8 +87,9 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(
-			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
+		// With a side-chain input, the detector follows its level and the audio gets the gain that gives.
+		void process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0,
+			const float* const* sideChain = nullptr, int sideChainChannels = 0) noexcept;
 
 		// The gain reduction applied to the last sample, in dB (0 or less): for tests and meters.
 		double gainReduction() const { return m_reduction; }

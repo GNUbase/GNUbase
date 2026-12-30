@@ -159,8 +159,6 @@ work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
   piano keyboard beside the display, the smart controls' pop-up menu and their other controls (pp. 659-668, 674-676,
   683); only the controls for splitting, gluing and resizing show, while the mouse is over a segment.
 - Extracting MIDI (pp. 687-689).
-- Audio tracks that follow the chord track in Single Voice mode; harmony voices are now copies with segments that don't
-  follow later changes, and are made from the audio without its pitch edits ([harmony-voices.md](harmony-voices.md)).
 - Notes shorter than about 90 ms go to their neighbours.
 - Offline processes that change the pitch or reverse the audio leave the segments' pitches and curves as they were:
   reanalyze the audio after them. Auditioning in the sample editor plays the clip without pitch edits, as without warp.

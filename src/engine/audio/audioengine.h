@@ -1164,9 +1164,9 @@ namespace gnubase::engine
 		std::shared_ptr<DelayMeasurement> m_measurementOwner;
 		std::atomic<DelayMeasurement*> m_measurement{nullptr};
 
-		// Anticipative processing (#1866, prefetching.cpp): the setting audio.prefetch the threads run with, the chains
-		// of audio tracks' inserts and, in the newest graph, how many of them may run ahead, and the slots whose
-		// editors were open then, which keep their chains from it.
+		// Anticipative processing (#1866, #3209, prefetching.cpp): the setting audio.prefetch the threads run with, the
+		// chains of channels, groups, effect channels and busses and, in the newest graph, how many of them may run
+		// ahead, and the slots whose editors were open then, which keep their chains from it.
 		std::optional<graph::PrefetchLevel> prefetchLevel() const; // none: off
 		uint32_t prefetchFrames(graph::PrefetchLevel level) const; // its lead on the device
 		void applyPrefetch(bool running);                          // also starts and ends the threads
@@ -1176,9 +1176,14 @@ namespace gnubase::engine
 		Json prefetchStatus() const;
 		std::shared_ptr<graph::PrefetchStream> m_prefetch = std::make_shared<graph::PrefetchStream>();
 		std::optional<graph::PrefetchLevel> m_prefetchLevel;
+		// The rings a chain's other outputs go to, by role, source object, destination object and side-chain port,
+		// and node identity: a send's number, also for the node that glides out of the send it replaces, or a
+		// side-chain send's place among the channel's sends to that destination and port, past the sends' numbers.
+		using RingKey = std::tuple<uint32_t, ObjectId, ObjectId, int, uint64_t>;
 		struct KeptChain
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;
+			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
 			bool ahead = false; // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;

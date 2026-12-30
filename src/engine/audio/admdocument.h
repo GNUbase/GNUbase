@@ -35,6 +35,9 @@ namespace gnubase::engine::adm
 		std::string name;
 		int objectId = 0;
 		std::vector<Block> blocks;
+		uint8_t objectZones = g_objectZonesAll; // the active Object Mode zones (reference manual p. 854)
+		bool speakerSnap = false;
+		double objectSize = 0.0; // %
 	};
 
 	struct Scene

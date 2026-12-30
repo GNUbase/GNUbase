@@ -295,6 +295,17 @@
 			width: 60dp;
 		}
 
+		/* The Video Player page: the video output device and the player settings. */
+		#page-video .label
+		{
+			width: 200dp;
+		}
+
+		#page-video select, #page-video input.text
+		{
+			width: 180dp;
+		}
+
 		/* The MIDI Activity display: the input's last messages, the newest at the bottom. */
 		.mpe-activity
 		{
@@ -443,6 +454,55 @@
 			return rml .. field(gnubase.ui.translate{id="studioSetup.multiProcessing"},
 				checkbox('id="multi-processing"', status.processing.multiProcessing)) ..
 				field(gnubase.ui.translate{id="studioSetup.prefetch"}, prefetchSelect(status))
+		end
+
+		-- The Video Player page (reference manual pp. 1531-1532): the video output device and the player settings,
+		-- video.get's video.settings.
+		local function videoPage(settings)
+			local colorSpaces = {
+				{"auto", gnubase.ui.translate{id="studioSetup.videoColorSpaceAuto"}},
+				{"srgb", gnubase.ui.translate{id="studioSetup.videoColorSpaceSrgb"}},
+				{"p3d65", gnubase.ui.translate{id="studioSetup.videoColorSpaceP3d65"}},
+				{"none", gnubase.ui.translate{id="studioSetup.videoColorSpaceNone"}}
+			}
+			local positions = {
+				{"topLeft", gnubase.ui.translate{id="studioSetup.videoPositionTopLeft"}},
+				{"topRight", gnubase.ui.translate{id="studioSetup.videoPositionTopRight"}},
+				{"bottomLeft", gnubase.ui.translate{id="studioSetup.videoPositionBottomLeft"}},
+				{"bottomRight", gnubase.ui.translate{id="studioSetup.videoPositionBottomRight"}}
+			}
+			local function select(id, values, current, helpId)
+				local options = {}
+				for _, value in ipairs(values) do
+					options[#options + 1] = option(value[1], value[2], value[1] == current)
+				end
+				return '<select id="' .. id .. '" help="' .. escape(gnubase.ui.translate{id=helpId}) .. '">' ..
+					table.concat(options) .. "</select>"
+			end
+			local function helpAttribute(id)
+				return ' help="' .. escape(gnubase.ui.translate{id=id}) .. '"'
+			end
+			return field(gnubase.ui.translate{id="studioSetup.device"},
+					"<span>" .. escape(gnubase.ui.translate{id="studioSetup.videoDeviceOnscreen"}) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.videoFormat"},
+					"<span>" .. escape(gnubase.ui.translate{id="studioSetup.videoFormatFixed"}) .. "</span>") ..
+				field(gnubase.ui.translate{id="studioSetup.videoColorSpace"},
+					select("video-color-space", colorSpaces, settings.colorSpace, "help.studioSetup.videoColorSpace")) ..
+				field(gnubase.ui.translate{id="studioSetup.videoOffset"},
+					'<input type="text" id="video-offset" value="' .. escape(numberText(settings.offsetMs)) .. '"' ..
+					helpAttribute("help.studioSetup.videoOffset") .. "/>") ..
+				field(gnubase.ui.translate{id="studioSetup.active"},
+					checkbox('id="video-active"' .. helpAttribute("help.studioSetup.videoActive"),
+						settings.outputDevice == "onscreen", true)) ..
+				field(gnubase.ui.translate{id="studioSetup.videoShowTimecode"},
+					checkbox('id="video-show-timecode"' .. helpAttribute("help.studioSetup.videoShowTimecode"),
+						settings.showTimecode)) ..
+				field(gnubase.ui.translate{id="studioSetup.videoTimecodePosition"},
+					select("video-timecode-position", positions, settings.timecodePosition,
+						"help.studioSetup.videoTimecodePosition")) ..
+				field(gnubase.ui.translate{id="studioSetup.videoFilesColorSpace"},
+					select("video-files-color-space", colorSpaces, settings.filesColorSpace,
+						"help.studioSetup.videoFilesColorSpace"))
 		end
 
 		-- A select of values with current selected; current is added when values lack it, so that the select never
@@ -1063,6 +1123,13 @@
 			end
 		end
 
+		-- Reads the video settings and shows them. keep: with what the user changed and hasn't applied yet.
+		local function showVideo(document, keep)
+			local kept = keep and edits(document, "video") or nil
+			setup.video = gnubase.video.get()
+			fill(document, "video", videoPage(setup.video), kept)
+		end
+
 		-- Shows the MIDI ports and which backend Windows uses, what midi.ports answered. keep: with what the user changed
 		-- and hasn't applied yet.
 		local function showMidi(document, listed, keep)
@@ -1129,6 +1196,10 @@
 						showAudio(setup.document, true)
 						report(setup.document, setup.errors)
 					end
+					if missed.video then
+						showVideo(setup.document, true)
+						report(setup.document, setup.errors)
+					end
 					if missed.midi then
 						local listed = gnubase.midi.ports()
 						if not same(listed.ports, setup.midiPorts) or listed.windowsMidiServices ~= setup.midiServices then
@@ -1172,11 +1243,19 @@
 			follow("midi")
 		end
 
+		function setup.settingsChanged(event)
+			local values = event.data.values or {}
+			if values["video.settings"] ~= nil then
+				follow("video")
+			end
+		end
+
 		-- Reads everything from the engine and fills the pages.
 		function setup.load(document)
 			undisturbed(function()
 				setup.built = {}
 				showAudio(document, false)
+				showVideo(document, false)
 				setup.remote = gnubase.quickControl.remote()
 				setup.globalRemote = gnubase.quickControl.globalRemote()
 				setup.learnOn = setup.remote.learn ~= nil
@@ -1195,6 +1274,7 @@
 					gnubase.on("audio.changed", setup.audioChanged)
 					gnubase.on("audio.portsChanged", setup.audioChanged)
 					gnubase.on("midi.changed", setup.midiChanged)
+					gnubase.on("settings.changed", setup.settingsChanged)
 				end
 				report(document, {})
 			end)
@@ -1339,6 +1419,7 @@
 				gnubase.off("audio.changed", setup.audioChanged)
 				gnubase.off("audio.portsChanged", setup.audioChanged)
 				gnubase.off("midi.changed", setup.midiChanged)
+				gnubase.off("settings.changed", setup.settingsChanged)
 				gnubase.midi.activityListen({on = false, listener = "studioSetup"})
 				setup.subscribed = false
 			end
@@ -1434,8 +1515,8 @@
 				document:GetElementById("mpe-input"):SetAttribute("value", tostring(device))
 				setup.showMpeInput(document, device)
 			end
-			for _, name in ipairs{"system", "device", "midi", "mpe", "remote", "global-remote", "generic-remote",
-				"mackie-control", "joystick"} do
+			for _, name in ipairs{"system", "device", "midi", "mpe", "video", "remote", "global-remote",
+				"generic-remote", "mackie-control", "joystick"} do
 				document:GetElementById("page-" .. name):SetClass("shown", name == page)
 			end
 		end
@@ -1552,6 +1633,35 @@
 			local prefetch = valueOf(document:GetElementById("prefetch"))
 			if prefetch ~= nil and prefetch ~= setup.status.prefetch.level then
 				call(errors, gnubase.settings.set, {key = "audio.prefetch", value = prefetch})
+			end
+
+			if setup.video ~= nil and document:GetElementById("video-offset") ~= nil then
+				local changes = {}
+				local offset = tonumber(valueOf(document:GetElementById("video-offset")))
+				if offset == nil or offset < -10000 or offset > 10000 then
+					errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.videoOffsetInvalid"}
+				elseif offset ~= setup.video.offsetMs then
+					changes.offsetMs = offset
+				end
+				local colorSpace = valueOf(document:GetElementById("video-color-space"))
+				if colorSpace ~= setup.video.colorSpace then
+					changes.colorSpace = colorSpace
+				end
+				local filesColorSpace = valueOf(document:GetElementById("video-files-color-space"))
+				if filesColorSpace ~= setup.video.filesColorSpace then
+					changes.filesColorSpace = filesColorSpace
+				end
+				local position = valueOf(document:GetElementById("video-timecode-position"))
+				if position ~= setup.video.timecodePosition then
+					changes.timecodePosition = position
+				end
+				local showTimecode = checked(document:GetElementById("video-show-timecode"))
+				if showTimecode ~= setup.video.showTimecode then
+					changes.showTimecode = showTimecode
+				end
+				if next(changes) ~= nil then
+					call(errors, gnubase.video.set, changes)
+				end
 			end
 
 			for _, row in ipairs(rowsOf(document, "midi-ports")) do
@@ -1706,6 +1816,7 @@
 			<listview id="studio-devices" data-i18n-label="studioSetup.pages" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
 				<listitem id="devices-system" value="system" class="selected" data-i18n="studioSetup.pageSystem">Audio System</listitem>
 				<listitem id="devices-device" value="device" data-i18n="studioSetup.pageDevice">Audio Device</listitem>
+				<listitem id="devices-video" value="video" data-i18n="studioSetup.pageVideo">Video Player</listitem>
 				<listitem id="devices-midi" value="midi" data-i18n="studioSetup.pageMidi">MIDI Port Setup</listitem>
 				<listitem id="devices-mpe" value="mpe" data-i18n="studioSetup.pageMpe">Note Expression Input</listitem>
 				<listitem id="devices-remote" value="remote" data-i18n="studioSetup.pageRemote">Track Quick Controls</listitem>
@@ -1716,6 +1827,7 @@
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
+			<div class="page" id="page-video"/>
 			<div class="page" id="page-midi"/>
 			<div class="page" id="page-mpe"/>
 			<div class="page" id="page-remote"/>
