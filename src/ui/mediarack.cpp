@@ -42,6 +42,72 @@ namespace gnubase::ui
 		constexpr const char* g_previewSetting = "ui.mediaPreview";
 		constexpr const char* g_localPreviewSetting = "transport.playbackToggleLocalPreview";
 		constexpr std::array<const char*, 3> g_filterAttributes = {"category", "style", "key"};
+		// The logical filter's operators (reference manual pp. 791-793) and their names in the string table.
+		constexpr std::array<std::pair<const char*, const char*>, 9> g_operators = {{
+			{"contains", "mediaRack.opContains"},
+			{"matchesWords", "mediaRack.opMatchesWords"},
+			{"omits", "mediaRack.opOmits"},
+			{"equals", "mediaRack.opEquals"},
+			{"atLeast", "mediaRack.opAtLeast"},
+			{"atMost", "mediaRack.opAtMost"},
+			{"inRange", "mediaRack.opInRange"},
+			{"isEmpty", "mediaRack.opIsEmpty"},
+			{"matches", "mediaRack.opMatches"},
+		}};
+		constexpr size_t g_maxConditions = 7; // filter lines (p. 792)
+
+		// The names of the attributes a filter line shows, in the string table; one the user defined shows its own.
+		constexpr std::array<std::pair<const char*, const char*>, 16> g_attributeNames = {{
+			{"name", "mediaAttribute.name"},
+			{"type", "mediaAttribute.type"},
+			{"length", "mediaAttribute.length"},
+			{"size", "mediaAttribute.size"},
+			{"sampleRate", "mediaAttribute.sampleRate"},
+			{"channels", "mediaAttribute.channels"},
+			{"category", "mediaAttribute.category"},
+			{"subCategory", "mediaAttribute.subCategory"},
+			{"style", "mediaAttribute.style"},
+			{"subStyle", "mediaAttribute.subStyle"},
+			{"character", "mediaAttribute.character"},
+			{"key", "mediaAttribute.key"},
+			{"rating", "mediaAttribute.rating"},
+			{"tempo", "mediaAttribute.tempo"},
+			{"author", "mediaAttribute.author"},
+			{"comment", "mediaAttribute.comment"},
+		}};
+
+		// The yes and no of an attribute's value (p. 800), and the choice of none yet, as the dialog offers them.
+		widgets::Options yesNoOptions(const StringTable& strings)
+		{
+			return {
+				{"", ""}, {"true", strings.text("mediaAttributes.yes")}, {"false", strings.text("mediaAttributes.no")}};
+		}
+
+		// The choice among them that a value is, or none: a text that is neither true nor false has no place there.
+		std::string yesNoChoice(const std::string& value)
+		{
+			return value == "true" || value == "false" ? value : std::string();
+		}
+
+		// The line of the logical filter that a control belongs to, by its id, or npos.
+		size_t conditionOf(const std::string& id)
+		{
+			for (const char* prefix : {"media-logical-attribute-", "media-logical-operator-", "media-logical-value-",
+					 "media-logical-bool-", "media-logical-to-"})
+			{
+				if (id.rfind(prefix, 0) != 0)
+					continue;
+				try
+				{
+					return std::stoul(id.substr(std::string(prefix).size()));
+				}
+				catch (const std::exception&) // not one of ours
+				{
+					return std::string::npos;
+				}
+			}
+			return std::string::npos;
+		}
 
 		// The Home page's tiles and the pages they open (reference manual p. 762).
 		struct Tile
@@ -242,7 +308,9 @@ namespace gnubase::ui
 		for (const char* attribute : g_filterAttributes)
 			rml += std::string(R"(<select class="media-filter" id="media-filter-)") + attribute + R"(" attribute=")" +
 				attribute + R"(" title=")" + text((std::string("mediaRack.") + attribute).c_str()) + R"("/>)";
-		rml += button("media-filter-reset", "mediaRack.resetFilter") + R"(</div><div class="toolbar media-folders">)" +
+		rml += button("media-logical-toggle", "mediaRack.logical", R"(type="toggle")") +
+			button("media-filter-reset", "mediaRack.resetFilter") +
+			R"(</div><div id="media-logical" class="media-logical"/><div class="toolbar media-folders">)" +
 			button("media-add-favorite", "mediaRack.addFavorite") +
 			button("media-scan", "mediaRack.scan", R"(type="toggle")") + button("media-rescan", "mediaRack.rescan") +
 			R"(</div><div id="media-message" class="media-message"/><div id="media-tiles" class="media-tiles"/>)"
@@ -287,6 +355,7 @@ namespace gnubase::ui
 		m_subscriptions.push_back(binding.on("mediaLibrary.changed",
 			[this](const engine::Event&)
 			{
+				loadAttributes(); // the user may have defined one of the attributes meanwhile
 				if (m_place.page == Page::Library || m_place.page == Page::Favorites || m_place.page == Page::Browser)
 					refresh();
 			}));
@@ -391,6 +460,8 @@ namespace gnubase::ui
 					takePreview(result.value.at("value"));
 			});
 		showPreview();
+		showLogical();
+		loadAttributes();
 		go(Place(), false);
 	}
 
@@ -646,7 +717,35 @@ namespace gnubase::ui
 		{
 			m_filters.clear();
 			m_type.clear();
+			m_logical.assign(1, LogicalCondition());
+			m_logicalOn = false;
+			if (m_root)
+				m_root->SetClass("logical", false);
+			// The button says that Logical is off again, as it does after a page change.
+			setAttribute(m_root ? m_root->GetElementById("media-logical-toggle") : nullptr, "checked", false);
+			showLogical();
 			refresh();
+		}
+		else if (id.rfind("media-logical-add-", 0) == 0)
+		{
+			// Another filter line after this one, up to seven (p. 792).
+			const size_t index = std::stoul(id.substr(std::string("media-logical-add-").size()));
+			if (index < m_logical.size() && m_logical.size() < g_maxConditions)
+			{
+				m_logical.insert(m_logical.begin() + static_cast<std::ptrdiff_t>(index + 1), LogicalCondition());
+				showLogical();
+				refresh();
+			}
+		}
+		else if (id.rfind("media-logical-remove-", 0) == 0)
+		{
+			const size_t index = std::stoul(id.substr(std::string("media-logical-remove-").size()));
+			if (index < m_logical.size() && m_logical.size() > 1)
+			{
+				m_logical.erase(m_logical.begin() + static_cast<std::ptrdiff_t>(index));
+				showLogical();
+				refresh();
+			}
 		}
 		else if (id == "media-add-favorite")
 		{
@@ -713,6 +812,57 @@ namespace gnubase::ui
 				m_place.type.clear(); // a preset page's type gives way to the one chosen
 				refresh();
 			}
+		}
+		else if (id == "media-logical-toggle")
+		{
+			const bool on = event.GetParameter("value", false);
+			if (on == m_logicalOn)
+				return; // the button shows what it is, as after Reset Filter turned Logical off
+			m_logicalOn = on;
+			if (m_root)
+				m_root->SetClass("logical", m_logicalOn);
+			refresh();
+		}
+		else if (const size_t index = conditionOf(id); index < m_logical.size())
+		{
+			// What a filter line looks at and compares: the value goes as it is typed, the lower and upper limits as
+			// numbers when the attribute's are (the engine reads those that are). A list that is filled in shows its
+			// value, which is the one the line has already.
+			const auto value = event.GetParameter<Rml::String>("value", "");
+			LogicalCondition& condition = m_logical[index];
+			if (id.rfind("media-logical-attribute-", 0) == 0)
+			{
+				if (value == condition.attribute)
+					return;
+				condition.attribute = value;
+				showLineValue(index);
+			}
+			else if (id.rfind("media-logical-operator-", 0) == 0)
+			{
+				if (value == condition.op)
+					return;
+				condition.op = value;
+				if (Rml::Element* row =
+						m_root ? m_root->GetElementById("media-logical-row-" + std::to_string(index)) : nullptr)
+					row->SetClass("range", condition.op == "inRange");
+			}
+			else if (id.rfind("media-logical-to-", 0) == 0)
+			{
+				if (value == condition.to)
+					return;
+				condition.to = value;
+			}
+			else
+			{
+				// The value's field and a yes-and-no attribute's list both report a value: only the one that the
+				// line's attribute shows counts.
+				if ((id.rfind("media-logical-bool-", 0) == 0) != yesNoAttribute(condition.attribute))
+					return;
+				if (value == condition.value)
+					return;
+				condition.value = value;
+			}
+			refresh();
 		}
 		else if (target.HasAttribute("attribute"))
 		{
@@ -817,6 +967,10 @@ namespace gnubase::ui
 			m_search.clear();
 			m_filters.clear();
 			m_type.clear();
+			m_logical.assign(1, LogicalCondition());
+			m_logicalOn = false;
+			if (m_root)
+				m_root->SetClass("logical", false);
 			if (Rml::Element* field = m_root ? m_root->GetElementById("media-search") : nullptr)
 				field->SetAttribute("value", "");
 		}
@@ -927,8 +1081,14 @@ namespace gnubase::ui
 				parameters["types"] = Json::array({shown});
 			else if (m_place.folder.empty())
 				parameters["types"] = Json::array({"audio", "midi", "midiloop"});
-			for (const auto& [attribute, value] : m_filters)
-				parameters["filters"].push_back({{"attribute", attribute}, {"values", Json::array({value})}});
+			// The attribute lists don't filter while Logical is on (pp. 791-793): the lines do, and hidden lists
+			// that still hid files would say nothing of why.
+			if (!m_logicalOn)
+				for (const auto& [attribute, value] : m_filters)
+					parameters["filters"].push_back({{"attribute", attribute}, {"values", Json::array({value})}});
+			if (m_logicalOn)
+				if (Json logical = logicalFilter(); !logical.empty())
+					parameters["logical"] = std::move(logical);
 			ask("mediaLibrary.search", parameters, [this](const Json& found) { showSearch(found); });
 			break;
 		}
@@ -948,6 +1108,201 @@ namespace gnubase::ui
 		{"video", "mediaRack.videoFiles"},
 		{"project", "mediaRack.projects"},
 	}};
+
+	void MediaRack::loadAttributes()
+	{
+		m_binding.send("mediaLibrary.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_attributes = result.value.value("attributes", Json::array());
+				// A line whose attribute the library doesn't have any more takes Any Attribute and may fit other
+				// files now. The other pages have no lines, and their rows follow their own events.
+				if (fillLogical())
+					refresh();
+			});
+	}
+
+	void MediaRack::showLogical()
+	{
+		Rml::Element* lines = m_root ? m_root->GetElementById("media-logical") : nullptr;
+		if (lines == nullptr)
+			return;
+		const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
+		std::string rml;
+		for (size_t i = 0; i < m_logical.size(); ++i)
+		{
+			const std::string index = std::to_string(i);
+			// What the line looks at and how, and below them the value with the line's own buttons.
+			rml += R"(<div class="media-logical-line)";
+			rml += m_logical[i].op == "inRange" ? " range" : "";
+			rml += R"(" id="media-logical-row-)";
+			rml += index;
+			rml += R"("><div class="media-logical-head"><select id="media-logical-attribute-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineAttribute");
+			rml += R"("/><select id="media-logical-operator-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineOperator");
+			rml +=
+				R"("/></div><div class="media-logical-values"><input type="text" class="media-logical-value" id="media-logical-value-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineValue");
+			rml += R"("/><select class="media-logical-bool" id="media-logical-bool-)";
+			rml += index;
+			rml += R"(" title=")";
+			rml += text("mediaRack.lineValue");
+			rml += R"("/><input type="text" id="media-logical-to-)";
+			rml += index;
+			rml += R"(" class="media-logical-to" title=")";
+			rml += text("mediaRack.lineTo");
+			rml += R"("/>)";
+			// Another line after this one, up to seven, and taking this one away (p. 792).
+			rml += R"(<button id="media-logical-add-)";
+			rml += index;
+			rml += R"(" class="icon-only" title=")";
+			rml += text("mediaRack.addLine");
+			rml += R"(">+</button>)";
+			rml += R"(<button id="media-logical-remove-)";
+			rml += index;
+			rml += R"(" class="icon-only" title=")";
+			rml += text("mediaRack.removeLine");
+			rml += R"(">-</button></div></div>)";
+		}
+		lines->SetInnerRML(rml);
+		fillLogical();
+	}
+
+	bool MediaRack::fillLogical()
+	{
+		if (!m_root)
+			return false;
+		bool tookBack = false;
+		for (size_t i = 0; i < m_logical.size(); ++i)
+		{
+			const std::string index = std::to_string(i);
+			LogicalCondition& condition = m_logical[i];
+			// An attribute that the library doesn't have any more, as when the user takes one of theirs away, takes
+			// its line back to Any Attribute.
+			if (!condition.attribute.empty() &&
+				std::none_of(m_attributes.begin(), m_attributes.end(),
+					[&condition](const Json& attribute) { return attribute.at("name") == condition.attribute; }))
+			{
+				condition.attribute.clear();
+				tookBack = true;
+			}
+			if (Rml::Element* list = m_root->GetElementById("media-logical-attribute-" + index))
+			{
+				// Any Attribute looks at the name and the attributes of the file (p. 792).
+				widgets::Options options = {{"", m_strings.text("mediaRack.anyAttribute")}};
+				for (const Json& attribute : m_attributes)
+				{
+					const std::string name = attribute.at("name").get<std::string>();
+					std::string label = name;
+					for (const auto& [known, id] : g_attributeNames)
+						if (name == known)
+							label = m_strings.text(id);
+					options.emplace_back(name, label);
+				}
+				widgets::fill(*list, options, condition.attribute);
+				// The names the user gave their own attributes are user data, which the audit leaves alone.
+				widgets::markUserOptions(list,
+					[this](const std::string& name)
+					{
+						return std::any_of(m_attributes.begin(), m_attributes.end(), [&name](const Json& attribute)
+							{ return attribute.at("name") == name && attribute.at("group") == "user"; });
+					});
+			}
+			if (Rml::Element* list = m_root->GetElementById("media-logical-operator-" + index))
+			{
+				widgets::Options options;
+				for (const auto& [op, id] : g_operators)
+					options.emplace_back(op, m_strings.text(id));
+				widgets::fill(*list, options, condition.op);
+			}
+			// A yes-and-no attribute's value is a list of Yes and No, since a file's value is true or false, which
+			// the user doesn't type; any other attribute's value is a field (p. 800).
+			if (Rml::Element* row = m_root->GetElementById("media-logical-row-" + index))
+				row->SetClass("boolean", yesNoAttribute(condition.attribute));
+			if (Rml::Element* list = m_root->GetElementById("media-logical-bool-" + index))
+				widgets::fill(*list, yesNoOptions(m_strings), yesNoChoice(condition.value));
+			// A value is the user's own, not a text to translate.
+			if (Rml::Element* field = m_root->GetElementById("media-logical-value-" + index);
+				field != nullptr && field->GetAttribute<Rml::String>("value", "") != condition.value)
+			{
+				field->SetAttribute("value", condition.value);
+				field->SetAttribute("data-i18n-user", "");
+			}
+			if (Rml::Element* field = m_root->GetElementById("media-logical-to-" + index))
+			{
+				if (Rml::Element* row = m_root->GetElementById("media-logical-row-" + index))
+					row->SetClass("range", condition.op == "inRange");
+				if (field->GetAttribute<Rml::String>("value", "") != condition.to)
+				{
+					field->SetAttribute("value", condition.to);
+					field->SetAttribute("data-i18n-user", "");
+				}
+			}
+			// Another line past seven, and - at one line, would do nothing (p. 792).
+			setAttribute(
+				m_root->GetElementById("media-logical-add-" + index), "disabled", m_logical.size() >= g_maxConditions);
+			setAttribute(m_root->GetElementById("media-logical-remove-" + index), "disabled", m_logical.size() <= 1);
+		}
+		return tookBack;
+	}
+
+	bool MediaRack::yesNoAttribute(const std::string& name) const
+	{
+		return std::any_of(m_attributes.begin(), m_attributes.end(), [&name](const Json& attribute)
+			{ return attribute.at("name") == name && attribute.at("type") == "boolean"; });
+	}
+
+	void MediaRack::showLineValue(size_t index)
+	{
+		LogicalCondition& condition = m_logical[index];
+		const std::string at = std::to_string(index);
+		const bool yesNo = yesNoAttribute(condition.attribute);
+		if (Rml::Element* row = m_root ? m_root->GetElementById("media-logical-row-" + at) : nullptr)
+			row->SetClass("boolean", yesNo);
+		// A text that is neither true nor false has no place in the list, and the field before it goes too.
+		if (yesNo && condition.value != "true" && condition.value != "false")
+			condition.value.clear();
+		// The field shows the value in both cases: a line that takes another attribute keeps the one the list left,
+		// so a list that goes empty says why.
+		if (Rml::Element* field = m_root ? m_root->GetElementById("media-logical-value-" + at) : nullptr;
+			field != nullptr && field->GetAttribute<Rml::String>("value", "") != condition.value)
+			field->SetAttribute("value", condition.value);
+		if (!yesNo)
+			return;
+		if (Rml::Element* list = m_root ? m_root->GetElementById("media-logical-bool-" + at) : nullptr)
+			widgets::fill(*list, yesNoOptions(m_strings), yesNoChoice(condition.value));
+	}
+
+	Json MediaRack::logicalFilter() const
+	{
+		Json lines = Json::array();
+		for (const LogicalCondition& condition : m_logical)
+		{
+			// A line that has nothing typed in it yet doesn't count, and neither does a range without its limits.
+			if (condition.op != "isEmpty" && condition.value.empty())
+				continue;
+			if (condition.op == "inRange" && condition.to.empty())
+				continue;
+			Json line = {{"operator", condition.op}};
+			if (!condition.attribute.empty())
+				line["attributes"] = Json::array({condition.attribute});
+			if (condition.op != "isEmpty")
+				line["value"] = condition.value;
+			if (condition.op == "inRange")
+				line["to"] = condition.to;
+			lines.push_back(std::move(line));
+		}
+		return lines;
+	}
 
 	void MediaRack::showSearch(const Json& found)
 	{
@@ -1127,6 +1482,7 @@ namespace gnubase::ui
 		setAttribute(m_root->GetElementById("media-back"), "disabled", m_back.empty());
 		setAttribute(m_root->GetElementById("media-home"), "disabled", m_place.page == Page::Home);
 		setAttribute(m_root->GetElementById("media-up"), "disabled", m_place.folder.empty());
+		setAttribute(m_root->GetElementById("media-logical-toggle"), "checked", m_logicalOn);
 		// The tiles and rows stay until the engine's answer brings others: one of them may be handling the click that
 		// brought the rack here.
 		showMessage("", false);

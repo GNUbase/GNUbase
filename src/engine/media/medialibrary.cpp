@@ -18,10 +18,12 @@
 #include <filesystem>
 #include <functional>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -44,6 +46,43 @@ namespace gnubase::engine
 		// them under (instrument.savePreset).
 		constexpr std::array<const char*, 8> g_textAttributes = {
 			"category", "subCategory", "style", "subStyle", "character", "key", "author", "comment"};
+
+		// An attribute a search can use (reference manual pp. 791-800), by the group the Attribute Inspector shows it
+		// in: what a file is and what the scan read of it, the musical attributes the user gives it, those of the
+		// file itself, and the user's own (library.userAttributes, p. 800).
+		struct Attribute
+		{
+			const char* name;
+			const char* type;  // text, number or boolean
+			const char* group; // media, musical, file or user
+		};
+
+		constexpr std::array<Attribute, 16> g_attributes = {{
+			{"name", "text", "media"},
+			{"type", "text", "media"},
+			{"length", "number", "media"},
+			{"size", "number", "media"},
+			{"sampleRate", "number", "media"},
+			{"channels", "number", "media"},
+			{"category", "text", "musical"},
+			{"subCategory", "text", "musical"},
+			{"style", "text", "musical"},
+			{"subStyle", "text", "musical"},
+			{"character", "text", "musical"},
+			{"key", "text", "musical"},
+			{"rating", "number", "musical"},
+			{"tempo", "number", "musical"},
+			{"author", "text", "file"},
+			{"comment", "text", "file"},
+		}};
+
+		// The logical filter's operators, in the order of reference manual pp. 791-793: those that compare text,
+		// those that compare numbers, and the two that need none.
+		constexpr std::array<const char*, 9> g_logicalOperators = {
+			"contains", "matchesWords", "omits", "equals", "atLeast", "atMost", "inRange", "isEmpty", "matches"};
+		constexpr size_t g_maxConditions = 7; // filter lines
+		constexpr size_t g_maxNameLength = 100;
+		constexpr const char* g_userAttributes = "library.userAttributes";
 
 		constexpr std::array<const char*, 17> g_audioExtensions = {".wav", ".w64", ".rf64", ".bwf", ".aif", ".aiff",
 			".aifc", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".mp4", ".wave", ".rx2", ".rex", ".rcy"};
@@ -85,7 +124,9 @@ namespace gnubase::engine
 			return {{"type", "array"}, {"items", std::move(items)}};
 		}
 
-		// The user's attributes. To change them, null (or an empty text) takes one away.
+		// The user's attributes. To change them, null (or an empty text) takes one away. change is what a command
+		// takes, which names the library's attributes only; what a file is described with, and what the library keeps
+		// of it, has the values of the user's own attributes too (reference manual p. 800).
 		Json attributesSchema(bool change)
 		{
 			const auto type = [change](const char* name) { return change ? Json::array({name, "null"}) : Json(name); };
@@ -94,7 +135,28 @@ namespace gnubase::engine
 				properties[name] = {{"type", type("string")}, {"maxLength", 1000}};
 			properties["rating"] = {{"type", type("integer")}, {"minimum", 1}, {"maximum", 5}};
 			properties["tempo"] = {{"type", type("number")}, {"minimum", 1}, {"maximum", 1000}};
-			return object(std::move(properties));
+			Json schema = object(std::move(properties));
+			if (!change)
+				schema["additionalProperties"] = {{"type", Json::array({"string", "number", "boolean"})}};
+			return schema;
+		}
+
+		// The values of the user's own attributes that a command changes, by name (reference manual p. 800).
+		Json userValuesSchema(bool change)
+		{
+			Json types = Json::array({"string", "number", "boolean"});
+			if (change)
+				types.push_back("null");
+			return {{"type", "object"}, {"additionalProperties", {{"type", std::move(types)}}}};
+		}
+
+		// A text without spaces around it, for a name the user typed.
+		std::string trimmed(const std::string& given)
+		{
+			const auto first = given.find_first_not_of(" \t");
+			if (first == std::string::npos)
+				return {};
+			return given.substr(first, given.find_last_not_of(" \t") - first + 1);
 		}
 
 		// A path as the library and JSON have it, or none if it can't be written in UTF-8: Linux allows any bytes in
@@ -405,9 +467,17 @@ namespace gnubase::engine
 			return {{"files", std::move(files)}, {"removed", std::move(removed)}};
 		}
 
-		// A file's value of an attribute, or null.
+		// A file's value of an attribute, or null: of the name it has, the media type the library found, the details
+		// the scan read of it, or an attribute it was given (reference manual pp. 793-800).
 		Json attributeOf(const Json& media, const std::string& name)
 		{
+			if (name == "name" || name == "type")
+				return media.at(name);
+			if (name == "length" || name == "size" || name == "sampleRate" || name == "channels")
+			{
+				const auto detail = media.find(name);
+				return detail == media.end() ? Json(nullptr) : *detail;
+			}
 			const Json& attributes = media.at("attributes");
 			const auto found = attributes.find(name);
 			return found == attributes.end() ? Json(nullptr) : *found;
@@ -489,6 +559,28 @@ namespace gnubase::engine
 				{"name", "path", "scanned", "within"});
 		}
 
+		Json attributeTypeSchema()
+		{
+			return {{"type", "string"}, {"enum", Json::array({"text", "number", "boolean"})}};
+		}
+
+		// The logical filter's operators, as its schema lists them (reference manual pp. 791-793).
+		Json operatorsSchema()
+		{
+			Json operators = Json::array();
+			for (const char* op : g_logicalOperators)
+				operators.push_back(op);
+			return operators;
+		}
+
+		// An attribute as mediaLibrary.get lists them, with the group the Attribute Inspector shows it in.
+		Json attributeSchema()
+		{
+			return object(
+				{{"name", {{"type", "string"}}}, {"type", attributeTypeSchema()}, {"group", {{"type", "string"}}}},
+				{"name", "type", "group"});
+		}
+
 		Json mediaSchema()
 		{
 			const Json number = {{"type", "number"}};
@@ -527,7 +619,11 @@ namespace gnubase::engine
 													  {"movie", {{"type", "boolean"}}}, {"tempo", {{"type", "number"}}},
 													  {"attributes", attributesSchema(false)}}},
 											  {"required", {"type", "size", "modified"}}}}},
-								  Json::object()}},
+								  Json::object()},
+							  {g_userAttributes, "The attributes the user defined, with what their values are.",
+								  listOf(object({{"name", {{"type", "string"}}}, {"type", attributeTypeSchema()}},
+									  {"name", "type"})),
+								  Json::array()}},
 						  {}},
 					  directory)
 			{
@@ -536,6 +632,8 @@ namespace gnubase::engine
 			const Json& folders() const { return m_store.value(g_folders); }
 			const Json& favorites() const { return m_store.value(g_favorites); }
 			const Json& files() const { return m_store.value(g_files); }
+			// The attributes the user defined, with their names and types (reference manual p. 800).
+			const Json& userAttributes() const { return m_store.value(g_userAttributes); }
 
 			// Whether a folder is scanned: it is one of the library's or in one.
 			bool scans(const std::string& folder) const { return covers(folders(), folder); }
@@ -593,6 +691,253 @@ namespace gnubase::engine
 			settings::Store m_store;
 		};
 
+		// The user's own attributes, by the type of their values (reference manual p. 800), or none if the user
+		// didn't define one.
+		std::optional<std::string> userAttributeType(const Library& library, const std::string& name)
+		{
+			for (const Json& attribute : library.userAttributes())
+				if (attribute.at("name") == name)
+					return attribute.at("type").get<std::string>();
+			return std::nullopt;
+		}
+
+		// The attributes a search can use: the library's own and those the user defined.
+		Json attributeList(const Library& library)
+		{
+			Json list = Json::array();
+			for (const Attribute& attribute : g_attributes)
+				list.push_back({{"name", attribute.name}, {"type", attribute.type}, {"group", attribute.group}});
+			for (const Json& attribute : library.userAttributes())
+				list.push_back({{"name", attribute.at("name")}, {"type", attribute.at("type")}, {"group", "user"}});
+			return list;
+		}
+
+		// Whether a search can name the attribute: one of the library's, or one the user defined.
+		bool knownAttribute(const Library& library, const std::string& name)
+		{
+			if (std::any_of(g_attributes.begin(), g_attributes.end(),
+					[&name](const Attribute& attribute) { return name == attribute.name; }))
+				return true;
+			return userAttributeType(library, name).has_value();
+		}
+
+		// A value as text, in lower case, for the logical filter's text comparisons (reference manual pp. 791-793).
+		std::string comparableText(const Json& value)
+		{
+			if (value.is_string())
+				return text::asciiLower(value.get<std::string>());
+			if (value.is_boolean())
+				return value.get<bool>() ? "true" : "false";
+			// As searchable() has a number's text: with all its digits, whatever the locale.
+			if (value.is_number())
+				return value.dump();
+			return {};
+		}
+
+		// A value as a number, whether it is one or a text that is one.
+		std::optional<double> numberOf(const Json& value)
+		{
+			if (value.is_number())
+				return value.get<double>();
+			if (value.is_boolean())
+				return value.get<bool>() ? 1.0 : 0.0;
+			if (!value.is_string())
+				return std::nullopt;
+			// A stream with the classic locale, since std::stod takes the one the program runs under, where a
+			// comma is the decimal separator and "120.5" is no number.
+			std::istringstream given(value.get<std::string>());
+			given.imbue(std::locale::classic());
+			double number = 0.0;
+			given >> number;
+			if (given.fail() || given.peek() != std::char_traits<char>::eof())
+				return std::nullopt;
+			return number;
+		}
+
+		// The words of a text in lower case, for matches words: the ASCII letters and digits, and every byte from
+		// 0x80 on, which is a letter of another script, such as Cyrillic or Japanese, that asciiLower leaves alone.
+		std::vector<std::string> wordsOf(const std::string& given)
+		{
+			std::vector<std::string> words;
+			std::string word;
+			for (const char c : given)
+			{
+				if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || static_cast<unsigned char>(c) >= 0x80U)
+				{
+					word += c;
+				}
+				else if (!word.empty())
+				{
+					words.push_back(word);
+					word.clear();
+				}
+			}
+			if (!word.empty())
+				words.push_back(std::move(word));
+			return words;
+		}
+
+		// Whether an attribute has no value: a file without it, or one the user cleared.
+		bool emptyValue(const Json& value)
+		{
+			return value.is_null() || (value.is_string() && value.get<std::string>().empty());
+		}
+
+		// The logical filter (reference manual pp. 791-793): filter lines, each with the attributes it looks at, or
+		// the file's name and its attributes for Any Attribute, an operator and a value. A file is in the result when
+		// it fits every line; a line with nothing typed in it yet, as while the user types, doesn't count.
+		class LogicalFilter
+		{
+		public:
+			LogicalFilter(const Library& library, const Json& given)
+			{
+				require(given.is_array(), "logical is a list of filter lines");
+				require(given.size() <= g_maxConditions, "the logical filter takes at most 7 conditions");
+				for (const Json& line : given)
+					if (auto condition = read(library, line))
+						m_conditions.push_back(std::move(*condition));
+			}
+
+			bool matches(const Json& found) const
+			{
+				return std::all_of(m_conditions.begin(), m_conditions.end(),
+					[&found](const Condition& condition) { return fits(condition, found); });
+			}
+
+		private:
+			struct Condition
+			{
+				std::vector<std::string> attributes; // empty for Any Attribute
+				std::string op;
+				Json value; // a text or a number
+				Json to;    // the upper limit of inRange
+				// What the value's comparisons need, which fits works out for every file otherwise.
+				std::string text;                 // the value as text, in lower case
+				std::vector<std::string> words;   // its words, for matchesWords
+				std::optional<TextSearch> search; // for matches
+				std::optional<double> number;     // its number, for equals and the limits
+				std::optional<double> upper;      // to's number
+			};
+
+			static std::optional<Condition> read(const Library& library, const Json& given)
+			{
+				require(given.is_object(), "a condition is an object");
+				Condition condition;
+				condition.op = given.value("operator", std::string());
+				require(std::find(g_logicalOperators.begin(), g_logicalOperators.end(), condition.op) !=
+						g_logicalOperators.end(),
+					"there is no operator " + condition.op);
+				for (const Json& name : given.value("attributes", Json::array()))
+				{
+					const auto attribute = name.get<std::string>();
+					require(knownAttribute(library, attribute), "there is no attribute " + attribute);
+					condition.attributes.push_back(attribute);
+				}
+				condition.value = given.value("value", Json());
+				condition.to = given.value("to", Json());
+				if (condition.op != "isEmpty" && emptyValue(condition.value))
+					return std::nullopt;
+				require(condition.op != "inRange" || !emptyValue(condition.to), "inRange takes a value and a to");
+				condition.text = comparableText(condition.value);
+				if (condition.op == "matchesWords")
+				{
+					condition.words = wordsOf(condition.text);
+					// A value without a word, such as "-", has nothing to match, so it doesn't count either.
+					if (condition.words.empty())
+						return std::nullopt;
+				}
+				if (condition.op == "equals" || condition.op == "atLeast" || condition.op == "atMost" ||
+					condition.op == "inRange")
+					condition.number = numberOf(condition.value);
+				if (condition.op == "inRange")
+					condition.upper = numberOf(condition.to);
+				if (condition.op == "matches")
+					condition.search.emplace(condition.text);
+				return condition;
+			}
+
+			// The values of the file that a condition looks at: those of the attributes it names, or for Any
+			// Attribute the name and the attributes that the text search looks at (searchable). The numbers of the
+			// row, which the user never sees, are only there when the line names them.
+			static std::vector<Json> valuesOf(const Json& found, const Condition& condition)
+			{
+				std::vector<Json> values;
+				if (!condition.attributes.empty())
+				{
+					for (const std::string& attribute : condition.attributes)
+						values.push_back(attributeOf(found, attribute));
+					return values;
+				}
+				values.push_back(found.at("name"));
+				for (const Json& attribute : found.at("attributes"))
+					values.push_back(attribute);
+				return values;
+			}
+
+			// Whether one of the values of the file fits the condition: several attributes match either one.
+			static bool fits(const Condition& condition, const Json& found)
+			{
+				const std::vector<Json> values = valuesOf(found, condition);
+				const auto any = [&values](const std::function<bool(const Json&)>& test)
+				{ return std::any_of(values.begin(), values.end(), test); };
+				const auto contains = [&condition](const Json& value)
+				{ return comparableText(value).find(condition.text) != std::string::npos; };
+				if (condition.op == "contains")
+					return any(contains);
+				if (condition.op == "omits")
+					return !any(contains);
+				if (condition.op == "equals")
+				{
+					return any(
+						[&condition](const Json& value)
+						{
+							if (condition.number)
+								if (const std::optional<double> other = numberOf(value);
+									other && *other == *condition.number)
+									return true;
+							return comparableText(value) == condition.text;
+						});
+				}
+				if (condition.op == "matchesWords")
+				{
+					const std::vector<std::string>& wanted = condition.words;
+					return any(
+						[&wanted](const Json& value)
+						{
+							const std::vector<std::string> words = wordsOf(comparableText(value));
+							return std::all_of(wanted.begin(), wanted.end(), [&words](const std::string& word)
+								{ return std::find(words.begin(), words.end(), word) != words.end(); });
+						});
+				}
+				if (condition.op == "matches")
+				{
+					if (!condition.search.has_value())
+						return false;
+					const TextSearch& search = condition.search.value();
+					return any([&search](const Json& value) { return search.matches(comparableText(value)); });
+				}
+				if (condition.op == "isEmpty")
+					return any([](const Json& value) { return emptyValue(value); });
+				// atLeast, atMost and inRange compare numbers.
+				if (!condition.number || (condition.op == "inRange" && !condition.upper))
+					return false;
+				return any(
+					[&condition](const Json& value)
+					{
+						const std::optional<double> number = numberOf(value);
+						if (!number)
+							return false;
+						if (condition.op == "atLeast")
+							return *number >= *condition.number;
+						if (condition.op == "atMost")
+							return *number <= *condition.number;
+						return *number >= *condition.number && *number <= *condition.upper;
+					});
+			}
+
+			std::vector<Condition> m_conditions;
+		};
+
 		// The filters of mediaLibrary.search: each an attribute with the values that fit.
 		bool passes(const Json& found, const Json& filters, const std::string& but = {})
 		{
@@ -624,12 +969,20 @@ namespace gnubase::engine
 				allTypes.push_back(type);
 			const Json types = parameters.value("types", std::move(allTypes));
 			const Json filters = parameters.value("filters", Json::array());
+			for (const Json& filter : filters)
+				require(knownAttribute(library, filter.at("attribute").get<std::string>()),
+					"there is no attribute " + filter.at("attribute").get<std::string>());
+			const LogicalFilter logical(library, parameters.value("logical", Json::array()));
 			std::optional<Inside> inside;
 			if (const auto folder = parameters.find("folder"); folder != parameters.end())
 				inside.emplace(folderPath(folder->get<std::string>()));
 			std::map<std::string, std::map<Json, int>> counted;
 			for (const Json& name : parameters.value("count", Json::array()))
+			{
+				require(knownAttribute(library, name.get<std::string>()),
+					"there is no attribute " + name.get<std::string>());
 				counted[name.get<std::string>()];
+			}
 			Json files = Json::array();
 			for (const auto& item : library.files().items())
 			{
@@ -639,7 +992,7 @@ namespace gnubase::engine
 				if (std::find(types.begin(), types.end(), type) == types.end())
 					continue;
 				Json found = media(item.key(), type.c_str(), &item.value());
-				if (!text.matches(searchable(found)))
+				if (!text.matches(searchable(found)) || !logical.matches(found))
 					continue;
 				// An attribute's column shows what the other columns leave (p. 794), so that further values of its
 				// own can be chosen.
@@ -765,23 +1118,47 @@ namespace gnubase::engine
 
 		void setAttributes(Library& library, const Json& parameters)
 		{
+			require(parameters.contains("attributes") || parameters.contains("user"),
+				"mediaLibrary.setAttributes takes attributes or user");
+			const Json given = parameters.value("attributes", Json::object());
+			const Json user = parameters.value("user", Json::object());
+			// What the user's own attributes are, and whether the values fit them (reference manual p. 800).
+			for (const auto& item : user.items())
+			{
+				// The values go by the type of the attribute the user defined.
+				const std::string kind = userAttributeType(library, item.key()).value_or(std::string());
+				require(!kind.empty(), "there is no user attribute " + item.key());
+				if (emptyValue(item.value()))
+					continue;
+				bool fits = item.value().is_boolean();
+				if (kind == "text")
+					fits = item.value().is_string();
+				else if (kind == "number")
+					fits = item.value().is_number();
+				require(fits, item.key() + " is a " + kind + " attribute");
+			}
 			library.modify(g_files,
-				[&parameters](const Json& before)
+				[&parameters, &given, &user](const Json& before)
 				{
 					Json after = before;
 					const Paths paths(before);
+					// The values of both go into the file's attributes; null or an empty text takes one away.
+					const auto set = [](Json& attributes, const Json& values)
+					{
+						for (const auto& item : values.items())
+							if (emptyValue(item.value()))
+								attributes.erase(item.key());
+							else
+								attributes[item.key()] = item.value();
+					};
 					for (const Json& path : parameters.at("files"))
 					{
 						const std::string name = paths.find(path.get<std::string>());
 						const auto entry = after.find(name);
 						require(entry != after.end(), name + " isn't in the media library: scan its folder first");
 						Json attributes = entry->value("attributes", Json::object());
-						for (const auto& item : parameters.at("attributes").items())
-							if (item.value().is_null() ||
-								(item.value().is_string() && item.value().get<std::string>().empty()))
-								attributes.erase(item.key());
-							else
-								attributes[item.key()] = item.value();
+						set(attributes, given);
+						set(attributes, user);
 						if (attributes.empty())
 							entry->erase("attributes");
 						else
@@ -973,29 +1350,31 @@ namespace gnubase::engine
 		const Json path = {{"type", "string"}, {"minLength", 1}};
 		const Json integer = {{"type", "integer"}};
 		const Json limit = {{"type", "integer"}, {"minimum", 1}, {"maximum", 100000}};
-		const Json attributeNames = [&]
-		{
-			Json names = Json::array();
-			const Json schema = attributesSchema(false);
-			for (const auto& item : schema.at("properties").items())
-				names.push_back(item.key());
-			return Json{{"type", "string"}, {"enum", std::move(names)}};
-		}();
+		// An attribute's name, which a search can name and a filter column counts by: one of the library's or one the
+		// user defined (reference manual pp. 793-800), which mediaLibrary.get lists.
+		const Json attributeName = {{"type", "string"}, {"minLength", 1}, {"maxLength", 100}};
 		const Json favorite = object({{"name", text}, {"folder", text}}, {"name", "folder"});
 		const Json jobResult = object({{"job", Jobs::schema()}}, {"job"});
 
 		engine.registerCommand(
 			{"mediaLibrary.get", 1,
 				"The media library (reference manual pp. 761-807): folders, the folders that are scanned; favorites, "
-				"the favorite folders with their names; files, how many media files it has. file is where it is kept, "
-				"null without a settings folder; readOnly and problems say what was wrong with that file.",
+				"the favorite folders with their names; files, how many media files it has; attributes, the "
+				"attributes a search can use with what their values are, by the group the Attribute Inspector shows "
+				"them in. file is where it is kept, null without a settings folder; readOnly and problems say what "
+				"was wrong with that file.",
 				CommandInfo{}.parameters,
 				object({{"folders", listOf(text)}, {"favorites", listOf(favorite)}, {"files", integer},
-						   {"file", {{"type", {"string", "null"}}}}, {"readOnly", {{"type", "boolean"}}},
-						   {"problems", listOf(text)}},
-					{"folders", "favorites", "files", "file", "readOnly", "problems"}),
+						   {"attributes", listOf(attributeSchema())}, {"file", {{"type", {"string", "null"}}}},
+						   {"readOnly", {{"type", "boolean"}}}, {"problems", listOf(text)}},
+					{"folders", "favorites", "files", "attributes", "file", "readOnly", "problems"}),
 				true},
-			[library](CommandContext&) { return library->status(); });
+			[library](CommandContext&)
+			{
+				Json status = library->status();
+				status["attributes"] = attributeList(*library);
+				return status;
+			});
 
 		engine.registerCommand(
 			{"mediaLibrary.scan", 1,
@@ -1145,24 +1524,37 @@ namespace gnubase::engine
 				true},
 			[library](CommandContext& context) { return browse(*library, context.parameters()); });
 
-		const Json filter =
-			object({{"attribute", attributeNames}, {"values", listOf({{"type", {"string", "number"}}})}},
-				{"attribute", "values"});
+		// A filter line of the logical filter (reference manual pp. 791-793): the attributes it looks at, or every
+		// attribute of the file for Any Attribute, an operator and a value, and a to for inRange.
+		const Json condition = object(
+			{{"attributes", listOf(attributeName)}, {"operator", {{"type", "string"}, {"enum", operatorsSchema()}}},
+				{"value", {{"type", {"string", "number", "null"}}}}, {"to", {{"type", {"string", "number", "null"}}}}},
+			{"operator"});
+		const Json filter = object({{"attribute", attributeName}, {"values", listOf({{"type", {"string", "number"}}})}},
+			{"attribute", "values"});
 		const Json countSchema =
 			object({{"value", {{"type", {"string", "number"}}}}, {"count", integer}}, {"value", "count"});
 		engine.registerCommand(
 			{"mediaLibrary.search", 1,
 				"The media library's files that fit, sorted by name, at most limit (default 1000) of total: in folder "
 				"and its subfolders if given, of one of types if given (all of them by default), whose name or "
-				"attributes have text (reference "
-				"manual pp. 782-783) in any case: words, which must all be there, with and (+), or (,), not (-), "
-				"parentheses, and quotation marks around several words or a word with a hyphen; and which have, for "
-				"each of filters, one of the values of the attribute. count names attributes to count the values of "
-				"(the Attribute Filter, pp. 793-794): counts has, for each, the values found and how many files have "
-				"them, regardless of a filter by the same attribute. length is in seconds.",
+				"attributes have text (reference manual pp. 782-783) in any case: words, which must all be there, "
+				"with and (+), or (,), not (-), parentheses, and quotation marks around several words or a word with "
+				"a hyphen; which fit every line of logical, the logical filter (pp. 791-793); and which have, for "
+				"each of filters, one of the values of the attribute, which is one that mediaLibrary.get lists. "
+				"count names such attributes to count the values of (the Attribute Filter, pp. 793-794): counts has, "
+				"for each, the values found and how many files have them, regardless of a filter by the same "
+				"attribute. length is in seconds. A filter line of logical names the attributes it looks at, or the "
+				"file's name and attributes without any, and an operator: contains and omits a text or a number, in "
+				"any case; matchesWords the words of it; equals the whole value, with the file's extension for its "
+				"name; "
+				"atLeast and atMost a number, and inRange one between value and to; isEmpty a value it has none of; "
+				"and matches takes the text search's operators and quotation marks. A line with nothing typed in it "
+				"yet doesn't count.",
 				object({{"text", {{"type", "string"}, {"maxLength", 1000}}}, {"folder", path},
 					{"types", listOf(mediaTypesSchema())}, {"filters", listOf(filter)},
-					{"count", listOf(attributeNames)}, {"limit", limit}}),
+					{"logical", {{"type", "array"}, {"items", condition}, {"maxItems", 7}}},
+					{"count", listOf(attributeName)}, {"limit", limit}}),
 				object({{"files", listOf(mediaSchema())}, {"total", integer},
 						   {"counts", {{"type", "object"}, {"additionalProperties", listOf(countSchema)}}}},
 					{"files", "total", "counts"}),
@@ -1173,15 +1565,86 @@ namespace gnubase::engine
 			{"mediaLibrary.setAttributes", 1,
 				"Gives media files in the library attributes (reference manual pp. 796-798): category, subCategory, "
 				"style, subStyle, character, key, author and comment as text, rating from 1 to 5 and tempo in BPM. "
-				"Those left out stay; null or an empty text takes one away. They are kept in the library, not in the "
+				"Those left out stay; null or an empty text takes one away. user sets the values of the attributes "
+				"the user defined (p. 800), by name and of their types. They are kept in the library, not in the "
 				"files. Emits mediaLibrary.changed.",
 				object({{"files", {{"type", "array"}, {"items", path}, {"minItems", 1}}},
-						   {"attributes", attributesSchema(true)}},
-					{"files", "attributes"}),
+						   {"attributes", attributesSchema(true)}, {"user", userValuesSchema(true)}},
+					{"files"}),
 				object(Json::object()), false},
 			[library](CommandContext& context)
 			{
 				setAttributes(*library, context.parameters());
+				context.emit(g_changed);
+				return Json::object();
+			});
+
+		engine.registerCommand(
+			{"mediaLibrary.addUserAttribute", 1,
+				"Defines an attribute of the user's own (reference manual p. 800), which files get values of, which "
+				"searches and attribute filters find them by, and which mediaLibrary.get lists with the library's "
+				"own: a name that no attribute has yet, and whether its values are text, numbers or yes and no. Emits "
+				"mediaLibrary.changed.",
+				object({{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", 100}}},
+						   {"type", attributeTypeSchema()}},
+					{"name"}),
+				object({{"attribute", object({{"name", text}, {"type", attributeTypeSchema()}}, {"name", "type"})}},
+					{"attribute"}),
+				false},
+			[library](CommandContext& context)
+			{
+				const std::string name = trimmed(context.parameters().at("name").get<std::string>());
+				require(!name.empty(), "a user attribute needs a name");
+				// In characters, not in bytes: a name of another script is one of them per letter.
+				size_t characters = 0;
+				for (size_t at = 0; at < name.size(); ++characters)
+				{
+					const size_t length = text::utf8Length(name, at);
+					at += length == 0 ? 1 : length;
+				}
+				require(characters <= g_maxNameLength, "a user attribute's name is at most 100 characters");
+				// The dialog shows the names that differ as a list, one per line.
+				require(name.find_first_of("\r\n") == std::string::npos, "a user attribute's name is one line");
+				require(!knownAttribute(*library, name), "the library has an attribute called " + name);
+				const Json added = {{"name", name}, {"type", context.parameters().value("type", std::string("text"))}};
+				library->modify(g_userAttributes,
+					[&added](const Json& before)
+					{
+						Json after = before;
+						after.push_back(added);
+						return after;
+					});
+				context.emit(g_changed);
+				return Json{{"attribute", added}};
+			});
+
+		engine.registerCommand(
+			{"mediaLibrary.removeUserAttribute", 1,
+				"Takes an attribute of the user's own away, with the values the library's files have of it (reference "
+				"manual p. 800). The files on the disk stay as they are. Emits mediaLibrary.changed.",
+				object({{"name", text}}, {"name"}), object(Json::object()), false},
+			[library](CommandContext& context)
+			{
+				const std::string name = context.parameters().at("name").get<std::string>();
+				require(userAttributeType(*library, name).has_value(), "there is no user attribute " + name);
+				library->modify(g_userAttributes,
+					[&name](const Json& before)
+					{
+						Json after = Json::array();
+						std::copy_if(before.begin(), before.end(), std::back_inserter(after),
+							[&name](const Json& each) { return each.at("name") != name; });
+						return after;
+					});
+				library->modify(g_files,
+					[&name](const Json& before)
+					{
+						Json after = before;
+						for (const auto& item : after.items())
+							if (const auto attributes = item.value().find("attributes");
+								attributes != item.value().end())
+								attributes->erase(name);
+						return after;
+					});
 				context.emit(g_changed);
 				return Json::object();
 			});
