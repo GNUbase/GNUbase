@@ -992,7 +992,7 @@ namespace gnubase::engine
 	{
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
-			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output);
+			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 

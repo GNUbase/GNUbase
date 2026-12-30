@@ -105,7 +105,7 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `level` in dB from -144 to the project's maximum volume (0 dB by default, clamped like the fader), `pan` from -1 to 1
   (centered by default), `preFader` (false by default: after the fader) and, for a cue mix wider than stereo, its own
   `surround` panner settings (front, height, width, rotation, centerDistribution, the divergences, lfe and sourceSize),
-  as a send has them ([surround.md](surround.md)). A send may be changed only for a slot that has a cue mix. MIDI and
+  as a send has them ([surround.md](surround.md)), and `speakerStates`. A send may be changed only for a slot that has a cue mix. MIDI and
   VCA channels have no cue sends. Lowering the project's maximum volume brings cue send levels above it down in the same
   undo step. Q-Link (`quickLink`, p. 461) passes cue sends on, levels and pans by as much as they moved, the switches as
   they are and surround settings as given, or everything as given with `absolute`; no link group links them. Removing a

@@ -1036,6 +1036,8 @@ namespace gnubase::engine
 			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
 		if (!(send.surround == SurroundPan{}))
 			json["surround"] = pannerSurroundToJson(send.surround);
+		if (!(send.speakers == SpeakerStates{}))
+			json["speakerStates"] = speakerStatesToJson(send.speakers);
 		return json;
 	}
 
@@ -1108,6 +1110,8 @@ namespace gnubase::engine
 					{"preFader", send.preFader}};
 				if (!(send.surround == SurroundPan{}))
 					item["surround"] = pannerSurroundToJson(send.surround);
+				if (!(send.speakers == SpeakerStates{}))
+					item["speakerStates"] = speakerStatesToJson(send.speakers);
 				cueSends.push_back(std::move(item));
 			}
 		}
@@ -2998,6 +3002,35 @@ namespace gnubase::engine
 		}
 	}
 
+	Json speakerStatesToJson(const SpeakerStates& states)
+	{
+		Json speakers = Json::object();
+		for (size_t i = 0; i < g_speakerCount; ++i)
+			if (const uint8_t flags = states.flags[i]; flags != 0)
+				speakers[speakerName(static_cast<Speaker>(i))] = {{"solo", (flags & SpeakerStates::Solo) != 0},
+					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
+		return speakers;
+	}
+
+	void readSpeakerStates(const Json& json, SpeakerStates& states, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		for (const auto& [speakerKey, state] : json.items())
+		{
+			const std::optional<Speaker> speaker = speakerFromName(speakerKey);
+			if (!speaker.has_value())
+				throw std::invalid_argument(name + " has no speaker named \"" + speakerKey + "\"");
+			const std::string where = name + "." + speakerKey;
+			if (!state.is_object())
+				throw std::invalid_argument(where + " must be an object");
+			uint8_t& flags = states.at(*speaker);
+			read(state, "solo", flags, SpeakerStates::Solo, where);
+			read(state, "mute", flags, SpeakerStates::Mute, where);
+			read(state, "disabled", flags, SpeakerStates::Disabled, where);
+		}
+	}
+
 	void readSendPanning(Send& send, const Json& json)
 	{
 		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
@@ -3013,6 +3046,8 @@ namespace gnubase::engine
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
 		if (json.contains("surround"))
 			readPannerSurround(json.at("surround"), send.surround, "send surround");
+		if (json.contains("speakerStates"))
+			readSpeakerStates(json.at("speakerStates"), send.speakers, "send speakerStates");
 	}
 
 	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
@@ -3066,17 +3101,7 @@ namespace gnubase::engine
 			json["surround"]["objectZones"] = std::move(objectZones);
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
-			Json speakers = Json::object();
-			for (size_t i = 0; i < g_speakerCount; ++i)
-			{
-				const uint8_t flags = sections.speakers.flags[i];
-				if (flags == 0)
-					continue;
-				const auto speaker = static_cast<Speaker>(i);
-				speakers[speakerName(speaker)] = {{"solo", (flags & SpeakerStates::Solo) != 0},
-					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
-			}
-			json["speakerStates"] = std::move(speakers);
+			json["speakerStates"] = speakerStatesToJson(sections.speakers);
 		}
 		return json;
 	}
@@ -3339,19 +3364,7 @@ namespace gnubase::engine
 			sections.surround.speakerSnap = value.get<bool>();
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
-		const Json speakers = section(json, "speakerStates", "speakerStates");
-		for (const auto& [name, state] : speakers.items())
-		{
-			const std::optional<Speaker> speaker = speakerFromName(name);
-			if (!speaker.has_value())
-				throw std::invalid_argument("speakerStates has no speaker named \"" + name + "\"");
-			if (!state.is_object())
-				throw std::invalid_argument("speakerStates." + name + " must be an object");
-			uint8_t& flags = sections.speakers.at(*speaker);
-			read(state, "solo", flags, SpeakerStates::Solo, "speakerStates." + name);
-			read(state, "mute", flags, SpeakerStates::Mute, "speakerStates." + name);
-			read(state, "disabled", flags, SpeakerStates::Disabled, "speakerStates." + name);
-		}
+		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
 		return sections;
 	}
 
@@ -3855,6 +3868,9 @@ namespace gnubase::engine
 				if (send.contains("surround"))
 					readPannerSurround(
 						send.at("surround"), parsed.surround, name + " cue send " + std::to_string(cue) + " surround");
+				if (send.contains("speakerStates"))
+					readSpeakerStates(send.at("speakerStates"), parsed.speakers,
+						name + " cue send " + std::to_string(cue) + " speakerStates");
 			}
 		}
 

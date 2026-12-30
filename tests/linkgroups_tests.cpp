@@ -968,6 +968,11 @@ TEST_CASE("linked channels take a send panner's settings as given, except on a s
 	CHECK(send(b, 1).at("panLeft") == -0.5);
 	CHECK(send(b, 1).at("panRight") == 0.25);
 	CHECK(send(b, 1).at("pan") == 0.5);
+	const Json muted = {{"solo", false}, {"mute", true}, {"disabled", false}};
+	set(a, {{"send", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	CHECK(send(b, 1).at("speakerStates") == Json{{"Ls", muted}});
+	set(a, {{"send", 2}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	CHECK(!send(b, 2).contains("speakerStates"));
 
 	// A send that follows its channel's pan keeps its settings, and takes the link switch.
 	set(a, {{"send", 2}, {"pan", -0.75}});
