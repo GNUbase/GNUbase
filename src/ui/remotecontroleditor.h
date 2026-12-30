@@ -30,15 +30,18 @@ namespace gnubase::ui
 	// remote-control-editor.rml: the plug-in's name and the layout selection (#remote-layouts), Get Default Factory
 	// Layout (#remote-factory), Remove All Assignments (#remote-remove) and Apply Current Layout (#remote-apply) in the
 	// toolbar, the layout section with the cells of the page that the editor shows (#remote-cells, a .remote-cell with
-	// the cell's index and its long label and assigned parameter's name, .selected on the cell the inspector shows, and
-	// #remote-page-previous, #remote-page and #remote-page-next below it), the inspector (#remote-inspector: the long,
-	// short and tiny labels, the knob's parameter and type with Invert Control Value and Hide When Inactive, and a row
-	// per switch of the cell), and the status bar (#remote-status) with the help for the element under the mouse. The
-	// window edits a copy of the plug-in's layouts, which Apply Current Layout saves with remoteControlEditor.set: the
-	// factory layouts are what it shows until the plug-in has saved ones, and Get Default Factory Layout puts them back
-	// in the copy. A remoteControlEditor.changed of another client that the window hasn't edited follows. Use it on the
-	// UI thread; the binding, the strings, the help and the document must outlive it, and it shows nothing more once
-	// the document goes.
+	// the cell's index and its long label and assigned parameter's name, .selected on the cell the inspector shows,
+	// .dragging on the cell that a drag takes and .drop-target on the cell that it would go to, and
+	// #remote-page-previous, #remote-page, #remote-page-next, #remote-page-add and #remote-page-remove below it), the
+	// inspector (#remote-inspector: the long, short and tiny labels, the knob's parameter and type with Invert Control
+	// Value and Hide When Inactive, and a row per switch of the cell), and the status bar (#remote-status) with the
+	// help for the element under the mouse. A click selects a cell, the cursor keys move the selection, and a drag
+	// moves a cell to an unassigned one, copies it with Alt or swaps two with Ctrl, also to another page, which the
+	// page buttons turn while the drag goes on. The window edits a copy of the plug-in's layouts, which Apply Current
+	// Layout saves with remoteControlEditor.set: the factory layouts are what it shows until the plug-in has saved
+	// ones, and Get Default Factory Layout puts them back in the copy. A remoteControlEditor.changed of another client
+	// that the window hasn't edited follows. Use it on the UI thread; the binding, the strings, the help and the
+	// document must outlive it, and it shows nothing more once the document goes.
 	class RemoteControlEditorWindow final : private Rml::EventListener
 	{
 	public:
@@ -67,11 +70,22 @@ namespace gnubase::ui
 		void showCells();
 		void showInspector();
 		void showActions();
+		void showDrag();
 		void showStatus(const Help& help);
 		void refuse(const std::string& message);
 		void select(int chosen);
+		void step(int by);
+		void turnPage(int by);
+		void addPage();
+		void removePage();
+		void dropCell(int to, bool copy, bool swap);
 		void editLabel(const std::string& which, Rml::Element& field);
 		void editControl(Rml::Element& target, const std::string& value);
+		// How many cells the layout section shows in one row, which Up and Down move the selection by.
+		int rowLength();
+		// A cell of the layout that assigns no parameter to its knob or to any of its switches.
+		static bool unassigned(const engine::Json& cell);
+		static engine::Json emptyCell();
 		// The layout of the hardware type that the editor shows, in the copy that it edits.
 		engine::Json* working();
 		// The page of that layout that the editor shows, and the cell of it that the inspector shows.
@@ -90,14 +104,19 @@ namespace gnubase::ui
 		uint64_t m_statusSubscription = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
-		engine::Json m_state;    // remoteControlEditor.get's answer
-		engine::Json m_layouts;  // the copy of the layouts that the editor edits, null while none is read
+		Rml::ObserverPtr<Rml::Element> m_document; // where the cursor keys and a drag's mouse events come from
+		engine::Json m_state;                      // remoteControlEditor.get's answer
+		engine::Json m_layouts;  // the copy of the layouts that the editor edits, null while none read
 		engine::Json m_original; // the copy as it was read or saved, to tell what Apply saves
 		std::string m_hardware;  // the hardware type whose layout the editor shows
 		uint64_t m_slot = 0;
 		int m_page = 0;
 		int m_cell = 0;
-		uint64_t m_edits = 0; // how many changes the editor made since it read the layouts
+		int m_pressed = -1;       // the cell that the mouse button holds down, while a drag may start
+		int m_pressedPage = 0;    // the page that cell is on
+		int m_dropTarget = -1;    // the cell that the drag would drop on
+		bool m_dragMoved = false; // whether the mouse moved while it held the cell
+		uint64_t m_edits = 0;     // how many changes the editor made since it read the layouts
 		Subscription m_changed;
 	};
 }

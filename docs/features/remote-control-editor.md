@@ -12,14 +12,27 @@ the window `src/ui/remotecontroleditor.cpp`.
   the plug-in's name, the layout selection `#remote-layouts`, which shows the hardware type of the layout that the
   editor shows and offers the ones that the plug-in has a layout for, and the toolbar: Get Default Factory Layout
   (`#remote-factory`), Remove All Assignments (`#remote-remove`) and Apply Current Layout (`#remote-apply`, on only
-  while the editor has changes to save). Below, the layout section shows the cells of one page (#remote-cells, each
+  while the editor has changes to save). Below, the layout section shows the cells of one page (`#remote-cells`, each
   `.remote-cell` with its index, its long label and the name of the parameter that its knob assigns, the selected one
-  `.selected`), with Previous Page and Next Page (`#remote-page-previous`, `#remote-page`, `#remote-page-next`) for the
-  pages of the layout. The inspector (`#remote-inspector`) edits the selected cell: its long, short and tiny labels
-  (up to 128, 8 and 4 characters), the parameter of its knob with the knob's control type, Invert Control Value and
-  Hide When Inactive, and the same for each of its switches. A click on a cell selects it, a change of a label, a
-  parameter or a control type changes the cell, and the status bar (`#remote-status`) tells what the element under the
-  mouse does.
+  `.selected`), with Previous Page, the page number, Next Page, Add New Page and Remove Current Page
+  (`#remote-page-previous`, `#remote-page`, `#remote-page-next`, `#remote-page-add`, `#remote-page-remove`) below it.
+  The inspector (`#remote-inspector`) edits the selected cell: its long, short and tiny labels (up to 128, 8 and 4
+  characters), the parameter of its knob with the knob's control type, Invert Control Value and Hide When Inactive, and
+  the same for each of its switches. A click on a cell selects it, a change of a label, a parameter or a control type
+  changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does.
+- **Editing the layout** (p. 1086). Add New Page appends a page to the layout after the last one, with as many cells as
+  the page that the editor shows has and none of them assigning a parameter, and shows it; a layout has at most 32
+  pages, the schema's limit, and the button is off at 32. Remove Current Page removes the page that the editor shows and
+  then shows the last page that is left; it is off while the layout has one page, the fewest it may have. Both are
+  changes that Apply Current Layout saves. The cursor keys move the selection between the cells of the page: Left and
+  Right by one cell, Up and Down by a row of the cells that the layout section shows, Home and End to the page's first
+  and last cell, all of them stopping at the page's ends, and a key that a field of the inspector types belongs to that
+  field. A press on a cell and a release on another one drags it, with `.dragging` on the cell that the mouse holds and
+  `.drop-target` on the cell that it would go to: without a modifier the cell moves to a cell that assigns no parameter,
+  with Alt it is copied to the cell it goes to, and with Ctrl the two cells swap their contents. A drag without a
+  modifier that ends on a cell that assigns a parameter changes nothing. While a cell is dragged, Previous Page and Next
+  Page turn the page, so that a drag reaches the cells of the other pages, and a drag that ends on one of them only
+  turns the page.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
@@ -55,10 +68,9 @@ the window `src/ui/remotecontroleditor.cpp`.
   the project: a plug-in has the same layout wherever it is loaded on this computer. They are applied with a loaded
   slot, as the plug-in's parameters tell which parameters exist.
 - **Not yet:** the Add New Hardware Layout button and the Copy Layout from Other Tab command (one hardware type
-  exists); Learn mode, the Assignment Inspection View and the Cell Layout Configuration; the editing of pages and cells
-  (moving, copying and swapping cells, Add New Page and Remove Current Page, cursor keys and drag and drop); hardware
-  types other than Mackie Control and the hardware controllers reading the layouts (the Mackie Control surface and
-  controller surfaces).
+  exists); Learn mode, the Assignment Inspection View and the Cell Layout Configuration; the number of switches of a
+  cell, which only a saved layout sets; hardware types other than Mackie Control and the hardware controllers reading
+  the layouts (the Mackie Control surface and controller surfaces).
 
 - **Tests:** `tests/remotecontroleditor_tests.cpp` covers the parameters, hardware types and factory layout that
   `remoteControlEditor.get` returns: a plug-in with more than 8 parameters paged by 8, at most 32 pages, long labels cut
@@ -73,5 +85,11 @@ the window `src/ui/remotecontroleditor.cpp`.
   cells, its pages, the selected cell in the inspector, nothing to apply yet); assigning a parameter, a label and a
   control type to an empty cell and saving them with Apply Current Layout, and Apply on only while there are changes
   to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply; the switches of a saved
-  layout's cell; another plug-in of the same channel in the window that is open; the status bar's help for the
-  element under the mouse; and that the window has no untranslated text in pseudo mode.
+  layout's cell; another plug-in of the same channel in the window that is open; the status bar's help for the element
+  under the mouse; and that the window has no untranslated text in pseudo mode. Pages: adding one and removing it, each
+  saved by Apply, Remove Current Page off while the layout has one page, and Add New Page off at 32 pages, a page that
+  the editor adds with as many cells as the layout's pages have. The cursor keys: Left and Right, Home and End, Up and
+  Down a row of the cells that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell
+  that a drag moves to a cell without a parameter (with `.dragging` and `.drop-target` while the mouse holds it), copy
+  with Alt, swap with Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, and a
+  drag to another page, whose page buttons the drag turns.

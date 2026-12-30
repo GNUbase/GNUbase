@@ -2,9 +2,9 @@
 <!-- The Remote Control Editor window (docs/features/remote-control-editor.md, reference manual pp. 1083-1087), in a
      window of its own, which Remote Control Editor in a plug-in panel's context menu opens (ui/remotecontroleditor.h).
      The header shows the plug-in and the layout selection with the toolbar's Get Default Factory Layout, Remove All
-     Assignments and Apply Current Layout. The layout section shows the cells of the page that #remote-page names; the
-     inspector edits the cell that the layout section shows selected. The status bar tells what the element under the
-     mouse does. -->
+     Assignments and Apply Current Layout. The layout section shows the cells of the page that #remote-page names, and
+     the page buttons below it turn the pages, add a page and remove the one that the editor shows; the inspector edits
+     the cell that the layout section shows selected. The status bar tells what the element under the mouse does. -->
 <rml>
 <head>
 	<title>Remote Control Editor</title>
@@ -82,6 +82,7 @@
 		.remote-pages
 		{
 			display: flex;
+			flex-wrap: wrap;
 			align-items: center;
 			gap: 4dp;
 			padding: 4dp;
@@ -126,10 +127,16 @@
 				<div id="remote-cells" class="remote-cells"/>
 				<div class="remote-pages">
 					<button id="remote-page-previous" data-i18n="remoteControlEditor.previousPage"
-						data-i18n-title="remoteControlEditor.previousPageTip"/>
+						data-i18n-title="remoteControlEditor.previousPageTip"
+						data-i18n-help="help.remoteControlEditor.pageButtons"/>
 					<span id="remote-page"/>
 					<button id="remote-page-next" data-i18n="remoteControlEditor.nextPage"
-						data-i18n-title="remoteControlEditor.nextPageTip"/>
+						data-i18n-title="remoteControlEditor.nextPageTip"
+						data-i18n-help="help.remoteControlEditor.pageButtons"/>
+					<button id="remote-page-add" data-i18n="remoteControlEditor.addPage"
+						data-i18n-help="help.remoteControlEditor.addPage"/>
+					<button id="remote-page-remove" data-i18n="remoteControlEditor.removePage"
+						data-i18n-help="help.remoteControlEditor.removePage"/>
 				</div>
 			</div>
 			<div id="remote-inspector" class="remote-inspector" data-i18n-help="help.remoteControlEditor.inspector"/>

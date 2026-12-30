@@ -153,6 +153,10 @@
 	{
 		background-color: #38565c;
 	}
+	.remote-cell.drop-target
+	{
+		background-color: #2e4246;
+	}
 	.search-match
 	{
 		background-color: #344f55;

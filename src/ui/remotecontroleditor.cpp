@@ -7,6 +7,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/Types.h>
 
@@ -86,6 +87,29 @@ namespace gnubase::ui
 			return std::string(R"rml(<label class="remote-inspector-check"><input type="checkbox" )rml") + attributes +
 				(on ? " checked" : "") + R"rml(/><span )rml" + label + R"rml(></span></label>)rml";
 		}
+		// The pages that a layout has, as its schema allows (p. 1086, Add New Page).
+		constexpr size_t g_maxPages = 32;
+
+		// What the window hears from its document: the mouse's drag between cells, which may end anywhere in it, and
+		// the cursor keys that move the selection between them (p. 1086).
+		constexpr std::array<Rml::EventId, 4> g_documentEvents = {
+			Rml::EventId::Mousedown, Rml::EventId::Mousemove, Rml::EventId::Mouseup, Rml::EventId::Keydown};
+
+		// The cell of the layout section that an element is in, or -1.
+		int cellIndex(const Rml::Element* target)
+		{
+			if (target == nullptr)
+				return -1;
+			const Rml::Element* cell = target->IsClassSet("remote-cell") ? target : target->Closest(".remote-cell");
+			return cell != nullptr ? cell->GetAttribute<int>("cell", -1) : -1;
+		}
+
+		// Whether the element is one that the keys type into, whose keys the layout's cursor keys leave alone.
+		bool typing(const Rml::Element& element)
+		{
+			const Rml::String tag = element.GetTagName();
+			return tag == "input" || tag == "select" || tag == "textarea";
+		}
 	}
 
 	RemoteControlEditorWindow::RemoteControlEditorWindow(
@@ -94,6 +118,9 @@ namespace gnubase::ui
 		  m_changed(binding.on("remoteControlEditor.changed", [this](const engine::Event& event) { changed(event); }))
 	{
 		m_statusSubscription = help.subscribe([this](const Help& shown) { showStatus(shown); });
+		m_document = document.GetObserverPtr();
+		for (const Rml::EventId id : g_documentEvents)
+			m_document->AddEventListener(id, this);
 		Rml::Element* root = document.GetElementById("remote-editor");
 		if (root == nullptr)
 			root = document.GetFirstChild();
@@ -109,6 +136,9 @@ namespace gnubase::ui
 		*m_alive = false;
 		if (m_help != nullptr)
 			m_help->unsubscribe(m_statusSubscription);
+		if (Rml::Element* document = m_document.get())
+			for (const Rml::EventId id : g_documentEvents)
+				document->RemoveEventListener(id, this);
 		if (Rml::Element* root = m_root.get())
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);
@@ -123,6 +153,8 @@ namespace gnubase::ui
 		m_slot = slot;
 		m_page = 0;
 		m_cell = 0;
+		m_pressed = -1;
+		m_dragMoved = false;
 		m_edits = 0;
 		m_layouts = Json();
 		m_original = Json();
@@ -231,6 +263,24 @@ namespace gnubase::ui
 			else
 				next->SetAttribute("disabled", "");
 		}
+		showDrag();
+	}
+
+	void RemoteControlEditorWindow::showDrag()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* cells = root != nullptr ? root->QuerySelector("#remote-cells") : nullptr;
+		if (cells == nullptr)
+			return;
+		Rml::ElementList shown;
+		cells->QuerySelectorAll(shown, ".remote-cell");
+		for (Rml::Element* each : shown)
+		{
+			const int index = each->GetAttribute<int>("cell", -1);
+			const bool source = m_pressed >= 0 && m_dragMoved && m_pressedPage == m_page && index == m_pressed;
+			each->SetClass("dragging", source);
+			each->SetClass("drop-target", m_pressed >= 0 && m_dragMoved && index == m_dropTarget && !source);
+		}
 	}
 
 	void RemoteControlEditorWindow::showInspector()
@@ -294,8 +344,13 @@ namespace gnubase::ui
 		if (root == nullptr)
 			return;
 		const bool dirty = loaded() && m_layouts != m_original;
-		const std::pair<const char*, bool> actions[] = {
-			{"#remote-apply", dirty}, {"#remote-factory", loaded()}, {"#remote-remove", loaded()}};
+		// A layout has at least one page and at most 32 (p. 1086): Add New Page and Remove Current Page show which is
+		// there to do.
+		const Json* layout = working();
+		const size_t pages = layout != nullptr ? layout->at("pages").size() : 0;
+		const std::pair<const char*, bool> actions[] = {{"#remote-apply", dirty}, {"#remote-factory", loaded()},
+			{"#remote-remove", loaded()}, {"#remote-page-add", loaded() && pages < g_maxPages},
+			{"#remote-page-remove", loaded() && pages > 1}};
 		for (const auto& [selector, enabled] : actions)
 			if (Rml::Element* action = root->QuerySelector(selector))
 			{
@@ -359,6 +414,141 @@ namespace gnubase::ui
 					each->SetClass("selected", each->GetAttribute<int>("cell", -1) == m_cell);
 			}
 		showInspector();
+	}
+
+	void RemoteControlEditorWindow::step(int by)
+	{
+		Json* shown = page();
+		if (shown == nullptr)
+			return;
+		select(std::clamp(m_cell + by, 0, static_cast<int>(shown->at("cells").size()) - 1));
+	}
+
+	void RemoteControlEditorWindow::turnPage(int by)
+	{
+		const Json* layout = working();
+		if (layout == nullptr)
+			return;
+		const auto pages = static_cast<int>(layout->at("pages").size());
+		m_page = std::clamp(m_page + by, 0, std::max(pages - 1, 0));
+		m_cell = 0;
+		showCells();
+		showInspector();
+	}
+
+	void RemoteControlEditorWindow::addPage()
+	{
+		// Add New Page (p. 1086): a page of the layout's cells after the last one, without parameters, which the editor
+		// shows. A layout has at most 32 pages.
+		Json* layout = working();
+		if (layout == nullptr || layout->at("pages").size() >= g_maxPages)
+			return;
+		Json& pages = layout->at("pages");
+		const size_t count = pages.empty() ? 0 : pages.at(static_cast<size_t>(m_page)).at("cells").size();
+		Json cells = Json::array();
+		for (size_t index = 0; index < count; ++index)
+			cells.push_back(emptyCell());
+		pages.push_back({{"cells", std::move(cells)}});
+		++m_edits;
+		m_page = static_cast<int>(pages.size()) - 1;
+		m_cell = 0;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::removePage()
+	{
+		// Remove Current Page (p. 1086): the page that the editor shows goes, and it shows the last page that is left.
+		// A layout has at least one page.
+		Json* layout = working();
+		if (layout == nullptr || layout->at("pages").size() <= 1)
+			return;
+		Json& pages = layout->at("pages");
+		pages.erase(static_cast<size_t>(m_page));
+		++m_edits;
+		m_page = std::clamp(m_page, 0, static_cast<int>(pages.size()) - 1);
+		m_cell = 0;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::dropCell(int to, bool copy, bool swap)
+	{
+		// Where a dragged cell goes (p. 1086): Alt copies it to the cell, Ctrl swaps the two, and without a modifier it
+		// moves to a cell that assigns no parameter; a cell that the drag doesn't move stays empty.
+		Json* layout = working();
+		if (layout == nullptr || m_pressed < 0)
+			return;
+		Json& pages = layout->at("pages");
+		if (m_pressedPage < 0 || static_cast<size_t>(m_pressedPage) >= pages.size() || m_page < 0 ||
+			static_cast<size_t>(m_page) >= pages.size())
+			return;
+		Json& cells = pages.at(static_cast<size_t>(m_page)).at("cells");
+		if (to < 0 || static_cast<size_t>(to) >= cells.size() ||
+			static_cast<size_t>(m_pressed) >= pages.at(static_cast<size_t>(m_pressedPage)).at("cells").size())
+			return;
+		Json& source = pages.at(static_cast<size_t>(m_pressedPage)).at("cells").at(static_cast<size_t>(m_pressed));
+		Json& target = cells.at(static_cast<size_t>(to));
+		if (&source == &target)
+			return;
+		if (copy)
+			target = source;
+		else if (swap)
+			std::swap(source, target);
+		else if (unassigned(target))
+		{
+			target = source;
+			source = emptyCell();
+		}
+		else
+			return;
+		++m_edits;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	int RemoteControlEditorWindow::rowLength()
+	{
+		// The cells that a row of the layout section holds, which the cursor keys' Up and Down move the selection by:
+		// the cells that start at the top of the first one, as the section lays them out.
+		Rml::Element* root = m_root.get();
+		Rml::Element* cells = root != nullptr ? root->QuerySelector("#remote-cells") : nullptr;
+		if (cells == nullptr)
+			return 1;
+		Rml::ElementList shown;
+		cells->QuerySelectorAll(shown, ".remote-cell");
+		if (shown.empty())
+			return 1;
+		const float top = shown.front()->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+		int length = 0;
+		for (Rml::Element* each : shown)
+		{
+			if (each->GetAbsoluteOffset(Rml::BoxArea::Border).y != top)
+				break;
+			++length;
+		}
+		return std::max(length, 1);
+	}
+
+	bool RemoteControlEditorWindow::unassigned(const Json& cell)
+	{
+		if (!cell.at("knob").at("parameter").is_null())
+			return false;
+		for (const Json& each : cell.at("switches"))
+			if (!each.at("parameter").is_null())
+				return false;
+		return true;
+	}
+
+	Json RemoteControlEditorWindow::emptyCell()
+	{
+		// A cell that assigns no parameter, as the engine's factory layouts have them.
+		return {{"label", {{"long", ""}, {"short", ""}, {"tiny", ""}}},
+			{"knob", {{"parameter", nullptr}, {"type", "standard"}, {"invert", false}, {"hideWhenInactive", false}}},
+			{"switches", Json::array()}};
 	}
 
 	void RemoteControlEditorWindow::editLabel(const std::string& which, Rml::Element& field)
@@ -444,18 +634,19 @@ namespace gnubase::ui
 			const std::string id = target->GetId();
 			if (id == "remote-page-previous" || id == "remote-page-next")
 			{
-				const Json* layout = working();
-				if (layout == nullptr)
-					return;
-				const auto pages = static_cast<int>(layout->at("pages").size());
-				m_page = std::clamp(m_page + (id == "remote-page-next" ? 1 : -1), 0, std::max(pages - 1, 0));
-				m_cell = 0;
-				showCells();
-				showInspector();
+				turnPage(id == "remote-page-next" ? 1 : -1);
 				return;
 			}
 			if (!loaded() || target->HasAttribute("disabled"))
 				return;
+			if (id == "remote-page-add" || id == "remote-page-remove")
+			{
+				if (id == "remote-page-add")
+					addPage();
+				else
+					removePage();
+				return;
+			}
 			if (id == "remote-apply")
 			{
 				// Apply Current Layout (p. 1084): the copy of the layouts goes to the engine, which saves it. Changes
@@ -546,6 +737,82 @@ namespace gnubase::ui
 					return;
 				}
 			editControl(*target, value);
+			return;
+		}
+		case Rml::EventId::Mousedown:
+			// A press on a cell may become a drag that moves, copies or swaps it, also to another page (p. 1086).
+			m_pressed = loaded() && event.GetParameter<int>("button", 0) == 0 ? cellIndex(target) : -1;
+			m_pressedPage = m_page;
+			m_dropTarget = -1;
+			m_dragMoved = false;
+			showDrag();
+			return;
+		case Rml::EventId::Mousemove:
+		{
+			if (m_pressed < 0)
+				return;
+			m_dragMoved = true;
+			// The page buttons turn the page while a cell is dragged, so that the drag reaches the other pages.
+			const std::string id = target->GetId();
+			if (id == "remote-page-next" || id == "remote-page-previous")
+			{
+				m_dropTarget = -1;
+				turnPage(id == "remote-page-next" ? 1 : -1);
+				return;
+			}
+			const int over = cellIndex(target);
+			m_dropTarget = over == m_pressed && m_pressedPage == m_page ? -1 : over;
+			showDrag();
+			return;
+		}
+		case Rml::EventId::Mouseup:
+		{
+			const bool dragged = m_dragMoved && event.GetParameter<int>("button", 0) == 0;
+			const std::string id = target->GetId();
+			const int over = cellIndex(target);
+			if (dragged && (id == "remote-page-next" || id == "remote-page-previous"))
+				turnPage(id == "remote-page-next" ? 1 : -1); // the page turns, and the cell stays where it is
+			else if (dragged && over >= 0)
+				dropCell(over, event.GetParameter<bool>("alt_key", false),
+					event.GetParameter<bool>("ctrl_key", false) || event.GetParameter<bool>("meta_key", false));
+			m_pressed = -1;
+			m_dropTarget = -1;
+			m_dragMoved = false;
+			showDrag();
+			return;
+		}
+		case Rml::EventId::Keydown:
+		{
+			// The cursor keys move the selection between the cells of the page, and Home and End go to its first and
+			// last cell. A key that a field of the inspector types belongs to it (p. 1086).
+			const Json* shown = loaded() && !typing(*target) ? page() : nullptr;
+			if (shown == nullptr || shown->at("cells").empty())
+				return;
+			const auto last = static_cast<int>(shown->at("cells").size()) - 1;
+			switch (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN))
+			{
+			case Rml::Input::KI_LEFT:
+				step(-1);
+				break;
+			case Rml::Input::KI_RIGHT:
+				step(1);
+				break;
+			case Rml::Input::KI_UP:
+				step(-rowLength());
+				break;
+			case Rml::Input::KI_DOWN:
+				step(rowLength());
+				break;
+			case Rml::Input::KI_HOME:
+				select(0);
+				break;
+			case Rml::Input::KI_END:
+				select(last);
+				break;
+			default:
+				return;
+			}
+			event.StopPropagation();
 			return;
 		}
 		default:
