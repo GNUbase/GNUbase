@@ -90,7 +90,7 @@ namespace gnubase::engine::graph
 		uint64_t channel = 0; // the channel whose chain this is, the bus's id, or 0 for the metronome
 		// Where the chain's nodes write their output for the live side or another chain. Empty: the chain's last node
 		// writes to the chain's main ring.
-		std::vector<PrefetchOutput> outputs;
+		std::vector<PrefetchOutput> outputs = {};
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from
