@@ -161,6 +161,7 @@ namespace gnubase::pluginhost::vst3
 #ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the component's ARA entry points
 		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool setMusicalContent(const plugin::MusicalContent& content) override;
 #endif
 		// MenuPopup
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
@@ -375,6 +376,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		plugin::HostPlayback* m_hostPlayback = nullptr;
 
 		ComponentHandler m_handler{*this};
 		Editor m_editor{m_handler};

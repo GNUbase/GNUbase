@@ -702,8 +702,9 @@ namespace gnubase::app
 			ui::WindowId window = 0;
 			std::vector<engine::Json> steps; // the parameters of extension.set or extension.remove for each event
 			size_t next = 0;
-			uint64_t job = 0;  // the running step's; 0: none runs
-			uint64_t clip = 0; // the first event's, once it has the extension
+			uint64_t job = 0;   // the running step's; 0: none runs
+			uint64_t clip = 0;  // the first event's, once it has the extension
+			uint64_t event = 0; // the first selected event's
 			bool open = false;
 			bool running = false;
 		};
@@ -1119,8 +1120,10 @@ namespace gnubase::app
 		ExtensionRun m_extensionRun;
 		uint64_t m_trackExtensionJob = 0; // of chooseTrackExtension
 		std::weak_ptr<ui::ExtensionPanel> m_extensionPanel;
-		// The clip whose editor openExtension asked for, while the same events and tracks are selected.
+		// The clip whose editor openExtension asked for, and the event it was opened for, while the same events and
+		// tracks are selected.
 		uint64_t m_wantedExtension = 0;
+		uint64_t m_wantedExtensionEvent = 0;
 		std::vector<uint64_t> m_extensionEvents;   // the selection followExtensions saw last
 		std::vector<uint64_t> m_extensionTracks;   // and the tracks'
 		uint64_t m_extensionAnswers = 0;           // and the display's project
