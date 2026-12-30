@@ -446,13 +446,18 @@ TEST_CASE("an edit made between the clips of one process stays in its own undo s
 	const uint64_t second = f.addEvent(other, 48000, 0, 2000);
 	f.display.select({f.event, second});
 	const size_t steps = f.undoSteps();
-	f.run("audio.processReverse");
-	// The first clip is done before the dialog's next step starts, while the UI has not stepped yet.
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-	while (f.processes(f.clip) == 0 && std::chrono::steady_clock::now() < deadline)
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	REQUIRE(f.processes(f.clip) == 1);
-	REQUIRE(f.processes(other) == 0);
+	{
+		test::HeldJob first(f.app.engine(), "clip.process");
+		f.run("audio.processReverse");
+		REQUIRE(first.waitUntilHeld());
+		CHECK(first.release());
+		// The first clip is done before the dialog's next step starts, while the UI has not stepped yet.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (f.processes(f.clip) == 0 && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		REQUIRE(f.processes(f.clip) == 1);
+		REQUIRE(f.processes(other) == 0);
+	}
 	test::HeldJob held(f.app.engine(), "clip.process");
 	REQUIRE(f.app.waitUntil([&] { return held.held(); }));
 	f.app.call("track.set", {{"track", f.track}, {"name", "renamed"}});
