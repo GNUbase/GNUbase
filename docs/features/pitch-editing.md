@@ -1,8 +1,9 @@
 # Audio pitch editing
 
 Changing the notes of monophonic audio, such as a sung line, without rendering it (#183, reference manual pp. 659-689).
-A clip's audio is analyzed into **segments**, one for each note. Segments move up and down, snap to semitones or a scale
-and get their pitch curve straightened, and every event of the clip plays them so at once.
+A clip's audio is analyzed into **segments**, one for each note. Segments move up and down, snap to semitones or a
+scale, get their pitch curve tilted, rotated, straightened or warped in time, and every event of the clip plays them so
+at once.
 
 ## In the document
 
@@ -14,10 +15,13 @@ A clip's `pitchSegments` (`ClipPitchSegment` in `document.h`), by start, never o
 | `pitch` | The pitch of its audio, a MIDI note with fractions: the median where it is steady, around which vibrato moves |
 | `curve` | How far the audio's pitch is from `pitch`, in cents: values about 10 ms apart, evenly spaced from start to end. Where the audio has no pitch, the value before goes on |
 | `shift` | The semitones it plays higher, with fractions, up to 24 either way. It plays at `pitch + shift` |
-| `straighten` | How much of the curve is taken out, 0 to 1 |
+| `straighten`, `straightenFrom`, `straightenTo` | How much of the curve is taken out, 0 to 1, and the range of the segment it applies to, as fractions of its length from its start to its end: 0 and 1 by default |
+| `tiltStart`, `tiltEnd` | The semitones the curve is tilted up at its start and its end, up to 24 either way; both 0 by default. A tilt changes one end's side of the anchor, and rotating the curve changes both |
+| `anchor` | Where tilting and rotating pivot, as a fraction of the segment from its start to its end: 0.5 (its center) by default |
 
-The first three are the analysis, the last two the edits; resetting sets these to 0. The curve's values have no
-positions of their own, so that they follow the segment when its audio is moved or conformed to another sample rate.
+The first three are the analysis, the rest are the edits; resetting sets these to 0 and the straighten range to 0 and
+1, while the anchor stays until it is set again. The curve's values have no positions of their own, so that they follow
+the segment when its audio is moved or conformed to another sample rate.
 
 They belong to the clip, like hitpoints and warp markers, so events that share a clip share its pitch edits, and undo,
 copies of the clip and track presets keep them. They are saved with the clip in `gnubase.json`, `curve` as one text with
@@ -50,18 +54,32 @@ starts of the segments to change, by default all; each returns the clip's segmen
 | `clip.getPitchSegments` | Lists them | |
 | `clip.movePitchSegments` | Moves them by `semitones`; `snap` is the Pitch Snap Mode: `absolute` ends on a semitone, `relative` moves by whole semitones and keeps the deviation in cents, `off` moves freely | pp. 674-675 |
 | `clip.quantizePitchSegments` | Moves them `amount` percent of the way to the nearest semitone, or pitch of a `scale` | pp. 676-677 |
-| `clip.straightenPitchSegments` | Sets how much of the curve is taken out, `amount` percent | p. 681 |
-| `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes or both | p. 686 |
+| `clip.straightenPitchSegments` | Sets how much of the curve is taken out, `amount` percent; `from` and `to`, fractions of the segment, limit it to that range | pp. 681-682 |
+| `clip.tiltPitchSegments` | Tilts the curve's start or end (`edge`) by `semitones`, pivoting at its anchor | p. 680 |
+| `clip.rotatePitchSegments` | Rotates the curve around its anchor: the `edge` dragged moves by `semitones`, the other end the opposite way in proportion | p. 681 |
+| `clip.setPitchSegmentAnchor` | Moves the tilt/rotate `anchor` along the segment, 0 to 1; 0.5 without it resets it to the center | p. 680 |
+| `clip.warpPitchSegments` | Moves one segment's start or end (`edge`) in time by `frames` clip frames through the clip's free warp markers, anchoring its neighbour | pp. 682-683 |
+| `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes, the warp changes or all of them | p. 686 |
 | `clip.splitPitchSegments` | Splits the chosen segments that span frame `at` into two notes meeting there | p. 669 |
 | `clip.gluePitchSegments` | Joins one chosen segment to the next one (default) or with `direction` `previous` to the one before it, or several contiguous chosen segments into one; the first's edits stay | p. 670 |
 | `clip.deletePitchSegments` | Deletes them, so they play as their audio does | p. 670 |
 | `clip.resizePitchSegments` | Moves one segment's `start` and/or `end` in clip frames, stopping at the clip's bounds and its neighbours | p. 671 |
 
 Splitting, gluing and resizing recalculate a segment's `pitch` as the median of the stored pitches and curves of the
-pieces over it and its `curve` from that. No audio is read: a part added to a segment carries its first or last value
-on, and a gap between glued segments the previous one's last value. A curve holds its values at most 7 semitones from
-the segment's pitch, so gluing notes further apart than that and splitting them again gives the far one at most 7
-semitones from the merged pitch. `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
+pieces over it and its `curve` from that. Splitting also divides the `shift`, `tiltStart`, `tiltEnd`, `anchor` and
+straighten range between the halves, so that the tilt and shift play as before and the straighten range covers the
+same part of the audio; gluing and resizing keep the edits as they are. No audio is read: a part added to a segment
+carries its first or last value on, and a gap between glued segments the previous one's last value. A curve holds its
+values at most 7 semitones from the segment's pitch, so gluing notes further apart than that and splitting them again
+gives the far one at most 7 semitones from the merged pitch. `clip.detectPitch` with `start` and `end` finds the pitch
+of such a stretch anew.
+
+Warping a segment writes the clip's free warp markers (`clip.addWarpMarker`): one at the edge moved, to where it plays
+now, and anchors on the current map at the segment's other end and at the adjacent segment's outer end, so that the
+segment and that neighbour stretch or squeeze between them. `clip.resetPitchSegments` with `what` `warp` removes the
+markers that warp the chosen segments, and those on the map at segment boundaries, which no longer bend it; `all` does
+that too. A marker whose target is its position warps nothing and stays. Undo and redo and saving and loading cover
+both, as for the other pitch edits.
 
 ## Playback
 
@@ -72,12 +90,12 @@ media entry of its own in the render snapshot, with a pitch map (`withPitchEdits
 - A point where each edited segment starts and one where it ends. `dsp::WarpReader` starts over there with a crossfade of
   5 ms, so each note is exactly in place, whatever the shift does to the stretcher's latency. Segments that follow each
   other and move alike play on without that.
-- In a straightened segment, a point about every 5 ms with the shift minus the straightened part of the curve
-  (`PitchPoint::glide`). The reader doesn't start over there: it sets the stretcher's pitch a chunk of its output ahead
-  (with the spectral presets its latency), where a pitch set is heard from. Measured on a voice with 0.8 semitones of
-  vibrato, that leaves 0.03 semitones (RMS) with the Quality preset, 0.04 to 0.07 with Efficient, Solo and Spectral; 5 ms
-  earlier or later leave two to three times as much. The stretcher's latency goes with the pitch, so the note is in time
-  at its middle pitch and a few milliseconds off where its curve is semitones from that.
+- In a segment whose curve is straightened, tilted or rotated, a point about every 5 ms with the shift and that curve
+  edit (`PitchPoint::glide`). The reader doesn't start over there: it sets the stretcher's pitch a chunk of its output
+  ahead (with the spectral presets its latency), where a pitch set is heard from. Measured on a voice with 0.8
+  semitones of vibrato, that leaves 0.03 semitones (RMS) with the Quality preset, 0.04 to 0.07 with Efficient, Solo and
+  Spectral; 5 ms earlier or later leave two to three times as much. The stretcher's latency goes with the pitch, so the
+  note is in time at its middle pitch and a few milliseconds off where its curve is semitones from that.
 - Global transposition and the event's own Transpose add to it.
 
 The clip's algorithm preset plays them (`clip.setWarp`), Quality by default, with formants kept, so that a moved voice
@@ -97,7 +115,7 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 #se-pitch-snap         Pitch Snap Mode: menu#se-pitch-snap-menu with a menuitem[pitch-snap] per mode
 #se-pitch-quantize     Correct Pitch: the selected segments, or all, to the nearest semitone
 #se-pitch-straighten   Straighten Curve, a value field in percent, of the selected segments, or all
-#se-pitch-reset        Reset, of the selected segments, or all
+#se-pitch-reset        Reset, of the selected segments, or all: pitch, curve and warp changes (p. 686)
 #se-pitch-analyze      Reanalyze Audio
 .se-pitch              over the waveform while Edit Pitch is on
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
@@ -127,10 +145,11 @@ work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
-- Tilting and rotating the pitch curve, and straightening a range of it (pp. 679-682).
+- The sample editor's controls for tilting, rotating, the anchor and the straighten range (pp. 679-682), and for
+  warping segments and Reset Warp Changes (pp. 682-683, 686); the engine commands have them. The played curve it
+  draws uses `straighten` alone, so a tilt, rotation or straighten range set through the API does not show there.
 - Formant shift and volume of a segment, muting it and resetting those changes (pp. 684-686): the segments have no
   fields for them, nor commands or playback.
-- Moving segments in time (pp. 682-683); the clip's free warp markers do it meanwhile.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
   (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
 - Correct Pitch as an amount (p. 676) and resetting only the pitch or only the curve (p. 686) in the UI. The commands
@@ -149,13 +168,16 @@ work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 ## Checks
 
 `tests/pitchsegments_tests.cpp`: a pitch map that glides, whatever the blocks it is read in and after a seek; the map
-made of segments, alone and with transposition; the notes found with their curves, in a section, with undo; the job
-returned while it runs, cancelled, and refused by a removed clip and another project; moving with each snap mode,
-quantizing to semitones and scales; splitting, gluing, deleting and resizing segments with their pitches recalculated
-from the stored curves across notes, their edits kept and bounded by their neighbours and the clip; a render in tune
-and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an event without an edited note as
-it was; pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from
-elsewhere refused.
+made of segments, alone and with transposition, and with tilt, rotation and a straighten range; the notes found with
+their curves, in a section, with undo; the job returned while it runs, cancelled, and refused by a removed clip and
+another project; moving with each snap mode, quantizing to semitones and scales; splitting, gluing, deleting and
+resizing segments with their pitches recalculated from the stored curves across notes, their edits kept and bounded by
+their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays;
+tilting and rotating around the anchor, straightening a range and resetting the curve; warping segment starts and ends
+through the clip's warp markers with the neighbour anchored, Reset Warp Changes for a selection leaving markers that
+moved nothing, and Reset All Changes removing warp markers; a render in tune and in time, the same on 1, 2 and 8
+threads, transposed, flattened and reset, and an event without an edited note as it was; pitch edits through warp
+markers; saving and loading; segments following inserted silence; and segments from elsewhere refused.
 `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
 segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
 within the clip and its neighbours, the selection kept after resizing a start, deleting with Backspace, the controls'

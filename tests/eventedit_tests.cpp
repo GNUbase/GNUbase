@@ -3135,16 +3135,14 @@ TEST_CASE("range.paste and automation.paste refuse what was copied at another sa
 	CHECK(f.call("automation.paste", {{"start", 0}, {"end", g_second}}).at("lanes").size() == 2);
 }
 
-TEST_CASE("range.move and range.paste put what starts at the range's start exactly at position on musical tracks, "
-		  "and what follows it the same number of ticks after it on every track",
-	"[unit]")
+namespace
 {
 	// At these tempos bars lie between samples, and some almost halfway: a range from where a part on a bar starts in
 	// samples starts up to half a sample before or after it in ticks. Moved by the gap between the range's start and
 	// the position in ticks, which are rounded apart, the part could land a sample off position; cut at the range's
 	// edges in ticks, it would leave a piece shorter than a sample behind with its first note (#1261). Moved by a
 	// shift of their own, the tracks would land a sample apart.
-	for (const double bpm : {97.3, 133.7})
+	void moveAndPasteFromStart(double bpm)
 	{
 		Fixture f;
 		f.call("project.set", {{"tempoTrackActive", true}});
@@ -3287,6 +3285,24 @@ TEST_CASE("range.move and range.paste put what starts at the range's start exact
 			REQUIRE(f.count("audioEvents") == 0);
 		}
 	}
+}
+
+// One test per tempo, as each runs a range's commands for 39 bars: together they took a sanitizer build over
+// three minutes.
+TEST_CASE(
+	"range.move and range.paste put what starts at the range's start exactly at position on musical tracks at 97.3 "
+	"BPM, and what follows it the same number of ticks after it on every track",
+	"[unit]")
+{
+	moveAndPasteFromStart(97.3);
+}
+
+TEST_CASE(
+	"range.move and range.paste put what starts at the range's start exactly at position on musical tracks at 133.7 "
+	"BPM, and what follows it the same number of ticks after it on every track",
+	"[unit]")
+{
+	moveAndPasteFromStart(133.7);
 }
 
 TEST_CASE("range.move and range.paste land the first in ticks of what starts in the range's start sample at position, "
