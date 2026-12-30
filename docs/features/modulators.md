@@ -12,16 +12,20 @@ another modulator of the track. A track with an audio channel has up to 8 (p. 10
 | `modulator.list` | A track's modulators, or all, with their settings and connections |
 | `modulator.add` | A new modulator of a type on a `track`, with `connections` if given, or a `copy` of one without its connections (Duplicate) |
 | `modulator.set` | Its name, bypass, place, parameters, a shaper's nodes and the track whose notes trigger it |
+| `modulator.compare`, `modulator.applyCompare` | Switch its A and B settings, or apply the current settings to both |
 | `modulator.remove` | Removes one, or all of a track |
 | `modulator.connect` | Connects it to a parameter (`target`), with `depth`, `bipolar` and `bypass` |
 | `modulator.setConnection`, `modulator.disconnect` | Change and remove a connection |
 
 Each change is one undo step and emits `modulators.changed` with the whole list, as undo and redo do. `project.get` and
-GNUbase's entry of the project file have the list as `modulators`; files from before it have none. The modulators are
-copied with their track (`track.duplicate`, `track.export`, `track.import`, `track.savePreset` with
-`track.addFromPreset`), connected to the copies' plugins; a duplicate keeps a trigger track that wasn't duplicated with
-it. A plugin that goes takes the connections to its parameters along, and a track, or a folder's group channel, its
-modulators.
+GNUbase's entry of the project file have the list as `modulators`; files from before it have none. A modulator has A and
+B settings (pp. 1066, 1069): `modulator.compare` switches between them, starting B as a copy of A on the first switch,
+and `modulator.applyCompare` copies the active settings to the other bank. `settingsB` says which bank is active, and
+`modulator.list` and the project file carry the other one in `otherParameters` and a shaper's `otherNodes`; presets hold
+the active settings only. The modulators are copied with their track (`track.duplicate`, `track.export`, `track.import`,
+`track.savePreset` with `track.addFromPreset`), connected to the copies' plugins; a duplicate keeps a trigger track that
+wasn't duplicated with it. A plugin that goes takes the connections to its parameters along, and a track, or a folder's
+group channel, its modulators.
 
 A target is what `parameter.list` returns, of the types `volume`, `pan`, `panLeft`, `panRight`, `sendLevel`, `strip`,
 `instrument` and `plugin`, or `{"type": "modulator", "modulator": id, "parameter": key}`. Switches such as mute, and the
@@ -143,11 +147,13 @@ inspector has them, Bypass All Modulators of Track and Remove All Modulators of 
 `history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
 shows the types as tiles.
 
-A slot shows its modulator's bypass, name, parameters and connections. Its Functions menu has Remove, Replace by (removes
-it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to another
-slot, Copy and Paste Setting between modulators of a type (`modulator.set` with the parameters and nodes that
-`modulator.list` gave), the presets, and Open in Separate Window. A value field's drag, wheel turns and arrow keys are
-one undo step (`EngineBinding::sendStep`). A refused change shows in the toolbar's message and the real state comes back.
+A slot shows its modulator's bypass, name, parameters and connections. Its Functions menu has Remove, Replace by
+(removes it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to
+another slot, Copy and Paste Setting between modulators of a type (`modulator.set` with the parameters and nodes that
+`modulator.list` gave), the presets, Switch to A Setting/Switch to B Setting, Apply Current Settings to A and B
+(`modulator.compare`, `modulator.applyCompare`), and Open in Separate Window. A value field's drag, wheel turns and
+arrow keys are one undo step (`EngineBinding::sendStep`). A refused change shows in the toolbar's message and the real
+state comes back.
 
 A connection shows, in its row,
 
@@ -168,8 +174,8 @@ The side-chain pane shows every source as its own row, with its source, track ty
 keeps them.
 
 **Control panels** (p. 1068): Open in Separate Window and Open Destination open one modulator in a window of its own
-(`resources/ui/modulator-panel.rml`), the same view with one slot and without the track's tools. It closes with its
-modulator or project.
+(`resources/ui/modulator-panel.rml`), the same view with one slot and without the track's tools, whose toolbar also
+switches and applies its A/B settings (p. 1069). It closes with its modulator or project.
 
 **Assign to Modulator** (p. 1072, `ui::ModulatorMenu`) is in the context menus of the parameters: the fader, pan, send
 levels and the channel strip's knobs in the mixer, the channel settings and the inspector, and the parameters on the
@@ -187,7 +193,7 @@ modulator of the track, or a new one, to a parameter of the panel that is chosen
 
 - The scripted modulator, which needs Lua kept off the audio thread.
 
-- A/B settings of modulators, and automation of the modulators' own parameters.
+- Automation of the modulators' own parameters.
 
 - The waveform displays, and what the modulation adds and its possible range around a connection's value (p. 1067): the
   engine doesn't announce what the modulators play.
@@ -209,21 +215,21 @@ modulator of the track, or a new one, to a parameter of the panel that is chosen
 ## Checks
 
 `tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the sample and hold waveforms
-holding a random value per cycle, the same in every render, the envelope follower's attack, release, threshold, gain
-and side-chain input, what it hears of its own track (a clip, an instrument, not an input the track doesn't monitor),
-the side-chained sample & hold, the project sync from any position,
-hold, retrigger and notes, also around a cycle jump, modulators of modulators, depth, polarity and ranges around an
-automated value, plugins that interpolate; renders of a modulated fader, which match for 1, 2 and 8 processing threads,
-send, drum pad, plugin parameter and pan, and behind latency; trigger tracks that are frozen, soloed out and muted, and
-freezes; every command with undo and redo; saving, loading, duplicating and importing. `tests/pluginstates_tests.cpp`
-saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its knob, switches its A/B settings
-and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`. `tests/rtcheck_tests.cpp` adds,
-connects and removes modulators of every type, with side-chain sources, while they play. A bypassed modulator's
-side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset
-commands, the project sync of both, and a render of an envelope follower side-chained from another track are in
-`tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab, and
-`tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and the connections on
-control panels.
+holding a random value per cycle, the same in every render, the envelope follower's attack, release, threshold, gain and
+side-chain input, what it hears of its own track (a clip, an instrument, not an input the track doesn't monitor), the
+side-chained sample & hold, the project sync from any position, hold, retrigger and notes, also around a cycle jump,
+modulators of modulators, depth, polarity and ranges around an automated value, plugins that interpolate; renders of a
+modulated fader, which match for 1, 2 and 8 processing threads, send, drum pad, plugin parameter and pan, and behind
+latency; trigger tracks that are frozen, soloed out and muted, and freezes; every command with undo and redo, the A/B
+settings' switches, apply, saving and loading; saving, loading, duplicating and importing.
+`tests/pluginstates_tests.cpp` saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its
+knob, switches its A/B settings and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`.
+`tests/rtcheck_tests.cpp` adds, connects and removes modulators of every type, with side-chain sources, while they play.
+A bypassed modulator's side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too.
+The side-chain and preset commands, the project sync of both, and a render of an envelope follower side-chained from
+another track are in `tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab
+and its A/B controls, and `tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels
+and the connections on control panels.
 `tests/pluginpresets_tests.cpp` checks that presets, copied settings
 and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
 while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save

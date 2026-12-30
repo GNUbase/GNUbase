@@ -29,7 +29,14 @@ How recorded input lines up with what played, and how input is heard while it is
   and the other feeds back by as much, so tracks on processed and on plain input busses line up. Tracks that aren't
   record-enabled count too, so arming one during a recording doesn't split the running takes (`Recorder::process`,
   `tests/recording_tests.cpp`).
-- **The dummy device** reports latencies that `audio.setDevice` gives it (`inputLatency`, `outputLatency`). With `loopback` its inputs carry its outputs back, the round trip later, as a cable from each output to the input of the same number would; the round trip has to be at least a block, since the outputs of the block being processed aren't there yet. `audio.captureInput` reads what an input channel recorded at each project position, by the rules above, for the device's `captureSeconds` from position 0 (by default 60 s on the dummy device, none on others); a later cycle lap overwrites the one before. Any device records this way, which the loopback round trips use ([loopback-round-trip.md](loopback-round-trip.md)). It is the loopback test of the acceptance: a ramp played at a position is recorded at that very position, sample for sample (`tests/latency_tests.cpp`).
+- **The dummy device** reports latencies that `audio.setDevice` gives it (`inputLatency`, `outputLatency`). With
+  `loopback` its inputs carry its outputs back, the round trip later, as a cable from each output to the input of the
+  same number would; the round trip has to be at least a block, since the outputs of the block being processed aren't
+  there yet. `audio.captureInput` reads what an input channel recorded at each project position, by the rules above, for
+  the device's `captureSeconds` from position 0 (by default 60 s on the dummy device, none on others); a later cycle lap
+  overwrites the one before. Any device records this way: the acceptance's loopback test plays a ramp and finds it at
+  that very position, sample for sample (`tests/latency_tests.cpp`). The loopback round trips record onto a track
+  instead ([loopback-round-trip.md](loopback-round-trip.md)).
 - **Monitoring through the graph.** An audio track that monitors hears its input bus: the bus's node feeds the track's
   channel, which plays the input with its events through the fader, panner and output routing like anything else, in the
   same block it arrived in. The monitored signal is late by the device's input and output latency and by the latency of

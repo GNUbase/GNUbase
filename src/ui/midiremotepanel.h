@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/engine.h"
+#include "ui/enginebinding.h"
+#include "ui/stringtable.h"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Rml
+{
+	class Element;
+}
+
+namespace gnubase::ui
+{
+	class KeyCommands;
+	class RmlUi;
+
+	// The MIDI Remote tab in the project window's lower zone (#193, docs/features/controller-surfaces.md, reference
+	// manual pp. 1014-1018): the surfaces that the scripts in the controllers folder define, and the MIDI Remote info
+	// line with the controllers overview and selection, the mapping page, zoom, the last touched and hovered controls
+	// and the scripting tools. The panel follows controllerSurface.list and the controllerSurface.* events. Use it on
+	// the UI thread; the binding, the reads, the strings and the keys must outlive it.
+	class MidiRemotePanel final : private Rml::EventListener
+	{
+	public:
+		// openFolder opens the controllers folder with the OS; separateWindow opens the panel in a window of its own.
+		MidiRemotePanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root,
+			const KeyCommands& keys, std::function<void(const std::string& folder)> openFolder,
+			std::function<void()> separateWindow);
+		~MidiRemotePanel() override;
+		MidiRemotePanel(const MidiRemotePanel&) = delete;
+		MidiRemotePanel& operator=(const MidiRemotePanel&) = delete;
+		MidiRemotePanel(MidiRemotePanel&&) = delete;
+		MidiRemotePanel& operator=(MidiRemotePanel&&) = delete;
+
+	private:
+		struct Channel
+		{
+			uint64_t id = 0;
+			std::string instrument;
+		};
+
+		void ProcessEvent(Rml::Event& event) override;
+		bool isShown() const;
+		void refresh();
+		void channelChanged(const engine::Event& changed);
+		void requestList();
+		void showList(const engine::Json& list);
+		void requestProject();
+		void showProject(const engine::Json& project);
+		void ensureParameters(uint64_t channel);
+		const engine::Json* surface() const;
+		static const engine::Json* pageOf(const engine::Json& shown);
+		static const engine::Json* mappingOf(const engine::Json& shown, const std::string& control);
+		std::string describeMapping(const engine::Json* mapping);
+		std::string parameterName(const engine::Json& target);
+		void requestParameterText(const engine::Json* mapping, std::function<void(const std::string&)> done);
+		void render();
+		void renderInfo();
+		void renderOverview();
+		void renderSurface();
+		void fillPages(const engine::Json* shown);
+		void showLastTouched();
+		void showLastHovered();
+		void showHoveredText();
+		void showTouchedText();
+		void updateIncoming();
+		void clearIncoming();
+		void requestSurfaceFit();
+		std::pair<double, double> availableSize() const;
+		void selectSurface(const std::string& id);
+		void stepController(int step);
+		void stepPage(int step);
+		void setPage(const std::string& page);
+		void zoom(double factor);
+		void zoomFull();
+		void touch(const engine::Json& data);
+		void hover(Rml::Element* target);
+		void markTouched(const std::string& surfaceId, const std::string& control);
+		Rml::Element* find(const char* selector) const;
+		double dpRatio() const;
+
+		EngineBinding& m_binding;
+		ProjectReads& m_reads;
+		const StringTable& m_strings;
+		const KeyCommands& m_keys;
+		std::function<void(const std::string& folder)> m_openFolder;
+		std::function<void()> m_separateWindow;
+		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_document;
+		Rml::ObserverPtr<Rml::Element> m_setupPane;
+		engine::Json m_list = {{"folder", ""}, {"running", false}, {"scripts", engine::Json::array()},
+			{"surfaces", engine::Json::array()}};
+		std::string m_selected;
+		bool m_overview = false;
+		double m_zoom = 1.0;
+		bool m_rectangles = false;
+		std::string m_incoming;
+		std::chrono::steady_clock::time_point m_incomingAt;
+		std::optional<Subscription> m_incomingWatch;
+		std::optional<Subscription> m_layoutWatch;
+		std::string m_hoveredSurface;
+		std::string m_hoveredControl;
+		std::string m_hoveredFunction;
+		std::string m_hoveredValue;
+		std::string m_hoveredKey;
+		std::string m_touchedControl;
+		std::string m_touchedFunction;
+		std::string m_touchedValue;
+		std::string m_touchedKey;
+		bool m_showing = false;
+		bool m_listStale = true;
+		bool m_projectStale = true;
+		std::vector<Channel> m_channels;
+		std::map<uint64_t, engine::Json> m_parameters;
+		std::set<uint64_t> m_parametersAsked;
+		std::vector<Subscription> m_subscriptions;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+	};
+
+	// The panel's root element, which tells the panel when the tab's own size changes, such as when the lower zone's
+	// splitter moves.
+	void registerMidiRemotePanel(RmlUi& rmlui);
+}
