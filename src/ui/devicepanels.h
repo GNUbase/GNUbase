@@ -79,6 +79,8 @@ namespace gnubase::ui
 		void readValues(const std::string& device);
 		std::string objectsRml(const engine::Json& device, engine::Json panel, Section& section,
 			std::vector<std::string>& path, int x, int y);
+		void collectPanels(const engine::Json& device, engine::Json panel, std::vector<engine::Json>& panels,
+			std::vector<std::string>& path);
 		void fill(Section& section);
 		void fillValues(const Section& section);
 		void fillAll(const std::string& device = {}); // of every device when empty

@@ -112,8 +112,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   panel places it, as a knob, a fader, a value field or a check box for a switch, at the value it has, which shows below
   it, and each background as a rectangle of its color; a subpanel's own objects show in the panel that embeds them, at
   the subpanel's place plus their own, and send on the panel that they belong to, on its channel. Every change of a
-  control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
-  panel files have no published schema.
+  control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels
+  are a format of its own, as the reference's panel files have no published schema.
 
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
@@ -135,17 +135,17 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   panel's controls don't use) at a free place; Remove takes the selected objects out. A control's row for the kind
   subpanel lists the panels that it can embed, those of the nodes below the panel's own, and a subpanel is not resized:
   it takes the size of the panel it embeds, and when no panel lies below the panel's node, Add Control says so. A
-  control of a panel made before
-  places were a thing has no place; the Edit Panel window gives the panel's controls without one places, one after the
-  other in rows, when it loads the panel. In the edit area a click selects an object, Shift-click adds to or takes from
-  the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag moves the
-  selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to the raster
-  (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several selected objects
-  makes them all the same size; the context menu aligns them left, center, right, top, middle or bottom, spaces them
-  evenly horizontally or vertically, sends them to front or background, and cuts, copies, pastes and deletes them. Apply
-  writes every panel changed in the window, with the current one, in one `midiDevice.set`, which refuses what isn't
-  valid (the window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are
-  refused before the call. The window works on copies until Apply, and doesn't follow other changes to the setting.
+  control of a panel made before places were a thing has no place; the Edit Panel window gives the panel's controls
+  without one places, one after the other in rows, when it loads the panel. In the edit area a click selects an object,
+  Shift-click adds to or takes from the selection, a drag over an empty place selects the objects it covers, and
+  Ctrl/Cmd+A selects all; a drag moves the selected objects, the arrow keys move them one dp, ten with Shift, and with
+  Use Raster on the moves snap to the raster (5 dp by default); the handles at a selected object's corners resize it,
+  and resizing one of several selected objects makes them all the same size; the context menu aligns them left, center,
+  right, top, middle or bottom, spaces them evenly horizontally or vertically, sends them to front or background, and
+  cuts, copies, pastes and deletes them. Apply writes every panel changed in the window, with the current one, in one
+  `midiDevice.set`, which refuses what isn't valid (the window shows why and changes nothing); the panel window follows
+  the change. Numbers that aren't whole are refused before the call. The window works on copies until Apply, and doesn't
+  follow other changes to the setting.
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
   list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
@@ -213,8 +213,10 @@ and undo.
 
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
-- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): importing bitmaps as backgrounds, and the MIDI Device
-  Automation track that Write Automation writes from the panel, which waits for the automation write modes.
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): one panel shared by identical nodes (`sameAs`), so that
+  a parent panel embeds it once per channel, where today every channel needs a panel of its own (MIDI Devices p. 12);
+  Depth Focus (MIDI Devices pp. 19–20); importing bitmaps as backgrounds; and the MIDI Device Automation track that
+  Write Automation writes from the panel, which waits for the automation write modes.
 
 ## Checks
 
@@ -228,11 +230,17 @@ and undo.
   with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
   elsewhere, recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters
   renamed, moved and removed, which controls and snapshots follow.
-- `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the panel
-  it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded panel's
-  channel, a panel that the device doesn't have, one of the same node or of a node above, a subpanel without a panel,
-  with a controller or with a size, and a panel named on a control that isn't one all refused, and Export Setup and
-  Import Setup carrying a subpanel.
+- `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the
+  panel it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded
+  panel's channel, a panel that the device doesn't have, one of the same node or of a node above, a subpanel without a
+  panel, with a controller or with a size, and a panel named on a control that isn't one all refused, a subpanel's
+  `panel` that a number or an empty string is refused for by the schema, and Export Setup and Import Setup carrying a
+  subpanel. `tests/mididevices_ui_tests.cpp`: the Edit Panel window adding a subpanel and writing the panel that it
+  embeds, a panel that has one coming back with it, moving another object and leaving the subpanel as it is, a knob
+  changed to a subpanel and its size gone, a renamed panel that the panels embedding it follow, Add Control without a
+  panel below the node, the section of a panel whose object follows a subpanel with each object under its own panel and
+  the embedded panel's change showing, and the panel window showing an embedded object at the subpanel's place and
+  sending on its own panel.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
   showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel

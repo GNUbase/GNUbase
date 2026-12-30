@@ -120,7 +120,7 @@ namespace gnubase::engine::midi
 						{"kind",
 							{{"type", "string"},
 								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background", "subpanel"}}}},
-						{"panel", {{"type", "string", "minLength", 1}}}, {"controller", value}, {"min", value},
+						{"panel", {{"type", "string"}, {"minLength", 1}}}, {"controller", value}, {"min", value},
 						{"max", value}, {"default", value}, {"parameter", {{"type", "string"}}},
 						{"node", {{"type", "string"}}}, {"x", place}, {"y", place}, {"width", place}, {"height", place},
 						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},

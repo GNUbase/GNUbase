@@ -57,6 +57,17 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::DP};
 		}
 
+		// The panel that a subpanel control embeds, or null: one the device has and that isn't on the way down, so
+		// that a setting that loops can't here.
+		const Json* embeddedPanel(const Json& device, const Json& control, const std::vector<std::string>& path)
+		{
+			const auto name = control.value("panel", std::string());
+			const Json* embedded = engine::midi::devicePanel(device, name);
+			if (embedded == nullptr || std::find(path.begin(), path.end(), name) != path.end())
+				return nullptr;
+			return embedded;
+		}
+
 		// A panel's name, with the path of its node before it when it belongs to one.
 		std::string panelLabel(const Json& panel)
 		{
@@ -234,28 +245,47 @@ namespace gnubase::ui
 		const Json& device, Json panel, Section& section, std::vector<std::string>& path, int x, int y)
 	{
 		std::string rml;
+		// This panel's own place among the section's panels, which a subpanel before them has just changed.
+		const size_t own = section.panels.size() - 1;
 		const Json& controls = panel.at("controls");
 		for (size_t i = 0; i < controls.size(); ++i)
 		{
 			const Json& control = controls[i];
 			if (control.value("kind", std::string("knob")) == "subpanel")
 			{
-				const auto name = control.value("panel", std::string());
-				const Json* embedded = engine::midi::devicePanel(device, name);
-				if (embedded == nullptr || std::find(path.begin(), path.end(), name) != path.end())
+				const Json* embedded = embeddedPanel(device, control, path);
+				if (embedded == nullptr)
 					continue;
 				section.panels.push_back(engine::midi::resolvedPanel(device, *embedded));
-				path.push_back(name);
+				path.push_back(embedded->at("name").get<std::string>());
 				rml += objectsRml(
 					device, section.panels.back(), section, path, x + control.value("x", 0), y + control.value("y", 0));
 				path.pop_back();
 				continue;
 			}
-			section.objects.push_back(
-				{section.panels.size() - 1, i, x + control.value("x", 0), y + control.value("y", 0)});
+			section.objects.push_back({own, i, x + control.value("x", 0), y + control.value("y", 0)});
 			rml += controlRml(control, section.objects.size() - 1);
 		}
 		return rml;
+	}
+
+	// The panels that a panel's subpanels embed, below the panel in the order that objectsRml follows, each resolved
+	// as it shows. path holds the panels on the way down.
+	void DevicePanels::collectPanels(
+		const Json& device, Json panel, std::vector<Json>& panels, std::vector<std::string>& path)
+	{
+		for (const Json& control : panel.at("controls"))
+		{
+			if (control.value("kind", std::string("knob")) != "subpanel")
+				continue;
+			const Json* embedded = embeddedPanel(device, control, path);
+			if (embedded == nullptr)
+				continue;
+			panels.push_back(engine::midi::resolvedPanel(device, *embedded));
+			path.push_back(embedded->at("name").get<std::string>());
+			collectPanels(device, panels.back(), panels, path);
+			path.pop_back();
+		}
 	}
 
 	void DevicePanels::fill(Section& section)
@@ -293,7 +323,16 @@ namespace gnubase::ui
 			else
 				open->SetAttribute("disabled", "");
 		}
-		if (panel != section.panel)
+		// The panels that the panel shown and its subpanels embed: a rebuild also when that list changed, as an
+		// embedded panel's own objects do while the panel that embeds it stays as it was.
+		std::vector<Json> resolved;
+		if (panel.is_object())
+		{
+			resolved.push_back(panel);
+			std::vector<std::string> path{panel.at("name").get<std::string>()};
+			collectPanels(m_devices.at(section.device), resolved.front(), resolved, path);
+		}
+		if (panel != section.panel || resolved != section.panels)
 		{
 			section.panels.clear();
 			section.objects.clear();

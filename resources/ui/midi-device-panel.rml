@@ -149,9 +149,9 @@
 		end
 
 		-- The controls with the range and default of the parameter that they are assigned to, if any.
-		local function resolved(document, list)
+		local function resolved(device, list)
 			local nodes = {}
-			for _, node in ipairs(deviceOf(document).nodes or {}) do
+			for _, node in ipairs(device.nodes or {}) do
 				nodes[node.path] = node
 			end
 			for _, control in ipairs(list) do
@@ -167,8 +167,8 @@
 		end
 
 		-- The device's panel by its name, nil when it doesn't have it.
-		local function panelByName(document, name)
-			for _, panel in ipairs(panels(document)) do
+		local function panelByName(device, name)
+			for _, panel in ipairs(device.panels or {}) do
 				if panel.name == name then
 					return panel
 				end
@@ -215,22 +215,23 @@
 
 		-- A panel's objects as RML, and every object's panel and control in objects, by the index in its control
 		-- attribute. A subpanel is the panel that it embeds, its objects at the subpanel's place plus their own;
-		-- path holds the panels on the way down, so that a setting that loops can't here.
-		local function objectsRml(document, panel, values, path, offsetX, offsetY)
+		-- path holds the panels on the way down, so that a setting that loops can't here. device is the device's
+		-- setting, read once for the whole panel.
+		local function objectsRml(document, device, panel, values, path, offsetX, offsetY)
 			local items = {}
 			offsetX, offsetY = offsetX or 0, offsetY or 0
-			for _, control in ipairs(resolved(document, panel.controls)) do
+			for _, control in ipairs(resolved(device, panel.controls)) do
 				local kind = control.kind or "knob"
 				local embedded = kind == "subpanel" and not path[control.panel or ""] and
-					panelByName(document, control.panel or "") or nil
+					panelByName(device, control.panel or "") or nil
 				if embedded ~= nil then
 					local inner = {}
 					for name in pairs(path) do
 						inner[name] = true
 					end
 					inner[embedded.name] = true
-					items[#items + 1] = objectsRml(document, embedded, values, inner, offsetX + (control.x or 0),
-						offsetY + (control.y or 0))
+					items[#items + 1] = objectsRml(document, device, embedded, values, inner,
+						offsetX + (control.x or 0), offsetY + (control.y or 0))
 				elseif kind ~= "subpanel" then
 					local index = #objects + 1
 					objects[index] = {panel = panel.name, control = control}
@@ -314,6 +315,7 @@
 
 		-- The panel at index in the chosen node's panels, else the one chosen: its controls at the values they have.
 		function DevicePanel.show(document, index)
+			local device = deviceOf(document)
 			local list = nodePanels(document)
 			local select = document:GetElementById("device-panels")
 			index = index or tonumber(select and select:GetAttribute("value") or "1") or 1
@@ -341,7 +343,7 @@
 			end
 			filling = true
 			body.inner_rml = area ..
-				(panel ~= nil and objectsRml(document, panel, values, {[panel.name] = true}) or "") .. close
+				(panel ~= nil and objectsRml(document, device, panel, values, {[panel.name] = true}) or "") .. close
 			-- A background's color is user data (tests/stylerules_tests.cpp).
 			for i, object in ipairs(objects) do
 				local control = object.control

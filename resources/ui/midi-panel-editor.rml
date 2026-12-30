@@ -365,11 +365,23 @@
 			return list
 		end
 
-		-- The panel of the device that a subpanel control's field names, when that panel can be embedded on the node,
-		-- else the first one that can, else nil.
+		-- The index in subpanels of the panel of that name, "" when the device has none: what a subpanel control's
+		-- subpanel field holds.
+		local function subpanelNamed(name)
+			for i, panel in ipairs(subpanels) do
+				if panel.name == name then
+					return tostring(i)
+				end
+			end
+			return ""
+		end
+
+		-- The panel that a subpanel control embeds: the one that it chose, which Apply writes even when it can no
+		-- longer be embedded, so that the engine says why, or the first one that fits for a new subpanel with no
+		-- choice yet.
 		local function subpanelIndex(node, control)
 			local own = tonumber(control.subpanel)
-			if own ~= nil and isBelow((subpanels[own] or {}).node or "", node) then
+			if own ~= nil then
 				return own
 			end
 			return embeddable(node)[1]
@@ -399,9 +411,11 @@
 			local w, h = sizeOf(document, control)
 			control.x = round(math.max(0, math.min(control.x or 0, math.max(0, panelWidth(document) - w))))
 			control.y = round(math.max(0, math.min(control.y or 0, math.max(0, panelHeight(document) - h))))
-			-- A background without a size of its own follows the panel's, and a subpanel its panel's, so they keep
-			-- none.
-			if control.kind ~= "background" and control.kind ~= "subpanel" then
+			-- A background without a size of its own follows the panel's, and a subpanel is the size of the panel
+			-- that it embeds: neither keeps one.
+			if control.kind == "subpanel" then
+				control.width, control.height = nil, nil
+			elseif control.kind ~= "background" then
 				control.width, control.height = w, h
 			end
 		end
@@ -611,6 +625,18 @@
 			end
 		end
 
+		-- The device's panels that a subpanel can embed, as {node, name, width, height}, by the index that a
+		-- control's subpanel field holds: an edited panel's as the window has it, its working copy's name and size.
+		local function fillSubpanels(document)
+			subpanels = {}
+			for _, panel in ipairs((device(document) or {}).panels or {}) do
+				local state = working[panel.name] and working[panel.name].state or {}
+				subpanels[#subpanels + 1] = {node = state.node or panel.node or "", name = state.name or panel.name,
+					width = tonumber(state.width or panel.width) or generalSize[1],
+					height = tonumber(state.height or panel.height) or generalSize[2]}
+			end
+		end
+
 		-- A saved panel as the window edits it. A control the panel doesn't place (a panel made before places
 		-- were a thing) gets one, one after the other in rows, instead of lying on top of the others in the
 		-- corner.
@@ -632,6 +658,8 @@
 						each.assigned = tostring(p)
 					end
 				end
+				-- A subpanel keeps the panel that it embeds, by the index that its field holds.
+				each.subpanel = each.kind == "subpanel" and subpanelNamed(control.panel or "") or ""
 				if each.x == nil or each.y == nil then
 					local w, h = sizeOf(document, each)
 					if rowX + w > panelWidth(document) - 8 then
@@ -678,6 +706,9 @@
 					panel = candidate
 				end
 			end
+			-- The panels that this one can embed, before its controls are laid out: a subpanel is as large as the
+			-- panel it embeds.
+			fillSubpanels(document)
 			local entry = working[key]
 			if entry == nil then
 				if panel == nil then
@@ -817,6 +848,11 @@
 		function PanelEditor.add(document)
 			collect(document)
 			local kind = value(document, "#new-control-kind")
+			local below = embeddable(value(document, "#panel-node"))
+			if kind == "subpanel" and below[1] == nil then
+				report(document, translate("panelEditor.noSubpanel"))
+				return
+			end
 			local used, names = {}, {}
 			for _, control in ipairs(controls) do
 				used[tonumber(control.controller) or -1] = true
@@ -829,12 +865,23 @@
 			while names[translate("panelEditor.newControl") .. " " .. number] do
 				number = number + 1
 			end
-			local w, h = defaultSize[kind] and defaultSize[kind][1] or panelWidth(document),
-				defaultSize[kind] and defaultSize[kind][2] or panelHeight(document)
+			-- A new control starts at the size of its kind, and a subpanel at that of the first panel that it can
+			-- embed, as it has no size of its own.
+			local w, h
+			if kind == "subpanel" then
+				local embedded = subpanels[below[1]] or {}
+				w, h = embedded.width or generalSize[1], embedded.height or generalSize[2]
+			else
+				w, h = defaultSize[kind] and defaultSize[kind][1] or panelWidth(document),
+					defaultSize[kind] and defaultSize[kind][2] or panelHeight(document)
+			end
 			local placed = #controls
 			local control = {name = translate("panelEditor.newControl") .. " " .. number, kind = kind,
 				controller = tostring(controller), min = "0", max = "127", default = "", color = "", assigned = "0",
-				x = 8 + 16 * placed, y = 8 + 16 * placed, width = w, height = h}
+				subpanel = kind == "subpanel" and tostring(below[1]) or "", x = 8 + 16 * placed, y = 8 + 16 * placed}
+			if kind ~= "subpanel" then
+				control.width, control.height = w, h
+			end
 			if control.x + w > panelWidth(document) then
 				control.x = 8
 			end
@@ -1397,7 +1444,7 @@
 						local entry = {name = control.name, kind = control.kind}
 						if control.kind == "subpanel" then
 							local index = subpanelIndex(state.node or "", control)
-							if index == nil then
+							if index == nil or subpanels[index] == nil then
 								error(translate("panelEditor.noSubpanel"), 0)
 							end
 							entry.panel = subpanels[index].name
@@ -1417,8 +1464,12 @@
 						end
 						if control.x ~= nil then entry.x = whole(control.x) end
 						if control.y ~= nil then entry.y = whole(control.y) end
-						if control.width ~= nil then entry.width = whole(control.width) end
-						if control.height ~= nil then entry.height = whole(control.height) end
+						-- A subpanel is the size of the panel that it embeds, and the engine refuses a size of its
+						-- own.
+						if control.kind ~= "subpanel" then
+							if control.width ~= nil then entry.width = whole(control.width) end
+							if control.height ~= nil then entry.height = whole(control.height) end
+						end
 						list[#list + 1] = entry
 					end
 					local node = (state.node or "") ~= "" and state.node or nil
@@ -1429,10 +1480,25 @@
 				for i, panel in ipairs(current.panels or {}) do
 					present[panel.name] = true
 					panels[i] = panel
+				end
+				-- A panel renamed here takes the panels that embed it along, as the Device Structure window takes
+				-- the panels of a renamed node along.
+				local renamed = {}
+				for key, entry in pairs(working) do
+					if present[key] and entry.state.name ~= key then
+						renamed[key] = entry.state.name
+					end
+				end
+				for i, panel in ipairs(current.panels or {}) do
 					local entry = working[panel.name]
 					if entry ~= nil and not sameState(entry.state, entry.pristine) then
 						panels[i] = panelFromState(entry.state)
 						replaced[panel.name] = true
+					end
+					for _, control in ipairs(panels[i].controls or {}) do
+						if renamed[control.panel or ""] ~= nil then
+							control.panel = renamed[control.panel]
+						end
 					end
 				end
 				if currentKey == nil or not present[currentKey] then
@@ -1459,6 +1525,8 @@
 				currentKey = currentName
 				document:SetAttribute("panel", currentKey)
 				loading = true
+				-- An applied name or size shows in the lists of the panels that a subpanel embeds.
+				fillSubpanels(document)
 				fillTemplates(document)
 				loading = false
 				report(document, "")

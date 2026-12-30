@@ -604,6 +604,12 @@ TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[inte
 		ContainsSubstring("is only the panel it embeds and its place"));
 	CHECK_THAT(refused({{"name", "Kick"}, {"controller", 1}, {"panel", "Kick"}}),
 		ContainsSubstring("names a panel, which only a subpanel embeds"));
+	// The schema of a subpanel's panel is a string of at least one character: a number and an empty name are refused
+	// before the panels are checked at all.
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", 3}}),
+		ContainsSubstring("parameters.panels[1].controls[0].panel must be string"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", ""}}),
+		ContainsSubstring("parameters.panels[1].controls[0].panel must be at least 1 character"));
 
 	// Export Setup and Import Setup carry a subpanel.
 	const gnubase::test::TempDir dir;
