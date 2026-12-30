@@ -538,3 +538,8 @@ the chord, arranger and signature tracks. It shows every section in Set up Secti
 no visible text, tooltip, drop-down list's fixed entry or menu item is untranslated: the sections and their rows, the
 channel strip's bands and dynamics, the sends' rows, the note expression list, the quick controls, the arranger's
 lists, and the menus for the sends, the expression functions, retrospective recording and the quick controls.
+
+A second test checks the lists the inspector builds again as the project changes, which come after the document's own
+localize pass: the arranger's events and chain, the signature events, a layer's Delete, and the quick controls' Presets
+and targets menus. Each one's tooltip or menu item has text from the table, which in pseudo mode means it is translated
+and not empty.

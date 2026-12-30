@@ -56,11 +56,12 @@ namespace gnubase::ui
 
 		constexpr int g_sends = 16; // engine::g_maxSends
 
-		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them.
+		// An arranger step's repeat modes (reference manual p. 407), as arranger.setChain takes them, with the
+		// arranger editor's own names for them.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_arrangerModes = {{
-			{"normal", "Normal"},
-			{"repeatForever", "Repeat Forever"},
-			{"pauseAfterRepeats", "Pause After Repeats"},
+			{"normal", "arrangerEditor.modeNormal"},
+			{"repeatForever", "arrangerEditor.modeRepeatForever"},
+			{"pauseAfterRepeats", "arrangerEditor.modePauseAfterRepeats"},
 		}};
 
 		// The track's name above the sections, which the docking system shows, hides and orders (sections="inspector").
@@ -300,19 +301,20 @@ namespace gnubase::ui
 		// are finer.
 		constexpr int64_t g_ticksPerShownTick = time::g_ticksPerQuarter / 480;
 
-		std::string integerField(const std::string& control, int min, int max, int value, const char* title = "")
+		// A modifiers or range field, whose tooltip is its label's text, which the caller takes from the table.
+		std::string integerField(
+			const std::string& control, int min, int max, int value, const std::string& title = std::string())
 		{
 			return R"(<valuefield control="modifiers-)" + control + R"(" min=")" + std::to_string(min) + R"(" max=")" +
 				std::to_string(max) + R"(" default=")" + std::to_string(value) + R"(" step="1" decimals="0")" +
-				(std::string(title).empty() ? std::string() : R"( data-i18n-title=")" + std::string(title) + '"') +
-				"/>";
+				(title.empty() ? std::string() : R"( title=")" + Rml::StringUtilities::EncodeRml(title) + '"') + "/>";
 		}
 
-		// A row's label, from the table.
-		std::string row(const std::string& name, const char* label, const std::string& controls)
+		// A row's label, which the caller takes from the table.
+		std::string row(const std::string& name, const std::string& label, const std::string& controls)
 		{
-			return R"(<div class="inspector-row" row=")" + name + R"("><span class="inspector-label" data-i18n=")" +
-				label + R"("/>)" + controls + "</div>";
+			return R"(<div class="inspector-row" row=")" + name + R"("><span class="inspector-label">)" +
+				Rml::StringUtilities::EncodeRml(label) + "</span>" + controls + "</div>";
 		}
 
 		// The same with a message that has arguments, which the table fills in before: the label is its text.
@@ -330,14 +332,15 @@ namespace gnubase::ui
 				R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass")"
 				R"( control="modifiers-bypass" data-i18n-title="inspector.bypassModifiers" data-i18n="mixer.bypass"/>)"
 				R"(</div>)";
-			rml += row("transpose", "inspector.transpose", integerField("transpose", -127, 127, 0));
-			rml += row("velocityShift", "inspector.velocityShift", integerField("velocityShift", -127, 127, 0));
-			rml += row("velocityCompression", "inspector.velocityCompression",
-				integerField("velocityCompression-0", 1, 16, 1, "inspector.numerator") +
-					integerField("velocityCompression-1", 1, 16, 1, "inspector.denominator"));
-			rml += row("lengthCompression", "inspector.lengthCompression",
-				integerField("lengthCompression-0", 1, 16, 1, "inspector.numerator") +
-					integerField("lengthCompression-1", 1, 16, 1, "inspector.denominator"));
+			rml += row("transpose", strings.text("inspector.transpose"), integerField("transpose", -127, 127, 0));
+			rml += row(
+				"velocityShift", strings.text("inspector.velocityShift"), integerField("velocityShift", -127, 127, 0));
+			rml += row("velocityCompression", strings.text("inspector.velocityCompression"),
+				integerField("velocityCompression-0", 1, 16, 1, strings.text("inspector.numerator")) +
+					integerField("velocityCompression-1", 1, 16, 1, strings.text("inspector.denominator")));
+			rml += row("lengthCompression", strings.text("inspector.lengthCompression"),
+				integerField("lengthCompression-0", 1, 16, 1, strings.text("inspector.numerator")) +
+					integerField("lengthCompression-1", 1, 16, 1, strings.text("inspector.denominator")));
 			for (const char* kind : {"random", "range"})
 				for (int i = 0; i < 2; ++i)
 				{
@@ -355,8 +358,9 @@ namespace gnubase::ui
 						{{"number", std::to_string(i + 1)}}, select);
 					// The range's two numbers have no label of their own.
 					rml += R"(<div class="inspector-row" row=")" + name + R"(-values">)" +
-						integerField(name + "-minimum", low, 127, 0, "inspector.minimum") +
-						integerField(name + "-maximum", low, 127, random ? 0 : 127, "inspector.maximum") + "</div>";
+						integerField(name + "-minimum", low, 127, 0, strings.text("inspector.minimum")) +
+						integerField(name + "-maximum", low, 127, random ? 0 : 127, strings.text("inspector.maximum")) +
+						"</div>";
 				}
 			return rml + "</div>";
 		}
@@ -401,10 +405,10 @@ namespace gnubase::ui
 					Rml::StringUtilities::EncodeRml(expressionLabel(i, names, "", strings)) + "</span></div>";
 			}
 			rml += R"(</div><div class="inspector-list-title" data-i18n="inspector.parameterDetails"/>)";
-			rml += row("expressionColor", "panelEditor.color",
+			rml += row("expressionColor", strings.text("panelEditor.color"),
 				R"(<span class="color-swatch"/><select control="noteExpression-color" )"
 				R"(data-i18n-title="inspector.parameterColor"/>)");
-			rml += row("expressionInput", "inspector.input",
+			rml += row("expressionInput", strings.text("inspector.input"),
 				R"(<select control="noteExpression-input" data-i18n-title="inspector.input"/>)");
 			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle text")"
 				   R"( control="noteExpression-learn" data-i18n-title="inspector.midiLearn" )"
@@ -415,10 +419,10 @@ namespace gnubase::ui
 				const std::string id = end == "max" ? "inspector.maxValue" : "inspector.minValue";
 				std::string field = R"(<valuefield control="noteExpression-)";
 				field += end;
-				field += R"(" step="0.01" decimals="2" data-i18n-title=")";
-				field += id;
+				field += R"(" step="0.01" decimals="2" title=")";
+				field += Rml::StringUtilities::EncodeRml(strings.text(id));
 				field += R"("/>)";
-				rml += row("expression-" + end, end == "max" ? "inspector.max" : "inspector.min", field);
+				rml += row("expression-" + end, strings.text(end == "max" ? "inspector.max" : "inspector.min"), field);
 			}
 			// The Global section (p. 1302): Record MIDI as Note Exp., Overdub Note Exp. and Latch Buffer (#1515).
 			rml += R"(<div class="inspector-list-title" data-i18n="inspector.global"/><div class="inspector-buttons">)"
@@ -512,22 +516,23 @@ namespace gnubase::ui
 		// ("midiInserts-bypass", "midiInserts-divider", "midiSends-pre"). Each slot has the control panel of its effect
 		// below it, which its edit button opens and closes. The inserts have the divider between their slots too, a
 		// line in a grip at each of its five places, shown at the one it is at, which is dragged to another (p. 1105).
-		std::string midiEffectsRml(bool sends)
+		std::string midiEffectsRml(bool sends, const StringTable& strings)
 		{
 			const std::string section = sends ? "midiSends" : "midiInserts";
-			const char* title = sends ? "inspector.section.midiSends" : "inspector.section.midiInserts";
-			std::string rml = R"(<button class="section-header" data-i18n=")" + std::string(title) +
-				R"("/><div class="section-body">)";
+			const auto text = [&strings](const char* id) { return Rml::StringUtilities::EncodeRml(strings.text(id)); };
+			std::string rml = R"(<button class="section-header">)" +
+				text(sends ? "inspector.section.midiSends" : "inspector.section.midiInserts") +
+				R"(</button><div class="section-body">)";
 			rml += R"(<div class="inspector-buttons"><button type="toggle" class="toggle text bypass" control=")" +
-				section + R"(-bypass" data-i18n-title=")" +
-				(sends ? "inspector.bypassMidiSends" : "inspector.bypassMidiInserts") +
-				R"(" data-i18n="mixer.bypass"/>)";
+				section + R"(-bypass" title=")" +
+				text(sends ? "inspector.bypassMidiSends" : "inspector.bypassMidiInserts") + R"(">)" +
+				text("mixer.bypass") + "</button>";
 			if (sends)
 				rml += R"(<button type="toggle" class="toggle text" control="midiSends-pre")"
 					   R"( data-i18n-title="inspector.midiSendsPre" data-i18n="mixer.preShort"/>)";
 			rml += "</div>";
 			if (!sends)
-				rml += row("divider", "inspector.divider",
+				rml += row("divider", strings.text("inspector.divider"),
 					R"(<select control="midiInserts-divider" data-i18n-title="inspector.dividerTip"/>)");
 			const auto divider = [](size_t gap)
 			{
@@ -548,13 +553,13 @@ namespace gnubase::ui
 				rml += R"(</button><select control=")";
 				rml += name;
 				rml += R"(-effect" data-i18n-title="inspector.selectEffectType"/><button class="midi-effect-edit" )";
-				rml += R"(data-i18n-title=")";
-				rml += sends ? "inspector.openSendEditor" : "inspector.openInsertEditor";
-				rml += R"(" data-i18n=")";
-				rml += sends ? "inspector.sendEditorShort" : "inspector.insertEditorShort";
-				rml += R"("/></div>)";
+				rml += R"(title=")";
+				rml += text(sends ? "inspector.openSendEditor" : "inspector.openInsertEditor");
+				rml += R"(">)";
+				rml += text(sends ? "inspector.sendEditorShort" : "inspector.insertEditorShort");
+				rml += R"(</button></div>)";
 				if (sends)
-					rml += row("output", "inspector.output",
+					rml += row("output", strings.text("inspector.output"),
 						R"(<select control=")" + name + R"(-output" data-i18n-title="inspector.sendOutput"/>)");
 				rml += R"(<div class="midi-effect-panel"/></div>)";
 			}
@@ -829,41 +834,40 @@ namespace gnubase::ui
 			return value;
 		}
 
-		// A strip control's tooltip, which closes the attribute before it: a message id, which localize resolves, or a
-		// text the caller filled a message in to, such as an equalizer band's own title with its number.
-		std::string stripTitle(const std::string& title, bool filled)
+		// A strip control's tooltip, which closes the attribute before it: the text that the caller takes from the
+		// table, or the one it filled a message in to, such as an equalizer band's own title with its number.
+		std::string stripTitle(const std::string& text)
 		{
-			return filled ? R"(" title=")" + title + '"' : R"(" data-i18n-title=")" + title + '"';
+			return R"(" title=")" + text + '"';
 		}
 
 		std::string stripValueField(const std::string& param, const std::string& title, channelstrip::Range range,
-			double step, int decimals, const char* unit = "", bool filled = false)
+			double step, int decimals, const char* unit = "")
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
-			return R"(<valuefield param=")" + param + stripTitle(title, filled) + R"( min=")" + number(range.minimum) +
+			return R"(<valuefield param=")" + param + stripTitle(title) + R"( min=")" + number(range.minimum) +
 				R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
 				number(step) + R"(" decimals=")" + std::to_string(decimals) + '"' +
 				(std::string(unit).empty() ? std::string() : R"( unit=")" + std::string(unit) + '"') + "/>";
 		}
 
-		std::string stripToggle(const std::string& param, const std::string& title, const std::string& label,
-			bool words = false, bool filled = false)
+		std::string stripToggle(
+			const std::string& param, const std::string& title, const std::string& label, bool words = false)
 		{
 			return R"(<button type="toggle" class="toggle)" + std::string(words ? " text" : "") + R"(" param=")" +
-				param + stripTitle(title, filled) + R"( data-i18n=")" + label + R"("/>)";
+				param + stripTitle(title) + ">" + label + "</button>";
 		}
 
-		std::string stripSelect(const std::string& param, const std::string& title, bool filled = false)
+		std::string stripSelect(const std::string& param, const std::string& title)
 		{
-			return R"(<select param=")" + param + stripTitle(title, filled) + R"(/>)";
+			return R"(<select param=")" + param + stripTitle(title) + R"(/>)";
 		}
 
 		// A toggle whose own text is the band's number, which needs no translating.
-		std::string stripToggleNumber(
-			const std::string& param, const std::string& title, const std::string& number, bool filled = false)
+		std::string stripToggleNumber(const std::string& param, const std::string& title, const std::string& number)
 		{
-			return R"(<button type="toggle" class="toggle" param=")" + param + stripTitle(title, filled) + ">" +
-				number + "</button>";
+			return R"(<button type="toggle" class="toggle" param=")" + param + stripTitle(title) + ">" + number +
+				"</button>";
 		}
 
 		std::string stripRow(const std::string& controls)
@@ -875,24 +879,25 @@ namespace gnubase::ui
 		// compact controls with the same channel.set paths as the mixer's sections.
 		std::string channelStripSectionRml(const std::string& section, const StringTable& strings)
 		{
+			const auto text = [&strings](const char* id) { return Rml::StringUtilities::EncodeRml(strings.text(id)); };
 			if (section == "pre")
 				return R"(<button class="section-header" data-i18n="inspector.section.pre"/><div class="section-body">)" +
-					stripRow(stripValueField("pre.gain", "mixer.preGain", channelstrip::g_preGain, 0.1, 1, "dB") +
-						stripToggle("pre.phase", "mixer.phase", "mixer.phaseSymbol")) +
-					stripRow(stripToggle("pre.lowCut.on", "mixer.lowCutOn", "mixer.lowCutShort") +
-						stripSelect("pre.lowCut.slope", "mixer.lowCutSlope") +
-						stripValueField("pre.lowCut.frequency", "mixer.lowCutFrequency",
+					stripRow(stripValueField("pre.gain", text("mixer.preGain"), channelstrip::g_preGain, 0.1, 1, "dB") +
+						stripToggle("pre.phase", text("mixer.phase"), text("mixer.phaseSymbol"))) +
+					stripRow(stripToggle("pre.lowCut.on", text("mixer.lowCutOn"), text("mixer.lowCutShort")) +
+						stripSelect("pre.lowCut.slope", text("mixer.lowCutSlope")) +
+						stripValueField("pre.lowCut.frequency", text("mixer.lowCutFrequency"),
 							channelstrip::g_lowCutFrequency, 10.0, 0, "Hz")) +
-					stripRow(stripToggle("pre.highCut.on", "mixer.highCutOn", "mixer.highCutShort") +
-						stripSelect("pre.highCut.slope", "mixer.highCutSlope") +
-						stripValueField("pre.highCut.frequency", "mixer.highCutFrequency",
+					stripRow(stripToggle("pre.highCut.on", text("mixer.highCutOn"), text("mixer.highCutShort")) +
+						stripSelect("pre.highCut.slope", text("mixer.highCutSlope")) +
+						stripValueField("pre.highCut.frequency", text("mixer.highCutFrequency"),
 							channelstrip::g_highCutFrequency, 10.0, 0, "Hz")) +
 					"</div>";
 			if (section == "eq")
 			{
 				std::string rml =
 					R"(<button class="section-header" data-i18n="inspector.section.eq"/><div class="section-body">)" +
-					stripRow(stripToggle("eq.bypass", "mixer.equalizersBypass", "mixer.bypass", true));
+					stripRow(stripToggle("eq.bypass", text("mixer.equalizersBypass"), text("mixer.bypass"), true));
 				for (int band = 1; band <= 4; ++band)
 				{
 					const std::string path = "eq.bands." + std::to_string(band) + ".";
@@ -900,45 +905,46 @@ namespace gnubase::ui
 					const auto title = [&](const char* id)
 					{ return Rml::StringUtilities::EncodeRml(strings.text(id, {{"number", std::to_string(band)}})); };
 					std::string controls =
-						stripToggleNumber(path + "on", title("inspector.eqBandOn"), std::to_string(band), true);
+						stripToggleNumber(path + "on", title("inspector.eqBandOn"), std::to_string(band));
 					if (band == 1 || band == 4)
-						controls += stripSelect(path + "type", title("inspector.eqBandType"), true);
+						controls += stripSelect(path + "type", title("inspector.eqBandType"));
 					controls += stripValueField(path + "frequency", title("inspector.eqBandFrequency"),
-						channelstrip::eqFrequency(band), 10.0, 0, "Hz", true);
+						channelstrip::eqFrequency(band), 10.0, 0, "Hz");
 					controls += stripValueField(
-						path + "gain", title("inspector.eqBandGain"), channelstrip::g_eqGain, 0.1, 1, "dB", true);
-					controls += stripValueField(
-						path + "q", title("inspector.eqBandQ"), channelstrip::eqQ(band), 0.1, 2, "", true);
+						path + "gain", title("inspector.eqBandGain"), channelstrip::g_eqGain, 0.1, 1, "dB");
+					controls +=
+						stripValueField(path + "q", title("inspector.eqBandQ"), channelstrip::eqQ(band), 0.1, 2);
 					rml += stripRow(controls);
 				}
 				return rml + "</div>";
 			}
 			if (section == "strip")
 				return R"(<button class="section-header" data-i18n="inspector.section.strip"/><div class="section-body">)" +
-					stripRow(stripToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort", true) +
-						stripValueField("strip.gate.threshold", "inspector.gateThreshold",
+					stripRow(stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
+						stripValueField("strip.gate.threshold", text("inspector.gateThreshold"),
 							channelstrip::g_gateThreshold, 0.5, 1, "dB") +
 						stripValueField(
-							"strip.gate.range", "inspector.gateRange", channelstrip::g_gateRange, 0.5, 1, "dB") +
-						stripValueField(
-							"strip.gate.attack", "inspector.gateAttack", channelstrip::g_gateAttack, 0.01, 2, "ms") +
-						stripValueField(
-							"strip.gate.release", "inspector.gateRelease", channelstrip::g_gateRelease, 1.0, 0, "ms")) +
-					stripRow(stripToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort", true) +
-						stripValueField("strip.compressor.threshold", "inspector.compressorThreshold",
+							"strip.gate.range", text("inspector.gateRange"), channelstrip::g_gateRange, 0.5, 1, "dB") +
+						stripValueField("strip.gate.attack", text("inspector.gateAttack"), channelstrip::g_gateAttack,
+							0.01, 2, "ms") +
+						stripValueField("strip.gate.release", text("inspector.gateRelease"),
+							channelstrip::g_gateRelease, 1.0, 0, "ms")) +
+					stripRow(stripToggle(
+								 "strip.compressor.on", text("mixer.compressor"), text("mixer.compressorShort"), true) +
+						stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
 							channelstrip::g_compressorThreshold, 0.5, 1, "dB") +
-						stripValueField("strip.compressor.ratio", "inspector.compressorRatio",
+						stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
 							channelstrip::g_compressorRatio, 0.1, 1) +
-						stripValueField("strip.compressor.attack", "inspector.compressorAttack",
+						stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
 							channelstrip::g_compressorAttack, 0.1, 1, "ms") +
-						stripValueField("strip.compressor.release", "inspector.compressorRelease",
+						stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
 							channelstrip::g_compressorRelease, 1.0, 0, "ms") +
-						stripValueField("strip.compressor.makeup", "inspector.compressorMakeup",
+						stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
 							channelstrip::g_compressorMakeup, 0.1, 1, "dB")) +
-					stripRow(stripToggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort", true) +
-						stripValueField("strip.limiter.threshold", "inspector.limiterThreshold",
+					stripRow(stripToggle("strip.limiter.on", text("mixer.limiter"), text("mixer.limiterShort"), true) +
+						stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
 							channelstrip::g_limiterThreshold, 0.5, 1, "dB") +
-						stripValueField("strip.limiter.release", "inspector.limiterRelease",
+						stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
 							channelstrip::g_limiterRelease, 1.0, 0, "ms")) +
 					"</div>";
 			return {};
@@ -1126,7 +1132,7 @@ namespace gnubase::ui
 			modifiers->SetInnerRML(modifiersRml(m_strings));
 		for (const bool sends : {false, true})
 			if (Rml::Element* section = root.QuerySelector(sends ? "[section=midiSends]" : "[section=midiInserts]"))
-				section->SetInnerRML(midiEffectsRml(sends));
+				section->SetInnerRML(midiEffectsRml(sends, m_strings));
 		if (Rml::Element* section = root.QuerySelector("[section=noteExpression]"))
 			section->SetInnerRML(noteExpressionRml(m_names, m_strings));
 		if (Rml::Element* section = root.QuerySelector("[section=inserts]"))
@@ -1762,29 +1768,44 @@ namespace gnubase::ui
 				steps = chain.at("steps");
 		// arranger.goToStep and arranger.trigger need arranger mode and a chain with steps.
 		const std::string off = arranger.value("mode", false) && !steps.empty() ? "" : R"( disabled="")";
+		// The tooltips come from the table here rather than from a data-i18n attribute: these lists are built again
+		// as the project changes, after the document's own localize pass.
+		const auto tooltip = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::map<std::string, std::string> names; // by event id
 		std::string events;
 		for (const Json& event : arranger.value("events", Json::array()))
 		{
 			const std::string id = std::to_string(event.at("id").get<uint64_t>());
 			const std::string& name = names[id] = Rml::StringUtilities::EncodeRml(event.at("name").get<std::string>());
-			events.append(R"(<div class="arranger-row" event=")").append(id);
-			events.append(R"("><button class="arranger-trigger" data-i18n-title="inspector.trigger")").append(off);
-			events.append(R"(>&gt;</button><span class="name">)").append(name).append("</span></div>");
+			events.append(R"(<div class="arranger-row" data-i18n-user="" event=")").append(id);
+			events.append(R"("><button class="arranger-trigger" title=")")
+				.append(tooltip("inspector.trigger"))
+				.append(R"(")");
+			events.append(off);
+			events.append(R"(>&gt;</button><span class="name" data-i18n-user="">)")
+				.append(name)
+				.append("</span></div>");
 		}
 		std::string chain;
 		for (size_t index = 0; index < steps.size(); ++index)
 		{
 			const std::string id = std::to_string(steps[index].at("event").get<uint64_t>());
-			chain.append(R"(<div class="arranger-row" step=")").append(std::to_string(index));
-			chain.append(R"("><button class="arranger-locate" data-i18n-title="inspector.goToStep")").append(off);
+			chain.append(R"(<div class="arranger-row" data-i18n-user="" step=")").append(std::to_string(index));
+			chain.append(R"("><button class="arranger-locate" title=")")
+				.append(tooltip("inspector.goToStep"))
+				.append(R"(")");
+			chain.append(off);
+			// Its event's name, which the user gave: data, not text to translate.
 			chain.append(R"(>&gt;</button><textdisplay class="name" control="arrangerEventName" event=")").append(id);
-			chain.append(R"(" value=")").append(names[id]).append(R"(" disabled=""/>)");
+			chain.append(R"(" data-i18n-user="" value=")").append(names[id]).append(R"(" disabled=""/>)");
 			// Its repeats, which a double click types (p. 409), and its repeat mode (p. 407).
-			chain.append(
-				R"(<textdisplay class="repeats" control="arrangerRepeats" data-i18n-title="inspector.repeats" value=")");
+			chain.append(R"(<textdisplay class="repeats" control="arrangerRepeats" title=")")
+				.append(tooltip("inspector.repeats"))
+				.append(R"(" value=")");
 			chain.append(std::to_string(steps[index].at("repeats").get<int>()));
-			chain.append(R"("/><select class="mode" control="arrangerMode" data-i18n-title="inspector.repeatMode">)");
+			chain.append(R"("/><select class="mode" control="arrangerMode" title=")")
+				.append(tooltip("inspector.repeatMode"))
+				.append(R"(">)");
 			for (const auto& [mode, label] : g_arrangerModes)
 				chain.append(R"(<option value=")")
 					.append(mode)
@@ -1862,7 +1883,8 @@ namespace gnubase::ui
 				std::to_string(bar + 1) + R"(")" + (bar == 0 ? " disabled" : "") + "/>";
 			rows += R"(<textdisplay class="signature-event-name" control="signatureEventSignature" value=")" +
 				std::to_string(numerator) + "/" + std::to_string(denominator) + R"("/>)";
-			rows += R"(<button class="signature-event-pattern" data-i18n-title="inspector.clickPattern">)" +
+			rows += R"(<button class="signature-event-pattern" title=")" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inspector.clickPattern")) + R"(">)" +
 				clickPatternText(accents) + "</button></div>";
 		}
 		if (m_signatureRows != rows)
@@ -2622,32 +2644,33 @@ namespace gnubase::ui
 		for (const Json& layer : layers)
 		{
 			const std::string id = layer.at("track").dump();
-			const auto field = [&id](const LayerField& each)
+			const auto field = [this, &id](const LayerField& each)
 			{
 				std::string field = R"(<valuefield control="layer-)";
-				field.append(id).append("-").append(each.key).append(R"(" data-i18n-title=")").append(each.title);
+				field.append(id).append("-").append(each.key).append(R"(" title=")");
+				field.append(Rml::StringUtilities::EncodeRml(m_strings.text(each.title)));
 				field.append(R"(" min=")").append(std::to_string(each.minimum));
 				field.append(R"(" max=")").append(std::to_string(each.maximum));
 				field.append(R"(" default=")").append(std::to_string(each.standard));
 				return field.append(R"(" step="1" decimals="0"/>)");
 			};
-			// A row's label from the table, or the layer's track name, which stays as it is.
-			const auto row = [&rml](const std::string& label, const std::string& content, const char* id = nullptr)
+			// A row whose label is the layer's track name, which stays as it is, or a text of the table.
+			const auto row = [this, &rml](
+								 const std::string& label, const std::string& content, const char* id = nullptr)
 			{
 				rml.append(id != nullptr
-						? R"(<div class="inspector-row"><span class="inspector-label" data-i18n=")"
+						? R"(<div class="inspector-row"><span class="inspector-label">)"
 						: R"(<div class="inspector-row" data-i18n-user=""><span class="inspector-label">)");
-				if (id != nullptr)
-					rml.append(id).append(R"("/>)");
-				else
-					rml.append(label).append("</span>");
+				rml.append(id != nullptr ? Rml::StringUtilities::EncodeRml(m_strings.text(id)) : label)
+					.append("</span>");
 				rml.append(content).append("</div>");
 			};
 			const Json* track = findIn(m_project, "tracks", layer.at("track"));
 			rml.append(R"(<div class="inspector-layer" layer=")").append(id).append(R"(">)");
 			row(Rml::StringUtilities::EncodeRml(track != nullptr ? track->at("name").get<std::string>() : ""),
-				R"(<button class="inspector-layer-remove" data-i18n-title="inspector.removeLayer" )"
-				R"(data-i18n="common.delete"/>)");
+				R"(<button class="inspector-layer-remove" title=")" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("inspector.removeLayer")) + R"(">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button>");
 			row("", field(g_layerFields[0]) + field(g_layerFields[1]), "inspector.keys");
 			row("", field(g_layerFields[2]) + field(g_layerFields[3]), "inspector.velocity");
 			row("", field(g_layerFields[4]), "inspector.transpose");
@@ -3132,10 +3155,13 @@ namespace gnubase::ui
 							.append("</menuitem>");
 				}
 				std::string rml = loads + (loads.empty() ? "" : "<menuseparator/>") +
-					R"(<menuitem class="quickcontrols-save-preset" data-i18n="inserts.presetSaveItem"/>)";
+					R"(<menuitem class="quickcontrols-save-preset">)" +
+					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.presetSaveItem")) + "</menuitem>";
 				if (!renames.empty())
-					rml += R"(<menuitem submenu="rename"><span data-i18n="common.rename"/><menu>)" + renames +
-						R"(</menu></menuitem><menuitem submenu="remove"><span data-i18n="common.remove"/><menu>)" +
+					rml += R"(<menuitem submenu="rename"><span>)" +
+						Rml::StringUtilities::EncodeRml(m_strings.text("common.rename")) + R"(</span><menu>)" +
+						renames + R"(</menu></menuitem><menuitem submenu="remove"><span>)" +
+						Rml::StringUtilities::EncodeRml(m_strings.text("common.remove")) + R"(</span><menu>)" +
 						removes + "</menu></menuitem>";
 				menu->SetInnerRML(rml);
 			});
@@ -3148,23 +3174,25 @@ namespace gnubase::ui
 		if (menu == nullptr || tracks == nullptr || m_track == 0)
 			return;
 		m_quickTargetSlot = slot;
+		// A parameter's name and another track's name are the engine's and the user's: data, not text to translate.
 		const auto item = [](const std::string& name, const Json& target)
 		{
-			return R"(<menuitem qc-target=")" + Rml::StringUtilities::EncodeRml(target.dump()) + R"(">)" +
-				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+			return R"(<menuitem qc-target=")" + Rml::StringUtilities::EncodeRml(target.dump()) +
+				R"(" data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 		};
-		std::string rml = R"(<menuitem class="qc-no-parameter" qc-target="" )"
-						  R"(data-i18n="quickControls.noParameter"/>)";
+		std::string rml = R"(<menuitem class="qc-no-parameter" qc-target="">)" +
+			Rml::StringUtilities::EncodeRml(m_strings.text("quickControls.noParameter")) + "</menuitem>";
 		for (const Json& parameter : m_quickParameters)
 			rml += item(parameter.at("name").get<std::string>(), parameter.at("target"));
-		rml += R"(<menuitem submenu="mixer"><span data-i18n="mixer.title"/><menu>)";
+		rml += R"(<menuitem submenu="mixer"><span>)" + Rml::StringUtilities::EncodeRml(m_strings.text("mixer.title")) +
+			R"(</span><menu>)";
 		std::vector<std::pair<uint64_t, uint64_t>> others; // track, channel
 		for (const Json& track : *tracks)
 			if (const auto id = track.at("id").get<uint64_t>(), channel = track.value("channel", uint64_t{0});
 				id != m_track && channel != 0)
 			{
 				others.emplace_back(id, channel);
-				rml += R"(<menuitem submenu="track" qc-track=")" + std::to_string(id) + R"(">)" +
+				rml += R"(<menuitem submenu="track" qc-track=")" + std::to_string(id) + R"(" data-i18n-user="">)" +
 					Rml::StringUtilities::EncodeRml(track.value("name", std::string())) + "<menu/></menuitem>";
 			}
 		menu->SetInnerRML(rml + "</menu></menuitem>");

@@ -5506,3 +5506,126 @@ TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[u
 		audit(".inspector");
 	}
 }
+
+TEST_CASE("the inspector's lists take their text from the string table when they are built again", "[ui]")
+{
+	// The arranger chain's and the events' rows, the signature events', the layers' and the quick controls' Presets
+	// and targets menus are built again as the project changes, after the document's own localize pass, so their
+	// text comes from the table in C++: in pseudo mode a row's tooltip and a menu item's text are translated, and
+	// neither is empty, which an unlocalized data-i18n attribute would leave behind (#52).
+	test::UiApp app({1400, 1000}, true);
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto add = [&app](const char* type, const char* name)
+	{ return app.call("track.add", {{"type", type}, {"name", name}}).at("track").at("id").get<uint64_t>(); };
+	const uint64_t arranger = add("arranger", "Song");
+	const uint64_t verse = app.call("arranger.add", {{"position", 0}, {"end", 4 * g_quarter}, {"name", "Verse"}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	const uint64_t chorus =
+		app.call("arranger.add", {{"position", 4 * g_quarter}, {"end", 8 * g_quarter}, {"name", "Chorus"}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	app.call("arranger.setChain", {{"steps", {{{"event", verse}}, {{"event", chorus}}}}});
+	app.call("arranger.setMode", {{"mode", true}});
+	const uint64_t signature = add("signature", "Meter");
+	app.call("signature.add", {{"bar", 4}, {"numerator", 3}, {"denominator", 4}});
+	const uint64_t midi = add("midi", "Keys");
+	const uint64_t instrument = add("instrument", "Bass");
+	const uint64_t stack = app.call("layered.create", {{"name", "Stack"}, {"source", midi}, {"layers", {instrument}}})
+							   .at("folder")
+							   .at("id")
+							   .get<uint64_t>();
+	const auto select = [&app](uint64_t track, const char* name)
+	{
+		app.appUi().trackList()->select({track});
+		REQUIRE(
+			app.waitUntil([&] { return attribute(app, ".inspector textdisplay.inspector-name", "value") == name; }));
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	// A text or an attribute of an element the inspector built again: not empty, and from the table.
+	const auto audited = [&app](const std::string& selector, const std::string& name)
+	{
+		const Json found = elements(app, selector);
+		REQUIRE(!found.empty());
+		for (const Json& each : found)
+		{
+			const std::string value = name == "text"
+				? each.value("text", std::string())
+				: each.value("attributes", Json::object()).value(name, std::string());
+			INFO(selector << " " << name << ": " << value);
+			CHECK(!value.empty());
+			CHECK(test::translated(value));
+		}
+	};
+
+	// The arranger's two events and its chain's two steps: a row's trigger, its go to step, its repeats and its
+	// repeat mode.
+	select(arranger, "Song");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, ".inspector [section=arranger] .arranger-trigger").size() == 2; }));
+	audited(".inspector [section=arranger] .arranger-trigger", "title");
+	audited(".inspector [section=arranger] .arranger-locate", "title");
+	audited(".inspector [section=arranger] .repeats", "title");
+	audited(".inspector [section=arranger] select.mode", "title");
+	// The repeat modes' entries, which come from the arranger editor's own ids; the rows' names are the user's, so
+	// the rows are marked as data and their entries are checked here.
+	const Json modeSelects = elements(app, ".inspector [section=arranger] select.mode");
+	REQUIRE(modeSelects.size() == 2);
+	const Json modes = modeSelects[0].value("options", Json::array());
+	REQUIRE(modes.size() == 3);
+	for (const Json& option : modes)
+	{
+		const std::string value = option.value("text", std::string());
+		INFO("repeat mode: " << option.dump());
+		CHECK(!value.empty());
+		CHECK(test::translated(value));
+	}
+
+	// The signature events' click pattern buttons, and the layered instrument's Delete on a layer, with its text.
+	select(signature, "Meter");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".inspector [section=signature] .signature-event-pattern").size() == 2; }));
+	audited(".inspector [section=signature] .signature-event-pattern", "title");
+	select(stack, "Stack");
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, ".inspector [section=layers] .inspector-layer-remove").size() == 1; }));
+	audited(".inspector [section=layers] .inspector-layer-remove", "title");
+	audited(".inspector [section=layers] .inspector-layer-remove", "text");
+
+	// The quick controls' Presets submenu, and the targets menu's No Parameter and Mixer folder.
+	select(midi, "Keys");
+	app.ui().click(std::nullopt, {".inspector [section=quickControls] .section-header", 0, std::nullopt},
+		ui::MouseButton::Right, 1, {});
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-quickcontrols-menu", "open"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#inspector-quickcontrols-menu .quickcontrols-presets .quickcontrols-save-preset")
+					   .size() == 1;
+		}));
+	audited("#inspector-quickcontrols-menu .quickcontrols-presets .quickcontrols-save-preset", "text");
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string slot = ".inspector [section=quickControls] select[control=quickControl-0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, slot).size() == 1; }));
+	app.ui().click(std::nullopt, {slot, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-quickcontrols-targets", "open"); }));
+	audited("#inspector-quickcontrols-targets .qc-no-parameter", "text");
+	// The Mixer folder's label, in the menu's own text: the parameter and track names around it are the engine's and
+	// the user's, marked as data.
+	{
+		const Json menu = elements(app, "#inspector-quickcontrols-targets");
+		REQUIRE(menu.size() == 1);
+		const std::string text = menu[0].value("text", std::string());
+		const std::string mixer = app.appUi().strings().text("mixer.title");
+		INFO(menu[0].dump());
+		CHECK(!mixer.empty());
+		CHECK(text.find(mixer) != std::string::npos);
+	}
+}

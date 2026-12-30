@@ -266,8 +266,12 @@ and the Tap Tempo message. The rest of the UI follows in later slices of #52.
   Output' stay audited; the inspector's calls to `channelstrip::choices`, `outputChoices`, `inputChoices` and
   `addSideChainChoices` take the table. The arranger modes and the jump mode's choices reuse the arranger editor's
   entries, and the panning and layer steps are named `undo.panInSurround` and `undo.changeLayerFilter`.
+  The lists the inspector builds again as the project changes — the arranger's events and chain, the signature
+  events, the layers, and the quick controls' Presets and targets menus — take their text from the table in C++ when
+  they are built, since they come after the document's own localize pass.
   `tests/inspector_tests.cpp` audits the sections of a track of every kind in pseudo mode, with every section shown
-  and expanded and with the send, expression, retrospective and quick controls menus open.
+  and expanded and with the send, expression, retrospective and quick controls menus open, and checks those rebuilt
+  lists' tooltips and menu items for text from the table.
 - **Track controls settings.** The Track Controls Settings dialog takes its title, track types, labels, buttons,
   drop-down entries, preset names list and Lua-built control names and group numbers from the table (`trackControls.*`,
   `addTrack.type*` and `common.*`), and the control tooltips and shortcut letters of the track list and the dialog's
