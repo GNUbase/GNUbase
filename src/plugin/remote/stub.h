@@ -200,6 +200,7 @@ namespace gnubase::plugin::remote
 		bool scaleEditor(Gui& gui, double scale);
 		std::shared_ptr<void> editorContext() const { return m_frame ? m_frame->threadContext() : nullptr; }
 		void fitFrame(const Gui& gui);
+		bool captureEditor(EditorImage& image); // the picture of its frame
 		bool dockEditor(Gui& gui, const EditorArea* area);
 		// EditorFrameListener
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
