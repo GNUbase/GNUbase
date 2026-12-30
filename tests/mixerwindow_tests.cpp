@@ -7333,6 +7333,8 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 	app.call("controlRoom.addChannel", {{"type", "phones"}});
 	app.call("controlRoom.set", {{"enabled", true}});
 	const ui::WindowId window = openMixer(app, 1);
+	// Wide enough for the toolbar beside the zone it shows (p. 520).
+	app.shell().setBounds(window, {0, 0, 1400, 700});
 	const auto checked = [&](const std::string& selector)
 	{
 		const Json found = elements(app, window, selector);
@@ -7344,9 +7346,10 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
 	};
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#right-zone").size() == 1; }));
-	// Show/Hide Right Zone shows the zone with the control room in it (p. 520).
+	// The toolbar's Show/Hide Right Zone shows the zone with the control room in it (p. 520).
 	CHECK(element(app, window, "#right-zone").at("visible") == false);
-	app.keys().run("window.rightZone", Json::object(), *app.shell().find(window), nullptr);
+	REQUIRE(elements(app, window, "#mixer-right-zone").size() == 1);
+	click(app, window, "#mixer-right-zone");
 	REQUIRE(app.waitUntil([&] { return element(app, window, "#right-zone").at("visible") == true; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#control-room-panel").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=phones1]").size() == 1; }));
@@ -7360,6 +7363,6 @@ TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
 	app.call("controlRoom.setChannel", {{"type", "phones"}, {"level", -12}});
 	REQUIRE(app.waitUntil([&] { return shows(R"([room="phones1"] [room-field="level"])", -12.0); }));
 	// Hiding the zone takes the panel away with it.
-	app.keys().run("window.rightZone", Json::object(), *app.shell().find(window), nullptr);
+	click(app, window, "#mixer-right-zone");
 	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/controlroompanel.h"
 
+#include "ui/localization.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -68,7 +69,28 @@ namespace gnubase::ui
 		// The text of the control room's string ids, which the Control Room window shows too.
 		std::string text(const StringTable& strings, const std::string& name)
 		{
-			return encode(strings.text("controlRoom." + name));
+			const std::string id = "controlRoom." + name;
+			return encode(strings.text(id));
+		}
+
+		// The state of the channel that a control names, as the panel shows it, or nullptr while it has none of it.
+		const Json* channelState(const Json& room, const std::string& type, int number)
+		{
+			if (type == "room")
+				return &room;
+			const auto list = room.find(type == "phones" ? "phones" : "cues");
+			if (list == room.end())
+				return nullptr;
+			if (type == "phones")
+			{
+				if (!list->is_array() || number < 1 || static_cast<size_t>(number) > list->size())
+					return nullptr;
+				return &(*list)[number - 1];
+			}
+			if (!list->is_object())
+				return nullptr;
+			const auto found = list->find(std::to_string(number));
+			return found == list->end() ? nullptr : &*found;
 		}
 
 		// What a control names: the channel's type and number and the field, as the Control Room window's controls do.
@@ -144,10 +166,8 @@ namespace gnubase::ui
 			{
 				// A source that is gone stays listed, as the Control Room window keeps it.
 				const size_t digits = current.find_first_of("0123456789");
-				options += option(current,
-					encode(strings.text(
-						"controlRoom.missing." + current.substr(0, digits), {{"number", current.substr(digits)}})),
-					false);
+				const std::string id = "controlRoom.missing." + current.substr(0, digits);
+				options += option(current, encode(strings.text(id, {{"number", current.substr(digits)}})), false);
 			}
 			return R"(<div class="room-panel-row"><select)" + target(channel, "source") + R"( title=")" +
 				text(strings, "source") + R"(">)" + options +
@@ -178,11 +198,15 @@ namespace gnubase::ui
 			bool user, const Json& state, const std::vector<std::pair<std::string, std::string>>& list, float reference)
 		{
 			std::string rml = R"(<div class="room-panel-section" room=")" + channel.room +
-				R"("><div class="room-panel-title)" + (user ? R"( data-i18n-user="")" : "") + ">" + title + "</div>";
+				R"("><div class="room-panel-title")" + (user ? R"( data-i18n-user="")" : "") + ">" + title + "</div>";
 			rml += R"(<div class="room-panel-row">)" + toggle(strings, channel, "on");
 			if (channel.type == "room")
 				rml += toggle(strings, channel, "dim");
-			if (channel.type != "cue")
+			// A cue channel takes the talkback and the metronome's click, the other channels listen and click instead
+			// (p. 524).
+			if (channel.type == "cue")
+				rml += toggle(strings, channel, "talkback") + toggle(strings, channel, "click");
+			else
 				rml += toggle(strings, channel, "listen") + toggle(strings, channel, "click");
 			rml += "</div>";
 			rml += source(strings, channel, state.value("source", std::string()), list);
@@ -195,21 +219,32 @@ namespace gnubase::ui
 		: m_binding(binding), m_strings(strings)
 	{
 		element.SetInnerRML(
-			R"(<div id="control-room-panel" class="control-room-panel"><div id="room-panel-off" class="room-panel-off"><span>)" +
+			R"(<div id="control-room-panel" class="control-room-panel" data-i18n-help="help.dialog.controlRoom")"
+			R"( help-link="control-room.md"><div id="room-panel-off" class="room-panel-off"><span>)" +
 			text(strings, "disabled") + R"(</span><button id="room-panel-enable" class="panel-button" title=")" +
 			text(strings, "enable") + R"(">)" + text(strings, "enable") +
 			R"(</button></div><div id="room-panel-sections"/><div id="room-panel-message" class="room-panel-message"/></div>)");
 		m_root = element.QuerySelector("#control-room-panel")->GetObserverPtr();
+		localize(element, m_strings); // the panel's help text (#1869)
 		m_root->AddEventListener(Rml::EventId::Change, this);
 		m_root->AddEventListener(Rml::EventId::Click, this);
 		m_root->AddEventListener("gestureend", this);
-		for (const char* event : {"controlRoom.changed", "cue.added", "cue.changed", "cue.removed", "bus.added",
-				 "bus.changed", "bus.removed", "project.reset", "settings.changed"})
-			m_subscriptions.push_back(m_binding.on(event, [this](const engine::Event&) { request(); }));
+		// The control room comes with every change of it, which carries all of it; the project only for the cue mixes
+		// and the main mix's speakers, which come and go with these.
+		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
+			[this](const engine::Event& event)
+			{
+				m_room = event.data;
+				show();
+			}));
+		for (const char* event :
+			{"cue.added", "cue.changed", "cue.removed", "bus.added", "bus.changed", "bus.removed", "project.reset"})
+			m_subscriptions.push_back(m_binding.on(event, [this](const engine::Event&) { readProject(); }));
 		// controlRoom.meters announces the readings themselves: the control room channel's meter and the sources'.
 		m_subscriptions.push_back(
 			m_binding.on("controlRoom.meters", [this](const engine::Event& event) { showMeters(event.data); }));
-		request();
+		readProject();
+		askRoom();
 	}
 
 	ControlRoomPanel::~ControlRoomPanel()
@@ -222,31 +257,40 @@ namespace gnubase::ui
 		m_root->RemoveEventListener("gestureend", this);
 	}
 
-	void ControlRoomPanel::request()
+	void ControlRoomPanel::readProject()
 	{
 		if (!m_root)
 			return;
-		m_binding.send("project.get", Json::object(),
+		m_binding.projectReads().read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& project)
 			{
 				if (alive.expired() || !project.ok())
 					return;
 				m_project = project.value;
-				m_binding.send("controlRoom.get", Json::object(),
-					[this, alive](const engine::Result& room)
-					{
-						if (alive.expired() || !room.ok())
-							return;
-						m_room = room.value;
-						show(m_room, m_project);
-					});
+				show();
 			});
 	}
 
-	void ControlRoomPanel::show(const Json& room, const Json& project)
+	void ControlRoomPanel::askRoom()
 	{
 		if (!m_root)
 			return;
+		m_binding.send("controlRoom.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& room)
+			{
+				if (alive.expired() || !room.ok())
+					return;
+				m_room = room.value;
+				show();
+			});
+	}
+
+	void ControlRoomPanel::show()
+	{
+		if (!m_root)
+			return;
+		const Json& room = m_room;
+		const Json& project = m_project;
 		const bool enabled = room.value("enabled", false);
 		m_root->SetClass("disabled", !enabled);
 		if (Rml::Element* off = m_root->GetElementById("room-panel-off"))
@@ -277,8 +321,8 @@ namespace gnubase::ui
 		markup += R"(<div class="room-panel-section" room="speakers"><div class="room-panel-title">)" +
 			text(m_strings, "channels") + R"(</div><div class="room-panel-row room-panel-speakers">)";
 		for (const std::string& speaker : speakers)
-			markup += R"(<span class="room-panel-speaker" speaker=")" + encode(speaker) + R"(">)" + encode(speaker) +
-				"</span>";
+			markup += R"(<span class="room-panel-speaker" speaker=")" + encode(speaker) + R"(" data-i18n-user="">)" +
+				encode(speaker) + "</span>";
 		markup += R"(</div><div class="room-panel-row">)";
 		for (const Solo& solo : solos())
 			markup += toggle(m_strings, channel, solo.field, !has(speakers, solo.speakers));
@@ -323,25 +367,7 @@ namespace gnubase::ui
 			const auto type = control->GetAttribute<Rml::String>("room-type", "");
 			const auto field = control->GetAttribute<Rml::String>("room-field", "");
 			const int number = control->GetAttribute<int>("room-number", 0);
-			const Json* state = nullptr;
-			if (type == "room")
-			{
-				state = &m_room;
-			}
-			else if (const auto list = m_room.find(type == "phones" ? "phones" : "cues"); list != m_room.end())
-			{
-				if (type == "phones")
-				{
-					if (list->is_array() && number >= 1 && static_cast<size_t>(number) <= list->size())
-						state = &(*list)[number - 1];
-				}
-				else if (list->is_object())
-				{
-					const auto found = list->find(std::to_string(number));
-					if (found != list->end())
-						state = &*found;
-				}
-			}
+			const Json* state = channelState(m_room, type, number);
 			if (state == nullptr)
 				continue;
 			const Json value = state->contains(field) ? state->at(field) : Json();
@@ -451,8 +477,15 @@ namespace gnubase::ui
 		else if (levelField)
 			parameters[field] = event.GetParameter<float>("value", 0.0F);
 		else if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(control))
-			parameters[field] = field == "monitor" ? Json(std::strtol(list->GetValue().c_str(), nullptr, 10))
-												   : Json(list->GetValue().c_str());
+		{
+			const std::string chosen = Rml::String(list->GetValue());
+			parameters[field] = field == "monitor" ? Json(std::strtol(chosen.c_str(), nullptr, 10)) : Json(chosen);
+			// A new list tells its value once more in the next update, which nobody chose, as the Control Room window
+			// guards against (control-room.rml): a value the control room has isn't a change.
+			const Json* state = channelState(m_room, type, number);
+			if (state != nullptr && state->value(field, Json()) == parameters[field])
+				return;
+		}
 		else
 			return;
 		parameters["save"] = !levelField;
@@ -480,8 +513,11 @@ namespace gnubase::ui
 	{
 		if (!m_root)
 			return;
-		if (Rml::Element* shown = m_root->GetElementById("room-panel-message"))
-			shown->SetInnerRML(
-				text.empty() ? std::string() : R"(<span class="error" data-i18n-user="">)" + encode(text) + "</span>");
+		Rml::Element* shown = m_root->GetElementById("room-panel-message");
+		if (shown == nullptr)
+			return;
+		// The themes color the message line itself while it shows a refused change, as the drum machine panel's does.
+		shown->SetInnerRML(text.empty() ? std::string() : R"(<span data-i18n-user="">)" + encode(text) + "</span>");
+		shown->SetClass("error", !text.empty());
 	}
 }

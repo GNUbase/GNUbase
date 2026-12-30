@@ -2131,6 +2131,7 @@
 	{
 		color: #566273;
 		background-color: #ffffff;
+		font-size: 11dp;
 	}
 	.room-panel-message.error
 	{

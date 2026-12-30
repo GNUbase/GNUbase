@@ -1854,8 +1854,7 @@ namespace gnubase::app
 		m_keys.bind({"F6", "window.automation"});
 		m_keys.add({"window.controlRoomPanel",
 			"Shows the control room in the project window's right zone: its channels' switches, sources and levels, "
-			"and "
-			"the speakers of the main mix.",
+			"and the speakers of the main mix.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("controlRoomPanel"); }});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});

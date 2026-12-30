@@ -856,6 +856,13 @@ TEST_CASE(
 	enter(app, app.main().id(), field("cue", 1, "level"), "-9");
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("level") == -9.0; }));
 	REQUIRE(app.waitUntil([&] { return shows(field("cue", 1, "level"), -9.0); }));
+	// A cue channel takes the talkback and the metronome's click (p. 524).
+	const bool talkback = room(app).at("cues").at("1").at("talkback").get<bool>();
+	click(app, main, field("cue", 1, "talkback"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkback") == !talkback; }));
+	const bool clickOn = room(app).at("cues").at("1").at("click").get<bool>();
+	click(app, main, field("cue", 1, "click"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("click") == !clickOn; }));
 
 	// Another client's change shows, and a cue mix that goes takes its section with it.
 	app.call("controlRoom.set", {{"listen", true}});
@@ -879,4 +886,73 @@ TEST_CASE(
 			const Json off = elements(app, main, "#room-panel-off");
 			return off.size() == 1 && off[0].at("visible") == false;
 		}));
+}
+
+TEST_CASE("the Control Room panel reads the project only as its cue mixes and main mix change", "[ui]")
+{
+	// Every step of a level drag and every setting that changes arrive with the control room itself, in
+	// controlRoom.changed's data, so the panel reads no project for them (#191).
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const auto main = std::nullopt;
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue1]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=speakers] [speaker=\"L\"]").size() == 1; }));
+
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	for (const char* level : {"-3", "-6", "-9"})
+	{
+		enter(app, app.main().id(), field("room", 0, "level"), level);
+		REQUIRE(app.waitUntil([&] { return room(app).at("level") == std::stod(level); }));
+	}
+	app.call("controlRoom.set", {{"dim", true}});
+	REQUIRE(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "dim")); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(reads == 0);
+
+	// A cue mix that comes changes the panel's sections: the panel reads the project then, as the views share reads.
+	app.call("cue.add", {{"name", "Second"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue2]").size() == 1; }));
+	CHECK(reads >= 1);
+}
+
+TEST_CASE("opening the Control Room panel sends nothing to the control room", "[ui]")
+{
+	// A list reports its value once more in the next update, which nobody chose: the panel sends no change for it and
+	// saves no setting, as the Control Room window guards against (control-room.rml, #191).
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.addChannel", {{"type", "external"}, {"name", "Tape"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("cue.add", {{"name", "Drummer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const Json saved = app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value");
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("controlRoom.get") == 0; }));
+	size_t sent = 0;
+	const ui::Subscription set = binding.onResult("controlRoom.set", [&](const engine::Result&) { ++sent; });
+	const ui::Subscription channel = binding.onResult("controlRoom.setChannel", [&](const engine::Result&) { ++sent; });
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "[room=cue2]").size() == 1; }));
+	for (int step = 0; step < 3; ++step)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(sent == 0);
+
+	// A section rebuilt, as a cue mix that comes rebuilds it, sends nothing either.
+	app.call("cue.add", {{"name", "Third"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "[room=cue3]").size() == 1; }));
+	for (int step = 0; step < 3; ++step)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(sent == 0);
+	CHECK(app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value") == saved);
 }

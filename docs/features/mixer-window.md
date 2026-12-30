@@ -97,6 +97,8 @@ values.
     #mixer-channel-count     Set Number of Channels, a value field between width- and width+
     #mixer-functions         Functions Menu, menu #mixer-functions-menu
     #mixer-left-zone         Show/Hide Left Zone (windows only)
+    #mixer-right-zone        Show/Hide Right Zone (windows only), where the control room shows (p. 520,
+                             control-room.md)
     #mixer-layout            Set up Window Layout, the setup pane #mixer-layout-pane
   .mixer-fader-section
     .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
@@ -380,7 +382,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 ## Not yet
 
-The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
+The channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
 Functions menu's other items (pp. 461-462): Link Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
 workspaces ([workspaces.md](workspaces.md)).
