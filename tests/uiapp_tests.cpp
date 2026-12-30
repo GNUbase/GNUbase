@@ -751,8 +751,8 @@ TEST_CASE("the project cursor and the cross-hair cursor are drawn only inside th
 	const auto unchanged = [&app, &leftZone, &trackList, &rightZone]
 	{
 		app.shell().step(std::chrono::milliseconds(0));
-		for (const auto& [zone, before] : {std::make_pair("#left-zone", &leftZone),
-				 std::make_pair("#track-list", &trackList), std::make_pair("#right-zone", &rightZone)})
+		for (const auto& [zone, before] : {std::pair{"#left-zone", &leftZone}, std::pair{"#track-list", &trackList},
+				 std::pair{"#right-zone", &rightZone}})
 		{
 			const test::ImageDiff diff =
 				test::compareImages(app.ui().screenshot(std::nullopt, selector(zone)), *before, {});

@@ -2305,7 +2305,9 @@ namespace gnubase::engine
 		if (m_slots)
 			return m_slots->captureEditor(slot);
 		std::promise<plugins::SlotInstances::EditorCapture> promise;
-		promise.set_value({{}, "the audio engine is not ready"});
+		plugins::SlotInstances::EditorCapture failed;
+		failed.error = "the audio engine is not ready";
+		promise.set_value(std::move(failed));
 		return promise.get_future();
 	}
 

@@ -286,6 +286,7 @@ namespace gnubase::engine
 			const auto below = [](const midi::EffectRack& rack)
 			{
 				std::vector<uint8_t> slots;
+				slots.reserve(midi::g_effectSlots);
 				for (uint8_t slot = rack.divider; slot < midi::g_effectSlots; ++slot)
 					if (!rack.slots.at(slot).effect.empty())
 						slots.push_back(slot);
