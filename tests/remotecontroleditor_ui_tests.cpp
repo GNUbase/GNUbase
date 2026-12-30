@@ -459,13 +459,13 @@ TEST_CASE("the Remote Control Editor's window of a slot that is chosen again kee
 TEST_CASE("the Remote Control Editor's window goes with the project that it was opened in", "[ui]")
 {
 	test::UiApp app;
-	const Editor editor = open(app);
-	REQUIRE(editor.window.has_value());
-	REQUIRE(app.shell().find(*editor.window) != nullptr);
+	const ui::WindowId window = open(app).window.value_or(0);
+	REQUIRE(window != 0);
+	REQUIRE(app.shell().find(window) != nullptr);
 
 	// Ids start again in every project, so the window's slot may hold another plug-in now.
 	app.call("project.new");
-	REQUIRE(app.waitUntil([&] { return app.shell().find(*editor.window) == nullptr; }));
+	REQUIRE(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
 	CHECK(app.appUi().remoteControlEditor() == nullptr);
 }
 
