@@ -7,7 +7,9 @@
      data: background-color from Lua (tests/stylerules_tests.cpp). Objects are selected, moved (drag, the arrow keys,
      snapped to the raster when Use Raster is on), resized with their handles, aligned and spaced evenly, sent to
      front or background, and cut, copied, pasted and deleted. Add Control adds an object of the chosen kind; Remove
-     takes the selected ones out. The window keeps the working copy of every panel it has loaded, All Templates
+     takes the selected ones out. Test Template makes the panel live in the edit area: its controls send their values
+     to the device's output as the panel window's do (midiDevice.sendControl), and its objects can't be edited until
+     it is off again. The window keeps the working copy of every panel it has loaded, All Templates
      switches between them without losing edits or the clipboard, and Apply writes every changed panel in one
      midiDevice.set, which refuses what isn't valid. The controls' rows below the edit area are the Control Parameter
      Assignment: a row per control, which can take a parameter of the device (midi-device-structure.rml) in place of a
@@ -406,6 +408,182 @@
 			end
 		end
 
+		-- Test Template: while the option is on, the panel is live in the edit area, its controls sending their values
+		-- to the device's output as the panel window's do (midi-device-panel.rml), and its objects can't be edited
+		-- (MIDI Devices pp. 12, 18, 22).
+		local function testTemplate(document)
+			return document:GetElementById("test-template"):HasAttribute("checked")
+		end
+
+		-- The values that the device has, by panel and control: none if the device is gone.
+		local function deviceValues(document)
+			local ok, result = pcall(gnubase.midiDevice.panelValues, {device = document:GetAttribute("device")})
+			return ok and result.panels or {}
+		end
+
+		-- A saved panel of the device by its name, nil when the device doesn't have it.
+		local function savedPanel(document, name)
+			for _, panel in ipairs(device(document) and device(document).panels or {}) do
+				if panel.name == name then
+					return panel
+				end
+			end
+			return nil
+		end
+
+		-- The objects on the live panel, the panels that its subpanels embed included, each with the panel and the
+		-- control it belongs to, by the index in its object attribute.
+		local liveObjects = {}
+		-- While the edit area's objects are made again, whose widgets' change events aren't the user's.
+		local filling = false
+
+		local function valueOf(values, control)
+			local min, max = tonumber(control.min) or 0, tonumber(control.max) or 127
+			local value = tonumber(values[control.name]) or tonumber(control.default)
+			return value or min, min, max
+		end
+
+		-- A control of a live panel: its widget at the value it has, or only its name for a label, at its place on
+		-- the panel, the objects of an embedded panel at the subpanel's place plus their own.
+		local function liveObjectRml(panel, i, control, values, offsetX, offsetY)
+			local kind = control.kind
+			if kind == nil or kind == "" then
+				kind = "knob"
+			end
+			local value, min, max = valueOf(values, control)
+			local w, h
+			if control.width ~= nil and control.height ~= nil then
+				w, h = control.width, control.height
+			elseif kind == "background" then
+				w, h = control.width or panel.width or generalSize[1], control.height or panel.height or generalSize[2]
+			else
+				local size = defaultSize[kind] or defaultSize.knob
+				w, h = control.width or size[1], control.height or size[2]
+			end
+			local style = string.format(' style="left:%ddp;top:%ddp;width:%ddp;height:%ddp"',
+				(offsetX or 0) + (control.x or 0), (offsetY or 0) + (control.y or 0), w, h)
+			if kind == "background" then
+				return '<div class="device-control placed device-background" object="' .. i .. '"' .. style .. "/>"
+			end
+			local widget = ""
+			if kind == "switch" then
+				widget = '<input type="checkbox" class="checkbox device-widget" object="' .. i .. '"' ..
+					(value == max and " checked" or "") .. ' onchange="PanelEditor.testSwitch(document, event)"/>'
+			elseif kind ~= "label" then
+				widget = "<" .. (kind == "dataEntry" and "valuefield" or kind) .. ' class="device-widget" object="' ..
+					i .. '" min="' .. min .. '" max="' .. max .. '" step="1" decimals="0" value="' .. value ..
+					'" default="' .. (tonumber(control.default) or min) ..
+					'" onchange="PanelEditor.testChange(document, event)"/>'
+			end
+			return '<div class="device-control placed' .. (widget == "" and " device-label" or "") .. '" object="' ..
+				i .. '"' .. style .. '><span class="device-control-name" data-i18n-user="">' ..
+				escape(control.name) .. "</span>" .. (widget == "" and "" or widget ..
+				'<span class="device-value" object="' .. i .. '">' .. value .. "</span>") .. "</div>"
+		end
+
+		-- A live panel's objects, a subpanel being the panel of a node below it, path holding the panels on the way
+		-- down so that a setting that loops can't here.
+		local function liveObjectsRml(document, panels, panel, path, offsetX, offsetY)
+			local items = {}
+			local values = panels[panel.name] or {}
+			for _, control in ipairs(panel.controls or {}) do
+				local kind = control.kind
+				if kind == nil or kind == "" then
+					kind = "knob"
+				end
+				if kind == "subpanel" then
+					local name = (subpanels[tonumber(control.subpanel) or 0] or {}).name
+					local embedded = name ~= nil and not path[name] and savedPanel(document, name) or nil
+					if embedded ~= nil then
+						local inner = {}
+						for each in pairs(path) do
+							inner[each] = true
+						end
+						inner[name] = true
+						items[#items + 1] = liveObjectsRml(document, panels, embedded, inner,
+							(offsetX or 0) + (control.x or 0), (offsetY or 0) + (control.y or 0))
+					end
+				else
+					local i = #liveObjects + 1
+					liveObjects[i] = {panel = panel.name, control = control}
+					items[#items + 1] = liveObjectRml(panel, i, control, values, offsetX, offsetY)
+				end
+			end
+			return table.concat(items)
+		end
+
+		-- The edit area with the panel live, at its size, each object at the value the device has.
+		local function renderLive(document)
+			liveObjects = {}
+			local panels = deviceValues(document)
+			local panel = {name = currentKey, width = panelWidth(document), height = panelHeight(document),
+				controls = {}}
+			for _, control in ipairs(controls) do
+				if not control.removed then
+					panel.controls[#panel.controls + 1] = control
+				end
+			end
+			local stage = document:GetElementById("panel-stage")
+			stage.style.width = panel.width .. "dp"
+			stage.style.height = panel.height .. "dp"
+			filling = true
+			stage.inner_rml = liveObjectsRml(document, panels, panel, {}, 0, 0)
+			filling = false
+			-- A background's color is user data (tests/stylerules_tests.cpp).
+			for i, object in pairs(liveObjects) do
+				local control = object.control
+				if (control.kind == "background") and control.color ~= nil and control.color ~= "" then
+					local element = stage:QuerySelector('.device-control[object="' .. i .. '"]')
+					if element ~= nil then
+						element.style["background-color"] = control.color
+					end
+				end
+			end
+		end
+
+		-- The object at index sending its value: of the panel shown, or of the panel that a subpanel of it embeds, on
+		-- that panel. A value that the device refuses is reported, and the value the device kept shows again.
+		local function sendLive(document, index, value)
+			local object = liveObjects[index]
+			if filling or object == nil then
+				return
+			end
+			local control = object.control
+			local shown = document:QuerySelector('#panel-stage .device-value[object="' .. index .. '"]')
+			if shown ~= nil then
+				shown.inner_rml = tostring(value)
+			end
+			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
+				panel = object.panel, control = control.name, value = value})
+			if not ok then
+				report(document, result, true)
+				renderLive(document)
+			elseif not result.sent then
+				report(document, translate("devicePanel.noOutput"))
+			else
+				report(document, "")
+			end
+		end
+
+		-- A live control that moves sends its value on its panel's channel to the device's output.
+		function PanelEditor.testChange(document, event)
+			-- The text field in a value field being typed into sends changes too, before the value field's own.
+			if event.target_element ~= event.current_element then
+				return
+			end
+			sendLive(document, tonumber(event.current_element:GetAttribute("object")),
+				math.floor(tonumber(event.parameters.value) + 0.5))
+		end
+
+		function PanelEditor.testSwitch(document, event)
+			local index = tonumber(event.current_element:GetAttribute("object"))
+			local object = liveObjects[index]
+			if object ~= nil then
+				local _, min, max = valueOf({}, object.control)
+				sendLive(document, index, event.current_element:HasAttribute("checked") and max or min)
+			end
+		end
+
 		-- One object of the edit area.
 		local function objectRml(document, i, control)
 			local w, h = sizeOf(document, control)
@@ -449,6 +627,10 @@
 		end
 
 		local function renderObjects(document)
+			if testTemplate(document) then
+				renderLive(document)
+				return
+			end
 			local stage = document:GetElementById("panel-stage")
 			local objects = {}
 			for i, control in ipairs(controls) do
@@ -466,6 +648,22 @@
 					end
 				end
 			end
+		end
+
+		-- Test Template on or off: the panel goes live in the edit area, or its objects are back to be edited, and the
+		-- tools that change the panel's objects are off while it is live.
+		function PanelEditor.testModeChanged(document)
+			local live = testTemplate(document)
+			for _, id in ipairs({"new-control-kind", "add-control", "remove-selected", "to-front", "to-background"}) do
+				local element = document:GetElementById(id)
+				if live then
+					element:SetAttribute("disabled", "")
+				else
+					element:RemoveAttribute("disabled")
+				end
+			end
+			selected = {}
+			renderObjects(document)
 		end
 
 		-- The Control Parameter Assignment: a row per control with its fields.
@@ -756,6 +954,8 @@
 					parameters[#parameters + 1] = {node = node.path, parameter = parameter.name}
 				end
 			end
+			document:GetElementById("test-template"):RemoveAttribute("checked")
+			PanelEditor.testModeChanged(document)
 			showPanel(document, panel.name)
 		end
 
@@ -815,6 +1015,9 @@
 		end
 
 		function PanelEditor.add(document)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			local kind = value(document, "#new-control-kind")
 			local used, names = {}, {}
@@ -851,6 +1054,9 @@
 		end
 
 		function PanelEditor.remove(document, index)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			controls[index].removed = true
 			local row = document:QuerySelector('.control-row[control="' .. index .. '"]')
@@ -866,6 +1072,9 @@
 
 		-- The selected objects out of the edit area.
 		function PanelEditor.removeSelected(document)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			for _, control in ipairs(selected) do
 				control.removed = true
@@ -895,6 +1104,9 @@
 
 		-- To Front / To Background: the controls' order in the panel is their z-order.
 		local function reorder(document, front)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			local chosen, rest = {}, {}
 			for _, control in ipairs(controls) do
@@ -925,6 +1137,9 @@
 
 		-- Align Left/Center/Right or Top/Middle/Bottom: with several selected, to each other; with one, to the panel.
 		function PanelEditor.align(document, edge)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			if #selected == 0 then
 				return
@@ -988,6 +1203,9 @@
 		-- Space Evenly Horizontally/Vertically: identical gaps between the selected objects, the first and the last
 		-- staying where they are.
 		function PanelEditor.spaceEvenly(document, horizontal)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			if #selected < 2 then
 				return
@@ -1035,11 +1253,17 @@
 		end
 
 		function PanelEditor.cut(document)
+			if testTemplate(document) then
+				return
+			end
 			copySelected(document)
 			PanelEditor.removeSelected(document)
 		end
 
 		function PanelEditor.paste(document)
+			if testTemplate(document) then
+				return
+			end
 			collect(document)
 			local names, used = {}, {}
 			for _, control in ipairs(controls) do
@@ -1098,6 +1322,9 @@
 		end
 
 		function PanelEditor.down(document, event)
+			if testTemplate(document) then
+				return
+			end
 			local p = event.parameters
 			-- Only the left button selects and drags; the right button's context menu leaves the selection alone.
 			if p.button ~= nil and p.button ~= 0 then
@@ -1295,6 +1522,9 @@
 
 		-- A double click on an object opens its Control Parameter Assignment: its row, focused on its name.
 		function PanelEditor.openAssignment(document, event)
+			if testTemplate(document) then
+				return
+			end
 			local stage = document:GetElementById("panel-stage")
 			local object = attributeOf(event.target_element, "object", stage)
 			if object == nil then
@@ -1312,6 +1542,9 @@
 		-- The arrow keys move the selected objects one dp, ten with Shift, snapped to the raster; Delete and
 		-- Backspace take them out; Ctrl/Cmd+A selects the whole panel; Ctrl/Cmd+X, C and V cut, copy and paste.
 		function PanelEditor.key(document, event)
+			if testTemplate(document) then
+				return
+			end
 			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
 			-- In a text field of the Control Parameter Assignment, the keys edit its text; on a checkbox they
 			-- still move the selected objects.
@@ -1369,7 +1602,11 @@
 			for _, control in ipairs(controls) do
 				clamp(document, control)
 			end
-			layoutObjects(document)
+			if testTemplate(document) then
+				renderLive(document)
+			else
+				layoutObjects(document)
+			end
 		end
 
 		function PanelEditor.apply(document)
@@ -1504,6 +1741,9 @@
 			<span data-i18n="panelEditor.useRaster">Use Raster</span>
 			<input type="text" class="text" id="raster-value" value="5" title="Raster"
 				data-i18n-title="panelEditor.raster"/>
+			<input type="checkbox" id="test-template" title="Test Template"
+				data-i18n-title="panelEditor.testTemplate" onchange="PanelEditor.testModeChanged(document)"/>
+			<span data-i18n="panelEditor.testTemplate">Test Template</span>
 		</div>
 		<div id="edit-area-wrap">
 			<div id="panel-stage" class="panel" data-i18n-title="panelEditor.editArea"

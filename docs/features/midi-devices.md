@@ -112,8 +112,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   panel places it, as a knob, a fader, a value field or a check box for a switch, at the value it has, which shows below
   it, and each background as a rectangle of its color; a subpanel's own objects show in the panel that embeds them, at
   the subpanel's place plus their own, and send on the panel that they belong to, on its channel. Every change of a
-  control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
-  panel files have no published schema.
+  control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels
+  are a format of its own, as the reference's panel files have no published schema.
 
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
@@ -146,6 +146,14 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   writes every panel changed in the window, with the current one, in one `midiDevice.set`, which refuses what isn't
   valid (the window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are
   refused before the call. The window works on copies until Apply, and doesn't follow other changes to the setting.
+  Test Template makes the panel live in the edit area (MIDI Devices pp. 12, 18, 22): its controls become widgets at
+  the values the device has (`midiDevice.panelValues`), each sending its value with `midiDevice.sendControl` on its
+  panel's channel to the device's output when it moves, a switch its `min` or its `max`, and a subpanel shows the
+  objects of the panel it embeds, which send on that panel. The panel says so when the device has no output. While
+  it is live, objects can't be edited: the edit area takes no selection, no drag, no resize, no marquee and no key
+  commands, and Add Control, Remove, To Front and To Background are disabled. Test Template off brings the objects
+  back as they were, with the values the device kept, so that a move in it can be stored as a snapshot
+  (pp. 21–22).
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
   list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
@@ -228,11 +236,11 @@ and undo.
   with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
   elsewhere, recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters
   renamed, moved and removed, which controls and snapshots follow.
-- `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the panel
-  it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded panel's
-  channel, a panel that the device doesn't have, one of the same node or of a node above, a subpanel without a panel,
-  with a controller or with a size, and a panel named on a control that isn't one all refused, and Export Setup and
-  Import Setup carrying a subpanel.
+- `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the
+  panel it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded
+  panel's channel, a panel that the device doesn't have, one of the same node or of a node above, a subpanel without a
+  panel, with a controller or with a size, and a panel named on a control that isn't one all refused, and Export Setup
+  and Import Setup carrying a subpanel.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
   showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel
@@ -303,7 +311,11 @@ and undo.
   snapped to the raster with Use Raster on, resizes them with their corner handles, aligns and spaces them evenly from
   the context menu, sends them to front or background, cuts, copies, pastes and deletes them, and Apply writes all of
   it, the panel's size and its backgrounds' colors included, refusing a number that isn't whole; the device panel's
-  window follows with the objects at their places.
+  window follows with the objects at their places. Test Template makes the panel live: its controls are widgets at
+  the values the device has, at their places, a control that moves sends on the panel's channel to the device's
+  output, a drag on it moves its value and not the object, the toolbar's tools that change objects are disabled,
+  the panel says so when the device has no output and sends nothing, and Test Template off brings the objects
+  back.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
   panel's channel, nothing without an output, the values the panel keeps, refusing values outside the range, a switch's
   values between its two, and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left

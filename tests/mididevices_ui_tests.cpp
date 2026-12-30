@@ -2527,3 +2527,124 @@ TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
 	for (const Json& option : test::selectOptions(app, "#device-node-select", panel))
 		CHECK(option.at("selected").get<bool>() == (option.at("text") == "Part 1"));
 }
+
+TEST_CASE("the Edit Panel window's Test Template makes a panel live and stops its editing", "[ui]")
+{
+	// Testing the template, the separate document MIDI Devices pp. 12 and 18: the edit area's panel goes live and
+	// sends MIDI data over the device's output when a control moves, and its objects can't be edited meanwhile.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1000, 780}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> controls;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			controls.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto received = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return controls;
+	};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2}, {"width", 352}, {"height", 352},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}, {"x", 8}, {"y", 8}, {"width", 56},
+				 {"height", 88}},
+				{{"name", "Level"}, {"kind", "fader"}, {"controller", 7}, {"max", 100}, {"x", 72}, {"y", 8},
+					{"width", 32}, {"height", 152}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}, {"x", 112}, {"y", 8}, {"width", 32},
+					{"height", 56}},
+				{{"name", "Envelope"}, {"kind", "label"}, {"x", 8}, {"y", 200}, {"width", 96}, {"height", 20}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {filter}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#edit-panel", panel).size() == 1 &&
+				!elements(app, "#edit-panel", panel)[0].at("attributes").contains("disabled");
+		}));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 4; }));
+	const auto values = [&] { return app.call("midiDevice.panelValues", {{"device", "Rack"}}).at("panels"); };
+	const auto message = [&] { return elements(app, "#panel-editor-message", panel)[0].value("text", std::string()); };
+	const auto disabled = [&](const std::string& selector)
+	{ return elements(app, selector, panel)[0].at("attributes").contains("disabled"); };
+
+	// The panel is not live yet: its objects are the edit area's, and the toolbar adds, removes and reorders them.
+	CHECK(!elements(app, "#test-template", panel)[0].at("attributes").contains("checked"));
+	CHECK(elements(app, "#panel-stage .panel-object", panel).size() == 4);
+	CHECK(elements(app, "#panel-stage knob", panel).empty());
+	CHECK(!disabled("#add-control"));
+
+	// Test Template makes the panel live: its controls are widgets at the values the device has.
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage knob", panel).size() == 1; }));
+	CHECK(elements(app, "#panel-stage .panel-object", panel).empty());
+	CHECK(elements(app, "#panel-stage fader", panel).size() == 1);
+	CHECK(elements(app, "#panel-stage input.checkbox", panel).size() == 1);
+	CHECK(elements(app, "#panel-stage .device-label", panel).size() == 1);
+	CHECK(attribute(app, "#panel-stage knob", "value", panel) == "64");
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") == "64");
+	// Each object is at its place on the panel, as the panel places it.
+	const Json stage = elements(app, "#panel-stage", panel)[0].at("box");
+	const Json knob = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	CHECK(knob.at("x").get<int>() - stage.at("x").get<int>() == 8);
+	CHECK(knob.at("y").get<int>() - stage.at("y").get<int>() == 8);
+	// Objects can't be edited while it is live.
+	CHECK(disabled("#add-control"));
+	CHECK(disabled("#remove-selected"));
+	CHECK(disabled("#to-front"));
+	CHECK(disabled("#to-background"));
+
+	// A control that moves sends its value on the panel's channel to the device's output, which keeps it.
+	click(app, "#panel-stage knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return received().size() == 1; }));
+	CHECK(received() == std::vector<std::vector<int>>{{0xB1, 74, 65}});
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") == "65");
+	CHECK(app.waitUntil([&] { return values().at("Filter").at("Cutoff") == 65; }));
+	click(app, "#panel-stage input.checkbox", 1, panel);
+	REQUIRE(app.waitUntil([&] { return received().size() == 2; }));
+	CHECK(received()[1] == std::vector<int>{0xB1, 64, 127});
+
+	// Dragging a control moves its value, not the object.
+	const int knobValue = values().at("Filter").at("Cutoff").get<int>();
+	const Json before = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	app.ui().drag(panel, ui::Target{"#panel-stage knob", 0, std::nullopt},
+		ui::Target{"", 0, ui::Point{knob.at("x").get<int>() + 30, knob.at("y").get<int>() + 30}});
+	const Json after = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	CHECK(after.at("x") == before.at("x"));
+	CHECK(after.at("y") == before.at("y"));
+	// The knob moved with the drag, and the device kept the value.
+	CHECK(values().at("Filter").at("Cutoff").get<int>() != knobValue);
+
+	// Test Template off: the edit area's objects are back, with their places, and the toolbar edits them again.
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 4; }));
+	CHECK(elements(app, "#panel-stage knob", panel).empty());
+	CHECK(!disabled("#add-control"));
+	const Json object = elements(app, "#panel-stage .panel-object", panel)[0].at("box");
+	CHECK(object.at("x").get<int>() - stage.at("x").get<int>() == 8);
+
+	// Without an output the panel says so and sends nothing, keeping its values.
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}, {"panels", {filter}}});
+	REQUIRE(app.waitUntil([&] { return !devices(app).at("Rack").contains("output"); }));
+	const size_t sent = received().size();
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage knob", panel).size() == 1; }));
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") ==
+		std::to_string(values().at("Filter").at("Cutoff").get<int>()));
+	click(app, "#panel-stage knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return message() == "The device has no output"; }));
+	CHECK(received().size() == sent);
+}
