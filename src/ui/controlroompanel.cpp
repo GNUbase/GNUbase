@@ -313,8 +313,8 @@ namespace gnubase::ui
 				options += option(std::to_string(i), encode((*monitors)[i - 1].value("name", std::string())), true);
 			markup +=
 				R"(<div class="room-panel-section" room="monitors"><div class="room-panel-row"><span class="room-panel-label">)" +
-				text(m_strings, "controlRoom.monitor") + R"(</span><select)" + target(channel, "monitor") + R"( title=")" +
-				text(m_strings, "controlRoom.monitor") + R"(">)" + options + "</select></div></div>";
+				text(m_strings, "controlRoom.monitor") + R"(</span><select)" + target(channel, "monitor") +
+				R"( title=")" + text(m_strings, "controlRoom.monitor") + R"(">)" + options + "</select></div></div>";
 		}
 		markup += g_meter;
 		// The Channels section: the main mix's speakers, and the solos that listen to them (pp. 524-525), off for the
