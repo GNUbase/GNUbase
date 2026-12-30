@@ -707,6 +707,90 @@ TEST_CASE("the Modulators tab saves, loads and defaults modulator presets", "[ui
 	CHECK(window.modulators(track).at(1).at("parameters").at("frequency") == 7.5);
 }
 
+TEST_CASE("a modulator's Functions menu and control panel switch and apply its A/B settings", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	const uint64_t lfo =
+		window.call("modulator.add", {{"track", track}, {"type", "lfo"}, {"parameters", {{"frequency", 4.5}}}})
+			.at("modulator")
+			.at("id")
+			.get<uint64_t>();
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
+	const auto modulator = [&] { return window.modulators(track).at(0); };
+	CHECK(modulator().at("settingsB") == false);
+
+	// Functions > Switch to B Setting: the first switch copies A into B and makes B active (p. 1066).
+	window.openFunctions();
+	REQUIRE(
+		window.wait([&] { return window.elements("#modulator-functions-menu menuitem[action=compare]").size() == 1; }));
+	CHECK(window.text("#modulator-functions-menu menuitem[action=compare]") == "Switch to B Setting");
+	CHECK(!window.elements("#modulator-functions-menu menuitem[action=applyCompare]").empty());
+	window.click("#modulator-functions-menu menuitem[action=compare]");
+	CHECK(window.wait([&] { return modulator().at("settingsB") == true; }));
+	CHECK(modulator().at("parameters").at("frequency") == 4.5);
+
+	// Change the active bank B, then switch back to A in the menu, now Switch to A Setting.
+	const std::string frequency = "#modulators-slots .modulator valuefield[data-key=frequency]";
+	REQUIRE(window.wait([&] { return window.elements(frequency).size() == 1; }));
+	window.click(frequency, 2);
+	window.type("9");
+	window.key("Enter");
+	CHECK(window.wait([&] { return modulator().at("parameters").at("frequency") == 9.0; }));
+	window.openFunctions();
+	REQUIRE(
+		window.wait([&] { return window.elements("#modulator-functions-menu menuitem[action=compare]").size() == 1; }));
+	CHECK(window.text("#modulator-functions-menu menuitem[action=compare]") == "Switch to A Setting");
+	window.click("#modulator-functions-menu menuitem[action=compare]");
+	CHECK(window.wait([&] { return modulator().at("settingsB") == false; }));
+	CHECK(window.wait([&] { return modulator().at("parameters").at("frequency") == 4.5; }));
+
+	// Apply Current Settings to A and B copies A's value to B (p. 1066).
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=applyCompare]");
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=compare]");
+	CHECK(window.wait([&] { return modulator().at("settingsB") == true; }));
+	CHECK(modulator().at("parameters").at("frequency") == 4.5);
+	window.openFunctions();
+	window.click("#modulator-functions-menu menuitem[action=openPanel]");
+	std::optional<ui::WindowId> panel;
+	REQUIRE(window.wait(
+		[&]
+		{
+			for (const ui::Window* each : window.app.shell().windows())
+				if (!window.app.ui().dom(each->id(), "#modulator-panel", 0).at("elements").empty())
+					panel = each->id();
+			return panel.has_value();
+		}));
+
+	// The control panel's toolbar switches and applies A/B settings as well (p. 1069).
+	const auto panelText = [&](const std::string& selector)
+	{
+		const Json found = window.app.ui().dom(panel, selector, 0).at("elements");
+		return found.size() == 1 ? found[0].value("text", std::string()) : std::string();
+	};
+	REQUIRE(window.wait([&] { return panelText("#modulator-switch-setting") == "Switch to A Setting"; }));
+	CHECK(panelText("#modulator-apply-compare") == "Apply Current Settings to A and B");
+	const auto clickPanel = [&](const std::string& selector)
+	{
+		window.app.ui().click(panel, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		window.step();
+	};
+	clickPanel("#modulator-switch-setting");
+	CHECK(window.wait([&] { return modulator().at("settingsB") == false; }));
+	CHECK(window.wait([&] { return panelText("#modulator-switch-setting") == "Switch to B Setting"; }));
+	window.call("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 6.5}}}});
+	clickPanel("#modulator-apply-compare");
+	REQUIRE(window.wait([&] { return modulator().at("parameters").at("frequency") == 6.5; }));
+	clickPanel("#modulator-switch-setting");
+	CHECK(window.wait([&] { return modulator().at("settingsB") == true; }));
+	CHECK(window.wait([&] { return modulator().at("parameters").at("frequency") == 6.5; }));
+}
+
 TEST_CASE("the Modulators window opens in a window of its own", "[ui]")
 {
 	Window window;

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
@@ -334,6 +335,10 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
+		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
+		std::shared_ptr<const BinauralFilters> binaural;
+		std::shared_ptr<BinauralState> binauralState;
 		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
 		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
@@ -525,6 +530,9 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
+		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
+		// when the filters have the same components and taps so that the convolution goes on without a gap.
+		std::shared_ptr<BinauralState> binauralState;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
 		// bus's first block, which takes the volume at once (#2950).

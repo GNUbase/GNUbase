@@ -63,6 +63,8 @@ namespace gnubase::test
 		UiApp(ui::Size size, std::filesystem::path resources);
 		// The same app startup pseudo-language option as --pseudo-localize.
 		UiApp(ui::Size size, bool pseudoLocalized);
+		// The same with the given MIDI backends and the pseudo-language option.
+		UiApp(ui::Size size, std::vector<std::unique_ptr<midi::Backend>> midiBackends, bool pseudoLocalized);
 
 		engine::Engine& engine() { return *m_engine; }
 		app::AppUi& appUi() { return *m_ui; }

@@ -32,13 +32,13 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   leaves `listening` false.
 - **Decoder** (`Panner::Decoder`, pp. 860–861). The decoder's settings `decoderHeadTracking` (default off),
   `decoderYaw`, `decoderPitch` and `decoderRoll` (degrees, default 0) are parameters of the channel strip (ids 102 to
-  105), saved with the project, undone and automated like its other settings. With `decoderHeadTracking` on, the
-  decoder turns the sound field by the head tracking orientation; off, by its yaw, pitch and roll, which the values
-  blend between while the switch glides. The turn comes after the flips and Front Focus and before decoding, so a
-  sector that Follow Head follows is in the room while the hearing turns. A setting that changes glides along its ramp
-  and an orientation the OSC server sends or a `headTracking` command sets glides over 5 ms, as the flips and the focus
-  matrix do. The turn and focus matrices start as identity, so a channel that starts decoding does not fade in from
-  silence.
+  105), saved with the project, undone and automated like its other settings. With `decoderHeadTracking` on, the decoder
+  turns the sound field by the head tracking orientation; off, by its yaw, pitch and roll, which the values blend
+  between while the switch glides. The turn comes after the flips and Front Focus and before decoding, so a sector that
+  Follow Head follows is in the room while the hearing turns, and with Headphones on it comes before the binaural
+  convolution too ([surround.md](surround.md)). A setting that changes glides along its ramp and an orientation the OSC
+  server sends or a `headTracking` command sets glides over 5 ms, as the flips and the focus matrix do. The turn and
+  focus matrices start as identity, so a channel that starts decoding does not fade in from silence.
 - **Follow Head.** With `decoderFollowHead` on, the Front Focus sector points where the listener faces, the direction
   that `ambisonicsHeadDirection(yaw, pitch, roll)` gives for the effective head angles: the head tracking orientation
   where `decoderHeadTracking` is on, the decoder's yaw, pitch and roll otherwise.
@@ -54,9 +54,8 @@ uses, and the UI keeps no head tracking state of its own.
 ## Not yet
 
 The Head Tracking window's manual controls and device list, tracking devices other than the OSC server (VR controllers
-and 3D mice), "Enable Head Tracking" for sending tracking data to a 360-degree video player, head-locked signals via
-the decoder's side-chain, binaural decoding with head-related transfer functions (built in and from SOFA files), and
-remote control of a 360-degree video player (pp. 862–869).
+and 3D mice), "Enable Head Tracking" for sending tracking data to a 360-degree video player, head-locked signals via the
+decoder's side-chain, and remote control of a 360-degree video player (pp. 862–869).
 
 ## Checks
 
@@ -64,7 +63,7 @@ remote control of a 360-degree video player (pp. 862–869).
   unrelated messages, quaternions with known turns (the IEM single angles against their quaternions, AmbiX and the
   Unity head turned right and looking down), `headTracking` commands with reset and recenter, the angles wrapping into
   range, and the OSC server over loopback UDP including recentering, resetting and switching the device off.
-- `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning
-  the sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw
-  change, head tracking change and Follow Head sector gliding while playing, exports staying unturned, the decoder's
-  parameter list, and its settings undone and saved.
+- `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning the
+  sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw change,
+  head tracking change and Follow Head sector gliding while playing, a yaw of 90 degrees turning a front source to one
+  ear with Headphones on, exports staying unturned, the decoder's parameter list, and its settings undone and saved.
