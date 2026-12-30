@@ -247,9 +247,10 @@ TEST_CASE("a file is replaced only by one that reached the disk", "[unit]")
 	// A temporary file that can be renamed but not flushed (#3287).
 #ifdef _WIN32
 	writeText(temporary, "unflushed");
-	fs::permissions(temporary, fs::perms::owner_write, fs::perm_options::remove); // flushing needs write access
+	const fs::perms write = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
+	fs::permissions(temporary, write, fs::perm_options::remove); // flushing needs write access
 	CHECK_THROWS_AS(files::replaceDurably(temporary, file), std::system_error);
-	fs::permissions(temporary, fs::perms::owner_write, fs::perm_options::add); // so that the folder can go
+	fs::permissions(temporary, write, fs::perm_options::add); // so that the folder can go
 	CHECK(readText(file) == "new");
 #elif defined(__linux__)
 	fs::create_symlink("/dev/null", temporary); // fsync refuses it
