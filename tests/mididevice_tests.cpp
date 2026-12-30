@@ -229,12 +229,16 @@ namespace
 		Inbox inbox;
 		CHECK_THROWS_AS(backend.openInput("no such port", inbox.receiver()), std::runtime_error);
 		CHECK_THROWS_AS(backend.openOutput("no such port"), std::runtime_error);
+		Inbox others; // what other programs send meanwhile
 		for (const PortInfo& port : ports)
 		{
+			// The loopbacks of the other tests running now, one of which is held exclusively.
+			if (port.name.rfind("GNUbase test", 0) == 0 && port.name != sendTo && port.name != receiveFrom)
+				continue;
 			INFO("port " << port.id);
 			try
 			{
-				const bool opened = port.input ? backend.openInput(port.id, inbox.receiver()) != nullptr
+				const bool opened = port.input ? backend.openInput(port.id, others.receiver()) != nullptr
 											   : backend.openOutput(port.id) != nullptr;
 				CHECK(opened);
 			}
@@ -841,7 +845,9 @@ TEST_CASE("every hardware MIDI backend keeps the port contract", "[.hardware]")
 	const size_t arrow = loopback.find('>');
 	const std::string sendTo = loopback.substr(0, arrow);
 	const std::string receiveFrom = arrow == std::string::npos ? loopback : loopback.substr(arrow + 1);
-	for (const std::unique_ptr<Backend>& backend : makeBackends())
+	int checked = 0;
+	// The system's backends too, which the test program leaves out otherwise (GNUBASE_NO_SYSTEM_MIDI).
+	for (const std::unique_ptr<Backend>& backend : makeBackends([](const char*) { return std::nullopt; }))
 	{
 		if (backend->name() == "dummy")
 			continue;
@@ -858,7 +864,9 @@ TEST_CASE("every hardware MIDI backend keeps the port contract", "[.hardware]")
 			}
 		}
 		checkContract(*backend, sendTo, receiveFrom);
+		++checked;
 	}
+	CHECK(checked > 0);
 }
 
 #ifdef _WIN32
@@ -1388,7 +1396,9 @@ TEST_CASE("the ALSA sequencer backend goes on after an input that can't be conne
 	snd_seq_port_subscribe_set_sender(held, &source);
 	snd_seq_port_subscribe_set_dest(held, &holder);
 	snd_seq_port_subscribe_set_exclusive(held, 1);
-	REQUIRE(snd_seq_subscribe_port(seq, held) >= 0);
+	// Refused while another program has the port open: some, as GNUbase itself, open every input that appears.
+	if (!eventually([&] { return snd_seq_subscribe_port(seq, held) >= 0; }))
+		SKIP("another program keeps the loopback's port open");
 
 	Inbox inbox;
 	CHECK_THROWS_AS(backend->openInput(id, inbox.receiver()), std::runtime_error);

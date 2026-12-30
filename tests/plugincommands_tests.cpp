@@ -695,6 +695,8 @@ TEST_CASE("plugin.set split routes a slot's stereo output to two mono channels",
 		Json{{"left", right.channel}, {"right", right.channel}});
 	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", stereo.channel}}}}),
 		ContainsSubstring("mono"));
+	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", Json::object()}}),
+		ContainsSubstring("left, right or both"));
 
 	// Off again with null.
 	run(client, "plugin.set", {{"slot", gain}, {"split", nullptr}});

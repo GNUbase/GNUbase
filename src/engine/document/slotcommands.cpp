@@ -509,6 +509,7 @@ namespace gnubase::engine
 				else
 				{
 					require(!isBus(project, slot.channel), "a slot on a bus can't split its output");
+					require(split.contains("left") || split.contains("right"), "split needs left, right or both");
 					require(slot.splitLeft != 0 || (split.contains("left") && split.contains("right")),
 						"slot " + std::to_string(slot.id) + "'s output isn't split: give both left and right");
 					const ObjectId left = split.value("left", slot.splitLeft);
