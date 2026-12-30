@@ -15,9 +15,11 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #ifdef _WIN32
@@ -431,4 +433,47 @@ TEST_CASE("the head tracking OSC server receives the orientation", "[integration
 	REQUIRE(sendUdp(port, oscMessage("/head_pose", {floatArg(50.0), floatArg(50.0), floatArg(50.0)})));
 	std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	CHECK(run(client, "headTracking.get") == before);
+}
+
+TEST_CASE("the OSC server announces the orientation it receives", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const int port = freeUdpPort();
+	REQUIRE(port > 0);
+	run(client, "settings.set", {{"values", {{"headTracking.device", "osc"}, {"headTracking.port", port}}}});
+	waitFor(client, [](const Json& state) { return state.at("listening") == true; });
+	Client watcher(engine);
+
+	const auto announced = [&watcher](double yaw)
+	{
+		const auto until = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (std::chrono::steady_clock::now() < until)
+		{
+			const std::optional<Message> message = watcher.wait(std::chrono::milliseconds(20));
+			if (!message)
+				continue;
+			const auto* event = std::get_if<Event>(&*message);
+			if (event != nullptr && event->name == "headTracking.changed" &&
+				std::abs(event->data.at("yaw").get<double>() - yaw) < 0.5)
+				return event->data;
+		}
+		return Json();
+	};
+
+	REQUIRE(sendUdp(port, oscMessage("/head_pose", {floatArg(10.0), floatArg(90.0), floatArg(-20.0)})));
+	waitFor(client, [](const Json& now) { return std::abs(now.at("yaw").get<double>() - 90.0) < 0.5; });
+	const Json changed = announced(90.0);
+	REQUIRE(changed.is_object());
+	CHECK(changed.at("device") == "osc");
+	CHECK(changed.at("port") == port);
+	CHECK(changed.at("listening") == true);
+	CHECK(changed.at("pitch") == Approx(10.0).margin(0.01));
+	CHECK(changed.at("roll") == Approx(-20.0).margin(0.01));
+
+	// A burst ends with the last orientation announced once the messages pause.
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(0.0), floatArg(10.0), floatArg(0.0)})));
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(0.0), floatArg(20.0), floatArg(0.0)})));
+	waitFor(client, [](const Json& now) { return std::abs(now.at("yaw").get<double>() - 20.0) < 0.5; });
+	CHECK(announced(20.0).is_object());
 }

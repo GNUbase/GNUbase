@@ -1,0 +1,192 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Head Tracking window (#190, docs/features/head-tracking.md, reference manual pp. 862-863): Studio > Head
+     Tracking (window.headTracking) opens it. Its Lua sets the orientation's yaw, pitch and roll, the tracking device
+     and the OSC server's port through headTracking.set, resets and recenters the orientation and follows
+     headTracking.changed. -->
+<rml>
+<head>
+	<title>Head Tracking</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#head-tracking
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 6dp;
+			padding: 10dp;
+		}
+
+		.head-tracking-row
+		{
+			display: flex;
+			align-items: center;
+			gap: 6dp;
+		}
+
+		.head-tracking-row > span
+		{
+			width: 100dp;
+			flex-shrink: 0;
+		}
+
+		.head-tracking-row > select, .head-tracking-row > valuefield
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			width: auto;
+		}
+
+		#head-tracking-message
+		{
+			flex-shrink: 0;
+			padding: 0 10dp 6dp 10dp;
+		}
+	</style>
+	<script>
+		HeadTracking = {}
+		local panel = HeadTracking
+		local filling = false
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function send(document, command, parameters)
+			local ok, result = pcall(command, parameters)
+			if panel.document == nil then return ok end
+			document:GetElementById("head-tracking-message").inner_rml = ok and "" or
+				'<span data-i18n-user="">' .. escape(result) .. "</span>"
+			return ok
+		end
+
+		local function show(document, state)
+			panel.state = state
+			filling = true
+			document:GetElementById("head-tracking-yaw"):SetAttribute("value", tostring(state.yaw))
+			document:GetElementById("head-tracking-pitch"):SetAttribute("value", tostring(state.pitch))
+			document:GetElementById("head-tracking-roll"):SetAttribute("value", tostring(state.roll))
+			document:GetElementById("head-tracking-port"):SetAttribute("value", tostring(state.port))
+			document:GetElementById("head-tracking-device"):SetAttribute("value", state.device)
+			local recenter = document:GetElementById("head-tracking-recenter")
+			local port = document:GetElementById("head-tracking-port")
+			if state.device == "osc" then
+				recenter:RemoveAttribute("disabled")
+				port:RemoveAttribute("disabled")
+			else
+				recenter:SetAttribute("disabled", "")
+				port:SetAttribute("disabled", "")
+			end
+			filling = false
+		end
+
+		function panel.change(document, event)
+			local control = event.current_element
+			if filling or event.target_element ~= control then return end
+			local state = panel.state or gnubase.headTracking.get()
+			local value = event.parameters.value
+			local axis = control:GetAttribute("axis")
+			if axis ~= nil then
+				local number = tonumber(value)
+				if number == nil then return end
+				if math.abs(number - (state[axis] or 0)) < 0.0001 then return end
+				send(document, gnubase.headTracking.set, {[axis] = number})
+			elseif control == document:GetElementById("head-tracking-port") then
+				local number = tonumber(value)
+				if number == nil then return end
+				number = math.floor(number + 0.5)
+				if number == state.port then return end
+				send(document, gnubase.headTracking.set, {port = number})
+			elseif control == document:GetElementById("head-tracking-device") then
+				if value == state.device then return end
+				send(document, gnubase.headTracking.set, {device = value})
+			end
+		end
+
+		function panel.reset(document)
+			send(document, gnubase.headTracking.reset)
+		end
+
+		function panel.recenter(document)
+			send(document, gnubase.headTracking.recenter)
+		end
+
+		local function follow(event)
+			if panel.document ~= nil then show(panel.document, event.data) end
+		end
+
+		function panel.load(document)
+			panel.document = document
+			local degrees = gnubase.ui.translate{id = "headTracking.degrees"}
+			document:GetElementById("head-tracking-yaw"):SetAttribute("unit", degrees)
+			document:GetElementById("head-tracking-pitch"):SetAttribute("unit", degrees)
+			document:GetElementById("head-tracking-roll"):SetAttribute("unit", degrees)
+			gnubase.on("headTracking.changed", follow)
+			show(document, gnubase.headTracking.get())
+		end
+
+		function panel.close()
+			if panel.document == nil then return end
+			panel.document = nil
+			gnubase.off("headTracking.changed", follow)
+		end
+	</script>
+</head>
+<body class="panel-window" data-i18n-help="help.dialog.headTracking" help-link="head-tracking.md"
+	data-i18n-document-title="headTracking.title" onload="HeadTracking.load(document)"
+	onunload="HeadTracking.close()">
+	<div id="head-tracking">
+		<div class="head-tracking-row">
+			<span data-i18n="headTracking.yaw">Yaw</span>
+			<valuefield id="head-tracking-yaw" axis="yaw" min="-180" max="180" default="0" step="1" decimals="1" unit="°"
+				value="0" data-i18n-title="headTracking.yaw" data-i18n-help="help.headTracking.yaw"
+				onchange="HeadTracking.change(document, event)"/>
+		</div>
+		<div class="head-tracking-row">
+			<span data-i18n="headTracking.pitch">Pitch</span>
+			<valuefield id="head-tracking-pitch" axis="pitch" min="-180" max="180" default="0" step="1" decimals="1"
+				unit="°" value="0" data-i18n-title="headTracking.pitch" data-i18n-help="help.headTracking.pitch"
+				onchange="HeadTracking.change(document, event)"/>
+		</div>
+		<div class="head-tracking-row">
+			<span data-i18n="headTracking.roll">Roll</span>
+			<valuefield id="head-tracking-roll" axis="roll" min="-180" max="180" default="0" step="1" decimals="1"
+				unit="°" value="0" data-i18n-title="headTracking.roll" data-i18n-help="help.headTracking.roll"
+				onchange="HeadTracking.change(document, event)"/>
+		</div>
+		<div class="head-tracking-row">
+			<button id="head-tracking-reset" data-i18n="headTracking.reset" data-i18n-title="headTracking.reset"
+				data-i18n-help="help.headTracking.reset" onclick="HeadTracking.reset(document)">Reset</button>
+			<button id="head-tracking-recenter" data-i18n="headTracking.recenter" data-i18n-title="headTracking.recenter"
+				data-i18n-help="help.headTracking.recenter" onclick="HeadTracking.recenter(document)">Recenter</button>
+		</div>
+		<div class="head-tracking-row">
+			<span data-i18n="headTracking.device">Tracking Device</span>
+			<select id="head-tracking-device" data-i18n-title="headTracking.device"
+				data-i18n-help="help.headTracking.device" onchange="HeadTracking.change(document, event)">
+				<option value="none" data-i18n="headTracking.deviceNone">None</option>
+				<option value="osc" data-i18n="headTracking.deviceOsc">OSC Server</option>
+			</select>
+		</div>
+		<div class="head-tracking-row">
+			<span data-i18n="headTracking.port">Port</span>
+			<valuefield id="head-tracking-port" min="1" max="65535" default="7000" step="1" decimals="0" value="7000"
+				data-i18n-title="headTracking.port" data-i18n-help="help.headTracking.port"
+				onchange="HeadTracking.change(document, event)"/>
+		</div>
+	</div>
+	<div id="head-tracking-message"/>
+</body>
+</rml>

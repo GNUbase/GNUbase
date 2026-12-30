@@ -29,7 +29,8 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   left-handed; the engine converts them to Ambisonics' axes (x to the front, y to the left, z up) and turns the sound
   field accordingly. The IEM single angles agree with its quaternions: a positive roll raises the left side, which is a
   head tilted to the left. Unrelated and damaged messages change nothing. A port that cannot be opened is logged and
-  leaves `listening` false.
+  leaves `listening` false. An orientation that a message changes is announced as `headTracking.changed` at most every
+  50 ms, with the last change following a pause, so the Head Tracking window shows it while it arrives.
 - **Decoder** (`Panner::Decoder`, pp. 860–861). The decoder's settings `decoderHeadTracking` (default off),
   `decoderYaw`, `decoderPitch` and `decoderRoll` (degrees, default 0) are parameters of the channel strip (ids 102 to
   105), saved with the project, undone and automated like its other settings. With `decoderHeadTracking` on, the decoder
@@ -48,21 +49,29 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
 
 ## In the app
 
-The Head Tracking window (Studio > Head Tracking, pp. 862–863) is not built yet; the engine commands above are what it
-uses, and the UI keeps no head tracking state of its own.
+- **Head Tracking window** (`resources/ui/head-tracking.rml`, pp. 862–863): Studio > Head Tracking
+  (`window.headTracking`) opens or closes it, in a window of its own that workspaces keep. Yaw, Pitch and Roll set the
+  orientation in degrees through `headTracking.set` and follow the changes as the OSC server receives them; Reset and
+  Recenter run `headTracking.reset` and `headTracking.recenter`. Tracking Device chooses None or OSC Server, and Port
+  sets the OSC server's UDP port, enabled along with Recenter while OSC Server is chosen. The window keeps no head
+  tracking state of its own.
 
 ## Not yet
 
-The Head Tracking window's manual controls and device list, tracking devices other than the OSC server (VR controllers
-and 3D mice), "Enable Head Tracking" for sending tracking data to a 360-degree video player, head-locked signals via the
-decoder's side-chain, and remote control of a 360-degree video player (pp. 862–869).
+Tracking devices other than the OSC server (VR controllers and 3D mice) and the window's Rescan Connected Devices,
+Keep Inactive Devices Initialized and Enable Head Tracking for sending tracking data to a 360-degree video player;
+head-locked signals via the decoder's side-chain, and remote control of a 360-degree video player (pp. 862–869).
 
 ## Checks
 
 - `tests/headtracking_tests.cpp`: the OSC head tracking message formats and the IEM single angles, damaged and
   unrelated messages, quaternions with known turns (the IEM single angles against their quaternions, AmbiX and the
   Unity head turned right and looking down), `headTracking` commands with reset and recenter, the angles wrapping into
-  range, and the OSC server over loopback UDP including recentering, resetting and switching the device off.
+  range, and the OSC server over loopback UDP including recentering, resetting and switching the device off, and the
+  `headTracking.changed` events the server announces.
+- `tests/headtracking_ui_tests.cpp`: Studio > Head Tracking opens and closes the window; its yaw, pitch and roll
+  fields, Reset and Recenter, tracking device choice and port; the OSC server's changes arriving in the window, the
+  controls disabled without a device, and the window in pseudo mode.
 - `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning the
   sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw change,
   head tracking change and Follow Head sector gliding while playing, a yaw of 90 degrees turning a front source to one

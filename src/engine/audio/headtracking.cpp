@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -34,6 +35,8 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr double g_pi = 3.14159265358979323846;
+		// How often the receiver thread announces an orientation it received, with the last one following a pause.
+		constexpr std::chrono::milliseconds g_announceInterval{50};
 
 #ifdef _WIN32
 		using Socket = SOCKET;
@@ -250,6 +253,8 @@ namespace gnubase::engine
 
 		void startListener()
 		{
+			pending = false;
+			lastAnnounce = {};
 #ifdef _WIN32
 			if (!winsock)
 			{
@@ -327,7 +332,10 @@ namespace gnubase::engine
 				const int ready = ::select(socket + 1, &readable, nullptr, nullptr, &timeout);
 #endif
 				if (ready <= 0)
+				{
+					announce();
 					continue;
+				}
 				sockaddr_in from{};
 #ifdef _WIN32
 				int fromLength = sizeof(from);
@@ -348,14 +356,34 @@ namespace gnubase::engine
 				rawRoll.load(std::memory_order_relaxed)};
 			if (!parseHeadTrackingOsc(data, size, raw))
 				return;
+			const double nextYaw = normalizeAngle(raw.yaw - centerYaw.load(std::memory_order_relaxed));
+			const double nextPitch = normalizeAngle(raw.pitch - centerPitch.load(std::memory_order_relaxed));
+			const double nextRoll = normalizeAngle(raw.roll - centerRoll.load(std::memory_order_relaxed));
+			const bool changed = nextYaw != yaw.load(std::memory_order_relaxed) ||
+				nextPitch != pitch.load(std::memory_order_relaxed) || nextRoll != roll.load(std::memory_order_relaxed);
 			rawYaw.store(raw.yaw, std::memory_order_relaxed);
 			rawPitch.store(raw.pitch, std::memory_order_relaxed);
 			rawRoll.store(raw.roll, std::memory_order_relaxed);
-			yaw.store(normalizeAngle(raw.yaw - centerYaw.load(std::memory_order_relaxed)), std::memory_order_relaxed);
-			pitch.store(
-				normalizeAngle(raw.pitch - centerPitch.load(std::memory_order_relaxed)), std::memory_order_relaxed);
-			roll.store(
-				normalizeAngle(raw.roll - centerRoll.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+			yaw.store(nextYaw, std::memory_order_relaxed);
+			pitch.store(nextPitch, std::memory_order_relaxed);
+			roll.store(nextRoll, std::memory_order_relaxed);
+			if (changed)
+				pending = true;
+			announce();
+		}
+
+		// Announces the received orientation at most every g_announceInterval and the last one once the messages
+		// pause. Only the receiver thread calls it.
+		void announce()
+		{
+			if (!pending || engine == nullptr)
+				return;
+			const auto now = std::chrono::steady_clock::now();
+			if (lastAnnounce.time_since_epoch().count() != 0 && now - lastAnnounce < g_announceInterval)
+				return;
+			lastAnnounce = now;
+			pending = false;
+			engine->broadcast("headTracking.changed", status());
 		}
 
 		void reset() noexcept
@@ -401,6 +429,8 @@ namespace gnubase::engine
 		std::atomic<double> centerYaw{0.0};
 		std::atomic<double> centerPitch{0.0};
 		std::atomic<double> centerRoll{0.0};
+		bool pending = false; // the receiver thread has an orientation that hasn't been announced
+		std::chrono::steady_clock::time_point lastAnnounce{};
 	};
 
 	HeadTracking::HeadTracking(const settings::Store& settings) : m_impl(std::make_unique<Impl>(settings))
