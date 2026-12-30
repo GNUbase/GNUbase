@@ -430,7 +430,7 @@ namespace gnubase::engine
 		std::atomic<double> centerPitch{0.0};
 		std::atomic<double> centerRoll{0.0};
 		bool pending = false; // the receiver thread has an orientation that hasn't been announced
-		std::chrono::steady_clock::time_point lastAnnounce{};
+		std::chrono::steady_clock::time_point lastAnnounce;
 	};
 
 	HeadTracking::HeadTracking(const settings::Store& settings) : m_impl(std::make_unique<Impl>(settings))
