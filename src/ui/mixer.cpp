@@ -3496,7 +3496,10 @@ namespace gnubase::ui
 			const bool surround =
 				format && destination && engine::sendPannerFor(*format, *destination) == engine::Panner::Surround;
 			// Only the sends that have the surround panner have a view: a strip has 24 sends, and a view many parts.
-			Rml::Element* shown = row->QuerySelector("panner");
+			// It is the row's last part, so that a drag's updates needn't search each row.
+			Rml::Element* shown = row->GetLastChild();
+			if (shown != nullptr && shown->GetTagName() != "panner")
+				shown = nullptr;
 			if (!surround)
 			{
 				if (shown != nullptr)

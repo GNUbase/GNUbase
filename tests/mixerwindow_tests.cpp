@@ -7415,6 +7415,7 @@ TEST_CASE("a send into a surround channel has the surround panner's miniature an
 	REQUIRE(app.waitUntil([&] { return speakersShown(app, panner, 6); }));
 	CHECK(element(app, panner, "#panner-track").at("text") == "Guitar");
 	CHECK(element(app, panner, "#panner-send").at("text") == "Send 2");
+	CHECK(elements(app, panner, ".panner-parameter .label").at(0).at("box").at("width").get<int>() > 20); // its text
 	CHECK(!element(app, panner, ".panner-linked").at("visible").get<bool>());
 	CHECK(!element(app, panner, "#panner-bypass").at("visible").get<bool>());
 	click(app, panner, "#panner-top .panner-speaker[speaker=Rs]");
