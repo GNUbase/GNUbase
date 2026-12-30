@@ -5527,11 +5527,6 @@ namespace
 
 	Drag drag(test::UiApp& app, Window window, const std::string& selector, int moves, Gesture gesture = Gesture::Drag)
 	{
-#ifdef GNUBASE_SANITIZED
-		// Long gestures took 250 to 300 s of ctest's 300 s under tsan: 20 moves make the same zigzag and end at the
-		// same offset, so every assertion sees the same end state.
-		moves = std::min(moves, 20);
-#endif
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
@@ -5630,7 +5625,7 @@ namespace
 	// (#1881): the views take channel.changed instead, and read only after other changes. The test cases below drag in
 	// a project of 18 tracks, with the project window, the inspector and the mixer open. Each gesture has a test case
 	// of its own, since each starts the app: all five in one took 170 to 300 s under tsan, and ctest stops a test at
-	// 300 s.
+	// 300 s. 20 moves are enough to see a read per move: 100 took up to 54 s in CI, and over 300 s in a Debug build.
 	struct DragFixture
 	{
 		DragFixture() : app({1024, 600}), display(app.appUi().showProject())
@@ -5667,7 +5662,7 @@ namespace
 TEST_CASE("a fader drag follows the mouse without reading the project, in one undo step", "[ui]")
 {
 	DragFixture f;
-	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	const Drag dragged = drag(f.app, f.window, f.fader, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < 0.0);
@@ -5697,7 +5692,7 @@ TEST_CASE("a fader drag with the MIDI Remote tab open reads the project at most 
 	DragFixture f;
 	f.app.appUi().docking().open("midiRemote");
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("midiRemote"); }));
-	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	const Drag dragged = drag(f.app, f.window, f.fader, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < 0.0);
@@ -5709,7 +5704,7 @@ TEST_CASE(
 	"a drag of the inspector's volume field follows the mouse without reading the project, in one undo step", "[ui]")
 {
 	DragFixture f;
-	const Drag dragged = drag(f.app, f.main, f.field, 100);
+	const Drag dragged = drag(f.app, f.main, f.field, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value != 0.0);
@@ -5723,7 +5718,7 @@ TEST_CASE("a panner drag follows the mouse without reading the project, in one u
 {
 	DragFixture f;
 	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
-	const Drag dragged = drag(f.app, f.window, pan, 100);
+	const Drag dragged = drag(f.app, f.window, pan, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value != 0.0);
@@ -5739,7 +5734,7 @@ TEST_CASE("wheel turns on a panner follow the mouse without reading the project,
 	// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
 	DragFixture f;
 	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
-	const Drag turned = drag(f.app, f.window, pan, 30, Gesture::Wheel);
+	const Drag turned = drag(f.app, f.window, pan, 20, Gesture::Wheel);
 	CHECK(turned.reads <= 1);
 	CHECK(turned.queries <= 2);
 	CHECK(turned.value < 0.0);
@@ -5756,7 +5751,7 @@ TEST_CASE("a send level drag follows the mouse without reading the project, in o
 	showSection(f.app, f.window, f.guitar.channel, "sends");
 	const std::string knob = strip(f.guitar.channel) + " [param=\"sends.1.level\"]";
 	const double before = valueOf(f.app, f.window, knob);
-	const Drag dragged = drag(f.app, f.window, knob, 100);
+	const Drag dragged = drag(f.app, f.window, knob, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < before);
@@ -7379,7 +7374,7 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	click(app, window, link);
 	REQUIRE(app.waitUntil([&] { return !element(app, window, pan).at("attributes").contains("disabled"); }));
 	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
-	const Drag moved = drag(app, window, pan, 80);
+	const Drag moved = drag(app, window, pan, 20);
 	CHECK(moved.value < 0.5);
 	CHECK(moved.reads <= 1);
 	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
