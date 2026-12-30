@@ -107,7 +107,7 @@ namespace gnubase::ui
 		// Whether the element is one that the keys type into, whose keys the layout's cursor keys leave alone.
 		bool typing(const Rml::Element& element)
 		{
-			const Rml::String tag = element.GetTagName();
+			const Rml::String& tag = element.GetTagName();
 			return tag == "input" || tag == "select" || tag == "textarea";
 		}
 	}
@@ -494,16 +494,22 @@ namespace gnubase::ui
 		if (&source == &target)
 			return;
 		if (copy)
+		{
 			target = source;
+		}
 		else if (swap)
+		{
 			std::swap(source, target);
+		}
 		else if (unassigned(target))
 		{
 			target = source;
 			source = emptyCell();
 		}
 		else
+		{
 			return;
+		}
 		++m_edits;
 		showCells();
 		showInspector();
@@ -535,12 +541,10 @@ namespace gnubase::ui
 
 	bool RemoteControlEditorWindow::unassigned(const Json& cell)
 	{
-		if (!cell.at("knob").at("parameter").is_null())
-			return false;
-		for (const Json& each : cell.at("switches"))
-			if (!each.at("parameter").is_null())
-				return false;
-		return true;
+		const Json& switches = cell.at("switches");
+		return cell.at("knob").at("parameter").is_null() &&
+			std::all_of(
+				switches.begin(), switches.end(), [](const Json& each) { return each.at("parameter").is_null(); });
 	}
 
 	Json RemoteControlEditorWindow::emptyCell()
