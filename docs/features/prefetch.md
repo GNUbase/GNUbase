@@ -29,8 +29,9 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   which its clips are lined up; or while meters measure the input (`meter.position`). A PFL listen node or an event
   connection out of a chain keeps its channel in the device's block too. Fader, send and strip changes are heard as
   late as the chain is ahead, and its fader's automation events, also those of a moved fader or the mute button,
-  travel with the audio. Automation in a write mode doesn't keep a channel there yet, so moves that a plugin makes
-  itself while its editor is closed are recorded early by what the chain is ahead. `midi.inject`'s notes, MIDI thru
+  travel with the audio. A chain's meters measure it when it processes it, up to the latency early. Automation in a
+  write mode doesn't keep a channel there yet, so moves that a plugin makes itself while its editor is closed are
+  recorded early by what the chain is ahead. `midi.inject`'s notes, MIDI thru
   and the keys and pedals MIDI thru holds reach a sequencer through a lock-free queue that the thread processing its
   block empties at the start, after clearing its input; an injected note into a track that runs ahead is heard as
   late as the chain is ahead while playback runs, on time while it stands, and the keys and pedals MIDI thru holds
