@@ -172,6 +172,21 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   goes to the other selected channels, as `panBypass` does. It is document state: it undoes with its channel and
   saves with the project.
 
+- **Control Room panel** (pp. 520, 524–528). The control room in the project window's right zone
+  (`src/ui/controlroompanel.h`, `resources/styles/control-room-panel.rcss`), which the UI command
+  `window.controlRoomPanel` shows as the right zone's active tab with the zone: the reference opens it there with
+  Show/Hide Right Zone as well as in the mixers' right zones, which the mixers have no zone for yet. A section per
+  channel that plays something, the control room channel first, with its controls named as the window's, by `room-type`,
+  `room-number` and `room-field`, so that a test finds them the same way: On, Dim, Listen and Click, its source with its
+  signal indicator, lit from `controlRoom.meters`, its level, the monitor it plays on when the control room has
+  monitors, and its signal meter, which shows its loudest channel. A Channels section displays the speakers of the main
+  mix (p. 524, `[speaker=L]` and so on, from the bus that is the main mix, followed as busses change) with the section's
+  solo switches, off for the speakers the main mix lacks, as in the window. Then the phones and a section per cue mix of
+  the project, with their On, Listen and Click, their source and their level. The switches, sources and levels send
+  `controlRoom.set` or `controlRoom.setChannel`, a level's steps without saving them and its last one saving them when
+  the drag ends (p. 527); a refused change shows its message at the panel's bottom. The panel follows
+  `controlRoom.changed` as well as the cue mixes, busses and settings that come and go, so what another client changes
+  shows there too. Disabled, its sections make way for Enable Control Room, which enables it.
 - **Functions menu** (p. 462). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per cue
   mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or its click's pan in
   the cue value dialog (`controlRoom.setChannel` `level` or `clickPan`, the only pan p. 524 gives a cue channel).
@@ -199,9 +214,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 ## Not yet
 
 Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), the Control Room in
-the right zones of the mixer and the project window (p. 520), recording an external input or the talkback as a track's
-input (p. 522), cue send automation, the LFE low-pass filter and Lt/Rt encoding of a downmix preset (p. 835), and the
-display of the speakers (p. 524).
+the mixers' right zones, which their windows have no zone for yet (p. 520), recording an external input or the talkback
+as a track's input (p. 522), cue send automation, and the LFE low-pass filter and Lt/Rt encoding of a downmix preset
+(p. 835).
 
 ## Checks
 
@@ -232,7 +247,10 @@ display of the speakers (p. 524).
   speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
   selected monitor's levels and output configuration without changing the monitor's own format or ports, with its side
   and top levels, and its preset selector with Add and Remove, which add a selected preset and remove one, off for a
-  monitor's last.
+  monitor's last; and the Control Room panel in the right zone, which the key command shows there: the speakers of a
+  stereo main mix with the switches for the ones it lacks off, a 5.1 main mix with all of them, its solo, the control
+  room channel's switches, source, level and the level saved when its drag ends, the phones' switch, the cue channel's
+  level, another client's change, and the Enable Control Room button on the disabled panel.
   `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and

@@ -38,6 +38,8 @@ add_library(gnubase-ui STATIC
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
+	controlroompanel.cpp
+	controlroompanel.h
 	controllerlanes.cpp
 	controllerlanes.h
 	controllernames.cpp

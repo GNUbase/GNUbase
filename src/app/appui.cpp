@@ -7,6 +7,7 @@
 #include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
+#include "ui/controlroompanel.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
@@ -247,7 +248,7 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
 			{"channel", "panel.channel", "channel"},
 			{"inspector", "panel.inspector", "left"},
 			{"visibility", "panel.visibility", "left"},
@@ -255,6 +256,7 @@ namespace gnubase::app
 			{"editor", "panel.editor", "lower"},
 			{"meter", "panel.meter", "right"},
 			{"automation", "panel.automation", "right"},
+			{"controlRoomPanel", "panel.controlRoom", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -1643,6 +1645,10 @@ namespace gnubase::app
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, m_strings, element); };
 			else if (added.id == "automation")
 				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
+			// The control room in the right zone (reference manual p. 520, docs/features/control-room.md).
+			else if (added.id == "controlRoomPanel")
+				added.create = [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); };
 			m_docking.add(std::move(added));
 		}
 		addInstruments();
@@ -1846,6 +1852,11 @@ namespace gnubase::app
 		m_keys.add({"window.automation", "Shows the automation panel.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("automation"); }});
 		m_keys.bind({"F6", "window.automation"});
+		m_keys.add({"window.controlRoomPanel",
+			"Shows the control room in the project window's right zone: its channels' switches, sources and levels, "
+			"and "
+			"the speakers of the main mix.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("controlRoomPanel"); }});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});
 		m_keys.bind({"Mod+P", "window.pool"});
