@@ -4,11 +4,13 @@
 // opening an event in the sample editor. tests/audioparteditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/audioparteditor.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
 #include "ui/midieditor.h"
+#include "ui/pseudolocale.h"
 #include "ui/timeformat.h"
 #include "uiapp.h"
 
@@ -57,7 +59,8 @@ namespace
 	// sixteenths are an eighth of a second.
 	struct Fixture
 	{
-		explicit Fixture(ui::Size size = {1200, 800}) : app(size), display(app.appUi().showProject())
+		explicit Fixture(ui::Size size = {1200, 800}, bool pseudoLocalized = false)
+			: app(size, pseudoLocalized), display(app.appUi().showProject())
 		{
 			app.engine().setCommandRanHook(
 				[this](const std::string& command)
@@ -131,6 +134,42 @@ namespace
 
 		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
 
+		std::string text(const std::string& selector) { return elements(selector).at(0).value("text", ""); }
+
+		std::string attribute(const std::string& selector, const std::string& name)
+		{
+			return elements(selector).at(0).at("attributes").value(name, "");
+		}
+
+		// The element and everything below it come from the string table (#52): no plain English words and no unknown
+		// ids, in visible text, tooltips and drop-down options, except what is marked data-i18n-user. The keys that key
+		// commands show beside a menu item stay as they are.
+		void audit(const std::string& selector)
+		{
+			const Json found = app.ui().dom(window, selector, 32).at("elements");
+			REQUIRE(found.size() == 1);
+			Json shown = found.at(0);
+			reveal(shown);
+			INFO(selector << ": " << shown.dump());
+			CHECK(test::translatedTree(shown));
+		}
+
+	private:
+		static void reveal(Json& node)
+		{
+			if (!node.is_object())
+				return;
+			if (node.contains("visible"))
+				node["visible"] = true;
+			const Json classes = node.value("classes", Json::array());
+			if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+				node["attributes"]["data-i18n-user"] = "";
+			if (const auto children = node.find("children"); children != node.end())
+				for (Json& child : *children)
+					reveal(child);
+		}
+
+	public:
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
 
 		std::string value(const std::string& field)
@@ -5195,4 +5234,44 @@ TEST_CASE(
 		}));
 	const Json point = f.event(f.first).at("volumeCurve").at(0);
 	CHECK(std::abs(point.at("volume").get<double>() - 6.0) < 0.05);
+}
+
+TEST_CASE(
+	"the audio part editor's toolbar, info line, sections and menus take their text from the string table", "[ui]")
+{
+	Fixture f({1200, 800}, true);
+	const auto pseudo = [](const char* text) { return ui::pseudoLocalize(text); };
+	f.open();
+
+	// The toolbar: the tools with their titles and labels, the section buttons and the nudge buttons.
+	f.audit(".audio-part-editor-toolbar");
+	CHECK(f.attribute(".ape-tool[ape-tool=objectSelection]", "title") == pseudo("Object Selection"));
+	CHECK(f.text(".ape-tool[ape-tool=objectSelection]") == pseudo("Select"));
+	CHECK(f.text(".ape-tool[ape-tool=timeWarp]") == pseudo("Time Warp"));
+	f.audit(".ape-nudge-buttons");
+	CHECK(f.attribute(".ape-nudge[ape-nudge=startLeft]", "title") == pseudo("Nudge Start Left"));
+	CHECK(f.text(".ape-nudge[ape-nudge=startLeft]") == pseudo("Start <"));
+
+	// The info line: its fields' labels, and the line's own message with nothing selected.
+	f.audit(".ape-info");
+	CHECK(f.text(".ape-info .info-label") == pseudo("Start"));
+	CHECK(f.text(".ape-info .info-empty") == pseudo("No Object Selected"));
+
+	// The setup panes of the toolbar and the info line, in the same document.
+	f.audit("#ape-toolbar-setup-window");
+	f.audit("#ape-info-setup-window");
+
+	// The menus that the editor builds: the nudge settings with its formats and steps, the sizing modes, the solo
+	// mode, the warp modes, the snap types, the grid types, the ruler formats and the toolbox.
+	for (const char* menu :
+		{"#ape-nudge-settings-window", "#ape-sizing-window", "#ape-solo-mode-window", "#ape-time-warp-menu-window",
+			"#ape-snap-type-window", "#ape-grid-type-window", "#ape-ruler-format-window", "#ape-toolbox"})
+		f.audit(menu);
+	CHECK(f.text("#ape-nudge-settings-window [ape-nudge-link=grid]") == pseudo("Link to Grid"));
+	CHECK(f.text("#ape-nudge-settings-window [ape-nudge-grid=1ms]") == pseudo("1 ms"));
+	CHECK(f.text("#ape-nudge-settings-window [ape-nudge-format=samples]") == pseudo("Samples"));
+	CHECK(f.text("#ape-sizing-window [ape-sizing=moveContents]") == pseudo("Sizing Moves Contents"));
+	CHECK(f.text("#ape-solo-mode-window [ape-solo-mode=editingMode]") == pseudo("Solo follows 'Part Editing Mode'"));
+	CHECK(f.text("#ape-ruler-format-window [ape-format=timecode]") == pseudo("Timecode"));
+	CHECK(f.text("#ape-toolbar-setup-window [setup-section=color]") == pseudo("Color"));
 }

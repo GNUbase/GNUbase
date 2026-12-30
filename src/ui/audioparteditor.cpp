@@ -57,10 +57,13 @@ namespace gnubase::ui
 			{AudioPartTool::TimeWarp, "timeWarp"},
 			{AudioPartTool::Play, "play"},
 		}};
-		constexpr std::array<const char*, 12> g_toolTitles = {"Object Selection", "Range Selection", "Draw", "Erase",
-			"Split", "Glue", "Mute", "Zoom", "Comp", "Scrub", "Time Warp", "Play"};
-		constexpr std::array<const char*, 12> g_toolLabels = {
-			"Select", "Range", "Draw", "Erase", "Split", "Glue", "Mute", "Zoom", "Comp", "Scrub", "Time Warp", "Play"};
+		// The tools' titles and the labels that the toolbar's buttons show, with the table ids of both.
+		constexpr std::array<const char*, 12> g_toolTitleIds = {"toolbar.objectSelection", "toolbar.rangeSelection",
+			"toolbar.draw", "toolbar.erase", "toolbar.split", "toolbar.glue", "toolbar.mute", "toolbar.zoom",
+			"toolbar.comp", "playMode.scrub", "toolbar.timeWarp", "playMode.play"};
+		constexpr std::array<const char*, 12> g_toolLabelIds = {"menu.edit.select", "menu.edit.range", "toolbar.draw",
+			"toolbar.erase", "toolbar.split", "toolbar.glue", "toolbar.mute", "toolbar.zoom", "toolbar.comp",
+			"playMode.scrub", "toolbar.timeWarp", "playMode.play"};
 		constexpr std::array<const char*, 12> g_toolIcons = {"tool-pointer", "tool-range", "tool-draw", "tool-erase",
 			"tool-split", "tool-glue", "tool-mute", "tool-zoom", "tool-comp", "", "tool-timewarp", "tool-audition"};
 		constexpr std::array<const char*, 3> g_warpModes = {"warpGrid", "warpGridFollow", "freeWarp"};
@@ -75,17 +78,22 @@ namespace gnubase::ui
 			const char* title;
 			const char* command;
 		};
-		constexpr std::array<Nudge, 6> g_nudges = {{{"startLeft", "Nudge Start Left", "edit.nudgeStartLeft"},
-			{"startRight", "Nudge Start Right", "edit.nudgeStartRight"}, {"left", "Move Left", "edit.nudgeLeft"},
-			{"right", "Move Right", "edit.nudgeRight"}, {"endLeft", "Nudge End Left", "edit.nudgeEndLeft"},
-			{"endRight", "Nudge End Right", "edit.nudgeEndRight"}}};
-		constexpr std::array<const char*, 6> g_nudgeLabels = {
-			"Start &lt;", "Start &gt;", "&lt;", "&gt;", "End &lt;", "End &gt;"};
-		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "Bar"}, {"beat", "Beat"},
-			{"quantize", "Use Quantize"}, {"1ms", "1 ms"}, {"10ms", "10 ms"}, {"100ms", "100 ms"},
-			{"1000ms", "1000 ms"}, {"subframe", "Subframe"}, {"quarterFrame", "1/4 Frame"}, {"halfFrame", "1/2 Frame"},
-			{"frame", "1 Frame"}, {"twoFrames", "2 Frames"}, {"second", "1 Second"}, {"1sample", "1 Sample"},
-			{"10samples", "10 Samples"}, {"100samples", "100 Samples"}, {"44100samples", "44100 Samples"}}};
+		constexpr std::array<Nudge, 6> g_nudges = {{{"startLeft", "toolbar.nudgeStartLeft", "edit.nudgeStartLeft"},
+			{"startRight", "toolbar.nudgeStartRight", "edit.nudgeStartRight"},
+			{"left", "toolbar.moveLeft", "edit.nudgeLeft"}, {"right", "toolbar.moveRight", "edit.nudgeRight"},
+			{"endLeft", "toolbar.nudgeEndLeft", "edit.nudgeEndLeft"},
+			{"endRight", "toolbar.nudgeEndRight", "edit.nudgeEndRight"}}};
+		constexpr std::array<const char*, 6> g_nudgeLabelIds = {"audioPartEditor.nudgeStartLeft",
+			"audioPartEditor.nudgeStartRight", "audioPartEditor.nudgeLeft", "audioPartEditor.nudgeRight",
+			"audioPartEditor.nudgeEndLeft", "audioPartEditor.nudgeEndRight"};
+		constexpr std::array<std::pair<const char*, const char*>, 17> g_nudgeSteps = {{{"bar", "gridType.bar"},
+			{"beat", "gridType.beat"}, {"quantize", "gridType.quantize"}, {"1ms", "nudgeStep.ms1"},
+			{"10ms", "nudgeStep.ms10"}, {"100ms", "nudgeStep.ms100"}, {"1000ms", "nudgeStep.ms1000"},
+			{"subframe", "gridType.subframe"}, {"quarterFrame", "gridType.quarterFrame"},
+			{"halfFrame", "gridType.halfFrame"}, {"frame", "gridType.frame"}, {"twoFrames", "gridType.twoFrames"},
+			{"second", "gridType.second"}, {"1sample", "gridType.1sample"}, {"10samples", "gridType.10samples"},
+			{"100samples", "gridType.100samples"}, {"44100samples", "gridType.44100samples"}}};
+
 		// The Snap Type menu's items (p. 696), as snap.set's type names them.
 		constexpr std::array<const char*, 8> g_snapTypeItems = {{
 			R"(<menuitem ape-snap-type="grid" data-i18n="snapType.grid">Grid</menuitem>)",
@@ -223,76 +231,84 @@ namespace gnubase::ui
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
 		root.SetAttribute("sizing", m_sizingMode);
+		// The toolbar's, the info line's and the menus' text comes from the string table: what is built here is
+		// looked up as it is built, and the markup below carries the ids of its own text in data-i18n and
+		// data-i18n-title attributes, which ui::localize translates once it is in place.
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			tools += std::string(R"(<button class="ape-tool" ape-tool=")") + g_tools[i].second + R"(" title=")" +
-				g_toolTitles[i] + R"(">)" + g_toolLabels[i] + "</button>";
+				text(g_toolTitleIds[i]) + R"(">)" + text(g_toolLabelIds[i]) + "</button>";
 		std::string info;
 		std::string nudges;
 		for (size_t i = 0; i < g_nudges.size(); ++i)
 			nudges += std::string(R"(<button class="ape-nudge" ape-nudge=")") + g_nudges[i].action + R"(" command=")" +
-				g_nudges[i].command + R"(" title=")" + g_nudges[i].title + R"(">)" + g_nudgeLabels[i] + "</button>";
-		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{
-				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
+				g_nudges[i].command + R"(" title=")" + text(g_nudges[i].title) + R"(">)" + text(g_nudgeLabelIds[i]) +
+				"</button>";
+		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"start", "infoLine.start"},
+				 {"end", "infoLine.end"}, {"length", "infoLine.length"}, {"volume", "infoLine.volume"}})
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
-				R"(" label=")" + label + R"("><span class="info-label">)" + label +
-				R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
+				R"(" label=")" + text(label) + R"("><span class="info-label">)" + text(label) +
+				R"(</span><textdisplay class="display" field=")" + field + R"(" data-i18n-user=""/></div>)";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// this editor's own (docs/features/docking.md). The info line's switch stays on the right.
-		const auto section = [](const char* id, const char* label, const std::string& content)
+		const auto section = [&text](const char* id, const char* labelId, const std::string& content)
 		{
-			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
-				content + "</div>";
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + text(labelId) +
+				R"(">)" + content + "</div>";
 		};
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
 			R"(contextmenu="ape-toolbar-setup-)" +
 			m_name + R"(">)" +
-			section("solo", "Solo Editor",
-				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
-				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
+			section("solo", "keyEditor.soloEditor",
+				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor" data-i18n-title="keyEditor.soloEditor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
+				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode" data-i18n-title="keyEditor.soloEditorMode">)"
 				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
-			section("autoScroll", "Auto-Scroll",
-				(m_name == "lower" ? std::string(R"(<button class="ape-link-cursors icon-only" ape-link-cursors="" )"
-												 R"(command="edit.linkProjectCursors" )"
-												 R"(title="Link Project and Lower Zone Editor Cursors">)"
-												 R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
-								   : std::string()) +
-					R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll">)"
+			section("autoScroll", "toolbar.autoScroll",
+				(m_name == "lower"
+						? std::string(
+							  R"(<button class="ape-link-cursors icon-only" ape-link-cursors="" )"
+							  R"(command="edit.linkProjectCursors" )"
+							  R"(title="Link Project and Lower Zone Editor Cursors" data-i18n-title="keyEditor.linkCursors">)"
+							  R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
+						: std::string()) +
+					R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" data-i18n="toolbar.autoScroll">)"
 					R"(Auto-Scroll</button>)"
-					R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings">)"
+					R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings" data-i18n-title="toolbar.autoScrollSettings">)"
 					R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
-			section("tools", "Tool Buttons",
-				R"(<button class="ape-combine-selection icon-only" ape-combine-selection="" title="Combine Selection Tools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>)" +
+			section("tools", "toolbar.section.tools",
+				R"(<button class="ape-combine-selection icon-only" ape-combine-selection="" title="Combine Selection Tools" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>)" +
 					tools) +
-			section("color", "Color",
-				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)") +
-			section("nudge", "Nudge",
-				R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
-				R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)") +
-			section("snap", "Snap",
-				R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off">)"
+			section("color", "toolbar.color",
+				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events" data-i18n-title="audioPartEditor.selectColor" data-i18n="toolbar.color">Color</button>)") +
+			section("nudge", "toolbar.section.nudge",
+				R"(<button class="ape-nudge-settings" title="Nudge Settings" data-i18n-title="toolbar.nudgeSettings" data-i18n="toolbar.nudgeSettings">Nudge Settings</button>)"
+				R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons" data-i18n-title="toolbar.showNudgeButtons">...</button>)") +
+			section("snap", "toolbar.section.snap",
+				R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off" data-i18n-title="toolbar.snap">)"
 				R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
-				R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
+				R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing" data-i18n-title="toolbar.snapZeroCrossing">)"
 				R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
 				R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
 				R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)") +
-			section("partBorders", "Show Part Borders",
-				R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)") +
-			section("quantize", "Quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
-			section("audition", "Audition",
-				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
-				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
-				R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)") +
-			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
+			section("partBorders", "audioPartEditor.partBordersTip",
+				R"(<button class="ape-part-borders-toggle" title="Show Part Borders" data-i18n-title="audioPartEditor.partBordersTip" data-i18n="audioPartEditor.partBorders">Part Borders</button>)") +
+			section("quantize", "toolbar.section.quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
+			section("audition", "editor.audition",
+				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition" data-i18n-title="editor.audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop" data-i18n-title="editor.auditionLoop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
+				R"(<slider class="ape-audition-volume" title="Audition Volume" data-i18n-title="editor.auditionVolume" min="-40" max="0" default="0" step="0.5" value="0"/>)") +
+			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info" data-i18n-title="audioPartEditor.showInfoTip" data-i18n="audioPartEditor.info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
 			R"(<div class="info-line ape-info empty" data-i18n-help="help.audioPartEditor.infoLine" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
-			m_name + R"("><span class="info-empty">No Object Selected</span>)" + info +
+			m_name + R"("><span class="info-empty" data-i18n="keyEditor.noObjectSelected">No Object Selected</span>)" +
+			info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
 			R"(<div class="ape-part-border" edge="end"/></div>)"
-			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
+			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format" data-i18n-title="toolbar.rulerFormat">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-range"/>)"
@@ -324,8 +340,8 @@ namespace gnubase::ui
 		std::vector<ToolboxItem> toolboxItems;
 		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
-			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
-				g_toolIcons[i][0] == '\0' ? std::string(g_toolLabels[i]) : std::string()});
+			toolboxItems.push_back({g_tools[i].second, m_strings.text(g_toolTitleIds[i]), g_toolIcons[i],
+				g_toolIcons[i][0] == '\0' ? m_strings.text(g_toolLabelIds[i]) : std::string()});
 		if (Rml::Element* display = root.QuerySelector(".ape-display"))
 			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "ape-toolbox", "ape-tool", toolboxItems,
 				[this](const std::string& name)
@@ -343,11 +359,13 @@ namespace gnubase::ui
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(R"(<menu id=")" + menuId +
 				R"(">)"
-				R"(<menuitem ape-format="barsBeats">Bars+Beats</menuitem>)"
-				R"(<menuitem ape-format="seconds">Seconds</menuitem>)"
-				R"(<menuitem ape-format="timecode">Timecode</menuitem>)"
-				R"(<menuitem ape-format="samples">Samples</menuitem>)"
-				R"(<menuitem ape-format="userFrames">fps (User)</menuitem></menu>)");
+				R"(<menuitem ape-format="barsBeats" data-i18n="timeFormat.barsBeats">Bars+Beats</menuitem>)"
+				R"(<menuitem ape-format="seconds" data-i18n="timeFormat.seconds">Seconds</menuitem>)"
+				R"(<menuitem ape-format="timecode" data-i18n="timeFormat.timecode">Timecode</menuitem>)"
+				R"(<menuitem ape-format="samples" data-i18n="timeFormat.samples">Samples</menuitem>)"
+				R"(<menuitem ape-format="userFrames" data-i18n="timeFormat.userFrames">fps (User)</menuitem>)"
+				R"(</menu>)");
+			localize(*holder, m_strings);
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_formatMenu = menu->GetObserverPtr();
@@ -362,6 +380,7 @@ namespace gnubase::ui
 			while (holder->HasChildNodes())
 			{
 				Rml::Element* pane = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+				localize(*pane, m_strings);
 				m_setupPanes.push_back(pane->GetObserverPtr());
 				sectionsAdded(*pane);
 			}
@@ -1671,7 +1690,7 @@ namespace gnubase::ui
 		if (!moved)
 		{
 			if (m_pressed)
-				edit("To Front",
+				edit(m_strings.text("undo.toFront"),
 					Json::array({{{"command", "event.toFront"}, {"parameters", {{"events", {m_pressed->id}}}}}}));
 			return;
 		}
@@ -1684,7 +1703,7 @@ namespace gnubase::ui
 		const auto part = m_parts.find(id);
 		if (part == m_parts.end() || !part->second.editable)
 			return;
-		edit("Comp",
+		edit(m_strings.text("undo.comp"),
 			Json::array({{{"command", "event.comp"},
 				{"parameters",
 					{{"track", part->second.track}, {"part", id}, {"lane", m_compLane}, {"start", start},
@@ -1700,7 +1719,7 @@ namespace gnubase::ui
 		{
 			if (!m_pressed)
 				return;
-			edit("Insert warp marker",
+			edit(m_strings.text("undo.insertWarpMarker"),
 				Json::array({{{"command", "audioEvent.addWarpMarker"},
 					{"parameters",
 						{{"event", m_pressed->id}, {"position", samples(m_warpPress)}, {"to", samples(released)}}}}}));
@@ -1709,7 +1728,7 @@ namespace gnubase::ui
 		if (!moved)
 			return; // a click warps nothing
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		edit("Time Warp",
+		edit(m_strings.text("undo.timeWarp"),
 			Json::array({{{"command", "tempo.warp"},
 				{"parameters",
 					{{"position", time.tempo.toTicks(snap(m_warpPress))}, {"to", samples(released)},
@@ -1928,8 +1947,10 @@ namespace gnubase::ui
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(R"(<menu id="ape-sizing-)" + m_name +
 			R"(">)"
-			R"(<menuitem ape-sizing="normal" checked="">Normal Sizing</menuitem>)"
-			R"(<menuitem ape-sizing="moveContents">Sizing Moves Contents</menuitem></menu>)");
+			R"(<menuitem ape-sizing="normal" checked="" data-i18n="objectSelection.normal">Normal Sizing</menuitem>)"
+			R"(<menuitem ape-sizing="moveContents" data-i18n="objectSelection.moveContents">)"
+			R"(Sizing Moves Contents</menuitem></menu>)");
+		localize(*holder, m_strings);
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
 		m_sizingMenu = menu->GetObserverPtr();
@@ -1944,19 +1965,24 @@ namespace gnubase::ui
 		const std::string id = "ape-nudge-settings-" + m_name;
 		std::string contents = R"(<menu id=")" + id +
 			R"(">)"
-			R"(<menuitem ape-nudge-link="grid">Link to Grid</menuitem>)"
-			R"(<menuitem ape-nudge-link="primary">Link to Primary Time Format</menuitem><menuseparator/>)";
+			R"(<menuitem ape-nudge-link="grid" data-i18n="nudge.linkGrid">Link to Grid</menuitem>)"
+			R"(<menuitem ape-nudge-link="primary" data-i18n="nudge.linkPrimaryTimeFormat">)"
+			R"(Link to Primary Time Format</menuitem><menuseparator/>)";
 		for (const auto& [format, label] :
-			std::vector<std::pair<const char*, const char*>>{{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"},
-				{"timecode", "Timecode"}, {"samples", "Samples"}, {"userFrames", "fps (User)"}})
-			contents += std::string(R"(<menuitem ape-nudge-format=")") + format + R"(">)" + label + "</menuitem>";
+			std::vector<std::pair<const char*, const char*>>{{"barsBeats", "timeFormat.barsBeats"},
+				{"seconds", "timeFormat.seconds"}, {"timecode", "timeFormat.timecode"},
+				{"samples", "timeFormat.samples"}, {"userFrames", "timeFormat.userFrames"}})
+			contents += std::string(R"(<menuitem ape-nudge-format=")") + format + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(label)) + "</menuitem>";
 		contents += "<menuseparator/>";
 		for (const auto& [step, label] : g_nudgeSteps)
-			contents += std::string(R"(<menuitem ape-nudge-grid=")") + step + R"(">)" + label + "</menuitem>";
+			contents += std::string(R"(<menuitem ape-nudge-grid=")") + step + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(label)) + "</menuitem>";
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(contents + "</menu>");
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
 		m_nudgeMenu = menu->GetObserverPtr();
 		root->QuerySelector(".ape-nudge-settings")->SetAttribute("menu", id);
 	}
@@ -1971,8 +1997,11 @@ namespace gnubase::ui
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(R"(<menu id=")" + id +
 			R"(">)"
-			R"(<menuitem ape-solo-mode="allParts" checked="">Solo All Parts</menuitem>)"
-			R"(<menuitem ape-solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)");
+			R"(<menuitem ape-solo-mode="allParts" checked="" data-i18n="keyEditor.soloAllParts">)"
+			R"(Solo All Parts</menuitem>)"
+			R"(<menuitem ape-solo-mode="editingMode" data-i18n="keyEditor.soloFollowsMode">)"
+			R"(Solo follows 'Part Editing Mode'</menuitem></menu>)");
+		localize(*holder, m_strings);
 		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 		menu->AddEventListener(Rml::EventId::Click, this);
 		m_soloMenu = menu->GetObserverPtr();
@@ -3209,8 +3238,8 @@ namespace gnubase::ui
 			return;
 		case AudioPartTool::Erase:
 			if (pressed != nullptr)
-				edit(
-					"Erase", Json::array({{{"command", "event.remove"}, {"parameters", {{"events", {pressed->id}}}}}}));
+				edit(m_strings.text("undo.erase"),
+					Json::array({{{"command", "event.remove"}, {"parameters", {{"events", {pressed->id}}}}}}));
 			return;
 		case AudioPartTool::Split:
 		{
