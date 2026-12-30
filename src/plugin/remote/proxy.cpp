@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2365,7 +2366,7 @@ namespace gnubase::plugin::remote
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
-		text = reader.string();
+		text = reader.text();
 		if (!reader.ok())
 			return false;
 		const std::scoped_lock lock(m_textMutex);
@@ -2390,7 +2391,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			KeySwitch each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.key = static_cast<int16_t>(reader.u16());
 			list.push_back(std::move(each));
 		}
@@ -2415,9 +2416,9 @@ namespace gnubase::plugin::remote
 		{
 			NoteExpressionInfo each;
 			each.id = reader.u32();
-			each.name = reader.string();
-			each.shortName = reader.string();
-			each.unit = reader.string();
+			each.name = reader.text();
+			each.shortName = reader.text();
+			each.unit = reader.text();
 			each.minValue = reader.f64();
 			each.maxValue = reader.f64();
 			each.defaultValue = reader.f64();
@@ -2446,7 +2447,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			NoteName each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.port = static_cast<int16_t>(reader.u16());
 			each.channel = static_cast<int16_t>(reader.u16());
 			each.key = static_cast<int16_t>(reader.u16());
@@ -2566,8 +2567,14 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			PresetInfo preset;
-			if (read(reader, preset))
+			if (!read(reader, preset))
+				break;
+			// The engine names a preset to the plugin by these, and it can't keep them if they aren't UTF-8.
+			if (text::isUtf8(preset.location) && text::isUtf8(preset.key))
 				list.push_back(std::move(preset));
+			else
+				logging::warning(
+					"The preset {} of {} is left out: its location or key isn't valid UTF-8", preset.name, m_id);
 		}
 		if (!reader.ok())
 			list.clear();

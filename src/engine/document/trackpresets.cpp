@@ -1947,8 +1947,9 @@ namespace gnubase::engine
 				"project. The project's sample rate, tempo, time signatures, fader top and busses come along so that "
 				"positions, volumes and routing mean the same. Child destinations follow exported parents. "
 				"copyMedia (default true) copies the media files into "
-				"the archive, otherwise it refers to them where they are; those that are missing it refers to where "
-				"they were (missing). Marker and ruler tracks can be exported; "
+				"the archive, otherwise it refers to them where they are, and they are no new files "
+				"(project.newFiles) any more; those that are missing it refers to where they were (missing). "
+				"Marker and ruler tracks can be exported; "
 				"tempo, signature, arranger, transpose, chord and VCA tracks not yet: listed, also inside a listed "
 				"folder, they are refused, otherwise they stay behind. Changes nothing in the project. Returns the "
 				"file, the tracks that stayed behind (skipped) and the media files that are missing.",
@@ -1962,8 +1963,11 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const fs::path file = fs::u8path(parameters.at("path").get<std::string>());
 				Json skipped;
-				Json missing = save(tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped), file,
-					parameters.value("copyMedia", true));
+				const bool copyMedia = parameters.value("copyMedia", true);
+				const Project archive = tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped);
+				Json missing = save(archive, file, copyMedia);
+				if (!copyMedia)
+					model.keepUsedFiles(archive); // it refers to them where they are
 				return Json{
 					{"file", file.u8string()}, {"skipped", std::move(skipped)}, {"missing", std::move(missing)}};
 			});

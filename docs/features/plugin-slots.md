@@ -172,10 +172,11 @@ channel's strip doesn't count for the returns.
 
 Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
 `left` and `right`, the mono channels the slot's left and right side are routed to, and `split: null` turns it off
-(off by default). While it is set, the slot's own channel gets no audio from it; each side reaches its destination
-through a channel-mapped connection into that channel's first graph node, before its inserts, so the destination
-track has its own effects, routing and pan for that side. Both sides may go to the same channel, which then carries
-their sum. Any plugin in a slot works this way, instruments and effects alike.
+(off by default). While it is set, `left` or `right` alone changes that side and keeps the other, so that a list that
+still shows an older choice can't undo it. The slot's own channel gets no audio from a split output; each side reaches
+its destination through a channel-mapped connection into that channel's first graph node, before its inserts, so the
+destination track has its own effects, routing and pan for that side. Both sides may go to the same channel, which then
+carries their sum. Any plugin in a slot works this way, instruments and effects alike.
 
 The destinations must be mono channels with audio, and routing to them must not close a loop: `routingLoops` follows
 the split edges like a send's, so `plugin.set` refuses a split that would make a loop, and so does the routing that
