@@ -2920,10 +2920,10 @@ namespace gnubase::ui
 		}
 		const auto control = [this](const std::string& name)
 		{ return m_root->QuerySelector("[section=noteExpression] [control=noteExpression-" + name + "]"); };
-		for (const auto& [name, on] : {std::make_pair("bypass", setup.at("bypass") == true),
-				 std::make_pair("learn", m_learning), std::make_pair("recordMidi", setup.at("recordMidi") == true),
-				 std::make_pair("overdub", setup.at("overdub") == true),
-				 std::make_pair("latchBuffer", setup.at("latchBuffer") == true)})
+		for (const auto& [name, on] : {std::pair{"bypass", setup.at("bypass") == true}, std::pair{"learn", m_learning},
+				 std::pair{"recordMidi", setup.at("recordMidi") == true},
+				 std::pair{"overdub", setup.at("overdub") == true},
+				 std::pair{"latchBuffer", setup.at("latchBuffer") == true}})
 			if (Rml::Element* button = control(name))
 			{
 				if (on)
@@ -3880,8 +3880,8 @@ namespace gnubase::ui
 				const Rml::Element* row = stepRow(*target);
 				m_touchedStep = row != nullptr ? row->GetAttribute<int>("step", -1) : -1;
 				if (Rml::Element* menu = m_stepMenu.get())
-					for (const auto& [item, off] : {std::make_pair(".arranger-remove-touched", m_touchedStep < 0),
-							 std::make_pair(".arranger-remove-selected", m_selectedSteps.empty())})
+					for (const auto& [item, off] : {std::pair{".arranger-remove-touched", m_touchedStep < 0},
+							 std::pair{".arranger-remove-selected", m_selectedSteps.empty()}})
 						if (Rml::Element* found = menu->QuerySelector(item))
 						{
 							if (off)
