@@ -980,8 +980,8 @@ TEST_CASE(
 	"a send that moves to another effect channel glides in both while its track runs ahead", "[integration][realtime]")
 {
 	Song song(4);
-	const auto [track, channel] = song.addTrack({0}, 0, 200000);
-	(void)track;
+	const std::pair<ObjectId, ObjectId> added = song.addTrack({0}, 0, 200000);
+	const ObjectId channel = added.second;
 	song.insert(channel, "builtin:gainPan");
 	run(song.client, "channel.set", {{"channel", channel}, {"output", 0}});
 	const ObjectId effectA = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
@@ -1036,11 +1036,9 @@ TEST_CASE(
 TEST_CASE("a group that goes live while it plays reads the other track ahead without a gap", "[integration][realtime]")
 {
 	Song song;
-	const auto [first, firstChannel] = song.addTrack({0}, 0, 200000);
-	(void)first;
+	const ObjectId firstChannel = song.addTrack({0}, 0, 200000).second;
 	song.insert(firstChannel, "builtin:gainPan");
-	const auto [second, secondChannel] = song.addTrack({0}, 0, 200000);
-	(void)second;
+	const ObjectId secondChannel = song.addTrack({0}, 0, 200000).second;
 	song.insert(secondChannel, "builtin:gainPan");
 	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
 	song.insert(group, "builtin:gainPan");

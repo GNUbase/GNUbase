@@ -331,7 +331,7 @@ namespace gnubase::engine
 			unit.mainNode = clickNode;
 			// The audio thread reads the click's events for a port after the graph (sendToPorts).
 			const metronome::MetronomeSettings& click = clickSettings(snapshot);
-			unit.eligible = on && !(click.midi && !click.port.empty());
+			unit.eligible = on && (!click.midi || click.port.empty());
 			unit.queued = queued.count(0) != 0;
 			if (unit.eligible || unit.queued)
 				units.push_back(std::move(unit));
