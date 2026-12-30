@@ -1283,6 +1283,72 @@ TEST_CASE("the sampler frees the sample it played once a hot swap is through", "
 	CHECK(played.expired());
 }
 
+TEST_CASE("the sampler plays a whole block with the modulations it started with (#3290)", "[unit]")
+{
+	// Two sets of modulations: a pitch envelope held at its top or at its bottom, and other slice markers.
+	const auto modulations = [](double level)
+	{
+		return std::map<uint32_t, double>{
+			{processors::envelopeNodeCount(processors::PitchEnvelope), 2.0},
+			{processors::envelopeNodeTime(processors::PitchEnvelope, 0), 0.0},
+			{processors::envelopeNodeLevel(processors::PitchEnvelope, 0), level},
+			{processors::envelopeNodeTime(processors::PitchEnvelope, 1), 1.0},
+			{processors::envelopeNodeLevel(processors::PitchEnvelope, 1), level},
+			{processors::g_samplerSliceMarkerCount, 1.0},
+			{processors::samplerSliceMarker(0), 0.5 + (0.25 * level)},
+		};
+	};
+	const auto up = modulations(1.0);
+	const auto flat = modulations(0.0);
+	constexpr uint32_t frames = 512;
+	Sampler sampler;
+	sampler.setSample(ramp(8000));
+	Bench bench(sampler, frames);
+	bench.add(parameter(0, Sampler::PlaybackMode, 1.0));
+	bench.add(parameter(0, Sampler::SliceMode, 2.0)); // Manual
+	bench.add(parameter(0, Sampler::PitchEnvAmount, 12.0));
+	// Plays the first slice afresh in a block of many stretches. The notes between them start nothing, as they are
+	// above the slices, but look the markers up.
+	const auto play = [&bench]
+	{
+		ProcessEvent soundOff;
+		soundOff.type = ProcessEvent::Type::Controller;
+		soundOff.key = 120;
+		bench.add(soundOff);
+		bench.add(note(0, true, 60));
+		for (uint32_t offset = 4; offset < frames; offset += 4)
+			bench.add(note(offset, true, 100));
+		return bench.left(1);
+	};
+	sampler.setModulationValues(up);
+	const std::vector<float> playedUp = play();
+	sampler.setModulationValues(flat);
+	const std::vector<float> playedFlat = play();
+	REQUIRE(playedUp != playedFlat);
+
+	// The command thread publishes one after the other while the blocks run. A stretch that took the newest would mix
+	// them, and let the ones the block still uses be freed, which the sanitizers report.
+	std::atomic<bool> stop{false};
+	std::thread publisher(
+		[&]
+		{
+			while (!stop)
+			{
+				sampler.setModulationValues(up);
+				sampler.setModulationValues(flat);
+			}
+		});
+	const gnubase::test::StopAndJoin join(stop, publisher);
+	int mixed = 0;
+	for (int block = 0; block < 200; ++block)
+	{
+		const std::vector<float> played = play();
+		if (played != playedUp && played != playedFlat)
+			++mixed;
+	}
+	CHECK(mixed == 0);
+}
+
 TEST_CASE("sharedSample reads a file once while something uses its sample", "[unit]")
 {
 	const gnubase::test::TempDir folder;

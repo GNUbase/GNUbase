@@ -174,13 +174,16 @@ namespace gnubase::engine
 			float clickPan = 0.0f; // -1 to 1
 		};
 
-		// A monitor's downmix preset levels, as gains of the main mix's center, LFE and surround speakers and of all.
+		// A monitor's downmix preset levels, as gains of the main mix's center, LFE, surround, side and top speakers
+		// and of all of them together.
 		struct DownmixLevels
 		{
 			float global = 1.0f;
 			float center = 1.0f;
 			float lfe = 1.0f;
 			float surround = 1.0f;
+			float side = 1.0f;
+			float top = 1.0f;
 		};
 
 		// The values that change without a new graph, which the audio thread glides to over a block.

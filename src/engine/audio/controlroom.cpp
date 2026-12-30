@@ -67,7 +67,8 @@ namespace gnubase::engine
 
 		Json downmixDefaults()
 		{
-			return {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"gain", 0.0}};
+			return {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"sideLevel", 0.0},
+				{"topLevel", 0.0}, {"gain", 0.0}};
 		}
 
 		Json defaults()
@@ -93,7 +94,8 @@ namespace gnubase::engine
 			}
 			else if (std::string(type.type) == "monitor")
 			{
-				channel["downmix"] = downmixDefaults();
+				channel["downmixPresets"] = Json::array({downmixDefaults()});
+				channel["downmixPreset"] = 1;
 			}
 			return channel;
 		}
@@ -113,15 +115,46 @@ namespace gnubase::engine
 				for (Json& channel : state[type.list])
 				{
 					Json whole = channelDefaults(type);
-					if (whole.contains("downmix"))
+					if (whole.contains("downmixPresets"))
 					{
-						Json downmix = downmixDefaults();
-						if (channel.contains("downmix") && channel.at("downmix").is_object())
-							downmix.update(channel.at("downmix"));
+						// A monitor's downmix presets: the ones it saved, or a downmix saved on its own, before a
+						// monitor kept several, which is its first one.
+						Json presets = Json::array();
+						const Json presetsGiven =
+							channel.contains("downmixPresets") ? channel.at("downmixPresets") : Json::array();
+						if (presetsGiven.is_array())
+							for (const Json& one : presetsGiven)
+							{
+								Json preset = downmixDefaults();
+								if (one.is_object())
+									preset.update(one);
+								presets.push_back(std::move(preset));
+							}
+						if (presets.empty())
+						{
+							Json preset = downmixDefaults();
+							if (channel.contains("downmix") && channel.at("downmix").is_object())
+							{
+								const Json& downmix = channel.at("downmix");
+								preset.update(downmix);
+								// Its surroundLevel reached the side and top channels too, which had levels of
+								// their own only later.
+								if (!downmix.contains("sideLevel"))
+									preset["sideLevel"] = preset.at("surroundLevel");
+								if (!downmix.contains("topLevel"))
+									preset["topLevel"] = preset.at("surroundLevel");
+							}
+							presets.push_back(std::move(preset));
+						}
 						if (!channel.contains("format") || !channel.at("format").is_string())
 							whole["format"] = "stereo";
 						whole.update(channel);
-						whole["downmix"] = std::move(downmix);
+						whole.erase("downmix");
+						whole["downmixPresets"] = std::move(presets);
+						const bool chosen =
+							channel.contains("downmixPreset") && channel.at("downmixPreset").is_number_integer();
+						const auto selected = chosen ? channel.at("downmixPreset").get<size_t>() : size_t{1};
+						whole["downmixPreset"] = std::clamp(selected, size_t{1}, whole.at("downmixPresets").size());
 					}
 					else
 					{
@@ -198,7 +231,8 @@ namespace gnubase::engine
 			return {{"type", "object"},
 				{"properties",
 					{{"format", {{"type", "string"}, {"enum", formatNames()}}}, {"centerLevel", range(-144, 12)},
-						{"lfeLevel", range(-144, 12)}, {"surroundLevel", range(-144, 12)}, {"gain", range(-144, 12)}}},
+						{"lfeLevel", range(-144, 12)}, {"surroundLevel", range(-144, 12)},
+						{"sideLevel", range(-144, 12)}, {"topLevel", range(-144, 12)}, {"gain", range(-144, 12)}}},
 				{"additionalProperties", false}};
 		}
 
@@ -208,7 +242,18 @@ namespace gnubase::engine
 			properties.update({{"name", {{"type", "string"}, {"minLength", 1}}},
 				{"format", {{"type", "string"}, {"enum", formatNames()}}},
 				{"ports", {{"type", "array"}, {"items", {{"type", "string"}}}}}, {"gain", range(-24, 24)},
-				{"phase", boolean()}, {"listen", boolean()}, {"downmix", downmixSchema()}});
+				{"phase", boolean()}, {"listen", boolean()}, {"downmix", downmixSchema()},
+				{"downmixPreset", {{"type", "integer"}, {"minimum", 1}}}});
+			return properties;
+		}
+
+		// What the state of a channel also has, which no command sets of its own: a monitor's downmix presets. The
+		// downmix of controlRoom.setChannel is no member of the state, the presets holding their levels.
+		Json channelResultSchema()
+		{
+			Json properties = channelSchema();
+			properties.erase("downmix");
+			properties["downmixPresets"] = {{"type", "array"}, {"items", downmixSchema()}};
 			return properties;
 		}
 
@@ -235,10 +280,25 @@ namespace gnubase::engine
 			return formatFromName(channel.at("format").get<std::string>()).value_or(ChannelFormat::Stereo);
 		}
 
+		// A monitor's downmix preset that plays: the one it selected (reference manual pp. 527-528).
+		Json& selectedDownmixPreset(Json& channel)
+		{
+			Json& presets = channel.at("downmixPresets");
+			const auto selected = channel.value("downmixPreset", size_t{1});
+			return presets.at(std::clamp(selected, size_t{1}, presets.size()) - 1);
+		}
+
+		const Json& selectedDownmixPreset(const Json& channel)
+		{
+			const Json& presets = channel.at("downmixPresets");
+			const auto selected = channel.value("downmixPreset", size_t{1});
+			return presets.at(std::clamp(selected, size_t{1}, presets.size()) - 1);
+		}
+
 		// A monitor's downmix preset format: the one chosen, or the monitor's own until one is chosen.
 		std::string downmixFormatName(const Json& channel)
 		{
-			const Json& downmix = channel.at("downmix");
+			const Json& downmix = selectedDownmixPreset(channel);
 			if (downmix.contains("format") && downmix.at("format").is_string())
 				return downmix.at("format").get<std::string>();
 			return channel.at("format").get<std::string>();
@@ -416,7 +476,7 @@ namespace gnubase::engine
 	Json controlRoomSchema()
 	{
 		Json properties = roomSchema();
-		Json channel = {{"type", "object"}, {"properties", channelSchema()}, {"required", {"name", "format"}}};
+		Json channel = {{"type", "object"}, {"properties", channelResultSchema()}, {"required", {"name", "format"}}};
 		for (const ChannelType& type : g_types)
 			properties[type.list] = {{"type", "array"}, {"maxItems", type.most}, {"items", channel}};
 		properties["cues"] = {
@@ -502,10 +562,11 @@ namespace gnubase::engine
 			levels.monitors.at(selected - 1) = inputGain(monitors[selected - 1]);
 		for (size_t m = 0; m < monitors.size() && m < levels.downmix.size(); ++m)
 		{
-			const Json& preset = monitors[m].at("downmix");
+			const Json& preset = selectedDownmixPreset(monitors[m]);
 			const float global = gainOf(preset.at("gain"));
 			levels.downmix[m] = {global, global * gainOf(preset.at("centerLevel")),
-				global * gainOf(preset.at("lfeLevel")), global * gainOf(preset.at("surroundLevel"))};
+				global * gainOf(preset.at("lfeLevel")), global * gainOf(preset.at("surroundLevel")),
+				global * gainOf(preset.at("sideLevel")), global * gainOf(preset.at("topLevel"))};
 		}
 		levels.solo = m_solo;
 		if (const Json& talkbacks = m_state.at("talkbacks"); m_talking && !talkbacks.empty())
@@ -901,7 +962,7 @@ namespace gnubase::engine
 			click(device, routing, routing.cues[cue], device.outputs, outputs, block, levels.cues[cue], m_cues[cue]);
 		}
 		// The monitor selected plays the control room channel; another one glides out as it glides in (p. 521). Its
-		// downmix preset's levels scale the main mix's center, LFE and surround channels as they glide too.
+		// downmix preset's levels scale the main mix's center, LFE, surround, side and top channels as they glide too.
 		const std::vector<Speaker>& roomSpeakers = speakers(routing.mainFormat);
 		const auto category = [](Speaker speaker)
 		{
@@ -909,8 +970,13 @@ namespace gnubase::engine
 				return 1;
 			if (speaker == Speaker::Lfe)
 				return 2;
-			if (isSurround(speaker))
+			if (speaker == Speaker::Ls || speaker == Speaker::Rs || speaker == Speaker::Cs)
 				return 3;
+			if (speaker == Speaker::Sl || speaker == Speaker::Sr)
+				return 4;
+			if (speaker == Speaker::Tfl || speaker == Speaker::Tfr || speaker == Speaker::Tbl ||
+				speaker == Speaker::Tbr || speaker == Speaker::Tsl || speaker == Speaker::Tsr)
+				return 5;
 			return 0;
 		};
 		const auto factorOf = [](const DownmixLevels& downmix, int kind)
@@ -923,6 +989,10 @@ namespace gnubase::engine
 				return downmix.lfe;
 			case 3:
 				return downmix.surround;
+			case 4:
+				return downmix.side;
+			case 5:
+				return downmix.top;
 			default:
 				return downmix.global;
 			}
@@ -1086,11 +1156,13 @@ namespace gnubase::engine
 				"the metronome's click on them. type cue changes how the cue mix in the slot number is heard: on, "
 				"source (its cue mix by default), level, talkback, whether the talkback plays there, and "
 				"talkbackLevel, "
-				"as well as click with clickLevel and clickPan. A monitor also has downmix, its downmix preset: its "
-				"format, the output configuration the main mix is converted to (the monitor's format by default and "
-				"while it is not set), which is then converted to the monitor's format as on the busses; centerLevel, "
-				"lfeLevel and surroundLevel in dB on those channels of the main mix, and gain over all of them. A "
-				"format with another number of channels clears the ports. save is as in controlRoom.set.",
+				"as well as click with clickLevel and clickPan. A monitor also has downmix, its selected downmix "
+				"preset: its format, the output configuration the main mix is converted to (the monitor's format by "
+				"default and while it is not set), which is then converted to the monitor's format as on the busses; "
+				"centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel in dB on those channels of the main "
+				"mix, and gain over all of them. downmixPreset selects another of the monitor's downmix presets "
+				"(controlRoom.addDownmixPreset). A format with another number of channels clears the ports. save is "
+				"as in controlRoom.set.",
 				schema(std::move(changes), {"type"}), result, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -1098,6 +1170,56 @@ namespace gnubase::engine
 				Json next = m_state;
 				setChannel(
 					next, parameters.at("type").get<std::string>(), parameters.value("number", size_t{1}), parameters);
+				return change(engine, context, next);
+			});
+		const Json monitor = {{"number", {{"type", "integer"}, {"minimum", 1}}}};
+		engine.registerCommand(
+			{"controlRoom.addDownmixPreset", 1,
+				"Adds a downmix preset to a monitor channel, after the ones it has, and selects it (reference manual "
+				"pp. 527-528, 834-835). It starts at 0 dB in the monitor's own output configuration, so that the main "
+				"mix plays on it as it is. controlRoom.setChannel changes the selected preset and selects another. "
+				"Returns the control room.",
+				schema(monitor, Json::array()), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				Json next = m_state;
+				Json& monitors = next["monitors"];
+				const auto number = context.parameters().value("number", size_t{1});
+				if (number < 1 || number > monitors.size())
+					throw CommandError("the control room has no monitor channel " + std::to_string(number));
+				Json& channel = monitors[number - 1];
+				Json& presets = channel["downmixPresets"];
+				presets.push_back(downmixDefaults());
+				channel["downmixPreset"] = presets.size();
+				return change(engine, context, next);
+			});
+		Json removal = monitor;
+		removal["preset"] = {{"type", "integer"}, {"minimum", 1}};
+		engine.registerCommand(
+			{"controlRoom.removeDownmixPreset", 1,
+				"Removes a downmix preset of a monitor channel, which keeps its last one. The presets after it move "
+				"up, and the selected one stays selected; if it is the one removed, the next one is, or the last. "
+				"Returns the control room.",
+				schema(std::move(removal), Json::array()), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Json next = m_state;
+				Json& monitors = next["monitors"];
+				const auto number = parameters.value("number", size_t{1});
+				if (number < 1 || number > monitors.size())
+					throw CommandError("the control room has no monitor channel " + std::to_string(number));
+				Json& channel = monitors[number - 1];
+				Json& presets = channel["downmixPresets"];
+				const auto preset = parameters.value("preset", size_t{1});
+				if (preset < 1 || preset > presets.size())
+					throw CommandError("a monitor channel has no downmix preset " + std::to_string(preset));
+				if (presets.size() == 1)
+					throw CommandError("a monitor channel keeps one downmix preset");
+				presets.erase(preset - 1);
+				const auto selected = channel.value("downmixPreset", size_t{1});
+				channel["downmixPreset"] =
+					std::clamp(selected > preset ? selected - 1 : selected, size_t{1}, presets.size());
 				return change(engine, context, next);
 			});
 		engine.registerCommand(
@@ -1197,13 +1319,22 @@ namespace gnubase::engine
 			throw CommandError(std::string("the ").append(kind).append(" channel is ").append(type.format));
 		if (parameters.contains("downmix") && kind != "monitor")
 			throw CommandError("a " + kind + " channel has no downmix");
+		if (parameters.contains("downmixPreset") && kind != "monitor")
+			throw CommandError("a " + kind + " channel has no downmix preset");
 		Json given = parameters;
-		if (parameters.contains("downmix"))
-			given.erase("downmix");
+		given.erase("downmix");
+		given.erase("downmixPreset");
 		take(channel, given, channelSchema());
+		if (parameters.contains("downmixPreset"))
+		{
+			const auto selected = parameters.at("downmixPreset").get<size_t>();
+			if (selected < 1 || selected > channel.at("downmixPresets").size())
+				throw CommandError("a monitor channel has no downmix preset " + std::to_string(selected));
+			channel["downmixPreset"] = selected;
+		}
 		if (parameters.contains("downmix"))
 		{
-			Json& downmix = channel["downmix"];
+			Json& downmix = selectedDownmixPreset(channel);
 			const Json members = downmixSchema().at("properties");
 			for (const auto& item : parameters.at("downmix").items())
 			{

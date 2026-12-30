@@ -45,9 +45,12 @@ namespace gnubase::ui
 	// Shift and the cursor keys step between the controls of the cell, Delete clears the assignment of the one it
 	// marks and Esc ends the mode. The window edits a copy of the plug-in's layouts, which Apply Current Layout saves
 	// with remoteControlEditor.set: the factory layouts are what it shows until the plug-in has saved ones, and Get
-	// Default Factory Layout puts them back in the copy. A remoteControlEditor.changed of another client that the
-	// window hasn't edited follows. Use it on the UI thread; the binding, the strings, the help and the document must
-	// outlive it, and it shows nothing more once the document goes.
+	// Default Factory Layout puts them back in the copy. A parameter that the plug-in doesn't have now, such as a
+	// hidden one or one of a plug-in that isn't loaded, keeps its assignment as an option of its own, Not Available; a
+	// refused Apply keeps the copy and its changes, and its message stays in the status bar until the user acts on the
+	// window again, while a refused read leaves nothing to show. A remoteControlEditor.changed of another client that
+	// the window hasn't edited follows. Use it on the UI thread; the binding, the strings, the help and the document
+	// must outlive it, and it shows nothing more once the document goes.
 	class RemoteControlEditorWindow final : private Rml::EventListener
 	{
 	public:
@@ -60,7 +63,8 @@ namespace gnubase::ui
 		RemoteControlEditorWindow& operator=(RemoteControlEditorWindow&&) = delete;
 
 		// Shows the plug-in of an insert slot, or of a hosted instrument's channel, reading its layouts with
-		// remoteControlEditor.get.
+		// remoteControlEditor.get. The slot whose plug-in the window already shows keeps its layouts and the changes
+		// in them: the window only comes to the front.
 		void show(uint64_t slot);
 		// The slot whose plug-in the window shows, or 0.
 		uint64_t slot() const { return m_slot; }
@@ -81,7 +85,12 @@ namespace gnubase::ui
 		void showActions();
 		void showDrag();
 		void showStatus(const Help& help);
+		// A refused get, which leaves nothing to show, and a refused set, which keeps the copy and its changes.
 		void refuse(const std::string& message);
+		void failed(const std::string& message);
+		// A refusal's message, which the status bar keeps until the user acts on the window again.
+		void showError(const std::string& message);
+		void dismissError();
 		void select(int chosen);
 		void step(int by);
 		// Learn mode: on or off, and the Assignment Inspection View, of which only one can be on.
@@ -127,6 +136,7 @@ namespace gnubase::ui
 		engine::Json m_layouts;  // the copy of the layouts that the editor edits, null while none read
 		engine::Json m_original; // the copy as it was read or saved, to tell what Apply saves
 		std::string m_hardware;  // the hardware type whose layout the editor shows
+		std::string m_error;     // the last refusal's message, empty while none shows
 		uint64_t m_slot = 0;
 		int m_page = 0;
 		int m_cell = 0;

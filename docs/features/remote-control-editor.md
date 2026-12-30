@@ -21,7 +21,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   The inspector (`#remote-inspector`) edits the selected cell: its long, short and tiny labels (up to 128, 8 and 4
   characters), the parameter of its knob with the knob's control type, Invert Control Value and Hide When Inactive, and
   the same for each of its switches. A click on a cell selects it, a change of a label, a parameter or a control type
-  changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does.
+  changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does. A cell whose
+  parameter the plug-in doesn't have at the moment, such as a hidden one or one of a plug-in that isn't loaded, offers
+  it as Not Available and keeps it. The window of the slot whose plug-in it already shows only comes to the front, with
+  the changes in it, and `project.new` closes it, as its slot may hold another plug-in then.
 - **Editing the layout** (p. 1086). Add New Page appends a page to the layout after the last one, with as many cells as
   the page that the editor shows has and none of them assigning a parameter, and shows it; a layout has at most 32
   pages, the schema's limit, and the button is off at 32. Remove Current Page removes the page that the editor shows and
@@ -55,8 +58,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
   Layout sends the copy with `remoteControlEditor.set`, so the window shows what the engine saved, and a change that
-  the user makes while that answer is on its way stays. The hardware types' names are the engine's, not the string
-  table's.
+  the user makes while that answer is on its way stays. A set that the engine refuses, such as one for a slot that
+  went, keeps the copy and the changes in it, and Apply on; its message stays in the status bar until the next action
+  on the window, while a read that the engine refuses leaves nothing to show. The hardware types' names are the
+  engine's, not the string table's.
 - **Layouts and cells** (pp. 1083-1086). `remoteControlEditor.get` takes `slot`, an insert slot or a hosted instrument's
   channel, and returns `plugin` and `name`, the plug-in's assignable `parameters` (each with `id` and `name`), the
   `hardware` types the editor offers (`mackieControl`, "Mackie Control"), the `layouts` saved for the plug-in (empty
@@ -89,7 +94,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   pages, which the manual leaves open); the Add New Hardware Layout button and the Copy Layout from Other Tab command
   (one hardware type exists); the number of switches of a cell, which only a saved layout sets, and Tab and Shift-Tab
   between the layouts, of which one hardware type exists; hardware types other than Mackie Control and the hardware
-  controllers reading the layouts (the Mackie Control surface and controller surfaces).
+  controllers reading the layouts (the Mackie Control surface and controller surfaces); an entry for the editor in a
+  hosted instrument's panel (the engine reads its layouts by the channel); and a plug-in that finishes loading while
+  the window is open, which keeps showing Not Available for the parameters that it didn't have yet until the window is
+  opened again.
 
 - **Tests:** `tests/remotecontroleditor_tests.cpp` covers the parameters, hardware types and factory layout that
   `remoteControlEditor.get` returns: a plug-in with more than 8 parameters paged by 8, at most 32 pages, long labels cut
@@ -104,16 +112,19 @@ the window `src/ui/remotecontroleditor.cpp`.
   cells, its pages, the selected cell in the inspector, nothing to apply yet); assigning a parameter, a label and a
   control type to an empty cell and saving them with Apply Current Layout, and Apply on only while there are changes
   to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply; the switches of a saved
-  layout's cell; another plug-in of the same channel in the window that is open; the status bar's help for the element
-  under the mouse; and that the window has no untranslated text in pseudo mode. Pages: adding one and removing it, each
-  saved by Apply, Remove Current Page off while the layout has one page, and Add New Page off at 32 pages, a page that
-  the editor adds with as many cells as the layout's pages have. The cursor keys: Left and Right, Home and End, Up and
-  Down a row of the cells that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell
-  that a drag moves to a cell without a parameter (with `.dragging` and `.drop-target` while the mouse holds it), copy
-  with Alt, swap with Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, and a
-  drag to another page, whose page buttons the drag turns. Learn mode: the parameter that a control of the plug-in
-  panel touches going into the cell that is selected, marked in the inspector, with the parameter's name as the cell's
-  label and saved by Apply; Shift and the cursor keys stepping through a cell's knob and its switches, which stop at
-  its ends; Delete clearing the assignment of the control that the mode marks, and Esc ending the mode. The Assignment
-  Inspection View: every page of a five-page factory layout with its cells' labels and parameters, the page's own cells
-  hidden and the page buttons off, a saved layout's switches, and Learn mode and the view turning each other off.
+  layout's cell; another plug-in of the same channel in the window that is open; a knob and a switch of a parameter
+  that the plug-in hides keeping their assignment as Not Available through a label and Apply; an Apply that the engine
+  refuses keeping the changes and its message until the next action; the window of a slot that is chosen again
+  keeping them; the window going with `project.new`; the status bar's help for the element under the mouse; and that
+  the window has no untranslated text in pseudo mode. Pages: adding one and removing it, each saved by Apply, Remove
+  Current Page off while the layout has one page, and Add New Page off at 32 pages, a page that the editor adds with as
+  many cells as the layout's pages have. The cursor keys: Left and Right, Home and End, Up and Down a row of the cells
+  that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell that a drag moves to a
+  cell without a parameter (with `.dragging` and `.drop-target` while the mouse holds it), copy with Alt, swap with
+  Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, and a drag to another
+  page, whose page buttons the drag turns. Learn mode: the parameter that a control of the plug-in panel touches going
+  into the cell that is selected, marked in the inspector, with the parameter's name as the cell's label and saved by
+  Apply; Shift and the cursor keys stepping through a cell's knob and its switches, which stop at its ends; Delete
+  clearing the assignment of the control that the mode marks, and Esc ending the mode. The Assignment Inspection View:
+  every page of a five-page factory layout with its cells' labels and parameters, the page's own cells hidden and the
+  page buttons off, a saved layout's switches, and Learn mode and the view turning each other off.

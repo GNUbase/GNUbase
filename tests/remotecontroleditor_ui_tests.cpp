@@ -248,6 +248,21 @@ namespace
 		return {{"parameter", parameter}, {"type", type}, {"invert", false}, {"hideWhenInactive", false}};
 	}
 
+	// A parameter that a plug-in reports, as plugin.parameters takes it: the editor lists the ones that aren't hidden,
+	// and a hidden one keeps its assignment.
+	Json reported(uint32_t id, const std::string& name, bool hidden = false)
+	{
+		return {{"id", id}, {"name", name}, {"module", ""}, {"unit", ""}, {"minimum", 0.0}, {"maximum", 1.0},
+			{"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true}, {"hidden", hidden},
+			{"readOnly", false}, {"value", 0.5}};
+	}
+
+	// Makes the plug-in of the editor's slot report these parameters and no other of its own.
+	void report(test::UiApp& app, const Editor& editor, const Json& parameters)
+	{
+		app.call("plugin.parameters", {{"slots", Json::array({{{"slot", editor.slot}, {"parameters", parameters}}})}});
+	}
+
 	Json cell(const std::string& label, const Json& knob, const Json& switches = Json::array())
 	{
 		return {{"label", {{"long", label}, {"short", ""}, {"tiny", ""}}}, {"knob", knob}, {"switches", switches}};
@@ -421,6 +436,103 @@ TEST_CASE("the Remote Control Editor shows another plug-in in the window it has"
 		[&] { return text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-label") == "Interval"; }));
 	// The layouts are the new plug-in's, so nothing of the other one is left to save.
 	CHECK(disabled(app, window, "#remote-apply"));
+}
+
+TEST_CASE("the Remote Control Editor keeps the assignment of a parameter that the plug-in doesn't have now", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// A layout of the plug-in's own parameters, which one of its knobs and one of its switches assign.
+	report(app, editor, Json::array({reported(100, "Extra"), reported(101, "Extra switch")}));
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts",
+				layout(cell("Extra", control(100, "standard"), Json::array({control(101, "momentary")})),
+					cell("Pan", control(1, "standard")))}});
+	// The plug-in hides both, as one that doesn't have them at the moment does, and the saved layout keeps them.
+	report(app, editor, Json::array({reported(100, "Extra", true), reported(101, "Extra switch", true)}));
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+
+	// The cell shows Not Available instead of losing the assignment that it can't list.
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-parameter") == "Not Available");
+	CHECK(selected(app, window, "#remote-knob-parameter") == "Not Available");
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "100");
+	CHECK(selected(app, window, ".remote-switch[switch=0] .remote-switch-parameter") == "Not Available");
+	CHECK(element(app, window, ".remote-switch[switch=0] .remote-switch-parameter").at("value") == "101");
+
+	// Nothing changed yet, so the assignment is where the plug-in saved it.
+	CHECK(disabled(app, window, "#remote-apply"));
+	REQUIRE(saved(app, editor).at(0).at("pages").at(0).at("cells").at(0).at("knob").at("parameter") == 100);
+
+	// A new label, and Apply saves the assignment again.
+	type(app, window, "#remote-label-long", "Hidden");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil([&] { return disabled(app, window, "#remote-apply"); }));
+	const Json kept = saved(app, editor).at(0).at("pages").at(0).at("cells").at(0);
+	CHECK(kept.at("label").at("long") == "Hidden");
+	CHECK(kept.at("knob").at("parameter") == 100);
+	CHECK(kept.at("switches").at(0).at("parameter") == 101);
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-parameter") == "Not Available");
+}
+
+TEST_CASE("the Remote Control Editor keeps the changes of an Apply that the engine refuses", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+
+	type(app, window, "#remote-label-long", "Balance");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	// The slot goes while the window is open: Apply cannot save to it.
+	app.call("plugin.remove", {{"slot", editor.slot}});
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-status").find("no slot") != std::string::npos; }));
+
+	// The copy stays with the label in it, and Apply stays on to save it once the slot is back.
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-label") == "Balance");
+	CHECK(element(app, window, "#remote-label-long").at("value") == "Balance");
+	CHECK_FALSE(disabled(app, window, "#remote-apply"));
+
+	// The help of the element under the mouse doesn't replace the message: the next action does.
+	app.ui().move(window, {"#remote-remove", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-status").find("no slot") != std::string::npos);
+	click(app, window, "#remote-cells .remote-cell[cell=1]");
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-status").find("no slot") == std::string::npos; }));
+	CHECK_FALSE(disabled(app, window, "#remote-apply"));
+}
+
+TEST_CASE("the Remote Control Editor's window of a slot that is chosen again keeps the changes in it", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+
+	type(app, window, "#remote-label-long", "Balance");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+
+	// Remote Control Editor again for the same slot brings the window to the front: it reads no layouts again, which
+	// would drop the label that isn't saved yet.
+	openEditor(app, editor, 0, "Gain and pan");
+	CHECK(editor.window == window);
+	CHECK(element(app, window, "#remote-label-long").at("value") == "Balance");
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-label") == "Balance");
+	CHECK_FALSE(disabled(app, window, "#remote-apply"));
+}
+
+TEST_CASE("the Remote Control Editor's window goes with the project that it was opened in", "[ui]")
+{
+	test::UiApp app;
+	const ui::WindowId window = open(app).window.value_or(0);
+	REQUIRE(window != 0);
+	REQUIRE(app.shell().find(window) != nullptr);
+
+	// Ids start again in every project, so the window's slot may hold another plug-in now.
+	app.call("project.new");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
+	CHECK(app.appUi().remoteControlEditor() == nullptr);
 }
 
 TEST_CASE("the Remote Control Editor's status bar shows what the control under the mouse does", "[ui]")

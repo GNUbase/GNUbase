@@ -465,6 +465,37 @@ TEST_CASE("the sample editor asks before processing shared copies: escape, chang
 	checkSharedCopiesQuestion(answer);
 }
 
+TEST_CASE("On Processing Shared Clips answers the sample editor's shared copies question", "[ui]")
+{
+	const std::string preference = GENERATE("createNewVersion", "processExistingClip");
+	CAPTURE(preference);
+	Fixture f;
+	f.app.call("audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 2 * g_second}, {"length", 5000}});
+	f.app.call("settings.set", {{"key", "editing.onProcessingSharedClips"}, {"value", preference}});
+	f.open();
+	f.selection();
+	const Json before = f.app.call("project.get");
+	f.processMenu("delete");
+	f.jobsDone(1);
+	CHECK(f.elements("#se-shared-copy-dialog").empty());
+	const Json project = f.app.call("project.get");
+	if (preference == "createNewVersion")
+	{
+		CHECK(project.at("clips").size() == 2);
+		CHECK(f.view().at("clip") != f.clip);
+		CHECK(project.at("audioEvents").at(1).at("clip") == f.clip);
+	}
+	else
+	{
+		CHECK(project.at("clips").size() == 1);
+		CHECK(f.view().at("clip") == f.clip);
+	}
+	CHECK(f.lastParameters("sampleEditor.process").at("sharedCopies") ==
+		(preference == "createNewVersion" ? "newVersion" : "all"));
+	f.app.call("history.undo");
+	CHECK(f.app.call("project.get") == before);
+}
+
 TEST_CASE("the sample editor ruler follows the waveform and the level scale follows its channels", "[ui]")
 {
 	Fixture f;

@@ -153,6 +153,10 @@ namespace gnubase::ui
 	{
 		if (slot == 0)
 			return;
+		// The slot whose plug-in the window already shows keeps its layouts and the changes in them: the window only
+		// comes to the front, which the caller does.
+		if (slot == m_slot && loaded())
+			return;
 		m_slot = slot;
 		m_page = 0;
 		m_cell = 0;
@@ -473,12 +477,34 @@ namespace gnubase::ui
 		Rml::Element* status = root != nullptr ? root->QuerySelector("#remote-status") : nullptr;
 		if (status == nullptr)
 			return;
+		// A refused Apply's message stays until the user acts on the window again: the help of the next element under
+		// the mouse would replace it at once.
+		if (!m_error.empty())
+			return;
 		// The help of every window comes here: only the elements of this one show.
 		Rml::Context* context = root->GetContext();
 		const Rml::Element* hovered = context != nullptr ? context->GetHoverElement() : nullptr;
 		if (hovered == nullptr || hovered->GetOwnerDocument() != root->GetOwnerDocument())
 			return;
 		status->SetInnerRML(encode(help.description.empty() ? help.name : help.description));
+	}
+
+	void RemoteControlEditorWindow::showError(const std::string& message)
+	{
+		m_error = message;
+		if (Rml::Element* root = m_root.get())
+			if (Rml::Element* status = root->QuerySelector("#remote-status"))
+				status->SetInnerRML(encode(message));
+	}
+
+	void RemoteControlEditorWindow::dismissError()
+	{
+		if (m_error.empty())
+			return;
+		m_error.clear();
+		if (Rml::Element* root = m_root.get())
+			if (Rml::Element* status = root->QuerySelector("#remote-status"))
+				status->SetInnerRML(std::string());
 	}
 
 	void RemoteControlEditorWindow::refuse(const std::string& message)
@@ -498,9 +524,16 @@ namespace gnubase::ui
 				inspection->SetClass("hidden", true);
 			if (Rml::Element* inspector = root->QuerySelector("#remote-inspector"))
 				inspector->SetInnerRML(std::string());
-			if (Rml::Element* status = root->QuerySelector("#remote-status"))
-				status->SetInnerRML(encode(message));
 		}
+		showError(message);
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::failed(const std::string& message)
+	{
+		// A refused set, such as one for a slot that went or a parameter that went away, keeps the copy and the changes
+		// in it, and Apply on: only a refused get leaves nothing to show.
+		showError(message);
 		showActions();
 	}
 
@@ -781,6 +814,8 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Click || event.GetId() == Rml::EventId::Change)
+			dismissError();
 		switch (event.GetId())
 		{
 		case Rml::EventId::Click:
@@ -831,7 +866,7 @@ namespace gnubase::ui
 							return;
 						if (!result.ok())
 						{
-							refuse(result.error);
+							failed(result.error);
 							return;
 						}
 						// What the engine saved is what the editor sent, also when the user changed more since.
@@ -1089,9 +1124,19 @@ namespace gnubase::ui
 	{
 		std::string rml =
 			option(std::string(), m_strings.text("remoteControlEditor.noParameter"), selected.is_null(), false);
+		bool listed = false;
 		for (const Json& parameter : m_state.value("parameters", Json::array()))
+		{
 			rml += option(std::to_string(parameter.at("id").get<uint32_t>()), parameter.at("name").get<std::string>(),
 				parameter.at("id") == selected, true);
+			listed = listed || parameter.at("id") == selected;
+		}
+		// A parameter that the plug-in doesn't have now, such as a hidden one or one of a plug-in that isn't loaded,
+		// keeps its assignment: without an option of its own the drop-down lists would select None and the cell would
+		// lose it.
+		if (!selected.is_null() && !listed)
+			rml += option(std::to_string(selected.get<uint32_t>()),
+				m_strings.text("remoteControlEditor.missingParameter"), true, false);
 		return rml;
 	}
 

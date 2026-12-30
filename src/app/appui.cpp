@@ -1147,6 +1147,11 @@ namespace gnubase::app
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
+						  // So does the Remote Control Editor's window: ids start again in every project, so its slot
+						  // may hold another plug-in now, and Apply would save the layouts it shows for that one.
+						  if (m_shell.find(m_remoteControlEditorWindow) != nullptr)
+							  m_shell.close(m_remoteControlEditorWindow);
+						  m_remoteEditor.reset();
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
@@ -6376,7 +6381,7 @@ namespace gnubase::app
 
 	void AppUi::askExtensionBounce()
 	{
-		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}, {}};
 		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
 		m_bounceYes = std::make_unique<DialogAnswer>(
 			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });
