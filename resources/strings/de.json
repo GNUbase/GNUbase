@@ -1478,6 +1478,10 @@
 	"remoteControlEditor.nextPageTip": "Nächste Seite",
 	"remoteControlEditor.addPage": "Neue Seite hinzufügen",
 	"remoteControlEditor.removePage": "Aktuelle Seite entfernen",
+	"remoteControlEditor.cellLayout": "Zell-Layout einrichten",
+	"remoteControlEditor.cellConfiguration": "Zell-Layout",
+	"remoteControlEditor.cellsPerPage": "Zellen pro Seite",
+	"remoteControlEditor.cell": "Zelle {cell}",
 	"remoteControlEditor.labelLong": "Langer Name",
 	"remoteControlEditor.labelShort": "Kurzer Name",
 	"remoteControlEditor.labelTiny": "Sehr kurzer Name",
@@ -1513,5 +1517,11 @@
 	"help.remoteControlEditor.pageButtons": "Die Seiten des Layouts: Vorherige Seite und Nächste Seite zeigen eine andere, und eine gezogene Zelle blättert sie um.",
 	"help.remoteControlEditor.addPage": "Fügt dem Layout nach der gezeigten Seite eine Seite aus Zellen ohne Parameterzuordnung hinzu. Aktuelles Layout anwenden speichert sie.",
 	"help.remoteControlEditor.removePage": "Entfernt die Seite, die der Editor zeigt. Aktuelles Layout anwenden speichert das.",
+	"help.remoteControlEditor.cellLayout": "Blendet die Zell-Layout-Konfiguration ein und aus, die festlegt, wie viele Zellen eine Seite des Layouts hat und welche Schalter jede Zelle hat.",
+	"help.remoteControlEditor.cellConfiguration": "Die Zell-Layout-Konfiguration: wie viele Zellen jede Seite des Layouts hat und die Schalter jeder Zelle. Aktuelles Layout anwenden speichert sie.",
+	"help.remoteControlEditor.cellConfigurationClose": "Schließt die Zell-Layout-Konfiguration.",
+	"help.remoteControlEditor.cellsPerPage": "Wie viele Zellen jede Seite des Layouts hat. Eine Seite mit mehr Zellen gibt ihre letzten samt ihren Zuordnungen ab, eine Seite mit weniger erhält Zellen ohne Parameter.",
+	"help.remoteControlEditor.cellSwitches": "Eine Zeile pro Zelle der Seite, die der Editor zeigt, mit einem Schalter für jeden Schalter, den eine Zelle der Hardware hat: die eingeschalteten Schalter sind die, die die Zelle hat.",
+	"help.remoteControlEditor.cellSwitch": "Gibt der Zelle jeder Seite die Schalter bis zu diesem, ohne Parameter, oder nimmt diesen Schalter und die folgenden weg. Aktuelles Layout anwenden speichert das.",
 	"help.remoteControlEditor.inspector": "Die gewählte Zelle: ihre Beschriftungen für die Anzeigen der Hardware, der Parameter, den ihr Regler ändert, mit der Reglerart, Reglerwert umkehren und Bei Inaktivität ausblenden, und dasselbe für jeden ihrer Schalter."
 }

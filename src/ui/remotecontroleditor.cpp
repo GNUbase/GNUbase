@@ -7,6 +7,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/Types.h>
@@ -87,9 +88,11 @@ namespace gnubase::ui
 			return std::string(R"rml(<label class="remote-inspector-check"><input type="checkbox" )rml") + attributes +
 				(on ? " checked" : "") + R"rml(/><span )rml" + label + R"rml(></span></label>)rml";
 		}
-		// The pages that a layout has, as its schema allows (p. 1086, Add New Page), and the characters of a long
-		// label.
+		// The pages and the cells that a layout has, and the switches of a cell, as its schema allows (pp. 1083,
+		// 1086), and the characters of a long label.
 		constexpr size_t g_maxPages = 32;
+		constexpr size_t g_maxCells = 8;
+		constexpr size_t g_maxSwitches = 8;
 		constexpr size_t g_maxLabelLong = 128;
 
 		// What the window hears from its document: the mouse's drag between cells, which may end anywhere in it, and
@@ -131,6 +134,7 @@ namespace gnubase::ui
 			return;
 		m_root = root->GetObserverPtr();
 		root->AddEventListener(Rml::EventId::Click, this);
+		root->AddEventListener(Rml::EventId::Dblclick, this);
 		root->AddEventListener(Rml::EventId::Change, this);
 	}
 
@@ -145,6 +149,7 @@ namespace gnubase::ui
 		if (Rml::Element* root = m_root.get())
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);
+			root->RemoveEventListener(Rml::EventId::Dblclick, this);
 			root->RemoveEventListener(Rml::EventId::Change, this);
 		}
 	}
@@ -163,9 +168,11 @@ namespace gnubase::ui
 		m_pressed = -1;
 		m_dragMoved = false;
 		m_edits = 0;
-		// The window starts over for another plug-in, in neither Learn mode nor the Assignment Inspection View.
+		// The window starts over for another plug-in, in neither Learn mode, the Assignment Inspection View nor the
+		// Cell Layout Configuration.
 		m_learning = false;
 		m_inspecting = false;
+		m_configuring = false;
 		m_control = 0;
 		m_layouts = Json();
 		m_original = Json();
@@ -302,6 +309,7 @@ namespace gnubase::ui
 		}
 		showDrag();
 		showInspection();
+		showConfiguration();
 	}
 
 	void RemoteControlEditorWindow::showInspection()
@@ -469,6 +477,16 @@ namespace gnubase::ui
 					toggle->SetAttribute("disabled", "");
 				toggle->SetClass("checked", on && loaded());
 			}
+		// Set up Cell Layout shows while the layout's page does, which the Assignment Inspection View hides.
+		if (Rml::Element* setup = root->QuerySelector("#remote-cell-layout"))
+		{
+			const bool available = loaded() && !m_inspecting;
+			if (available)
+				setup->RemoveAttribute("disabled");
+			else
+				setup->SetAttribute("disabled", "");
+			setup->SetClass("checked", m_configuring && available);
+		}
 	}
 
 	void RemoteControlEditorWindow::showStatus(const Help& help)
@@ -513,8 +531,11 @@ namespace gnubase::ui
 		m_original = Json();
 		m_learning = false;
 		m_inspecting = false;
+		m_configuring = false;
 		if (Rml::Element* root = m_root.get())
 		{
+			if (Rml::Element* configuration = root->QuerySelector("#remote-cell-configuration"))
+				configuration->SetClass("hidden", true);
 			if (Rml::Element* cells = root->QuerySelector("#remote-cells"))
 			{
 				cells->SetInnerRML(std::string());
@@ -542,9 +563,11 @@ namespace gnubase::ui
 		const Json* cells = page() != nullptr ? &page()->at("cells") : nullptr;
 		if (cells == nullptr || chosen < 0 || static_cast<size_t>(chosen) >= cells->size())
 			return;
+		const bool shown = chosen != m_cell || m_control != 0;
 		m_cell = chosen;
 		m_control = 0;
-		// Only the cells' states change, and the inspector, which is outside the cell that was clicked.
+		// Only the cells' states change, and the inspector, which is outside the cell that was clicked: a click on the
+		// cell that the inspector already shows keeps it, with the list of parameters that a double-click opened.
 		if (Rml::Element* root = m_root.get())
 			if (Rml::Element* container = root->QuerySelector("#remote-cells"))
 			{
@@ -553,7 +576,8 @@ namespace gnubase::ui
 				for (Rml::Element* each : list)
 					each->SetClass("selected", each->GetAttribute<int>("cell", -1) == m_cell);
 			}
-		showInspector();
+		if (shown)
+			showInspector();
 	}
 
 	void RemoteControlEditorWindow::setLearning(bool on)
@@ -573,7 +597,136 @@ namespace gnubase::ui
 	{
 		m_inspecting = on && loaded();
 		if (m_inspecting)
+		{
 			m_learning = false;
+			m_configuring = false; // the view hides the page whose cells the configuration sets
+		}
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::setConfiguring(bool on)
+	{
+		// Set up Cell Layout (p. 1083): the Cell Layout Configuration shows while the editor has a layout to set.
+		m_configuring = on && loaded() && !m_inspecting;
+		showConfiguration();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::showConfiguration()
+	{
+		// The Cell Layout Configuration (p. 1083): the number of cells that a page has, and the switches of each cell,
+		// which the editor shows for the page that it shows and sets for every page of the layout.
+		Rml::Element* root = m_root.get();
+		Rml::Element* panel = root != nullptr ? root->QuerySelector("#remote-cell-configuration") : nullptr;
+		if (panel == nullptr)
+			return;
+		if (!m_configuring || !loaded() || m_inspecting)
+		{
+			panel->SetClass("hidden", true);
+			return;
+		}
+		panel->SetClass("hidden", false);
+		const Json* shown = page();
+		const size_t cells = shown != nullptr ? shown->at("cells").size() : 0;
+		if (Rml::Element* number = root->QuerySelector("#remote-cells-per-page"))
+		{
+			// A number that the editor sets here comes back as a change, which leaves the count as it is.
+			const std::string value = std::to_string(cells);
+			if (number->GetAttribute<Rml::String>("value", Rml::String()) != value)
+				number->SetAttribute("value", value);
+		}
+		std::string rml;
+		for (size_t index = 0; index < cells; ++index)
+		{
+			const Json& each = shown->at("cells").at(index);
+			const std::string& label = each.at("label").at("long").get_ref<const std::string&>();
+			const std::string name = label.empty()
+				? "<span class=\"remote-config-cell-label\">" +
+					encode(m_strings.text("remoteControlEditor.cell", {{"cell", std::to_string(index + 1)}})) +
+					"</span>"
+				: "<span class=\"remote-config-cell-label\" data-i18n-user=\"\">" + encode(label) + "</span>";
+			rml += "<div class=\"remote-config-cell\" cell=\"" + std::to_string(index) + "\">" + name +
+				"<div class=\"remote-config-switches\">";
+			const size_t switches = each.at("switches").size();
+			for (size_t which = 0; which < g_maxSwitches; ++which)
+				rml += std::string("<button class=\"remote-config-switch") + (which < switches ? " checked" : "") +
+					"\" cell=\"" + std::to_string(index) + "\" switch=\"" + std::to_string(which) +
+					"\" data-i18n-help=\"help.remoteControlEditor.cellSwitch\">" + std::to_string(which + 1) +
+					"</button>";
+			rml += "</div></div>";
+		}
+		if (Rml::Element* list = root->QuerySelector("#remote-cell-switches"))
+		{
+			list->SetInnerRML(rml);
+			localize(*list, m_strings);
+		}
+	}
+
+	void RemoteControlEditorWindow::setCellCount(int count)
+	{
+		// The number of cells that a page has: a page that has more takes the last cells away, with what they assign,
+		// and a page that has fewer gets cells that assign nothing. Every page of the layout takes the number.
+		Json* layout = working();
+		if (layout == nullptr || count < 1 || count > static_cast<int>(g_maxCells))
+			return;
+		bool changed = false;
+		for (Json& each : layout->at("pages"))
+		{
+			Json& cells = each.at("cells");
+			while (cells.size() > static_cast<size_t>(count))
+			{
+				cells.erase(cells.size() - 1);
+				changed = true;
+			}
+			while (cells.size() < static_cast<size_t>(count))
+			{
+				cells.push_back(emptyCell());
+				changed = true;
+			}
+		}
+		if (!changed)
+			return;
+		++m_edits;
+		m_cell = std::clamp(m_cell, 0, count - 1);
+		m_control = 0;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::setSwitches(int index, int which)
+	{
+		// The switches of a cell (p. 1083): a switch that the page doesn't have gives the cell the switches up to it,
+		// and one that it has takes it and the switches after it away. Every page of the layout takes it.
+		Json* layout = working();
+		const Json* shown = page();
+		if (layout == nullptr || shown == nullptr || index < 0 || which < 0 ||
+			which >= static_cast<int>(g_maxSwitches) || static_cast<size_t>(index) >= shown->at("cells").size())
+			return;
+		const size_t had = shown->at("cells").at(static_cast<size_t>(index)).at("switches").size();
+		const size_t wanted =
+			static_cast<size_t>(which) < had ? static_cast<size_t>(which) : static_cast<size_t>(which) + 1;
+		bool changed = false;
+		for (Json& each : layout->at("pages"))
+		{
+			Json& cells = each.at("cells");
+			if (static_cast<size_t>(index) >= cells.size())
+				continue;
+			Json& switches = cells.at(static_cast<size_t>(index)).at("switches");
+			if (switches.size() == wanted)
+				continue;
+			while (switches.size() > wanted)
+				switches.erase(switches.size() - 1);
+			while (switches.size() < wanted)
+				switches.push_back(emptySwitch());
+			changed = true;
+		}
+		if (!changed)
+			return;
+		++m_edits;
+		m_control = std::clamp(m_control, 0, static_cast<int>(wanted));
 		showCells();
 		showInspector();
 		showActions();
@@ -737,6 +890,12 @@ namespace gnubase::ui
 				switches.begin(), switches.end(), [](const Json& each) { return each.at("parameter").is_null(); });
 	}
 
+	Json RemoteControlEditorWindow::emptySwitch()
+	{
+		// A switch that assigns no parameter, as the cells that the editor adds have.
+		return {{"parameter", nullptr}, {"type", "momentary"}, {"invert", false}, {"hideWhenInactive", false}};
+	}
+
 	Json RemoteControlEditorWindow::emptyCell()
 	{
 		// A cell that assigns no parameter, as the engine's factory layouts have them.
@@ -843,6 +1002,23 @@ namespace gnubase::ui
 					removePage();
 				return;
 			}
+			// Set up Cell Layout opens and closes the Cell Layout Configuration (p. 1083).
+			if (id == "remote-cell-layout")
+			{
+				setConfiguring(!m_configuring);
+				return;
+			}
+			if (id == "remote-cell-configuration-close")
+			{
+				setConfiguring(false);
+				return;
+			}
+			// A switch of a cell in the configuration, which the cell gains or loses.
+			if (target->IsClassSet("remote-config-switch"))
+			{
+				setSwitches(target->GetAttribute<int>("cell", -1), target->GetAttribute<int>("switch", -1));
+				return;
+			}
 			if (id == "remote-learn")
 			{
 				setLearning(!m_learning);
@@ -916,6 +1092,26 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		case Rml::EventId::Dblclick:
+		{
+			// A double-click on a control picks its parameter from the list of the plug-in's parameters (p. 1086),
+			// which is the inspector's list of the cell that the double-click selects.
+			if (!loaded())
+				return;
+			const int chosen = cellIndex(target);
+			if (chosen < 0)
+				return;
+			select(chosen);
+			Rml::Element* root = m_root.get();
+			if (root == nullptr)
+				return;
+			auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(root->QuerySelector("#remote-knob-parameter"));
+			if (list == nullptr)
+				return;
+			list->Focus();
+			list->ShowSelectBox();
+			return;
+		}
 		case Rml::EventId::Change:
 		{
 			const auto value = event.GetParameter<Rml::String>("value", "");
@@ -936,6 +1132,11 @@ namespace gnubase::ui
 			}
 			if (!loaded())
 				return;
+			if (id == "remote-cells-per-page")
+			{
+				setCellCount(std::atoi(value.c_str()));
+				return;
+			}
 			for (const Label& each : g_labels)
 				if (id == std::string("remote-label-") + each.which)
 				{
@@ -993,10 +1194,11 @@ namespace gnubase::ui
 			if (!loaded() || typing(*target))
 				return;
 			const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
-			// Esc ends Learn mode (p. 1085).
-			if (key == Rml::Input::KI_ESCAPE && m_learning)
+			// Esc ends Learn mode (p. 1085) and closes the Cell Layout Configuration (p. 1083).
+			if (key == Rml::Input::KI_ESCAPE && (m_learning || m_configuring))
 			{
 				setLearning(false);
+				setConfiguring(false);
 				event.StopPropagation();
 				return;
 			}

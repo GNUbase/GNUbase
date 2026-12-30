@@ -10,7 +10,8 @@ the window `src/ui/remotecontroleditor.cpp`.
   `ui::RemoteControlEditorWindow` for that plug-in; while it is open, the entry of another slot shows that plug-in in
   it, and a remoteControlEditor.changed of another client that the window itself hasn't edited follows. Its header has
   the plug-in's name, the layout selection `#remote-layouts`, which shows the hardware type of the layout that the
-  editor shows and offers the ones that the plug-in has a layout for, and the toolbar: Get Default Factory Layout
+  editor shows and offers the ones that the plug-in has a layout for, Set up Cell Layout (`#remote-cell-layout`, which
+  opens the Cell Layout Configuration below), and the toolbar: Get Default Factory Layout
   (`#remote-factory`), Remove All Assignments (`#remote-remove`), Activate/Deactivate Learn Mode (`#remote-learn`) and
   Activate/Deactivate Assignment Inspection View (`#remote-inspect`), both `.checked` while they are on, and Apply
   Current Layout (`#remote-apply`, on only while the editor has changes to save). Below, the layout section shows the
@@ -23,8 +24,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   the same for each of its switches. A click on a cell selects it, a change of a label, a parameter or a control type
   changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does. A cell whose
   parameter the plug-in doesn't have at the moment, such as a hidden one or one of a plug-in that isn't loaded, offers
-  it as Not Available and keeps it. The window of the slot whose plug-in it already shows only comes to the front, with
-  the changes in it, and `project.new` closes it, as its slot may hold another plug-in then.
+  it as Not Available and keeps it. A double-click on a cell selects it and gives the keys to the list of the plug-in's
+  parameters of its knob (p. 1086), which picks the one that they choose. The window of the slot whose plug-in it
+  already shows only comes to the front, with the changes in it, and `project.new` closes it, as its slot may hold
+  another plug-in then.
 - **Editing the layout** (p. 1086). Add New Page appends a page to the layout after the last one, with as many cells as
   the page that the editor shows has and none of them assigning a parameter, and shows it; a layout has at most 32
   pages, the schema's limit, and the button is off at 32. Remove Current Page removes the page that the editor shows and
@@ -54,6 +57,19 @@ the window `src/ui/remotecontroleditor.cpp`.
   The page that the layout section shows is `.hidden` meanwhile, Previous Page, Next Page, Add New Page and Remove
   Current Page are off, and the cursor keys leave the selection alone. The two buttons turn each other off: the view
   ends Learn mode, and Learn mode ends the view.
+- **The Cell Layout Configuration** (p. 1083, Set up Cell Layout). The button below the layout selection shows and
+  hides `#remote-cell-configuration`, the panel between the header and the layout's page; its Close button and Esc close
+  it too, the Assignment Inspection View sends it away and disables the button while it shows, and another plug-in in
+  the window opens it closed. The panel has a row per cell of the page that the editor shows, `.remote-config-cell` with
+  its index and the cell's long label (or its number, `remoteControlEditor.cell`), and below each of them a
+  `.remote-config-switch` per switch that a cell of the hardware has (8), turned on with `.checked` while the cell has
+  that switch. The drop-down list `#remote-cells-per-page` sets how many cells a page has: a page that has more gives
+  its last cells up, with what they assign, and a page that has fewer gets cells that assign no parameter; every page
+  of the layout takes the number, as the manual sets it for the layout's pages rather than for one of them. A switch
+  that a cell doesn't have gives the cell of every page the switches up to it, which assign no parameter and play as
+  Momentary, and one that the cell has takes it and the switches after it away, with what they assign. Both are changes
+  like any other, which Apply Current Layout saves, and the panel shows the cells of the page that the editor shows,
+  where another page of the same layout may have other switches for the same cell.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
@@ -90,8 +106,9 @@ the window `src/ui/remotecontroleditor.cpp`.
   (`remote-control-editor.json`), by the plug-in id that slots store (`<format>:<id>`, e.g. `builtin:gainPan`), not in
   the project: a plug-in has the same layout wherever it is loaded on this computer. They are applied with a loaded
   slot, as the plug-in's parameters tell which parameters exist.
-- **Not yet:** the Cell Layout Configuration (p. 1083: the number of cells per page and the switch layout of the
-  pages, which the manual leaves open); the Add New Hardware Layout button and the Copy Layout from Other Tab command
+- **Not yet:** the switch layout that the Cell Layout Configuration selects for the pages, which the manual leaves open
+  and which turning a cell's switches on and off stands in for; the Add New Hardware Layout button and the Copy Layout
+  from Other Tab command
   (one hardware type exists); the number of switches of a cell, which only a saved layout sets, and Tab and Shift-Tab
   between the layouts, of which one hardware type exists; hardware types other than Mackie Control and the hardware
   controllers reading the layouts (the Mackie Control surface and controller surfaces); an entry for the editor in a
@@ -125,6 +142,12 @@ the window `src/ui/remotecontroleditor.cpp`.
   page, whose page buttons the drag turns. Learn mode: the parameter that a control of the plug-in panel touches going
   into the cell that is selected, marked in the inspector, with the parameter's name as the cell's label and saved by
   Apply; Shift and the cursor keys stepping through a cell's knob and its switches, which stop at its ends; Delete
-  clearing the assignment of the control that the mode marks, and Esc ending the mode. The Assignment Inspection View:
+  clearing the assignment of the control that the mode marks, and Esc ending the mode. The Cell Layout Configuration:
+  Set up Cell Layout opening it with the cells and switches of the page that the editor shows, the number of cells
+  taking the last cells of every page away with their parameters, Apply saving the cells of every page, the Assignment
+  Inspection View sending the configuration away and disabling its button, and Esc and the button closing it; the
+  switches of a cell turned off and on, which the inspector edits, and Apply saving the switches of every page's cell;
+  a double-click on a cell giving the keys to its knob's list of parameters, which picks one and Apply saves it.
+  The Assignment Inspection View:
   every page of a five-page factory layout with its cells' labels and parameters, the page's own cells hidden and the
   page buttons off, a saved layout's switches, and Learn mode and the view turning each other off.

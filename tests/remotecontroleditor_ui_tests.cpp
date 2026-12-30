@@ -243,6 +243,19 @@ namespace
 		return {};
 	}
 
+	// A switch of a cell in the Cell Layout Configuration, which turns it on and off.
+	std::string configSwitch(int cell, int index)
+	{
+		return "#remote-cell-switches .remote-config-cell[cell=" + std::to_string(cell) +
+			"] .remote-config-switch[switch=" + std::to_string(index) + "]";
+	}
+
+	// Whether the Cell Layout Configuration shows.
+	bool configuring(test::UiApp& app, Window window)
+	{
+		return !has(element(app, window, "#remote-cell-configuration"), "hidden");
+	}
+
 	Json control(const Json& parameter, const char* type)
 	{
 		return {{"parameter", parameter}, {"type", type}, {"invert", false}, {"hideWhenInactive", false}};
@@ -316,6 +329,37 @@ TEST_CASE("the Remote Control Editor opens from a plug-in's context menu with it
 
 	// Nothing changed yet, so Apply Current Layout has nothing to save.
 	CHECK(disabled(app, window, "#remote-apply"));
+}
+
+TEST_CASE("the Remote Control Editor picks the parameter of a cell's knob from its list with a double-click", "[ui]")
+{
+	test::UiApp app;
+	const Editor editor = open(app);
+	const Window window = editor.window;
+
+	// A double-click on a cell selects it and gives the keys to the list of the plug-in's parameters of its knob
+	// (p. 1086).
+	app.ui().click(window, {cellAt(2), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return selectedCell(app, window) == 2; }));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "");
+	// The list picks the parameter that the keys choose.
+	const Json keys = app.ui().key(window, "Down");
+	CHECK(keys.at("focus").value("id", std::string()) == "remote-knob-parameter");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&] { return text(app, window, cellAt(2) + " .remote-cell-parameter") == "Gain"; }));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "0");
+
+	// Apply Current Layout saves what the list picked.
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json layouts = saved(app, editor);
+			return !layouts.empty() &&
+				layouts.at(0).at("pages").at(0).at("cells").at(2).at("knob").at("parameter") == 0;
+		}));
 }
 
 TEST_CASE("the Remote Control Editor's inspector assigns a parameter and its control and saves them on Apply", "[ui]")
@@ -567,7 +611,7 @@ TEST_CASE("the Remote Control Editor has no untranslated text in pseudo mode", "
 	const auto audited = [&app, window]
 	{
 		for (const char* part : {"#remote-editor .remote-header", "#remote-cells", "#remote-inspector",
-				 "#remote-editor .remote-pages", "#remote-status", "#remote-inspection"})
+				 "#remote-editor .remote-pages", "#remote-status", "#remote-inspection", "#remote-cell-configuration"})
 		{
 			const Json found = app.ui().dom(window, part, 32).at("elements");
 			REQUIRE(found.size() <= 1);
@@ -580,6 +624,13 @@ TEST_CASE("the Remote Control Editor has no untranslated text in pseudo mode", "
 		}
 	};
 	audited();
+
+	// The Cell Layout Configuration's controls come from the string table too.
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "#remote-cell-configuration"), "hidden"); }));
+	audited();
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#remote-cell-configuration"), "hidden"); }));
 
 	// The Assignment Inspection View's pages come from the string table too.
 	click(app, window, "#remote-inspect");
@@ -651,6 +702,134 @@ TEST_CASE("the Remote Control Editor adds no page beyond the 32 that a layout ha
 	CHECK(elements(app, window, "#remote-cells .remote-cell").size() == 2);
 	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter").empty());
 	CHECK(disabled(app, window, "#remote-page-add"));
+}
+
+TEST_CASE("the Remote Control Editor's Cell Layout Configuration sets the cells of a page", "[ui]")
+{
+	test::UiApp app;
+	const Editor editor = open(app, "builtin:eq", "Parametric EQ");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 5"; }));
+
+	// Set up Cell Layout opens the Cell Layout Configuration, which shows the cells of the page that the editor shows
+	// and one row of switches for each of them.
+	CHECK_FALSE(configuring(app, window));
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return configuring(app, window); }));
+	CHECK(has(element(app, window, "#remote-cell-layout"), "checked"));
+	CHECK(element(app, window, "#remote-cells-per-page").at("value") == "8");
+	CHECK(elements(app, window, "#remote-cell-switches .remote-config-cell").size() == 8);
+
+	// Four cells per page take the four last cells of the page away, and the four that are left keep their
+	// parameters.
+	choose(app, window, "#remote-cells-per-page", "4");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-cells .remote-cell").size() == 4; }));
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter") == "Output");
+	CHECK(elements(app, window, "#remote-cell-switches .remote-config-cell").size() == 4);
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+
+	// Every page of the layout takes the number that the configuration sets.
+	click(app, window, "#remote-page-next");
+	REQUIRE(app.waitUntil([&] { return text(app, window, cellAt(0) + " .remote-cell-parameter") == "Band 2 type"; }));
+	CHECK(elements(app, window, "#remote-cells .remote-cell").size() == 4);
+	CHECK(element(app, window, "#remote-cells-per-page").at("value") == "4");
+	click(app, window, "#remote-page-previous");
+	REQUIRE(app.waitUntil([&] { return text(app, window, cellAt(0) + " .remote-cell-parameter") == "Output"; }));
+
+	// Apply Current Layout saves the four cells of every page.
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json layouts = saved(app, editor);
+			return !layouts.empty() && layouts.at(0).at("pages").at(0).at("cells").size() == 4;
+		}));
+	const Json kept = saved(app, editor);
+	for (const Json& each : kept.at(0).at("pages"))
+		CHECK(each.at("cells").size() == 4);
+	CHECK(saved(app, editor).at(0).at("pages").at(0).at("cells").at(3).at("knob").at("parameter") == 3);
+	REQUIRE(app.waitUntil([&] { return disabled(app, window, "#remote-apply"); }));
+
+	// The Assignment Inspection View sends the configuration away, and its button is off while the view shows.
+	click(app, window, "#remote-inspect");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#remote-inspect"), "checked"); }));
+	CHECK_FALSE(configuring(app, window));
+	CHECK_FALSE(has(element(app, window, "#remote-cell-layout"), "checked"));
+	CHECK(disabled(app, window, "#remote-cell-layout"));
+	click(app, window, "#remote-inspect");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "#remote-inspect"), "checked"); }));
+	CHECK_FALSE(disabled(app, window, "#remote-cell-layout"));
+
+	// Esc and the button close the configuration again.
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return configuring(app, window); }));
+	app.ui().key(window, "Esc");
+	REQUIRE(app.waitUntil([&] { return !configuring(app, window); }));
+	CHECK_FALSE(has(element(app, window, "#remote-cell-layout"), "checked"));
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return configuring(app, window); }));
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return !configuring(app, window); }));
+}
+
+TEST_CASE("the Remote Control Editor's Cell Layout Configuration switches a cell's switches on and off", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// Two pages, whose first cell assigns the knob and two switches.
+	const Json switches = Json::array({control(0, "momentary"), control(Json(nullptr), "smartSwitch")});
+	const Json onePage = Json{{"cells", Json::array({cell("Gain", control(0, "standard"), switches)})}};
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts", Json::array({{{"hardware", "mackieControl"}, {"pages", Json::array({onePage, onePage})}}})}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 2"; }));
+
+	// The configuration shows the switches that the cell has: the first two, and the ones after them are off.
+	click(app, window, "#remote-cell-layout");
+	REQUIRE(app.waitUntil([&] { return configuring(app, window); }));
+	CHECK(elements(app, window, "#remote-switches .remote-switch").size() == 2);
+	CHECK(has(element(app, window, configSwitch(0, 0)), "checked"));
+	CHECK(has(element(app, window, configSwitch(0, 1)), "checked"));
+	CHECK_FALSE(has(element(app, window, configSwitch(0, 2)), "checked"));
+
+	// A switch that is on takes it and the switches after it away.
+	click(app, window, configSwitch(0, 1));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-switches .remote-switch").size() == 1; }));
+	CHECK(has(element(app, window, configSwitch(0, 0)), "checked"));
+	CHECK_FALSE(has(element(app, window, configSwitch(0, 1)), "checked"));
+	// A switch that is off gives the cell the switches up to it, which assign no parameter, and the cell's first
+	// switch keeps what it assigned.
+	click(app, window, configSwitch(0, 2));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-switches .remote-switch").size() == 3; }));
+	CHECK(has(element(app, window, configSwitch(0, 2)), "checked"));
+	CHECK_FALSE(has(element(app, window, configSwitch(0, 3)), "checked"));
+	CHECK(element(app, window, ".remote-switch[switch=0] .remote-switch-parameter").at("value") == "0");
+	CHECK(element(app, window, ".remote-switch[switch=1] .remote-switch-parameter").at("value") == "");
+	CHECK(element(app, window, ".remote-switch[switch=2] .remote-switch-parameter").at("value") == "");
+	CHECK(element(app, window, ".remote-switch[switch=2] .remote-switch-type").at("value") == "momentary");
+
+	// Apply Current Layout saves the three switches of the first cell of every page.
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json layouts = saved(app, editor);
+			return !layouts.empty() && layouts.at(0).at("pages").at(0).at("cells").at(0).at("switches").size() == 3;
+		}));
+	const Json kept = saved(app, editor);
+	for (const Json& each : kept.at(0).at("pages"))
+	{
+		const Json& first = each.at("cells").at(0);
+		REQUIRE(first.at("switches").size() == 3);
+		CHECK(first.at("switches").at(0).at("parameter") == 0);
+		CHECK(first.at("switches").at(1).at("parameter").is_null());
+		CHECK(first.at("switches").at(2).at("parameter").is_null());
+		CHECK(first.at("knob").at("parameter") == 0);
+	}
+	REQUIRE(app.waitUntil([&] { return disabled(app, window, "#remote-apply"); }));
 }
 
 TEST_CASE("the Remote Control Editor's cursor keys move the selected cell", "[ui]")

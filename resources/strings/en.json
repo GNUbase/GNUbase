@@ -5508,6 +5508,10 @@
 	"remoteControlEditor.nextPageTip": "Next Page",
 	"remoteControlEditor.addPage": "Add New Page",
 	"remoteControlEditor.removePage": "Remove Current Page",
+	"remoteControlEditor.cellLayout": "Set up Cell Layout",
+	"remoteControlEditor.cellConfiguration": "Cell Layout",
+	"remoteControlEditor.cellsPerPage": "Cells per Page",
+	"remoteControlEditor.cell": "Cell {cell}",
 	"remoteControlEditor.labelLong": "Long Name",
 	"remoteControlEditor.labelShort": "Short Name",
 	"remoteControlEditor.labelTiny": "Tiny Name",
@@ -5543,5 +5547,11 @@
 	"help.remoteControlEditor.pageButtons": "The layout's pages: Previous Page and Next Page show another one, and a cell that is dragged turns them.",
 	"help.remoteControlEditor.addPage": "Adds a page of cells that assign no parameter to the layout, after the one that the editor shows. Apply Current Layout saves it.",
 	"help.remoteControlEditor.removePage": "Removes the page that the editor shows. Apply Current Layout saves it.",
+	"help.remoteControlEditor.cellLayout": "Shows and hides the Cell Layout Configuration, which sets how many cells a page of the layout has and which switches each cell has.",
+	"help.remoteControlEditor.cellConfiguration": "The Cell Layout Configuration: how many cells every page of the layout has, and the switches of each cell. Apply Current Layout saves it.",
+	"help.remoteControlEditor.cellConfigurationClose": "Closes the Cell Layout Configuration.",
+	"help.remoteControlEditor.cellsPerPage": "How many cells every page of the layout has. A page that has more gives its last cells up with what they assign, and a page that has fewer gets cells that assign no parameter.",
+	"help.remoteControlEditor.cellSwitches": "A row per cell of the page that the editor shows, with a switch for each switch that a cell of the hardware has: the switches that are on are the ones that the cell has.",
+	"help.remoteControlEditor.cellSwitch": "Gives the cell of every page the switches up to this one, without a parameter, or takes this switch and the ones after it away. Apply Current Layout saves it.",
 	"help.remoteControlEditor.inspector": "The selected cell: its labels for the hardware's displays, the parameter that its knob changes with the knob's control type, Invert Control Value and Hide When Inactive, and the same for each of its switches."
 }
