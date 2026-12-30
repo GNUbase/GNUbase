@@ -347,11 +347,15 @@ namespace gnubase::engine
 			endMidi();
 		if (m_recording)
 			end();
+		reportLost();
 		m_channels = std::max(channels, 0);
 		m_maxFrames = maxFrames;
 		m_sending = false;
 		m_receiving.store(false, std::memory_order_relaxed);
 		m_midiSending = false;
+		m_sent = 0;
+		m_endSent = 0;
+		m_handled = 0;
 		m_discardedAt = -1;
 		m_chunks.clear();
 		m_midiChunks.clear();
@@ -419,6 +423,15 @@ namespace gnubase::engine
 		m_armed.store(armed, std::memory_order_release);
 		m_midiArmed.store(midiArmed, std::memory_order_release);
 		m_wake.notify_all(); // from its standby: the chunks come more often now
+	}
+
+	bool Recorder::busy() const
+	{
+		// The flags before the chunks: a recording's last chunk is counted before they go off.
+		if (receiving() || sending() || m_midiSending.load(std::memory_order_acquire))
+			return true;
+		const uint64_t end = m_endSent.load(std::memory_order_acquire);
+		return m_handled.load(std::memory_order_acquire) < end;
 	}
 
 	bool Recorder::waitForChunks(std::chrono::milliseconds timeout)
@@ -553,7 +566,8 @@ namespace gnubase::engine
 				m_sending = !send(block, 0, 0, -1, true);
 			if (m_midiSending || m_sending)
 			{
-				m_dropped.fetch_add(block.frames, std::memory_order_relaxed);
+				if (played.recorderAt(static_cast<int64_t>(block.position) - offset) >= 0)
+					m_dropped.fetch_add(block.frames, std::memory_order_relaxed);
 				return; // no free chunk: at the next block
 			}
 			m_discardedAt = discardedAt;
@@ -584,7 +598,7 @@ namespace gnubase::engine
 				continue;
 			if (send(block, start, i - start, first))
 				m_sending = first != -1; // punched out, the recording is still open
-			else
+			else if (first >= 0)
 				m_dropped.fetch_add(i - start, std::memory_order_relaxed);
 			start = i;
 			first = position;
@@ -623,6 +637,9 @@ namespace gnubase::engine
 		}
 		m_inFlight.fetch_add(1, std::memory_order_relaxed);
 		m_filled->tryPush(chunk); // there is room for every chunk
+		++m_sent;
+		if (position == -1 && m_sending.load(std::memory_order_relaxed))
+			m_endSent.store(m_sent, std::memory_order_release);
 		return true;
 	}
 
@@ -676,9 +693,16 @@ namespace gnubase::engine
 			if (needed || hasInput(start, i))
 			{
 				if (sendMidi(block, played, sequencers, allInputs, start, i - start, first, midiLatency))
+				{
 					m_midiSending = first != -1;
-				else if (needed && first >= 0)
-					m_midiSending = false; // the next recorded run is sent as a start
+				}
+				else if (needed)
+				{
+					// No free chunk for a start or an end: the next run tries again, as m_midiNext stays.
+					start = i;
+					first = position;
+					continue;
+				}
 			}
 			m_midiNext = first >= 0 ? first + (i - start) : first;
 			m_midiNextFrame = runFrame + (i - start);
@@ -698,7 +722,8 @@ namespace gnubase::engine
 			return event.offset >= offset && event.offset - offset < frames && event.type != EventType::SysEx &&
 				event.type != EventType::Parameter && !event.drumSound;
 		};
-		auto count = static_cast<size_t>(std::count_if(allInputs.begin(), allInputs.end(), input));
+		const auto untracked = static_cast<size_t>(std::count_if(allInputs.begin(), allInputs.end(), input));
+		size_t count = untracked;
 		for (const auto& entry : sequencers)
 			for (const graph::EventBuffer* events : inputsOf(*entry.second))
 				count += static_cast<size_t>(std::count_if(events->begin(), events->end(), input));
@@ -709,13 +734,16 @@ namespace gnubase::engine
 			Chunk* chunk = nullptr;
 			if (!m_midiFree->tryPop(chunk))
 			{
-				m_droppedMidi.fetch_add(count - sent, std::memory_order_relaxed);
+				// What came in at all inputs is no track's: a retrospective buffer's only.
+				if (position >= 0)
+					m_droppedMidi.fetch_add(count - std::max(sent, untracked), std::memory_order_relaxed);
 				return sent > 0;
 			}
 			chunk->deviceFrame = block.position + offset;
 			chunk->position = position;
 			chunk->frames = frames;
 			chunk->midiLatency = midiLatency;
+			chunk->ended = m_midiNextFrame;
 			chunk->setup = m_latestSetup.load(std::memory_order_relaxed);
 			chunk->discard = discard;
 			chunk->eventCount = 0;
@@ -738,6 +766,9 @@ namespace gnubase::engine
 			sent += chunk->eventCount;
 			m_inFlight.fetch_add(1, std::memory_order_relaxed);
 			m_filled->tryPush(chunk); // there is room for every chunk
+			++m_sent;
+			if (position == -1 && m_midiSending.load(std::memory_order_relaxed))
+				m_endSent.store(m_sent, std::memory_order_release);
 		} while (sent < count);
 		return true;
 	}
@@ -750,6 +781,8 @@ namespace gnubase::engine
 			// ponytail: polls, since the audio thread can't wake it; a semaphore if 2 ms ever matters.
 			const bool handled = drain(true);
 			announceMidi();
+			if (!m_sending.load(std::memory_order_acquire) && !m_midiSending.load(std::memory_order_acquire))
+				reportLost();
 			if (handled)
 				continue;
 			applySetups(m_latestSetup.load(std::memory_order_acquire)); // for the chunks to come
@@ -775,6 +808,7 @@ namespace gnubase::engine
 				break; // starts a recording: the disk thread lists the folder and creates the files
 			m_filled->tryPop(chunk);
 			applySetups(chunk->setup);
+			const bool recorded = m_recording || m_midiRecording;
 			if (chunk->midi)
 			{
 				handleMidi(*chunk);
@@ -785,6 +819,9 @@ namespace gnubase::engine
 				handle(*chunk);
 				m_free->tryPush(chunk);
 			}
+			if (recorded)
+				reportLost(); // before busy() is false: whoever waits for the end hears of it first
+			m_handled.fetch_add(1, std::memory_order_release);
 			m_inFlight.fetch_sub(1, std::memory_order_release);
 			handled = true;
 		}
@@ -1086,6 +1123,7 @@ namespace gnubase::engine
 		if (discard)
 		{
 			data["discarded"] = true;
+			m_reportedDropped = m_dropped.load(std::memory_order_relaxed);
 			m_pendingMidi = Json::array();
 			m_pendingMidiCycled = false;
 		}
@@ -1119,7 +1157,7 @@ namespace gnubase::engine
 		{
 			Take& take = m_midiTakes.back();
 			if (chunk.position < 0 || chunk.position != take.position + (frame - take.offset))
-				take.length = std::max(take.length, frame - take.offset);
+				take.length = std::max(take.length, static_cast<time::Samples>(chunk.ended) - take.offset);
 		}
 		if (chunk.position < 0)
 		{
@@ -1287,6 +1325,7 @@ namespace gnubase::engine
 		if (discard)
 		{
 			m_midiBuilders.clear();
+			m_reportedDroppedMidi = m_droppedMidi.load(std::memory_order_relaxed);
 			announceMidi(true); // no recording.added follows
 			return;
 		}
@@ -1586,5 +1625,21 @@ namespace gnubase::engine
 		logging::error("Recording: {}", reason);
 		if (m_notify)
 			m_notify("recording.failed", {{"reason", reason}});
+	}
+
+	void Recorder::reportLost()
+	{
+		const uint64_t dropped = m_dropped.load(std::memory_order_relaxed);
+		const uint64_t droppedMidi = m_droppedMidi.load(std::memory_order_relaxed);
+		if (m_recording || m_midiRecording || (dropped == m_reportedDropped && droppedMidi == m_reportedDroppedMidi))
+			return;
+		const uint64_t frames = dropped - std::exchange(m_reportedDropped, dropped);
+		const uint64_t midiEvents = droppedMidi - std::exchange(m_reportedDroppedMidi, droppedMidi);
+		const double seconds = static_cast<double>(frames) / m_next.format.sampleRate;
+		logging::warning("Recording: the disk didn't keep up, so {} frames ({} s) of audio input and {} MIDI events "
+						 "are missing",
+			frames, seconds, midiEvents);
+		if (m_notify)
+			m_notify("recording.inputLost", {{"frames", frames}, {"seconds", seconds}, {"midiEvents", midiEvents}});
 	}
 }

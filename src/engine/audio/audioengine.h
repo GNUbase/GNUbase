@@ -358,6 +358,9 @@ namespace gnubase::engine
 		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
 		// Command thread: the recording in progress, for recording.get.
 		Json recordingState() const;
+		// Command thread, once the transport no longer records: waits until the recording's input has come in and the
+		// recorder has posted its recording.add, or false if that takes too long.
+		bool finishRecording();
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
@@ -804,6 +807,7 @@ namespace gnubase::engine
 		void collectPluginChanges();
 		void startDevice();
 		void stopDevice();
+		void prepareRecorder(); // for the device, while it stands; ends a recording
 		// Gives MIDI and instrument channels their sequencers and instruments, and notes the MIDI tracks that left an
 		// instrument track for the program of the generation.
 		void attachMidi(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);

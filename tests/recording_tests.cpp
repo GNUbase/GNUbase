@@ -2004,52 +2004,201 @@ TEST_CASE("the retrospective buffer leaves a recording's start to the disk threa
 	CHECK_FALSE(startedOnCommandThread);
 }
 
-TEST_CASE("MIDI input that finds no free MIDI chunk is counted (#641)", "[unit]")
+namespace
+{
+	// What a Recorder announces. Its disk thread waits in the first recording.finished until release(), as on a disk
+	// that doesn't keep up, while the test hands it input.
+	class SlowDisk
+	{
+	public:
+		gnubase::engine::Recorder::Notify notify()
+		{
+			return [this](const std::string& name, const Json& data)
+			{
+				std::unique_lock lock(m_mutex);
+				if (name == "recording.finished")
+					m_finished.push_back(data);
+				else if (name == "recording.inputLost")
+					m_lost.push_back(data);
+				m_changed.notify_all();
+				if (name == "recording.finished" && m_finished.size() == 1)
+					m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return m_released; });
+			};
+		}
+		void release()
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_released = true;
+			m_changed.notify_all();
+		}
+		// The recordings that finished, once there are count.
+		std::vector<Json> finished(size_t count) { return wait(m_finished, count); }
+		// The recording.inputLost events, once there are count.
+		std::vector<Json> lost(size_t count) { return wait(m_lost, count); }
+
+	private:
+		std::vector<Json> wait(const std::vector<Json>& events, size_t count)
+		{
+			std::unique_lock lock(m_mutex);
+			REQUIRE(m_changed.wait_for(lock, std::chrono::seconds(20), [&] { return events.size() >= count; }));
+			return events;
+		}
+
+		std::mutex m_mutex;
+		std::condition_variable m_changed;
+		std::vector<Json> m_finished;
+		std::vector<Json> m_lost;
+		bool m_released = false;
+	};
+}
+
+TEST_CASE("a recording that lost input, as the disk didn't keep up, says how much (#641, #3288)", "[unit]")
 {
 	using namespace std::chrono_literals;
 	namespace engine = gnubase::engine;
 	const gnubase::test::TempDir dir;
-	std::mutex mutex;
-	std::condition_variable changed;
-	bool finishing = false;
-	bool released = false;
+	SlowDisk disk;
+	engine::Recorder recorder(disk.notify());
+	recorder.prepare(1, g_blockFrames);
+	engine::RecordSetup setup = recordInto(dir.path());
+	setup.midiTracks = {{2, 2, false, {}}};
+	recorder.setup(setup);
+	engine::PlayedPositions played(size_t{4} * g_blockFrames);
+	const auto keys = std::make_shared<engine::MidiSequencer>();
+	const engine::MidiTap::Sequencers sequencers = {{2, keys}};
+	processBlock(recorder, played, 0, true);
+	processBlock(recorder, played, 1, false);
+	disk.finished(1);
+
+	// Input that isn't recorded is no loss of a recording's, however much there is.
+	uint64_t index = 2;
+	for (; index < 2 + 1100; ++index)
+		processBlock(recorder, played, index, false);
+	CHECK(recorder.dropped() == 0);
+	keys->input().add({});
+	keys->input().add({});
+	constexpr uint64_t blocks = 300;
+	for (; index < 2 + 1100 + blocks; ++index)
+		processBlock(recorder, played, index, true, sequencers);
+	CHECK(recorder.dropped() == blocks * g_blockFrames); // the pool's chunks hold the input before
+	CHECK(recorder.droppedMidi() == uint64_t{2} * (blocks - 256));
+	disk.release();
+	REQUIRE(recorder.waitForChunks(20s));
+	processBlock(recorder, played, index++, true);
+	processBlock(recorder, played, index++, false);
+	disk.finished(2);
+	const Json lost = disk.lost(1).front();
+	CHECK(lost.at("frames") == blocks * g_blockFrames);
+	CHECK(lost.at("seconds") == static_cast<double>(blocks * g_blockFrames) / setup.format.sampleRate);
+	CHECK(lost.at("midiEvents") == uint64_t{2} * (blocks - 256));
+
+	// The next recording lost nothing.
+	REQUIRE(recorder.waitForChunks(20s));
+	processBlock(recorder, played, index++, true);
+	processBlock(recorder, played, index++, false);
+	disk.finished(3);
+	recorder.prepare(1, g_blockFrames);
+	CHECK(disk.lost(1).size() == 1);
+}
+
+TEST_CASE("a MIDI recording whose end finds no free MIDI chunk ends all the same, where it ended (#3288)", "[unit]")
+{
+	using namespace std::chrono_literals;
+	namespace engine = gnubase::engine;
+	const gnubase::test::TempDir dir;
+	SlowDisk disk;
+	engine::Recorder recorder(disk.notify());
+	recorder.prepare(1, g_blockFrames);
+	recorder.setup(recordInto(dir.path()));
+	engine::PlayedPositions played(size_t{4} * g_blockFrames);
+	processBlock(recorder, played, 0, true);
+	processBlock(recorder, played, 1, false);
+	disk.finished(1);
+
+	engine::RecordSetup setup = recordInto(dir.path());
+	setup.tracks.clear();
+	setup.midiTracks = {{2, 2, false, {}}};
+	recorder.setup(setup);
+	const auto keys = std::make_shared<engine::MidiSequencer>();
+	engine::graph::ProcessEvent note;
+	note.key = 60;
+	note.velocity = 30000;
+	keys->input().add(note);
+	constexpr uint64_t blocks = 256; // as many as there are chunks
+	uint64_t index = 2;
+	for (; index < 2 + blocks; ++index)
+		processBlock(recorder, played, index, true, {{2, keys}});
+	for (; index < 2 + blocks + 8; ++index)
+		processBlock(recorder, played, index, false);
+	disk.release();
+	REQUIRE(recorder.waitForChunks(20s));
+	processBlock(recorder, played, index++, false);
+	const Json tracks = disk.finished(2).back().at("tracks");
+	REQUIRE(tracks.size() == 1);
+	REQUIRE(tracks[0].at("takes").size() == 1);
+	CHECK(tracks[0].at("takes")[0].at("position") == 2 * g_blockFrames);
+	CHECK(tracks[0].at("takes")[0].at("length") == blocks * g_blockFrames);
+}
+
+TEST_CASE("recording.finish ends the recording and returns with its takes in the project (#3289)", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const auto recording = [&client] { return run(client, "transport.get").at("recording").get<bool>(); };
+
+	SECTION("without one it changes nothing")
 	{
-		// The disk thread waits in the report of a recording while the audio thread hands it MIDI input.
-		engine::Recorder recorder(
-			[&](const std::string& name, const Json&)
-			{
-				if (name != "recording.finished")
-					return;
-				std::unique_lock lock(mutex);
-				finishing = true;
-				changed.notify_all();
-				changed.wait_for(lock, 5s, [&] { return released; });
-			});
-		recorder.prepare(1, g_blockFrames);
-		recorder.setup(recordInto(dir.path()));
-		engine::PlayedPositions played(size_t{4} * g_blockFrames);
-		processBlock(recorder, played, 0, true);
-		processBlock(recorder, played, 1, false);
+		run(client, "transport.play");
+		CHECK(run(client, "recording.finish").at("finished") == true);
+		CHECK(run(client, "transport.get").at("playing") == true);
+	}
+	SECTION("while a device runs, with the input still on its way")
+	{
+		run(client, "audio.start");
+		run(client, "transport.record");
+		SECTION("that still records")
 		{
-			std::unique_lock lock(mutex);
-			REQUIRE(changed.wait_for(lock, 5s, [&] { return finishing; }));
 		}
-		// The pool's 256 MIDI chunks take the first 256 blocks' input, two events each.
-		const auto sequencer = std::make_shared<engine::MidiSequencer>();
-		const engine::MidiTap::Sequencers sequencers = {{1, sequencer}};
-		for (uint64_t index = 2; index < 2 + 300; ++index)
+		SECTION("that was stopped just before")
 		{
-			sequencer->input().clear();
-			sequencer->input().add({});
-			sequencer->input().add({});
-			processBlock(recorder, played, index, false, sequencers);
+			while (run(client, "recording.get").at("tracks").empty())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			run(client, "transport.stop");
 		}
-		CHECK(recorder.droppedMidi() == uint64_t{2} * 44);
-		{
-			const std::scoped_lock lock(mutex);
-			released = true;
-		}
-		changed.notify_all();
+		while (recording() && run(client, "recording.get").at("tracks").empty())
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		CHECK(run(client, "recording.finish").at("finished") == true);
+		CHECK(!recording());
+		CHECK(eventsOn(client, setup.track).size() == 1);
+	}
+	SECTION("while the device stands, with what came in")
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 640}});
+		CHECK(run(client, "recording.finish").at("finished") == true);
+		const std::vector<Json> events = eventsOn(client, setup.track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("length") == 640);
+		// What renders afterwards belongs to no recording, and the next one works.
+		run(client, "audio.render", {{"frames", 640}});
+		run(client, "recording.finish");
+		CHECK(eventsOn(client, setup.track).size() == 1);
+		run(client, "transport.locate", {{"position", 4800}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 640}});
+		run(client, "recording.finish");
+		CHECK(eventsOn(client, setup.track).size() == 2);
+	}
+	SECTION("a locked one only when confirmed")
+	{
+		run(client, "transport.set", {{"lockRecord", true}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 640}});
+		CHECK_THAT(reject(client, "recording.finish"), ContainsSubstring("recording is locked"));
+		CHECK(recording());
+		CHECK(run(client, "recording.finish", {{"confirmed", true}}).at("finished") == true);
+		CHECK(!recording());
+		CHECK(eventsOn(client, setup.track).size() == 1);
 	}
 }
 
