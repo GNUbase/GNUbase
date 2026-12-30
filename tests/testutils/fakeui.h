@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -124,6 +125,11 @@ namespace gnubase::test
 		void setSystemMenuBar(const ui::SystemMenuBar& /*menuBar*/) override {}
 		ui::WindowId focusedWindow() const override { return m_focused; }
 		std::string keyLabel(Rml::Input::KeyIdentifier /*position*/) const override { return {}; }
+		void onWaiting(std::function<void()> handler) override { m_waiting = std::move(handler); }
+		// Has the next nextEvent run loop before it looks for an event, as an event loop of the OS's own inside it,
+		// e.g. while a menu of the macOS menu bar is open. loop calls frame, onWaiting's handler, as the OS's timer
+		// would.
+		void loopInside(std::function<void(const std::function<void()>& frame)> loop) { m_loop = std::move(loop); }
 		std::optional<ui::WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
 
@@ -179,6 +185,8 @@ namespace gnubase::test
 		std::vector<std::pair<ui::WindowId, std::string>> m_begunDrags;
 		std::map<ui::WindowId, ui::Rect> m_laterBounds; // asked for while m_boundsLater
 		mutable int m_displaysAsked = 0;
+		std::function<void()> m_waiting;
+		std::function<void(const std::function<void()>&)> m_loop;
 	};
 
 	// Draws nothing; counts what it was asked to do. Captures are blank images at the window's pixel size.

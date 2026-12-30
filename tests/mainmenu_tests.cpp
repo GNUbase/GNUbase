@@ -766,7 +766,8 @@ TEST_CASE("with a bar window, the menu bar's items run there in its focus zone a
 		R"(<menu id="bar-menu"><menuseparator/><menuitem id="in-bar" command="test.command"> In  <span>Bar</span>)"
 		R"(</menuitem><menuseparator/><menuseparator/><menuitem class="hidden">Hidden</menuitem>)"
 		R"(<menuitem checked="">More<menu><menuitem disabled="">Inner</menuitem></menu></menuitem><menuseparator/>)"
-		R"(</menu><menuitem id="outside" command="test.command"/></body></rml>)");
+		R"(</menu><menu id="list-menu"><menuitem>List<menu id="list"/></menuitem></menu>)"
+		R"(<menuitem id="outside" command="test.command"/></body></rml>)");
 	REQUIRE(document != nullptr);
 	document->Show();
 	Rml::ElementDocument* editor = other.context().LoadDocumentFromMemory(
@@ -817,6 +818,39 @@ TEST_CASE("with a bar window, the menu bar's items run there in its focus zone a
 		posted[0]();
 		CHECK(ran.back() == "own project");
 		CHECK(ran.size() == 3);
+
+		// The shell works on while the OS's menu is open, and may build its items again: a chosen item clicks the one
+		// that took its place, or nothing if there is none (#3099).
+		Rml::Element* list = document->GetElementById("list");
+		const std::string files = R"(<menuitem file="a">Same</menuitem><menuitem file="b">Same</menuitem>)";
+		list->SetInnerRML(files);
+		std::vector<std::string> opened;
+		struct Opened final : Rml::EventListener
+		{
+			explicit Opened(std::vector<std::string>& files) : files(files) {}
+			void ProcessEvent(Rml::Event& event) override
+			{
+				files.push_back(event.GetTargetElement()->GetAttribute<Rml::String>("file", ""));
+			}
+			std::vector<std::string>& files;
+		} listener{opened};
+		list->AddEventListener(Rml::EventId::Click, &listener);
+		const std::vector<ui::SystemMenuItem> listed = menu.systemItems("list-menu", later).at(0).items;
+		REQUIRE(listed.size() == 2);
+		const auto choose = [&](size_t index)
+		{
+			posted.clear();
+			listed.at(index).choose();
+			posted.at(0)();
+		};
+		list->SetInnerRML(R"(<menuitem file="new">Same</menuitem>)" + files);
+		choose(1);
+		CHECK(opened == std::vector<std::string>{"b"});
+		list->SetInnerRML(R"(<menuitem file="a" disabled>Same</menuitem>)");
+		choose(0); // can't run now
+		choose(1); // gone
+		CHECK(opened == std::vector<std::string>{"b"});
+		list->RemoveEventListener(Rml::EventId::Click, &listener);
 
 		// Key commands don't run while a modal document has the focus, so neither do the items.
 		editor->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);

@@ -47,6 +47,15 @@ namespace gnubase::ui
 			return item.GetAttribute<Rml::String>("command", "");
 		}
 
+		// An item's attributes but those that show its state, to know it again by.
+		Rml::ElementAttributes lastingAttributes(const Rml::Element& item)
+		{
+			Rml::ElementAttributes attributes = item.GetAttributes();
+			attributes.erase("disabled");
+			attributes.erase("checked");
+			return attributes;
+		}
+
 		// Whether a modal document has the window's keyboard focus: key commands don't run then either.
 		bool modal(const Window& window)
 		{
@@ -277,7 +286,7 @@ namespace gnubase::ui
 					if (Rml::Element* element = item.element.get();
 						element != nullptr && item.inMenuBar && item.command == command)
 					{
-						items.push_back(systemItem(*element, later));
+						items.push_back(systemItem(*element->GetParentNode(), *element, later));
 						break;
 					}
 		}
@@ -307,7 +316,7 @@ namespace gnubase::ui
 			if (separate)
 				items.emplace_back();
 			separate = false;
-			items.push_back(systemItem(child, later));
+			items.push_back(systemItem(menu, child, later));
 			if (Rml::Element* submenu = child.QuerySelector("menu"))
 			{
 				items.back().items = systemItems(*submenu, later);
@@ -318,7 +327,7 @@ namespace gnubase::ui
 	}
 
 	SystemMenuItem MainMenu::systemItem(
-		Rml::Element& element, const std::function<void(std::function<void()>)>& later) const
+		Rml::Element& menu, Rml::Element& element, const std::function<void(std::function<void()>)>& later) const
 	{
 		SystemMenuItem shown;
 		shown.text = labelOf(element);
@@ -327,13 +336,21 @@ namespace gnubase::ui
 		if (const std::string command = commandOf(element); !command.empty())
 			shown.key = m_keys.keyFor(
 				command, engine::Json::parse(element.GetAttribute<Rml::String>("parameters", "{}"), nullptr, false));
-		shown.choose = [later, chosen = element.GetObserverPtr()]
+		shown.choose = [later, in = menu.GetObserverPtr(), chosen = element.GetObserverPtr(), text = shown.text,
+						   attributes = lastingAttributes(element)]
 		{
 			later(
-				[chosen]
+				[in, chosen, text, attributes]
 				{
+					Rml::Element* clicked = chosen.get();
+					// The UI works on while the OS's menu is open: a list, such as the recent projects, may have been
+					// built again.
+					for (int i = 0; clicked == nullptr && in && i < in->GetNumChildren(); ++i)
+						if (Rml::Element* child = in->GetChild(i); child->GetTagName() == "menuitem" &&
+							labelOf(*child) == text && lastingAttributes(*child) == attributes)
+							clicked = child;
 					// The click asks once more whether the item's command can run.
-					if (Rml::Element* clicked = chosen.get(); clicked != nullptr && !clicked->HasAttribute("disabled"))
+					if (clicked != nullptr && !clicked->HasAttribute("disabled"))
 						clicked->Click();
 				});
 		};

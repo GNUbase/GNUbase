@@ -369,6 +369,7 @@ add_executable(gnubase-tests
 	warp_tests.cpp
 	widgets_tests.cpp
 	window_tests.cpp
+	windowloops_tests.cpp
 	workspaces_tests.cpp
 	workspaces_ui_tests.cpp)
 target_link_libraries(gnubase-tests PRIVATE
