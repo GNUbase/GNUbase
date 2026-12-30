@@ -115,7 +115,7 @@ namespace
 		return result;
 	}
 
-	RenderExpression point(int64_t position, int pitch, NoteExpression type, double value, uint32_t output = 0)
+	RenderExpression point(int64_t position, int pitch, uint32_t type, double value, uint32_t output = 0)
 	{
 		RenderExpression result;
 		result.position = position;
@@ -124,6 +124,11 @@ namespace
 		result.value = value;
 		result.output = output;
 		return result;
+	}
+
+	RenderExpression point(int64_t position, int pitch, NoteExpression type, double value, uint32_t output = 0)
+	{
+		return point(position, pitch, gnubase::plugin::expressionId(type), value, output);
 	}
 
 	NoteExpression control(int number)
@@ -187,6 +192,16 @@ TEST_CASE("a jump into notes sends each one's expression as it is there, after i
 			"0 off 60.0", "0 off 64.0", "0 on 60.0", "0 x0 60.0 = 0.5", "0 x2 60.0 = 1", "0 on 64.0", "0 x2 64.0 = 3"});
 	// Playing on isn't a jump: nothing again.
 	CHECK(blocks.play(150, 1) == Lines{"0 x2 60.0 = 2"});
+}
+
+TEST_CASE("a plugin's own expression plays and is chased by its id, without clashing with the common ones", "[unit]")
+{
+	// The id's low bits look like Pan's, which must not make it an expression of the common set.
+	const uint32_t own = gnubase::plugin::g_firstPluginExpression + 1;
+	Blocks blocks(sequencer({note(0, 1000, 60)},
+					  {point(0, 60, own, 0.25), point(100, 60, own, 1.5), point(100, 60, NoteExpression::Pan, 0.75)}),
+		64);
+	CHECK(blocks.play(150, 10) == Lines{"0 on 60.0", "0 x1 60.0 = 0.75", "0 x" + std::to_string(own) + " 60.0 = 1.5"});
 }
 
 TEST_CASE("a jump into a note leaves out the expression of the note before it on its pitch", "[unit]")

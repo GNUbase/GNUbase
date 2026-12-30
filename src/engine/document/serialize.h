@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/schema.h"
+#include "plugin/extensions.h"
 
 #include <cstdint>
 #include <optional>
@@ -163,8 +164,16 @@ namespace gnubase::engine
 	// values; loading's cutAtLongest cuts the positions then.
 	std::vector<ExpressionPoint> expressionsFromJson(
 		const Json& json, const std::string& name, time::Ticks longest, bool loading = false);
+	// The schema of a note's expression type: a common or MIDI expression's name, or plugin<id> for a plugin's own
+	// expression (#1516).
+	Json expressionTypeSchema();
 	// The schema of a note's expressions in commands.
 	Json expressionsSchema();
+	// A plugin's own note expression as plugin.noteExpressions and the document's metadata carry it (#1516): its id,
+	// type, name, shortName, unit, minimum, maximum, default, stepCount and the bipolar, oneShot and absolute flags.
+	Json noteExpressionJson(const plugin::NoteExpressionInfo& info);
+	plugin::NoteExpressionInfo noteExpressionFromJson(const Json& json);
+	Json noteExpressionSchema();
 	Json toJson(const Controller& controller);
 	// A controller's type and the values the type uses, without checking them; the others are zero. Its id and
 	// position are left to the caller.

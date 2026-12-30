@@ -119,6 +119,10 @@ namespace gnubase::engine::plugins
 		// [command thread] The key switches of the preset the slot's plugin has loaded, asked now; none for no slot,
 		// while it runs another plugin than this or none, or for a plugin without the KeySwitches extension.
 		std::vector<plugin::KeySwitch> keySwitches(uint64_t slot, const std::string& plugin) const;
+		// [command thread] The note expressions of a note port and channel that the slot's plugin lists right now;
+		// none for no slot, while it runs another plugin than this or none, or without the NoteExpressions extension.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(
+			uint64_t slot, const std::string& plugin, uint32_t port, uint32_t channel) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();

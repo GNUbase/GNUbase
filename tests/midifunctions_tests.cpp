@@ -811,7 +811,8 @@ TEST_CASE("stretch scales notes, their expression and the given controllers, lin
 	PartBuilder builder;
 	builder.note(1, 0, g_quarter, 60).note(2, g_quarter, g_quarter, 62).note(3, 3 * g_quarter, g_quarter, 64);
 	builder.cc(10, g_quarter, 1, 64).cc(11, g_quarter, 7, 64);
-	builder.part.notes.at(1).expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
+	builder.part.notes.at(1).expressions = {
+		{gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning), g_quarter / 2, 0.75}};
 	const MidiPart original = builder.part;
 	const NoteSelection selected(std::set<ObjectId>{1, 2});
 
@@ -1973,7 +1974,7 @@ TEST_CASE("merge with Include Sends keeps everything of the notes of a track who
 	Note& note = project.midiParts.at(part).notes.begin()->second;
 	note.releaseVelocity = velocityFromMidi1(30);
 	note.articulations = {"Accent"};
-	note.expressions = {{gnubase::plugin::NoteExpression::Tuning, g_quarter / 2, 0.75}};
+	note.expressions = {{gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning), g_quarter / 2, 0.75}};
 	Channel& channel = project.channels.at(project.trackById.at(piano).channel);
 	channel.modifiers.transpose = 2;
 	channel.midiSends.slots[0] = {"transformer", true, {0, 0, 127, 0, 12}, 0, ""}; // transposes by 12

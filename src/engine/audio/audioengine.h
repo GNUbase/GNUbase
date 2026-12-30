@@ -302,6 +302,8 @@ namespace gnubase::engine
 		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
 		// doesn't run this plugin or without the extension.
 		std::vector<plugin::KeySwitch> slotKeySwitches(ObjectId slot, const std::string& plugin) const;
+		std::vector<plugin::NoteExpressionInfo> slotNoteExpressions(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList

@@ -454,6 +454,116 @@ TEST_CASE(
 	CHECK(run(client, "project.get").at("midiParts") == before);
 }
 
+TEST_CASE(
+	"a plugin's own note expressions are reported with their names and ranges, and notes carry them", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "channel.set", {{"channel", setup.channel}, {"instrument", "testSynth"}});
+	const Json listed = run(client, "plugin.noteExpressions", {{"slot", setup.channel}});
+	const Json& expressions = listed.at("expressions");
+	REQUIRE(expressions.size() == 2);
+	CHECK(expressions.at(0).at("id") == 6);
+	CHECK(expressions.at(0).at("type") == "pressure");
+	CHECK(expressions.at(0).at("name") == "Pressure");
+	CHECK(expressions.at(0).at("minimum") == 0.0);
+	CHECK(expressions.at(0).at("maximum") == 1.0);
+	CHECK(expressions.at(1).at("id") == static_cast<uint32_t>(gnubase::plugin::g_firstPluginExpression));
+	CHECK(expressions.at(1).at("type") == "plugin65536");
+	CHECK(expressions.at(1).at("name") == "Own");
+	CHECK(expressions.at(1).at("shortName") == "Own");
+	CHECK(expressions.at(1).at("minimum") == -2.0);
+	CHECK(expressions.at(1).at("maximum") == 2.0);
+	CHECK(expressions.at(1).at("default") == 0.0);
+	CHECK(expressions.at(1).at("bipolar") == true);
+	CHECK_THAT(reject(client, "plugin.noteExpressions", {{"slot", 999999}}), ContainsSubstring("no slot 999999"));
+
+	const ObjectId part = addPart(client, setup.track);
+	const Json added = run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+					{"expressions",
+						{point("plugin65536", 0, 0.5), point("plugin65536", g_beatTicks, 1.5),
+							point("pressure", 0, 0.25)}}}}}});
+	const ObjectId id = added.at("notes").at(0).at("id").get<ObjectId>();
+	CHECK(pointsOf(added.at("notes").at(0)) ==
+		Points{{"plugin65536", 0, 500}, {"plugin65536", g_beatTicks, 1500}, {"pressure", 0, 250}});
+
+	// note.set and note.replaceExpression address it by its type name and keep a value beyond 0-1: only the
+	// plugin knows its range.
+	const Json changed = run(client, "note.replaceExpression",
+		{{"part", part}, {"type", "plugin65536"},
+			{"notes",
+				{{{"id", id}, {"from", 0}, {"to", g_beatTicks}, {"points", {{{"position", 10}, {"value", 3.5}}}}}}}});
+	CHECK(pointsOf(changed.at("notes").at(0)) == Points{{"plugin65536", 10, 3500}, {"pressure", 0, 250}});
+	run(client, "history.undo");
+	CHECK(pointsOf(run(client, "project.get").at("midiParts").at(0).at("notes").at(0)) ==
+		Points{{"plugin65536", 0, 500}, {"plugin65536", g_beatTicks, 1500}, {"pressure", 0, 250}});
+
+	// The project file keeps it in GNUbase's entry; project.xml, which other applications read, has no type for a
+	// plugin's own expression.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "plugin-expression.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	const std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+	CHECK(entries.at("gnubase.json").find("plugin65536") != std::string::npos);
+	CHECK(entries.at("project.xml").find("plugin65536") == std::string::npos);
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json loadedProject = run(client, "project.get");
+	CHECK(pointsOf(loadedProject.at("midiParts").at(0).at("notes").at(0)) ==
+		Points{{"plugin65536", 0, 500}, {"plugin65536", g_beatTicks, 1500}, {"pressure", 0, 250}});
+
+	// A note split keeps the plugin expression in time, its rest starting with the value at the cut.
+	const ObjectId loadedPart = loadedProject.at("midiParts").at(0).at("id").get<ObjectId>();
+	run(client, "event.split", {{"events", {loadedPart}}, {"positions", {24000}}, {"splitNotes", true}});
+	const Json parts = run(client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 2);
+	Json left = parts.at(0);
+	Json right = parts.at(1);
+	if (left.at("position") != 0)
+		std::swap(left, right);
+	CHECK(pointsOf(left.at("notes").at(0)) == Points{{"plugin65536", 0, 500}, {"pressure", 0, 250}});
+	CHECK(pointsOf(right.at("notes").at(0)) == Points{{"plugin65536", 0, 1500}, {"pressure", 0, 250}});
+}
+
+TEST_CASE("note expressions name a plugin's own only by a valid plugin id, and load them unclamped", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId part = addPart(client, setup.track);
+	const auto invalid = [&](const char* type, double value)
+	{
+		return reject(client, "note.add",
+			{{"part", part},
+				{"notes",
+					Json::array({{{"position", 0}, {"length", 10}, {"pitch", 60}, {"velocity", 0.5},
+						{"expressions", Json::array({point(type, 0, value)})}}})}})
+			.size();
+	};
+	CHECK(invalid("wobble", 0.0) > 0);
+	CHECK(invalid("plugin", 0.0) > 0);
+	CHECK(invalid("plugin65535", 0.0) > 0);
+	CHECK(invalid("plugin065536", 0.0) > 0);
+	CHECK(invalid("plugin65536x", 0.0) > 0);
+	CHECK_THAT(reject(client, "note.replaceExpression",
+				   {{"part", part}, {"type", "plugin65535"},
+					   {"notes", Json::array({{{"id", 1}, {"from", 0}, {"to", 10}, {"points", Json::array()}}})}}),
+		ContainsSubstring("no expression"));
+
+	Json saved = run(client, "project.get");
+	saved["midiParts"][0]["notes"] = Json::array();
+	saved["midiParts"][0]["notes"].push_back(
+		{{"id", 1234}, {"position", 0}, {"length", g_beatTicks}, {"pitch", 60}, {"velocity", 0.5}, {"channel", 0},
+			{"expressions", {point("plugin65536", 10, 100.0), point("plugin123", 0, 0.5), point("wobble", 0, 0.5)}}});
+	const Project loaded = projectFromJson(saved);
+	const std::vector<ExpressionPoint>& points = loaded.midiParts.at(part).notes.begin()->second.expressions;
+	REQUIRE(points.size() == 1);
+	CHECK(points[0].type == 65536);
+	CHECK(points[0].value == 100.0); // not clamped: only the plugin knows its range
+}
+
 TEST_CASE("playback sends a note's expression points inside the note, as MIDI 1.0 its initial ones before its note-on",
 	"[integration]")
 {
@@ -947,10 +1057,10 @@ TEST_CASE(
 	const Project loaded = projectFromJson(json);
 	const std::vector<ExpressionPoint>& points = loaded.midiParts.at(part).notes.begin()->second.expressions;
 	REQUIRE(points.size() == 2);
-	CHECK(points[0].type == gnubase::plugin::NoteExpression::Pressure);
+	CHECK(points[0].type == gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Pressure));
 	CHECK(points[0].position == 0);
 	CHECK(points[0].value == 0.0);
-	CHECK(points[1].type == gnubase::plugin::NoteExpression::Tuning);
+	CHECK(points[1].type == gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning));
 	CHECK(points[1].value == 120.0);
 }
 

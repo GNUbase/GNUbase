@@ -960,6 +960,16 @@ namespace gnubase::engine::plugins
 		return processor ? processor->keySwitches() : std::vector<plugin::KeySwitch>{};
 	}
 
+	std::vector<plugin::NoteExpressionInfo> SlotInstances::noteExpressions(
+		uint64_t slot, const std::string& plugin, uint32_t port, uint32_t channel) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end() || found->second->plugin != plugin)
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->noteExpressions(port, channel) : std::vector<plugin::NoteExpressionInfo>{};
+	}
+
 	std::map<uint64_t, uint32_t> SlotInstances::takeRescans()
 	{
 		std::map<uint64_t, uint32_t> rescans;

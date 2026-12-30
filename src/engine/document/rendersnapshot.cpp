@@ -45,19 +45,15 @@ namespace gnubase::engine
 	namespace
 	{
 		// An expression's bit in RenderNote::startsWith: tuning, pressure and brightness have MPE initial values.
-		uint8_t initialBit(plugin::NoteExpression type)
+		uint8_t initialBit(uint32_t type)
 		{
-			switch (type)
-			{
-			case plugin::NoteExpression::Tuning:
+			if (type == plugin::expressionId(plugin::NoteExpression::Tuning))
 				return 1;
-			case plugin::NoteExpression::Pressure:
+			if (type == plugin::expressionId(plugin::NoteExpression::Pressure))
 				return 2;
-			case plugin::NoteExpression::Brightness:
+			if (type == plugin::expressionId(plugin::NoteExpression::Brightness))
 				return 4;
-			default:
-				return 0;
-			}
+			return 0;
 		}
 
 		time::Samples toSamples(const Project& project, time::Position position)
@@ -659,8 +655,9 @@ namespace gnubase::engine
 				for (size_t i = 0; i < initial.size(); ++i)
 					if (!note.keySwitch && note.end > note.start &&
 						(expressed.at(note.channel % 16) & ~note.startsWith & (1U << i)) != 0)
-						expressions.push_back({note.start, note.pitch, note.channel, initial.at(i),
-							defaultExpression(initial.at(i)).value_or(0.0), note.output});
+						expressions.push_back(
+							{note.start, note.pitch, note.channel, plugin::expressionId(initial.at(i)),
+								defaultExpression(initial.at(i)).value_or(0.0), note.output});
 		}
 
 		// An audio part's event plays only within the part (#471): cut at its edges, where its fades play on up to the

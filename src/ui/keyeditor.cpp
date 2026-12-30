@@ -163,24 +163,12 @@ namespace gnubase::ui
 			"keyEditor.expression.expression", "keyEditor.expression.brightness", "keyEditor.expression.pressure",
 			"keyEditor.expression.pitchbend", "keyEditor.expression.aftertouch", "keyEditor.expression.polyPressure"};
 
-		std::string expressionLabel(const StringTable& strings, size_t index)
+		std::string knownExpressionLabel(const StringTable& strings, size_t index)
 		{
 			if (index < g_expressionLabels.size())
 				return strings.text(g_expressionLabels.at(index));
 			return strings.text(
 				"keyEditor.ccNumber", {{"number", std::string(engine::g_pointExpressionNames.at(index)).substr(2)}});
-		}
-
-		// The values an expression shows, from the bottom to the top: its unit's (docs/features/note-expression.md),
-		// but for tuning MPE's pitch range of 48 semitones each way.
-		// ponytail: tuning beyond 48 semitones shows at the edge; a zoom of the range when someone bends that far.
-		std::pair<double, double> expressionRange(const std::string& type)
-		{
-			if (type == "volume")
-				return {0.0, 4.0};
-			if (type == "tuning")
-				return {-48.0, 48.0};
-			return {0.0, 1.0};
 		}
 
 		// The transpose palette (p. 1195): semitones and their key commands.
@@ -729,7 +717,7 @@ namespace gnubase::ui
 		for (size_t i = 0; i < engine::g_pointExpressionNames.size(); ++i)
 			expressions += std::string(R"(<menuitem type="toggle" expression-type=")") +
 				engine::g_pointExpressionNames[i] + R"(">)" +
-				Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)) + "</menuitem>";
+				Rml::StringUtilities::EncodeRml(knownExpressionLabel(m_strings, i)) + "</menuitem>";
 		// The note display's context menu, opened on the other right click (p. 65): the toolbox's tools and the
 		// note editing commands, acting on the clicked note or the selection. Its articulations submenu is filled on
 		// a right click, and its items are enabled by updateNoteMenu.
@@ -1163,6 +1151,19 @@ namespace gnubase::ui
 		m_notes.clear();
 		m_hiddenExpressions.clear();
 		m_expressionColors.clear();
+		m_pluginExpressions.clear();
+		for (const Json& each : view.value("noteExpressions", Json::array()))
+		{
+			PluginExpression expression;
+			expression.type = each.value("type", std::string());
+			if (expression.type.empty())
+				continue;
+			expression.name = each.value("name", std::string());
+			expression.shortName = each.value("shortName", std::string());
+			expression.minimum = each.value("minimum", 0.0);
+			expression.maximum = each.value("maximum", 1.0);
+			m_pluginExpressions.push_back(std::move(expression));
+		}
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
 			return;
 		// A project read before the last snap.changed or nudge.changed has older settings.
@@ -1900,8 +1901,18 @@ namespace gnubase::ui
 				std::set<std::string> used;
 				for (const Json& point : note.expressions)
 					used.insert(point.at("type").get<std::string>());
+				std::vector<std::string> order;
 				for (const char* type : engine::g_pointExpressionNames)
-					if (used.count(type) != 0 && !expressionHidden(note.part, type))
+					if (used.count(type) != 0)
+						order.push_back(type);
+				for (const PluginExpression& each : m_pluginExpressions)
+					if (used.count(each.type) != 0)
+						order.push_back(each.type);
+				for (const std::string& type : used)
+					if (std::find(order.begin(), order.end(), type) == order.end())
+						order.push_back(type);
+				for (const std::string& type : order)
+					if (!expressionHidden(note.part, type))
 						rml += stepsRml(note.expressions, type, 0, note.length, note.length, pixel,
 							expressionColor(note.part, type));
 			}
@@ -2381,8 +2392,32 @@ namespace gnubase::ui
 		return width > 0.0F ? static_cast<int64_t>(static_cast<double>(m_to - m_from) / width) : 0;
 	}
 
+	std::string KeyEditor::expressionLabel(const std::string& type) const
+	{
+		const auto known =
+			std::find(engine::g_pointExpressionNames.begin(), engine::g_pointExpressionNames.end(), type);
+		if (known != engine::g_pointExpressionNames.end())
+			return knownExpressionLabel(m_strings, static_cast<size_t>(known - engine::g_pointExpressionNames.begin()));
+		for (const PluginExpression& each : m_pluginExpressions)
+			if (each.type == type)
+				return !each.name.empty() ? each.name : (!each.shortName.empty() ? each.shortName : type);
+		return type;
+	}
+
+	std::pair<double, double> KeyEditor::expressionRange(const std::string& type) const
+	{
+		if (type == "volume")
+			return {0.0, 4.0};
+		if (type == "tuning")
+			return {-48.0, 48.0};
+		for (const PluginExpression& each : m_pluginExpressions)
+			if (each.type == type)
+				return {each.minimum, each.maximum};
+		return {0.0, 1.0};
+	}
+
 	std::string KeyEditor::stepsRml(const Json& points, const std::string& type, int64_t offset, int64_t span,
-		int64_t length, int64_t minimum, const std::string& color)
+		int64_t length, int64_t minimum, const std::string& color) const
 	{
 		const auto [low, high] = expressionRange(type);
 		const auto percentOf = [span](int64_t ticks)
@@ -2462,7 +2497,7 @@ namespace gnubase::ui
 			const std::string name = engine::g_pointExpressionNames[i];
 			if (type == name)
 				setInner(editor->QuerySelector(".key-expression-type"),
-					Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)));
+					Rml::StringUtilities::EncodeRml(knownExpressionLabel(m_strings, i)));
 			const bool listed = name == type ||
 				std::any_of(notes.begin(), notes.end(),
 					[&](const Note* note)
@@ -2473,7 +2508,42 @@ namespace gnubase::ui
 					});
 			if (listed)
 				items += R"(<menuitem type="toggle" expression-type=")" + name + R"(">)" +
-					Rml::StringUtilities::EncodeRml(expressionLabel(m_strings, i)) + "</menuitem>";
+					Rml::StringUtilities::EncodeRml(knownExpressionLabel(m_strings, i)) + "</menuitem>";
+		}
+		// A plugin instrument's own expressions (#1516), shown while notes are selected and always the one edited.
+		std::set<std::string> listedPlugins;
+		for (const PluginExpression& each : m_pluginExpressions)
+		{
+			if (type == each.type)
+				setInner(editor->QuerySelector(".key-expression-type"),
+					Rml::StringUtilities::EncodeRml(expressionLabel(each.type)));
+			if (each.type == type || !notes.empty())
+			{
+				items += R"(<menuitem type="toggle" expression-type=")" + each.type + R"(">)" +
+					Rml::StringUtilities::EncodeRml(expressionLabel(each.type)) + "</menuitem>";
+				listedPlugins.insert(each.type);
+			}
+		}
+		// Plugin expressions the selected notes have points of that the instrument no longer lists.
+		std::set<std::string> unlisted;
+		for (const Note* note : notes)
+			for (const Json& point : note->expressions)
+			{
+				const std::string pointType = point.at("type").get<std::string>();
+				const bool known =
+					std::find(engine::g_pointExpressionNames.begin(), engine::g_pointExpressionNames.end(),
+						pointType) != engine::g_pointExpressionNames.end() ||
+					listedPlugins.count(pointType) != 0;
+				if (!known)
+					unlisted.insert(pointType);
+			}
+		for (const std::string& pointType : unlisted)
+		{
+			if (type == pointType)
+				setInner(editor->QuerySelector(".key-expression-type"),
+					Rml::StringUtilities::EncodeRml(expressionLabel(pointType)));
+			items += R"(<menuitem type="toggle" expression-type=")" + pointType + R"(">)" +
+				Rml::StringUtilities::EncodeRml(expressionLabel(pointType)) + "</menuitem>";
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)
 			if (Rml::Element* element = menu.get();

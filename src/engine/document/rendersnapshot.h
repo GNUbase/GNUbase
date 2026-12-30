@@ -187,7 +187,7 @@ namespace gnubase::engine
 		time::Samples position = 0;
 		uint8_t pitch = 60;
 		uint8_t channel = 0;
-		plugin::NoteExpression type = plugin::NoteExpression::Volume;
+		uint32_t type = plugin::expressionId(plugin::NoteExpression::Volume);
 		double value = 0.0;
 		uint32_t output = 0; // the note's output, as RenderNote::output
 		// A point of the note's release phase (#1515): the note's RenderNote::end, after which it plays; else -1.

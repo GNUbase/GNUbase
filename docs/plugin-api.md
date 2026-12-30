@@ -538,7 +538,11 @@ Features that need no extension, because the engine builds them on the core for 
 6. **The editor header**: a glued GNUbase window, or drawn by the host process (#69)?
 7. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#67)?
 8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
-9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones have ids from `g_firstPluginExpression` on, with their names and ranges in `NoteExpressions` (#1516). Open: telling the host that they changed (`kNoteExpressionChanged`), and texts for their values.
+9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps
+   the common seven, and custom ones have ids from `g_firstPluginExpression` on, with their names and ranges in
+   `NoteExpressions` (#1516). `plugin.noteExpressions` reports them in the engine, notes carry them as `plugin<id>`
+   and the key editor lists and edits them ([note-expression.md](features/note-expression.md)). Open: telling the host
+   that they changed (`kNoteExpressionChanged`), and texts for their values.
 10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
 11. **ARA** (decided in #185): the document controller works inside the host process, which reads the audio files itself; the engine only sees `RandomAccess`. LV2 UIs that need direct access to the plugin instance work inside the host process too.
 

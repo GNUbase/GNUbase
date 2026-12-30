@@ -500,6 +500,20 @@ namespace gnubase::engine
 		{
 			return m_slotKeySwitches;
 		}
+		// The note expressions a slot's running plugin lists (AudioEngine::slotNoteExpressions), wired here:
+		// plugin.noteExpressions asks a hosted instrument for them. Only on the command thread.
+		void setSlotNoteExpressions(std::function<std::vector<plugin::NoteExpressionInfo>(
+				ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>
+				expressions)
+		{
+			m_slotNoteExpressions = std::move(expressions);
+		}
+		const std::function<std::vector<plugin::NoteExpressionInfo>(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>&
+		slotNoteExpressions() const
+		{
+			return m_slotNoteExpressions;
+		}
 		// A new track that plays a hosted instrument gets its default quick controls once the audio engine's plugin
 		// reports its parameters (plugin.parameters): track.add marks it, plugin.parameters gives them and clears the
 		// mark. Changing the track's quick controls cancels it. Only on the command thread.
@@ -1206,6 +1220,9 @@ namespace gnubase::engine
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
+		std::function<std::vector<plugin::NoteExpressionInfo>(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>
+			m_slotNoteExpressions;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotSideChainInputs;
 		struct PendingDefaultQuickControls
