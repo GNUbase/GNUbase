@@ -25,9 +25,14 @@ namespace gnubase::engine::graph
 		}
 	}
 
-	PrefetchChain::PrefetchChain(int channelCount, uint32_t frames)
+	PrefetchRing::PrefetchRing(int channelCount, uint32_t frames)
 		: channels(channelCount), capacity(frames),
-		  samples(static_cast<size_t>(std::max(channelCount, 0)) * frames, 0.0f), events(2 * g_maxEventsPerBlock)
+		  samples(static_cast<size_t>(std::max(channelCount, 0)) * frames, 0.0f)
+	{
+	}
+
+	PrefetchChain::PrefetchChain(int channelCount, uint32_t frames)
+		: main(channelCount, frames), events(2 * g_maxEventsPerBlock)
 	{
 	}
 

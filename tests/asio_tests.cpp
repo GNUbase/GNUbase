@@ -37,7 +37,17 @@ namespace
 	class FakeDriver : public IASIO
 	{
 	public:
-		~FakeDriver() { FakeDriver::stop(); }
+		~FakeDriver()
+		{
+			running = false;
+			join();
+		}
+
+		void join()
+		{
+			if (thread.joinable())
+				thread.join();
+		}
 
 		// The test owns the driver; references are only counted.
 		HRESULT STDMETHODCALLTYPE QueryInterface(REFIID /*id*/, void** object) override
@@ -69,10 +79,10 @@ namespace
 
 		ASIOError stop() override
 		{
-			if (!thread.joinable())
-				return ASE_OK;
 			running = false;
-			thread.join();
+			++stops;
+			if (!returnsEarly)
+				join();
 			return ASE_OK;
 		}
 
@@ -231,6 +241,8 @@ namespace
 		bool initFails = false;
 		std::string errorText = "fake failure";
 		std::string inputName = "In";           // the inputs are this and their number
+		bool returnsEarly = false;              // stop() doesn't wait for a buffer switch that is still running
+		std::atomic<int> stops{0};              // calls of stop()
 		bool silent = false;                    // starts, but never calls back
 		bool refuseRates = false;               // says it runs at 44.1 kHz, but doesn't switch
 		long refusedBlockSize = 0;              // allowed, but createBuffers fails
@@ -356,6 +368,58 @@ TEST_CASE("the ASIO backend converts the driver's samples and passes its request
 
 	device.reset();
 	CHECK(driver.references == 0);
+}
+
+TEST_CASE("the ASIO backend's stop waits for a buffer switch the driver leaves running (#3292)", "[unit]")
+{
+	// Stays in its second block until the driver was asked to stop, and a while longer.
+	class Lingering : public AudioCallback
+	{
+	public:
+		explicit Lingering(const std::atomic<int>& stops) : m_stops(stops) {}
+
+		void process(const DeviceBlock& /*block*/) noexcept override
+		{
+			if (++blocks != 2)
+				return;
+			inside = true;
+			while (m_stops == 0)
+				std::this_thread::yield();
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			inside = false;
+		}
+
+		std::atomic<int> blocks{0};
+		std::atomic<bool> inside{false};
+
+	private:
+		const std::atomic<int>& m_stops;
+	};
+
+	FakeDriver driver;
+	driver.returnsEarly = true;
+	const std::unique_ptr<Backend> backend = makeAsioBackend(fake(driver));
+	const std::unique_ptr<Device> device = backend->open({});
+	Lingering callback(driver.stops);
+	device->start(callback);
+	while (!callback.inside)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	device->stop();
+	CHECK(!callback.inside);
+	CHECK(!device->running());
+
+	// A buffer switch after stop doesn't reach the callback.
+	driver.join();
+	const int blocks = callback.blocks;
+	ASIOTime time{};
+	driver.callbacks->bufferSwitchTimeInfo(&time, 0, ASIOFalse);
+	CHECK(callback.blocks == blocks);
+
+	// The device starts again.
+	driver.returnsEarly = false;
+	device->start(callback);
+	device->stop();
+	CHECK(callback.blocks > blocks);
 }
 
 TEST_CASE("the ASIO backend monitors directly where the driver can, and resets when latencies change", "[unit]")

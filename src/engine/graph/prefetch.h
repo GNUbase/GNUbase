@@ -24,9 +24,19 @@ namespace gnubase::engine::graph
 	// ponytail: a part of a block has at most this many segments, more than a cycle of a few hundred frames makes.
 	inline constexpr size_t g_partSegments = 32;
 
-	// What one insert chain has processed ahead: its audio and the events that go along with it, by stream frame. The
-	// engine keeps it across graph rebuilds, so a new graph plays on from where the chain is. Whoever processes the
-	// chain or restarts it holds claimed meanwhile; the audio thread's side reads the frames below head without it.
+	// A ring of a chain's output: frames per channel, one channel after the other.
+	struct PrefetchRing
+	{
+		PrefetchRing(int channelCount, uint32_t frames);
+
+		const int channels;
+		const uint32_t capacity;    // frames per channel
+		std::vector<float> samples; // channels rings, one after the other
+	};
+
+	// What one chain has processed ahead: its main output, its events and its state, by stream frame. The engine keeps
+	// it across graph rebuilds, so a new graph plays on from where the chain is. Whoever processes the chain or
+	// restarts it holds claimed meanwhile; the audio thread's side reads the frames below head without it.
 	struct PrefetchChain
 	{
 		PrefetchChain(int channelCount, uint32_t frames);
@@ -38,10 +48,8 @@ namespace gnubase::engine::graph
 			bool instrument = false; // from the chain's instrumentMade, not its made
 		};
 
-		const int channels;
-		const uint32_t capacity;    // frames per channel
-		std::vector<float> samples; // channels rings, one after the other
-		std::vector<Event> events;  // a ring too
+		PrefetchRing main;
+		std::vector<Event> events; // a ring too
 		std::atomic<bool> claimed{false};
 		std::atomic<uint64_t> head{0};     // the stream frame after the last one processed
 		std::atomic<uint64_t> epoch{0};    // PrefetchStream::epoch() that its frames are for
@@ -50,14 +58,22 @@ namespace gnubase::engine::graph
 		std::atomic<uint64_t> eventsTail{0};
 	};
 
-	// Where a chain is in a graph: its nodes, each of which plays into the next one only, the last into the live
-	// graph.
+	// One of a chain's outputs: a node of the chain and the ring its frames go to, for the live side or a chain that
+	// reads them.
+	struct PrefetchOutput
+	{
+		int node = 0;
+		std::shared_ptr<PrefetchRing> ring;
+	};
+
+	// Where a chain is in a graph: its nodes, which run ahead together in processing order. Nodes outside read its
+	// outputs through the rings of outputs, or the main ring for its last node when outputs is empty.
 	struct PrefetchChainDesc
 	{
 		std::vector<int> nodes;
 		std::shared_ptr<PrefetchChain> chain;
 		// Whether it may run ahead. Otherwise it plays what it has processed ahead and then goes on in the device's
-		// blocks, as a chain does whose track starts monitoring.
+		// blocks, as a chain does whose channel starts monitoring.
 		bool ahead = true;
 		// Events that a processor of the chain leaves for one behind it, outside the graph's connections: made is what
 		// it leaves in each block, and the graph hands them over in played with the audio they belong to. Or none.
@@ -68,10 +84,13 @@ namespace gnubase::engine::graph
 		// there are none where the chain has nothing to process.
 		std::shared_ptr<EventBuffer> direct = nullptr;
 		// What the chain's instrument played (InstrumentChannel::played), made in each block and played at the frames
-		// where it is heard, for midi.capture (#3209), as made and played are for the fader's events.
+		// where it is heard, for midi.capture (#3209), as made and played are for the chain's events.
 		std::shared_ptr<const EventBuffer> instrumentMade = nullptr;
 		std::shared_ptr<EventBuffer> instrumentPlayed = nullptr;
-		uint64_t channel = 0; // the channel whose chain this is
+		uint64_t channel = 0; // the channel whose chain this is, the bus's id, or 0 for the metronome
+		// Where the chain's nodes write their output for the live side or another chain. Empty: the chain's last node
+		// writes to the chain's main ring.
+		std::vector<PrefetchOutput> outputs;
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from

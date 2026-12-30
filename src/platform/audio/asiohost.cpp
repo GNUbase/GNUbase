@@ -244,8 +244,7 @@ namespace gnubase::audio
 				{
 					if (std::chrono::steady_clock::now() > deadline)
 					{
-						m_thread.call([this] { m_driver->stop(); });
-						m_callback.store(nullptr, std::memory_order_release);
+						stopDriver();
 						throw unavailable(m_info.name, "the driver starts, but doesn't process audio");
 					}
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -258,7 +257,7 @@ namespace gnubase::audio
 			{
 				if (!m_running)
 					return;
-				m_thread.call([this] { m_driver->stop(); });
+				stopDriver();
 				m_running = false;
 			}
 
@@ -287,9 +286,13 @@ namespace gnubase::audio
 			// The driver's thread, once per buffer.
 			void process(long index) noexcept
 			{
-				AudioCallback* callback = m_callback.load(std::memory_order_acquire);
+				m_busy.fetch_add(1);
+				AudioCallback* callback = m_callback.load();
 				if (callback == nullptr)
+				{
+					m_busy.fetch_sub(1);
 					return;
+				}
 				const rt::ScopedRealtimeContext realtime;
 				const rt::ScopedDenormalsDisabled denormals;
 				const HostTime time = hostTime();
@@ -310,6 +313,7 @@ namespace gnubase::audio
 				m_position.store(position + frames, std::memory_order_release);
 				if (m_outputReady)
 					m_driver->outputReady();
+				m_busy.fetch_sub(1);
 			}
 
 			// From the driver's callbacks, on whatever thread the driver uses.
@@ -468,6 +472,18 @@ namespace gnubase::audio
 					m_outputs.push_back(m_outputSamples.data() + (static_cast<size_t>(c) * blockSize));
 			}
 
+			// Returns after the last callback, also with a driver whose stop doesn't wait for its audio thread or that
+			// switches buffers once more. Once that thread is out of process(), it sees no callback any more (both are
+			// sequentially consistent: either it saw the callback and counts as busy, or it sees none). The driver
+			// stops first, as a buffer switch without a callback would leave old samples in its buffers.
+			void stopDriver()
+			{
+				m_thread.call([this] { m_driver->stop(); });
+				m_callback.store(nullptr);
+				while (m_busy.load() != 0)
+					std::this_thread::yield();
+			}
+
 			// The driver thread.
 			void close()
 			{
@@ -517,6 +533,7 @@ namespace gnubase::audio
 			mutable std::atomic<bool> m_askedWhileOpening{false}; // for a reset, before the engine read the device
 
 			std::atomic<AudioCallback*> m_callback{nullptr};
+			std::atomic<int> m_busy{0}; // buffer switches in process()
 			std::vector<float> m_inputSamples;
 			std::vector<float> m_outputSamples;
 			std::vector<float*> m_inputs;

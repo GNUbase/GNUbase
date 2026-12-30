@@ -1,14 +1,16 @@
 # Anticipative processing
 
-Design note for #23. Status: decided; step 1 of the implementation is in, and audio and instrument tracks run ahead in
-real time ([features/prefetch.md](features/prefetch.md)). It follows the reference manual, pp. 1587–1592.
+Design note for #23. Status: decided; step 1 of the implementation is in, and audio and instrument tracks, groups,
+effect channels and output busses run ahead in real time ([features/prefetch.md](features/prefetch.md)). It follows the
+reference manual, pp. 1587–1592.
 
 What runs in real time today (#1866, #3209) differs from this note where that is simpler and safer: chains run ahead in
 the device's own blocks instead of larger ones, so the output is bit-identical to that without prefetching, and what
-isn't there in time is processed in the device's block. That needs no handshake for play and locate, and a node that was
-live runs ahead again at once, not only after a stop. A track whose automation is in a write mode isn't live yet, unlike
-below ("Two paths through one graph"). Larger blocks, which cost less per sample, and groups and busses are still to
-come and will need the rest of this note.
+isn't there in time is processed in the device's block. A chain holds a channel's or bus's whole strip that no live
+node reaches, and a chain that reads another chain's output waits until that chain has processed the frames. That needs
+no handshake for play and locate, and a node that was live runs ahead again at once, not only after a stop. A track
+whose automation is in a write mode isn't live yet, unlike below ("Two paths through one graph"). Larger blocks, which
+cost less per sample, are still to come and will need the rest of this note.
 
 ## Goal
 
