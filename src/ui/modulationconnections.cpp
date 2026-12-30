@@ -486,9 +486,9 @@ namespace gnubase::ui
 
 	void ModulationConnections::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
-		Rml::Element* control =
-			target == nullptr || target->HasAttribute("action") ? target : target->Closest("[action]");
+		const Rml::Element* target = event.GetTargetElement();
+		Rml::Element* control = const_cast<Rml::Element*>(
+			target == nullptr || target->HasAttribute("action") ? target : target->Closest("[action]"));
 		if (control == nullptr)
 			return;
 		const bool inRoot = m_root && m_root->Contains(control);
