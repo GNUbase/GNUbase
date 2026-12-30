@@ -1577,6 +1577,94 @@ TEST_CASE("modulators are saved, loaded and copied with their tracks", "[integra
 	CHECK(track.list() == before);
 }
 
+TEST_CASE(
+	"track.loadPreset gives tracks the preset's modulators, with their connections and sources remapped", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json source = run(client, "track.add", {{"type", "audio"}, {"name", "Source"}}).at("track");
+	const ObjectId sourceTrack = source.at("id").get<ObjectId>();
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	const Json side = run(client, "track.add", {{"type", "audio"}, {"name", "Side"}}).at("track");
+	const ObjectId sideTrack = side.at("id").get<ObjectId>();
+	const ObjectId sideChannel = side.at("channel").get<ObjectId>();
+	const Json trigger = run(client, "track.add", {{"type", "midi"}, {"name", "Trigger"}}).at("track");
+	const ObjectId triggerTrack = trigger.at("id").get<ObjectId>();
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", sourceChannel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const ObjectId lfo = run(client, "modulator.add",
+		{{"track", sourceTrack}, {"type", "lfo"}, {"name", "Wobble"},
+			{"parameters", {{"frequency", 4.5}, {"retriggerMode", 2}}}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	run(client, "modulator.set", {{"modulator", lfo}, {"trigger", triggerTrack}});
+	run(client, "modulator.connect",
+		{{"modulator", lfo}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"depth", 0.5}});
+	run(client, "modulator.connect", {{"modulator", lfo}, {"target", {{"type", "volume"}}}, {"depth", 0.25}});
+	const ObjectId macro = run(client, "modulator.add", {{"track", sourceTrack}, {"type", "macro"}, {"name", "Knob"}})
+							   .at("modulator")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "modulator.connect",
+		{{"modulator", macro}, {"target", {{"type", "modulator"}, {"modulator", lfo}, {"parameter", "frequency"}}},
+			{"depth", 0.5}});
+	const ObjectId follower = run(client, "modulator.add", {{"track", sourceTrack}, {"type", "envelopeFollower"}})
+								  .at("modulator")
+								  .at("id")
+								  .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", follower}, {"sideChain", {{{"channel", sideChannel}, {"level", 3.0}}}}});
+	run(client, "track.savePreset", {{"tracks", {sourceTrack, sideTrack, triggerTrack}}, {"name", "Modulated"}});
+
+	const Json target = run(client, "track.add", {{"type", "audio"}, {"name", "Target"}}).at("track");
+	const ObjectId targetTrack = target.at("id").get<ObjectId>();
+	const ObjectId targetChannel = target.at("channel").get<ObjectId>();
+	const Json targetSide = run(client, "track.add", {{"type", "audio"}, {"name", "Target Side"}}).at("track");
+	const ObjectId targetSideTrack = targetSide.at("id").get<ObjectId>();
+	const ObjectId targetSideChannel = targetSide.at("channel").get<ObjectId>();
+	const Json targetTrigger = run(client, "track.add", {{"type", "midi"}, {"name", "Target Trigger"}}).at("track");
+	const ObjectId targetTriggerTrack = targetTrigger.at("id").get<ObjectId>();
+	const ObjectId old = run(client, "modulator.add", {{"track", targetTrack}, {"type", "random"}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", old}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	const Json before = run(client, "modulator.list", {{"track", targetTrack}}).at("modulators");
+	const size_t steps = run(client, "history.get").at("steps").size();
+	run(client, "track.loadPreset",
+		{{"tracks", {targetTrack, targetSideTrack, targetTriggerTrack}}, {"name", "Modulated"}});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+
+	Json modulators = run(client, "modulator.list", {{"track", targetTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 3);
+	CHECK(modulators.at(0).at("type") == "lfo");
+	CHECK(modulators.at(0).at("name") == "Wobble");
+	CHECK(modulators.at(0).at("parameters").at("frequency") == 4.5);
+	CHECK(modulators.at(0).at("trigger") == targetTriggerTrack);
+	const ObjectId targetSlot =
+		run(client, "plugin.list", {{"channel", targetChannel}}).at("slots").at(0).at("id").get<ObjectId>();
+	REQUIRE(modulators.at(0).at("connections").size() == 2);
+	CHECK(modulators.at(0).at("connections").at(0).at("target") ==
+		Json{{"type", "plugin"}, {"slot", targetSlot}, {"parameter", 0}});
+	CHECK(modulators.at(0).at("connections").at(1).at("target") == Json{{"type", "volume"}});
+	CHECK(modulators.at(1).at("type") == "macro");
+	CHECK(modulators.at(1).at("connections").at(0).at("target") ==
+		Json{{"type", "modulator"}, {"modulator", modulators.at(0).at("id")}, {"parameter", "frequency"}});
+	CHECK(modulators.at(2).at("type") == "envelopeFollower");
+	REQUIRE(modulators.at(2).at("sideChain").size() == 1);
+	CHECK(modulators.at(2).at("sideChain").at(0).at("channel") == targetSideChannel);
+	CHECK(modulators.at(2).at("sideChain").at(0).at("level") == 3.0);
+	CHECK(run(client, "modulator.list", {{"track", targetSideTrack}}).at("modulators").empty());
+
+	// One undo step takes the preset's modulators back off and gives the track its own again.
+	run(client, "history.undo");
+	CHECK(run(client, "modulator.list", {{"track", targetTrack}}).at("modulators") == before);
+}
+
 TEST_CASE("a folder's modulators go with its group channel", "[integration]")
 {
 	Modulated track("lfo");

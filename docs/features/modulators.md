@@ -23,9 +23,9 @@ B settings (pp. 1066, 1069): `modulator.compare` switches between them, starting
 and `modulator.applyCompare` copies the active settings to the other bank. `settingsB` says which bank is active, and
 `modulator.list` and the project file carry the other one in `otherParameters` and a shaper's `otherNodes`; presets hold
 the active settings only. The modulators are copied with their track (`track.duplicate`, `track.export`, `track.import`,
-`track.savePreset` with `track.addFromPreset`), connected to the copies' plugins; a duplicate keeps a trigger track that
-wasn't duplicated with it. A plugin that goes takes the connections to its parameters along, and a track, or a folder's
-group channel, its modulators.
+`track.savePreset` with `track.loadPreset` and `track.addFromPreset`), connected to the copies' plugins; a duplicate
+keeps a trigger track that wasn't duplicated with it. A plugin that goes takes the connections to its parameters along,
+and a track, or a folder's group channel, its modulators.
 
 A target is what `parameter.list` returns, of the types `volume`, `pan`, `panLeft`, `panRight`, `sendLevel`, `strip`,
 `instrument` and `plugin`, or `{"type": "modulator", "modulator": id, "parameter": key}`. Switches such as mute, and the
@@ -166,8 +166,8 @@ A connection shows, in its row,
 - the depth, polarity, bypass and removal.
 
 Add Connection opens the same list with learn mode on already (p. 1066): the first parameter of the track that is moved,
-as `automation.touched` tells, or a parameter of another modulator that is moved in the panel, becomes the destination.
-Another click on the lit button cancels it.
+as `automation.touched` tells (the channel strip's pre, equalizer and dynamics settings too), or a parameter of another
+modulator that is moved in the panel, becomes the destination. Another click on the lit button cancels it.
 
 The side-chain pane shows every source as its own row, with its source, track type, meter, level, pre-fader, Edit
 (Channel Settings) and one to remove it, and one to add another (eight at most); switching side-chaining off and on
@@ -184,10 +184,12 @@ step with `modulator.add`'s `connections`, or connects one that the track has.
 
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
-parameters. It shows them with their modulator, whose control panel it opens, their parameter, depth, polarity, bypass
-and removal; Bypass All and Remove All for the panel's connections, each one undo step; Show Modulators, which opens the
-Modulators tab and selects the panel's track, unless another track is pinned there; and a new connection from a
-modulator of the track, or a new one, to a parameter of the panel that is chosen or learned.
+parameters. It shows them with their modulator, whose control panel it opens, their parameter, whose name opens the
+list of destinations as the tab's does (p. 1073), with Learn Parameter and the track's parameters that
+`modulator.connect` takes, depth, polarity, bypass and removal; Bypass All and Remove All for the panel's connections,
+each one undo step; Show Modulators, which opens the Modulators tab and selects the panel's track, unless another track
+is pinned there; and a new connection from a modulator of the track, or a new one, to a parameter of the panel that is
+chosen or learned.
 
 ## Not yet
 
@@ -201,16 +203,9 @@ modulator of the track, or a new one, to a parameter of the panel that is chosen
 - Dragging a modulator to another slot or out of the panel (pp. 1072, 1077), and the modulator slots of the inspector and
   the mixer (p. 1068).
 
-- Choosing another destination in the connections of a control panel (p. 1073), as in the tab's.
-
 - A control panel's event received indicator, previous and next program and preset browser (p. 1069).
 
-- Learn mode doesn't notice the channel strip's pre, equalizer and dynamics settings, which `automation.touched` leaves
-  out; their context menus and the list of destinations have them.
-
 - Notes played live don't retrigger a modulator; the notes of the parts do.
-
-- `track.loadPreset` leaves a track's modulators as they are.
 
 ## Checks
 
@@ -221,15 +216,17 @@ side-chained sample & hold, the project sync from any position, hold, retrigger 
 modulators of modulators, depth, polarity and ranges around an automated value, plugins that interpolate; renders of a
 modulated fader, which match for 1, 2 and 8 processing threads, send, drum pad, plugin parameter and pan, and behind
 latency; trigger tracks that are frozen, soloed out and muted, and freezes; every command with undo and redo, the A/B
-settings' switches, apply, saving and loading; saving, loading, duplicating and importing.
+settings' switches, apply, saving and loading; saving, loading, duplicating and importing; and track presets carrying
+the modulators with their connections, trigger tracks and side-chain sources remapped.
 `tests/pluginstates_tests.cpp` saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its
 knob, switches its A/B settings and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`.
 `tests/rtcheck_tests.cpp` adds, connects and removes modulators of every type, with side-chain sources, while they play.
 A bypassed modulator's side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too.
 The side-chain and preset commands, the project sync of both, and a render of an envelope follower side-chained from
 another track are in `tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab
-and its A/B controls, and `tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels
-and the connections on control panels.
+and its A/B controls and learn mode on the channel strip's sections, and `tests/modulation_ui_tests.cpp` the parameters'
+context menus, the modulators' control panels and the connections on control panels, including choosing another
+destination from the list or by learning it.
 `tests/pluginpresets_tests.cpp` checks that presets, copied settings
 and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
 while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save

@@ -323,6 +323,56 @@ TEST_CASE("an insert effect's control panel shows and changes the modulation con
 	CHECK(app.wait([&] { return app.elements("#modulators-slots .modulator").size() == 1; }));
 }
 
+TEST_CASE("a control panel's connection takes another destination from its list or by learning it", "[ui]")
+{
+	App app;
+	const Json added = app.add({{"type", "audio"}, {"name", "Keys"}});
+	const auto track = added.at("track").at("id").get<uint64_t>();
+	const auto channel = added.at("track").at("channel").get<uint64_t>();
+	const Json slot =
+		app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	const Json gain = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
+	const Json lfo =
+		app.call("modulator.add",
+			   {{"track", track}, {"type", "lfo"}, {"connections", Json::array({{{"target", gain}, {"depth", 0.5}}})}})
+			.at("modulator")
+			.at("id");
+	REQUIRE(app.app.appUi().openChannelSettings(track) != nullptr);
+	const WindowId window = app.app.appUi().channelSettingsWindow();
+	const std::string first =
+		".mixer-channel[channel=\"" + std::to_string(channel) + "\"] [section=inserts] .insert[slot=0] ";
+	app.click(first + ".insert-name", window);
+	const std::string section = first + ".insert-modulation ";
+	app.click(section + "button[action=modulation]", window);
+	const std::string row = section + ".modulation-row ";
+	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
+	const auto target = [&] { return app.targets(track, 0).at(0); };
+
+	// The destination's name lists the track's destinations and takes another (p. 1073).
+	app.click(row + ".connection-target", window);
+	REQUIRE(app.wait([&] { return !app.elements(".modulation-targets-menu.open", window).empty(); }));
+	const Json items = app.elements(".modulation-targets-menu.open menuitem[action=destination]", window);
+	std::string index;
+	for (const Json& item : items)
+		if (item.value("text", std::string()) == "Volume")
+			index = item.at("attributes").at("data-index").get<std::string>();
+	REQUIRE(!index.empty());
+	app.click(".modulation-targets-menu menuitem[action=destination][data-index=\"" + index + "\"]", window);
+	CHECK(app.wait([&] { return target() == Json{{"type", "volume"}}; }));
+	CHECK(app.wait([&] { return app.elements(section + ".modulation-row", window).empty(); }));
+	app.call("history.undo");
+	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
+
+	// Learn Parameter takes the track parameter that is moved next.
+	app.click(row + ".connection-target", window);
+	REQUIRE(app.wait([&] { return !app.elements(".modulation-targets-menu.open", window).empty(); }));
+	app.click(".modulation-targets-menu menuitem[action=learnDestination]", window);
+	app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
+	CHECK(app.wait([&] { return target() == Json{{"type", "volume"}}; }));
+	CHECK(app.wait([&] { return app.elements(section + ".modulation-row", window).empty(); }));
+	CHECK(app.modulators(track).at(0).at("id") == lfo);
+}
+
 TEST_CASE("a context menu opened for something else before the modulators were read offers no modulator", "[ui]")
 {
 	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()

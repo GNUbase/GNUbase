@@ -41,8 +41,10 @@ they are.
   MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
   channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
   parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
-  the color, and the quick control assignments, a plugin target on the track's copy of its insert
-  ([quick-controls.md](quick-controls.md), p. 243). The samples' files are extracted next to the preset
+  the color, the quick control assignments, a plugin target on the track's copy of its insert
+  ([quick-controls.md](quick-controls.md), p. 243), and the modulators, with their connections to the track's inserts
+  and parameters remapped to the copies and a trigger track or side-chain source among the preset's tracks remapped to
+  their copies. The samples' files are extracted next to the preset
   (`Track Presets/<name> media`), as `track.import` extracts an archive's: a file there with other content, as after the
   preset was saved again with another file of the same name, stays, as a project may play it, and the new one goes
   beside it under a numbered name (`2-kick.wav`); one
@@ -252,8 +254,10 @@ Load Track Preset button. The [media rack](media-rack.md) drags presets onto tra
 
 - `tests/trackpresets_tests.cpp`: `track.savePreset` and `track.loadPreset` give tracks of the preset's types its sound
   in one undo step, not the buttons or the routing, and refuse other types, counts and orders, unknown presets, folders
-  and bad names; multi-track presets; a MIDI track's preset keeping its channel or its patch alone, which loading it
-  leaves as the track has it and new tracks from it get at the default, and another `keep` refused; `track.presets`
+  and bad names; multi-track presets; modulators come with the preset, with their connections, trigger tracks and
+  side-chain sources remapped (`tests/modulators_tests.cpp`); a MIDI track's preset keeping its channel or its patch
+  alone, which loading it leaves as the track has it and new tracks from it get at the default, and another `keep`
+  refused; `track.presets`
   lists names and types, and what a preset keeps; `track.addFromPreset` adds below a track or
   at the bottom; `track.export` and `track.import` round-trip a folder with its group channel, an audio track with its
   event, media file, insert, send and automation, a MIDI track playing an instrument track and an effect track, in one
