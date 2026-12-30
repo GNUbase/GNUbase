@@ -58,6 +58,7 @@ namespace gnubase::engine
 		constexpr auto g_startWait = std::chrono::seconds(2); // for the streams before playback starts or locates
 		constexpr const char* g_gaveUpReading = "the render gave up waiting for audio files to be read: ";
 		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
+		constexpr auto g_finishWait = std::chrono::seconds(10);  // recording.finish, for the takes
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
@@ -4788,9 +4789,7 @@ namespace gnubase::engine
 		m_silenceReason = m_device->silenceReason();
 		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
-		m_played =
-			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
-		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
+		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
@@ -6653,6 +6652,27 @@ namespace gnubase::engine
 			restartCountIn();
 	}
 
+	void AudioEngine::prepareRecorder()
+	{
+		m_played =
+			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
+		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
+	}
+
+	bool AudioEngine::finishRecording()
+	{
+		const auto deadline = std::chrono::steady_clock::now() + g_finishWait;
+		while (m_device && m_device->running() && m_recorder.busy())
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (m_device && m_recorder.busy())
+			prepareRecorder(); // it stands, so no more input comes: the recording ends with what did
+		return true;
+	}
+
 	Json AudioEngine::recordingState() const
 	{
 		Json state = m_recorder.state();
@@ -7416,8 +7436,10 @@ namespace gnubase::engine
 			"last located to. While lockRecord is on (see transport.set), a recording stops only with confirmed: the "
 			"user confirmed it. A recording's takes come into the project later, not with this command: once the "
 			"input still on its way has come in and the files are closed, the engine runs recording.add, which "
-			"announces recording.added; a file that can't be created or written is announced with recording.failed. "
-			"Wait for recording.added before project.save, or the project is saved without the takes; it follows "
+			"announces recording.added; a file that can't be created or written is announced with recording.failed, "
+			"and input that was lost as the disk didn't keep up with recording.inputLost (see recording.get). "
+			"Wait for recording.added before project.save, or send recording.finish instead of this command, or the "
+			"project is saved without the takes; recording.added follows "
 			"unless no file could be written, which only recording.failed reports. project.load, project.new, "
 			"project.revert or project.close before it drop them with recording.failed, and their files stay in the "
 			"old project's media folder.",
@@ -7426,6 +7448,30 @@ namespace gnubase::engine
 			{
 				unlocked(parameters, false);
 				stop();
+			});
+		engine.registerCommand(
+			{"recording.finish", 1,
+				"Ends a recording before what would lose its takes, such as project.save, project.load, project.close "
+				"or quitting, and returns with recording.add on its way: the next command finds them in the project. "
+				"Stops the transport as transport.stop does if it records or will record on its own (a count-in, a "
+				"punch in), also with confirmed while lockRecord is on, and waits until the input still on its way has "
+				"come in and the files are closed. While the audio device stands, no more input comes, and the "
+				"recording ends with what did. Without a recording it does nothing. finished is false if that took "
+				"longer than 10 seconds, as with a disk that doesn't answer: the takes still come with "
+				"recording.added, unless another project is open by then or the engine has ended.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+					"confirmed": {"type": "boolean"}}})"),
+				Json::parse(R"({"type": "object", "properties": {"finished": {"type": "boolean"}},
+					"required": ["finished"]})"),
+				false},
+			[this](CommandContext& context)
+			{
+				const bool stops = m_transport.recordsOrWill() || m_recordWhenLocked;
+				if (stops)
+					context.call("transport.stop", context.parameters());
+				else if (!m_recorder.busy())
+					context.leaveOutOfLog();
+				return Json{{"finished", finishRecording()}};
 			});
 		command("transport.record",
 			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "

@@ -303,6 +303,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   couldn't be deleted show in an error, and Open, New Project or Quit goes on once it is closed.
 - **Load warnings.** Whichever client opens a project or a template, the warnings of `project.reset` show in the main window in the
   dialog `load-warnings.rml`, and those of a project given on the command line as the UI starts (`project.location`).
+- **While recording** (#3289). Whatever asks about unsaved changes ends a running recording first and waits for its takes
+  (`recording.finish`, [recording.md](recording.md)), so that the question is about them too; after Cancel the project is
+  open with the take, and the transport stands. With Lock Record on, an error says that recording is locked, and nothing
+  closes. If the recording failed or lost input, the message about it is read first, and one that couldn't be ended in
+  time says that its files stay in the record folder. A signal ends the recording too, locked or not, so that the auto
+  save has the take.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
@@ -504,7 +510,8 @@ window it was asked in went, and of a device name where it can be a file, not on
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
-unsaved changes and without touching the project file, SDL's close and quit requests for the last window and more
+unsaved changes and without touching the project file, all of these and Close Project during a recording, also a locked,
+a failed and a lossy one, SDL's close and quit requests for the last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
 screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save
