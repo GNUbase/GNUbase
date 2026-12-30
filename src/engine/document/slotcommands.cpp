@@ -509,8 +509,11 @@ namespace gnubase::engine
 				else
 				{
 					require(!isBus(project, slot.channel), "a slot on a bus can't split its output");
-					const ObjectId left = split.at("left").get<ObjectId>();
-					const ObjectId right = split.at("right").get<ObjectId>();
+					require(split.contains("left") || split.contains("right"), "split needs left, right or both");
+					require(slot.splitLeft != 0 || (split.contains("left") && split.contains("right")),
+						"slot " + std::to_string(slot.id) + "'s output isn't split: give both left and right");
+					const ObjectId left = split.value("left", slot.splitLeft);
+					const ObjectId right = split.value("right", slot.splitRight);
 					requireSplitDestination(project, left, slot.channel);
 					requireSplitDestination(project, right, slot.channel);
 					slot.splitLeft = left;
@@ -1352,7 +1355,8 @@ namespace gnubase::engine
 				"mono channels its left and right side are routed to, each through a channel-mapped connection into "
 				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
 				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
-				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
+				"the same channel, which then carries their sum. While it is set, left or right alone changes that "
+				"side and keeps the other. The destinations must be mono channels with audio, "
 				"and routing to them must not close a loop; a slot on a bus has no split. split null turns it "
 				"off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
@@ -1373,7 +1377,7 @@ namespace gnubase::engine
 						{"linked", {{"type", "boolean"}}},
 						{"split",
 							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
-								{"required", {"left", "right"}}, {"additionalProperties", false}}},
+								{"additionalProperties", false}}},
 						{"sideChain", sideChainSchema}, {"sideChainEnabled", booleanSchema}},
 					{"slot"}),
 				slotResult, false},
