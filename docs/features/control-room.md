@@ -190,8 +190,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   last one saving them when the drag ends (p. 527); a refused change shows its message at the panel's bottom. The panel
   shows every `controlRoom.changed`, which carries the whole control room, so what another client changes shows there
   too, and reads the project, for the cue mixes and the main mix's speakers, only as they come and go, through the
-  project reads the views share. A list whose value the panel set sends no change for it when it reports that value
-  once more. Disabled, its sections make way for Enable Control Room, which enables it.
+  project reads the views share. The lists it writes send their Change as it writes them, while it shows the markup
+  (`SetInnerRML` for an option marked selected, else `SetValue`), so none follows the markup, and a value the control
+  room has isn't a change; only a list whose value matches none of its options reports its first option in the next
+  update. Disabled, its sections make way for Enable Control Room, which enables it.
 - **Functions menu** (p. 462). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per cue
   mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or its click's pan in
   the cue value dialog (`controlRoom.setChannel` `level` or `clickPan`, the only pan p. 524 gives a cue channel).

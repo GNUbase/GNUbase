@@ -484,8 +484,9 @@ namespace gnubase::ui
 		{
 			const std::string chosen = Rml::String(list->GetValue());
 			parameters[field] = field == "monitor" ? Json(std::strtol(chosen.c_str(), nullptr, 10)) : Json(chosen);
-			// A new list tells its value once more in the next update, which nobody chose, as the Control Room window
-			// guards against (control-room.rml): a value the control room has isn't a change.
+			// The lists showMarkup wrote sent their Change as it wrote them, while m_showing was set (SetInnerRML for
+			// an option marked selected, else SetValue), so none follows the markup: a value the control room has
+			// isn't a change either way.
 			const Json* state = channelState(m_room, type, number);
 			if (state != nullptr && state->value(field, Json()) == parameters[field])
 				return;

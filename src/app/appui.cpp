@@ -5604,7 +5604,7 @@ namespace gnubase::app
 		ui::WindowSpec spec;
 		spec.title = number == 1 ? m_strings.text("mixer.title")
 								 : m_strings.text("mixer.titleNumbered", {{"number", std::to_string(number)}});
-		spec.size = {1000, 560};
+		spec.size = {1040, 560}; // wide enough for the toolbar's controls, which 1000 dp left no room for (#191)
 		spec.bounds = m_docking.bounds("mixer" + std::to_string(number));
 		spec.hidden = m_hidden;
 		ui::Window& window = m_shell.open(spec);
