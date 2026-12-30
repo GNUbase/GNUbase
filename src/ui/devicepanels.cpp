@@ -409,7 +409,9 @@ namespace gnubase::ui
 			{
 				const bool modified = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 				if (modified && !panels(section->device).empty())
+				{
 					openBrowser(const_cast<Rml::Element&>(*button), section->device);
+				}
 				else if (m_open)
 				{
 					// The panel the list shows: the section's own controls change only once the engine has the choice.
