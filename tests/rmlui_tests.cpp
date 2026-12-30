@@ -395,6 +395,21 @@ TEST_CASE("the shell runs periodic tasks between its waits for events", "[unit]"
 
 TEST_CASE("a drop-down removed while it is open no longer listens to the document's scrolling", "[unit]")
 {
+	// Replaces the markup around the drop-down, as a handler that rebuilds its panel does.
+	struct Clearer final : Rml::EventListener
+	{
+		explicit Clearer(Rml::Element& parent) : box(parent) {}
+
+		void ProcessEvent(Rml::Event& /*event*/) override
+		{
+			++changes;
+			box.SetInnerRML("");
+		}
+
+		Rml::Element& box;
+		int changes = 0;
+	};
+
 	const OneDropDown fixture;
 	Rml::Element& body = find(fixture.window, "body");
 	Rml::Element& box = find(fixture.window, "box");
@@ -418,6 +433,17 @@ TEST_CASE("a drop-down removed while it is open no longer listens to the documen
 		CHECK_FALSE(listensToScroll());
 		taken.reset();
 	}
+	SECTION("replaced by the change event of a click on an option")
+	{
+		Clearer clearer(box);
+		box.AddEventListener(Rml::EventId::Change, &clearer);
+		fixture.list().GetOption(1)->Click();
+		box.RemoveEventListener(Rml::EventId::Change, &clearer);
+		CHECK(clearer.changes == 1);
+		CHECK(box.GetNumChildren() == 0);
+		CHECK_FALSE(listensToScroll());
+	}
+	fixture.window.context().Update(); // frees what an event replaced
 	body.DispatchEvent(Rml::EventId::Scroll, Rml::Dictionary());
 }
 
@@ -500,6 +526,7 @@ TEST_CASE("a drop-down filled again by the change event of its update selects on
 	list.AddEventListener(Rml::EventId::Change, &filler);
 	fixture.window.context().Update();
 	REQUIRE(filler.filled);
+	CHECK(fixture.window.context().GetNextUpdateDelay() == 0); // asks for the update that selects the new option
 	fixture.window.context().Update();
 	CHECK(list.GetSelection() == 0);
 	CHECK(list.GetValue() == "c");
