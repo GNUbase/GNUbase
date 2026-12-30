@@ -4,7 +4,7 @@
    parameter that its knob assigns, and the inspector's sections that edit the selected cell. Code puts .selected on
    the cell that the inspector shows, which the themes color as a list item's, .dragging on the cell that a drag takes
    and .drop-target on the cell that the drag would drop it on. */
-.remote-cell
+.remote-cell, .remote-inspected-cell
 {
 	display: flex;
 	flex-direction: column;
@@ -35,6 +35,34 @@
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+
+.remote-inspected-page
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-content: flex-start;
+	gap: 4dp;
+	padding: 2dp;
+}
+
+.remote-inspected-head
+{
+	flex: 0 0 100%;
+	padding: 2dp 0dp;
+}
+
+.remote-inspected-label, .remote-inspected-parameter
+{
+	flex-shrink: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.remote-inspected-label
+{
+	flex: 1 1 0;
 }
 
 .remote-inspector-section

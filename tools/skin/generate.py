@@ -756,6 +756,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".arranger-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         # The quick control slot QC Learn Mode assigns (docs/features/quick-controls.md)
         (".inspector-row.quick-control.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
+        # The control of the cell that the Remote Control Editor's Learn mode assigns to
+        # (docs/features/remote-control-editor.md)
+        (".remote-inspector-section.selected, .remote-switch.selected",
+         {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
         ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
         # The line under a table's header and above its footer: the shared style sheet gives them their hairline width

@@ -131,12 +131,39 @@ namespace
 		return editor;
 	}
 
+	// The channel settings window's insert rack row of a slot.
+	std::string insertRow(uint64_t channel, int slot)
+	{
+		return ".mixer-channel[channel=" + std::to_string(channel) +
+			"] [section=inserts] .insert[slot=" + std::to_string(slot) + "]";
+	}
+
+	// The control of one of the plug-in's parameters in that row's panel.
+	std::string panelControl(uint64_t channel, int slot, uint32_t parameter)
+	{
+		return insertRow(channel, slot) + " valuefield[control=inserts-" + std::to_string(slot) + "-parameter-" +
+			std::to_string(parameter) + "]";
+	}
+
+	// Moves a parameter's control in the plug-in panel by one step, as a user does in the channel settings window
+	// that the editor was opened from, which touches the parameter.
+	void movePanelControl(test::UiApp& app, const Editor& editor, uint32_t parameter)
+	{
+		const std::string row = insertRow(editor.channel, 0);
+		if (!has(element(app, editor.settings, row), "open"))
+			click(app, editor.settings, row + " .insert-name");
+		REQUIRE(app.waitUntil([&] { return has(element(app, editor.settings, row), "open"); }));
+		const std::string control = panelControl(editor.channel, 0, parameter);
+		REQUIRE(app.waitUntil([&] { return elements(app, editor.settings, control).size() == 1; }));
+		app.ui().wheel(editor.settings, {control, 0, std::nullopt}, 0.0F, -1.0F);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	// Chooses Remote Control Editor in a slot's context menu, as a user does, and waits until the editor shows the
 	// plug-in called name, which the slot stored.
 	Window openEditor(test::UiApp& app, Editor& editor, int slotIndex, const std::string& name)
 	{
-		const std::string row = ".mixer-channel[channel=" + std::to_string(editor.channel) +
-			"] [section=inserts] .insert[slot=" + std::to_string(slotIndex) + "]";
+		const std::string row = insertRow(editor.channel, slotIndex);
 		REQUIRE(app.waitUntil([&] { return elements(app, editor.settings, row).size() == 1; }));
 		click(app, editor.settings, row + " .insert-name", ui::MouseButton::Right);
 		REQUIRE(app.waitUntil([&] { return elements(app, editor.settings, "#mixer-insert-menu.open").size() == 1; }));
@@ -425,18 +452,27 @@ TEST_CASE("the Remote Control Editor has no untranslated text in pseudo mode", "
 	const Window window = editor.window;
 	app.shell().step(std::chrono::milliseconds(0));
 
-	for (const char* part : {"#remote-editor .remote-header", "#remote-cells", "#remote-inspector",
-			 "#remote-editor .remote-pages", "#remote-status"})
+	const auto audited = [&app, window]
 	{
-		const Json found = app.ui().dom(window, part, 32).at("elements");
-		REQUIRE(found.size() <= 1);
-		for (const Json& each : found)
+		for (const char* part : {"#remote-editor .remote-header", "#remote-cells", "#remote-inspector",
+				 "#remote-editor .remote-pages", "#remote-status", "#remote-inspection"})
 		{
-			INFO(part);
-			INFO(each.dump());
-			CHECK(test::translatedTree(each));
+			const Json found = app.ui().dom(window, part, 32).at("elements");
+			REQUIRE(found.size() <= 1);
+			for (const Json& each : found)
+			{
+				INFO(part);
+				INFO(each.dump());
+				CHECK(test::translatedTree(each));
+			}
 		}
-	}
+	};
+	audited();
+
+	// The Assignment Inspection View's pages come from the string table too.
+	click(app, window, "#remote-inspect");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#remote-inspection .remote-inspected-page").empty(); }));
+	audited();
 }
 
 TEST_CASE("the Remote Control Editor adds and removes the pages of a layout", "[ui]")
@@ -626,4 +662,181 @@ TEST_CASE("the Remote Control Editor drags a cell to another page", "[ui]")
 				layouts.at(0).at("pages").at(1).at("cells").at(0).at("knob").at("parameter") == 0;
 		}));
 	CHECK(saved(app, editor).at(0).at("pages").at(0).at("cells").at(0).at("knob").at("parameter").is_null());
+}
+
+TEST_CASE("the Remote Control Editor's Learn mode assigns the parameter that the plug-in panel touches", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+
+	// Learn mode is off until its button turns it on.
+	CHECK_FALSE(has(element(app, window, "#remote-learn"), "checked"));
+	click(app, window, "#remote-learn");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#remote-learn"), "checked"); }));
+
+	// The selected cell's knob is the control that it assigns next, and the inspector marks it so.
+	CHECK(has(element(app, window, "#remote-knob"), "selected"));
+
+	// The plug-in panel's Pan goes to the third cell, which assigns nothing, and its long label takes the name.
+	click(app, window, cellAt(2));
+	REQUIRE(app.waitUntil([&] { return selectedCell(app, window) == 2; }));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "");
+	movePanelControl(app, editor, 1);
+	REQUIRE(app.waitUntil([&] { return text(app, window, cellAt(2) + " .remote-cell-parameter") == "Pan"; }));
+	CHECK(text(app, window, cellAt(2) + " .remote-cell-label") == "Pan");
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "1");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+
+	// The other cells keep their assignments, which Apply Current Layout saves with the learned one.
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter") == "Gain");
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil([&] { return saved(app, editor).size() == 1; }));
+	const Json learned = saved(app, editor).at(0).at("pages").at(0).at("cells").at(2);
+	CHECK(learned.at("knob").at("parameter") == 1);
+	CHECK(learned.at("label").at("long") == "Pan");
+	CHECK(learned.at("label").at("short") == "");
+}
+
+TEST_CASE("the Remote Control Editor's Learn mode steps through a cell's controls and clears them with Delete", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// One page of two cells, the first of which assigns the knob and one switch.
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts",
+				layout(cell("Gain", control(0, "standard"), Json::array({control(1, "momentary")})),
+					cell("Pan", control(1, "standard")))}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	const std::string knob = "#remote-knob";
+	const std::string sw = "#remote-switches .remote-switch";
+	const std::string swParameter = sw + " .remote-switch-parameter";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, sw).size() == 1; }));
+
+	click(app, window, "#remote-learn");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#remote-learn"), "checked"); }));
+	CHECK(has(element(app, window, knob), "selected"));
+	CHECK_FALSE(has(element(app, window, sw), "selected"));
+
+	// Shift and the cursor keys step through the controls of the cell, which marks the one it selects and stops at
+	// its last control.
+	app.ui().key(window, "Shift+Right");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, sw), "selected"); }));
+	CHECK_FALSE(has(element(app, window, knob), "selected"));
+	app.ui().key(window, "Shift+Right");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(has(element(app, window, sw), "selected"));
+	app.ui().key(window, "Shift+Left");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, knob), "selected"); }));
+
+	// Delete clears the assignment of the control that the mode marks and leaves the others: the switch goes first,
+	// then the knob.
+	app.ui().key(window, "Shift+Right");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, sw), "selected"); }));
+	app.ui().key(window, "Delete");
+	REQUIRE(app.waitUntil([&] { return element(app, window, swParameter).at("value") == ""; }));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "0");
+	app.ui().key(window, "Shift+Left");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, knob), "selected"); }));
+	app.ui().key(window, "Delete");
+	REQUIRE(app.waitUntil([&] { return element(app, window, "#remote-knob-parameter").at("value") == ""; }));
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter").empty());
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-label") == "Gain");
+
+	// Esc ends Learn mode: it marks no control any more, and Delete then leaves the cell as it is.
+	app.ui().key(window, "Esc");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "#remote-learn"), "checked"); }));
+	CHECK_FALSE(has(element(app, window, sw), "selected"));
+	app.ui().key(window, "Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "");
+}
+
+TEST_CASE("the Remote Control Editor's Assignment Inspection View shows every page's assignments", "[ui]")
+{
+	test::UiApp app;
+	const Editor editor = open(app, "builtin:eq", "Parametric EQ");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 5"; }));
+
+	// The view shows the whole layout instead of one page, so the page buttons have nothing to turn.
+	CHECK(elements(app, window, "#remote-inspection .remote-inspected-page").empty());
+	click(app, window, "#remote-inspect");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, "#remote-inspection .remote-inspected-page").size() == 5; }));
+	CHECK(has(element(app, window, "#remote-inspect"), "checked"));
+	CHECK(has(element(app, window, "#remote-cells"), "hidden"));
+	CHECK(disabled(app, window, "#remote-page-next"));
+	CHECK(disabled(app, window, "#remote-page-previous"));
+	CHECK(disabled(app, window, "#remote-page-add"));
+	CHECK(disabled(app, window, "#remote-page-remove"));
+
+	// Every page shows its cells, with the label and the parameter of each.
+	const auto inspected = [&](int page, int cell, const char* which)
+	{
+		return "#remote-inspection .remote-inspected-page[page=" + std::to_string(page) +
+			"] .remote-inspected-cell[cell=" + std::to_string(cell) + "] .remote-inspected-" + which;
+	};
+	CHECK(text(app, window, inspected(0, 0, "label")) == "Output");
+	CHECK(text(app, window, inspected(0, 0, "parameter")) == "Output");
+	CHECK(text(app, window, inspected(0, 7, "parameter")) == "Band 2 on");
+	CHECK(text(app, window, inspected(1, 0, "parameter")) == "Band 2 type");
+	CHECK(
+		elements(app, window, "#remote-inspection .remote-inspected-page[page=1] .remote-inspected-cell").size() == 8);
+
+	// Learn mode and the view exclude each other: turning one on turns the other off.
+	click(app, window, "#remote-learn");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#remote-learn"), "checked"); }));
+	CHECK_FALSE(has(element(app, window, "#remote-inspect"), "checked"));
+	CHECK(elements(app, window, "#remote-inspection .remote-inspected-page").empty());
+	CHECK_FALSE(has(element(app, window, "#remote-cells"), "hidden"));
+
+	// Turning the view back on shows every page again and ends Learn mode.
+	click(app, window, "#remote-inspect");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, "#remote-inspection .remote-inspected-page").size() == 5; }));
+	CHECK_FALSE(has(element(app, window, "#remote-learn"), "checked"));
+	click(app, window, "#remote-inspect");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-inspection .remote-inspected-page").empty(); }));
+	CHECK(elements(app, window, "#remote-cells .remote-cell").size() == 8);
+	CHECK_FALSE(disabled(app, window, "#remote-page-next"));
+}
+
+TEST_CASE("the Remote Control Editor's Assignment Inspection View shows the switches of a cell", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// Two pages: a cell that assigns a knob and two switches, of which one assigns nothing, and one that assigns no
+	// parameter at all.
+	const Json switches = Json::array({control(0, "momentary"), control(Json(nullptr), "smartSwitch")});
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts",
+				Json::array({{{"hardware", "mackieControl"},
+					{"pages",
+						Json::array({{{"cells", Json::array({cell("Gain", control(0, "standard"), switches)})}},
+							{{"cells", Json::array({cell("", control(Json(nullptr), "standard"))})}}})}}})}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 2"; }));
+
+	click(app, window, "#remote-inspect");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, "#remote-inspection .remote-inspected-page").size() == 2; }));
+	// The cell lists the parameter of its knob and of the switch that assigns one, and a cell that assigns none lists
+	// nothing.
+	CHECK(elements(app, window,
+			  "#remote-inspection .remote-inspected-page[page=0] .remote-inspected-cell[cell=0] "
+			  ".remote-inspected-parameter")
+			  .size() == 2);
+	CHECK(text(app, window,
+		"#remote-inspection .remote-inspected-page[page=1] .remote-inspected-cell[cell=0] "
+		".remote-inspected-label")
+			.empty());
+	CHECK(elements(app, window,
+		"#remote-inspection .remote-inspected-page[page=1] .remote-inspected-cell[cell=0] "
+		".remote-inspected-parameter")
+			.empty());
 }

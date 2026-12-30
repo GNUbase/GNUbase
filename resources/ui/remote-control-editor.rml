@@ -2,9 +2,11 @@
 <!-- The Remote Control Editor window (docs/features/remote-control-editor.md, reference manual pp. 1083-1087), in a
      window of its own, which Remote Control Editor in a plug-in panel's context menu opens (ui/remotecontroleditor.h).
      The header shows the plug-in and the layout selection with the toolbar's Get Default Factory Layout, Remove All
-     Assignments and Apply Current Layout. The layout section shows the cells of the page that #remote-page names, and
-     the page buttons below it turn the pages, add a page and remove the one that the editor shows; the inspector edits
-     the cell that the layout section shows selected. The status bar tells what the element under the mouse does. -->
+     Assignments, Activate/Deactivate Learn Mode, Activate/Deactivate Assignment Inspection View and Apply Current
+     Layout. The layout section shows the cells of the page that #remote-page names, and the page buttons below it turn
+     the pages, add a page and remove the one that the editor shows; #remote-inspection replaces them with every page of
+     the layout while the Assignment Inspection View is on. The inspector edits the cell that the layout section shows
+     selected. The status bar tells what the element under the mouse does. -->
 <rml>
 <head>
 	<title>Remote Control Editor</title>
@@ -68,7 +70,7 @@
 			min-width: 0;
 		}
 
-		#remote-cells
+		#remote-cells, #remote-inspection
 		{
 			display: flex;
 			flex-wrap: wrap;
@@ -77,6 +79,11 @@
 			padding: 4dp;
 			flex: 1 1 0;
 			overflow-y: auto;
+		}
+
+		#remote-cells.hidden, #remote-inspection.hidden
+		{
+			display: none;
 		}
 
 		.remote-pages
@@ -119,12 +126,17 @@
 				data-i18n-help="help.remoteControlEditor.factoryLayout"/>
 			<button id="remote-remove" data-i18n="remoteControlEditor.removeAssignments"
 				data-i18n-help="help.remoteControlEditor.removeAssignments"/>
+			<button id="remote-learn" data-i18n="remoteControlEditor.learn"
+				data-i18n-help="help.remoteControlEditor.learn"/>
+			<button id="remote-inspect" data-i18n="remoteControlEditor.inspect"
+				data-i18n-help="help.remoteControlEditor.inspect"/>
 			<button id="remote-apply" data-i18n="remoteControlEditor.apply"
 				data-i18n-help="help.remoteControlEditor.apply"/>
 		</div>
 		<div class="remote-body">
 			<div class="remote-layout" data-i18n-help="help.remoteControlEditor.layout">
 				<div id="remote-cells" class="remote-cells"/>
+				<div id="remote-inspection" class="remote-inspection hidden"/>
 				<div class="remote-pages">
 					<button id="remote-page-previous" data-i18n="remoteControlEditor.previousPage"
 						data-i18n-title="remoteControlEditor.previousPageTip"

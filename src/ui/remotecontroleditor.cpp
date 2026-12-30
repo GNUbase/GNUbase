@@ -87,8 +87,10 @@ namespace gnubase::ui
 			return std::string(R"rml(<label class="remote-inspector-check"><input type="checkbox" )rml") + attributes +
 				(on ? " checked" : "") + R"rml(/><span )rml" + label + R"rml(></span></label>)rml";
 		}
-		// The pages that a layout has, as its schema allows (p. 1086, Add New Page).
+		// The pages that a layout has, as its schema allows (p. 1086, Add New Page), and the characters of a long
+		// label.
 		constexpr size_t g_maxPages = 32;
+		constexpr size_t g_maxLabelLong = 128;
 
 		// What the window hears from its document: the mouse's drag between cells, which may end anywhere in it, and
 		// the cursor keys that move the selection between them (p. 1086).
@@ -115,7 +117,8 @@ namespace gnubase::ui
 	RemoteControlEditorWindow::RemoteControlEditorWindow(
 		EngineBinding& binding, const StringTable& strings, ContextHelp& help, Rml::ElementDocument& document)
 		: m_binding(binding), m_strings(strings), m_help(&help),
-		  m_changed(binding.on("remoteControlEditor.changed", [this](const engine::Event& event) { changed(event); }))
+		  m_changed(binding.on("remoteControlEditor.changed", [this](const engine::Event& event) { changed(event); })),
+		  m_touched(binding.on("automation.touched", [this](const engine::Event& event) { touched(event); }))
 	{
 		m_statusSubscription = help.subscribe([this](const Help& shown) { showStatus(shown); });
 		m_document = document.GetObserverPtr();
@@ -156,6 +159,10 @@ namespace gnubase::ui
 		m_pressed = -1;
 		m_dragMoved = false;
 		m_edits = 0;
+		// The window starts over for another plug-in, in neither Learn mode nor the Assignment Inspection View.
+		m_learning = false;
+		m_inspecting = false;
+		m_control = 0;
 		m_layouts = Json();
 		m_original = Json();
 		request();
@@ -207,6 +214,32 @@ namespace gnubase::ui
 		request();
 	}
 
+	void RemoteControlEditorWindow::touched(const engine::Event& event)
+	{
+		// Learn mode (p. 1085): what the plug-in panel touches is the parameter that the control it edits assigns.
+		if (!m_learning || !loaded())
+			return;
+		const Json& touched = event.data.value("touched", Json::array());
+		if (touched.empty())
+			return;
+		const Json& target = touched.at(0).value("target", Json::object());
+		if (target.value("type", std::string()) != "plugin" || target.value("slot", uint64_t{0}) != m_slot ||
+			!target.contains("parameter"))
+			return;
+		Json* control = learned();
+		if (control == nullptr || control->at("parameter") == target.at("parameter"))
+			return; // a drag touches its parameter many times
+		control->at("parameter") = target.at("parameter");
+		// A cell that has no label yet takes the parameter's name, which is how the factory layouts name their cells.
+		Json* shown = cell();
+		if (shown != nullptr && shown->at("label").at("long").get<std::string>().empty())
+			shown->at("label")["long"] = clipped(parameterName(target.at("parameter")), g_maxLabelLong);
+		++m_edits;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
 	void RemoteControlEditorWindow::showToolbar()
 	{
 		Rml::Element* root = m_root.get();
@@ -251,19 +284,69 @@ namespace gnubase::ui
 				"remoteControlEditor.page", {{"page", std::to_string(m_page + 1)}, {"pages", std::to_string(pages)}}));
 		if (Rml::Element* previous = root->QuerySelector("#remote-page-previous"))
 		{
-			if (m_page > 0)
+			if (m_page > 0 && !m_inspecting)
 				previous->RemoveAttribute("disabled");
 			else
 				previous->SetAttribute("disabled", "");
 		}
 		if (Rml::Element* next = root->QuerySelector("#remote-page-next"))
 		{
-			if (layout != nullptr && m_page + 1 < pages)
+			if (layout != nullptr && m_page + 1 < pages && !m_inspecting)
 				next->RemoveAttribute("disabled");
 			else
 				next->SetAttribute("disabled", "");
 		}
 		showDrag();
+		showInspection();
+	}
+
+	void RemoteControlEditorWindow::showInspection()
+	{
+		// The Assignment Inspection View (p. 1084): every page of the layout at once, each cell with the label and the
+		// parameter of each control that it assigns, instead of the page that the editor shows.
+		Rml::Element* root = m_root.get();
+		Rml::Element* inspection = root != nullptr ? root->QuerySelector("#remote-inspection") : nullptr;
+		if (inspection == nullptr)
+			return;
+		if (Rml::Element* cells = root->QuerySelector("#remote-cells"))
+			cells->SetClass("hidden", m_inspecting);
+		inspection->SetClass("hidden", !m_inspecting);
+		const Json* layout = m_inspecting ? working() : nullptr;
+		if (layout == nullptr)
+		{
+			inspection->SetInnerRML(std::string());
+			return;
+		}
+		std::string rml;
+		const Json& pages = layout->at("pages");
+		for (size_t index = 0; index < pages.size(); ++index)
+		{
+			rml += R"rml(<div class="remote-inspected-page" page=")rml" + std::to_string(index) +
+				R"rml("><div class="remote-inspected-head">)rml" +
+				encode(m_strings.text("remoteControlEditor.page",
+					{{"page", std::to_string(index + 1)}, {"pages", std::to_string(pages.size())}})) +
+				"</div>";
+			const Json& shown = pages.at(index).at("cells");
+			for (size_t cellIndex = 0; cellIndex < shown.size(); ++cellIndex)
+			{
+				const Json& each = shown.at(cellIndex);
+				rml += R"rml(<div class="remote-inspected-cell" cell=")rml" + std::to_string(cellIndex) +
+					R"rml(" data-i18n-user=""><span class="remote-inspected-label">)rml" +
+					encode(each.at("label").at("long").get<std::string>()) + "</span>";
+				const auto assigned = [this, &rml](const Json& control)
+				{
+					if (!control.at("parameter").is_null())
+						rml += R"rml(<span class="remote-inspected-parameter">)rml" +
+							encode(parameterName(control.at("parameter"))) + "</span>";
+				};
+				assigned(each.at("knob"));
+				for (const Json& control : each.at("switches"))
+					assigned(control);
+				rml += "</div>";
+			}
+			rml += "</div>";
+		}
+		inspection->SetInnerRML(rml);
 	}
 
 	void RemoteControlEditorWindow::showDrag()
@@ -297,7 +380,9 @@ namespace gnubase::ui
 		}
 		const Json& label = shown->at("label");
 		const Json& knob = shown->at("knob");
-		std::string rml = R"rml(<div class="remote-inspector-section">)rml";
+		// Learn mode marks the control that it assigns to (p. 1086).
+		std::string rml = R"rml(<div id="remote-knob" class="remote-inspector-section)rml" +
+			std::string(m_learning && m_control == 0 ? " selected" : "") + R"rml(">)rml";
 		for (const Label& each : g_labels)
 			rml += R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" )rml" +
 				std::string(each.attribute) + R"rml(></label><input type="text" id="remote-label-)rml" + each.which +
@@ -321,7 +406,9 @@ namespace gnubase::ui
 		for (size_t index = 0; index < switches.size(); ++index)
 		{
 			const Json& each = switches.at(index);
-			rml += R"rml(<div class="remote-switch" switch=")rml" + std::to_string(index) + R"rml(">)rml" +
+			rml += R"rml(<div class="remote-switch)rml" +
+				std::string(m_learning && m_control == static_cast<int>(index) + 1 ? " selected" : "") +
+				R"rml(" switch=")rml" + std::to_string(index) + R"rml(">)rml" +
 				R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.parameter"></label>)rml" +
 				"<select class=\"remote-switch-parameter\">" + parameterOptions(each.at("parameter")) + "</select>" +
 				R"rml(</div><div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.controlType"></label>)rml" +
@@ -349,8 +436,8 @@ namespace gnubase::ui
 		const Json* layout = working();
 		const size_t pages = layout != nullptr ? layout->at("pages").size() : 0;
 		const std::pair<const char*, bool> actions[] = {{"#remote-apply", dirty}, {"#remote-factory", loaded()},
-			{"#remote-remove", loaded()}, {"#remote-page-add", loaded() && pages < g_maxPages},
-			{"#remote-page-remove", loaded() && pages > 1}};
+			{"#remote-remove", loaded()}, {"#remote-page-add", loaded() && pages < g_maxPages && !m_inspecting},
+			{"#remote-page-remove", loaded() && pages > 1 && !m_inspecting}};
 		for (const auto& [selector, enabled] : actions)
 			if (Rml::Element* action = root->QuerySelector(selector))
 			{
@@ -366,6 +453,18 @@ namespace gnubase::ui
 			else
 				layouts->SetAttribute("disabled", "");
 		}
+		// Learn mode and the Assignment Inspection View are on only while the editor has a layout to edit.
+		const std::pair<const char*, bool> toggles[] = {
+			{"#remote-learn", m_learning}, {"#remote-inspect", m_inspecting}};
+		for (const auto& [selector, on] : toggles)
+			if (Rml::Element* toggle = root->QuerySelector(selector))
+			{
+				if (loaded())
+					toggle->RemoveAttribute("disabled");
+				else
+					toggle->SetAttribute("disabled", "");
+				toggle->SetClass("checked", on && loaded());
+			}
 	}
 
 	void RemoteControlEditorWindow::showStatus(const Help& help)
@@ -386,10 +485,17 @@ namespace gnubase::ui
 	{
 		m_layouts = Json();
 		m_original = Json();
+		m_learning = false;
+		m_inspecting = false;
 		if (Rml::Element* root = m_root.get())
 		{
 			if (Rml::Element* cells = root->QuerySelector("#remote-cells"))
+			{
 				cells->SetInnerRML(std::string());
+				cells->SetClass("hidden", false);
+			}
+			if (Rml::Element* inspection = root->QuerySelector("#remote-inspection"))
+				inspection->SetClass("hidden", true);
 			if (Rml::Element* inspector = root->QuerySelector("#remote-inspector"))
 				inspector->SetInnerRML(std::string());
 			if (Rml::Element* status = root->QuerySelector("#remote-status"))
@@ -404,6 +510,7 @@ namespace gnubase::ui
 		if (cells == nullptr || chosen < 0 || static_cast<size_t>(chosen) >= cells->size())
 			return;
 		m_cell = chosen;
+		m_control = 0;
 		// Only the cells' states change, and the inspector, which is outside the cell that was clicked.
 		if (Rml::Element* root = m_root.get())
 			if (Rml::Element* container = root->QuerySelector("#remote-cells"))
@@ -414,6 +521,56 @@ namespace gnubase::ui
 					each->SetClass("selected", each->GetAttribute<int>("cell", -1) == m_cell);
 			}
 		showInspector();
+	}
+
+	void RemoteControlEditorWindow::setLearning(bool on)
+	{
+		// Learn mode (p. 1085) and the Assignment Inspection View exclude each other: the view shows no page to
+		// assign in, and the mode edits one.
+		m_learning = on && loaded();
+		if (m_learning)
+			m_inspecting = false;
+		m_control = 0;
+		showInspector();
+		showCells();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::setInspecting(bool on)
+	{
+		m_inspecting = on && loaded();
+		if (m_inspecting)
+			m_learning = false;
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::stepControl(int by)
+	{
+		// Shift and the cursor keys step through the controls of the cell that Learn mode edits (p. 1086), which
+		// stops at the knob and at its last switch.
+		Json* shown = cell();
+		if (shown == nullptr)
+			return;
+		const int chosen = std::clamp(m_control + by, 0, static_cast<int>(shown->at("switches").size()));
+		if (chosen == m_control)
+			return;
+		m_control = chosen;
+		showInspector();
+	}
+
+	void RemoteControlEditorWindow::clearControl()
+	{
+		// Delete and Backspace clear the assignment of the control that Learn mode edits (p. 1085).
+		Json* control = learned();
+		if (control == nullptr || control->at("parameter").is_null())
+			return;
+		control->at("parameter") = nullptr;
+		++m_edits;
+		showCells();
+		showInspector();
+		showActions();
 	}
 
 	void RemoteControlEditorWindow::step(int by)
@@ -651,6 +808,16 @@ namespace gnubase::ui
 					removePage();
 				return;
 			}
+			if (id == "remote-learn")
+			{
+				setLearning(!m_learning);
+				return;
+			}
+			if (id == "remote-inspect")
+			{
+				setInspecting(!m_inspecting);
+				return;
+			}
 			if (id == "remote-apply")
 			{
 				// Apply Current Layout (p. 1084): the copy of the layouts goes to the engine, which saves it. Changes
@@ -787,13 +954,50 @@ namespace gnubase::ui
 		}
 		case Rml::EventId::Keydown:
 		{
-			// The cursor keys move the selection between the cells of the page, and Home and End go to its first and
-			// last cell. A key that a field of the inspector types belongs to it (p. 1086).
-			const Json* shown = loaded() && !typing(*target) ? page() : nullptr;
+			// A key that a field of the inspector types belongs to it (p. 1086).
+			if (!loaded() || typing(*target))
+				return;
+			const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
+			// Esc ends Learn mode (p. 1085).
+			if (key == Rml::Input::KI_ESCAPE && m_learning)
+			{
+				setLearning(false);
+				event.StopPropagation();
+				return;
+			}
+			// Delete and Backspace clear the assignment of the control that Learn mode edits (pp. 1085-1086).
+			if (m_learning && (key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK))
+			{
+				clearControl();
+				event.StopPropagation();
+				return;
+			}
+			// The Assignment Inspection View shows every page, so the keys that move between the cells of one do
+			// nothing while it is on.
+			const Json* shown = m_inspecting ? nullptr : page();
 			if (shown == nullptr || shown->at("cells").empty())
 				return;
 			const auto last = static_cast<int>(shown->at("cells").size()) - 1;
-			switch (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN))
+			// Shift and the cursor keys step through the controls of the cell that Learn mode edits (p. 1086).
+			if (m_learning && event.GetParameter<bool>("shift_key", false))
+			{
+				switch (key)
+				{
+				case Rml::Input::KI_LEFT:
+				case Rml::Input::KI_UP:
+					stepControl(-1);
+					break;
+				case Rml::Input::KI_RIGHT:
+				case Rml::Input::KI_DOWN:
+					stepControl(1);
+					break;
+				default:
+					return;
+				}
+				event.StopPropagation();
+				return;
+			}
+			switch (key)
 			{
 			case Rml::Input::KI_LEFT:
 				step(-1);
@@ -858,6 +1062,16 @@ namespace gnubase::ui
 		if (shown == nullptr || index >= shown->at("switches").size())
 			return nullptr;
 		return &shown->at("switches").at(index);
+	}
+
+	Json* RemoteControlEditorWindow::learned()
+	{
+		Json* shown = cell();
+		if (shown == nullptr)
+			return nullptr;
+		const int last = static_cast<int>(shown->at("switches").size());
+		m_control = std::clamp(m_control, 0, last);
+		return m_control == 0 ? &shown->at("knob") : &shown->at("switches").at(static_cast<size_t>(m_control - 1));
 	}
 
 	std::string RemoteControlEditorWindow::parameterName(const Json& parameter) const

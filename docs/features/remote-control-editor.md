@@ -11,8 +11,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   it, and a remoteControlEditor.changed of another client that the window itself hasn't edited follows. Its header has
   the plug-in's name, the layout selection `#remote-layouts`, which shows the hardware type of the layout that the
   editor shows and offers the ones that the plug-in has a layout for, and the toolbar: Get Default Factory Layout
-  (`#remote-factory`), Remove All Assignments (`#remote-remove`) and Apply Current Layout (`#remote-apply`, on only
-  while the editor has changes to save). Below, the layout section shows the cells of one page (`#remote-cells`, each
+  (`#remote-factory`), Remove All Assignments (`#remote-remove`), Activate/Deactivate Learn Mode (`#remote-learn`) and
+  Activate/Deactivate Assignment Inspection View (`#remote-inspect`), both `.checked` while they are on, and Apply
+  Current Layout (`#remote-apply`, on only while the editor has changes to save). Below, the layout section shows the
+  cells of one page (`#remote-cells`, each
   `.remote-cell` with its index, its long label and the name of the parameter that its knob assigns, the selected one
   `.selected`), with Previous Page, the page number, Next Page, Add New Page and Remove Current Page
   (`#remote-page-previous`, `#remote-page`, `#remote-page-next`, `#remote-page-add`, `#remote-page-remove`) below it.
@@ -33,6 +35,22 @@ the window `src/ui/remotecontroleditor.cpp`.
   modifier that ends on a cell that assigns a parameter changes nothing. While a cell is dragged, Previous Page and Next
   Page turn the page, so that a drag reaches the cells of the other pages, and a drag that ends on one of them only
   turns the page.
+- **Learn mode** (p. 1085). Activate/Deactivate Learn Mode assigns the parameter that the plug-in panel touches to a
+  control of the selected cell: `automation.touched` names it, and the window takes the one whose target is a parameter
+  of the plug-in's slot, so a control that another window moves or a parameter that a control of the panel steps to
+  goes into the copy. The control is the one that the inspector marks `.selected`, which is the cell's knob until Shift
+  and the cursor keys step through the controls of the cell (the knob, then each switch; Left and Up one back, Right
+  and Down one on, stopping at the knob and at the last switch). A cell whose long label is empty takes the
+  parameter's name, as the factory layouts name their cells. Delete and Backspace clear the assignment of the control
+  that the mode marks, a click on another cell selects it with its knob, and Esc ends the mode. What the mode assigns
+  is a change like any other, which Apply Current Layout saves.
+- **The Assignment Inspection View** (p. 1084). Activate/Deactivate Assignment Inspection View replaces the page that
+  the editor shows with `#remote-inspection`, which shows the assignment of every cell of the layout: a
+  `.remote-inspected-page` per page, with the page's number and a `.remote-inspected-cell` per cell that holds its long
+  label and the name of the parameter that each control it assigns changes, the knob's first and then its switches'.
+  The page that the layout section shows is `.hidden` meanwhile, Previous Page, Next Page, Add New Page and Remove
+  Current Page are off, and the cursor keys leave the selection alone. The two buttons turn each other off: the view
+  ends Learn mode, and Learn mode ends the view.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
@@ -67,10 +85,11 @@ the window `src/ui/remotecontroleditor.cpp`.
   (`remote-control-editor.json`), by the plug-in id that slots store (`<format>:<id>`, e.g. `builtin:gainPan`), not in
   the project: a plug-in has the same layout wherever it is loaded on this computer. They are applied with a loaded
   slot, as the plug-in's parameters tell which parameters exist.
-- **Not yet:** the Add New Hardware Layout button and the Copy Layout from Other Tab command (one hardware type
-  exists); Learn mode, the Assignment Inspection View and the Cell Layout Configuration; the number of switches of a
-  cell, which only a saved layout sets; hardware types other than Mackie Control and the hardware controllers reading
-  the layouts (the Mackie Control surface and controller surfaces).
+- **Not yet:** the Cell Layout Configuration (p. 1083: the number of cells per page and the switch layout of the
+  pages, which the manual leaves open); the Add New Hardware Layout button and the Copy Layout from Other Tab command
+  (one hardware type exists); the number of switches of a cell, which only a saved layout sets, and Tab and Shift-Tab
+  between the layouts, of which one hardware type exists; hardware types other than Mackie Control and the hardware
+  controllers reading the layouts (the Mackie Control surface and controller surfaces).
 
 - **Tests:** `tests/remotecontroleditor_tests.cpp` covers the parameters, hardware types and factory layout that
   `remoteControlEditor.get` returns: a plug-in with more than 8 parameters paged by 8, at most 32 pages, long labels cut
@@ -92,4 +111,9 @@ the window `src/ui/remotecontroleditor.cpp`.
   Down a row of the cells that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell
   that a drag moves to a cell without a parameter (with `.dragging` and `.drop-target` while the mouse holds it), copy
   with Alt, swap with Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, and a
-  drag to another page, whose page buttons the drag turns.
+  drag to another page, whose page buttons the drag turns. Learn mode: the parameter that a control of the plug-in
+  panel touches going into the cell that is selected, marked in the inspector, with the parameter's name as the cell's
+  label and saved by Apply; Shift and the cursor keys stepping through a cell's knob and its switches, which stop at
+  its ends; Delete clearing the assignment of the control that the mode marks, and Esc ending the mode. The Assignment
+  Inspection View: every page of a five-page factory layout with its cells' labels and parameters, the page's own cells
+  hidden and the page buttons off, a saved layout's switches, and Learn mode and the view turning each other off.
