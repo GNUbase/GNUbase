@@ -1015,6 +1015,26 @@ TEST_CASE("a monitor keeps several downmix presets and plays the one selected", 
 		ContainsSubstring("has no downmix preset"));
 	CHECK_THAT(reject(studio.client, "controlRoom.setChannel", {{"type", "phones"}, {"downmix", {{"gain", 1.0}}}}),
 		ContainsSubstring("has no downmix"));
+
+	// With three presets, whose readings differ, the number selected stays the one selected: removing the middle one,
+	// which plays, leaves that number to the third one, and removing one before the selected one moves it up with it.
+	run(studio.client, "controlRoom.addDownmixPreset", {{"number", 1}});
+	run(studio.client, "controlRoom.addDownmixPreset", {{"number", 1}});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -3.0}}}});
+	room = studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmixPreset", 2}});
+	CHECK(room.at("monitors")[0].at("downmixPresets").size() == 3);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("gain") == 0.0);
+	studio.plays({{7, folded}, {8, folded}});
+	room = run(studio.client, "controlRoom.removeDownmixPreset", {{"number", 1}, {"preset", 2}});
+	CHECK(room.at("monitors")[0].at("downmixPresets").size() == 2);
+	CHECK(room.at("monitors")[0].at("downmixPreset") == 2);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("gain") == -3.0);
+	studio.plays({{7, folded * gain(-3.0)}, {8, folded * gain(-3.0)}});
+	room = run(studio.client, "controlRoom.removeDownmixPreset", {{"number", 1}, {"preset", 1}});
+	CHECK(room.at("monitors")[0].at("downmixPresets").size() == 1);
+	CHECK(room.at("monitors")[0].at("downmixPreset") == 1);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("gain") == -3.0);
+	studio.plays({{7, folded * gain(-3.0)}, {8, folded * gain(-3.0)}});
 }
 
 TEST_CASE("downmix levels and speaker solos glide over a block without building a graph", "[integration]")
@@ -1114,13 +1134,16 @@ TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos
 				{"value",
 					{{"monitors",
 						{{{"name", "Older"}, {"format", "stereo"},
-							{"downmix", {{"centerLevel", -2.0}, {"gain", -5.0}}}}}}}}});
+							{"downmix", {{"centerLevel", -2.0}, {"surroundLevel", -7.0}, {"gain", -5.0}}}}}}}}});
 		const Json older = run(client, "controlRoom.get");
 		CHECK(older.at("monitors")[0].at("downmixPreset") == 1);
 		CHECK(older.at("monitors")[0].at("downmixPresets").size() == 1);
 		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -2.0);
 		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("gain") == -5.0);
-		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("sideLevel") == 0.0);
+		// Its surroundLevel reached the side and top channels too, which had levels of their own only later.
+		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == -7.0);
+		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("sideLevel") == -7.0);
+		CHECK(older.at("monitors")[0].at("downmixPresets")[0].at("topLevel") == -7.0);
 		CHECK(!older.at("monitors")[0].contains("downmix"));
 
 		run(client, "controlRoom.set", {{"soloSurround", true}, {"soloCenter", true}});
