@@ -92,6 +92,7 @@ namespace gnubase::app
 		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
+		m_docking.addWindow("remoteControlEditor", [this] { return m_remoteControlEditorWindow; });
 
 		m_keys.add({"window.addWorkspace",
 			"Opens the New Workspace dialog, which adds a global or project workspace with the window layout as it "

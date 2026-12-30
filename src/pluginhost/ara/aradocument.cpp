@@ -5,6 +5,7 @@
 #include "platform/log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <string_view>
@@ -74,15 +75,124 @@ namespace gnubase::pluginhost::ara
 		}
 	}
 
-	// What the plugin calls: the audio file, the archives and its change notifications. It offers no musical content
-	// (tempo, chords) and no transport control, which ARA leaves to the host.
+	namespace
+	{
+		bool validMusicalContent(const plugin::MusicalContent& content)
+		{
+			if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch) ||
+				!std::isfinite(content.startSeconds))
+				return false;
+			for (size_t i = 0; i < content.tempo.size(); ++i)
+			{
+				const plugin::MusicalTempoEntry& entry = content.tempo[i];
+				if (!std::isfinite(entry.seconds) || !std::isfinite(entry.quarters))
+					return false;
+				if (i > 0 &&
+					(entry.seconds <= content.tempo[i - 1].seconds || entry.quarters <= content.tempo[i - 1].quarters))
+					return false;
+			}
+			if (content.tempo.front().quarters != 0.0)
+				return false;
+			if (content.bars.empty() || content.bars.front().quarters != 0.0)
+				return false;
+			for (size_t i = 0; i < content.bars.size(); ++i)
+			{
+				const plugin::MusicalBarSignature& bar = content.bars[i];
+				if (bar.numerator <= 0 || bar.denominator <= 0 || !std::isfinite(bar.quarters))
+					return false;
+				if (i > 0 && bar.quarters <= content.bars[i - 1].quarters)
+					return false;
+			}
+			for (size_t i = 0; i < content.keys.size(); ++i)
+				if (!std::isfinite(content.keys[i].quarters) ||
+					(i > 0 && content.keys[i].quarters <= content.keys[i - 1].quarters))
+					return false;
+			for (size_t i = 0; i < content.chords.size(); ++i)
+				if (!std::isfinite(content.chords[i].quarters) ||
+					(i > 0 && content.chords[i].quarters <= content.chords[i - 1].quarters))
+					return false;
+			return true;
+		}
+
+		// The content reader of one ARA content type, built when the plugin asks for it.
+		struct ContentReader
+		{
+			enum class Kind : uint8_t
+			{
+				None,
+				Tempo,
+				Bars,
+				Tuning,
+				Keys,
+				Chords,
+			};
+
+			Kind kind = Kind::None;
+			std::vector<ARA::ARAContentTempoEntry> tempo;
+			std::vector<ARA::ARAContentBarSignature> bars;
+			std::vector<ARA::ARAContentTuning> tuning;
+			std::vector<ARA::ARAContentKeySignature> keys;
+			std::vector<ARA::ARAContentChord> chords;
+			std::vector<std::string> names; // the chord names that chords point to
+
+			ARA::ARAInt32 count() const
+			{
+				switch (kind)
+				{
+				case Kind::Tempo:
+					return static_cast<ARA::ARAInt32>(tempo.size());
+				case Kind::Bars:
+					return static_cast<ARA::ARAInt32>(bars.size());
+				case Kind::Tuning:
+					return static_cast<ARA::ARAInt32>(tuning.size());
+				case Kind::Keys:
+					return static_cast<ARA::ARAInt32>(keys.size());
+				case Kind::Chords:
+					return static_cast<ARA::ARAInt32>(chords.size());
+				default:
+					return 0;
+				}
+			}
+
+			const void* data(ARA::ARAInt32 index) const
+			{
+				switch (kind)
+				{
+				case Kind::Tempo:
+					return index >= 0 && static_cast<size_t>(index) < tempo.size() ? &tempo[static_cast<size_t>(index)]
+																				   : nullptr;
+				case Kind::Bars:
+					return index >= 0 && static_cast<size_t>(index) < bars.size() ? &bars[static_cast<size_t>(index)]
+																				  : nullptr;
+				case Kind::Tuning:
+					return !tuning.empty() && index == 0 ? &tuning.front() : nullptr;
+				case Kind::Keys:
+					return index >= 0 && static_cast<size_t>(index) < keys.size() ? &keys[static_cast<size_t>(index)]
+																				  : nullptr;
+				case Kind::Chords:
+					return index >= 0 && static_cast<size_t>(index) < chords.size()
+						? &chords[static_cast<size_t>(index)]
+						: nullptr;
+				default:
+					return nullptr;
+				}
+			}
+		};
+	}
+
+	// What the plugin calls: the audio file, the archives, the project's musical content and its change
+	// notifications; the plugin's playback requests go to the host's transport.
 	class Document::Host final : public ARA::Host::AudioAccessControllerInterface,
 								 public ARA::Host::ArchivingControllerInterface,
-								 public ARA::Host::ModelUpdateControllerInterface
+								 public ARA::Host::ContentAccessControllerInterface,
+								 public ARA::Host::ModelUpdateControllerInterface,
+								 public ARA::Host::PlaybackControllerInterface
 	{
 	public:
-		Host(plugin::AudioSource source, std::function<void()> edited)
-			: m_source(std::move(source)), m_onEdited(std::move(edited)), m_instance(this, this, nullptr, this)
+		Host(plugin::AudioSource source, std::function<void()> edited,
+			std::function<void(const plugin::PlaybackRequest&)> playback)
+			: m_source(std::move(source)), m_onEdited(std::move(edited)), m_onPlayback(std::move(playback)),
+			  m_instance(this, this, this, this, this)
 		{
 		}
 
@@ -224,9 +334,190 @@ namespace gnubase::pluginhost::ara
 		}
 		void notifyDocumentDataChanged() noexcept override { m_edited = true; }
 
+		void setMusicalContent(const plugin::MusicalContent& content) { m_musical = content; }
+		bool hasMusicalContent() const { return !m_musical.tempo.empty(); }
+
+		// ContentAccessControllerInterface
+		bool isMusicalContextContentAvailable(
+			ARA::ARAMusicalContextHostRef /*context*/, ARA::ARAContentType type) noexcept override
+		{
+			switch (type)
+			{
+			case ARA::kARAContentTypeTempoEntries:
+				return m_musical.tempo.size() >= 2;
+			case ARA::kARAContentTypeBarSignatures:
+				return !m_musical.bars.empty();
+			case ARA::kARAContentTypeStaticTuning:
+				return m_musical.concertPitch > 0.0f;
+			case ARA::kARAContentTypeKeySignatures:
+				return !m_musical.keys.empty();
+			case ARA::kARAContentTypeSheetChords:
+				return !m_musical.chords.empty();
+			default:
+				return false;
+			}
+		}
+		ARA::ARAContentGrade getMusicalContextContentGrade(
+			ARA::ARAMusicalContextHostRef context, ARA::ARAContentType type) noexcept override
+		{
+			return isMusicalContextContentAvailable(context, type) ? ARA::kARAContentGradeAdjusted
+																   : ARA::kARAContentGradeInitial;
+		}
+		ARA::ARAContentReaderHostRef createMusicalContextContentReader(ARA::ARAMusicalContextHostRef /*context*/,
+			ARA::ARAContentType type, const ARA::ARAContentTimeRange* /*range*/) noexcept override
+		{
+			try
+			{
+				auto reader = std::make_unique<ContentReader>();
+				switch (type)
+				{
+				case ARA::kARAContentTypeTempoEntries:
+					reader->kind = ContentReader::Kind::Tempo;
+					// The region is at 0 s on the plugin's timeline, which is the clip's first frame at startSeconds.
+					for (const plugin::MusicalTempoEntry& entry : m_musical.tempo)
+						reader->tempo.push_back({entry.seconds - m_musical.startSeconds, entry.quarters});
+					break;
+				case ARA::kARAContentTypeBarSignatures:
+					reader->kind = ContentReader::Kind::Bars;
+					for (const plugin::MusicalBarSignature& bar : m_musical.bars)
+						reader->bars.push_back({bar.numerator, bar.denominator, bar.quarters});
+					break;
+				case ARA::kARAContentTypeStaticTuning:
+				{
+					reader->kind = ContentReader::Kind::Tuning;
+					ARA::ARAContentTuning tuning{};
+					tuning.concertPitchFrequency = m_musical.concertPitch;
+					tuning.root = 0;
+					tuning.name = nullptr;
+					reader->tuning.push_back(tuning);
+					break;
+				}
+				case ARA::kARAContentTypeKeySignatures:
+				{
+					reader->kind = ContentReader::Kind::Keys;
+					for (const plugin::MusicalKeySignature& key : m_musical.keys)
+					{
+						ARA::ARAContentKeySignature out{};
+						out.root = key.root;
+						std::copy(key.intervals.begin(), key.intervals.end(), out.intervals);
+						out.name = nullptr;
+						out.position = key.quarters;
+						reader->keys.push_back(out);
+					}
+					break;
+				}
+				case ARA::kARAContentTypeSheetChords:
+				{
+					reader->kind = ContentReader::Kind::Chords;
+					std::vector<std::string> names;
+					names.reserve(m_musical.chords.size());
+					for (const plugin::MusicalChord& chord : m_musical.chords)
+					{
+						names.push_back(chord.name);
+						ARA::ARAContentChord out{};
+						out.root = chord.root;
+						out.bass = chord.bass;
+						std::copy(chord.intervals.begin(), chord.intervals.end(), out.intervals);
+						out.name = nullptr;
+						out.position = chord.quarters;
+						reader->chords.push_back(out);
+					}
+					// ARA requires the names to outlive the reader's data: keep their strings with the reader.
+					reader->names = std::move(names);
+					for (size_t i = 0; i < reader->names.size(); ++i)
+						if (!reader->names[i].empty())
+							reader->chords[i].name = reader->names[i].c_str();
+					break;
+				}
+				default:
+					return nullptr;
+				}
+				return refTo<ARA::ARAContentReaderHostRef>(reader.release());
+			}
+			catch (const std::exception&)
+			{
+				return nullptr;
+			}
+		}
+		bool isAudioSourceContentAvailable(
+			ARA::ARAAudioSourceHostRef /*source*/, ARA::ARAContentType /*type*/) noexcept override
+		{
+			return false;
+		}
+		ARA::ARAContentGrade getAudioSourceContentGrade(
+			ARA::ARAAudioSourceHostRef /*source*/, ARA::ARAContentType /*type*/) noexcept override
+		{
+			return ARA::kARAContentGradeInitial;
+		}
+		ARA::ARAContentReaderHostRef createAudioSourceContentReader(ARA::ARAAudioSourceHostRef /*source*/,
+			ARA::ARAContentType /*type*/, const ARA::ARAContentTimeRange* /*range*/) noexcept override
+		{
+			return nullptr;
+		}
+		ARA::ARAInt32 getContentReaderEventCount(ARA::ARAContentReaderHostRef ref) noexcept override
+		{
+			return ref != nullptr ? objectOf<ContentReader>(ref).count() : 0;
+		}
+		const void* getContentReaderDataForEvent(
+			ARA::ARAContentReaderHostRef ref, ARA::ARAInt32 eventIndex) noexcept override
+		{
+			return ref != nullptr ? objectOf<ContentReader>(ref).data(eventIndex) : nullptr;
+		}
+		void destroyContentReader(ARA::ARAContentReaderHostRef ref) noexcept override
+		{
+			if (ref == nullptr)
+				return;
+			const std::unique_ptr<ContentReader> reader(&objectOf<ContentReader>(ref));
+		}
+
+		// PlaybackControllerInterface
+		void requestStartPlayback() noexcept override
+		{
+			request(plugin::PlaybackRequest{plugin::PlaybackAction::Start});
+		}
+		void requestStopPlayback() noexcept override { request(plugin::PlaybackRequest{plugin::PlaybackAction::Stop}); }
+		void requestSetPlaybackPosition(ARA::ARATimePosition timePosition) noexcept override
+		{
+			plugin::PlaybackRequest play;
+			play.action = plugin::PlaybackAction::SetPosition;
+			play.position = timePosition + m_musical.startSeconds;
+			request(play);
+		}
+		void requestSetCycleRange(ARA::ARATimePosition startTime, ARA::ARATimeDuration duration) noexcept override
+		{
+			plugin::PlaybackRequest play;
+			play.action = plugin::PlaybackAction::SetCycleRange;
+			play.position = startTime + m_musical.startSeconds;
+			play.duration = duration;
+			request(play);
+		}
+		void requestEnableCycle(bool enable) noexcept override
+		{
+			plugin::PlaybackRequest play;
+			play.action = plugin::PlaybackAction::EnableCycle;
+			play.enable = enable;
+			request(play);
+		}
+
 	private:
+		void request(const plugin::PlaybackRequest& play) const noexcept
+		{
+			if (!m_onPlayback)
+				return;
+			try
+			{
+				m_onPlayback(play);
+			}
+			// NOLINTNEXTLINE(bugprone-empty-catch): the callback is noexcept; a failed request leaves the transport
+			catch (...)
+			{
+			}
+		}
+
 		const plugin::AudioSource m_source;
 		const std::function<void()> m_onEdited;
+		const std::function<void(const plugin::PlaybackRequest&)> m_onPlayback;
+		plugin::MusicalContent m_musical;
 		ARA::Host::DocumentControllerHostInstance m_instance;
 		size_t m_archiveStart = 0;
 		bool m_edited = false;
@@ -238,7 +529,7 @@ namespace gnubase::pluginhost::ara
 	}
 
 	std::unique_ptr<Document> Document::open(const ARA::ARAFactory& factory, const plugin::AudioSource& source,
-		const Bind& bind, std::function<void()> edited)
+		const Bind& bind, std::function<void()> edited, std::function<void(const plugin::PlaybackRequest&)> playback)
 	{
 		if (factory.lowestSupportedApiGeneration > g_newestGeneration ||
 			factory.highestSupportedApiGeneration < g_oldestGeneration)
@@ -246,7 +537,8 @@ namespace gnubase::pluginhost::ara
 			logging::error("ARA: the plugin supports no version of ARA 2 that GNUbase does");
 			return nullptr;
 		}
-		std::unique_ptr<Document> document(new Document(factory, std::make_unique<Host>(source, std::move(edited))));
+		std::unique_ptr<Document> document(
+			new Document(factory, std::make_unique<Host>(source, std::move(edited), std::move(playback))));
 		if (!document->create(source, bind))
 			return nullptr;
 		return document;
@@ -390,11 +682,34 @@ namespace gnubase::pluginhost::ara
 		m_controller->beginEditing();
 		const bool restored =
 			m_controller->restoreObjectsFromArchive(refTo<ARA::ARAArchiveReaderHostRef>(&archive), nullptr);
+		// Restoring edits can replace the plugin's musical context with the one in the archive: give it the project's
+		// again in the same editing session.
+		if (m_host->hasMusicalContent())
+			m_controller->updateMusicalContextContent(
+				m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
 		m_controller->endEditing();
-		// What the plugin reports about the restored edits is no edit.
+		// What the plugin reports about the restored edits and the content is no edit.
 		m_controller->notifyModelUpdates();
 		static_cast<void>(m_host->takeEdited());
 		return restored;
+	}
+
+	bool Document::setMusicalContent(const plugin::MusicalContent& content)
+	{
+		if (!m_controller || m_context == nullptr || !validMusicalContent(content))
+			return false;
+		// First pass on what the plugin reported before: that was a real edit, not one of the content below.
+		m_controller->notifyModelUpdates();
+		if (m_host->takeEdited())
+			m_host->announceEdited();
+		m_host->setMusicalContent(content);
+		m_controller->beginEditing();
+		m_controller->updateMusicalContextContent(m_context, nullptr, ARA::ContentUpdateScopes::everythingIsAffected());
+		m_controller->endEditing();
+		// What the plugin reports about new content is no edit.
+		m_controller->notifyModelUpdates();
+		static_cast<void>(m_host->takeEdited());
+		return true;
 	}
 
 	void Document::update()

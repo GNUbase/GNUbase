@@ -111,6 +111,7 @@ namespace gnubase::plugin::remote
 			m_hostGui = plugin::extension<HostGui>(*m_host);
 			m_hostContextMenu = plugin::extension<HostContextMenu>(*m_host);
 			m_hostMenuPopup = plugin::extension<HostMenuPopup>(*m_host);
+			m_hostPlayback = plugin::extension<HostPlayback>(*m_host);
 		}
 	}
 
@@ -168,8 +169,9 @@ namespace gnubase::plugin::remote
 		binding.instance = binding.host->newInstance();
 		// The listener keeps no reference to the connection, which owns it.
 		binding.host->listen(
-			binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
-			{ notified(notification, detail, extra); },
+			binding.instance,
+			[this](Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
+			{ notified(notification, detail, extra, payload); },
 			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
 				Message type, uint32_t id, std::vector<uint8_t> body)
 			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
@@ -207,7 +209,24 @@ namespace gnubase::plugin::remote
 			release(binding, false);
 			return false;
 		}
+		if (m_musicalContent && !sendMusicalContent(binding, *m_musicalContent, error))
+		{
+			release(binding, false);
+			return false;
+		}
 		return true;
+	}
+
+	bool RemotePlugin::sendMusicalContent(Binding& binding, const MusicalContent& content, std::string& error) const
+	{
+		Writer writer;
+		write(writer, content);
+		const HostConnection::Reply reply = call(binding, Message::SetMusicalContent, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (reply.ok && reader.u8() != 0 && reader.ok())
+			return true;
+		error = "the plugin cannot take the musical context: " + (reply.ok ? std::string("refused") : reply.error);
+		return false;
 	}
 
 	bool RemotePlugin::openIn(Binding& binding, const AudioSource& source, std::string& error) const
@@ -231,6 +250,18 @@ namespace gnubase::plugin::remote
 		if (!current->created || current->active || m_audioSource || !openIn(*current, source, error))
 			return false;
 		m_audioSource = source;
+		return true;
+	}
+
+	bool RemotePlugin::setMusicalContent(const MusicalContent& content)
+	{
+		rt::assertNotRealtime("RemotePlugin::setMusicalContent");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		std::string error;
+		if (!current->created || !sendMusicalContent(*current, content, error))
+			return false;
+		m_musicalContent = content;
 		return true;
 	}
 
@@ -489,7 +520,8 @@ namespace gnubase::plugin::remote
 		m_onNotification = std::move(callback);
 	}
 
-	void RemotePlugin::notified(Notification notification, uint32_t detail, uint32_t extra)
+	void RemotePlugin::notified(
+		Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
 	{
 		m_textSerial.fetch_add(1, std::memory_order_acq_rel); // whatever changed, a text may show it
 		if (notification == Notification::RequestRestart)
@@ -520,6 +552,17 @@ namespace gnubase::plugin::remote
 			const std::scoped_lock lock(m_mutex);
 			if (m_keys.size() < g_maxPendingKeys)
 				m_keys.push_back(unpackKey(detail, extra));
+		}
+		else if (notification == Notification::Playback)
+		{
+			PlaybackRequest request;
+			Reader reader(payload);
+			if (read(reader, request))
+			{
+				const std::scoped_lock lock(m_mutex);
+				if (m_playbacks.size() < g_maxPendingPlaybacks)
+					m_playbacks.push_back(request);
+			}
 		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		wake();
@@ -754,6 +797,17 @@ namespace gnubase::plugin::remote
 			if (m_hostGui != nullptr)
 				for (const KeyEvent& key : keys)
 					m_hostGui->guiKeyUnhandled(key);
+		}
+		if (has(Notification::Playback))
+		{
+			std::vector<PlaybackRequest> playbacks;
+			{
+				const std::scoped_lock lock(m_mutex);
+				playbacks.swap(m_playbacks);
+			}
+			if (m_hostPlayback != nullptr)
+				for (const PlaybackRequest& request : playbacks)
+					m_hostPlayback->playbackRequest(request);
 		}
 		return ok;
 	}
@@ -1256,9 +1310,13 @@ namespace gnubase::plugin::remote
 	ipc::WaitResult RemotePlugin::waitForAnswer(
 		ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
 	{
+		// One deadline for all of it, however many late answers come first.
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto remaining = [deadline]
+		{ return std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()); };
 		while (m_late)
 		{
-			const ipc::WaitResult wait = audio.waitForBlock(timeout);
+			const ipc::WaitResult wait = audio.waitForBlock(remaining());
 			if (wait != ipc::WaitResult::Ready)
 				return wait;
 			ipc::AudioBlock answer;
@@ -1272,11 +1330,15 @@ namespace gnubase::plugin::remote
 			}
 			audio.releaseBlock();
 		}
-		return audio.waitForAnswer(sequence, timeout);
+		return audio.waitForAnswer(sequence, remaining());
 	}
 
 	bool RemotePlugin::keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept
 	{
+		// At most the two blocks before are unanswered when a block goes out: a host with more late answers than its
+		// ring holds makes them up, and could go on for ever.
+		if (++m_lateAnswers > audio.config().blockSlots)
+			return false;
 		// Its audio and notes belong to a block that was silence. But the plugin's own parameter changes and gestures
 		// still hold: without a gesture's end, touch automation would go on recording. A value that changed since that
 		// block went out is newer than the plugin's then, and stays.
@@ -1372,6 +1434,7 @@ namespace gnubase::plugin::remote
 		}
 		if (std::exchange(binding.reloaded, false))
 			dropCrashed();
+		m_lateAnswers = 0;
 		const auto sentAt = std::chrono::steady_clock::now();
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;

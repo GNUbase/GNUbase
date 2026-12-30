@@ -1085,6 +1085,7 @@ namespace gnubase::ui
 		root.SetInnerRML(g_rml);
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, strings, root, "inspector", m_stepOwner, [this] { m_stale = true; });
+		m_insertRack->setOpenRemoteControlEditor(m_openRemoteControlEditor);
 		for (const char* name : {"pre", "eq", "strip"})
 			if (Rml::Element* section = root.QuerySelector(std::string("[section=") + name + "]"))
 				section->SetInnerRML(channelStripSectionRml(name, m_strings));
@@ -3702,6 +3703,13 @@ namespace gnubase::ui
 	{
 		if (m_insertRack)
 			m_insertRack->setModulatorActions(std::move(actions));
+	}
+
+	void Inspector::setRemoteControlEditor(std::function<void(uint64_t slot)> open)
+	{
+		m_openRemoteControlEditor = std::move(open);
+		if (m_insertRack)
+			m_insertRack->setOpenRemoteControlEditor(m_openRemoteControlEditor);
 	}
 
 	bool Inspector::hasAudio() const

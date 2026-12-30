@@ -5,6 +5,7 @@
 #include "platform/text.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -632,6 +633,112 @@ namespace gnubase::plugin::remote
 		// Comparisons with a value that is no number are false.
 		return reader.ok() && source.sampleRate >= 1.0 && source.sampleRate <= 10'000'000.0 &&
 			source.channelCount >= 1 && source.channelCount <= 64;
+	}
+
+	void write(Writer& writer, const MusicalContent& content)
+	{
+		writer.u32(static_cast<uint32_t>(content.tempo.size()));
+		for (const MusicalTempoEntry& entry : content.tempo)
+		{
+			writer.f64(entry.seconds);
+			writer.f64(entry.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.bars.size()));
+		for (const MusicalBarSignature& bar : content.bars)
+		{
+			writer.u32(static_cast<uint32_t>(bar.numerator));
+			writer.u32(static_cast<uint32_t>(bar.denominator));
+			writer.f64(bar.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.keys.size()));
+		for (const MusicalKeySignature& key : content.keys)
+		{
+			writer.u32(static_cast<uint32_t>(key.root));
+			writer.raw(key.intervals.data(), key.intervals.size());
+			writer.f64(key.quarters);
+		}
+		writer.u32(static_cast<uint32_t>(content.chords.size()));
+		for (const MusicalChord& chord : content.chords)
+		{
+			writer.u32(static_cast<uint32_t>(chord.root));
+			writer.u32(static_cast<uint32_t>(chord.bass));
+			writer.raw(chord.intervals.data(), chord.intervals.size());
+			writer.string(chord.name);
+			writer.f64(chord.quarters);
+		}
+		writer.f64(content.concertPitch);
+		writer.f64(content.startSeconds);
+	}
+
+	bool read(Reader& reader, MusicalContent& content)
+	{
+		content = MusicalContent{};
+		uint32_t count = reader.count(2 * sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.tempo.resize(count);
+		for (MusicalTempoEntry& entry : content.tempo)
+		{
+			entry.seconds = reader.f64();
+			entry.quarters = reader.f64();
+		}
+		count = reader.count((2 * sizeof(uint32_t)) + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.bars.resize(count);
+		for (MusicalBarSignature& bar : content.bars)
+		{
+			bar.numerator = static_cast<int32_t>(reader.u32());
+			bar.denominator = static_cast<int32_t>(reader.u32());
+			bar.quarters = reader.f64();
+		}
+		count = reader.count(sizeof(uint32_t) + 12 + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.keys.resize(count);
+		for (MusicalKeySignature& key : content.keys)
+		{
+			key.root = static_cast<int32_t>(reader.u32());
+			if (!reader.raw(key.intervals.data(), key.intervals.size()))
+				return false;
+			key.quarters = reader.f64();
+		}
+		count = reader.count((2 * sizeof(uint32_t)) + 12 + sizeof(uint32_t) + sizeof(double));
+		if (!reader.ok() || count > g_maxMusicalEntries)
+			return false;
+		content.chords.resize(count);
+		for (MusicalChord& chord : content.chords)
+		{
+			chord.root = static_cast<int32_t>(reader.u32());
+			chord.bass = static_cast<int32_t>(reader.u32());
+			if (!reader.raw(chord.intervals.data(), chord.intervals.size()))
+				return false;
+			chord.name = reader.string();
+			chord.quarters = reader.f64();
+		}
+		content.concertPitch = static_cast<float>(reader.f64());
+		content.startSeconds = reader.f64();
+		return reader.ok() && content.concertPitch > 0.0f && std::isfinite(content.startSeconds);
+	}
+
+	void write(Writer& writer, const PlaybackRequest& request)
+	{
+		writer.u8(static_cast<uint8_t>(request.action));
+		writer.f64(request.position);
+		writer.f64(request.duration);
+		writer.u8(request.enable ? 1 : 0);
+	}
+
+	bool read(Reader& reader, PlaybackRequest& request)
+	{
+		const uint8_t action = reader.u8();
+		request.position = reader.f64();
+		request.duration = reader.f64();
+		request.enable = reader.u8() != 0;
+		if (!reader.ok() || action > static_cast<uint8_t>(PlaybackAction::EnableCycle))
+			return false;
+		request.action = static_cast<PlaybackAction>(action);
+		return std::isfinite(request.position) && std::isfinite(request.duration);
 	}
 
 	void write(Writer& writer, const WindowHandle& handle)

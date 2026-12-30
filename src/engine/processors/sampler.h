@@ -537,7 +537,7 @@ namespace gnubase::engine::processors
 		WarpWorker* m_warps = nullptr;
 		rt::SnapshotPublisher<std::shared_ptr<const Modulations>> m_modulations;
 		const Sample* m_playing = nullptr;      // what the block that runs plays: m_sample's, acquired once per block
-		const Modulations* m_current = nullptr; // likewise, for the slices' markers
+		const Modulations* m_current = nullptr; // likewise, m_modulations'
 		TrimmedFrames m_trim;                   // its frames that Trim Sample leaves, likewise
 		uint64_t m_playingSourceSerial = 0;     // the source of what the block before played, audio thread only
 		uint64_t m_playingGeneration = 0;       // the generation it played, likewise

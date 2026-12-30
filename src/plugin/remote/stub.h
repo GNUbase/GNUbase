@@ -29,6 +29,7 @@ namespace gnubase::plugin::remote
 		Notification notification = Notification::RequestRestart;
 		uint32_t detail = 0;
 		uint32_t extra = 0;
+		std::vector<uint8_t> payload;
 	};
 
 	// The host process's side of one plugin instance (docs/plugin-api.md, "Split across the engine and the host
@@ -57,6 +58,7 @@ namespace gnubase::plugin::remote
 							 public HostMenuPopup,
 							 public HostTimers,
 							 public HostFileDescriptors,
+							 public HostPlayback,
 							 private EditorFrameListener
 	{
 	public:
@@ -113,7 +115,7 @@ namespace gnubase::plugin::remote
 			if (id == HostMenuPopup::extensionId() && (m_hostMenus & OffersMenuPopup) == 0)
 				return nullptr;
 			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostNoteNames, HostParams, HostState, HostLatency,
-				HostTail, HostVoices, HostTrackInfo, HostGui, HostContextMenu, HostMenuPopup>(this, id);
+				HostTail, HostVoices, HostTrackInfo, HostGui, HostContextMenu, HostMenuPopup, HostPlayback>(this, id);
 		}
 
 		// Host extensions
@@ -164,6 +166,8 @@ namespace gnubase::plugin::remote
 		bool performHostContextMenuAction(uint32_t param, uint32_t action) override;
 		bool hostContextMenuCanPopup() const override;
 		bool hostContextMenuPopup(uint32_t param, int32_t x, int32_t y) override;
+		// HostPlayback: queued until idle() hands it to the engine.
+		void playbackRequest(const PlaybackRequest& request) override;
 		uint32_t popUpHostMenu(uint32_t param, const std::vector<MenuItem>& items, int32_t x, int32_t y) override;
 		// Timers and file descriptor watches are served by the host process's main loop (idle) and never cross to the
 		// engine.
@@ -251,7 +255,9 @@ namespace gnubase::plugin::remote
 		std::atomic<uint8_t> m_guiClosed{0};
 		std::mutex m_keysMutex; // guards m_keys: keys the editor didn't handle, in order, until idle() sends them
 		std::vector<KeyEvent> m_keys;
-		std::atomic<uint32_t> m_resultFlags{0}; // ResultFlags for the next block's result
+		std::mutex m_playbackMutex;
+		std::vector<PlaybackRequest> m_playbacks; // HostPlayback requests until the next idle
+		std::atomic<uint32_t> m_resultFlags{0};   // ResultFlags for the next block's result
 
 		// While active: the audio connection, the ports, and what the audio thread works with, allocated here.
 		ipc::Connection m_audio;

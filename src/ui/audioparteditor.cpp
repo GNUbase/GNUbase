@@ -1475,6 +1475,34 @@ namespace gnubase::ui
 		renderRange();
 	}
 
+	std::map<uint64_t, std::pair<int64_t, int64_t>> AudioPartEditor::rangedSelection() const
+	{
+		std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
+		if (!m_range || m_range->end <= m_range->start)
+			return sections;
+		for (const Event& each : m_events)
+		{
+			if (!each.editable || each.lane < m_range->topLane || each.lane > m_range->bottomLane)
+				continue;
+			const double from = std::max(each.shownStart, m_range->start);
+			const double to = std::min(each.shownEnd, m_range->end);
+			if (!(to > from))
+				continue;
+			const auto first = static_cast<double>(each.offset);
+			const double last = first + static_cast<double>(each.length);
+			const auto frame = [&](double seconds)
+			{
+				return static_cast<int64_t>(
+					std::llround(std::clamp(clipFrameAt(each, seconds - each.start), first, last)));
+			};
+			const int64_t start = from <= each.shownStart ? each.offset : frame(from);
+			const int64_t end = to >= each.shownEnd ? each.offset + each.length : frame(to);
+			if (end > start)
+				sections[each.id] = {start, end};
+		}
+		return sections;
+	}
+
 	// The editable events on the range's lanes that it touches; a click's range of no length takes the events at it.
 	void AudioPartEditor::selectRange()
 	{
