@@ -944,7 +944,9 @@ namespace gnubase::engine
 	// A note of a clip's monophonic audio, and how it plays instead (#183, docs/features/pitch-editing.md, reference
 	// manual pp. 659-689): from clip frame start to end, its audio's pitch as a MIDI note with fractions, and curve,
 	// how far the audio's pitch is from that in cents, evenly spaced from start to end. It plays shift semitones
-	// higher, with straighten, 0 to 1, of the curve taken out.
+	// higher, with straighten, 0 to 1, of that part of the curve in straightenFrom to straightenTo (fractions of the
+	// segment) taken out. Tilt and rotate add tiltStart and tiltEnd semitones to the curve at the segment's start and
+	// end, zero at anchor, its place along the segment from 0 to 1 (pp. 679-682).
 	struct ClipPitchSegment
 	{
 		time::Samples start = 0;
@@ -953,6 +955,11 @@ namespace gnubase::engine
 		std::vector<int> curve;
 		double shift = 0.0;
 		double straighten = 0.0;
+		double tiltStart = 0.0;
+		double tiltEnd = 0.0;
+		double anchor = 0.5;
+		double straightenFrom = 0.0;
+		double straightenTo = 1.0;
 	};
 
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
@@ -3365,8 +3372,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipPitchSegment& a, const ClipPitchSegment& b)
 	{
-		return std::tie(a.start, a.end, a.pitch, a.curve, a.shift, a.straighten) ==
-			std::tie(b.start, b.end, b.pitch, b.curve, b.shift, b.straighten);
+		return std::tie(a.start, a.end, a.pitch, a.curve, a.shift, a.straighten, a.tiltStart, a.tiltEnd, a.anchor,
+				   a.straightenFrom, a.straightenTo) ==
+			std::tie(b.start, b.end, b.pitch, b.curve, b.shift, b.straighten, b.tiltStart, b.tiltEnd, b.anchor,
+				b.straightenFrom, b.straightenTo);
 	}
 
 	inline bool operator==(const Clip& a, const Clip& b)

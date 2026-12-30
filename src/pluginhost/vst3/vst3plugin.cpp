@@ -391,6 +391,7 @@ namespace gnubase::pluginhost::vst3
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_handler.setHostContextMenu(m_hostContextMenu);
 		m_handler.setHostMenuPopup(plugin::extension<plugin::HostMenuPopup>(m_host));
+		m_hostPlayback = plugin::extension<plugin::HostPlayback>(m_host);
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -2231,9 +2232,19 @@ namespace gnubase::pluginhost::vst3
 		m_araDocument = ara::Document::open(
 			*factory, source, [this](auto controller, auto known, auto assigned)
 			{ return m_araEntry->bindToDocumentControllerWithRoles(controller, known, assigned); },
-			[this] { stateDirty(); });
+			[this] { stateDirty(); },
+			[this](const plugin::PlaybackRequest& request)
+			{
+				if (m_hostPlayback != nullptr)
+					m_hostPlayback->playbackRequest(request);
+			});
 		m_host.requestCallback();
 		return m_araDocument != nullptr;
+	}
+
+	bool Vst3Plugin::setMusicalContent(const plugin::MusicalContent& content)
+	{
+		return m_araDocument != nullptr && m_araDocument->setMusicalContent(content);
 	}
 #endif
 

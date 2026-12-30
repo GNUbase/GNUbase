@@ -9,9 +9,12 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/timestretch.h"
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 
 #include <algorithm>
@@ -75,6 +78,12 @@ namespace gnubase::engine
 			const auto found = project.trackById.find(id);
 			return found != project.trackById.end() &&
 				(found->second.type == TrackType::Midi || found->second.type == TrackType::Instrument);
+		}
+
+		bool isAudioTrack(const Project& project, ObjectId id)
+		{
+			const auto found = project.trackById.find(id);
+			return found != project.trackById.end() && found->second.type == TrackType::Audio;
 		}
 
 		bool among(const std::vector<std::string>& names, const std::string& name)
@@ -501,11 +510,82 @@ namespace gnubase::engine
 	int ChordFollower::pitch(int pitch, time::Ticks at) const
 	{
 		// Shift Chords: a negative shift lets each chord event take notes played that much before it.
-		const midi::Harmony* from = harmonyAt(m_from, at - m_shift);
 		const midi::Harmony* to = harmonyAt(m_to, at - m_shift);
-		if (from == nullptr || to == nullptr)
+		if (to == nullptr)
+			return pitch;
+		// Single Voice plays the voice of the new chord's voicing: the chord the notes were played over isn't needed.
+		const midi::Harmony* from = m_mode == "singleVoice" ? to : harmonyAt(m_from, at - m_shift);
+		if (from == nullptr)
 			return pitch;
 		return midi::followPitch(pitch, m_mode, *from, *to, m_voice);
+	}
+
+	double ChordFollower::playedShift(double segmentPitch, double shift, time::Ticks at) const
+	{
+		if (m_mode != "singleVoice")
+			return shift;
+		const double played = segmentPitch + shift;
+		const auto rounded = static_cast<int>(std::lround(played));
+		const int mapped = pitch(rounded, at);
+		if (mapped == rounded)
+			return shift;
+		double moved = shift + static_cast<double>(mapped - rounded);
+		while (moved > dsp::g_maxRealtimePitchSemitones)
+			moved -= 12.0;
+		while (moved < -dsp::g_maxRealtimePitchSemitones)
+			moved += 12.0;
+		return moved;
+	}
+
+	std::vector<ClipPitchSegment> playedSegments(const Project& project, const AudioEvent& event,
+		const ChordFollower& follower, const std::vector<dsp::WarpPoint>& map)
+	{
+		const Clip& clip = project.clips.at(event.clip);
+		std::vector<ClipPitchSegment> segments;
+		if (clip.pitchSegments.empty())
+			return segments;
+		const bool follows = follower.singleVoice();
+		const EventSpan span = follows ? eventSpan(project, event) : EventSpan{};
+		const double sampleRate = follows ? project.media.at(clip.media).sampleRate : 0.0;
+		for (const ClipPitchSegment& segment : clip.pitchSegments)
+		{
+			if (segment.end <= event.offset || segment.start >= event.offset + event.length)
+				continue;
+			segments.push_back(segment);
+			if (!follows)
+				continue;
+			ClipPitchSegment& played = segments.back();
+			const double frame = std::max<double>(
+				static_cast<double>(segmentChordFrame(segment, sampleRate)), static_cast<double>(event.offset));
+			const time::Samples at = span.start + std::llround(dsp::warpTarget(map, frame) * span.ratio);
+			const time::Position position{time::TimeBase::Linear, at};
+			played.shift = follower.playedShift(
+				played.pitch, played.shift, time::toTicks(position, project.tempo, project.sampleRate));
+		}
+		return segments;
+	}
+
+	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
+		const std::vector<dsp::WarpPoint>& map)
+	{
+		Clip played = project.clips.at(event.clip);
+		played.pitchSegments = playedSegments(project, event, follower, map);
+		return played;
+	}
+
+	bool hasChordTrack(const Project& project)
+	{
+		return chordTrack(project) != nullptr;
+	}
+
+	void followInSingleVoice(Project& project, ObjectId track, int voice)
+	{
+		ChordFollow follow;
+		follow.mode = "singleVoice";
+		follow.source = chordTrackSource(project);
+		follow.voicings = "chordTrack";
+		follow.voice = std::clamp(voice, 0, 3);
+		project.chords.follow[track] = std::move(follow);
 	}
 
 	void renderChordTrack(const Project& project, RenderSnapshot& snapshot)
@@ -671,10 +751,13 @@ namespace gnubase::engine
 		for (const Json& item : json.value("follow", Json::array()))
 		{
 			const auto follower = item.value("track", ObjectId{0});
-			if (!canFollow(project, follower))
+			const bool audio = isAudioTrack(project, follower);
+			if (!canFollow(project, follower) && !audio)
 				continue;
 			ChordFollow follow;
 			follow.mode = known(midi::followModeNames(), item.value("mode", std::string()), "off");
+			if (audio && follow.mode != "off" && follow.mode != "singleVoice")
+				continue;
 			for (const Json& chord : item.value("source", Json::array()))
 				follow.source.push_back(
 					{chord.value("position", time::Ticks{0}), chordText(chord.value("chord", std::string("X")))});
@@ -685,7 +768,8 @@ namespace gnubase::engine
 			follow.master = item.value("master", ObjectId{0});
 			if (follow.master == follower || !canFollow(project, follow.master))
 				follow.master = 0;
-			follow.liveInput = known(liveInputNames(), item.value("liveInput", std::string()), "off");
+			follow.liveInput =
+				audio ? std::string("off") : known(liveInputNames(), item.value("liveInput", std::string()), "off");
 			chords.follow[follower] = follow;
 		}
 	}
@@ -856,22 +940,29 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"chord.follow", 1,
-				"Sets how a MIDI or instrument track follows the chord track (Follow Chord Track, reference manual pp. "
-				"1339-1341): mode off, chordsAndScales (the old chord's notes become the same notes of the new chord, "
-				"root, third and so on, the others the same degree of the new scale), chords (to the nearest note of "
-				"the new chord), scales (to the nearest note of the new scale), rootNotes (by the step between the "
-				"roots, the nearer way, as the transpose track does) or voicings (the same voice of the new chord's "
-				"voicing). Every mode but voicings first moves notes by the step between the roots. The notes stay as "
-				"they are; playback maps each from the chord it was played over to the chord event playing at its "
-				"start. sync says what that chord was, the first time (Follow Chord Track dialog): direct (the "
-				"default, Follow Directly: the chord track as it is now), analyze (the chords of the track's MIDI "
-				"notes) or known with chord (Apply a Known Chord, everywhere). Drum-mapped tracks don't follow. "
-				"singleVoice plays one voice of the new chord's voicing, voice: soprano (the highest, the default), "
-				"alto, tenor or bass (the lowest). voicings (This Track's Voicings): chordTrack (the default, the "
-				"chord track's voicings) or a library, basic, piano or guitar. master: a Single Voice track's master "
-				"track, whose voicings it takes, 0 for none. liveInput (Live Input, p. 1338): chords or scales move "
-				"the notes played into the track to the nearest note of the chord or scale playing at the transport "
-				"position, off doesn't. Without mode, the mode stays.",
+				"Sets how a MIDI, instrument or audio track follows the chord track (Follow Chord Track, reference "
+				"manual pp. 1339-1341): mode off, chordsAndScales (the old chord's notes become the same notes of the "
+				"new chord, root, third and so on, the others the same degree of the new scale), chords (to the "
+				"nearest note of the new chord), scales (to the nearest note of the new scale), rootNotes (by the "
+				"step between the roots, the nearer way, as the transpose track does), voicings (the same voice of "
+				"the new chord's voicing) or singleVoice. Every mode but voicings first moves notes by the step "
+				"between the roots. The notes stay as they are; playback maps each from the chord it was played "
+				"over to the chord event playing at its start. sync says what that chord was, the first time (Follow "
+				"Chord Track dialog): direct (the default, Follow Directly: the chord track as it is now), analyze "
+				"(the chords of the track's MIDI notes) or known with chord (Apply a Known Chord, everywhere). "
+				"Drum-mapped tracks don't follow. singleVoice plays one voice of the new chord's voicing, voice: "
+				"soprano (the highest, the default), alto, tenor or bass (the lowest); it doesn't need the source "
+				"chords: the voice of the new chord plays wherever the chord track has a chord. Audio tracks follow "
+				"only in singleVoice mode, mapping each of their clips' pitch segments that an event reaches to the "
+				"voice's note of the chord where the segment's pitch is reached: the first curve value within 50 cents "
+				"of its pitch (its start without a curve), plus 50 ms or half of what is left, whichever is less, and "
+				"no earlier than the event's start, keeping the singer's intonation and within the pitch shift range "
+				"by octaves; sync analyze and liveInput need a MIDI or instrument track. voicings (This Track's "
+				"Voicings): chordTrack "
+				"(the default, the chord track's voicings) or a library, basic, piano or guitar. master: a Single "
+				"Voice track's master track, whose voicings it takes, 0 for none. liveInput (Live Input, p. 1338): "
+				"chords or scales move the notes played into the track to the nearest note of the chord or scale "
+				"playing at the transport position, off doesn't. Without mode, the mode stays.",
 				objectSchema({{"track", idSchema}, {"mode", {{"type", "string"}, {"enum", midi::followModeNames()}}},
 								 {"sync", {{"type", "string"}, {"enum", {"direct", "analyze", "known"}}}},
 								 {"chord", stringSchema}, {"voice", {{"type", "string"}, {"enum", midi::voiceNames()}}},
@@ -888,10 +979,15 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				require(chordTrack(project) != nullptr, "the project has no chord track");
 				const auto track = parameters.at("track").get<ObjectId>();
-				require(canFollow(project, track), "only MIDI and instrument tracks follow the chord track");
+				const bool audio = isAudioTrack(project, track);
+				require(canFollow(project, track) || audio,
+					"only MIDI and instrument tracks follow the chord track, and audio tracks in Single Voice mode");
 				ChordFollow& follow = project.chords.follow[track];
 				const std::string mode = parameters.value("mode", follow.mode);
 				require(among(midi::followModeNames(), mode), "unknown mode " + mode);
+				if (audio)
+					require(mode == "off" || mode == "singleVoice",
+						"audio tracks follow the chord track only in Single Voice mode");
 				const std::vector<std::string>& voices = midi::voiceNames();
 				if (parameters.contains("voice"))
 					follow.voice = static_cast<int>(
@@ -901,6 +997,9 @@ namespace gnubase::engine
 				follow.master = parameters.value("master", follow.master);
 				require(follow.master == 0 || (follow.master != track && canFollow(project, follow.master)),
 					"a master is another MIDI or instrument track");
+				if (audio)
+					require(parameters.value("liveInput", follow.liveInput) == "off",
+						"Live Input moves played notes: it needs a MIDI or instrument track");
 				follow.liveInput = parameters.value("liveInput", follow.liveInput);
 				require(among(liveInputNames(), follow.liveInput), "unknown liveInput " + follow.liveInput);
 				require(among(trackVoicingNames(), follow.voicings), "unknown voicings " + follow.voicings);
@@ -917,6 +1016,7 @@ namespace gnubase::engine
 				}
 				else if (sync == "analyze")
 				{
+					require(!audio, "Analyze Chords needs MIDI notes: it needs a MIDI or instrument track");
 					follow.source = detectChords(project, notesOf(project, partsOf(project, track), 0), true, true);
 				}
 				else if (sync == "direct" || follow.source.empty())

@@ -103,6 +103,9 @@ namespace gnubase::ui
 		void setEditInstrument(std::function<void(uint64_t channel)> edit) { m_editInstrument = std::move(edit); }
 		// What the modulation connections of effects' control panels open (reference manual pp. 1073-1074).
 		void setModulatorActions(ModulatorActions actions);
+		// What Remote Control Editor in a loaded slot's context menu (reference manual p. 1083) opens: the editor's
+		// window with the plug-in in the slot.
+		void setRemoteControlEditor(std::function<void(uint64_t slot)> open);
 		// Opens Add Effect Track to Send for the selected tracks, in the element's window.
 		void setAddEffectTrack(std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> add)
 		{
@@ -363,6 +366,7 @@ namespace gnubase::ui
 		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected
 		engine::Json m_quickLearned;                        // the target it assigned last, since the slot was selected
 		std::function<void(uint64_t, const std::vector<engine::Json>&)> m_showAutomation;
+		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
 		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
 		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of

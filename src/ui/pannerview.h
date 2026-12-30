@@ -27,11 +27,15 @@ namespace gnubase::ui
 	struct PannerState
 	{
 		engine::ChannelFormat destination = engine::ChannelFormat::Stereo;
-		bool stereo = false; // a stereo channel has two handles, its sides, around its position
-		double pan = 0.0;    // -1 left to 1 right
+		bool stereo = false;     // a stereo channel has two handles, its sides, around its position
+		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
+		double pan = 0.0;        // -1 left to 1 right
 		engine::SurroundPan settings;
 		engine::SpeakerStates speakers;
 	};
+
+	// Whether a channel's track is the source track of an ADM object (p. 853).
+	bool objectSourceChannel(const engine::Json& project, uint64_t channel);
 
 	// The channel's speaker states (p. 829) as project.get shows them, all enabled where it says none.
 	engine::SpeakerStates speakerStatesOf(const engine::Json& channel);
@@ -126,6 +130,7 @@ namespace gnubase::ui
 		Rml::Element* m_effectiveLeft = nullptr;  // where a stereo source's left side plays
 		Rml::Element* m_effectiveRight = nullptr; // and its right side
 		std::vector<Rml::Element*> m_speakers;
+		std::vector<Rml::Element*> m_zones; // the four speaker zones of the Object Mode (p. 854)
 		widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
 	};
 
@@ -163,6 +168,7 @@ namespace gnubase::ui
 		void sendPanner(engine::Json parameters, int gesture);
 		void resetPanner();
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
+		void toggleObjectZone(const std::string& zone);
 		void setRestriction(const std::string& restriction);
 
 		EngineBinding& m_binding;
@@ -175,6 +181,7 @@ namespace gnubase::ui
 		engine::Json m_channelData; // the channel as the last read or change gave it, not the whole project
 		std::optional<engine::ChannelFormat> m_destination;
 		bool m_hasPanner = false;
+		bool m_objectMode = false;
 		bool m_stale = true;
 		uint64_t m_loads = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
