@@ -2,6 +2,7 @@
 #include "ui/editorruler.h"
 
 #include "ui/canvas.h"
+#include "ui/stringtable.h"
 #include "ui/timelinezoom.h"
 
 #include <RmlUi/Core/Context.h>
@@ -23,11 +24,11 @@ namespace gnubase::ui
 			Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Click};
 
 		constexpr std::array<std::pair<const char*, const char*>, 5> g_formats = {{
-			{"barsBeats", "Bars+Beats"},
-			{"seconds", "Seconds"},
-			{"timecode", "Timecode"},
-			{"samples", "Samples"},
-			{"userFrames", "fps (User)"},
+			{"barsBeats", "timeFormat.barsBeats"},
+			{"seconds", "timeFormat.seconds"},
+			{"timecode", "timeFormat.timecode"},
+			{"samples", "timeFormat.samples"},
+			{"userFrames", "timeFormat.userFrames"},
 		}};
 
 		void setText(Rml::Element& element, const char* name, const std::string& value)
@@ -48,7 +49,8 @@ namespace gnubase::ui
 						R"(<div class="ruler-locator" edge="left"/><div class="ruler-locator" edge="right"/></div>)"
 						R"(<button class="ruler-format icon-only" menu=")" +
 			formatMenu +
-			R"(" title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>)");
+			R"(" title="Ruler Time Format" data-i18n-title="toolbar.rulerFormat">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)");
 		for (const Rml::EventId event : g_rowEvents)
 			row.AddEventListener(event, this);
 		binding.send("transport.get", engine::Json::object(),
@@ -66,16 +68,15 @@ namespace gnubase::ui
 				row->RemoveEventListener(event, this);
 	}
 
-	std::string EditorRuler::formatItems()
+	std::string EditorRuler::formatItems(const StringTable& strings)
 	{
 		std::string items;
-		for (const auto& [format, label] : g_formats)
-			items += std::string(R"(<menuitem type="toggle" ruler-time-format=")") + format + R"(">)" + label +
-				"</menuitem>";
+		for (const auto& [format, labelId] : g_formats)
+			items += std::string(R"(<menuitem type="toggle" ruler-time-format=")") + format + R"(">)" +
+				Rml::StringUtilities::EncodeRml(strings.text(labelId)) + "</menuitem>";
 		// Use Metronome Click Pattern Level for Grid Line Emphasis (reference manual p. 320).
-		return items +
-			R"(<menuseparator/><menuitem type="toggle" click-emphasis="" data-i18n="timeFormat.clickEmphasis">)"
-			R"(Use Metronome Click Pattern Level for Grid Line Emphasis</menuitem>)";
+		return items + R"(<menuseparator/><menuitem type="toggle" click-emphasis="">)" +
+			Rml::StringUtilities::EncodeRml(strings.text("timeFormat.clickEmphasis")) + "</menuitem>";
 	}
 
 	void EditorRuler::show(TimeFormat format, const TimeContext& time)

@@ -53,12 +53,13 @@ TEST_CASE("the pop-up menus of the attributes list the map's and toggle one of e
 			{{"name", "Tenuto"}, {"type", "attribute"}, {"group", 1}},
 			{{"name", "Accent & More"}, {"type", "attribute"}, {"group", 2}}}}};
 	CHECK(ui::articulationItems(&map, "attribute", {"Tenuto"}) ==
-		R"(<menuitem type="toggle" articulation="Staccato">Staccato</menuitem>)"
-		R"(<menuitem type="toggle" articulation="Tenuto" checked>Tenuto</menuitem>)"
-		R"(<menuitem type="toggle" articulation="Accent &amp; More">Accent &amp; More</menuitem>)");
+		R"(<menuitem type="toggle" data-i18n-user="" articulation="Staccato">Staccato</menuitem>)"
+		R"(<menuitem type="toggle" data-i18n-user="" articulation="Tenuto" checked>Tenuto</menuitem>)"
+		R"(<menuitem type="toggle" data-i18n-user="" articulation="Accent &amp; More">Accent &amp; More</menuitem>)");
 	CHECK(ui::articulationItems(&map, "direction", {}) ==
-		R"(<menuitem type="toggle" articulation="Arco">Arco</menuitem>)");
-	CHECK(ui::articulationItems(nullptr, "attribute", {}) == "<menuitem disabled>No Articulation Map</menuitem>");
+		R"(<menuitem type="toggle" data-i18n-user="" articulation="Arco">Arco</menuitem>)");
+	CHECK(ui::articulationItems(nullptr, "attribute", {}) ==
+		R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulationMap">No Articulation Map</menuitem>)");
 	// One of each group: Tenuto takes Staccato's place, other names stay; chosen again, it goes.
 	using Names = std::vector<std::string>;
 	CHECK(ui::toggleAttribute(map, {"Staccato", "Legato", "Accent & More"}, "Tenuto") ==

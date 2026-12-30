@@ -63,7 +63,7 @@ namespace gnubase::ui
 		const engine::Json* map, const std::string& type, const std::vector<std::string>& checked)
 	{
 		if (map == nullptr)
-			return "<menuitem disabled>No Articulation Map</menuitem>";
+			return R"(<menuitem disabled data-i18n="keyEditorMenu.noArticulationMap">No Articulation Map</menuitem>)";
 		std::string rml;
 		for (const engine::Json& articulation : map->at("articulations"))
 		{
@@ -71,7 +71,7 @@ namespace gnubase::ui
 				continue;
 			const std::string name = articulation.at("name").get<std::string>();
 			const std::string encoded = Rml::StringUtilities::EncodeRml(name);
-			rml.append(R"(<menuitem type="toggle" articulation=")")
+			rml.append(R"(<menuitem type="toggle" data-i18n-user="" articulation=")")
 				.append(encoded)
 				.append(std::find(checked.begin(), checked.end(), name) != checked.end() ? R"(" checked>)" : R"(">)")
 				.append(encoded)
