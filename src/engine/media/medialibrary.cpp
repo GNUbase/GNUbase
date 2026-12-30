@@ -1114,11 +1114,11 @@ namespace gnubase::engine
 			// What the user's own attributes are, and whether the values fit them (reference manual p. 800).
 			for (const auto& item : user.items())
 			{
-				const std::optional<std::string> type = userAttributeType(library, item.key());
-				require(type.has_value(), "there is no user attribute " + item.key());
+				// The values go by the type of the attribute the user defined.
+				const std::string kind = userAttributeType(library, item.key()).value_or(std::string());
+				require(!kind.empty(), "there is no user attribute " + item.key());
 				if (emptyValue(item.value()))
 					continue;
-				const std::string kind = type.value();
 				bool fits = item.value().is_boolean();
 				if (kind == "text")
 					fits = item.value().is_string();

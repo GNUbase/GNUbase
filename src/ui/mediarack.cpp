@@ -809,10 +809,14 @@ namespace gnubase::ui
 		{
 			// What a filter line looks at and compares: the value goes as it is typed, the lower and upper limits as
 			// numbers when the attribute's are (the engine reads those that are).
+			// What a filter line looks at and compares: the value goes as it is typed, the lower and upper limits as
+			// numbers when the attribute's are (the engine reads those that are).
 			const auto value = event.GetParameter<Rml::String>("value", "");
 			LogicalCondition& condition = m_logical[index];
 			if (id.rfind("media-logical-attribute-", 0) == 0)
+			{
 				condition.attribute = value;
+			}
 			else if (id.rfind("media-logical-operator-", 0) == 0)
 			{
 				condition.op = value;
@@ -821,9 +825,13 @@ namespace gnubase::ui
 					row->SetClass("range", condition.op == "inRange");
 			}
 			else if (id.rfind("media-logical-to-", 0) == 0)
+			{
 				condition.to = value;
+			}
 			else
+			{
 				condition.value = value;
+			}
 			refresh();
 		}
 		else if (target.HasAttribute("attribute"))
