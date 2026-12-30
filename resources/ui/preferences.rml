@@ -364,6 +364,11 @@
 					choices = {
 					{"openOptionsDialog", gnubase.ui.translate{id="preferences.importOpenOptions"}},
 					{"useSettings", gnubase.ui.translate{id="preferences.importUseSettings"}}}},
+				{key = "editing.onProcessingSharedClips",
+					label = gnubase.ui.translate{id="preferences.onProcessingSharedClips"}, choices = {
+					{"openOptionsDialog", gnubase.ui.translate{id="preferences.sharedClipsOpenOptions"}},
+					{"createNewVersion", gnubase.ui.translate{id="preferences.sharedClipsCreateNewVersion"}},
+					{"processExistingClip", gnubase.ui.translate{id="preferences.sharedClipsProcessExisting"}}}},
 				-- What Use Settings imports with, and the Import Options dialog starts from (pp. 358-359).
 				{section = gnubase.ui.translate{id="preferences.importSettingsSection"}},
 				{key = "editing.importAudioCopy", label = gnubase.ui.translate{id="preferences.importAudioCopy"}},

@@ -22,6 +22,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtinplugin.h"
+#include "engine/settings/usersettings.h"
 #include "platform/log.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
@@ -55,6 +56,13 @@ namespace gnubase::engine
 		}
 
 		constexpr double g_maxPluginTailMs = 600000.0;
+
+		// The sample editor's edits are processes of the clip, but their settings name project objects (Paste a media
+		// file), so they stay out of favorites.
+		bool isSampleEditorEdit(const std::string& type)
+		{
+			return type == "cut" || type == "delete" || type == "insertSilence" || type == "paste" || type == "draw";
+		}
 
 		std::vector<std::string> flipModes()
 		{
@@ -2019,6 +2027,86 @@ namespace gnubase::engine
 		return result;
 	}
 
+	namespace
+	{
+		constexpr size_t g_favoriteBanks = 4;
+		constexpr size_t g_maxFavorites = 36;
+
+		Json favoriteProcessSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"type", {{"type", "string"}}}, {"settings", {{"type", "object"}}},
+						{"sampleRate", {{"type", "number"}, {"exclusiveMinimum", 0}}}}},
+				{"required", Json::array({"type", "settings"})}, {"additionalProperties", false}};
+		}
+
+		Json favoriteSchema()
+		{
+			const Json process = favoriteProcessSchema();
+			return {{"type", "object"},
+				{"properties",
+					{{"id", {{"type", "integer"}}}, {"bank", {{"type", "integer"}}}, {"name", {{"type", "string"}}},
+						{"processes", {{"type", "array"}, {"items", process}}}}},
+				{"required", Json::array({"id", "bank", "name", "processes"})}, {"additionalProperties", false}};
+		}
+
+		Json favoriteProcessesOf(const Json& parameters)
+		{
+			require(parameters.contains("processes") && parameters.at("processes").is_array(), "give processes");
+			const Json& given = parameters.at("processes");
+			Json processes = Json::array();
+			for (const Json& item : given)
+			{
+				require(item.is_object() && item.contains("type") && item.at("type").is_string(),
+					"each process needs a type");
+				const std::string type = item.at("type").get<std::string>();
+				require(type != g_extensionProcess && isOfflineProcessType(type), "unknown offline process " + type);
+				require(!isSampleEditorEdit(type), "a favorite cannot hold the sample editor edit " + type);
+				const Json settings = item.value("settings", Json::object());
+				require(settings.is_object(), "a process's settings must be an object");
+				Json entry = {{"type", type}, {"settings", settings}};
+				if (item.contains("sampleRate"))
+				{
+					const double rate = item.at("sampleRate").get<double>();
+					require(rate > 0.0, "sampleRate must be positive");
+					entry["sampleRate"] = rate;
+				}
+				processes.push_back(std::move(entry));
+			}
+			require(!processes.empty(), "a favorite needs at least one process");
+			return processes;
+		}
+
+		Json modifyFavorites(Engine& engine, CommandContext& context, const std::function<void(Json&)>& edit)
+		{
+			try
+			{
+				return engine.modifySetting(context, settings::g_editingOfflineProcessingFavorites.name,
+					[&edit](const Json& value)
+					{
+						Json list = value.is_array() ? value : Json::array();
+						edit(list);
+						return list;
+					});
+			}
+			catch (const settings::SettingsError& error)
+			{
+				throw CommandError(std::string("cannot save the offline processing favorites: ") + error.what());
+			}
+		}
+
+		Json& favoriteOf(Json& favorites, const Json& parameters)
+		{
+			require(parameters.contains("id"), "give id");
+			const auto id = parameters.at("id").get<int64_t>();
+			const auto found = std::find_if(favorites.begin(), favorites.end(),
+				[id](const Json& item) { return item.value("id", int64_t{0}) == id; });
+			require(found != favorites.end(), "no favorite " + std::to_string(id));
+			return *found;
+		}
+	}
+
 	void registerOfflineProcessingCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -2315,6 +2403,93 @@ namespace gnubase::engine
 					context.emit("audioEvent.changed", {{"event", toJson(changed)}});
 				}
 				return Json{{"clip", clip.id}};
+			});
+
+		const Json favorite = favoriteSchema();
+		engine.registerCommand(
+			{"clip.favorites", 1,
+				"The favorites of the offline processing window (reference manual pp. 578, 583-585): up to 36 single "
+				"processes or process batches with dedicated settings on 4 banks, saved globally. Each has its id, "
+				"bank, name and processes, each process a type, its settings and, for an envelope, the sample rate "
+				"its points are relative to.",
+				objectSchema({}),
+				objectSchema({{"favorites", {{"type", "array"}, {"items", favorite}}}}, {"favorites"}), true},
+			[&engine](CommandContext&)
+			{
+				const Json& stored = engine.setting(settings::g_editingOfflineProcessingFavorites.name);
+				return Json{{"favorites", stored.is_array() ? stored : Json::array()}};
+			});
+		engine.registerCommand(
+			{"clip.saveFavorite", 1,
+				"Creates a favorite or a batch of offline processes (reference manual pp. 583-585), saved globally in "
+				"the user setting editing.offlineProcessingFavorites: name and bank (0 to 3, default 0), with "
+				"processes as clip.favorites lists them, each a type, its settings and optionally sampleRate. There "
+				"can be 36 favorites. Emits settings.changed. Returns the favorite.",
+				objectSchema(
+					{{"name", {{"type", "string"}}}, {"bank", {{"type", "integer"}}},
+						{"processes", {{"type", "array"}, {"minItems", 1}, {"items", favoriteProcessSchema()}}}},
+					{"name", "processes"}),
+				objectSchema({{"favorite", favorite}}, {"favorite"}), false},
+			[&engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string name = parameters.at("name").get<std::string>();
+				require(!name.empty(), "name must not be empty");
+				const auto bank = parameters.value("bank", int64_t{0});
+				require(bank >= 0 && bank < static_cast<int64_t>(g_favoriteBanks), "bank must be from 0 to 3");
+				const Json processes = favoriteProcessesOf(parameters);
+				Json saved;
+				modifyFavorites(engine, context,
+					[&saved, &name, bank, &processes](Json& list)
+					{
+						require(list.size() < g_maxFavorites, "there are already 36 favorites");
+						int64_t next = 1;
+						for (const Json& item : list)
+							next = std::max(next, item.value("id", int64_t{0}) + 1);
+						saved = {{"id", next}, {"bank", bank}, {"name", name}, {"processes", processes}};
+						list.push_back(saved);
+					});
+				return Json{{"favorite", saved}};
+			});
+		engine.registerCommand(
+			{"clip.renameFavorite", 1,
+				"Renames an offline processing favorite or batch (reference manual p. 583), by its id from "
+				"clip.favorites. Emits settings.changed. Returns the favorite.",
+				objectSchema({{"id", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"id", "name"}),
+				objectSchema({{"favorite", favorite}}, {"favorite"}), false},
+			[&engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string name = parameters.at("name").get<std::string>();
+				require(!name.empty(), "name must not be empty");
+				Json renamed;
+				modifyFavorites(engine, context,
+					[&renamed, &parameters, &name](Json& list)
+					{
+						Json& item = favoriteOf(list, parameters);
+						item["name"] = name;
+						renamed = item;
+					});
+				return Json{{"favorite", renamed}};
+			});
+		engine.registerCommand(
+			{"clip.removeFavorite", 1,
+				"Removes an offline processing favorite or batch (reference manual p. 583), by its id from "
+				"clip.favorites. Emits settings.changed.",
+				objectSchema({{"id", {{"type", "integer"}}}}, {"id"}), objectSchema({}), false},
+			[&engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				modifyFavorites(engine, context,
+					[&parameters](Json& list)
+					{
+						const auto id = parameters.at("id").get<int64_t>();
+						const auto found = std::find_if(list.begin(), list.end(),
+							[id](const Json& item) { return item.value("id", int64_t{0}) == id; });
+						require(found != list.end(), "no favorite " + std::to_string(id));
+						list.erase(found);
+					});
+				return Json::object();
 			});
 	}
 }

@@ -59,9 +59,12 @@ the job; selection changes and saving do not invalidate it. These asynchronous c
 `history.transaction`.
 
 `sharedCopies` must be chosen when another event, sampler track or drum pad uses the clip. Without another user,
-omitting it edits the clip in place and keeps the clip and region ids. `newVersion` makes an independent clip for this
-event; `all` edits the existing clip and adjusts its other events, including inactive track versions. Locked events and
-locked audio parts refuse edits. Each edit is one undo step, restoring the earlier stack, media and events. Clip
+omitting it edits the clip in place and keeps the clip and region ids. The user setting On Processing Shared Clips
+(`editing.onProcessingSharedClips`, reference manual pp. 1597-1598) answers the shared-copy question in advance:
+createNewVersion gives the event a new version of the clip and processExistingClip edits the existing clip for all its
+users, as `newVersion` and `all` do. `newVersion` makes an independent clip for this event; `all` edits the existing
+clip and adjusts its other events, including inactive track versions. Locked events and locked audio parts refuse
+edits. Each edit is one undo step, restoring the earlier stack, media and events. Clip
 regions, hitpoints, event offsets, lengths, fades, volume points and snap points follow the changed range; empty regions
 and events disappear. Warped clips and edited definition grids are supported by version 3. Musical mode, tempo and
 surviving beat numbers stay. Grid anchors (`gridStart` and edited beats) are frames of what the warp plays, not of the
@@ -332,7 +335,8 @@ within its visible range instead of repeating cached block peaks.
 
 - `tests/sampleeditor_ui_tests.cpp`: each Basic Commands operation from its menu and keys, the clip's resulting length
   and undo/redo; Copy without undo, unshared edits preserving the clip, the shared-copy question's New Version and
-  Continue choices, Cancel, Escape, closing the editor and project or selection changes while it is open; ruler
+  Continue choices, Cancel, Escape, closing the editor and project or selection changes while it is open, and the On
+  Processing Shared Clips preference answering the question; ruler
   alignment and zoom mapping, percentage and dB levels, region start/end drags and undo, Zoom menu fits and zoom
   undo/redo, Zoom In and Out centering on the cursor with a different file sample rate and cursors outside both clip
   edges, vertical zoom changing the waveform's pixels and restoring them.

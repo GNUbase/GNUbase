@@ -289,6 +289,7 @@ add_executable(gnubase-tests
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	remotecontroleditor_tests.cpp
+	remotecontroleditor_ui_tests.cpp
 	renderinplace_tests.cpp
 	rexfile_tests.cpp
 	rmlui_tests.cpp
