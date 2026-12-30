@@ -477,6 +477,37 @@ TEST_CASE("the Remote Control Editor keeps the changes of an Apply that the engi
 	CHECK_FALSE(disabled(app, window, "#remote-apply"));
 }
 
+TEST_CASE("the Remote Control Editor drops a refusal's message when it shows another plug-in", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	app.call("plugin.insert", {{"channel", editor.channel}, {"plugin", "builtin:impulse"}});
+	const Window window = openEditor(app, editor, 0, "Gain and pan");
+
+	type(app, window, "#remote-label-long", "Balance");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	// The slot goes while the window is open, so Apply cannot save to it and its message shows.
+	app.call("plugin.remove", {{"slot", editor.slot}});
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-status").find("no slot") != std::string::npos; }));
+
+	// The entry of the plug-in that is left shows it in that window: the message was about the other plug-in, so the
+	// help of the elements under the mouse shows again without a click in the window.
+	editor.slot = app.call("plugin.list", {{"channel", editor.channel}}).at("slots").at(0).at("id").get<uint64_t>();
+	openEditor(app, editor, 0, "Impulse generator");
+	CHECK(editor.window == window);
+	CHECK(text(app, window, "#remote-plugin") == "Impulse generator");
+	CHECK(text(app, window, "#remote-status").find("no slot") == std::string::npos);
+	app.ui().move(window, {"#remote-remove", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return text(app, window, "#remote-status") ==
+				"Removes every parameter assignment of the layout and keeps the labels. Apply Current Layout saves it.";
+		}));
+}
+
 TEST_CASE("the Remote Control Editor's window of a slot that is chosen again keeps the changes in it", "[ui]")
 {
 	test::UiApp app;

@@ -42,8 +42,9 @@ the window `src/ui/remotecontroleditor.cpp`.
   Layout sends the copy with `remoteControlEditor.set`, so the window shows what the engine saved, and a change that
   the user makes while that answer is on its way stays. A set that the engine refuses, such as one for a slot that
   went, keeps the copy and the changes in it, and Apply on; its message stays in the status bar until the next action
-  on the window, while a read that the engine refuses leaves nothing to show. The hardware types' names are the
-  engine's, not the string table's.
+  on the window, while a read that the engine refuses leaves nothing to show. The entry of another slot drops that
+  message, as it was about the plug-in that the window showed. The hardware types' names are the engine's, not the
+  string table's.
 - **Layouts and cells** (pp. 1083-1086). `remoteControlEditor.get` takes `slot`, an insert slot or a hosted instrument's
   channel, and returns `plugin` and `name`, the plug-in's assignable `parameters` (each with `id` and `name`), the
   `hardware` types the editor offers (`mackieControl`, "Mackie Control"), the `layouts` saved for the plug-in (empty
@@ -93,9 +94,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply; the switches of a saved
   layout's cell; another plug-in of the same channel in the window that is open; a knob and a switch of a parameter
   that the plug-in hides keeping their assignment as Not Available through a label and Apply; an Apply that the engine
-  refuses keeping the changes and its message until the next action; the window of a slot that is chosen again keeping
-  them; the window going with `project.new`; the status bar's help for the element under the mouse; and that the
-  window has no untranslated text in pseudo mode. Pages: adding one and removing it, each saved by Apply, Remove
+  refuses keeping the changes and its message until the next action; the entry of another slot dropping that
+  message, so that the help of the element under the mouse shows again; the window of a slot that is chosen again
+  keeping them; the window going with `project.new`; the status bar's help for the element under the mouse; and that
+  the window has no untranslated text in pseudo mode. Pages: adding one and removing it, each saved by Apply, Remove
   Current Page off while the layout has one page, and Add New Page off at 32 pages, a page that the editor adds with
   as many cells as the layout's pages have. The cursor keys: Left and Right, Home and End, Up and Down a row of the
   cells that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell that a drag

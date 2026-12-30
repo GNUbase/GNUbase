@@ -154,6 +154,9 @@ namespace gnubase::ui
 		// comes to the front, which the caller does.
 		if (slot == m_slot && loaded())
 			return;
+		// A refusal's message was about the plug-in that the window showed: the help of the one that it reads now
+		// belongs in the status bar, which the message would hide until the next click in the window.
+		dismissError();
 		m_slot = slot;
 		m_page = 0;
 		m_cell = 0;

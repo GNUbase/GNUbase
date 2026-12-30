@@ -58,7 +58,8 @@ namespace gnubase::ui
 
 		// Shows the plug-in of an insert slot, or of a hosted instrument's channel, reading its layouts with
 		// remoteControlEditor.get. The slot whose plug-in the window already shows keeps its layouts and the changes
-		// in them: the window only comes to the front.
+		// in them: the window only comes to the front. Another slot drops the message of a refusal that the window
+		// showed, which would hide the help of the plug-in that it reads now.
 		void show(uint64_t slot);
 		// The slot whose plug-in the window shows, or 0.
 		uint64_t slot() const { return m_slot; }
