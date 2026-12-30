@@ -56,8 +56,12 @@ docking system the panel.
   Record, Prepare Archive, Replace File, Delete Template, Empty Trash, Clean Up Media Folders, Revert, VCA Fader
   Automation, Shared Copies, Insert Tempo, Insert Signature, Calculate Tempo, Freeze and Unfreeze Channel Options, Map
   to Chord Track, the preset name dialogs, Add Configuration, Plugin Failed, Project Error, Load Warnings, Statistics
-  and the backup and render progress dialogs. The other dialogs still use their document-wide help, and so do controls
-  that Lua adds to a dialog.
+  and the backup and render progress dialogs. A dialog that is opened for a second purpose sets the help and title of
+  its controls for it from the string table where it changes the dialog's title: Save Template when it renames a
+  template or a project file, Save Preset when it renames a quick control preset or saves a plug-in's default preset or
+  an FX chain preset, and Add Configuration when it renames a configuration. Texts that both uses share, such as Delete
+  Template's when it deletes a project file, hold for both. The other dialogs still use their document-wide help, and so
+  do controls that Lua adds to a dialog.
 - **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel:
   name, description, keys as assigned (also after a new binding) and "none assigned", including the tool and the zone
   toggle's implied commands; the panel keeps what it shows while the mouse is in it or crosses its tab, and its link
@@ -70,4 +74,8 @@ docking system the panel.
   clickable element of every document of `resources/ui`, loaded into a window of its own (a fragment into the body of
   one, as `AppUi` does), has a description from `help` or from a command that the registry describes; every control of
   the dialogs with help of their own is named and has a description other than their dialog's; and every `help-link`
-  names a page of `docs/features`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.
+  names a page of `docs/features`. The tests that open a dialog for a second use check the help and title its controls
+  get for it: the start screen's Rename Template, Rename Project, Delete Template and Delete Project in
+  `tests/projectfiles_tests.cpp`, Rename Preset in `tests/quickcontrols_ui_tests.cpp`, Rename Configuration in
+  `tests/trackvisibility_ui_tests.cpp`, and Save Preset for a plug-in, its default preset and an FX chain in
+  `tests/inserts_ui_tests.cpp`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

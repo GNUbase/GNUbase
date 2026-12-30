@@ -451,6 +451,10 @@ TEST_CASE("the insert rack's preset browser loads, renames and sets the default 
 	click(app, window, "#mixer-preset-menu .insert-preset-default");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
 	CHECK(element(app, window, "#insert-preset-dialog .dialog-titlebar").at("text") == "Save as Default Preset");
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.insertDefaultPreset.ok"));
+	CHECK(element(app, window, "#insert-preset-name").at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.insertPreset.name"));
 	click(app, window, "#insert-preset-ok");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -1455,6 +1459,10 @@ TEST_CASE(
 	click(app, window, saveItem);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
 	CHECK(element(app, window, "#insert-preset-ok").at("attributes").contains("disabled"));
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.insertPreset.ok"));
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").value("help", "") !=
+		app.appUi().strings().text("help.dialog.insertFxChainPreset.ok"));
 	click(app, window, "#insert-preset-name");
 	app.ui().text(window, "Stage");
 	REQUIRE(app.waitUntil(
@@ -1915,6 +1923,10 @@ TEST_CASE("the insert rack's program, A/B apply, copy and paste setting controls
 	click(app, window, menu + " .insert-chain-save");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
 	CHECK(element(app, window, "#insert-preset-dialog .dialog-titlebar").at("text") == "Save FX Chain Preset");
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.insertFxChainPreset.ok"));
+	CHECK(element(app, window, "#insert-preset-ok").at("attributes").value("help", "") !=
+		app.appUi().strings().text("help.dialog.insertPreset.ok"));
 	click(app, window, "#insert-preset-name");
 	app.ui().text(window, "Stage");
 	REQUIRE(app.waitUntil(

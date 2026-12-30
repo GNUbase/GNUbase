@@ -67,8 +67,8 @@
 			</div>
 		</div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.saveTemplate.cancel"/>
-			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.saveTemplate.ok"/>
+			<button id="save-template-cancel" result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.saveTemplate.cancel"/>
+			<button id="save-template-ok" class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.saveTemplate.ok"/>
 		</div>
 	</dialog>
 </body>

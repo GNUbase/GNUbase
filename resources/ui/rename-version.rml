@@ -36,7 +36,7 @@
 <body data-i18n-help="help.dialog.renameVersion" data-i18n-document-title="versions.renameTitle">
 	<dialog id="rename-version-dialog">
 		<div class="dialog-titlebar" data-i18n="versions.renameTitle"/>
-		<div class="row"><input type="text" id="rename-version-name" autofocus="autofocus" data-i18n-title="versions.renameTitle" data-i18n-help="help.dialog.renameVersion.name"/></div>
+		<div class="row"><input type="text" id="rename-version-name" autofocus="autofocus" data-i18n-title="common.name" data-i18n-help="help.dialog.renameVersion.name"/></div>
 		<div class="row buttons">
 			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.renameVersion.cancel"/>
 			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.renameVersion.ok"/>

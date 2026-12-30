@@ -1713,6 +1713,18 @@ namespace gnubase::ui
 			loadDialog("insert-preset.rml", chainChannel != 0 ? "inserts.chainSaveTitle" : title);
 		if (dialog == nullptr)
 			return;
+		const char* help = nullptr;
+		if (chainChannel != 0)
+			help = "help.dialog.insertFxChainPreset";
+		else if (asDefault)
+			help = "help.dialog.insertDefaultPreset";
+		if (help != nullptr)
+		{
+			const std::string prefix(help);
+			dialog->SetAttribute("help", m_strings.text(prefix));
+			if (Rml::Element* ok = dialog->GetElementById("insert-preset-ok"))
+				ok->SetAttribute("help", m_strings.text(prefix + ".ok"));
+		}
 		m_presetDialogSlot = slot;
 		m_presetDialogDefault = asDefault;
 		m_chainDialogChannel = chainChannel;
