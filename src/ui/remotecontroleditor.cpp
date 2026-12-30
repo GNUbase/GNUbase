@@ -89,7 +89,7 @@ namespace gnubase::ui
 
 	RemoteControlEditorWindow::RemoteControlEditorWindow(
 		EngineBinding& binding, const StringTable& strings, ContextHelp& help, Rml::ElementDocument& document)
-		: m_binding(binding), m_strings(strings),
+		: m_binding(binding), m_strings(strings), m_help(&help),
 		  m_changed(binding.on("remoteControlEditor.changed", [this](const engine::Event& event) { changed(event); }))
 	{
 		m_statusSubscription = help.subscribe([this](const Help& shown) { showStatus(shown); });
@@ -106,6 +106,8 @@ namespace gnubase::ui
 	RemoteControlEditorWindow::~RemoteControlEditorWindow()
 	{
 		*m_alive = false;
+		if (m_help != nullptr)
+			m_help->unsubscribe(m_statusSubscription);
 		if (Rml::Element* root = m_root.get())
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);

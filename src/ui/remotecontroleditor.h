@@ -86,6 +86,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		ContextHelp* m_help = nullptr;
 		uint64_t m_statusSubscription = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		Rml::ObserverPtr<Rml::Element> m_root;
