@@ -470,7 +470,8 @@ TEST_CASE("the project setup dialog gets the frame rate from a video file", "[ui
 
 	// Without a video event, the button says so and keeps the frame rate.
 	click(app, "#setup-get-frame-rate");
-	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("no video event"));
+	CHECK_THAT(text(app, "#project-setup-message"),
+		ContainsSubstring("the project has no video event to take a frame rate from"));
 	CHECK(element(app, "#setup-frame-rate").at("value") == "25");
 
 	const auto mp4 = dir.path() / "thirty.mp4";
@@ -498,6 +499,42 @@ TEST_CASE("the project setup dialog gets the frame rate from a video file", "[ui
 	click(app, "#setup-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("project.get").at("frameRate") == "25");
+}
+
+TEST_CASE("the project setup dialog keeps a typed start and length when it changes the frame rate", "[ui]")
+{
+	test::UiApp app({900, 700});
+	const test::TempDir dir;
+	const auto mp4 = dir.path() / "thirty.mp4";
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
+	const Json media = app.call("media.add", {{"path", mp4.u8string()}});
+	app.call("videoEvent.add", {{"media", media.at("media").at("id")}, {"position", 0}});
+
+	// Typed before Get Frame Rate from Video: the button relabels them and OK sends them with the new rate.
+	openDialog(app);
+	type(app, "#setup-start", "01:00:01:00");
+	type(app, "#setup-length", "5:00:00");
+	click(app, "#setup-get-frame-rate");
+	CHECK(element(app, "#setup-frame-rate").at("value") == "30");
+	click(app, "#setup-ok");
+	CHECK(closed(app));
+	Json project = app.call("project.get");
+	CHECK(project.at("frameRate") == "30");
+	CHECK(project.at("startTime") == 3601.0);
+	CHECK(project.at("length") == 300.0);
+
+	// The same when the frame rate is picked in the list.
+	openDialog(app);
+	type(app, "#setup-start", "01:00:02:00");
+	type(app, "#setup-length", "6:00:00");
+	choose(app, "#setup-frame-rate", -3); // 25, before 29.97
+	CHECK(element(app, "#setup-frame-rate").at("value") == "25");
+	click(app, "#setup-ok");
+	CHECK(closed(app));
+	project = app.call("project.get");
+	CHECK(project.at("frameRate") == "25");
+	CHECK(project.at("startTime") == 3602.0);
+	CHECK(project.at("length") == 360.0);
 }
 
 TEST_CASE("the status line's record format shows the project's record bit depth", "[ui]")

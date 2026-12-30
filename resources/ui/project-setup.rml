@@ -199,21 +199,37 @@
 			select:SetClass("unsupported", rate ~= nil and not rateSupported(rate))
 		end
 
-		-- A new frame rate keeps the start and length times: their timecode labels follow the rate (p. 1529).
+		-- A new frame rate keeps the start and length times: their timecode labels follow the rate (p. 1529). Only the
+		-- fields show a typed time; setup.start and setup.length keep the project's own times at the new rate, so that
+		-- changes() still sees a typed field. shown and typed remember what each field last showed and the time it was
+		-- typed at, so that neither an unedited nor a typed field drifts when the rate changes several times.
 		function setup.frameRateChanged(document)
 			local frameRate = valueOf(document, "setup-frame-rate")
 			if frameRate == setup.frameRate then
 				return
 			end
-			for _, entry in ipairs{{"setup-start", "start"}, {"setup-length", "length"}} do
-				local field = document:GetElementById(entry[1])
+			for _, entry in ipairs{{"setup-start", "start", "startTime"}, {"setup-length", "length", "length"}} do
+				local id = entry[1]
+				local field = document:GetElementById(id)
 				if field ~= nil then
-					local seconds = gnubase.ui.parseTimecode{text = valueOf(document, entry[1]),
-						frameRate = setup.frameRate}.seconds
-					if seconds ~= nil then
-						local label = timecode(seconds, frameRate)
-						field:SetAttribute("value", label)
-						setup[entry[2]] = label
+					local projectLabel = timecode(setup.project[entry[3]], frameRate)
+					setup[entry[2]] = projectLabel
+					local typed = valueOf(document, id)
+					local seconds = typed == setup.shown[id] and setup.typed[id] or nil
+					if seconds == nil and typed == setup.shown[id] then
+						setup.typed[id] = nil
+						field:SetAttribute("value", projectLabel)
+						setup.shown[id] = projectLabel
+					else
+						if seconds == nil then
+							seconds = gnubase.ui.parseTimecode{text = typed, frameRate = setup.frameRate}.seconds
+						end
+						if seconds ~= nil then
+							setup.typed[id] = seconds
+							local label = timecode(seconds, frameRate)
+							field:SetAttribute("value", label)
+							setup.shown[id] = label
+						end
 					end
 				end
 			end
@@ -227,6 +243,8 @@
 			setup.frameRate = project.frameRate
 			setup.start = timecode(project.startTime, project.frameRate)
 			setup.length = timecode(project.length, project.frameRate)
+			setup.shown = {["setup-start"] = setup.start, ["setup-length"] = setup.length}
+			setup.typed = {}
 			local device = gnubase.audio.get().device
 			setup.deviceRates = nil
 			if device ~= nil and not device.externallyClocked and type(device.sampleRates) == "table" then
@@ -301,11 +319,17 @@
 			setup.frameRate = project.frameRate
 			setup.start, setup.length = now["setup-start"], now["setup-length"]
 			for id, value in pairs(now) do
-				if value ~= before[id] and value ~= valueOf(document, id) then
-					document:GetElementById(id):SetAttribute("value", value)
-					if valueOf(document, id) ~= value then
-						setup.load(document) -- a value its list lacks
-						return
+				if value ~= before[id] then
+					if value ~= valueOf(document, id) then
+						document:GetElementById(id):SetAttribute("value", value)
+						if valueOf(document, id) ~= value then
+							setup.load(document) -- a value its list lacks
+							return
+						end
+					end
+					if setup.shown[id] ~= nil then
+						setup.shown[id] = value
+						setup.typed[id] = nil
 					end
 				end
 			end
@@ -344,9 +368,13 @@
 			local lengthLabel = gnubase.ui.translate{id="projectSetup.length"}
 			for _, entry in ipairs{{"setup-start", "startTime", startLabel, setup.start},
 				{"setup-length", "length", lengthLabel, setup.length}} do
-				local typed = valueOf(document, entry[1])
+				local typedId = entry[1]
+				local typed = valueOf(document, typedId)
 				if typed ~= entry[4] then
-					local seconds = gnubase.ui.parseTimecode{text = typed, frameRate = frameRate}.seconds
+					local seconds = typed == setup.shown[typedId] and setup.typed[typedId] or nil
+					if seconds == nil then
+						seconds = gnubase.ui.parseTimecode{text = typed, frameRate = frameRate}.seconds
+					end
 					if seconds == nil then
 						errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.timecodeInvalid",
 							arguments={field = entry[3], example = entry[4]}}

@@ -80,13 +80,14 @@ device that uses `outputDevice`, `offsetMs` and `colorSpace` and the color space
 `video.frameRateFromVideo` is the query behind Get Frame Rate from Video: it returns the frame rate name that
 `video.adoptFrameRate` would set, without changing the project, and refuses the same videos. The Studio Setup dialog's
 Video Player page (reference manual pp. 1531–1532, [studio-setup.md](studio-setup.md)) edits these settings: its Device
-and Format rows show the always active Onscreen Window with its fixed format, and the page sets the Color Space, the
-Offset in milliseconds, Show Timecode, Position and Video Files Color Space. Apply and OK send what changed with
+and Format rows show the Onscreen Window with its fixed format, Active is checked and disabled, and the page sets Color
+Space, Offset (ms), Show Timecode, Position and Video Files Color Space. Apply and OK send what changed with
 `video.set`, Cancel drops it, and in the settings window the page applies and follows the settings. The Project Setup
 dialog's Get Frame Rate from Video button (p. 1529, [project-setup.md](project-setup.md)) asks
 `video.frameRateFromVideo` for the upper video track's first video file's rate, picks it in the Frame Rate list and
-relabels the project start and length at that rate, keeping their times; OK sends the new rate with `project.set` as one
-undo step and Cancel drops it, and a project without a video event or a variable-rate video shows the engine's message.
+relabels the project start and length at that rate, keeping their times; OK sends the new rate, and a typed start or
+length, with `project.set` as one undo step and Cancel drops it, and a project without a video event or a variable-rate
+video shows the engine's message.
 
 ## The video player window
 
@@ -153,8 +154,9 @@ exporting video tracks (pp. 201, 205). Track versions for video tracks come late
   their events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
 - `tests/studiosetup_tests.cpp`: the Video Player page's settings and their refusals, read and changed through
   `video.get` and `video.set`.
-- `tests/projectsetup_tests.cpp`: the Get Frame Rate from Video button, its message without a video event, its relabeled
-  start time, OK applying the rate in one undo step and Cancel dropping it.
+- `tests/projectsetup_tests.cpp`: the Get Frame Rate from Video button, its user-facing message without a video event,
+  its relabeled start time, a typed start and length kept through the button and the frame rate list, OK applying the
+  rate in one undo step and Cancel dropping it.
 - `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window and its F8 key, Video Follows
   Editing's check mark, the no-picture message, the timecode hidden without Show Timecode and visible in the chosen
   corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the

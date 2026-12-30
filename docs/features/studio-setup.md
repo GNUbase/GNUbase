@@ -18,9 +18,9 @@ MCP and Lua scripts can do all it does.
     (`audio.setProcessing`) and Anticipative Processing, off or a level with its latency (the user setting
     `audio.prefetch`, [prefetch.md](prefetch.md)).
   - *Video Player* (#198, reference manual pp. 1531–1532, [video.md](video.md)): the video output device and settings
-    from `video.get` and `video.set`: the Device and Format rows show the always active Onscreen Window and its fixed
-    format, and Color Space, Offset in milliseconds, Show Timecode, Position and Video Files Color Space are edited
-    with Apply and OK, while Cancel drops them and the settings window applies and follows them.
+    from `video.get` and `video.set`: the Device and Format rows show the Onscreen Window and its fixed format, Active
+    is checked and disabled, and Color Space, Offset (ms), Show Timecode, Position and Video Files Color Space are
+    edited with Apply and OK, while Cancel drops them and the settings window applies and follows them.
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
     none; Open Config App for a CoreAudio device, [coreaudio.md](coreaudio.md)), the latencies, the sample rate, buffer
     size and clock source the driver offers, Externally Clocked (`externallyClocked`,

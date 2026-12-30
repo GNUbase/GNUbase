@@ -3633,7 +3633,7 @@
 	"studioSetup.videoFilesColorSpace": "Video Files Color Space",
 	"studioSetup.videoFormat": "Format",
 	"studioSetup.videoFormatFixed": "Fixed",
-	"studioSetup.videoOffset": "Offset",
+	"studioSetup.videoOffset": "Offset (ms)",
 	"studioSetup.videoOffsetInvalid": "Offset must be a number from -10000 to 10000 ms",
 	"studioSetup.videoPositionBottomLeft": "Bottom Left",
 	"studioSetup.videoPositionBottomRight": "Bottom Right",

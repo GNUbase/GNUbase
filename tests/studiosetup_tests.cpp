@@ -309,6 +309,7 @@ TEST_CASE("the studio setup dialog's Video Player page changes the video setting
 	click(app, "#devices-video");
 	CHECK(element(app, "#page-video").at("visible") == true);
 	CHECK_THAT(element(app, "#page-video").at("text").get<std::string>(), ContainsSubstring("Onscreen Window"));
+	CHECK_THAT(element(app, "#page-video").at("text").get<std::string>(), ContainsSubstring("Offset (ms)"));
 	CHECK(element(app, "#video-color-space").at("value") == "auto");
 	CHECK(element(app, "#video-offset").at("value") == "0");
 	CHECK(element(app, "#video-active").at("attributes").contains("checked"));

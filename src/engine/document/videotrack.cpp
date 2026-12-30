@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -33,6 +35,16 @@ namespace gnubase::engine
 		std::string idText(ObjectId id)
 		{
 			return std::to_string(id);
+		}
+
+		// A frame rate in the shortest form: 20, 20.5.
+		std::string fpsText(double framesPerSecond)
+		{
+			std::ostringstream text;
+			text.imbue(std::locale::classic());
+			text.precision(9);
+			text << framesPerSecond;
+			return text.str();
 		}
 
 		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
@@ -274,7 +286,7 @@ namespace gnubase::engine
 			if (parameters.contains("media"))
 			{
 				const auto id = parameters.at("media").get<ObjectId>();
-				require(project.media.count(id) != 0, "no media file " + idText(id));
+				require(project.media.count(id) != 0, "the project has no such media file");
 				return id;
 			}
 			ObjectId found = 0;
@@ -283,7 +295,7 @@ namespace gnubase::engine
 					if (found == 0)
 						found = event->media;
 			if (found == 0)
-				throw CommandError("give media, or add a video event first: the project has no video event");
+				throw CommandError("the project has no video event to take a frame rate from");
 			return found;
 		}
 
@@ -293,15 +305,11 @@ namespace gnubase::engine
 		{
 			const ObjectId mediaId = mediaForFrameRate(project, parameters);
 			const VideoStream& video = videoOf(project, mediaId);
-			require(!video.variableFrameRate,
-				"media file " + idText(mediaId) +
-					" has a variable frame rate, which video.adoptFrameRate does not "
-					"support");
+			require(!video.variableFrameRate, "the video has a variable frame rate, which a project can't follow");
 			const double fps = video.framesPerSecond;
 			const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
 			if (!rate.has_value())
-				throw CommandError("the video's frame rate " + std::to_string(fps) +
-					" is none of the supported ones (reference manual p. 1527)");
+				throw CommandError("a project can't run at the video's frame rate of " + fpsText(fps) + " fps");
 			return *rate;
 		}
 	}

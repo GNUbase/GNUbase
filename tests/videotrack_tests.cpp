@@ -525,7 +525,7 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 	const test::TempDir dir;
 	CHECK(run(client, "project.get").at("frameRate") == "25");
 	// No video event yet: refused.
-	CHECK_THAT(reject(client, "video.adoptFrameRate"), ContainsSubstring("no video event"));
+	CHECK(reject(client, "video.adoptFrameRate") == "the project has no video event to take a frame rate from");
 
 	const auto mp4 = dir.path() / "pulldown.mp4";
 	test::writeBytes(mp4, test::makeMp4(640, 480, 30000, 1001, 3000));
@@ -547,8 +547,8 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 	const ObjectId oddMedia = idOf(
 		run(client, "media.add", {{"path", odd.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
 			.at("media"));
-	CHECK_THAT(
-		reject(client, "video.adoptFrameRate", {{"media", oddMedia}}), ContainsSubstring("none of the supported"));
+	CHECK(reject(client, "video.adoptFrameRate", {{"media", oddMedia}}) ==
+		"a project can't run at the video's frame rate of 20 fps");
 
 	// A 30 fps file whose frame durations round to 33 and 34 ticks is 30 fps, not the first frame's rate.
 	const auto rounded = dir.path() / "rounded.mp4";
@@ -560,8 +560,8 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 	const auto variable = dir.path() / "variable.mp4";
 	test::writeBytes(variable, test::makeMp4Runs(640, 480, 1000, {{20, 25}, {10, 50}}));
 	const ObjectId variableMedia = idOf(run(client, "media.add", {{"path", variable.u8string()}}).at("media"));
-	CHECK_THAT(
-		reject(client, "video.adoptFrameRate", {{"media", variableMedia}}), ContainsSubstring("variable frame rate"));
+	CHECK(reject(client, "video.adoptFrameRate", {{"media", variableMedia}}) ==
+		"the video has a variable frame rate, which a project can't follow");
 	eventNames(listener);
 }
 
@@ -572,7 +572,7 @@ TEST_CASE(
 	Client client(engine);
 	Client listener(engine);
 	const test::TempDir dir;
-	CHECK_THAT(reject(client, "video.frameRateFromVideo"), ContainsSubstring("no video event"));
+	CHECK(reject(client, "video.frameRateFromVideo") == "the project has no video event to take a frame rate from");
 
 	const auto upperMp4 = dir.path() / "thirty.mp4";
 	test::writeBytes(upperMp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
@@ -598,13 +598,13 @@ TEST_CASE(
 	const auto odd = dir.path() / "odd.mp4";
 	test::writeBytes(odd, test::makeMp4(640, 480, 1000, 50, 100)); // 20 fps
 	const ObjectId oddMedia = idOf(run(client, "media.add", {{"path", odd.u8string()}}).at("media"));
-	CHECK_THAT(
-		reject(client, "video.frameRateFromVideo", {{"media", oddMedia}}), ContainsSubstring("none of the supported"));
+	CHECK(reject(client, "video.frameRateFromVideo", {{"media", oddMedia}}) ==
+		"a project can't run at the video's frame rate of 20 fps");
 	const auto variable = dir.path() / "variable.mp4";
 	test::writeBytes(variable, test::makeMp4Runs(640, 480, 1000, {{20, 25}, {10, 50}}));
 	const ObjectId variableMedia = idOf(run(client, "media.add", {{"path", variable.u8string()}}).at("media"));
-	CHECK_THAT(reject(client, "video.frameRateFromVideo", {{"media", variableMedia}}),
-		ContainsSubstring("variable frame rate"));
+	CHECK(reject(client, "video.frameRateFromVideo", {{"media", variableMedia}}) ==
+		"the video has a variable frame rate, which a project can't follow");
 }
 
 TEST_CASE("removing a video track removes its events, and empty tracks include video tracks", "[unit]")
