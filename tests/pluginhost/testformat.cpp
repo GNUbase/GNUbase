@@ -29,6 +29,10 @@
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #endif
+#ifdef __linux__
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
 
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
 // plugin's name for this library, so all of them link into one program.
@@ -1649,6 +1653,105 @@ namespace gnubase::testformat
 			EventList& m_events;
 		};
 
+#ifdef __linux__
+		// An editor's X11 window, as plugins make them: over a connection to the X server of its own, whose file
+		// descriptor the host watches. It paints an orange area with a blue square in its bottom right corner, once the
+		// host says that the server asked for that. A parent makes it a view in that window; without one it is a
+		// floating editor's own, where no monitor shows it.
+		class X11View
+		{
+		public:
+			X11View(const WindowHandle& parent, const std::string& title, uint32_t width, uint32_t height,
+				HostFileDescriptors* host)
+				: m_display(XOpenDisplay(nullptr)), m_host(host), m_width(width), m_height(height)
+			{
+				if (m_display == nullptr)
+					return; // the host has no frames either then
+				XSetWindowAttributes attributes = {};
+				attributes.event_mask = ExposureMask;
+				attributes.override_redirect = True;
+				const bool floating = parent.handle == 0;
+				const int position = floating ? -32000 : 0;
+				m_window = XCreateWindow(m_display,
+					floating ? DefaultRootWindow(m_display) : static_cast<Window>(parent.handle), position, position,
+					width, height, 0, CopyFromParent, InputOutput, nullptr, CWEventMask | CWOverrideRedirect,
+					&attributes);
+				XStoreName(m_display, m_window, title.c_str());
+				if (!floating)
+					XMapWindow(m_display, m_window);
+				XFlush(m_display);
+				if (m_host != nullptr)
+					m_host->registerFileDescriptor(ConnectionNumber(m_display), FileDescriptorRead);
+			}
+			~X11View()
+			{
+				if (m_display == nullptr)
+					return;
+				if (m_host != nullptr)
+					m_host->unregisterFileDescriptor(ConnectionNumber(m_display));
+				XCloseDisplay(m_display); // and with it the window
+			}
+			X11View(const X11View&) = delete;
+			X11View& operator=(const X11View&) = delete;
+			X11View(X11View&&) = delete;
+			X11View& operator=(X11View&&) = delete;
+
+			void resize(uint32_t width, uint32_t height)
+			{
+				if (m_display == nullptr)
+					return;
+				m_width = width;
+				m_height = height;
+				XResizeWindow(m_display, m_window, width, height);
+				XFlush(m_display);
+			}
+
+			void setOwner(const WindowHandle& owner)
+			{
+				if (m_display == nullptr)
+					return;
+				XSetTransientForHint(m_display, m_window, static_cast<Window>(owner.handle));
+				XFlush(m_display);
+			}
+
+			void show(bool shown)
+			{
+				if (m_display == nullptr)
+					return;
+				if (shown)
+					XMapWindow(m_display, m_window);
+				else
+					XUnmapWindow(m_display, m_window);
+				XSync(m_display, False);
+			}
+
+			void handleEvents()
+			{
+				while (m_display != nullptr && XPending(m_display) > 0)
+				{
+					XEvent event = {};
+					XNextEvent(m_display, &event);
+					if (event.type != Expose || event.xexpose.count != 0)
+						continue;
+					GC context = DefaultGC(m_display, DefaultScreen(m_display));
+					XSetForeground(m_display, context, 0xFF8000);
+					XFillRectangle(m_display, m_window, context, 0, 0, m_width, m_height);
+					XSetForeground(m_display, context, 0x0040FF);
+					XFillRectangle(m_display, m_window, context, static_cast<int>(m_width) - 32,
+						static_cast<int>(m_height) - 32, 32, 32);
+					XFlush(m_display);
+				}
+			}
+
+		private:
+			Display* m_display = nullptr;
+			Window m_window = None;
+			HostFileDescriptors* m_host = nullptr;
+			uint32_t m_width = 0;
+			uint32_t m_height = 0;
+		};
+#endif
+
 		// A test plugin as a plugin of the plugin API.
 		// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 		class TestPlugin final : public Plugin,
@@ -1671,6 +1774,7 @@ namespace gnubase::testformat
 								 public MenuPopup,
 								 public RemoteControls,
 								 public Gui,
+								 public FileDescriptors,
 								 public TrackInfoListener,
 								 private testplugins::Host
 		{
@@ -1789,7 +1893,7 @@ namespace gnubase::testformat
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
 					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
-					Gui, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
+					Gui, FileDescriptors, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -1976,7 +2080,17 @@ namespace gnubase::testformat
 				return {std::move(page)};
 			}
 
+			// FileDescriptors: the X11 view's connection.
+			void fileDescriptorReady(int /*fd*/, uint32_t /*flags*/) noexcept override
+			{
+#ifdef __linux__
+				if (m_x11View)
+					m_x11View->handleEvents();
+#endif
+			}
+
 			// Gui: a fake editor, so that the editor extension and the commands reach a plugin without any OS window.
+			// It has a real one on Windows, and on Linux where an X server runs.
 			bool guiIsApiSupported(WindowApi api, bool floating) const override
 			{
 				return api != WindowApi::Wayland || floating;
@@ -2018,6 +2132,10 @@ namespace gnubase::testformat
 					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
 				}
 #endif
+#ifdef __linux__
+				if (floating && api == WindowApi::X11)
+					m_x11View = makeX11View({});
+#endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
 				m_guiApi = api;
@@ -2043,6 +2161,9 @@ namespace gnubase::testformat
 				if (m_side != nullptr)
 					DestroyWindow(m_side);
 				m_side = nullptr;
+#endif
+#ifdef __linux__
+				m_x11View = nullptr;
 #endif
 			}
 
@@ -2088,6 +2209,10 @@ namespace gnubase::testformat
 #ifdef _WIN32
 				noteAwareness();
 #endif
+#ifdef __linux__
+				if (m_x11View)
+					m_x11View->resize(width, height);
+#endif
 				return true;
 			}
 
@@ -2122,11 +2247,19 @@ namespace gnubase::testformat
 					noteAwareness();
 				}
 #endif
+#ifdef __linux__
+				if (taken && parent.api == WindowApi::X11)
+					m_x11View = makeX11View(parent);
+#endif
 				return taken;
 			}
 
 			bool guiSetTransient(const WindowHandle& owner) override
 			{
+#ifdef __linux__
+				if (m_x11View && m_guiFloating && validWindow(owner))
+					m_x11View->setOwner(owner);
+#endif
 				return m_guiCreated && m_guiFloating && validWindow(owner);
 			}
 
@@ -2146,6 +2279,10 @@ namespace gnubase::testformat
 				if (m_guiCreated && m_guiFloating && m_view != nullptr)
 					ShowWindow(m_view, SW_SHOWNOACTIVATE);
 #endif
+#ifdef __linux__
+				if (m_x11View && m_guiFloating)
+					m_x11View->show(true);
+#endif
 				return m_guiCreated;
 			}
 
@@ -2154,6 +2291,10 @@ namespace gnubase::testformat
 #ifdef _WIN32
 				if (m_guiCreated && m_guiFloating && m_view != nullptr)
 					ShowWindow(m_view, SW_HIDE);
+#endif
+#ifdef __linux__
+				if (m_x11View && m_guiFloating)
+					m_x11View->show(false);
 #endif
 				return m_guiCreated;
 			}
@@ -2450,6 +2591,14 @@ namespace gnubase::testformat
 			}
 #endif
 
+#ifdef __linux__
+			std::unique_ptr<X11View> makeX11View(const WindowHandle& parent) const
+			{
+				return std::make_unique<X11View>(
+					parent, m_descriptor.name, m_guiWidth, m_guiHeight, plugin::extension<HostFileDescriptors>(m_host));
+			}
+#endif
+
 			// The value of one of test:editor's parameters; 0 for the other plugins.
 			double editorParam(uint32_t id) const
 			{
@@ -2573,6 +2722,9 @@ namespace gnubase::testformat
 			HWND m_view = nullptr;   // the editor's view, or a floating editor's top-level window
 			HWND m_side = nullptr;   // a window beside the editor, which stays top-level
 			bool m_viewMade = false; // the one that is made only once
+#endif
+#ifdef __linux__
+			std::unique_ptr<X11View> m_x11View; // the editor's view, or a floating editor's window
 #endif
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;

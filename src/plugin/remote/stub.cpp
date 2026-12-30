@@ -200,6 +200,8 @@ namespace gnubase::plugin::remote
 			m_floating->created();
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
+#elif defined(__linux__)
+		constexpr WindowApi own = WindowApi::X11;
 #else
 		constexpr WindowApi own = WindowApi::Win32;
 #endif
@@ -216,15 +218,23 @@ namespace gnubase::plugin::remote
 		if (m_frame && !m_framed)
 		{
 			// As late as this, so that the editor knows its scale before it gets its window, which has its size.
+			const bool resizable = gui.guiCanResize();
 			if (!m_docked)
-				m_frame->setResizable(gui.guiCanResize());
+				m_frame->setResizable(resizable);
 			fitFrame(gui);
 			if (!gui.guiSetParent(m_frame->window()))
 				return false;
 			m_framed = true;
+			// An LV2 editor, which is made in its parent, says it only now.
+			if (const bool now = gui.guiCanResize(); !m_docked && now != resizable)
+				m_frame->setResizable(now);
 		}
 		if (m_floating)
+		{
 			m_floating->beforeShow();
+			if (const WindowHandle owner = m_floating->owner(); owner.handle != 0)
+				static_cast<void>(gui.guiSetTransient(owner));
+		}
 		if (!gui.guiShow())
 			return false;
 		if (m_floating)
@@ -247,6 +257,29 @@ namespace gnubase::plugin::remote
 		gui.guiDestroy();
 		const std::shared_ptr<void> context = editorContext();
 		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(whole);
+	}
+
+	bool PluginStub::captureEditor(EditorImage& image)
+	{
+#ifdef __linux__
+		// Nothing makes an X11 view paint in this call: it learns from its file descriptor or a timer that it has to,
+		// and those wait for this thread. So a picture without anything in it is taken again for a while.
+		const auto deadline = std::chrono::steady_clock::now() + 1s;
+		do
+		{
+			serveTimers();
+			serveFileDescriptors();
+			if (!m_frame->capture(image))
+				return false;
+			for (size_t i = 0; i < image.pixels.size(); ++i)
+				if (i % 4 != 3 && image.pixels[i] != 0)
+					return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return true;
+#else
+		return m_frame->capture(image);
+#endif
 	}
 
 	void PluginStub::fitFrame(const Gui& gui)
@@ -817,7 +850,7 @@ namespace gnubase::plugin::remote
 				error = "the plugin's editor has no frame window to take a picture of";
 				return false;
 			}
-			if (!m_frame->capture(image))
+			if (!captureEditor(image))
 			{
 				error = "the plugin's editor is hidden or can't be captured";
 				return false;

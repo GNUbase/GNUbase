@@ -83,8 +83,7 @@ and the atoms the plugin sent. What it writes to a control port reaches the audi
 as an output event, with gestures from `ui:touch`; atoms go to the plugin's input port. Editors for other toolkits (Gtk,
 Qt) are not shown.
 
-The host process has no windows of its own on Linux yet (#69), so, as for a VST3 plugin there, `plugin.openEditor`
-reports that the editor can't be shown until it has.
+The parent is the plugin's frame window in its host process ([plugin-editor-windows.md](plugin-editor-windows.md#x11)).
 
 ## Tests
 

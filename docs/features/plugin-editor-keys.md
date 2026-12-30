@@ -30,6 +30,17 @@ the windows the plug-in makes on its main thread while it creates or shows the e
 straight to a window too, and forwards their unhandled keys. Keys of a window that a plug-in opens besides its editor
 stay there.
 
+## Finding them on X11
+
+The X server sends a key to the window with the focus if some program selects keys of that window, and otherwise to the
+nearest parent whose keys are selected. So the frame gets exactly the keys that the plug-in's view doesn't select, and
+passes them to Kuhbeat. A view that selects keys gets them all: X11 has no way for it to say which ones it didn't use.
+
+The scancode comes from the X server's keycode, which is Linux' own (evdev) plus 8, and the character is the first one
+on the key in the active layout, for Latin-1 and the keys whose symbol names a Unicode character. A key that repeats
+sends only presses. When the focus leaves the frame and its view, the keys that are down are released, as on Windows.
+Keys of floating editors stay in the plug-in.
+
 ## Across processes
 
 In a plug-in host process the stub keeps the keys in order, at most 64 until its next idle pass, and sends each as a
@@ -57,6 +68,9 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   sends on to that window with PostMessage or SendMessage, each once, with the activation and keys that Windows sends
   straight to the window. (`showing a floating editor again doesn't take another plugin's windows`): a window that
   another plugin of the host process opened meanwhile stays out when the editor shows again.
+- `tests/editorframesx11_tests.cpp` (`the keys an editor doesn't use reach the engine on X11`): keys that the view
+  doesn't select, with their characters, modifiers and repeats, the releases when another window gets the focus, and
+  that a view that selects keys keeps them.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
@@ -71,5 +85,4 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 
 ## Not yet
 
-- Finding the keys on macOS, where a key that travels the responder chain up to the frame is unused, and on Linux, whose
-  host process has no frames yet.
+- Finding the keys on macOS, where a key that travels the responder chain up to the frame is unused.
