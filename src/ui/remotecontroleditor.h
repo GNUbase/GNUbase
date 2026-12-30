@@ -108,7 +108,7 @@ namespace gnubase::ui
 		int m_page = 0;
 		int m_cell = 0;
 		uint64_t m_edits = 0; // how many changes the editor made since it read the layouts
-		int m_applying = 0;   // the Apply commands that the engine hasn't answered yet
+		int m_applying = 0;   // Applies whose answer is on its way
 		Subscription m_changed;
 	};
 }

@@ -27,8 +27,7 @@ the window `src/ui/remotecontroleditor.cpp`.
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
   Layout sends the copy with `remoteControlEditor.set`, so the window shows what the engine saved, and a change that
-  the user makes while that answer is on its way stays, as the window reads nothing for the
-  `remoteControlEditor.changed` of its own Apply. A set that the engine refuses, such as one for a slot that
+  the user makes while that answer is on its way stays. A set that the engine refuses, such as one for a slot that
   went, keeps the copy and the changes in it, and Apply on; its message stays in the status bar until the next action
   on the window, while a read that the engine refuses leaves nothing to show. The hardware types' names are the
   engine's, not the string table's.
@@ -79,8 +78,7 @@ the window `src/ui/remotecontroleditor.cpp`.
   does: Remote Control Editor in a slot's context menu opens it with the plug-in's factory layout (its first page of 8
   cells, its pages, the selected cell in the inspector, nothing to apply yet); assigning a parameter, a label and a
   control type to an empty cell and saving them with Apply Current Layout, and Apply on only while there are changes
-  to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply, and the factory layout staying
-  when it is chosen before the engine answered an Apply; the switches of a saved
+  to save; Remove All Assignments and Get Default Factory Layout, each saved by Apply; the switches of a saved
   layout's cell; another plug-in of the same channel in the window that is open; a knob and a switch of a parameter
   that the plug-in hides keeping their assignment as Not Available through a label and Apply; an Apply that the engine
   refuses keeping the changes and its message until the next action; the window of a slot that is chosen again

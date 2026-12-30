@@ -2,6 +2,7 @@
 #include "pluginhost/testformat.h"
 
 #include "plugin/extensions.h"
+#include "plugin/remote/stub.h"
 #include "plugins/common/testplugin.h"
 
 #include <algorithm>
@@ -61,6 +62,15 @@ namespace gnubase::testformat
 	namespace
 	{
 		using namespace plugin;
+
+		// The stub's audio connection, for test:flood: a plugin that scribbles over its host's memory asks nobody. An
+		// explicit instantiation may name a private member.
+		ipc::Connection& audioOf(remote::PluginStub& stub);
+		template <ipc::Connection remote::PluginStub::* Member> struct AudioAccess
+		{
+			friend ipc::Connection& audioOf(remote::PluginStub& stub) { return stub.*Member; }
+		};
+		template struct AudioAccess<&remote::PluginStub::m_audio>;
 
 		struct Entry
 		{
@@ -286,6 +296,55 @@ namespace gnubase::testformat
 			const auto start = std::chrono::steady_clock::now();
 			while (!condition() && std::chrono::steady_clock::now() - start < atMost)
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
+		// test:flood, only in this format (testformat.h).
+		constexpr uint32_t g_floodStallId = 1;
+		constexpr uint32_t g_floodId = 2;
+
+		class Flood final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Flood(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_floodStallId && value > 0.0)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id == g_floodId && value > 0.0)
+					m_host.floodAnswers();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				testplugins::ParamInfo stall;
+				stall.id = g_floodStallId;
+				stall.name = "Stall";
+				stall.maxValue = 10000.0;
+				stall.defaultValue = 0.0;
+				stall.unit = "ms";
+				testplugins::ParamInfo flood;
+				flood.id = g_floodId;
+				flood.name = "Flood";
+				flood.defaultValue = 0.0;
+				return {stall, flood};
+			}
+
+			testplugins::Host& m_host;
+		};
+
+		const testplugins::Descriptor& floodDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.flood", "GNUbase Test Flood",
+				"Writes late answers to its host's shared memory", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createFlood(testplugins::Host& host)
+		{
+			return std::make_unique<Flood>(host);
 		}
 
 		// test:touch, only in this format (testformat.h).
@@ -1523,6 +1582,7 @@ namespace gnubase::testformat
 			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
 				g_sidechainId, false, g_lowLatencyId},
 			Entry{"textstall", textStallDescriptor, createTextStall},
+			Entry{"flood", floodDescriptor, createFlood},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
 			Entry{"sidechainprobe", sideChainProbeDescriptor, createSideChainProbe, false, false, 0, 0, 0,
@@ -2541,6 +2601,22 @@ namespace gnubase::testformat
 			{
 				auto* menu = plugin::extension<HostContextMenu>(m_host);
 				return menu != nullptr && menu->performHostContextMenuAction(g_noParam, action);
+			}
+			void floodAnswers() override
+			{
+				auto* const stub = dynamic_cast<remote::PluginStub*>(&m_host);
+				if (stub == nullptr)
+					return; // not in a plugin host process
+				ipc::Connection& audio = audioOf(*stub);
+				const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+				while (audio.peerState() == ipc::PeerState::Attached && std::chrono::steady_clock::now() < end)
+				{
+					ipc::AudioBlock answer;
+					if (audio.beginBlock(answer))
+						audio.sendBlock(answer); // sequence number 0, before the engine's first
+					else
+						std::this_thread::yield();
+				}
 			}
 			void requestStateDirty() override
 			{
