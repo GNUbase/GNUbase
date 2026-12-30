@@ -678,7 +678,8 @@ namespace gnubase::engine
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
 	{
 		std::vector<Placed> events = placedEvents(snapshot, channel, treatMutedLikeDeleted);
-		std::sort(events.begin(), events.end(),
+		// Not std::sort: GCC 15 falsely reports its swap of two events without fades as reading uninitialized memory.
+		std::stable_sort(events.begin(), events.end(),
 			[](const Placed& a, const Placed& b)
 			{
 				return std::tie(a.event->front, a.event->rank, a.event->id) <

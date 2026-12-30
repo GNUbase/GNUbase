@@ -47,7 +47,8 @@ namespace gnubase::ipc
 	Connection::Connection(Connection&& other) noexcept
 		: m_memory(std::move(other.m_memory)), m_side(other.m_side), m_config(other.m_config), m_layout(other.m_layout),
 		  m_lanes(std::move(other.m_lanes)), m_engineProcess(std::move(other.m_engineProcess)),
-		  m_corrupt(other.m_corrupt), m_attached(std::exchange(other.m_attached, false))
+		  m_awaited(other.m_awaited), m_lateAnswers(other.m_lateAnswers), m_corrupt(other.m_corrupt),
+		  m_attached(std::exchange(other.m_attached, false))
 	{
 	}
 
@@ -62,6 +63,8 @@ namespace gnubase::ipc
 			m_layout = other.m_layout;
 			m_lanes = std::move(other.m_lanes);
 			m_engineProcess = std::move(other.m_engineProcess);
+			m_awaited = other.m_awaited;
+			m_lateAnswers = other.m_lateAnswers;
 			m_corrupt = other.m_corrupt;
 			m_attached = std::exchange(other.m_attached, false);
 		}
@@ -235,7 +238,8 @@ namespace gnubase::ipc
 			return blocks.corrupt() ? ReadStatus::Corrupt : ReadStatus::Empty;
 		BlockHeader header;
 		std::memcpy(&header, slot, sizeof(header));
-		if (header.frames > m_config.maxFrames || header.channels > m_config.maxChannels)
+		if (header.frames > m_config.maxFrames || header.channels > m_config.maxChannels ||
+			header.eventCount > maxBlockEvents())
 		{
 			m_corrupt = true;
 			return ReadStatus::Corrupt;
@@ -282,8 +286,10 @@ namespace gnubase::ipc
 			const auto behind = static_cast<int64_t>(sequence - header.sequence);
 			if (behind == 0)
 				return true;
-			if (behind < 0 || !dropEvents(header.eventCount))
-				m_corrupt = true; // an answer to a block not sent yet, or events missing
+			// An answer to a block not sent yet, more late ones than there can be, or events missing.
+			if (behind < 0 || ++m_lateAnswers > m_config.blockSlots || header.eventCount > maxBlockEvents() ||
+				!dropEvents(header.eventCount))
+				m_corrupt = true;
 			else
 				blocks.endRead(); // a late answer
 		}
@@ -338,6 +344,8 @@ namespace gnubase::ipc
 
 	WaitResult Connection::waitForAnswer(uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
 	{
+		if (sequence != std::exchange(m_awaited, sequence))
+			m_lateAnswers = 0;
 		return waitFor(incoming().audioBell, [this, sequence] { return answerReady(sequence); }, timeout);
 	}
 
