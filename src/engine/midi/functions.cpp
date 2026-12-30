@@ -1466,8 +1466,8 @@ namespace gnubase::engine::midi
 						if (played[note - 1].from == nullptr && index < notes.size())
 							played[note - 1].from = notes[index].from;
 					}
-					else if (event.type == Type::NoteExpression && note != 0 &&
-						(event.parameter < g_expressionNames.size() || isPluginExpression(event.parameter)))
+					else if (event.type == Type::NoteExpression && note != 0 && event.parameter != g_sourceTag &&
+						isValidExpression(event.parameter))
 					{
 						played[note - 1].expressions.push_back(
 							{event.parameter, project.tempo.toTicks(sample, project.sampleRate), event.parameterValue});

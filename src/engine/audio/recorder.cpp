@@ -217,7 +217,8 @@ namespace gnubase::engine
 		if (event.type == EventType::NoteExpression)
 		{
 			Sounding& sounding = m_sounding[(size_t{channel} * 128) + (event.key % 128U)];
-			if (sounding.position >= 0 && isValidExpression(event.parameter))
+			if (sounding.position >= 0 && event.parameter != MidiSequencer::g_latchReset &&
+				isValidExpression(event.parameter))
 				sounding.expressions.push_back({{"type", expressionTypeName(event.parameter)}, {"position", position},
 					{"value", event.parameterValue}});
 			return;
@@ -284,7 +285,7 @@ namespace gnubase::engine
 	{
 		m_last = std::max(m_last, position);
 		Json point = {{"position", position}, {"take", m_take}};
-		if (isValidExpression(event.parameter))
+		if (event.parameter != MidiSequencer::g_latchReset && isValidExpression(event.parameter))
 		{
 			point["type"] = expressionTypeName(event.parameter);
 			point["value"] = event.parameterValue;
