@@ -1747,6 +1747,7 @@
 	"mixer.sendPanning": "Send Panning",
 	"mixer.sendRightPan": "Send Right Pan",
 	"mixer.sideChain": "{name} Side-Chain",
+	"mixer.sideChainInput": "{name} Side-Chain: {input}",
 	"mixer.silence": "-inf",
 	"mixer.solo": "Solo",
 	"mixer.summingMode": "Direct Routing: Summing Mode",

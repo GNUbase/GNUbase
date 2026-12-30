@@ -331,8 +331,15 @@
 			showFavorites()
 		end
 
+		-- Where a channel plays, as ui.connectionOutputs' values: "id", or "id:input" for another side-chain input of a
+		-- plugin than its first (#74).
+		local function outputChoice(channel)
+			local input = channel.outputSideChainInput
+			return tostring(channel.output) .. (input and ":" .. tostring(input) or "")
+		end
+
 		local function routeKey(channel)
-			local links = {channel.input, channel.output, channel.format}
+			local links = {channel.input, outputChoice(channel), channel.format}
 			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
 			return table.concat(links, ",")
 		end
@@ -341,7 +348,7 @@
 			local channel = dialog.channels[track.channel]
 			local options = {}
 			for _, choice in ipairs(dialog.outputs[tostring(channel.id)] or {}) do
-				options[#options + 1] = option(choice.value, choice.text, tonumber(choice.value) == channel.output,
+				options[#options + 1] = option(choice.value, choice.text, choice.value == outputChoice(channel),
 					choice.userData)
 			end
 			local add = channel.channels > 2 and ('<button class="group-add-child" ' ..
@@ -616,10 +623,15 @@
 
 		function dialog.output(id, element)
 			if dialog.updating then return end
-			local output = tonumber(element:GetAttribute("value"))
+			local choice = tostring(element:GetAttribute("value") or "")
+			local output, input = choice:match("^(%d+):?(%d*)$")
 			local channel = dialog.channels[id]
-			if output and output ~= channel.output then
-				if call(gnubase.channel.set, {channel = id, output = output}) then channel.output = output end
+			if output and choice ~= outputChoice(channel) then
+				local route = {channel = id, output = math.tointeger(tonumber(output)),
+					outputSideChainInput = math.tointeger(tonumber(input))}
+				if call(gnubase.channel.set, route) then
+					channel.output, channel.outputSideChainInput = route.output, route.outputSideChainInput
+				end
 			end
 		end
 

@@ -41,7 +41,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
 - **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
-  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id. With
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id, and
+  `sideChainInput` (`outputSideChainInput` for the output) chooses one of several inputs, the first by default. With
   its output there, a channel plays completely through the plugin and isn't heard dry
   ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
@@ -259,9 +260,10 @@ the same engine commands and open Add Effect Track to Send in the floating windo
 add no project undo steps. See [docking.md](docking.md).
 
 The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
-Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with a side-chain source
-or a route already, as in the reference, where side-chaining is activated on the plugin first (p. 559). Those on
-channels whose audio would come back are left out.
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with Side-Chaining
+switched on, and those with a side-chain source or a route already, as in the reference, where side-chaining is
+activated on the plugin first (p. 559). A loaded plugin with several side-chain inputs has an entry for each, "Track /
+Plugin Side-Chain: Input". Those on channels whose audio would come back are left out.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when

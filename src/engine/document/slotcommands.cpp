@@ -459,20 +459,22 @@ namespace gnubase::engine
 			{
 				if (channel.format == ChannelFormat::None)
 					continue;
-				const auto add = [&routes, sourceId = id](const char* type, size_t index, bool enabled)
+				const auto add = [&routes, sourceId = id](const char* type, uint32_t input, size_t index, bool enabled)
 				{
-					routes.push_back(
-						{{"type", type}, {"input", 0}, {"channel", sourceId}, {"index", index}, {"enabled", enabled}});
+					routes.push_back({{"type", type}, {"input", input}, {"channel", sourceId}, {"index", index},
+						{"enabled", enabled}});
 				};
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
 				if (channel.output == slot)
-					add("output", 0, (channel.directRouting.actives & 1u) != 0);
+					add("output", inputs[0], 0, (channel.directRouting.actives & 1u) != 0);
 				for (size_t i = 0; i < channel.directRouting.destinations.size(); ++i)
 					if (channel.directRouting.destinations[i] == slot)
-						add("directRoute", i + 1, (channel.directRouting.actives & (1u << (i + 1))) != 0);
+						add("directRoute", inputs[i + 1], i + 1,
+							(channel.directRouting.actives & (1u << (i + 1))) != 0);
 				for (size_t i = 0; i < channel.sends.size(); ++i)
 					if (const Send& send = channel.sends[i]; send.destination == slot)
 					{
-						add("send", i, send.on);
+						add("send", send.sideChainInput, i, send.on);
 						routes.back().update({{"level", send.level}, {"preFader", send.preFader}});
 					}
 			}
@@ -1434,7 +1436,9 @@ namespace gnubase::engine
 				"Describes the side-chain routing of an insert or hosted instrument (use its channel id as slot). "
 				"Inputs are in side-chain order and empty while the plugin isn't loaded. Routes include every "
 				"configured source, output, direct route and send, with zero-based input and source or routing index. "
-				"Output, direct route and send connections go to input 0; output is direct routing slot 0. "
+				"Output is direct routing slot 0; channel.set's sideChainInput gives the input that an output, a "
+				"direct "
+				"route or a send goes to. "
 				"The enabled field gives the plugin's side-chain switch, or whether any route is configured when "
 				"no explicit switch was saved. Each route also has its own enabled state, independent of the switch.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),

@@ -868,6 +868,9 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// Emits plugin.sideChainInputsChanged if the slots' plugins with several side-chain inputs aren't those of the
+		// last call, or have others (#74). announceSlots calls it.
+		void announceSideChainInputs(CommandContext* context);
 		// Emits plugin.problemsChanged if other plugins couldn't be loaded than at the last call, or if the engine has
 		// tried all plugins now. announceSlots calls it.
 		void announceProblems(CommandContext* context);
@@ -1221,11 +1224,12 @@ namespace gnubase::engine
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
 		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
-		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
-		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
-		Json m_problems = Json::array();                // pluginProblems' plugins as announced last
-		bool m_scanningPlugins = false;                 // whether a plugin scan ran at the last pluginsFound
-		bool m_problemsSettled = false; // what clients know: false since pluginProblems wasn't settled at some time
+		std::map<ObjectId, std::string> m_slotStatuses;                 // as announced last
+		std::map<ObjectId, std::vector<std::string>> m_sideChainInputs; // their names, as announced last
+		bool m_slotsHadDevice = false;   // whether a device was open when they were announced last
+		Json m_problems = Json::array(); // pluginProblems' plugins as announced last
+		bool m_scanningPlugins = false;  // whether a plugin scan ran at the last pluginsFound
+		bool m_problemsSettled = false;  // what clients know: false since pluginProblems wasn't settled at some time
 		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
 		struct PluginPresetKey
 		{
