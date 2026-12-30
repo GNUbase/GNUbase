@@ -103,7 +103,8 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label" data-i18n="trackControls.control.volume"/>)"
-			R"(<valuefield control="volume" data-i18n-help="help.trackControl.volume" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
+			R"(<valuefield control="volume" data-i18n-user="" data-i18n-help="help.trackControl.volume" scale="volume")
+			R"( min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label" data-i18n="trackControls.control.pan"/>)"
 			R"(<valuefield control="pan" data-i18n-help="help.trackControl.pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
 			// A MIDI track's own (p. 176): what it sends as MIDI volume and pan.
@@ -114,7 +115,8 @@ namespace gnubase::ui
 			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
 			R"( data-i18n-title="trackControls.control.midiPan"/></div>)"
 			R"(<div class="inspector-row" row="delay"><span class="inspector-label" data-i18n="inspector.delay"/>)"
-			R"(<valuefield control="delay" min="-2000" max="2000" default="0" step="1" decimals="2" unit="ms"/>)"
+			R"(<valuefield control="delay" data-i18n-user="" min="-2000" max="2000" default="0" step="1" decimals="2")
+			R"( unit="ms"/>)"
 			R"(</div>)"
 			// An audio track's extension (pp. 706-707, #185).
 			R"(<div class="inspector-row" row="extension" data-i18n-help="help.trackControl.extension")"
@@ -317,14 +319,6 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(label) + "</span>" + controls + "</div>";
 		}
 
-		// The same with a message that has arguments, which the table fills in before: the label is its text.
-		std::string localizedRow(const StringTable& strings, const std::string& name, const char* id,
-			const StringTable::Arguments& arguments, const std::string& controls)
-		{
-			return R"(<div class="inspector-row" row=")" + name + R"("><span class="inspector-label">)" +
-				Rml::StringUtilities::EncodeRml(strings.text(id, arguments)) + "</span>" + controls + "</div>";
-		}
-
 		std::string modifiersRml(const StringTable& strings)
 		{
 			std::string rml =
@@ -354,13 +348,13 @@ namespace gnubase::ui
 					select += R"(-target" title=")";
 					select += Rml::StringUtilities::EncodeRml(strings.text("inspector.target", {{"name", label}}));
 					select += R"("/>)";
-					rml += localizedRow(strings, name, random ? "inspector.randomTarget" : "inspector.rangeTarget",
-						{{"number", std::to_string(i + 1)}}, select);
-					// The range's two numbers have no label of their own.
-					rml += R"(<div class="inspector-row" row=")" + name + R"(-values">)" +
+					rml += row(name, label, select);
+					// The two numbers have no label of their own: the row keeps its empty label, so that they start in
+					// the column that every row shares (#3170).
+					rml += row(name + "-values", "",
 						integerField(name + "-minimum", low, 127, 0, strings.text("inspector.minimum")) +
-						integerField(name + "-maximum", low, 127, random ? 0 : 127, strings.text("inspector.maximum")) +
-						"</div>";
+							integerField(
+								name + "-maximum", low, 127, random ? 0 : 127, strings.text("inspector.maximum")));
 				}
 			return rml + "</div>";
 		}
@@ -841,14 +835,16 @@ namespace gnubase::ui
 			return R"(" title=")" + text + '"';
 		}
 
+		// Its unit's text comes from the table too, as the mixer's do, so that the field's readout reads as translated
+		// data with its tooltip audited.
 		std::string stripValueField(const std::string& param, const std::string& title, channelstrip::Range range,
-			double step, int decimals, const char* unit = "")
+			double step, int decimals, const std::string& unit = std::string())
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			return R"(<valuefield param=")" + param + stripTitle(title) + R"( min=")" + number(range.minimum) +
 				R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
 				number(step) + R"(" decimals=")" + std::to_string(decimals) + '"' +
-				(std::string(unit).empty() ? std::string() : R"( unit=")" + std::string(unit) + '"') + "/>";
+				(unit.empty() ? std::string() : R"( unit=")" + unit + '"') + "/>";
 		}
 
 		std::string stripToggle(
@@ -863,13 +859,6 @@ namespace gnubase::ui
 			return R"(<select param=")" + param + stripTitle(title) + R"(/>)";
 		}
 
-		// A toggle whose own text is the band's number, which needs no translating.
-		std::string stripToggleNumber(const std::string& param, const std::string& title, const std::string& number)
-		{
-			return R"(<button type="toggle" class="toggle" param=")" + param + stripTitle(title) + ">" + number +
-				"</button>";
-		}
-
 		std::string stripRow(const std::string& controls)
 		{
 			return R"(<div class="strip-row">)" + controls + "</div>";
@@ -882,16 +871,17 @@ namespace gnubase::ui
 			const auto text = [&strings](const char* id) { return Rml::StringUtilities::EncodeRml(strings.text(id)); };
 			if (section == "pre")
 				return R"(<button class="section-header" data-i18n="inspector.section.pre"/><div class="section-body">)" +
-					stripRow(stripValueField("pre.gain", text("mixer.preGain"), channelstrip::g_preGain, 0.1, 1, "dB") +
+					stripRow(stripValueField("pre.gain", text("mixer.preGain"), channelstrip::g_preGain, 0.1, 1,
+								 text("preferences.unitDb")) +
 						stripToggle("pre.phase", text("mixer.phase"), text("mixer.phaseSymbol"))) +
 					stripRow(stripToggle("pre.lowCut.on", text("mixer.lowCutOn"), text("mixer.lowCutShort")) +
 						stripSelect("pre.lowCut.slope", text("mixer.lowCutSlope")) +
 						stripValueField("pre.lowCut.frequency", text("mixer.lowCutFrequency"),
-							channelstrip::g_lowCutFrequency, 10.0, 0, "Hz")) +
+							channelstrip::g_lowCutFrequency, 10.0, 0, text("mixer.unitHz"))) +
 					stripRow(stripToggle("pre.highCut.on", text("mixer.highCutOn"), text("mixer.highCutShort")) +
 						stripSelect("pre.highCut.slope", text("mixer.highCutSlope")) +
 						stripValueField("pre.highCut.frequency", text("mixer.highCutFrequency"),
-							channelstrip::g_highCutFrequency, 10.0, 0, "Hz")) +
+							channelstrip::g_highCutFrequency, 10.0, 0, text("mixer.unitHz"))) +
 					"</div>";
 			if (section == "eq")
 			{
@@ -904,14 +894,14 @@ namespace gnubase::ui
 					// The band's own titles name it, as the mixer's knobs' do for the only band's settings they have.
 					const auto title = [&](const char* id)
 					{ return Rml::StringUtilities::EncodeRml(strings.text(id, {{"number", std::to_string(band)}})); };
-					std::string controls =
-						stripToggleNumber(path + "on", title("inspector.eqBandOn"), std::to_string(band));
+					// The band's own title names it, and the toggle's text is its number, which needs no translating.
+					std::string controls = stripToggle(path + "on", title("inspector.eqBandOn"), std::to_string(band));
 					if (band == 1 || band == 4)
 						controls += stripSelect(path + "type", title("inspector.eqBandType"));
 					controls += stripValueField(path + "frequency", title("inspector.eqBandFrequency"),
-						channelstrip::eqFrequency(band), 10.0, 0, "Hz");
-					controls += stripValueField(
-						path + "gain", title("inspector.eqBandGain"), channelstrip::g_eqGain, 0.1, 1, "dB");
+						channelstrip::eqFrequency(band), 10.0, 0, text("mixer.unitHz"));
+					controls += stripValueField(path + "gain", title("inspector.eqBandGain"), channelstrip::g_eqGain,
+						0.1, 1, text("preferences.unitDb"));
 					controls +=
 						stripValueField(path + "q", title("inspector.eqBandQ"), channelstrip::eqQ(band), 0.1, 2);
 					rml += stripRow(controls);
@@ -922,30 +912,30 @@ namespace gnubase::ui
 				return R"(<button class="section-header" data-i18n="inspector.section.strip"/><div class="section-body">)" +
 					stripRow(stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
 						stripValueField("strip.gate.threshold", text("inspector.gateThreshold"),
-							channelstrip::g_gateThreshold, 0.5, 1, "dB") +
-						stripValueField(
-							"strip.gate.range", text("inspector.gateRange"), channelstrip::g_gateRange, 0.5, 1, "dB") +
+							channelstrip::g_gateThreshold, 0.5, 1, text("preferences.unitDb")) +
+						stripValueField("strip.gate.range", text("inspector.gateRange"), channelstrip::g_gateRange, 0.5,
+							1, text("preferences.unitDb")) +
 						stripValueField("strip.gate.attack", text("inspector.gateAttack"), channelstrip::g_gateAttack,
-							0.01, 2, "ms") +
+							0.01, 2, text("preferences.unitMs")) +
 						stripValueField("strip.gate.release", text("inspector.gateRelease"),
-							channelstrip::g_gateRelease, 1.0, 0, "ms")) +
+							channelstrip::g_gateRelease, 1.0, 0, text("preferences.unitMs"))) +
 					stripRow(stripToggle(
 								 "strip.compressor.on", text("mixer.compressor"), text("mixer.compressorShort"), true) +
 						stripValueField("strip.compressor.threshold", text("inspector.compressorThreshold"),
-							channelstrip::g_compressorThreshold, 0.5, 1, "dB") +
+							channelstrip::g_compressorThreshold, 0.5, 1, text("preferences.unitDb")) +
 						stripValueField("strip.compressor.ratio", text("inspector.compressorRatio"),
 							channelstrip::g_compressorRatio, 0.1, 1) +
 						stripValueField("strip.compressor.attack", text("inspector.compressorAttack"),
-							channelstrip::g_compressorAttack, 0.1, 1, "ms") +
+							channelstrip::g_compressorAttack, 0.1, 1, text("preferences.unitMs")) +
 						stripValueField("strip.compressor.release", text("inspector.compressorRelease"),
-							channelstrip::g_compressorRelease, 1.0, 0, "ms") +
+							channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs")) +
 						stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
-							channelstrip::g_compressorMakeup, 0.1, 1, "dB")) +
+							channelstrip::g_compressorMakeup, 0.1, 1, text("preferences.unitDb"))) +
 					stripRow(stripToggle("strip.limiter.on", text("mixer.limiter"), text("mixer.limiterShort"), true) +
 						stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
-							channelstrip::g_limiterThreshold, 0.5, 1, "dB") +
+							channelstrip::g_limiterThreshold, 0.5, 1, text("preferences.unitDb")) +
 						stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
-							channelstrip::g_limiterRelease, 1.0, 0, "ms")) +
+							channelstrip::g_limiterRelease, 1.0, 0, text("preferences.unitMs"))) +
 					"</div>";
 			return {};
 		}
@@ -1122,7 +1112,8 @@ namespace gnubase::ui
 					.append(R"(on" data-i18n="controlRoom.on"/>)");
 				rml.append(R"(<button type="toggle" class="toggle text" control=")").append(prefix);
 				rml.append(R"(preFader" data-i18n-title="inspector.preFaderTip" data-i18n="mixer.preShort"/>)");
-				rml.append(R"(<valuefield control=")").append(prefix);
+				// Its readout is a number with its unit and it has no tooltip: data, not text to translate.
+				rml.append(R"(<valuefield data-i18n-user="" control=")").append(prefix);
 				rml += R"(level" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
 					   R"(</div></div>)";
 			}
@@ -1141,11 +1132,9 @@ namespace gnubase::ui
 			section->SetInnerRML(quickControlsRml(m_strings));
 		// The sections' and their controls' texts and help texts (#52, #1869), once every section has its body.
 		localize(root, m_strings);
-		// A value field's readout is a number with its unit, as "0.0 dB": data, not text to translate.
-		Rml::ElementList readouts;
-		root.QuerySelectorAll(readouts, "valuefield[unit]");
-		for (Rml::Element* readout : readouts)
-			readout->SetAttribute("data-i18n-user", "");
+		// A value field's readout is a number with its unit, as "0.0 dB": data, not text to translate. The fields that
+		// have no tooltip to audit, the volume, the delay and the sends' levels, are marked where they are built; the
+		// channel strip's show their tooltip and take their unit from the table.
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, "[control], [param], textarea");
 		for (Rml::Element* control : controls)
@@ -1638,6 +1627,7 @@ namespace gnubase::ui
 		if (const auto destination = destinationFormatOf(*m_project, m_channel))
 			state.destination = *destination;
 		state.stereo = m_channel.at("format").get<std::string>() == "stereo";
+		state.objectMode = objectSourceChannel(*m_project, m_channel.at("id").get<uint64_t>());
 		state.pan = m_binding.playing(m_channel, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(m_channel, "surround").at("surround")}}).surround;
@@ -1777,7 +1767,7 @@ namespace gnubase::ui
 		{
 			const std::string id = std::to_string(event.at("id").get<uint64_t>());
 			const std::string& name = names[id] = Rml::StringUtilities::EncodeRml(event.at("name").get<std::string>());
-			events.append(R"(<div class="arranger-row" data-i18n-user="" event=")").append(id);
+			events.append(R"(<div class="arranger-row" event=")").append(id);
 			events.append(R"("><button class="arranger-trigger" title=")")
 				.append(tooltip("inspector.trigger"))
 				.append(R"(")");
@@ -1790,7 +1780,7 @@ namespace gnubase::ui
 		for (size_t index = 0; index < steps.size(); ++index)
 		{
 			const std::string id = std::to_string(steps[index].at("event").get<uint64_t>());
-			chain.append(R"(<div class="arranger-row" data-i18n-user="" step=")").append(std::to_string(index));
+			chain.append(R"(<div class="arranger-row" step=")").append(std::to_string(index));
 			chain.append(R"("><button class="arranger-locate" title=")")
 				.append(tooltip("inspector.goToStep"))
 				.append(R"(")");
@@ -2167,6 +2157,7 @@ namespace gnubase::ui
 		available(
 			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
+		const bool audioTrack = channel != nullptr && type == "audio";
 		available("[section=modifiers]", noteTrack);
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
@@ -2190,10 +2181,11 @@ namespace gnubase::ui
 			else
 				button->RemoveAttribute("checked");
 		}
-		// Follow Chord Track (reference manual pp. 1338-1340), while the project has a chord track.
+		// Follow Chord Track (reference manual pp. 1338-1340), while the project has a chord track. Audio tracks follow
+		// only in Single Voice mode (p. 1340).
 		const Json chords = m_project->value("chords", Json::object());
-		available("[section=chords]", noteTrack && chords.value("track", 0) != 0);
-		if (noteTrack)
+		available("[section=chords]", (noteTrack || audioTrack) && chords.value("track", 0) != 0);
+		if (noteTrack || audioTrack)
 		{
 			Json follow = {
 				{"mode", "off"}, {"voice", "soprano"}, {"voicings", "chordTrack"}, {"master", 0}, {"liveInput", "off"}};
@@ -2207,12 +2199,15 @@ namespace gnubase::ui
 					widgets::fill(*select, options, value);
 			};
 			fill("followChords",
-				{{"off", m_strings.text("common.off")},
-					{"chordsAndScales", m_strings.text("chordTrack.chordsAndScales")},
-					{"chords", m_strings.text("chordTrack.chords")}, {"scales", m_strings.text("chordTrack.scales")},
-					{"rootNotes", m_strings.text("chordTrack.rootNotes")},
-					{"voicings", m_strings.text("chordTrack.voicings")},
-					{"singleVoice", m_strings.text("inspector.singleVoice")}},
+				audioTrack ? Options{{"off", m_strings.text("common.off")},
+								 {"singleVoice", m_strings.text("inspector.singleVoice")}}
+						   : Options{{"off", m_strings.text("common.off")},
+								 {"chordsAndScales", m_strings.text("chordTrack.chordsAndScales")},
+								 {"chords", m_strings.text("chordTrack.chords")},
+								 {"scales", m_strings.text("chordTrack.scales")},
+								 {"rootNotes", m_strings.text("chordTrack.rootNotes")},
+								 {"voicings", m_strings.text("chordTrack.voicings")},
+								 {"singleVoice", m_strings.text("inspector.singleVoice")}},
 				mode);
 			fill("followVoice",
 				{{"soprano", m_strings.text("eventColors.voiceSoprano")},
@@ -2240,6 +2235,7 @@ namespace gnubase::ui
 				follow.at("liveInput").get<std::string>());
 			available("[row=followVoice]", mode == "singleVoice");
 			available("[row=followMaster]", mode == "singleVoice");
+			available("[row=liveInput]", noteTrack);
 			available("[row=followVoicings]", mode == "voicings" || mode == "singleVoice");
 		}
 		// The chord track's settings.
@@ -2660,7 +2656,7 @@ namespace gnubase::ui
 			{
 				rml.append(id != nullptr
 						? R"(<div class="inspector-row"><span class="inspector-label">)"
-						: R"(<div class="inspector-row" data-i18n-user=""><span class="inspector-label">)");
+						: R"(<div class="inspector-row"><span class="inspector-label" data-i18n-user="">)");
 				rml.append(id != nullptr ? Rml::StringUtilities::EncodeRml(m_strings.text(id)) : label)
 					.append("</span>");
 				rml.append(content).append("</div>");

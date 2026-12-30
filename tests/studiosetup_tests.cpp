@@ -302,6 +302,55 @@ TEST_CASE("the studio setup dialog shows the audio and MIDI devices and changes 
 	CHECK(app.call("audio.ports").at("outputs")[3].at("visible") == true);
 }
 
+TEST_CASE("the studio setup dialog's Video Player page changes the video settings through the engine", "[ui]")
+{
+	test::UiApp app({900, 640});
+	openDialog(app);
+	click(app, "#devices-video");
+	CHECK(element(app, "#page-video").at("visible") == true);
+	CHECK_THAT(element(app, "#page-video").at("text").get<std::string>(), ContainsSubstring("Onscreen Window"));
+	CHECK_THAT(element(app, "#page-video").at("text").get<std::string>(), ContainsSubstring("Offset (ms)"));
+	CHECK(element(app, "#video-color-space").at("value") == "auto");
+	CHECK(element(app, "#video-offset").at("value") == "0");
+	CHECK(element(app, "#video-active").at("attributes").contains("checked"));
+	CHECK(element(app, "#video-active").at("attributes").contains("disabled"));
+	CHECK(!element(app, "#video-show-timecode").at("attributes").contains("checked"));
+	CHECK(element(app, "#video-timecode-position").at("value") == "bottomRight");
+	CHECK(element(app, "#video-files-color-space").at("value") == "auto");
+
+	// A bad offset is an error and sends no offset; the other changes apply.
+	type(app, "#video-offset", 0, "20000");
+	pick(app, "video-color-space", "P3D65 / Display P3");
+	click(app, "#apply");
+	CHECK_THAT(element(app, "#studio-setup-message").at("text").get<std::string>(), ContainsSubstring("Offset"));
+	CHECK(app.call("video.get").at("offsetMs") == 0.0);
+	CHECK(app.call("video.get").at("colorSpace") == "p3d65");
+	CHECK(element(app, "#video-offset").at("value") == "0");
+
+	// Cancel drops what changed.
+	pick(app, "video-files-color-space", "sRGB");
+	click(app, "#cancel");
+	CHECK(closed(app));
+	CHECK(app.call("video.get").at("filesColorSpace") == "auto");
+
+	// OK sends every changed setting.
+	openDialog(app);
+	click(app, "#devices-video");
+	pick(app, "video-color-space", "sRGB");
+	type(app, "#video-offset", 0, "-12.5");
+	click(app, "#video-show-timecode");
+	pick(app, "video-timecode-position", "Top Left");
+	pick(app, "video-files-color-space", "No Color Space");
+	click(app, "#ok");
+	CHECK(closed(app));
+	const Json settings = app.call("video.get");
+	CHECK(settings.at("colorSpace") == "srgb");
+	CHECK(settings.at("offsetMs") == -12.5);
+	CHECK(settings.at("showTimecode") == true);
+	CHECK(settings.at("timecodePosition") == "topLeft");
+	CHECK(settings.at("filesColorSpace") == "none");
+}
+
 TEST_CASE("the studio setup dialog switches Windows MIDI Services on and shows which backend is in use", "[ui]")
 {
 	{

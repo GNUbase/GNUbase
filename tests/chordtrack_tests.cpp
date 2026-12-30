@@ -285,7 +285,8 @@ TEST_CASE("MIDI tracks follow the chord track over reference progressions", "[in
 		CHECK(reject(client, "chord.follow", {{"track", song.track}, {"mode", "chords"}, {"sync", "known"}})
 				  .find("chord") != std::string::npos);
 		const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
-		CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("MIDI") != std::string::npos);
+		CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("Single Voice") !=
+			std::string::npos);
 	}
 }
 
@@ -449,6 +450,69 @@ TEST_CASE("a track's Follow Chord Track settings go with it and come with its co
 	CHECK(saved[0].at("track") == copy);
 	run(client, "history.undo");
 	CHECK(run(client, "chord.get").at("follow").size() == 2);
+}
+
+TEST_CASE("audio tracks follow the chord track only in Single Voice mode", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	Song song;
+	Client& client = song.client;
+	song.chords({"C", "Am"});
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track").at("id").get<ObjectId>();
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "chords"}}).find("Single Voice") !=
+		std::string::npos);
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "voicings"}}).find("Single Voice") !=
+		std::string::npos);
+	CHECK(
+		reject(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"sync", "analyze"}}).find("MIDI") !=
+		std::string::npos);
+	CHECK(reject(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"liveInput", "chords"}})
+			  .find("Live Input") != std::string::npos);
+	const Json followed = run(client, "chord.follow", {{"track", audio}, {"mode", "singleVoice"}, {"voice", "alto"}});
+	CHECK(followed.at("mode") == "singleVoice");
+	CHECK(followed.at("voice") == "alto");
+	CHECK(followed.at("voicings") == "chordTrack");
+	CHECK(followed.at("liveInput") == "off");
+	REQUIRE(followed.at("source").size() == 2); // direct: the chord track as it is
+	CHECK(followed.at("source").at(0).at("chord") == "C");
+	Json chord = run(client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 1);
+	CHECK(chord.at("follow")[0].at("track") == audio);
+	CHECK(chord.at("follow")[0].at("voice") == "alto");
+	// A copy follows as its original does.
+	const auto copy = run(client, "track.duplicate", {{"track", audio}}).at("track").at("id").get<ObjectId>();
+	chord = run(client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 2);
+	Json copied;
+	for (const Json& each : chord.at("follow"))
+		if (each.at("track") == copy)
+			copied = each;
+	REQUIRE(!copied.is_null());
+	CHECK(copied.at("mode") == "singleVoice");
+	CHECK(copied.at("voice") == "alto");
+	run(client, "track.remove", {{"track", copy}});
+	// Saving and loading keeps it.
+	run(client, "project.save", {{"path", path}});
+	Song loaded;
+	run(loaded.client, "project.load", {{"path", path}});
+	chord = run(loaded.client, "chord.get");
+	REQUIRE(chord.at("follow").size() == 1);
+	CHECK(chord.at("follow")[0].at("track") == audio);
+	CHECK(chord.at("follow")[0].at("mode") == "singleVoice");
+	CHECK(chord.at("follow")[0].at("voice") == "alto");
+	// A project file that makes an audio track follow in another mode leaves that track out.
+	std::map<std::string, std::string> entries = readZip(path);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& follow = extension.at("project").at("chords").at("follow");
+	REQUIRE(follow.size() == 1);
+	follow[0]["mode"] = "chords";
+	follow[0]["liveInput"] = "scales";
+	entries["gnubase.json"] = extension.dump();
+	writeZip(path, entries);
+	Song edited;
+	run(edited.client, "project.load", {{"path", path}});
+	CHECK(run(edited.client, "chord.get").at("follow").empty());
 }
 
 TEST_CASE("drum-mapped tracks don't follow the chord track", "[integration]")

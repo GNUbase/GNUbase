@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/document/document.h"
+#include "engine/dsp/warp.h"
 #include "engine/midi/harmony.h"
 #include "engine/schema.h"
 
@@ -40,7 +41,13 @@ namespace gnubase::engine
 	public:
 		ChordFollower(const Project& project, ObjectId track);
 		bool active() const { return !m_mode.empty(); }
+		bool singleVoice() const { return m_mode == "singleVoice"; }
 		int pitch(int pitch, time::Ticks at) const;
+		// What an audio clip's pitch segment plays with Single Voice follow (#184, reference manual p. 1340): its
+		// played pitch (its pitch and shift) moves by whole semitones to the voice's note of the chord at `at`, keeping
+		// its intonation in cents and within the pitch shift range by octaves. Its own shift while no chord plays
+		// there.
+		double playedShift(double segmentPitch, double shift, time::Ticks at) const;
 
 	private:
 		std::string m_mode; // empty while the track doesn't follow
@@ -49,6 +56,23 @@ namespace gnubase::engine
 		Progression m_from;
 		Progression m_to;
 	};
+
+	// The pitch segments an audio event plays (#184): those of its clip that the event reaches, with the track's
+	// Single Voice follow moving each segment's played pitch to the voice's note of the chord where the segment's
+	// pitch is reached, from the event's played map (segmentChordFrame, playedMap).
+	std::vector<ClipPitchSegment> playedSegments(const Project& project, const AudioEvent& event,
+		const ChordFollower& follower, const std::vector<dsp::WarpPoint>& map);
+
+	// The clip as an audio event plays it (#184): its pitch segments replaced by playedSegments; the rest of the
+	// clip is the clip's. Meant for commands that run once per event, not for the render snapshot.
+	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
+		const std::vector<dsp::WarpPoint>& map);
+
+	// Whether the project has a chord track.
+	bool hasChordTrack(const Project& project);
+	// Sets a track to follow the chord track in Single Voice mode with the chord track's voicings, as Follow Directly
+	// does (#184, reference manual p. 1340): voice 0 soprano to 3 bass.
+	void followInSingleVoice(Project& project, ObjectId track, int voice);
 
 	// What the chord track plays (#933): Live Input of the tracks that have it, and with Acoustic Feedback the chord
 	// events' voicings on the audition track. Adds them to the snapshot's channels.

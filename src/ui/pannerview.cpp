@@ -15,6 +15,7 @@
 #include <RmlUi/Core/Factory.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -28,6 +29,8 @@ namespace gnubase::ui
 	{
 		constexpr double g_pi = 3.14159265358979323846;
 		constexpr double g_fine = 0.1; // Shift scales the drag to this share of it (p. 823)
+		constexpr std::array<engine::ObjectZone, 4> g_zones = {
+			engine::ObjectZone::Front, engine::ObjectZone::Rear, engine::ObjectZone::Left, engine::ObjectZone::Right};
 
 		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick, Rml::EventId::Mousemove};
@@ -141,6 +144,30 @@ namespace gnubase::ui
 					return &engine::g_surroundFields[i];
 			return nullptr;
 		}
+	}
+
+	bool objectSourceChannel(const engine::Json& project, uint64_t channel)
+	{
+		if (channel == 0)
+			return false;
+		const auto adm = project.find("adm");
+		if (adm == project.end() || !adm->is_object())
+			return false;
+		const auto objects = adm->find("objects");
+		if (objects == adm->end() || !objects->is_array() || objects->empty())
+			return false;
+		uint64_t trackId = 0;
+		if (const auto tracks = project.find("tracks"); tracks != project.end() && tracks->is_array())
+			for (const Json& track : *tracks)
+				if (track.value("channel", uint64_t{0}) == channel)
+				{
+					trackId = track.value("id", uint64_t{0});
+					break;
+				}
+		if (trackId == 0)
+			return false;
+		return std::any_of(objects->begin(), objects->end(), [trackId](const Json& object)
+			{ return !object.value("bed", false) && object.value("track", uint64_t{0}) == trackId; });
 	}
 
 	engine::SpeakerStates speakerStatesOf(const engine::Json& channel)
@@ -263,6 +290,13 @@ namespace gnubase::ui
 		m_effectiveLeft->SetClass("left", true);
 		m_effectiveRight = widgets::appendPart(*this, "panner-effective");
 		m_effectiveRight->SetClass("right", true);
+		for (const engine::ObjectZone zone : g_zones)
+		{
+			Rml::Element* marker = widgets::appendPart(*this, "panner-zone");
+			marker->SetAttribute("objectzone", engine::objectZoneName(zone));
+			marker->SetClass("hidden", true);
+			m_zones.push_back(marker);
+		}
 		for (const Rml::EventId id : g_events)
 			AddEventListener(id, &m_listener);
 	}
@@ -690,6 +724,39 @@ namespace gnubase::ui
 		placeVertical(Edge::Left, colsLeft, leftSpacing);
 		placeVertical(Edge::Right, colsRight, rightSpacing);
 
+		// The active speaker zones of the Object Mode (p. 854), as small squares around the top view's room.
+		const bool showZones = !rear && m_state.objectMode && !ambisonics(m_state.destination);
+		for (size_t i = 0; i < m_zones.size() && i < g_zones.size(); ++i)
+		{
+			Rml::Element* marker = m_zones[i];
+			marker->SetClass("hidden", !showZones);
+			if (!showZones)
+			{
+				marker->SetClass("active", false);
+				continue;
+			}
+			const bool active = (m_state.settings.objectZones & static_cast<uint8_t>(g_zones[i])) != 0;
+			marker->SetClass("active", active);
+			double x = 0.5;
+			double y = 0.5;
+			switch (g_zones[i])
+			{
+			case engine::ObjectZone::Front:
+				y = m_roomTop / 2.0;
+				break;
+			case engine::ObjectZone::Rear:
+				y = (m_roomBottom + 1.0) / 2.0;
+				break;
+			case engine::ObjectZone::Left:
+				x = m_roomLeft / 2.0;
+				break;
+			case engine::ObjectZone::Right:
+				x = (m_roomRight + 1.0) / 2.0;
+				break;
+			}
+			placeAt(marker, x, y);
+		}
+
 		// The position handle, always shown, and a stereo source's two sides around it.
 		const engine::RoomPosition centre{m_state.pan, m_state.settings.front, m_state.settings.height};
 		const auto [cx, cy] = viewAxes(*this, centre, m_state.destination);
@@ -1066,6 +1133,7 @@ namespace gnubase::ui
 		m_channelData = engine::Json();
 		m_destination.reset();
 		m_hasPanner = false;
+		m_objectMode = false;
 		if (m_channel == 0)
 			return;
 		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
@@ -1075,6 +1143,7 @@ namespace gnubase::ui
 					m_channelData = each;
 					m_destination = destinationFormatOf(project, each);
 					m_hasPanner = pannerOf(project, each) == engine::Panner::Surround;
+					m_objectMode = objectSourceChannel(project, m_channel);
 					return;
 				}
 	}
@@ -1085,6 +1154,7 @@ namespace gnubase::ui
 		if (m_destination)
 			state.destination = *m_destination;
 		state.stereo = m_channelData.at("format").get<std::string>() == "stereo";
+		state.objectMode = m_objectMode;
 		state.pan = m_binding.playing(m_channelData, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(m_channelData, "surround").at("surround")}})
@@ -1099,6 +1169,7 @@ namespace gnubase::ui
 			return;
 		Rml::Element& root = *m_root.get();
 		root.SetClass("no-panner", !m_hasPanner);
+		root.SetClass("object-mode", m_hasPanner && m_objectMode);
 		if (!m_hasPanner || m_channelData.is_null())
 			return;
 		// While a change waits for the engine, what the controls show stays ahead of it; update() fills again once it
@@ -1138,9 +1209,10 @@ namespace gnubase::ui
 		for (Rml::Element* control : controls)
 		{
 			const std::string param = attribute(*control, "param");
-			if (param == "panBypass")
+			if (param == "panBypass" || param == "surround.speakerSnap")
 			{
-				const bool on = m_channelData.value("panBypass", false);
+				const bool on =
+					param == "panBypass" ? m_channelData.value("panBypass", false) : state.settings.speakerSnap;
 				if (on != control->HasAttribute("checked"))
 				{
 					if (on)
@@ -1155,6 +1227,11 @@ namespace gnubase::ui
 			if (param == "pan")
 			{
 				number = state.pan;
+			}
+			else if (param == "surround.objectSize")
+			{
+				number = state.settings.objectSize;
+				disabled = state.settings.speakerSnap;
 			}
 			else if (param.rfind("surround.", 0) == 0)
 			{
@@ -1191,6 +1268,20 @@ namespace gnubase::ui
 			if (attribute(*control, "value") != text)
 				control->SetAttribute("value", text);
 		}
+		Rml::ElementList zoneButtons;
+		root.QuerySelectorAll(zoneButtons, ".panner-zone-toggle");
+		for (Rml::Element* button : zoneButtons)
+		{
+			const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(attribute(*button, "objectzone"));
+			const bool on = zone.has_value() && (state.settings.objectZones & static_cast<uint8_t>(*zone)) != 0;
+			if (on != button->HasAttribute("checked"))
+			{
+				if (on)
+					button->SetAttribute("checked", "");
+				else
+					button->RemoveAttribute("checked");
+			}
+		}
 		// The Rear View pan area comes with the extended display (p. 819).
 		if (const Rml::Element* extended = root.QuerySelector("[control=extended]"))
 			root.SetClass("extended", extended->IsClassSet("checked"));
@@ -1215,6 +1306,10 @@ namespace gnubase::ui
 			else if (target->HasAttribute("restriction"))
 			{
 				setRestriction(attribute(*target, "restriction"));
+			}
+			else if (target->IsClassSet("panner-zone-toggle") && target->HasAttribute("objectzone"))
+			{
+				toggleObjectZone(attribute(*target, "objectzone"));
 			}
 			else if (attribute(*target, "id") == "panner-orbit")
 			{
@@ -1311,10 +1406,20 @@ namespace gnubase::ui
 			m_binding.send("channel.set", {{"channel", m_channel}, {"panBypass", event.GetParameter("value", false)}});
 			return;
 		}
+		if (param == "surround.speakerSnap")
+		{
+			m_binding.send("channel.set",
+				{{"channel", m_channel}, {"surround", {{"speakerSnap", event.GetParameter("value", false)}}}});
+			return;
+		}
 		Json parameters = {{"channel", m_channel}};
 		if (param == "pan")
 		{
 			parameters["pan"] = event.GetParameter("value", 0.0);
+		}
+		else if (param == "surround.objectSize")
+		{
+			parameters["surround"] = Json{{"objectSize", event.GetParameter("value", 0.0)}};
 		}
 		else if (param.rfind("surround.", 0) == 0 && pannerField(param.substr(9)) != nullptr)
 		{
@@ -1356,7 +1461,43 @@ namespace gnubase::ui
 		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
 				surround[engine::findSurroundField(info.id)->key] = info.defaultValue;
+		const engine::SurroundPan defaults;
+		Json zones = Json::array();
+		for (const engine::ObjectZone zone : g_zones)
+			if ((defaults.objectZones & static_cast<uint8_t>(zone)) != 0)
+				zones.push_back(engine::objectZoneName(zone));
+		surround["objectZones"] = std::move(zones);
+		surround["speakerSnap"] = defaults.speakerSnap;
+		surround["objectSize"] = defaults.objectSize;
 		m_binding.send("channel.set", {{"channel", m_channel}, {"pan", 0.0}, {"surround", std::move(surround)}});
+	}
+
+	void PannerPanel::toggleObjectZone(const std::string& zoneName)
+	{
+		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner)
+			return;
+		const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(zoneName);
+		if (!zone.has_value())
+			return;
+		uint8_t mask = stateOf().settings.objectZones;
+		if ((mask & static_cast<uint8_t>(*zone)) != 0)
+		{
+			mask &= static_cast<uint8_t>(~static_cast<uint8_t>(*zone));
+			if (mask == 0)
+			{
+				fill();
+				return;
+			}
+		}
+		else
+		{
+			mask |= static_cast<uint8_t>(*zone);
+		}
+		Json zones = Json::array();
+		for (const engine::ObjectZone each : g_zones)
+			if ((mask & static_cast<uint8_t>(each)) != 0)
+				zones.push_back(engine::objectZoneName(each));
+		sendPanner({{"channel", m_channel}, {"surround", {{"objectZones", std::move(zones)}}}}, 0);
 	}
 
 	void PannerPanel::clickSpeaker(Rml::Element& button, const Rml::Event& event)
