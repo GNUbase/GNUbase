@@ -9,7 +9,7 @@ namespace gnubase::engine::dsp
 	namespace
 	{
 		// The highest square of the first channels at frame i.
-		double peakSquare(float* const* audio, int channels, uint32_t i) noexcept
+		double peakSquare(const float* const* audio, int channels, uint32_t i) noexcept
 		{
 			double peak = 0.0;
 			for (int c = 0; c < channels; ++c)
@@ -76,15 +76,19 @@ namespace gnubase::engine::dsp
 		m_holdFrames = static_cast<uint64_t>(std::llround(m_holdMs / 1000.0 * m_sampleRate));
 	}
 
-	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const bool hasSideChain = sideChain != nullptr && sideChainChannels > 0;
+		const int detectedChannels = hasSideChain ? std::min(sideChainChannels, g_maxChannels) : count;
+		const float* const* detector = hasSideChain ? sideChain : audio;
 		const double threshold = m_threshold * m_threshold;
 		m_lowestGain = 1.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			bool open = false;
-			if (peakSquare(audio, count, i) >= threshold)
+			if (peakSquare(detector, detectedChannels, i) >= threshold)
 			{
 				open = true;
 				m_holding = m_holdFrames;
@@ -174,15 +178,18 @@ namespace gnubase::engine::dsp
 		m_makeup.set(m_makeupDb, !m_fresh);
 	}
 
-	void Compressor::process(
-		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
+	void Compressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
+		const bool hasSideChain = sideChain != nullptr && sideChainChannels > 0;
+		const int detectedChannels = hasSideChain ? std::min(sideChainChannels, g_maxChannels) : count;
+		const float* const* detector = hasSideChain ? sideChain : audio;
 		m_fresh = m_fresh && begin == end;
 		m_strongestReduction = 0.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
-			double square = peakSquare(audio, count, i);
+			double square = peakSquare(detector, detectedChannels, i);
 			if (m_detection == DetectionMode::Rms)
 			{
 				m_meanSquare = flushDenormal(follow(m_meanSquare, square, m_rmsCoefficient));

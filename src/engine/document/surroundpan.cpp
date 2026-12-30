@@ -72,15 +72,25 @@ namespace gnubase::engine
 			return static_cast<size_t>(std::lround(coordinate) + 1);
 		}
 
+		// Whether a speaker is in one of the active Object Mode zones (p. 854); LFE is not in a zone and always
+		// plays at its level.
+		bool inActiveZone(Speaker speaker, uint8_t zones) noexcept
+		{
+			if (speaker == Speaker::Lfe)
+				return true;
+			const std::optional<ObjectZone> zone = objectZoneOf(speaker);
+			return zone.has_value() && (zones & static_cast<uint8_t>(*zone)) != 0;
+		}
+
 		// The gains of a point in the room on a speaker layout: the height shares it between the bottom and the top,
 		// then each of them between its rows from the rear to the front, and each row between its speakers from left to
-		// right. Disabled speakers (p. 829) are left out, so the panning distributes their share over the others at
-		// constant power.
+		// right. Disabled speakers (p. 829) and those outside the active Object Mode zones (p. 854) are left out, so
+		// the panning distributes their share over the others at constant power.
 		void panToSpeakers(const std::vector<Speaker>& layout, const RoomPosition& at, const SurroundPan& settings,
 			Gains& gains, const SpeakerStates& states) noexcept
 		{
-			const auto disabled = [&states](Speaker speaker) noexcept
-			{ return (states.at(speaker) & SpeakerStates::Disabled) != 0; };
+			const auto disabled = [&states, zones = settings.objectZones](Speaker speaker) noexcept
+			{ return (states.at(speaker) & SpeakerStates::Disabled) != 0 || !inActiveZone(speaker, zones); };
 			std::array<bool, 3> layers{};
 			for (const Speaker speaker : layout)
 				if (speaker != Speaker::Lfe && !disabled(speaker))
@@ -205,7 +215,7 @@ namespace gnubase::engine
 				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
 				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
 				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadphones, pan.decoderHeadTracking,
-				pan.decoderYaw, pan.decoderPitch, pan.decoderRoll);
+				pan.decoderYaw, pan.decoderPitch, pan.decoderRoll, pan.objectZones, pan.speakerSnap, pan.objectSize);
 		};
 		return tie(a) == tie(b);
 	}
@@ -271,12 +281,109 @@ namespace gnubase::engine
 		}
 	}
 
+	const char* objectZoneName(ObjectZone zone)
+	{
+		switch (zone)
+		{
+		case ObjectZone::Front:
+			return "front";
+		case ObjectZone::Rear:
+			return "rear";
+		case ObjectZone::Left:
+			return "left";
+		case ObjectZone::Right:
+			return "right";
+		}
+		return "";
+	}
+
+	std::optional<ObjectZone> objectZoneFromName(const std::string& name)
+	{
+		for (const ObjectZone zone : {ObjectZone::Front, ObjectZone::Rear, ObjectZone::Left, ObjectZone::Right})
+			if (name == objectZoneName(zone))
+				return zone;
+		return std::nullopt;
+	}
+
+	std::optional<ObjectZone> objectZoneOf(Speaker speaker)
+	{
+		if (speaker == Speaker::Lfe || static_cast<uint8_t>(speaker) >= static_cast<uint8_t>(Speaker::Acn0))
+			return std::nullopt;
+		const RoomPosition at = speakerPosition(speaker);
+		if (at.y > 0.5)
+			return ObjectZone::Front;
+		if (at.y < -0.5)
+			return ObjectZone::Rear;
+		return at.x < 0.0 ? ObjectZone::Left : ObjectZone::Right;
+	}
+
 	RoomPosition sourcePosition(int channels, int source, double pan, const SurroundPan& settings) noexcept
 	{
 		const double width = channels == 2 ? settings.width / 100.0 : 0.0;
 		const double angle = settings.rotation * g_pi / 180.0;
 		const double side = source == 0 ? -width : width;
 		return {pan + (side * std::cos(angle)), settings.front - (side * std::sin(angle)), settings.height};
+	}
+
+	namespace
+	{
+		// Speaker Snap (p. 854): the closest active speaker to the source's position takes its whole power.
+		void snapToClosestSpeaker(const std::vector<Speaker>& layout, const RoomPosition& at,
+			const SurroundPan& settings, const SpeakerStates& states, Gains& gains) noexcept
+		{
+			const bool anySolo = states.anySolo(layout);
+			size_t closest = layout.size();
+			double closestDistance = 0.0;
+			for (size_t c = 0; c < layout.size(); ++c)
+			{
+				const Speaker speaker = layout[c];
+				if (speaker == Speaker::Lfe || !inActiveZone(speaker, settings.objectZones))
+					continue;
+				const uint8_t flags = states.at(speaker);
+				if ((flags & (SpeakerStates::Mute | SpeakerStates::Disabled)) != 0 ||
+					(anySolo && (flags & SpeakerStates::Solo) == 0))
+					continue;
+				const RoomPosition position = speakerPosition(speaker);
+				const double dx = at.x - position.x;
+				const double dy = at.y - position.y;
+				const double dz = at.z - position.z;
+				const double distance = (dx * dx) + (dy * dy) + (dz * dz);
+				if (closest == layout.size() || distance < closestDistance)
+				{
+					closest = c;
+					closestDistance = distance;
+				}
+			}
+			if (closest < layout.size())
+				gains[closest] = 1.0;
+		}
+
+		// Object Size (p. 854): shares the power between the point panning and an even share over the active
+		// speakers, keeping the total power at 1.
+		void spreadOverActiveSpeakers(const std::vector<Speaker>& layout, const SurroundPan& settings,
+			const SpeakerStates& states, Gains& gains) noexcept
+		{
+			const double amount = std::clamp(settings.objectSize / 100.0, 0.0, 1.0);
+			if (amount <= 0.0)
+				return;
+			size_t count = 0;
+			for (const Speaker speaker : layout)
+				if (speaker != Speaker::Lfe && inActiveZone(speaker, settings.objectZones) &&
+					(states.at(speaker) & SpeakerStates::Disabled) == 0)
+					++count;
+			if (count == 0)
+				return;
+			const double share = 1.0 / static_cast<double>(count);
+			for (size_t c = 0; c < layout.size(); ++c)
+			{
+				const Speaker speaker = layout[c];
+				if (speaker == Speaker::Lfe || !inActiveZone(speaker, settings.objectZones) ||
+					(states.at(speaker) & SpeakerStates::Disabled) != 0)
+					continue;
+				const double power = (gains[c] * gains[c] * (1.0 - amount)) + (amount * share);
+				gains[c] = std::sqrt(power);
+			}
+		}
 	}
 
 	void surroundGains(ChannelFormat destination, int channels, double pan, const SurroundPan& settings,
@@ -298,7 +405,15 @@ namespace gnubase::engine
 			}
 			else
 			{
-				panToSpeakers(layout, at, settings, found, speakerStates);
+				if (settings.speakerSnap)
+				{
+					snapToClosestSpeaker(layout, at, settings, speakerStates, found);
+				}
+				else
+				{
+					panToSpeakers(layout, at, settings, found, speakerStates);
+					spreadOverActiveSpeakers(layout, settings, speakerStates, found);
+				}
 				for (size_t c = 0; c < layout.size(); ++c)
 					if (layout[c] == Speaker::Lfe)
 						found[c] = settings.lfe / 100.0 / std::sqrt(static_cast<double>(channels));

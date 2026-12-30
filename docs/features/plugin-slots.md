@@ -217,6 +217,12 @@ Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. 
 processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
 instrument outputs, so their main signal can briefly pass through an insert unchanged or be silent on an instrument.
 
+Built-in effects that detect their input have side-chain inputs too: the compressor and the gate each have one, which
+`BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
+`sideChainInputs`). The slot feeds it like any plugin's side-chain input and switches the port with
+`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the effect's detection and the
+main signal gets its gain; off, which is the default, the detector follows the main input.
+
 In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
 its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
 whichever channel the slot or instrument is on: a post-fader source receives the source channel's output in its output
@@ -835,6 +841,13 @@ again only when tracks, channels or routes change, and closes when its plugin go
   plugin, whose output is what its side-chain input got, plays the source channel's signal and falls silent when the
   side-chain is turned off; the audio engine renders a project whose side-chain comes from another channel without
   closing a cycle.
+- `tests/plugincommands_tests.cpp` (`a built-in effect's side-chain input takes its signal from another channel`): a
+  built-in compressor and gate report their side-chain input through `plugin.sideChainRouting`; the compressor
+  compresses a quiet destination by a loud side-chain source and not with its switch off, and the gate opens by the
+  side-chain and stays closed with its switch off. `tests/effects_tests.cpp` (`a side-chain input drives the
+  compressor's and gate's detection`) checks the cores' detection by the side-chain signal alone, and
+  `tests/plugin_api_tests.cpp` (`a built-in effect's side-chain input is a port its plugin switches and uses`) checks
+  the port, its `AudioPortsActivation` and the detector's switch while processing.
 - `tests/plugincommands_tests.cpp` (`instrument.setSideChain routes side-chain sources into a hosted instrument`,
   `a side-chain source reaches a hosted instrument's side-chain input`): a hosted instrument's side-chain source is
   set, announced, undone and redone, saved in the project and in a DAWproject file and loaded back; `graph.get` shows
@@ -942,7 +955,7 @@ again only when tracks, channels or routes change, and closes when its plugin go
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
 - A route goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in
-  instruments and effects are also still to come.
+  instruments and of the other built-in effects are also still to come.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

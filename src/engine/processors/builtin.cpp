@@ -361,7 +361,8 @@ namespace gnubase::engine::processors
 						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
 					make<AmbisonicsRotator>()},
 				{{"compressor", "Compressor",
-					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked.",
+					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked. "
+					 "Its side-chain input drives the detection when the side-chain is on.",
 					 false,
 					 {number(dsp::Compressor::Threshold, "Threshold", -60.0, 0.0, -20.0, "dB"),
 						 number(dsp::Compressor::Ratio, "Ratio", 1.0, 20.0, 4.0),
@@ -369,7 +370,8 @@ namespace gnubase::engine::processors
 						 number(dsp::Compressor::Attack, "Attack", 0.1, 100.0, 10.0, "ms"),
 						 number(dsp::Compressor::Release, "Release", 10.0, 2000.0, 100.0, "ms"),
 						 number(dsp::Compressor::Makeup, "Makeup", 0.0, 24.0, 0.0, "dB"),
-						 choice(dsp::Compressor::Detection, "Detection", {"Peak", "RMS"}, 0.0)}},
+						 choice(dsp::Compressor::Detection, "Detection", {"Peak", "RMS"}, 0.0)},
+					 1},
 					make<Compressor>()},
 				{{"delay", "Delay",
 					 "A stereo delay with feedback, its time in ms or synced to the tempo, and ping-pong echoes.",
@@ -409,12 +411,16 @@ namespace gnubase::engine::processors
 					 {number(GainPan::Gain, "Gain", -96.0, 12.0, 0.0, "dB"),
 						 number(GainPan::Pan, "Pan", -1.0, 1.0, 0.0)}},
 					make<GainPan>()},
-				{{"gate", "Gate", "A noise gate with range, attack, hold and release. Channels are linked.", false,
+				{{"gate", "Gate",
+					 "A noise gate with range, attack, hold and release. Channels are linked. Its side-chain "
+					 "input drives the detection when the side-chain is on.",
+					 false,
 					 {number(dsp::Gate::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB"),
 						 number(dsp::Gate::Range, "Range", -80.0, 0.0, -80.0, "dB"),
 						 number(dsp::Gate::Attack, "Attack", 0.01, 100.0, 0.1, "ms"),
 						 number(dsp::Gate::Hold, "Hold", 0.0, 2000.0, 20.0, "ms"),
-						 number(dsp::Gate::Release, "Release", 1.0, 4000.0, 100.0, "ms")}},
+						 number(dsp::Gate::Release, "Release", 1.0, 4000.0, 100.0, "ms")},
+					 1},
 					make<Gate>()},
 				{{"impulse", "Impulse generator", "Single samples at the level, repeating at the interval.", false,
 					 {number(Impulse::Interval, "Interval", 0.001, 10.0, 1.0, "s"),
@@ -530,7 +536,8 @@ namespace gnubase::engine::processors
 					{"maximum", parameter.maximum}, {"default", parameter.defaultValue}, {"unit", parameter.unit},
 					{"stepped", parameter.stepped}, {"options", parameter.options}});
 			return {{"id", info.id}, {"name", info.name}, {"description", info.description},
-				{"instrument", info.instrument}, {"parameters", std::move(parameters)}};
+				{"instrument", info.instrument}, {"sideChainInputs", info.sideChainInputs},
+				{"parameters", std::move(parameters)}};
 		}
 	}
 
@@ -705,9 +712,10 @@ namespace gnubase::engine::processors
 	{
 		engine.registerCommand(
 			{"processor.list", 1,
-				"Every built-in processor: its id, name, description, whether it is an instrument, and its parameters "
-				"with their ids, ranges, defaults and units. A stepped parameter takes whole numbers only; its "
-				"options, if any, name its values from the minimum on. The drum machine's has padNames too: the "
+				"Every built-in processor: its id, name, description, whether it is an instrument, how many side-chain "
+				"inputs it has (sideChainInputs), and its parameters with their ids, ranges, defaults and units. A "
+				"stepped parameter takes whole numbers only; its options, if any, name its values from the minimum on. "
+				"The drum machine's has padNames too: the "
 				"name of each pad, by note, that has neither a name of its own nor a sample, the General MIDI "
 				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's. "
 				"Each has its programs, which instrument.loadProgram loads: a name and the values it gives some "
