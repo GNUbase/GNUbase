@@ -261,7 +261,8 @@ and the Tap Tempo message. The rest of the UI follows in later slices of #52.
   with the number as an argument. A value field's readout is a number with its unit: the channel strip's take their
   units from the table (`preferences.unitDb`, `mixer.unitHz` and `preferences.unitMs`), as the mixer's do, so that their
   tooltips are audited, while the fields that have no tooltip (the volume, the delay and the sends' levels) are user
-  data (`data-i18n-user`), as are a panner view's speaker buttons, which name the speakers of the destination's format. The choices a section's drop-down lists offer come from the table too, with
+  data (`data-i18n-user`), as are a panner view's speaker buttons, which name the speakers of the destination's
+  format. The choices a section's drop-down lists offer come from the table too, with
   buses', channels', devices', patches', articulation maps', effects' and color set entries' names marked as user data
   option by option, so that the fixed entries such as 'No Bus', 'Not Connected', 'No Map', 'No Parameter' and 'Track
   Output' stay audited; the inspector's calls to `channelstrip::choices`, `outputChoices`, `inputChoices` and

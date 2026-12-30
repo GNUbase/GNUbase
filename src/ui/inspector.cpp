@@ -103,7 +103,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label" data-i18n="trackControls.control.volume"/>)"
-			R"(<valuefield control="volume" data-i18n-user="" data-i18n-help="help.trackControl.volume" scale="volume")
+			R"(<valuefield control="volume" data-i18n-user="" data-i18n-help="help.trackControl.volume" scale="volume")"
 			R"( min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label" data-i18n="trackControls.control.pan"/>)"
 			R"(<valuefield control="pan" data-i18n-help="help.trackControl.pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
@@ -115,7 +115,7 @@ namespace gnubase::ui
 			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
 			R"( data-i18n-title="trackControls.control.midiPan"/></div>)"
 			R"(<div class="inspector-row" row="delay"><span class="inspector-label" data-i18n="inspector.delay"/>)"
-			R"(<valuefield control="delay" data-i18n-user="" min="-2000" max="2000" default="0" step="1" decimals="2")
+			R"(<valuefield control="delay" data-i18n-user="" min="-2000" max="2000" default="0" step="1" decimals="2")"
 			R"( unit="ms"/>)"
 			R"(</div>)"
 			// An audio track's extension (pp. 706-707, #185).
