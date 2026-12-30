@@ -1147,6 +1147,11 @@ namespace gnubase::app
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
+						  // So does the Remote Control Editor's window: ids start again in every project, so its slot
+						  // may hold another plug-in now, and Apply would save the layouts it shows for that one.
+						  if (m_shell.find(m_remoteControlEditorWindow) != nullptr)
+							  m_shell.close(m_remoteControlEditorWindow);
+						  m_remoteEditor.reset();
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
@@ -4198,6 +4203,24 @@ namespace gnubase::app
 		return m_markers.get();
 	}
 
+	void AppUi::openRemoteControlEditor(uint64_t slot)
+	{
+		ui::RemoteControlEditorWindow* editor = remoteControlEditor();
+		if (editor == nullptr)
+		{
+			Rml::ElementDocument& document = openWindow(m_remoteControlEditorWindow, "remoteControlEditor",
+				m_strings.text("remoteControlEditor.title"), {760, 480}, "remote-control-editor.rml");
+			document.Show();
+			m_remoteEditor =
+				std::make_unique<ui::RemoteControlEditorWindow>(m_binding, m_strings, m_contextHelp, document);
+			editor = m_remoteEditor.get();
+			m_docking.saveWindows();
+		}
+		// The plug-in that the window shows, and the window in front of the others.
+		editor->show(slot);
+		m_shell.raise(m_remoteControlEditorWindow);
+	}
+
 	ui::VideoPlayer* AppUi::toggleVideoPlayer()
 	{
 		const bool open = m_videoPlayer != nullptr && m_shell.find(m_videoPlayerWindow) != nullptr;
@@ -4633,6 +4656,9 @@ namespace gnubase::app
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
 		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
+		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
+		actions.openRemoteControlEditor = [this](uint64_t slot)
+		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
 		actions.openDevicePanel = [this](const std::string& device, const std::string& panel)
 		{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
@@ -5970,6 +5996,8 @@ namespace gnubase::app
 			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
+		inspector->setRemoteControlEditor(
+			[this](uint64_t slot) { m_shell.post([this, slot] { openRemoteControlEditor(slot); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(
@@ -6353,7 +6381,7 @@ namespace gnubase::app
 
 	void AppUi::askExtensionBounce()
 	{
-		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}, {}};
 		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
 		m_bounceYes = std::make_unique<DialogAnswer>(
 			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });

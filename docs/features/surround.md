@@ -46,6 +46,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `decoderAzimuth`, `decoderElevation` | -180 to 180°, -90 to 90° | 0°, 0° | the sector's axis, used while `decoderFollowHead` is off; azimuth 0 is the front and positive turns right |
   | `decoderHeadTracking` | false, true | false | turns the sound field by the head tracking orientation ([head-tracking.md](head-tracking.md)) |
   | `decoderYaw`, `decoderPitch`, `decoderRoll` | -180 to 180° | 0° | turns the sound field by these angles while `decoderHeadTracking` is off |
+  | `decoderHeadphones` | false, true | false | Headphones mode: binaural decoding with the built-in HRTF set on a stereo destination |
 
   So a mono channel starts on C and a stereo one on L and R, as without a panner.
 - **Pan law** (p. 814). Between two neighbors the source is shared with constant power, first between bottom and top,
@@ -60,7 +61,16 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format converter
   in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. Changes glide over 5 ms, kept
   across graph rebuilds. Speaker solo, mute and disable on send panners are not there yet.
-- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 101,
+- **Object Mode** (pp. 853-854). A channel whose track is the source track of an ADM object has the Object Mode's
+  settings in the same `surround` object: `objectZones`, the active speaker zones (at least one of `front`, `rear`,
+  `left` and `right`; all by default), which name the four walls of the room as seen from above; `speakerSnap` (default
+  false), which plays each source on the closest active speaker at full power; and `objectSize` (0 to 100 %, default
+  0), which spreads the source's power from its point towards an even share of the active speakers and is off while
+  `speakerSnap` is on. Speakers outside the active zones are left out of the panning; LFE is not in a zone and keeps
+  its level. They apply only while the track is an object's source track; otherwise the saved values stay for the next
+  time and the channel plays without them. They reach the fader as strip parameter events (ids 107 to 109), so changes
+  apply while playing, and their gains glide over 5 ms. `channel.set` refuses an empty `objectZones` list.
+- **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
   the decoder's on a channel that decodes Ambisonics; busses have none. They belong to the pan where that is a choice of
@@ -84,10 +94,28 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   matrix and rotation matrix are kept until a decoder setting moves; they are worked out only when one of their settings
   changes and glide after it from the identity. The head tracking orientation comes from
   [head-tracking.md](head-tracking.md), and Follow Head points the Focus sector where the listener faces. The settings
-  are parameters of the channel strip (ids 91 to 105), so automation, quick controls, write automation and
-  `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
-  decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
-  post-fader slots run in the destination's format.
+  are parameters of the channel strip (ids 91 to 106), so automation, quick controls, write automation and `channel.set`
+  treat them as the others, and `parameter.list` has them for the channel only while it decodes. The decoded output's
+  format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its post-fader slots
+  run in the destination's format.
+- **Binaural decoding** (`decoderHeadphones`, pp. 858-861). In Headphones mode a stereo destination's two outputs carry
+  the binaural signals for the left and the right ear instead of the two speakers' decoding: the decoder's flips, Front
+  Focus and its head tracking or yaw, pitch and roll turn apply first, then every Ambisonics component is convolved with
+  a filter for each ear, and the output gain and fader apply as in Speakers mode. The filters come from the built-in
+  head-related transfer function set (`src/engine/audio/hrtf.h`), derived from the SADIE II Database's KU100
+  measurements (Apache-2.0, [third-party.md](../third-party.md), `resources/hrtf/README.md`): a 26-point Lebedev grid of
+  virtual loudspeakers for each Ambisonics order, with max-rE weights, normalized to an average power of 1 over the
+  sphere, 256 taps at 48 kHz and resampled to the project's sample rate with the sample-rate converter when the graph is
+  built. A source on the left is louder on the left ear and one on the right on the right ear; with the head turned, the
+  field turns before the convolution, so a source in front of the turned head is heard in front. On a mono or wider
+  destination the decoder keeps decoding to its speakers. The built-in set is in Git LFS; the filters are computed off
+  the audio thread and the convolution's delay lines belong to the graph: a graph whose filters have the same components
+  and taps takes the previous graph's lines over, so the sound goes on across a graph change, and any other gets its
+  own, so the graph still playing keeps its lines. The convolution sums in sixteen fixed partial sums in a loop over the
+  lanes, so it vectorizes on every compiler and gives the same result everywhere. While the decoder plays, the delay
+  lines take every frame, so they hold the sound that played before the switch when Headphones glides over 5 ms: the
+  speakers' decode fades into the binaural one with the switch's value, so the switch neither clicks nor drops out, and
+  processing allocates nothing.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -111,8 +139,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Surround Pan section** (`.mixer-surround`, `section="surround"`). A knob for each of the panner's other settings, in
   the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is gone on
   strips without the surround panner.
-- **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, on strips of
-  channels that decode an Ambisonics source into a speaker destination, in the same places as the Surround Pan section.
+- **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, including
+  the Headphones switch for binaural decoding (p. 859), on strips of channels that decode an Ambisonics source into a
+  speaker destination, in the same places as the Surround Pan section.
 - **The panner's views** (`src/ui/pannerview.h`, `resources/styles/panner.rcss`, reference manual pp. 815-829). A
   `<panner>` element shows the room from the top (`view="top"`) or from the rear (`view="rear"`), the latter with the
   floor at the bottom and the top speakers at the top of a speaker format, with the destination's speaker buttons
@@ -157,6 +186,11 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   changes. They cannot be automated. A disabled speaker is left out of the panning, so its share goes to the others at
   constant power without a jump; solo and mute only silence the other speakers. Bypass leaves out the panner's states
   too, and Ambisonics has no speaker buttons and ignores the states.
+- **Object Mode panel** (pp. 853-854). While the channel's track is the source track of an ADM object, the panner window
+  shows Select Object Zone with a toggle for each speaker zone, Speaker Snap and Object Size, which is disabled while
+  Speaker Snap is on. The last active zone can't be switched off. The top view and the inspector's miniature show the
+  active zones as small squares around the room; the mixer's miniatures use the same view. Removing the object from
+  the structure leaves Object Mode.
 - **Audio Connections** offers the formats for input and output busses, and for child busses those narrower than their
   parent.
 
@@ -170,9 +204,11 @@ panner, not just width and rotation); signal depth and height, tilting, elevatio
 819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
 panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836); speaker solo,
 mute and disable on send panners (p. 829). In Ambisonics: field size and distance in the panner (p. 857), binaural
-decoding with head-related transfer functions, built in and from SOFA files, the Head Tracking window's UI and tracking
-devices other than the OSC server, head-locked signals, the Control Room's automatic decoder and the decoder as an
-insert effect, and remote control of a 360-degree video player (pp. 858-869).
+decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more
+than one core with MSVC and Clang and which partitioned convolution would solve, the Head Tracking window's UI and
+tracking devices other than the OSC server, head-locked signals, the Control Room's automatic decoder and the decoder as
+an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object Mode's settings
+(the manual does not exclude it).
 
 ## Checks
 
@@ -184,13 +220,21 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker states
   too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
   speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
-  no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the
-  Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and
-  5.1, also with a small sector and smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll
-  turning the sound field, head tracking turning it and Follow Head's sector, the first turn starting from no rotation,
-  a yaw, head tracking and Follow Head glide, gliding switches, exports left unturned and listed
-  parameters; and 25-component fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed
-  plugin's delay, and an export imported again onto a 4OA track.
+  no panner; the Object Mode's speaker zones, Speaker Snap and Object Size on the gains, through `channel.set`, undone,
+  saved, refused as an empty list and shaping the output only on an object's source track, also after the object is
+  removed and undone, and their gains gliding over 5 ms while Object Size is dragged and a snapped position moves;
+  interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics
+  decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, also
+  with a small sector and smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll turning the
+  sound field, head tracking turning it and Follow Head's sector, the first turn starting from no rotation, a yaw, head
+  tracking and Follow Head glide, gliding switches, exports left unturned and listed parameters; its Headphones mode
+  decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
+  gain, a centered front and fourth order, a yaw of 90 degrees turning the front to one ear, on wider destinations
+  keeping the speakers' decode; the Headphones switch gliding without a click or a gap, the channel's order switched
+  while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in HRTF filters
+  for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
+  reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
+  limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer
@@ -207,9 +251,12 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
   window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
   Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
-  the output, and the extended display hiding Bottom-Top Pan and Height Divergence.
+  the output, and the extended display hiding Bottom-Top Pan and Height Divergence; the Object Mode panel's speaker
+  zones, Speaker Snap and Object Size for an ADM object's source track, its zone squares, the last active zone staying
+  on and the panel leaving Object Mode when the object is removed.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
-  disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.
+  disable, Ctrl/Cmd-click soloing alone, the active zone squares in Object Mode, and the section unavailable where the
+  channel has no surround panner.
 - `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination (C, Ls and L), saved, loaded, undone and
   refused out of range, unknown surround fields refused by the schema, and `sendPannerFor`'s choices; linked sends
   following the channel's room position, front automation and bypass, a channel without the surround panner giving them

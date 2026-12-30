@@ -39,6 +39,8 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_audioControlRoomPhonesPreview{"audio.controlRoomPhonesPreview"};
 	// An editing preference the audio engine reads to build the playlists (makePlaylist).
 	inline constexpr Key<bool> g_editingTreatMutedAudioLikeDeleted{"editing.treatMutedAudioLikeDeleted"};
+	inline constexpr Key<std::string> g_editingOnProcessingSharedClips{"editing.onProcessingSharedClips"};
+	inline constexpr Key<Json> g_editingOfflineProcessingFavorites{"editing.offlineProcessingFavorites"};
 	inline constexpr Key<bool> g_editingAutomationFollowsEvents{"editing.automationFollowsEvents"};
 	inline constexpr Key<std::string> g_editingAutomationWriteMode{"editing.automationWriteMode"};
 	inline constexpr Key<int64_t> g_editingMaxUndoSteps{"editing.maxUndoSteps"};

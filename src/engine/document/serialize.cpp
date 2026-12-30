@@ -3059,6 +3059,13 @@ namespace gnubase::engine
 				const double value = sections.surround.*field.member;
 				json["surround"][field.key] = field.flag ? Json(value >= 0.5) : Json(value);
 			}
+			Json objectZones = Json::array();
+			for (const ObjectZone zone : {ObjectZone::Front, ObjectZone::Rear, ObjectZone::Left, ObjectZone::Right})
+				if ((sections.surround.objectZones & static_cast<uint8_t>(zone)) != 0)
+					objectZones.push_back(objectZoneName(zone));
+			json["surround"]["objectZones"] = std::move(objectZones);
+			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
+			json["surround"]["objectSize"] = sections.surround.objectSize;
 			Json speakers = Json::object();
 			for (size_t i = 0; i < g_speakerCount; ++i)
 			{
@@ -3283,11 +3290,9 @@ namespace gnubase::engine
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
 		const Json surround = section(json, "surround", "surround");
-		for (size_t i = 0; i < g_surroundFields.size(); ++i)
-			if (const processors::ParameterInfo* info =
-					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
+		for (const SurroundField& field : g_surroundFields)
+			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
 			{
-				const SurroundField& field = g_surroundFields[i];
 				if (!field.flag)
 				{
 					read(
@@ -3306,6 +3311,34 @@ namespace gnubase::engine
 					on = value.get<double>() >= 0.5;
 				sections.surround.*field.member = on ? 1.0 : 0.0;
 			}
+		if (surround.contains("objectZones"))
+		{
+			const Json& list = surround.at("objectZones");
+			if (!list.is_array())
+				throw std::invalid_argument("surround.objectZones must be an array");
+			if (list.empty())
+				throw std::invalid_argument("surround.objectZones must name at least one zone");
+			uint8_t mask = 0;
+			for (const Json& item : list)
+			{
+				if (!item.is_string())
+					throw std::invalid_argument("surround.objectZones must be an array of strings");
+				const std::string name = item.get<std::string>();
+				const std::optional<ObjectZone> zone = objectZoneFromName(name);
+				if (!zone.has_value())
+					throw std::invalid_argument("surround.objectZones has no zone named \"" + name + "\"");
+				mask |= static_cast<uint8_t>(*zone);
+			}
+			sections.surround.objectZones = mask;
+		}
+		if (surround.contains("speakerSnap"))
+		{
+			const Json& value = surround.at("speakerSnap");
+			if (!value.is_boolean())
+				throw std::invalid_argument("surround.speakerSnap must be true or false");
+			sections.surround.speakerSnap = value.get<bool>();
+		}
+		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		const Json speakers = section(json, "speakerStates", "speakerStates");
 		for (const auto& [name, state] : speakers.items())
 		{

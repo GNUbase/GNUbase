@@ -508,7 +508,7 @@ namespace gnubase::ui
 				if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id) &&
 					info.id != engine::StripParameter::SurroundFront)
 				{
-					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
+					const char* key = engine::findSurroundField(info.id)->key;
 					surroundRow += engineKnob(std::string("surround.") + key, info.name,
 						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
 					if (!surroundRow.empty() && info.id % 3 == 2)
@@ -523,8 +523,7 @@ namespace gnubase::ui
 			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 				if (engine::isSurroundDecoder(info.id))
 				{
-					const engine::SurroundField& field =
-						engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront);
+					const engine::SurroundField& field = *engine::findSurroundField(info.id);
 					const std::string param = std::string("surround.") + field.key;
 					if (field.flag)
 					{
@@ -542,6 +541,8 @@ namespace gnubase::ui
 							label = "mixer.decoderFollowHead";
 						else if (key == "decoderHeadTracking")
 							label = "mixer.decoderHeadTracking";
+						else if (key == "decoderHeadphones")
+							label = "mixer.decoderHeadphones";
 						decoderRow += R"(<button type="toggle" class="toggle" data-i18n-user="" param=")" + param +
 							R"(" title=")" + encode(info.name) + R"(">)" + t(label) + "</button>";
 					}
@@ -1659,6 +1660,7 @@ namespace gnubase::ui
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		m_insertRack->setModulatorActions(m_actions.modulators);
+		m_insertRack->setOpenRemoteControlEditor(m_actions.openRemoteControlEditor);
 		if (!settings)
 		{
 			requestView();
@@ -3453,6 +3455,7 @@ namespace gnubase::ui
 		if (const auto destination = destinationFormatOf(m_project, json))
 			state.destination = *destination;
 		state.stereo = json.at("format").get<std::string>() == "stereo";
+		state.objectMode = objectSourceChannel(m_project, channel.id);
 		state.pan = m_binding.playing(json, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(json, "surround").at("surround")}}).surround;

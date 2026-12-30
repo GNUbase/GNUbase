@@ -308,6 +308,35 @@ TEST_CASE("Project > Chord Track converts chords to MIDI and back, the Inspector
 		}));
 }
 
+TEST_CASE("the Inspector sets an audio track's Single Voice follow", "[ui]")
+{
+	Window window;
+	window.app.appUi().docking().open("inspector");
+	window.app.shell().step(std::chrono::milliseconds(0));
+	const auto audio = window.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	window.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(audio) + "\"] .track-name";
+	REQUIRE(window.app.waitUntil([&] { return window.elements(row).size() == 1; }));
+	window.click(row);
+	REQUIRE(window.app.waitUntil([&] { return !window.hasClass(".inspector [section=chords]", "unavailable"); }));
+	const std::string follow = ".inspector select[control=followChords]";
+	const Json options = test::selectOptions(window.app, follow);
+	REQUIRE(options.size() == 2);
+	CHECK(options[0].at("value") == "off");
+	CHECK(options[1].at("value") == "singleVoice");
+	CHECK(window.hasClass(".inspector [row=liveInput]", "unavailable"));
+	window.click(follow);
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(follow);
+	CHECK(window.app.waitUntil([&] { return window.call("chord.get").at("follow")[0].at("mode") == "singleVoice"; }));
+	CHECK(window.call("chord.get").at("follow")[0].at("voice") == "soprano");
+	REQUIRE(window.app.waitUntil([&] { return !window.hasClass(".inspector [row=followVoice]", "unavailable"); }));
+	window.click(".inspector select[control=followVoice]");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(".inspector select[control=followVoice]");
+	CHECK(window.app.waitUntil([&] { return window.call("chord.get").at("follow")[0].at("voice") == "alto"; }));
+}
+
 TEST_CASE("the scale lane, the chord track's controls and its Inspector settings", "[ui]")
 {
 	Window window;

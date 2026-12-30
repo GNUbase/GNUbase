@@ -245,18 +245,22 @@ TEST_CASE("the Control Room window sets the speaker solos and the monitor's down
 	// Downmix Presets: the selected monitor's output configuration and the levels of the channels it downmixes.
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
 	enter(app, window, field("monitor", 1, "downmix.centerLevel"), "-6");
-	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmix").at("centerLevel") == -6.0; }));
+	REQUIRE(
+		app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -6.0; }));
 	enter(app, window, field("monitor", 1, "downmix.lfeLevel"), "-3");
 	enter(app, window, field("monitor", 1, "downmix.surroundLevel"), "-12");
+	enter(app, window, field("monitor", 1, "downmix.sideLevel"), "-8");
+	enter(app, window, field("monitor", 1, "downmix.topLevel"), "-10");
 	enter(app, window, field("monitor", 1, "downmix.gain"), "-1");
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json downmix = room(app).at("monitors")[0].at("downmix");
-			return downmix.at("lfeLevel") == -3.0 && downmix.at("surroundLevel") == -12.0 && downmix.at("gain") == -1.0;
+			const Json downmix = room(app).at("monitors")[0].at("downmixPresets")[0];
+			return downmix.at("lfeLevel") == -3.0 && downmix.at("surroundLevel") == -12.0 &&
+				downmix.at("sideLevel") == -8.0 && downmix.at("topLevel") == -10.0 && downmix.at("gain") == -1.0;
 		}));
 	choose(app, window, field("monitor", 1, "downmix.format"), 1); // the next configuration after stereo
-	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmix").at("format") == "LRC"; }));
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("format") == "LRC"; }));
 	CHECK(room(app).at("monitors")[0].at("format") == "stereo");
 
 	// Another client's change shows.
@@ -286,17 +290,66 @@ TEST_CASE("the Control Room window's Downmix Presets follow the selected monitor
 	REQUIRE(
 		app.waitUntil([&] { return elements(app, window, field("monitor", 2, "downmix.centerLevel")).size() == 1; }));
 	enter(app, window, field("monitor", 2, "downmix.centerLevel"), "-9");
-	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("centerLevel") == -9.0; }));
-	CHECK(room(app).at("monitors")[0].at("downmix").at("centerLevel") == 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return room(app).at("monitors")[1].at("downmixPresets")[0].at("centerLevel") == -9.0; }));
+	CHECK(room(app).at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == 0.0);
 	enter(app, window, field("monitor", 2, "downmix.gain"), "-3");
-	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("gain") == -3.0; }));
-	CHECK(room(app).at("monitors")[0].at("downmix").at("gain") == 0.0);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmixPresets")[0].at("gain") == -3.0; }));
+	CHECK(room(app).at("monitors")[0].at("downmixPresets")[0].at("gain") == 0.0);
 	// Its output configuration changes only the preset's format, keeping the monitor's own format and ports.
 	choose(app, window, field("monitor", 2, "downmix.format"), 1);
-	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmix").at("format") == "LRC"; }));
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[1].at("downmixPresets")[0].at("format") == "LRC"; }));
 	CHECK(room(app).at("monitors")[1].at("format") == "stereo");
 	CHECK(room(app).at("monitors")[1].at("ports") == Json{"Output 3", "Output 4"});
-	CHECK(!room(app).at("monitors")[0].at("downmix").contains("format"));
+	CHECK(!room(app).at("monitors")[0].at("downmixPresets")[0].contains("format"));
+}
+
+TEST_CASE("the Control Room window adds, selects and removes the monitor's downmix presets", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"name", "Big"}, {"format", "stereo"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	const auto isDisabled = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
+	// A monitor keeps one downmix preset, so Remove is off and its levels are the first preset's.
+	CHECK(isDisabled("#downmix-remove"));
+	enter(app, window, field("monitor", 1, "downmix.gain"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("gain") == -6.0; }));
+	// Add gives a second preset, selected, at 0 dB, and Remove turns on.
+	click(app, window, "#downmix-add");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets").size() == 2; }));
+	CHECK(room(app).at("monitors")[0].at("downmixPreset") == 2);
+	CHECK(app.waitUntil([&] { return shows(field("monitor", 1, "downmix.gain"), 0.0); }));
+	CHECK(app.waitUntil([&] { return !isDisabled("#downmix-remove"); }));
+	// Its levels are its own.
+	enter(app, window, field("monitor", 1, "downmix.gain"), "-3");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[1].at("gain") == -3.0; }));
+	// The selector goes back to the first preset, whose own level shows.
+	click(app, window, field("monitor", 1, "downmixPreset"));
+	app.ui().key(window, "Up");
+	click(app, window, field("monitor", 1, "downmixPreset"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPreset") == 1; }));
+	CHECK(app.waitUntil([&] { return shows(field("monitor", 1, "downmix.gain"), -6.0); }));
+	// Remove takes the selected preset away and leaves the other one, selected, which shows its own level.
+	click(app, window, "#downmix-remove");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets").size() == 1; }));
+	CHECK(room(app).at("monitors")[0].at("downmixPreset") == 1);
+	CHECK(room(app).at("monitors")[0].at("downmixPresets")[0].at("gain") == -3.0);
+	CHECK(app.waitUntil([&] { return isDisabled("#downmix-remove"); }));
+	CHECK(app.waitUntil([&] { return shows(field("monitor", 1, "downmix.gain"), -3.0); }));
 }
 
 TEST_CASE("the Control Room window enables the solo switches the main mix has speakers for", "[ui]")

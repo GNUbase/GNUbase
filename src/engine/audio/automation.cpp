@@ -858,6 +858,17 @@ namespace gnubase::engine
 					g_stripEvents + parameter.id, unit(stripValue(channel.sections, parameter.id)),
 					unit(parameter.minimum), unit(parameter.maximum), {}});
 			}
+		if (channel.format != ChannelFormat::None && channel.panner == Panner::Surround)
+		{
+			const SurroundPan& surround = channel.sections.surround;
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectZones, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectZones, static_cast<double>(surround.objectZones), 0.0, 255.0,
+				{}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::SpeakerSnap, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::SpeakerSnap, surround.speakerSnap ? 1.0 : 0.0, 0.0, 1.0, {}});
+			lanes.push_back({{AutomationTargetType::Strip, StripParameter::ObjectSize, 0, 0, 0}, Kind::Strip,
+				g_stripEvents + StripParameter::ObjectSize, surround.objectSize, 0.0, 100.0, {}});
+		}
 		for (const RenderSlot& slot : channel.slots)
 		{
 			std::set<uint32_t> listed;
@@ -1041,7 +1052,8 @@ namespace gnubase::engine
 	{
 		return kind == Kind::Fader ||
 			(kind == Kind::Strip &&
-				(parameter == g_stripEvents + StripParameter::PreGain || isSurroundPan(parameter - g_stripEvents)));
+				(parameter == g_stripEvents + StripParameter::PreGain ||
+					(isSurroundPan(parameter - g_stripEvents) && !isObjectModeParameter(parameter - g_stripEvents))));
 	}
 
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position)
@@ -1436,7 +1448,7 @@ namespace gnubase::engine
 
 		size_t surroundField(StripParameter::Id id)
 		{
-			return static_cast<size_t>(id - StripParameter::SurroundFront);
+			return surroundFieldIndex(static_cast<uint32_t>(id));
 		}
 	}
 
@@ -1465,6 +1477,7 @@ namespace gnubase::engine
 		if (sampleRate == m_sampleRate)
 			return;
 		m_sampleRate = sampleRate;
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		constexpr double pi = 3.14159265358979323846;
 		constexpr double cutoff = 80.0;
 		constexpr double q = 0.7071067811865476;
@@ -1499,10 +1512,25 @@ namespace gnubase::engine
 				m_audible.set(1.0 - std::clamp(event.parameterValue, 0.0, 1.0), event.ramp);
 				continue;
 			}
-			if (event.parameter >= g_stripEvents && isSurroundPan(event.parameter - g_stripEvents))
+			if (event.parameter >= g_stripEvents)
 			{
 				const uint32_t id = event.parameter - g_stripEvents;
-				if (const size_t field = id - StripParameter::SurroundFront; field < m_surround.size())
+				if (id == StripParameter::ObjectZones)
+				{
+					m_objectZones = static_cast<uint8_t>(std::clamp<long>(std::lround(event.parameterValue), 0, 255));
+					continue;
+				}
+				if (id == StripParameter::SpeakerSnap)
+				{
+					m_speakerSnap = event.parameterValue >= 0.5;
+					continue;
+				}
+				if (id == StripParameter::ObjectSize)
+				{
+					m_objectSize = std::clamp(event.parameterValue, 0.0, 100.0);
+					continue;
+				}
+				if (const size_t field = surroundFieldIndex(id); field < m_surround.size())
 				{
 					m_surround[field].set(event.parameterValue, event.ramp);
 					if (field >= g_focusFields)
@@ -1516,8 +1544,8 @@ namespace gnubase::engine
 						m_rotationRamp = m_rotationDirty ? std::max(m_rotationRamp, event.ramp) : event.ramp;
 						m_rotationDirty = true;
 					}
+					continue;
 				}
-				continue;
 			}
 			Ramp* const ramps[] = {&m_volume, &m_pan, &m_panLeft, &m_panRight};
 			if (event.parameter < std::size(ramps))
@@ -1544,11 +1572,21 @@ namespace gnubase::engine
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
 		const bool surround = panning.panner == Panner::Surround;
+		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
+		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
+		if (!surround)
+		{
+			m_gainsPrimed = false;
+			m_gainRampLength = 0;
+			m_gainRampDone = 0;
+		}
 		const size_t decodeTo =
 			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
 		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
 		const bool decoder = panning.panner == Panner::Decoder && panning.decodeGains != nullptr && decodeTo > 0 &&
 			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
+		const BinauralFilters* const binauralFilters = panning.binaural.get();
+		BinauralState* const binauralState = panning.binauralState.get();
 		const auto decoderGlides = [this]() noexcept
 		{
 			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
@@ -1584,7 +1622,7 @@ namespace gnubase::engine
 			}
 		}
 		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides() || matrixGlides();
+			m_audible.length != 0 || surroundGlides() || objectGlides || matrixGlides();
 		const auto effectiveHead = [this, &tracking]() noexcept
 		{
 			const double amount =
@@ -1640,10 +1678,51 @@ namespace gnubase::engine
 			SurroundPan settings;
 			for (size_t field = 0; field < m_surround.size(); ++field)
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
+			settings.objectZones = m_objectZones;
+			settings.speakerSnap = m_speakerSnap;
+			settings.objectSize = m_objectSize;
 			if (surround && moved)
+			{
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains,
 					panning.bypass ? SpeakerStates{} : panning.speakers);
+				if (objectGlides)
+				{
+					if (!m_gainsPrimed)
+					{
+						m_gains = gains;
+						m_gainTarget = gains;
+						m_gainRampLength = 0;
+						m_gainRampDone = 0;
+						m_gainsPrimed = true;
+					}
+					else if (gains != m_gainTarget)
+					{
+						if (m_smoothing == 0)
+						{
+							m_gains = gains;
+							m_gainTarget = gains;
+							m_gainRampLength = 0;
+							m_gainRampDone = 0;
+						}
+						else
+						{
+							m_gainStart = m_gains;
+							m_gainTarget = gains;
+							m_gainRampLength = m_smoothing;
+							m_gainRampDone = 0;
+						}
+					}
+				}
+				else
+				{
+					m_gains = gains;
+					m_gainTarget = gains;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+					m_gainsPrimed = true;
+				}
+			}
 			moved = moves;
 			if (decoder && decoderMoved)
 			{
@@ -1789,7 +1868,7 @@ namespace gnubase::engine
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
-					applySurround(to, panning.output, i, until, gain, gains);
+					applySurround(to, panning.output, i, until, gain, m_gains);
 				else
 					applyGains(to, panning, i, until, gain, pan, panLeft, panRight);
 			};
@@ -1812,7 +1891,12 @@ namespace gnubase::engine
 				const std::vector<float>& base = *panning.decodeGains;
 				const auto faderGain = static_cast<float>(volume * audible);
 				std::array<float, g_maxFormatSpeakers> input{};
-				std::array<float, g_maxFormatSpeakers> decoded{};
+				std::array<float, g_maxFormatSpeakers> speakersDecoded{};
+				std::array<float, g_maxFormatSpeakers> binauralDecoded{};
+				const bool canBinaural = binauralFilters != nullptr && binauralState != nullptr && to == 2 &&
+					from == binauralFilters->components && binauralState->components == binauralFilters->components &&
+					binauralState->taps == binauralFilters->taps &&
+					binauralState->delay.size() == binauralFilters->components * binauralFilters->taps * 2;
 				for (uint32_t frame = i; frame < until; ++frame)
 				{
 					for (size_t s = 0; s < from; ++s)
@@ -1841,33 +1925,53 @@ namespace gnubase::engine
 						}
 						field = rotated.data();
 					}
-					for (size_t t = 0; t < to; ++t)
+					const float headphoneMix =
+						canBinaural ? static_cast<float>(std::clamp(settings.decoderHeadphones, 0.0, 1.0)) : 0.0f;
+					if (canBinaural)
 					{
-						if (t == lfeSpeaker)
-							continue;
-						float sum = 0.0f;
-						const float* row = base.data() + (t * from);
-						for (size_t s = 0; s < from; ++s)
-							sum += row[s] * field[s];
-						decoded[t] = sum;
+						// The lines take every frame, also in Speakers mode, so that they hold the sound that played
+						// before the switch when the Headphones glide fades the speakers' decode into this one.
+						binauralPush(*binauralFilters, *binauralState, field);
+						if (headphoneMix > 0.0f)
+							binauralConvolve(*binauralFilters, *binauralState, binauralDecoded[0], binauralDecoded[1]);
 					}
-					if (lfeSpeaker < to)
+					if (headphoneMix < 1.0f)
 					{
-						float sum = 0.0f;
 						for (size_t t = 0; t < to; ++t)
-							if (t != lfeSpeaker)
-								sum += decoded[t];
-						const float filtered = (m_lfeB0 * sum) + m_lfeZ1;
-						m_lfeZ1 = (m_lfeB1 * sum) + m_lfeZ2 - (m_lfeA1 * filtered);
-						m_lfeZ2 = (m_lfeB2 * sum) - (m_lfeA2 * filtered);
-						decoded[lfeSpeaker] = filtered * lfeGain;
+						{
+							if (t == lfeSpeaker)
+								continue;
+							float sum = 0.0f;
+							const float* row = base.data() + (t * from);
+							for (size_t s = 0; s < from; ++s)
+								sum += row[s] * field[s];
+							speakersDecoded[t] = sum;
+						}
+						if (lfeSpeaker < to)
+						{
+							float sum = 0.0f;
+							for (size_t t = 0; t < to; ++t)
+								if (t != lfeSpeaker)
+									sum += speakersDecoded[t];
+							const float filtered = (m_lfeB0 * sum) + m_lfeZ1;
+							m_lfeZ1 = (m_lfeB1 * sum) + m_lfeZ2 - (m_lfeA1 * filtered);
+							m_lfeZ2 = (m_lfeB2 * sum) - (m_lfeA2 * filtered);
+							speakersDecoded[lfeSpeaker] = filtered * lfeGain;
+						}
 					}
 					for (size_t t = 0; t < to; ++t)
 					{
-						const float value = decoded[t] * outputGain;
+						float value = 0.0f;
+						if (headphoneMix >= 1.0f)
+							value = binauralDecoded[t];
+						else if (headphoneMix <= 0.0f)
+							value = speakersDecoded[t];
+						else
+							value = speakersDecoded[t] + ((binauralDecoded[t] - speakersDecoded[t]) * headphoneMix);
+						const float scaled = value * outputGain;
 						if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
-							pannedAudio[t][frame] = value;
-						context.audio[t][frame] = value * faderGain;
+							pannedAudio[t][frame] = scaled;
+						context.audio[t][frame] = scaled * faderGain;
 					}
 				}
 				for (int c = static_cast<int>(to); c < context.channels; ++c)
@@ -1899,6 +2003,24 @@ namespace gnubase::engine
 				for (int c = 0; c < std::min(context.channels, unpanned->channels()); ++c)
 					for (uint32_t frame = i; frame < until; ++frame)
 						unpanned->channel(c)[frame] *= static_cast<float>(volume * audible);
+			if (objectGlides && m_gainRampLength > 0)
+			{
+				++m_gainRampDone;
+				if (m_gainRampDone >= m_gainRampLength)
+				{
+					m_gains = m_gainTarget;
+					m_gainRampLength = 0;
+					m_gainRampDone = 0;
+				}
+				else
+				{
+					const float t = static_cast<float>(m_gainRampDone) / static_cast<float>(m_gainRampLength);
+					for (size_t source = 0; source < m_gains.size(); ++source)
+						for (size_t c = 0; c < m_gains[source].size(); ++c)
+							m_gains[source][c] =
+								m_gainStart[source][c] + ((m_gainTarget[source][c] - m_gainStart[source][c]) * t);
+				}
+			}
 			i = until;
 		}
 	}
@@ -2218,7 +2340,8 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
 		ChannelFormat output)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}}, m_pan(pan), m_surround(surround)
+		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, {}}, m_pan(pan),
+		  m_surround(surround)
 	{
 	}
 
@@ -2301,8 +2424,8 @@ namespace gnubase::engine
 		m_state->played.store(true, std::memory_order_relaxed);
 		if (m_part == StripPart::Fader)
 		{
-			// The source node played the automation in this block already, or ahead of it.
-			fade(context, m_followsPrefetched ? m_state->prefetchedEvents : m_state->faderEvents);
+			// The source node played the automation in this block already, or ahead of it in the same chain.
+			fade(context, m_state->faderEvents);
 			return;
 		}
 		m_sourceEvents.clear();

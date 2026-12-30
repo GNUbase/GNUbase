@@ -36,6 +36,11 @@ namespace gnubase::engine
 	// Whether an audio event plays a part of an edited segment of its clip.
 	bool playsPitchEdits(const Clip& clip, const AudioEvent& event);
 
+	// The clip frame of a pitch segment that decides which chord it plays under (#184): where its pitch is reached, the
+	// first curve value within 50 cents of its pitch (its start without a curve), plus min(50 ms, half of what is
+	// left). sampleRate is that of the clip's frames.
+	time::Samples segmentChordFrame(const ClipPitchSegment& segment, double sampleRate);
+
 	// Where a move by semitones takes a pitch with a Pitch Snap Mode (reference manual p. 674): absolute, on the
 	// semitone closest to it, relative, by whole semitones, or off, as it is.
 	double movedPitch(double pitch, double semitones, const std::string& snap);

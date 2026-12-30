@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 3D and Ambisonics formats and the surround panner (#188, #190, docs/features/surround.md).
+#include "engine/audio/hrtf.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/stripparameters.h"
@@ -14,12 +15,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <numeric>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -479,6 +483,79 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 		panned(ChannelFormat::Ambisonics1, 0.0, center));
 }
 
+TEST_CASE("the panner's Object Mode zones, Speaker Snap and Object Size shape the gains (p. 854)", "[unit]")
+{
+	const auto zones = [](std::initializer_list<ObjectZone> active)
+	{
+		uint8_t mask = 0;
+		for (const ObjectZone zone : active)
+			mask |= static_cast<uint8_t>(zone);
+		return mask;
+	};
+	SurroundPan settings;
+	// With front zones active only, a source at the rear plays on the front speakers.
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.front = -1.0;
+	check(panned(ChannelFormat::Surround51, 1.0, settings), {{"R", 1.0}});
+	// A center front source stays at C; the rear speakers are silent.
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"C", 1.0}});
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Rear});
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"Ls", g_minus3}, {"Rs", g_minus3}});
+	// Left and right are the side walls, including their top speakers.
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Left});
+	check(panned(ChannelFormat::Surround71, -1.0, settings), {{"Sl", 1.0}});
+	settings.height = 1.0;
+	check(panned(ChannelFormat::Surround712, -1.0, settings), {{"Tsl", 1.0}});
+	// Front zones include the top front speakers.
+	settings = {};
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.height = 1.0;
+	check(panned(ChannelFormat::Surround714, -1.0, settings), {{"Tfl", 1.0}});
+	// No active zone leaves the directional speakers silent; LFE is not a speaker zone and keeps its level.
+	settings = {};
+	settings.objectZones = 0;
+	settings.lfe = 50.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"LFE", 0.5}});
+
+	// Speaker Snap places the source on the active speaker closest to its position, at full power.
+	settings = {};
+	settings.speakerSnap = true;
+	settings.front = 0.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings), {{"C", 1.0}});
+	check(panned(ChannelFormat::Surround51, 0.9, settings), {{"R", 1.0}});
+	// It snaps to an active speaker only, and Object Size does not apply while it is on.
+	settings.objectZones = zones({ObjectZone::Front});
+	settings.front = -1.0;
+	settings.objectSize = 100.0;
+	check(panned(ChannelFormat::Surround51, -1.0, settings), {{"L", 1.0}});
+	// Each side of a stereo source snaps on its own.
+	settings = {};
+	settings.speakerSnap = true;
+	settings.front = 0.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 0), {{"L", 1.0}});
+	check(panned(ChannelFormat::Surround51, 0.0, settings, 2, 1), {{"R", 1.0}});
+
+	// Object Size spreads the power from the point panning towards an even share of the active speakers.
+	settings = {};
+	settings.objectSize = 50.0;
+	const double fifth = std::sqrt(1.0 / 5.0);
+	check(panned(ChannelFormat::Surround51, 0.0, settings),
+		{{"L", std::sqrt(0.1)}, {"R", std::sqrt(0.1)}, {"C", std::sqrt(0.6)}, {"Ls", std::sqrt(0.1)},
+			{"Rs", std::sqrt(0.1)}});
+	settings.objectSize = 100.0;
+	check(panned(ChannelFormat::Surround51, 0.0, settings),
+		{{"L", fifth}, {"R", fifth}, {"C", fifth}, {"Ls", fifth}, {"Rs", fifth}});
+	// The active speakers take the share, and the power stays 1.
+	settings = {};
+	settings.objectSize = 100.0;
+	settings.objectZones = zones({ObjectZone::Front});
+	const double third = std::sqrt(1.0 / 3.0);
+	check(panned(ChannelFormat::Surround51, 1.0, settings), {{"L", third}, {"R", third}, {"C", third}});
+	CHECK(power(panned(ChannelFormat::Surround51, 1.0, settings)) == Approx(1.0).margin(1e-9));
+}
+
 TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 {
 	// Front, left and up are +1 in X (ACN 3), Y (ACN 1) and Z (ACN 2), with W (ACN 0) at 1.
@@ -743,6 +820,178 @@ TEST_CASE("the surround panner's bypass plays stereo on the front speakers", "[i
 		{"speakerStates", {{"L", {{"disabled", true}}}, {"Rs", {{"solo", true}}}}}});
 	run(room.client, "audio.render", {{"frames", 3000}});
 	checkLevels(room.levels(6, 500, g_frames), {1.0, 1.0, 0.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE(
+	"the panner's Object Mode settings are refused where wrong, undone, saved and shape the output", "[integration]")
+{
+	Room room("5.1");
+	const auto surroundOf = [&room]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == room.channel)
+				return channel.at("surround");
+		return Json();
+	};
+	const Json defaults = surroundOf();
+	CHECK(defaults.at("objectZones") == Json::array({"front", "rear", "left", "right"}));
+	CHECK(defaults.at("speakerSnap") == false);
+	CHECK(defaults.at("objectSize") == 0.0);
+
+	// The settings apply while the track is the source track of an ADM object (p. 853).
+	REQUIRE(run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}}).at("objects").size() == 1);
+
+	// Only the front zone is active: a source at the rear plays on the front speakers.
+	int64_t at = 0;
+	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}, {"objectZones", {"front"}}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Speaker Snap plays the source on the closest active speaker.
+	room.set({{"pan", 0.9},
+		{"surround", {{"front", 0.2}, {"objectZones", {"front", "rear", "left", "right"}}, {"speakerSnap", true}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 1.0, 0.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Object Size spreads the source over all active speakers at constant power.
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"speakerSnap", false}, {"objectSize", 100.0}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	const double fifth = std::sqrt(1.0 / 5.0);
+	checkLevels(room.levels(6, at + 500, g_frames), {fifth, fifth, fifth, 0.0, fifth, fifth});
+
+	const Json surround = {{"objectZones", {"middle"}}};
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", surround}}),
+		ContainsSubstring("objectZones"));
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"objectZones", Json::array()}}}}),
+		ContainsSubstring("objectZones"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"objectSize", 150.0}}}}),
+		ContainsSubstring("objectSize"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"surround", {{"speakerSnap", 3.0}}}}),
+		ContainsSubstring("speakerSnap"));
+
+	room.set({{"surround", {{"objectZones", {"left"}}, {"speakerSnap", true}, {"objectSize", 25.0}}}});
+	const Json changed = surroundOf();
+	CHECK(changed.at("objectZones") == Json::array({"left"}));
+	CHECK(changed.at("speakerSnap") == true);
+	CHECK(changed.at("objectSize") == 25.0);
+	run(room.client, "history.undo");
+	const Json undone = surroundOf();
+	CHECK(undone.at("objectZones") == Json::array({"front", "rear", "left", "right"}));
+	CHECK(undone.at("speakerSnap") == false);
+	CHECK(undone.at("objectSize") == 100.0);
+	run(room.client, "history.redo");
+	CHECK(surroundOf() == changed);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "object-mode.dawproject").u8string();
+	const Json project = run(room.client, "project.get");
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == project);
+}
+
+TEST_CASE("the panner's Object Mode stops applying when the track is no longer an object's source", "[integration]")
+{
+	Room room("5.1");
+	const auto zonesOf = [&room]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == room.channel)
+				return channel.at("surround").at("objectZones");
+		return Json();
+	};
+	int64_t at = 0;
+	// Saved without an object, the settings don't reach the audio: the rear source plays on the rear speakers.
+	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}, {"objectZones", {"front"}}}}});
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+	at += 3000;
+
+	// As an object's source track the front zone applies.
+	const Json structure = run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+	const ObjectId object = structure.at("objects").at(0).at("id").get<ObjectId>();
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+	at += 3000;
+
+	// Removing the object restores the plain panner and keeps the saved values for the next time.
+	run(room.client, "adm.remove", {{"objects", {object}}});
+	CHECK(zonesOf() == Json::array({"front"}));
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+	at += 3000;
+
+	// Undo makes the track an object's source again, with the saved zone.
+	run(room.client, "history.undo");
+	run(room.client, "audio.render", {{"frames", 3000}});
+	checkLevels(room.levels(6, at + 500, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE("the panner's Object Mode changes glide while playing", "[integration]")
+{
+	const auto largestStep = [](Room& room, int channels, int64_t frames)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (int c = 0; c < channels; ++c)
+		{
+			const std::vector<float> samples = room.output(2 + c, 0, frames);
+			for (size_t i = 0; i < samples.size(); ++i)
+			{
+				peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+				if (i > 0)
+					most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+			}
+		}
+		return std::pair{most, peak};
+	};
+	const auto checkGlide = [](const std::pair<double, double>& steps)
+	{
+		const auto [most, peak] = steps;
+		INFO("peak " << peak << " step " << most);
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
+		CHECK(peak > 0.1);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
+	};
+	{
+		// Dragging Object Size spreads the source smoothly over the active speakers.
+		Room room("5.1", "mono", 1000.0);
+		run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"objectSize", 0.0}}}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 4092}}); // the 1 kHz sine at a peak
+		for (const double size : {100.0, 0.0, 100.0, 0.0})
+		{
+			room.set({{"surround", {{"objectSize", size}}}});
+			run(room.client, "audio.render", {{"frames", 192}});
+		}
+		run(room.client, "transport.stop");
+		checkGlide(largestStep(room, 6, 4092 + (4 * 192)));
+	}
+	{
+		// With Speaker Snap on, an automated position moving to another speaker glides there.
+		Room room("5.1", "mono", 1000.0);
+		run(room.client, "adm.createFromTracks", {{"tracks", {room.trackId}}});
+		room.set({{"pan", -1.0}, {"surround", {{"front", 1.0}, {"speakerSnap", true}}}});
+		run(room.client, "track.set", {{"track", room.trackId}, {"timeBase", "linear"}});
+		const ObjectId lane =
+			run(room.client, "automationLane.add", {{"track", room.trackId}, {"target", {{"type", "pan"}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(room.client, "automationPoint.add",
+			{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 24048}, {"value", 1.0}}}}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 24048}});
+		run(room.client, "transport.stop");
+		checkGlide(largestStep(room, 6, 24048));
+	}
 }
 
 TEST_CASE("the surround panner's parameters are listed where it is, and its automation plays", "[integration]")
@@ -1437,6 +1686,29 @@ TEST_CASE("a fourth-order Ambisonics mixdown exports 25 channels and imports ont
 	}
 }
 
+TEST_CASE("the Ambisonics decoder's parameters run up to the Headphones switch", "[unit]")
+{
+	for (uint32_t id = StripParameter::DecoderFlipLeftRight; id <= StripParameter::DecoderHeadphones; ++id)
+	{
+		CHECK(isSurroundDecoder(id));
+		CHECK(!isObjectModeParameter(id));
+	}
+	// The Headphones switch keeps id 106 and Object Mode's settings 107 to 109, which automation lanes save.
+	CHECK(StripParameter::DecoderHeadphones == 106);
+	CHECK(StripParameter::ObjectZones == 107);
+	CHECK(StripParameter::SpeakerSnap == 108);
+	CHECK(StripParameter::ObjectSize == 109);
+	CHECK(!isSurroundDecoder(107));
+	CHECK(!isSurroundDecoder(StripParameter::ObjectZones));
+	CHECK(!isSurroundDecoder(StripParameter::SpeakerSnap));
+	CHECK(!isSurroundDecoder(StripParameter::ObjectSize));
+	for (uint32_t id = StripParameter::ObjectZones; id <= StripParameter::ObjectSize; ++id)
+	{
+		CHECK(isObjectModeParameter(id));
+		CHECK(isSurroundPan(id));
+	}
+}
+
 TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[integration]")
 {
 	Room room("5.1");
@@ -1457,8 +1729,313 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	const std::vector<std::string> ambisonics = names(groupParameters);
 	CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string("Rear-Front Pan")) == 0);
 	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
-			 "Size", "Follow Head", "Azimuth", "Elevation", "Head Tracking", "Yaw", "Pitch", "Roll"})
+			 "Size", "Follow Head", "Azimuth", "Elevation", "Head Tracking", "Yaw", "Pitch", "Roll", "Headphones"})
 		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
+	// The Headphones switch's id is 106, after Head Tracking's 102 to 105.
+	bool headphones = false;
+	for (const Json& parameter : groupParameters)
+		if (parameter.at("name") == "Headphones")
+		{
+			headphones = true;
+			CHECK(parameter.at("target").at("parameter") == 106);
+		}
+	CHECK(headphones);
+}
+
+TEST_CASE("the built-in HRTF set provides binaural filters for every Ambisonics order", "[unit]")
+{
+	for (int order = 1; order <= 4; ++order)
+	{
+		const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, 48000.0);
+		REQUIRE(filters != nullptr);
+		CHECK(filters->components == static_cast<size_t>((order + 1) * (order + 1)));
+		CHECK(filters->taps == 256);
+		CHECK(filters->filters.size() == 2 * filters->components * filters->taps);
+		const double energy = std::accumulate(filters->filters.begin(), filters->filters.end(), 0.0,
+			[](double sum, float value) { return sum + (static_cast<double>(value) * value); });
+		CHECK(energy > 1.0);
+		CHECK(std::all_of(
+			filters->filters.begin(), filters->filters.end(), [](float value) { return std::isfinite(value); }));
+	}
+	const std::shared_ptr<const BinauralFilters> high = binauralFilters(1, 96000.0);
+	REQUIRE(high != nullptr);
+	CHECK(high->components == 4);
+	CHECK(high->taps == 512);
+	CHECK(binauralFilters(0, 48000.0) == nullptr);
+	CHECK(binauralFilters(5, 48000.0) == nullptr);
+}
+
+TEST_CASE("the built-in HRTF filters keep their response at 44.1, 48 and 96 kHz", "[unit]")
+{
+	const std::array<double, 9> frequencies = {100.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0, 16000.0};
+	const auto magnitude =
+		[](const BinauralFilters& filters, double frequency, double rate, size_t ear, size_t component)
+	{
+		double real = 0.0;
+		double imaginary = 0.0;
+		const float* values = filters.filters.data() + (((ear * filters.components) + component) * filters.taps);
+		for (size_t tap = 0; tap < filters.taps; ++tap)
+		{
+			const double phase = 2.0 * g_pi * frequency * static_cast<double>(tap) / rate;
+			real += static_cast<double>(values[tap]) * std::cos(phase);
+			imaginary -= static_cast<double>(values[tap]) * std::sin(phase);
+		}
+		return std::sqrt((real * real) + (imaginary * imaginary));
+	};
+	for (int order = 1; order <= 4; ++order)
+	{
+		const std::shared_ptr<const BinauralFilters> reference = binauralFilters(order, 48000.0);
+		REQUIRE(reference != nullptr);
+		for (const double rate : {44100.0, 96000.0})
+		{
+			const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, rate);
+			REQUIRE(filters != nullptr);
+			for (const double frequency : frequencies)
+			{
+				double referencePower = 0.0;
+				double power = 0.0;
+				for (size_t ear = 0; ear < 2; ++ear)
+					for (size_t component = 0; component < reference->components; ++component)
+					{
+						const double expected = magnitude(*reference, frequency, 48000.0, ear, component);
+						const double actual = magnitude(*filters, frequency, rate, ear, component);
+						referencePower += expected * expected;
+						power += actual * actual;
+					}
+				const double difference = 10.0 * std::log10(power / referencePower);
+				INFO(
+					"order " << order << " rate " << rate << " frequency " << frequency << ": " << difference << " dB");
+				CHECK(std::abs(difference) < 0.15);
+			}
+		}
+	}
+}
+
+TEST_CASE("binaural delay lines are not reused for filters with another number or length", "[unit]")
+{
+	const std::shared_ptr<const BinauralFilters> longLines = binauralFilters(1, 192000.0);
+	const std::shared_ptr<const BinauralFilters> shortLines = binauralFilters(3, 48000.0);
+	REQUIRE(longLines != nullptr);
+	REQUIRE(shortLines != nullptr);
+	REQUIRE(longLines->components * longLines->taps == shortLines->components * shortLines->taps);
+	REQUIRE(longLines->components != shortLines->components);
+	std::array<float, 25> input{};
+	BinauralState state;
+	state.components = longLines->components;
+	state.taps = longLines->taps;
+	state.delay.assign(longLines->components * longLines->taps * 2, 0.0f);
+	binauralPush(*longLines, state, input.data());
+	input.fill(1.0f);
+	binauralPush(*longLines, state, input.data());
+	// The lines belong to the first filters: the longer lines' position must not write into the shorter ones, and
+	// the convolution reports silence instead of reading them.
+	binauralPush(*shortLines, state, input.data());
+	CHECK(state.components == longLines->components);
+	CHECK(state.taps == longLines->taps);
+	float left = 1.0f;
+	float right = 1.0f;
+	binauralConvolve(*shortLines, state, left, right);
+	CHECK(left == 0.0f);
+	CHECK(right == 0.0f);
+}
+
+TEST_CASE("binaural convolution reports its real-time cost", "[unit][benchmark]")
+{
+	for (const int order : {1, 4})
+		for (const double rate : {48000.0, 96000.0})
+		{
+			const std::shared_ptr<const BinauralFilters> filters = binauralFilters(order, rate);
+			REQUIRE(filters != nullptr);
+			BinauralState state;
+			state.components = filters->components;
+			state.taps = filters->taps;
+			state.delay.assign(filters->components * filters->taps * 2, 0.0f);
+			std::array<float, 25> input{};
+			const auto frames = static_cast<size_t>(rate / 4.0);
+			const auto start = std::chrono::steady_clock::now();
+			double checksum = 0.0;
+			for (size_t frame = 0; frame < frames; ++frame)
+			{
+				input[frame % filters->components] = static_cast<float>((frame % 97) - 48) * 0.01f;
+				binauralPush(*filters, state, input.data());
+				float left = 0.0f;
+				float right = 0.0f;
+				binauralConvolve(*filters, state, left, right);
+				checksum += static_cast<double>(left) + static_cast<double>(right);
+			}
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+			const double realTime = static_cast<double>(frames) / rate;
+			std::printf("Binaural convolution %dOA at %.0f Hz: %.1f%% of one core (%.0f ns per frame)\n", order, rate,
+				100.0 * seconds / realTime, (seconds * 1e9) / static_cast<double>(frames));
+			CHECK(std::isfinite(checksum));
+		}
+}
+
+TEST_CASE("the Ambisonics decoder's Headphones mode decodes binaurally on a stereo destination", "[integration]")
+{
+	const auto levels =
+		[](const std::string& format, double pan, double front, bool headphones, bool flip, double output)
+	{
+		Room room("stereo", "mono", 2000.0);
+		const ObjectId group = decodedGroup(room, format);
+		room.set({{"pan", pan}, {"surround", {{"front", front}}}});
+		setDecoder(room, group,
+			{{"decoderHeadphones", headphones}, {"decoderFlipLeftRight", flip}, {"decoderOutput", output}});
+		run(room.client, "audio.render", {{"frames", 4000}});
+		return room.levels(2, 500, g_frames);
+	};
+	const std::vector<double> left = levels("1OA", -1.0, 0.0, true, false, 0.0);
+	const std::vector<double> right = levels("1OA", 1.0, 0.0, true, false, 0.0);
+	REQUIRE(left[0] > 0.1);
+	CHECK(left[0] > 2.0 * left[1]);
+	CHECK(right[1] > 2.0 * right[0]);
+	// Flip L/R swaps the ears of a binaural decode, as it mirrors the sound field.
+	const std::vector<double> flipped = levels("1OA", -1.0, 0.0, true, true, 0.0);
+	CHECK(flipped[0] == Approx(right[0]).margin(5e-3));
+	CHECK(flipped[1] == Approx(right[1]).margin(5e-3));
+	// Output gain scales the binaural output.
+	const std::vector<double> quieter = levels("1OA", -1.0, 0.0, true, false, -6.0206);
+	CHECK(quieter[0] == Approx(left[0] * 0.5).margin(5e-3));
+	CHECK(quieter[1] == Approx(left[1] * 0.5).margin(5e-3));
+	// A source in front is heard equally on both ears, also in fourth order.
+	const std::vector<double> front = levels("4OA", 0.0, 1.0, true, false, 0.0);
+	CHECK(front[0] == Approx(front[1]).margin(0.06));
+	// Speakers mode stays the default, and Headphones mode is a different decode.
+	const std::vector<double> speakers = levels("1OA", -1.0, 0.0, false, false, 0.0);
+	CHECK(std::abs(left[0] - speakers[0]) > 0.05);
+	// On a wider destination the channel decodes to its speakers in either mode.
+	Room wide("5.1", "mono", 2000.0);
+	const ObjectId group = decodedGroup(wide, "1OA");
+	wide.set({{"pan", -1.0}, {"surround", {{"front", 0.0}}}});
+	setDecoder(wide, group, {{"decoderHeadphones", true}});
+	run(wide.client, "audio.render", {{"frames", 4000}});
+	const std::vector<double> decoded = wide.levels(6, 500, g_frames);
+	CHECK(decoded[0] > 0.1);
+	CHECK(decoded[1] < decoded[0]);
+}
+
+TEST_CASE("with Headphones on, the decoder's rotation moves a front source to one ear", "[integration]")
+{
+	const auto ears = [](const auto& configure)
+	{
+		Room room("stereo", "mono", 2000.0);
+		const ObjectId group = decodedGroup(room, "1OA");
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}}}});
+		setDecoder(room, group, {{"decoderHeadphones", true}});
+		configure(room, group);
+		run(room.client, "audio.render", {{"frames", 4000}});
+		return room.levels(2, 500, g_frames);
+	};
+	// Unturned, a source in front is heard on both ears alike.
+	const std::vector<double> front = ears([](Room&, ObjectId) {});
+	CHECK(front[0] == Approx(front[1]).margin(0.06));
+	// A yaw of 90 degrees turns the field before the binaural convolution, so the front source moves to the left ear.
+	const std::vector<double> yawed =
+		ears([](Room& room, ObjectId group) { setDecoder(room, group, {{"decoderYaw", 90.0}}); });
+	CHECK(yawed[0] > 2.0 * yawed[1]);
+	// Head tracking turns it the same way with Head Tracking on.
+	const std::vector<double> tracked = ears(
+		[](Room& room, ObjectId group)
+		{
+			setDecoder(room, group, {{"decoderHeadTracking", true}});
+			run(room.client, "headTracking.set", {{"yaw", 90.0}});
+		});
+	CHECK(tracked[0] > 2.0 * tracked[1]);
+}
+
+TEST_CASE("the Ambisonics decoder's Headphones switch glides without a gap", "[integration]")
+{
+	Room room("stereo", "mono", 1000.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", -0.5}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", false}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 4092}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "audio.render", {{"frames", 600}});
+	setDecoder(room, group, {{"decoderHeadphones", false}});
+	run(room.client, "audio.render", {{"frames", 600}});
+	run(room.client, "transport.stop");
+	for (const int output : {2, 3})
+	{
+		const std::vector<float> samples = room.output(output, 0, 5292);
+		double peak = 0.0;
+		double most = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
+		INFO("output " << output << " peak " << peak << " step " << most);
+		CHECK(peak > 0.05);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
+		// The binaural line fills while the speakers fade out, so the level doesn't drop to near silence.
+		const auto rms = [&](size_t begin, size_t length)
+		{
+			double sum = 0.0;
+			for (size_t i = begin; i < begin + length; ++i)
+				sum += static_cast<double>(samples[i]) * samples[i];
+			return std::sqrt(sum / static_cast<double>(length));
+		};
+		const double before = rms(3800, 256);
+		double lowest = before;
+		for (size_t at = 4092; at + 128 <= 5292; at += 32)
+			lowest = std::min(lowest, rms(at, 128));
+		INFO("output " << output << " before " << before << " lowest " << lowest);
+		CHECK(before > 0.02);
+		CHECK(lowest > 0.25 * before);
+	}
+}
+
+TEST_CASE("changing an Ambisonics channel's order while it plays on Headphones runs cleanly", "[integration]")
+{
+	Room room("stereo", "mono", 440.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "audio.start");
+	for (int step = 0; step < 30; ++step)
+	{
+		run(room.client, "channel.set", {{"channel", group}, {"format", step % 2 == 0 ? "3OA" : "1OA"}});
+		std::this_thread::sleep_for(std::chrono::milliseconds(3));
+	}
+	run(room.client, "audio.stop");
+}
+
+TEST_CASE("a 48 kHz 3OA project after a 192 kHz 1OA one keeps the binaural delay lines in bounds", "[integration]")
+{
+	Room room("stereo", "mono", 440.0);
+	const ObjectId group = decodedGroup(room, "1OA");
+	room.set({{"pan", -0.5}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group, {{"decoderHeadphones", true}});
+	run(room.client, "project.set", {{"sampleRate", 192000.0}});
+	const gnubase::test::TempDir dir;
+	const std::string longLines = (dir.path() / "long-lines.dawproject").u8string();
+	const std::string shortLines = (dir.path() / "short-lines.dawproject").u8string();
+	run(room.client, "project.save", {{"path", longLines}});
+	run(room.client, "project.set", {{"sampleRate", 48000.0}});
+	run(room.client, "channel.set", {{"channel", group}, {"format", "3OA"}});
+	run(room.client, "project.save", {{"path", shortLines}});
+
+	// 1OA at 192 kHz and 3OA at 48 kHz take 4 x 1024 and 16 x 256 taps, so their lines have the same total size.
+	run(room.client, "project.load", {{"path", longLines}});
+	run(room.client, "audio.render", {{"frames", 4096}});
+	run(room.client, "project.load", {{"path", shortLines}});
+	run(room.client, "audio.render", {{"frames", 4096}});
+	for (const int output : {2, 3})
+	{
+		const std::vector<float> samples = room.output(output, 0, 4096);
+		double peak = 0.0;
+		for (const float sample : samples)
+		{
+			REQUIRE(std::isfinite(sample));
+			peak = std::max(peak, static_cast<double>(std::abs(sample)));
+		}
+		INFO("output " << output << " peak " << peak);
+		CHECK(peak > 0.01);
+	}
 }
 
 TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")
@@ -1466,8 +2043,8 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 	Room room("5.1");
 	const ObjectId group = decodedGroup(room);
 	setDecoder(room, group,
-		{{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true}, {"decoderYaw", 40.0},
-			{"decoderHeadTracking", true}});
+		{{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true},
+			{"decoderHeadTracking", true}, {"decoderYaw", 40.0}, {"decoderHeadphones", true}});
 	const auto groupJson = [&]
 	{
 		const Json project = run(room.client, "project.get");
@@ -1480,15 +2057,17 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 	CHECK(changed.at("surround").at("decoderFlipLeftRight") == true);
 	CHECK(changed.at("surround").at("decoderOutput") == -3.0);
 	CHECK(changed.at("surround").at("decoderFrontFocus") == true);
-	CHECK(changed.at("surround").at("decoderYaw") == 40.0);
 	CHECK(changed.at("surround").at("decoderHeadTracking") == true);
+	CHECK(changed.at("surround").at("decoderYaw") == 40.0);
+	CHECK(changed.at("surround").at("decoderHeadphones") == true);
 	run(room.client, "history.undo");
 	const Json undone = groupJson();
 	CHECK(undone.at("surround").at("decoderFlipLeftRight") == false);
 	CHECK(undone.at("surround").at("decoderOutput") == 0.0);
 	CHECK(undone.at("surround").at("decoderFrontFocus") == false);
-	CHECK(undone.at("surround").at("decoderYaw") == 0.0);
 	CHECK(undone.at("surround").at("decoderHeadTracking") == false);
+	CHECK(undone.at("surround").at("decoderYaw") == 0.0);
+	CHECK(undone.at("surround").at("decoderHeadphones") == false);
 	run(room.client, "history.redo");
 	CHECK(groupJson() == changed);
 

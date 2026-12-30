@@ -226,9 +226,15 @@ namespace gnubase::engine
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
 				{
-					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+					const SurroundField* field = findSurroundField(info.id);
+					if (field != nullptr)
+						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
+			Json zones = arraySchema(enumSchema({"front", "rear", "left", "right"}));
+			zones["minItems"] = 1;
+			surround["objectZones"] = std::move(zones);
+			surround["speakerSnap"] = on;
+			surround["objectSize"] = range(0.0, 100.0);
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
 				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}),
@@ -9714,7 +9720,13 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. speakerStates (audio channels only) changes the "
+				"sourceSize how diffuse the source is in Ambisonics. For an ADM object's source track, the Object "
+				"Mode (reference manual p. 854) has objectZones, the active speaker zones (at least one of front, "
+				"rear, left and right, default all), speakerSnap (default false), which plays the channel on the "
+				"closest active speaker, and objectSize (0 to 100 %, default 0), which spreads it over the active "
+				"speakers and is off while speakerSnap is on. They apply only while the track is an object's source "
+				"track; otherwise the saved values stay and the channel plays without them. speakerStates (audio "
+				"channels only) changes the "
 				"panner window's speaker states (reference manual p. 829), keyed by speaker name (\"L\", \"LFE\", "
 				"\"ACN0\" and so on): each speaker's solo, mute and disabled, of which only the flags given change; a "
 				"disabled speaker's share goes to the other speakers at constant power, and while any speaker is "
@@ -9722,8 +9734,9 @@ namespace gnubase::engine
 				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
 				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
 				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
-				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
-				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
+				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
+				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
 				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "

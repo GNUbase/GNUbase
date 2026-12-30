@@ -75,6 +75,11 @@ namespace gnubase::engine
 			DecoderYaw = 103,
 			DecoderPitch = 104,
 			DecoderRoll = 105,
+			DecoderHeadphones = 106,
+			// The Object Mode's settings (p. 854), which reach the fader as events.
+			ObjectZones = 107,
+			SpeakerSnap = 108,
+			ObjectSize = 109,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -112,7 +117,13 @@ namespace gnubase::engine
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
 	inline bool isSurroundDecoder(uint32_t id)
 	{
-		return id >= StripParameter::DecoderFlipLeftRight;
+		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderHeadphones;
+	}
+
+	// Whether a parameter is the Object Mode's speaker zones, Speaker Snap or Object Size.
+	inline bool isObjectModeParameter(uint32_t id)
+	{
+		return id >= StripParameter::ObjectZones && id <= StripParameter::ObjectSize;
 	}
 
 	// Whether a panner has a parameter: the surround panner its encoder settings and the Ambisonics decoder its decoder
@@ -128,24 +139,57 @@ namespace gnubase::engine
 	// SurroundFront and up. flag marks a switch, which JSON has as a boolean.
 	struct SurroundField
 	{
+		StripParameter::Id id;
 		const char* key;
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 26> g_surroundFields = {{{"front", &SurroundPan::front},
-		{"height", &SurroundPan::height}, {"width", &SurroundPan::width}, {"rotation", &SurroundPan::rotation},
-		{"centerDistribution", &SurroundPan::centerDistribution}, {"frontDivergence", &SurroundPan::frontDivergence},
-		{"sideDivergence", &SurroundPan::sideDivergence}, {"rearDivergence", &SurroundPan::rearDivergence},
-		{"heightDivergence", &SurroundPan::heightDivergence}, {"lfe", &SurroundPan::lfe},
-		{"sourceSize", &SurroundPan::sourceSize}, {"decoderFlipLeftRight", &SurroundPan::decoderFlipLeftRight, true},
-		{"decoderFlipFrontBack", &SurroundPan::decoderFlipFrontBack, true},
-		{"decoderFlipTopBottom", &SurroundPan::decoderFlipTopBottom, true}, {"decoderLfe", &SurroundPan::decoderLfe},
-		{"decoderOutput", &SurroundPan::decoderOutput}, {"decoderFrontFocus", &SurroundPan::decoderFrontFocus, true},
-		{"decoderOffFocus", &SurroundPan::decoderOffFocus}, {"decoderSize", &SurroundPan::decoderSize},
-		{"decoderFollowHead", &SurroundPan::decoderFollowHead, true}, {"decoderAzimuth", &SurroundPan::decoderAzimuth},
-		{"decoderElevation", &SurroundPan::decoderElevation},
-		{"decoderHeadTracking", &SurroundPan::decoderHeadTracking, true}, {"decoderYaw", &SurroundPan::decoderYaw},
-		{"decoderPitch", &SurroundPan::decoderPitch}, {"decoderRoll", &SurroundPan::decoderRoll}}};
+	inline constexpr std::array<SurroundField, 27> g_surroundFields = {
+		{{StripParameter::SurroundFront, "front", &SurroundPan::front},
+			{StripParameter::SurroundHeight, "height", &SurroundPan::height},
+			{StripParameter::SurroundWidth, "width", &SurroundPan::width},
+			{StripParameter::SurroundRotation, "rotation", &SurroundPan::rotation},
+			{StripParameter::SurroundCenterDistribution, "centerDistribution", &SurroundPan::centerDistribution},
+			{StripParameter::SurroundFrontDivergence, "frontDivergence", &SurroundPan::frontDivergence},
+			{StripParameter::SurroundSideDivergence, "sideDivergence", &SurroundPan::sideDivergence},
+			{StripParameter::SurroundRearDivergence, "rearDivergence", &SurroundPan::rearDivergence},
+			{StripParameter::SurroundHeightDivergence, "heightDivergence", &SurroundPan::heightDivergence},
+			{StripParameter::SurroundLfe, "lfe", &SurroundPan::lfe},
+			{StripParameter::SurroundSourceSize, "sourceSize", &SurroundPan::sourceSize},
+			{StripParameter::DecoderFlipLeftRight, "decoderFlipLeftRight", &SurroundPan::decoderFlipLeftRight, true},
+			{StripParameter::DecoderFlipFrontBack, "decoderFlipFrontBack", &SurroundPan::decoderFlipFrontBack, true},
+			{StripParameter::DecoderFlipTopBottom, "decoderFlipTopBottom", &SurroundPan::decoderFlipTopBottom, true},
+			{StripParameter::DecoderLfe, "decoderLfe", &SurroundPan::decoderLfe},
+			{StripParameter::DecoderOutput, "decoderOutput", &SurroundPan::decoderOutput},
+			{StripParameter::DecoderFrontFocus, "decoderFrontFocus", &SurroundPan::decoderFrontFocus, true},
+			{StripParameter::DecoderOffFocus, "decoderOffFocus", &SurroundPan::decoderOffFocus},
+			{StripParameter::DecoderSize, "decoderSize", &SurroundPan::decoderSize},
+			{StripParameter::DecoderFollowHead, "decoderFollowHead", &SurroundPan::decoderFollowHead, true},
+			{StripParameter::DecoderAzimuth, "decoderAzimuth", &SurroundPan::decoderAzimuth},
+			{StripParameter::DecoderElevation, "decoderElevation", &SurroundPan::decoderElevation},
+			{StripParameter::DecoderHeadTracking, "decoderHeadTracking", &SurroundPan::decoderHeadTracking, true},
+			{StripParameter::DecoderYaw, "decoderYaw", &SurroundPan::decoderYaw},
+			{StripParameter::DecoderPitch, "decoderPitch", &SurroundPan::decoderPitch},
+			{StripParameter::DecoderRoll, "decoderRoll", &SurroundPan::decoderRoll},
+			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true}}};
+
+	// The field of a parameter id, or null.
+	inline const SurroundField* findSurroundField(uint32_t id)
+	{
+		for (const SurroundField& field : g_surroundFields)
+			if (static_cast<uint32_t>(field.id) == id)
+				return &field;
+		return nullptr;
+	}
+
+	// Its place in g_surroundFields, which the fader's surround ramps follow; g_surroundFields.size() for no field.
+	inline size_t surroundFieldIndex(uint32_t id)
+	{
+		for (size_t i = 0; i < g_surroundFields.size(); ++i)
+			if (static_cast<uint32_t>(g_surroundFields[i].id) == id)
+				return i;
+		return g_surroundFields.size();
+	}
 
 	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
 	// surround.

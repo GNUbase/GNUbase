@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
@@ -334,10 +335,15 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
+		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
+		std::shared_ptr<const BinauralFilters> binaural;
+		std::shared_ptr<BinauralState> binauralState;
 		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
 		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
-			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
+		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
 	};
 
 	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
@@ -405,6 +411,17 @@ namespace gnubase::engine
 		Ramp m_panRight;
 		Ramp m_audible;                                       // 1 - mute
 		std::array<Ramp, g_surroundFields.size()> m_surround; // the panner's and decoder's settings (g_stripEvents)
+		uint8_t m_objectZones = g_objectZonesAll;             // the Object Mode's settings (p. 854), from g_stripEvents
+		bool m_speakerSnap = false;
+		double m_objectSize = 0.0;
+		// While Object Mode is on, changes to the surround gains glide over g_faderSmoothing frames.
+		SurroundGains m_gains{};
+		SurroundGains m_gainStart{};
+		SurroundGains m_gainTarget{};
+		uint32_t m_gainRampLength = 0;
+		uint32_t m_gainRampDone = 0;
+		bool m_gainsPrimed = false;
+		uint32_t m_smoothing = 0;
 		double m_sampleRate = 0.0;
 		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
 		float m_lfeB0 = 0.0f;
@@ -525,6 +542,9 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
+		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
+		// when the filters have the same components and taps so that the convolution goes on without a gap.
+		std::shared_ptr<BinauralState> binauralState;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
 		// bus's first block, which takes the volume at once (#2950).
@@ -544,9 +564,6 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
-		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
-		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
-		graph::EventBuffer prefetchedEvents;
 		// Audio thread: what the channel's instrument played, carried with the audio from a chain that runs ahead
 		// for midi.capture (#3209). No room before the channel's first such graph.
 		graph::EventBuffer prefetchedPlayed;
@@ -797,9 +814,6 @@ namespace gnubase::engine
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
 		void delayAutomation(const AutomationDelays& delays);
-		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
-		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
-		void followsPrefetched() { m_followsPrefetched = true; }
 		// Audio thread, at a chain's restart in the device's block, after it is claimed: a MIDI reset's, which a
 		// prefetch thread may have taken on a block that was thrown away (#3209).
 		void resetMidi() noexcept override;
@@ -862,7 +876,6 @@ namespace gnubase::engine
 		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
-		bool m_followsPrefetched = false;
 		bool m_lookAhead = false;
 		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
 		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play

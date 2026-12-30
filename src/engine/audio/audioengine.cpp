@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/audioengine.h"
 
+#include "engine/audio/hrtf.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -1666,7 +1667,6 @@ namespace gnubase::engine
 		attachMidi(snapshot, desc, generation);
 		std::vector<ExternalInstrument*> externalInstruments = externalInstrumentSlots();
 		attachStrips(snapshot, desc, going);
-		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -1723,6 +1723,7 @@ namespace gnubase::engine
 				hardware[b].push_back(std::move(link));
 			}
 		}
+		attachPrefetch(snapshot, desc, queued);
 
 		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
@@ -3295,8 +3296,30 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
+			std::shared_ptr<const BinauralFilters> binaural;
+			std::shared_ptr<BinauralState> binauralState;
+			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
+			{
+				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
+				if (binaural)
+				{
+					const size_t needed = binaural->components * binaural->taps * 2;
+					if (!state->binauralState || state->binauralState->components != binaural->components ||
+						state->binauralState->taps != binaural->taps || state->binauralState->delay.size() != needed)
+					{
+						state->binauralState = std::make_shared<BinauralState>();
+						state->binauralState->components = binaural->components;
+						state->binauralState->taps = binaural->taps;
+						state->binauralState->delay.assign(needed, 0.0f);
+					}
+					binauralState = state->binauralState;
+				}
+			}
+			if (!binauralState)
+				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, &m_headTracking, channel.sections.speakers};
+				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
+				channel.objectMode};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3427,7 +3450,7 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -5810,12 +5833,15 @@ namespace gnubase::engine
 				"its name "
 				"while it was open, the reason it can't be opened and whether it ran and restarts), while the engine "
 				"waits for it to return (see audio.reset); otherwise null. While a device is lost, device is the "
-				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how audio "
-				"tracks' inserts are processed ahead of the device: level (the user setting audio.prefetch), latency "
-				"(how many frames ahead that is, 0 with off, and so how much later changes of these tracks are "
-				"heard), latencies (that of each level on this device), channels (on how many channels inserts may "
-				"run ahead now) and dropouts (the blocks of a channel that played silence because processing it "
-				"ahead took too long).",
+				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how "
+				"tracks', "
+				"groups', effect channels' and busses' strips are processed ahead of the device: level (the user "
+				"setting "
+				"audio.prefetch), latency (how many frames ahead that is, 0 with off, and so how much later changes of "
+				"these strips are heard), latencies (that of each level on this device), channels (on how many "
+				"channels "
+				"and busses strips may run ahead now) and dropouts (the blocks of a chain that played silence because "
+				"processing it ahead took too long).",
 				noParameters(), statusSchema(), true},
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(

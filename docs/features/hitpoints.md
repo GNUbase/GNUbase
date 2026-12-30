@@ -118,19 +118,19 @@ audio fail the whole edit, including earlier pairs. It returns changed `events` 
 and Lua.
 
 `event.closeGaps` also accepts `mode: "timeStretch"` for Close Gaps (Time Stretch). Each selected slice with a gap is
-rendered from its current audio, including its warp and clip fades, then stretched offline without shifting pitch to end
-at the next selected start. The result is a new clip named after the source with Flattened appended and a float WAV in
-the project media folder, or the recording folder for an unsaved project. Other events of the source clip stay
-unchanged. The stretch ratio must be from 0.1 to 10; touching and overlapping slices stay unchanged. Version 2 returns a
-cancellable job in time-stretch mode, with progress and the changed `events` in its result. It reads, stretches and
-writes the captured slice audio on the job thread, checking cancellation between blocks, including both stretch passes.
-The completion command `event.applyClosedGaps` accepts only engine-posted work and applies all renders in one undo step
-at the captured project revision. An edit, undo or project replacement meanwhile fails the job. Time-stretch mode cannot
-run inside a history transaction; crossfade mode remains a synchronous edit. Failed or cancelled jobs remove their
-files, including after a late render-lock refusal; undo keeps successful files for redo. Undo before changing tempo
-again, as the reference manual, p. 643 recommends. Moving to the rendered clip clears the event's slice and quantize
-origins from the old clip, so Reset Slices cannot restore an offset or length from that source onto the new clip. Undo
-restores those origins along with the original clip.
+rendered from its current audio, including its warp, pitch edits and the Single Voice follow of its track, and clip
+fades, then stretched offline without shifting pitch to end at the next selected start. The result is a new clip named
+after the source with Flattened appended and a float WAV in the project media folder, or the recording folder for an
+unsaved project. Other events of the source clip stay unchanged. The stretch ratio must be from 0.1 to 10; touching and
+overlapping slices stay unchanged. Version 2 returns a cancellable job in time-stretch mode, with progress and the
+changed `events` in its result. It reads, stretches and writes the captured slice audio on the job thread, checking
+cancellation between blocks, including both stretch passes. The completion command `event.applyClosedGaps` accepts only
+engine-posted work and applies all renders in one undo step at the captured project revision. An edit, undo or project
+replacement meanwhile fails the job. Time-stretch mode cannot run inside a history transaction; crossfade mode remains a
+synchronous edit. Failed or cancelled jobs remove their files, including after a late render-lock refusal; undo keeps
+successful files for redo. Undo before changing tempo again, as the reference manual, p. 643 recommends. Moving to the
+rendered clip clears the event's slice and quantize origins from the old clip, so Reset Slices cannot restore an offset
+or length from that source onto the new clip. Undo restores those origins along with the original clip.
 
 ## In the UI
 
@@ -268,7 +268,8 @@ flams) are yet to come (#753). They need recordings under a GPL-compatible licen
   lane boundaries, duplicate and empty selections, locked events, insufficient source audio, requested crossfade length,
   its limit to half the next slice's played length, atomic rollback and undo/redo.
 - `tests/hitpoints_tests.cpp`: Close Gaps (Time Stretch) preserves pitch, slice starts, source clips and the next event;
-  musical warping, rendered clip naming, atomic rollback with file cleanup and undo/redo.
+  pitch edits and a track's Single Voice follow in the rendered slice, musical warping, rendered clip naming, atomic
+  rollback with file cleanup and undo/redo.
 - `tests/playback_tests.cpp`: auditioning a clip, and up to an end, as Play back Slice does.
 - `tests/hitpoints_tests.cpp`: `track.locateNextHitpoint` and `track.locatePreviousHitpoint` through two events of
   one clip, skipping a disabled hitpoint and one outside the second event's section and another track's events, staying
