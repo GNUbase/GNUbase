@@ -45,7 +45,7 @@ Transpose Independent (p. 421, [transpose.md](transpose.md)).
 library's has yet and whether its values are `text`, `number` or `boolean`; `mediaLibrary.removeUserAttribute` takes it
 away with the values the files have of it. `mediaLibrary.setAttributes`' `user` sets their values by name, of the
 attribute's type, and null or an empty text takes one away; the library's own attributes come in `attributes`, as
-before. The definitions are kept with the files in `medialibrary.json`, so every GNUbase reads them.
+before. The definitions are kept with the files in `medialibrary.json`, so every Kuhbeat reads them.
 `mediaLibrary.get`'s `attributes` lists what a search can name, each with its type and the group the Attribute
 Inspector shows it in: `media` (name, type, length, size, sampleRate, channels), `musical` (category, subCategory,
 style, subStyle, character, key, rating, tempo), `file` (author, comment) and `user` for the ones the user defined.
