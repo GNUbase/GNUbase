@@ -1177,8 +1177,8 @@ namespace gnubase::engine
 		std::shared_ptr<graph::PrefetchStream> m_prefetch = std::make_shared<graph::PrefetchStream>();
 		std::optional<graph::PrefetchLevel> m_prefetchLevel;
 		// The rings a chain's other outputs go to, by role, source object, destination object and side-chain port,
-		// and node identity: a send's number, also for the node that glides out of the send it replaces, or 0 for a
-		// side-chain send, whose number shifts when one before it is removed.
+		// and node identity: a send's number, also for the node that glides out of the send it replaces, or a
+		// side-chain send's place among the channel's sends to that destination and port, past the sends' numbers.
 		using RingKey = std::tuple<uint32_t, ObjectId, ObjectId, int, uint64_t>;
 		struct KeptChain
 		{

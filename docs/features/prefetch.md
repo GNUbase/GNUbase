@@ -91,15 +91,16 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, for audio and
   instrument tracks, groups, effect channels, output busses and their live inputs, and plays edits, level changes, a
   track that goes live, a group with an insert that goes live reading the other track, a send that moves to another
-  effect channel, a locate and a stop on a running device, including MIDI injection while playing and stopped, a key
-  held through MIDI thru as the track starts running ahead, a short key press while a track that just went live plays
-  out its ring, a sustain pedal at a stop and a locate, MIDI inserts above the divider, `midi.capture` with and
-  without prefetching, and checks which chains run ahead and that a channel whose decoder follows the head and a track
-  playing an external instrument stay in the device's block (`Engine::waitForPrefetch` makes blocks wait as long as it
-  takes, so that the tests don't depend on the machine's load); `tests/midioutput_tests.cpp` checks that the MIDI
-  click to a port and an instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp`
-  queues input of two device blocks into one processed block. The `[benchmark]` test plays an insert that stalls for
-  longer than High's lead: Extra has fewer dropouts.
+  effect channel, two side-chain sends of one track into one input across graphs, a locate and a stop on a running
+  device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track starts
+  running ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a stop and
+  a locate, MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks which chains run
+  ahead and that a channel whose decoder follows the head and a track playing an external instrument stay in the
+  device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
+  the machine's load); `tests/midioutput_tests.cpp` checks that the MIDI click to a port and an instrument track's
+  drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of two device blocks into one
+  processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead: Extra has fewer
+  dropouts.
 
 ## Prefetch links
 

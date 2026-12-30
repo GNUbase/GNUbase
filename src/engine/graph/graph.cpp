@@ -1934,22 +1934,25 @@ namespace gnubase::engine::graph
 			link.claimed.store(false, std::memory_order_release);
 			return;
 		}
-		// after a stop or a locate, a thread may still be reading the rings along the old timeline: the new frames
-		// are thrown away with it, and no thread starts work until the new timeline is there
-		if (chain.frames > 0 && m_stream->timelineEpoch() == m_stream->epoch())
+		if (chain.frames > 0)
 		{
-			for (const ChainOutput& output : chain.outputs)
+			// after a stop or a locate, a thread may still be reading the rings along the old timeline: the new
+			// frames are thrown away with it, and no thread starts work until the new timeline is there
+			if (m_stream->timelineEpoch() == m_stream->epoch())
 			{
-				const Node& node = m_nodes[static_cast<size_t>(output.node)];
-				PrefetchRing& ring = *output.ring;
-				const auto from = static_cast<uint32_t>(chain.head % ring.capacity);
-				const uint32_t first = std::min(chain.frames, ring.capacity - from);
-				for (int c = 0; c < ring.channels; ++c)
+				for (const ChainOutput& output : chain.outputs)
 				{
-					const float* in = m_channels[node.firstChannel + static_cast<size_t>(c)];
-					float* out = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
-					std::memcpy(out + from, in, first * sizeof(float));
-					std::memcpy(out, in + first, (chain.frames - first) * sizeof(float));
+					const Node& node = m_nodes[static_cast<size_t>(output.node)];
+					PrefetchRing& ring = *output.ring;
+					const auto from = static_cast<uint32_t>(chain.head % ring.capacity);
+					const uint32_t first = std::min(chain.frames, ring.capacity - from);
+					for (int c = 0; c < ring.channels; ++c)
+					{
+						const float* in = m_channels[node.firstChannel + static_cast<size_t>(c)];
+						float* out = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+						std::memcpy(out + from, in, first * sizeof(float));
+						std::memcpy(out, in + first, (chain.frames - first) * sizeof(float));
+					}
 				}
 			}
 			pushEvents(chain, chain.head);

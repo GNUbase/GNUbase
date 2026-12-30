@@ -1011,17 +1011,18 @@ TEST_CASE(
 	run(song.client, "audio.start");
 	song.playUntil(12000);
 	sendTo(effectB);
-	song.playUntil(36000);
+	song.playUntil(song.played() + 24000);
 	run(song.client, "audio.stop");
 	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
 	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
-	const std::vector<float> a = song.captured(36000, 0);
-	const std::vector<float> b = song.captured(36000, 2);
-	REQUIRE(a.size() == 36000);
-	REQUIRE(b.size() == 36000);
+	const int64_t frames = song.played();
+	const std::vector<float> a = song.captured(frames, 0);
+	const std::vector<float> b = song.captured(frames, 2);
+	REQUIRE(a.size() == static_cast<size_t>(frames));
+	REQUIRE(b.size() == static_cast<size_t>(frames));
 	CHECK(a[8000] > 0.02f);   // A plays before the move
-	CHECK(a[35999] < 0.001f); // and glides out after it
-	CHECK(b[35999] > 0.05f);  // B glides in
+	CHECK(a.back() < 0.001f); // and glides out after it
+	CHECK(b.back() > 0.05f);  // B glides in
 	float stepA = 0.0f;
 	float stepB = 0.0f;
 	for (size_t i = 1; i < a.size(); ++i)
@@ -1031,6 +1032,46 @@ TEST_CASE(
 	}
 	CHECK(stepA < 0.005f);
 	CHECK(stepB < 0.005f);
+}
+
+namespace
+{
+	// A track that runs ahead sends into the same side-chain input of another track's modulator twice, with different
+	// levels, and the graph is rebuilt before it renders.
+	std::vector<float> renderSideChainSends(const char* level)
+	{
+		Song song;
+		const auto [sourceTrack, sourceChannel] = song.addTrack({0}, 60000, 120000);
+		song.insert(sourceChannel, "builtin:gainPan");
+		run(song.client, "channel.set", {{"channel", sourceChannel}, {"output", 0}});
+		const auto [track, channel] = song.addTrack({0}, 80000, 120000);
+		const ObjectId modulator = idOf(run(song.client, "modulator.add",
+											{{"track", track}, {"type", "envelopeFollower"},
+												{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}}),
+			"modulator");
+		run(song.client, "modulator.set",
+			{{"modulator", modulator},
+				{"sideChain",
+					{{{"channel", sourceChannel}, {"level", 0.0}}, {{"channel", sourceChannel}, {"level", -6.0}}}}});
+		run(song.client, "channel.set", {{"channel", channel}, {"volume", -144.0}});
+		run(song.client, "modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 1));
+		run(song.client, "track.set", {{"track", sourceTrack}, {"name", "Other"}}); // a new graph
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 12000}});
+		return song.captured(12000);
+	}
+}
+
+TEST_CASE(
+	"two side-chain sends of a track into one input stay separate across graphs while it runs ahead", "[integration]")
+{
+	const std::vector<float> reference = renderSideChainSends("off");
+	REQUIRE(std::any_of(reference.begin(), reference.end(), [](float sample) { return sample != 0.0f; }));
+	CHECK(renderSideChainSends("extra") == reference);
 }
 
 TEST_CASE("a group that goes live while it plays reads the other track ahead without a gap", "[integration][realtime]")

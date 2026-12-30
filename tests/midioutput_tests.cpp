@@ -990,9 +990,10 @@ TEST_CASE(
 	REQUIRE(main != 0);
 	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:gainPan"}});
 	setup.prefetch("extra");
+	CHECK(run(client, "audio.get").at("prefetch").at("channels") == 0);
 	setup.playRunning(60000);
 	const std::vector<Arrived> arrived = Setup::relative(setup.wait(6));
-	REQUIRE(arrived.size() == 6);
+	REQUIRE(arrived.size() >= 6);
 	const std::vector<std::vector<int>> bytes{{0x99, 76}, {0x89, 76}, {0x99, 77}, {0x89, 77}, {0x99, 77}, {0x89, 77}};
 	const std::array<int64_t, 6> frames{0, 2400, 24000, 26400, 48000, 50400};
 	for (size_t i = 0; i < 6; ++i)

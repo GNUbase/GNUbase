@@ -449,6 +449,7 @@ namespace gnubase::engine
 			chain.outputs.push_back({unit.mainNode, std::shared_ptr<graph::PrefetchRing>(state, &state->main)});
 			// Every node that other nodes read outside this chain has a ring of its own.
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> keptRings;
+			std::map<std::pair<ObjectId, int>, uint64_t> sideChainCounts;
 			for (const int node : boundary[u])
 			{
 				if (node == unit.mainNode)
@@ -466,7 +467,7 @@ namespace gnubase::engine
 					if (number >= g_maxSends && number < 3 * g_maxSends)
 						number = (number - g_maxSends) / 2; // the send whose node glides out
 					else if (number >= 3 * g_maxSends)
-						number = 0; // a side-chain send, whose node number shifts as others go
+						number = (3 * static_cast<uint64_t>(g_maxSends)) + sideChainCounts[{target, port}]++;
 				}
 				else if (nodeDesc.kind == graph::NodeKind::CueSend)
 				{
