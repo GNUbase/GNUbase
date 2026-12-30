@@ -158,6 +158,7 @@ namespace gnubase::ui
 		int m_dropTarget = -1;      // the cell that the drag would drop on
 		bool m_dragMoved = false;   // whether the mouse moved while it held the cell
 		uint64_t m_edits = 0;       // how many changes the editor made since it read the layouts
+		int m_applying = 0;         // Applies whose answer is on its way
 		bool m_learning = false;    // Learn mode is on
 		bool m_inspecting = false;  // the Assignment Inspection View shows every page instead of one
 		bool m_configuring = false; // the Cell Layout Configuration shows

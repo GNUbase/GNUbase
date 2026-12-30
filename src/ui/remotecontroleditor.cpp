@@ -184,9 +184,9 @@ namespace gnubase::ui
 		if (m_slot == 0)
 			return;
 		m_binding.send("remoteControlEditor.get", {{"slot", m_slot}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, alive = std::weak_ptr<bool>(m_alive), edits = m_edits](const engine::Result& result)
 			{
-				if (alive.expired())
+				if (alive.expired() || edits != m_edits) // changes made meanwhile stay
 					return;
 				if (!result.ok())
 				{
@@ -217,10 +217,11 @@ namespace gnubase::ui
 	void RemoteControlEditorWindow::changed(const engine::Event& event)
 	{
 		// Another client saved layouts: unless the editor has changes of its own that the layouts would replace, it
-		// shows them. Its own Apply answers what it saved.
+		// shows them. Its own Apply answers what it saved: until then m_original isn't what the engine has, and changes
+		// that go back to it, such as the factory layout, would look like none.
 		if (!loaded() || event.data.value("plugin", std::string()) != m_state.value("plugin", std::string()))
 			return;
-		if (event.data.value("layouts", Json::array()) == m_layouts || m_layouts != m_original)
+		if (m_applying > 0 || event.data.value("layouts", Json::array()) == m_layouts || m_layouts != m_original)
 			return;
 		request();
 	}
@@ -937,6 +938,7 @@ namespace gnubase::ui
 			if (control == nullptr)
 				return;
 		}
+		const Json before = *control;
 		const bool parameter =
 			target.IsClassSet("remote-switch-parameter") || target.GetId() == "remote-knob-parameter";
 		const bool type = target.IsClassSet("remote-switch-type") || target.GetId() == "remote-knob-type";
@@ -964,6 +966,8 @@ namespace gnubase::ui
 		{
 			control->at("hideWhenInactive") = target.HasAttribute("checked");
 		}
+		if (*control == before) // a new drop-down list sends a Change for the option it shows
+			return;
 		++m_edits;
 		showActions();
 	}
@@ -1035,11 +1039,13 @@ namespace gnubase::ui
 				// that the user makes while the answer is on its way stay: the answer would replace them.
 				const uint64_t edits = m_edits;
 				const Json sent = m_layouts;
+				++m_applying;
 				m_binding.send("remoteControlEditor.set", {{"slot", m_slot}, {"layouts", sent}},
 					[this, alive = std::weak_ptr<bool>(m_alive), edits, sent](const engine::Result& result)
 					{
 						if (alive.expired())
 							return;
+						--m_applying;
 						if (!result.ok())
 						{
 							failed(result.error);

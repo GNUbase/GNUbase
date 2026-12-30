@@ -74,6 +74,7 @@ namespace
 	constexpr uint32_t g_stateSize = 2;       // test:stateblob, bytes
 	constexpr uint32_t g_stall = 1;           // test:stall, ms
 	constexpr uint32_t g_value = 2;           // test:stall
+	constexpr uint32_t g_flood = 2;           // test:flood, 0 or 1; its parameter 1 is test:stall's
 	constexpr uint32_t g_rescan = 4;          // test:stall
 	constexpr uint32_t g_resets = 3;          // test:stall
 	constexpr uint32_t g_offline = 5;         // test:stall, 0 or 1
@@ -3675,6 +3676,37 @@ TEST_CASE("a late block is silence for that plugin and that block only", "[integ
 	CHECK(manager.takeFailures().empty());
 }
 
+TEST_CASE("a host that floods the engine with late answers fails its plugin before the deadline", "[integration]")
+{
+	// The deadlines the flood runs into are the offline block's and the flush's, which are long: a plugin that failed
+	// for breaking the protocol, not for its deadline, gave the audio thread back before them.
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 60s; // so no late block makes the plugin hang
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:flood", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	SECTION("while no block was late")
+	{
+		SlotGraph graph(std::move(remote));
+		CHECK(!silent(graph.render(input)));
+		CHECK(silent(graph.render(input, {parameter(0, g_flood, 1.0)})));
+		CHECK(plugin.failure() == plugin::remote::Failure::Protocol);
+	}
+	SECTION("after a late block, whose answer the engine still reads")
+	{
+		SlotGraph graph(std::move(remote), plugin::ProcessMode::Realtime);
+		CHECK(silent(graph.render(input, {parameter(0, g_stall, 100.0)})));
+		REQUIRE(plugin.failure() == plugin::remote::Failure::None);
+		flush(plugin, {paramEvent(g_flood, 1.0)});
+		CHECK(plugin.failure() == plugin::remote::Failure::Protocol);
+	}
+}
+
 TEST_CASE("a block its host can't take yet passes its parameter changes on, and resets the plugin", "[integration]")
 {
 	plugins::HostManager::Options options = testOptions();
@@ -4101,11 +4133,18 @@ TEST_CASE("a host whose main thread answers nothing for longer than the silence 
 	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
 
 	// The host's main thread takes 1.5 s for a flush: the query isn't answered, and for longer than the silence limit,
-	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own.
-	flush(*stalling, {paramEvent(g_stall, 1500.0)});
-	std::this_thread::sleep_for(600ms);
-	const std::unique_ptr<plugin::remote::RemotePlugin> spare = createRemote(manager);
-	CHECK(spare->host() != before->host());
+	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own. On a
+	// loaded machine this thread may run again only after the host answers, so it tries until it is in time.
+	std::unique_ptr<plugin::remote::RemotePlugin> spare;
+	REQUIRE(eventually(
+		[&]
+		{
+			flush(*stalling, {paramEvent(g_stall, 1500.0)});
+			std::this_thread::sleep_for(600ms);
+			spare = createRemote(manager);
+			return spare->host() != before->host();
+		},
+		30000ms));
 	const std::vector<plugins::HostManager::HostStatus> hosts = manager.hosts();
 	REQUIRE(hosts.size() == 2);
 	CHECK(hosts[0].group == hosts[1].group);

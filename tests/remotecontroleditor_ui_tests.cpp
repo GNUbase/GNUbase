@@ -3,6 +3,7 @@
 // which a plug-in panel's context menu opens: the layout section with its cells, page by page, the inspector that
 // edits the selected cell, the toolbar and the status bar, driven with ui::Automation as MCP's UI tools drive it.
 // tests/remotecontroleditor_tests.cpp checks the engine's side.
+#include "testutils/heldjob.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -431,6 +432,52 @@ TEST_CASE("the Remote Control Editor's toolbar removes all assignments and goes 
 			return !layouts.empty() &&
 				layouts.at(0).at("pages").at(0).at("cells").at(1).at("knob").at("parameter") == 1;
 		}));
+}
+
+TEST_CASE("the Remote Control Editor keeps the factory layout that is chosen while an Apply is on its way", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+	click(app, window, "#remote-remove");
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+
+	// The engine saves the layout without assignments, and tells every client so, only after the user went back to the
+	// factory layout, which is what the editor showed before.
+	test::whileCommandsHeld(app.engine(),
+		[&]
+		{
+			click(app, window, "#remote-apply");
+			click(app, window, "#remote-factory");
+		});
+	REQUIRE(app.waitUntil([&] { return saved(app, editor).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	saved(app, editor); // comes after a query that the editor may have made meanwhile
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-parameter") == "Gain");
+	CHECK_FALSE(disabled(app, window, "#remote-apply"));
+}
+
+TEST_CASE("the Remote Control Editor shows the last of two layouts that another client saves in a row", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = open(app);
+	const Window window = editor.window;
+	const auto save = [&](const std::string& label)
+	{
+		app.call("remoteControlEditor.set",
+			{{"slot", editor.slot},
+				{"layouts", layout(cell(label, control(0, "standard")), cell("Pan", control(1, "standard")))}});
+	};
+
+	// One step brings the first layout, whose new drop-down lists send events of their own, and the news of the second,
+	// which the editor then reads.
+	save("First");
+	app.shell().step(std::chrono::milliseconds(0));
+	save("Second");
+	test::whileCommandsHeld(app.engine(), [&] { app.shell().step(std::chrono::milliseconds(0)); });
+	CHECK(app.waitUntil(
+		[&] { return text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-label") == "Second"; }));
 }
 
 TEST_CASE("the Remote Control Editor edits the switches of a saved layout's cell", "[ui]")
