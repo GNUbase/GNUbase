@@ -88,7 +88,6 @@
 {
 	padding: 1dp 5dp;
 	border-radius: 3dp;
-	font-size: 11dp;
 }
 
 .room-panel-message
