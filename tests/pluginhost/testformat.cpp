@@ -982,6 +982,49 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// test:notutf8, only in this format: an instrument whose every text has a Latin-1 byte, which is no valid
+		// UTF-8, as an old plugin's may. Its vendor, a feature and the texts that this format gives every plugin itself
+		// have one too (isLatin1).
+		class NotUtf8 final : public testplugins::TestPlugin
+		{
+		public:
+			NotUtf8() : TestPlugin({param()}) {}
+
+			std::string notePortName() const override { return "T\xF6ne"; }
+			bool valueToText(uint32_t /*id*/, double /*value*/, char* text, size_t size) const override
+			{
+				return std::snprintf(text, size, "%s", "gro\xDF") > 0;
+			}
+			std::vector<testplugins::Preset> presets() const override
+			{
+				// The second one's key isn't valid either, so no text can name it.
+				return {{"H\xF6rner", "horns", "Bl\xE4ser"}, {"Fl\xF6ten", "fl\xF6ten", "Bl\xE4ser"}};
+			}
+
+		private:
+			static testplugins::ParamInfo param()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "H\xF6he";
+				info.unit = "\xB5s";
+				info.module = "Ger\xE4t";
+				return info;
+			}
+		};
+
+		const testplugins::Descriptor& notUtf8Descriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.notutf8", "GNUbase Test Fl\xFCgel", "Has texts that aren't UTF-8", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createNotUtf8(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<NotUtf8>();
+		}
+
 		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above. Its
 		// state is how often it was activated, which loading a state doesn't change.
 		class ActivateCrash final : public testplugins::TestPlugin
@@ -1520,6 +1563,7 @@ namespace gnubase::testformat
 			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, true, {false, true, false}},
 			Entry{"reportedlatency", reportedLatencyDescriptor, createReportedLatency},
+			Entry{"notutf8", notUtf8Descriptor, createNotUtf8},
 			// 0xffffffff + 2 + 1 channels: 2 for a sum of 32 bits.
 			Entry{"wrapports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0, true,
 				false, {}, true, {true, false, false}, 0.0, 0xffffffff},
@@ -1527,6 +1571,11 @@ namespace gnubase::testformat
 			Entry{"wrapactiveports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true, {true, false, false}, 0.0, 2, 0, {0xffffffff, 2, 4}},
 		};
+
+		bool isLatin1(const Entry& entry)
+		{
+			return entry.create == createNotUtf8;
+		}
 
 		Descriptor describe(const Entry& entry)
 		{
@@ -1544,6 +1593,12 @@ namespace gnubase::testformat
 				descriptor.features = {"analyzer"};
 			else
 				descriptor.features = {"audio-effect"};
+			if (isLatin1(entry))
+			{
+				descriptor.vendor = "Kl\xE4nge";
+				descriptor.version = "1\xBD";
+				descriptor.features.emplace_back("fl\xFCgel");
+			}
 			// The gain says that it supports 64-bit float processing, which hosts ask of an instance (#117).
 			descriptor.doublePrecision = std::string_view(entry.name) == "gain";
 			return descriptor;
@@ -1814,6 +1869,8 @@ namespace gnubase::testformat
 					info.name = "Side-chain In";
 				else
 					info.name = index == 0 ? "Main In" : "Side-chain In";
+				if (isLatin1(m_entry))
+					info.name = "Ausg\xE4nge";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
 				if (!input && index > 0)
@@ -1913,6 +1970,11 @@ namespace gnubase::testformat
 			bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override
 			{
 				items.clear();
+				if (isLatin1(m_entry))
+				{
+					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "L\xF6schen", true, false});
+					return true;
+				}
 				if (param == g_noParam)
 				{
 					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "Reset Value", true, false});
@@ -1955,6 +2017,8 @@ namespace gnubase::testformat
 				RemoteControlsPage page;
 				page.section = "Main";
 				page.name = "Macros";
+				if (isLatin1(m_entry))
+					page.section = page.name = "Kn\xF6pfe";
 				page.pageId = 7;
 				page.forPreset = false;
 				if (m_entry.customRemotePage)
@@ -2186,6 +2250,8 @@ namespace gnubase::testformat
 			{
 				if (!m_instrument)
 					return {};
+				if (isLatin1(m_entry))
+					return {NoteName{"B\xE4sse", -1, -1, 36}};
 				if (const auto* patch = dynamic_cast<const Patch*>(m_core.get());
 					patch != nullptr && patch->chosen() > 0)
 				{
@@ -2311,6 +2377,8 @@ namespace gnubase::testformat
 			{
 				if (!m_instrument)
 					return {};
+				if (isLatin1(m_entry))
+					return {KeySwitch{"D\xE4mpfer", 24}};
 				if (m_brushKit)
 					return {KeySwitch{"Pizzicato", 26}};
 				return {KeySwitch{"Legato", 24}, KeySwitch{"Tremolo", 25}};
@@ -2338,7 +2406,8 @@ namespace gnubase::testformat
 					info(own, "Empty", 0.5, 0.5, 0.5), info(own, "Default below", 0.0, 1.0, -0.1),
 					info(own, "Default above", 0.0, 1.0, 1.1),
 					info(expressionId(NoteExpression::MidiPitchBend), "The engine's", 0.0, 1.0, 0.0),
-					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
+					info(own - 1, "Unassigned", 0.0, 1.0, 0.0),
+					info(own, isLatin1(m_entry) ? "Schw\xE4rze" : "Own", -2.0, 2.0, 2.0)};
 			}
 
 			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter and so in its state, for

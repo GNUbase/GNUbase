@@ -745,6 +745,32 @@ TEST_CASE("plugins.scan finds a plugin file whose path has letters beyond ASCII"
 	CHECK(file.at("plugins") == Json::array({g_clapGain}));
 }
 
+TEST_CASE("plugins.scan finds, lists and saves a plugin whose name and vendor aren't UTF-8", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	const std::string file = scanPath(dir.path(), "notutf8.test");
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		useTestHost(engine);
+		Client client(engine);
+		const Json scan = scanAndWait(client, std::vector<std::string>{file});
+		CHECK(findFile(scan, file).at("plugins") == Json::array({"test:notutf8"}));
+
+		const Json plugin = findPlugin(run(client, "plugins.get"), "test:notutf8");
+		REQUIRE(!plugin.is_null());
+		CHECK(plugin.at("name") == "GNUbase Test Fl\xEF\xBF\xBDgel");
+		CHECK(plugin.at("vendor") == "Kl\xEF\xBF\xBDnge");
+	}
+	const Json cache = settings::Store(settings::userFormat(), settingsDir).value("plugins.scanCache");
+	REQUIRE(cache.size() == 1);
+	const Json& saved = cache.at(0).at("plugins").at(0);
+	CHECK(saved.at("name") == "GNUbase Test Fl\xEF\xBF\xBDgel");
+	CHECK(saved.at("vendor") == "Kl\xEF\xBF\xBDnge");
+	CHECK(saved.at("version") == "1\xEF\xBF\xBD");
+	CHECK(saved.at("features") == Json::array({"instrument", "fl\xEF\xBF\xBDgel"}));
+}
+
 TEST_CASE("plugins.scan works when GNUbase's folder has letters beyond ASCII", "[integration]")
 {
 	const test::TempDir dir;

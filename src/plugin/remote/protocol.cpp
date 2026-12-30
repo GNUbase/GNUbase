@@ -34,7 +34,7 @@ namespace gnubase::plugin::remote
 		void read(Reader& reader, AudioPortInfo& port)
 		{
 			port.id = reader.u32();
-			port.name = reader.string();
+			port.name = reader.text();
 			port.channelCount = reader.u32();
 			port.layout = static_cast<ChannelLayout>(std::min<uint8_t>(reader.u8(), 4));
 			port.speakers = reader.u64();
@@ -52,7 +52,7 @@ namespace gnubase::plugin::remote
 		void read(Reader& reader, NotePortInfo& port)
 		{
 			port.id = reader.u32();
-			port.name = reader.string();
+			port.name = reader.text();
 			port.dialects = reader.u32();
 			const uint8_t preferred = reader.u8();
 			port.preferred = static_cast<NotePortInfo::Dialect>(std::min<uint8_t>(preferred, 8));
@@ -75,9 +75,9 @@ namespace gnubase::plugin::remote
 		{
 			param.id = reader.u32();
 			param.flags = reader.u32();
-			param.name = reader.string();
-			param.module = reader.string();
-			param.unit = reader.string();
+			param.name = reader.text();
+			param.module = reader.text();
+			param.unit = reader.text();
 			param.minimum = reader.f64();
 			param.maximum = reader.f64();
 			param.defaultValue = reader.f64();
@@ -91,12 +91,24 @@ namespace gnubase::plugin::remote
 				writer.string(string);
 		}
 
-		std::vector<std::string> readStrings(Reader& reader)
+		std::vector<std::string> readTexts(Reader& reader)
 		{
 			std::vector<std::string> strings(reader.count(sizeof(uint32_t)));
 			for (std::string& string : strings)
-				string = reader.string();
+				string = reader.text();
 			return strings;
+		}
+
+		void read(Reader& reader, Descriptor& descriptor)
+		{
+			descriptor.id = reader.text();
+			descriptor.format = reader.text();
+			descriptor.formatId = reader.text();
+			descriptor.name = reader.text();
+			descriptor.vendor = reader.text();
+			descriptor.version = reader.text();
+			descriptor.features = readTexts(reader);
+			descriptor.doublePrecision = reader.u8() != 0;
 		}
 
 		// The bytes a record of PluginInfo takes at least: written with empty strings, so the size follows the layout.
@@ -251,6 +263,11 @@ namespace gnubase::plugin::remote
 		return value;
 	}
 
+	std::string Reader::text(size_t maxBytes)
+	{
+		return gnubase::text::validUtf8(string(), maxBytes);
+	}
+
 	std::vector<uint8_t> Reader::bytes()
 	{
 		const uint32_t size = count(1);
@@ -377,15 +394,8 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, PluginInfo& info)
 	{
 		Descriptor& descriptor = info.descriptor;
-		descriptor.id = reader.string();
-		descriptor.format = reader.string();
-		descriptor.formatId = reader.string();
-		descriptor.name = reader.string();
-		descriptor.vendor = reader.string();
-		descriptor.version = reader.string();
-		descriptor.features = readStrings(reader);
-		descriptor.doublePrecision = reader.u8() != 0;
-		info.extensions = readStrings(reader);
+		read(reader, descriptor);
+		info.extensions = readTexts(reader);
 		for (std::vector<AudioPortInfo>* ports : {&info.inputs, &info.outputs})
 		{
 			static const size_t portSize = shortest<AudioPortInfo>();
@@ -512,7 +522,7 @@ namespace gnubase::plugin::remote
 		{
 			item.kind = static_cast<MenuItem::Kind>(std::min<uint8_t>(reader.u8(), 3));
 			item.action = reader.u32();
-			item.label = reader.string();
+			item.label = reader.text(g_maxMenuLabel);
 			item.enabled = reader.u8() != 0;
 			item.checked = reader.u8() != 0;
 		}
@@ -564,10 +574,10 @@ namespace gnubase::plugin::remote
 
 	bool read(Reader& reader, PresetInfo& preset)
 	{
-		preset.name = reader.string();
+		preset.name = reader.text();
 		preset.location = reader.string();
 		preset.key = reader.string();
-		preset.category = reader.string();
+		preset.category = reader.text();
 		preset.flags = reader.u32();
 		return reader.ok();
 	}
@@ -597,8 +607,8 @@ namespace gnubase::plugin::remote
 		pages.resize(count);
 		for (RemoteControlsPage& page : pages)
 		{
-			page.section = reader.string();
-			page.name = reader.string();
+			page.section = reader.text();
+			page.name = reader.text();
 			page.pageId = reader.u32();
 			page.forPreset = reader.u8() != 0;
 			for (uint32_t& param : page.params)
@@ -951,22 +961,13 @@ namespace gnubase::plugin::remote
 
 	bool readScanResult(Reader& reader, ScanResult& result)
 	{
-		result.format = reader.string();
+		result.format = reader.text();
 		result.plugins.clear();
 		// Six strings and the feature count, each at least its length prefix.
 		const auto count = reader.count(7 * sizeof(uint32_t));
 		result.plugins.resize(count);
 		for (plugin::Descriptor& descriptor : result.plugins)
-		{
-			descriptor.id = reader.string();
-			descriptor.format = reader.string();
-			descriptor.formatId = reader.string();
-			descriptor.name = reader.string();
-			descriptor.vendor = reader.string();
-			descriptor.version = reader.string();
-			descriptor.features = readStrings(reader);
-			descriptor.doublePrecision = reader.u8() != 0;
-		}
+			read(reader, descriptor);
 		return reader.ok();
 	}
 }
