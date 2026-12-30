@@ -34,7 +34,14 @@ GNUbase's own processors, which run inside the engine (#114).
   `tests/effectchains_tests.cpp` checks each section, the switches, the tail, golden files of a drum loop and a vocal
   phrase through three presets each, the same render with one and four processing threads, and presets through the
   engine; `tests/effects_tests.cpp` and `tests/rtcheck_tests.cpp` have both chains in their checks of every effect.
-- **Built-in plugins:** `processors::BuiltinFactory` and `BuiltinPlugin` (`builtinplugin.h`) offer every built-in processor through the plugin API ([plugin-api.md](../plugin-api.md)), ids `builtin:<processor id>`: ports, parameters with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin, inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports, which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)).
+- **Built-in plugins:** `processors::BuiltinFactory` and `BuiltinPlugin` (`builtinplugin.h`) offer every built-in
+  processor through the plugin API ([plugin-api.md](../plugin-api.md)), ids `builtin:<processor id>`: ports, parameters
+  with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin,
+  inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports,
+  which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)). Built-in effects with a side-chain
+  input (the compressor and the gate) report it after their main input as an optional port and switch it with
+  `AudioPortsActivation` between blocks; while it is on, its signal drives their detection, and off (the default) the
+  main input does. `processor.list` and `BuiltinInfo` give each processor's `sideChainInputs` (#74).
 - **Drum machine:** the drum track's instrument (`processors::DrumMachine`, `drummachine.h`), 128 pads that play samples or percussion synths, with a global delay and reverb: [drum-track.md](drum-track.md).
 - **Sampler:** the sampler track's instrument (`processors::Sampler`, `sampler.h`), which plays a pool clip chromatically or in slices: [sampler-track.md](sampler-track.md).
 - **MIDI effects:** an arpeggiator, a chord generator and a transformer-style effect (`processors::MidiEffect`, `midieffects.h`) for the MIDI insert and send slots of MIDI and instrument tracks, listed by `midiEffect.list`: [midi-effects.md](midi-effects.md).

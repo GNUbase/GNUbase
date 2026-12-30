@@ -4,6 +4,7 @@
 // ui::Automation as MCP's UI tools drive it.
 #include "engine/engine.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/moviefiles.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -704,6 +705,53 @@ TEST_CASE("the studio setup follows the devices and ports in the settings window
 	f.app.call("audio.setDevice", {{"backend", "none"}, {"device", "gone"}, {"fallBackToDummy", true}});
 	REQUIRE(f.app.waitUntil([&] { return !f.message("#studio-setup-message").empty(); }));
 	CHECK(f.app.ui().dom(std::nullopt, "#project-error-dialog", 0).at("elements").empty());
+}
+
+TEST_CASE("the project setup adopts a video's frame rate at once in the settings window (#198)", "[ui]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	f.open("window.projectSetup", "#project-setup");
+	f.app.call("project.set", {{"startTime", 3600.48}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("#setup-start") == "01:00:00:12"; }));
+	const auto mp4 = dir.path() / "thirty.mp4";
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30, 1, 300)); // 30 fps
+	const Json media = f.app.call("media.add", {{"path", mp4.u8string()}});
+	f.app.call("videoEvent.add", {{"media", media.at("media").at("id")}, {"position", 0}});
+	f.click("#setup-get-frame-rate");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("frameRate") == "30"; }));
+	CHECK(f.value("#setup-frame-rate") == "30");
+	CHECK(f.value("#setup-start") == "01:00:00:14");
+	CHECK(f.app.call("project.get").at("startTime") == 3600.48);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Project Setup");
+}
+
+TEST_CASE(
+	"the studio setup's Video Player page applies and follows the video settings in the settings window (#198)", "[ui]")
+{
+	Fixture f;
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-video");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#video-color-space"); }));
+	CHECK(f.value("#video-color-space") == "auto");
+	CHECK(f.value("#video-offset") == "0");
+	CHECK(f.value("#video-timecode-position") == "bottomRight");
+
+	// A change from elsewhere shows, keeping what the user typed but hasn't applied yet.
+	f.type("#video-offset", "-5");
+	f.app.call("video.set", {{"colorSpace", "p3d65"}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("#video-color-space") == "p3d65"; }));
+	CHECK(f.value("#video-offset") == "-5");
+	CHECK(f.app.call("video.get").at("offsetMs") == 0.0);
+
+	// Apply sends the choice and the typed offset; the page shows what the engine kept.
+	f.choose("#video-timecode-position", -3); // Top Left, from Bottom Right
+	CHECK(f.value("#video-timecode-position") == "topLeft");
+	CHECK(f.app.call("video.get").at("timecodePosition") == "bottomRight");
+	f.click("#apply");
+	CHECK(f.app.call("video.get").at("timecodePosition") == "topLeft");
+	CHECK(f.app.call("video.get").at("offsetMs") == -5.0);
+	CHECK(f.value("#video-offset") == "-5");
 }
 
 TEST_CASE("the studio setup's MPE output follows the port in the settings window (#1516)", "[ui]")

@@ -1026,7 +1026,9 @@ TEST_CASE("media.conform converts files to the project's sample rate and keeps w
 	run(song.client, "clip.setPitchSegments",
 		{{"clip", slow},
 			{"segments",
-				{{{"start", 4410}, {"end", 8820}, {"pitch", 60}, {"curve", "0 10 -10"}, {"shift", 2}},
+				{{{"start", 4410}, {"end", 8820}, {"pitch", 60}, {"curve", "0 10 -10"}, {"shift", 2},
+					 {"tiltStart", -1.5}, {"tiltEnd", 0.75}, {"anchor", 0.25}, {"straightenFrom", 0.25},
+					 {"straightenTo", 0.75}},
 					{{"start", 8820}, {"end", 44100}, {"pitch", 62}, {"straighten", 0.5}}}}});
 	const auto track = run(song.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
 	const auto event = run(song.client, "audioEvent.add",
@@ -1065,9 +1067,11 @@ TEST_CASE("media.conform converts files to the project's sample rate and keeps w
 	CHECK(byId(project.at("clips"), slow).at("fadeIn").at("length") == 4800);
 	const Json segments = run(song.client, "clip.getPitchSegments", {{"clip", slow}}).at("segments");
 	REQUIRE(segments.size() == 2);
+	// The new edits are kept as they are; only the frames follow the sample rate.
 	CHECK(segments[0] ==
 		Json{{"start", 4800}, {"end", 9600}, {"pitch", 60.0}, {"curve", "0 10 -10"}, {"shift", 2.0},
-			{"straighten", 0.0}});
+			{"straighten", 0.0}, {"tiltStart", -1.5}, {"tiltEnd", 0.75}, {"anchor", 0.25}, {"straightenFrom", 0.25},
+			{"straightenTo", 0.75}});
 	CHECK(segments[1].at("start") == 9600);
 	CHECK(segments[1].at("end") == 48000);
 	CHECK(segments[1].at("straighten") == 0.5);

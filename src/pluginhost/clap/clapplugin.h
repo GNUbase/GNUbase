@@ -168,6 +168,7 @@ namespace gnubase::pluginhost::clap
 #ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the plugin's ARA extension
 		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool setMusicalContent(const plugin::MusicalContent& content) override;
 #endif
 
 		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
@@ -285,6 +286,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;
+		plugin::HostPlayback* m_hostPlayback = nullptr;
 		uint32_t m_popup = 0;                      // the open popup (popUpHostMenu); 0: none
 		uint32_t m_popupParam = plugin::g_noParam; // what it is for
 		plugin::HostTimers* m_hostTimers = nullptr;

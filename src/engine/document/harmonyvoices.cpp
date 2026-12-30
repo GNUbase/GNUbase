@@ -77,26 +77,24 @@ namespace gnubase::engine
 
 		// How far a voice moves a note: to its pitch in the voicing of the chord playing there, by whole semitones, so
 		// that the singer's intonation stays; without a chord there by the voice's own interval.
-		double shiftOf(const Task& task, int voice, const analysis::PitchSegment& note)
+		double shiftOf(const Task& task, int voice, const ClipPitchSegment& segment)
 		{
-			// A singer may start a note a little before the chord it belongs to, and slide to it even earlier.
-			const double at = static_cast<double>(task.start) + static_cast<double>(note.steadyStart) +
-				std::min(task.media.sampleRate * 0.05, static_cast<double>(note.steadyEnd - note.steadyStart) / 2.0);
+			const auto at = static_cast<double>(segmentChordFrame(segment, task.media.sampleRate));
 			const midi::Harmony* harmony = nullptr;
 			for (const auto& [from, chord] : task.chords)
 				if (from <= at)
 					harmony = &chord;
 			if (harmony == nullptr || harmony->chord.root < 0 || harmony->voicing.empty())
 				return g_voices.at(static_cast<size_t>(voice)).semitones;
-			const int pitch = static_cast<int>(std::lround(note.pitch));
+			const int pitch = static_cast<int>(std::lround(segment.pitch));
 			return midi::followPitch(pitch, "singleVoice", *harmony, *harmony, voice) - pitch;
 		}
 
 		// The shift a voice moves a note: a shift further off than a segment can move goes by octaves until it fits, so
 		// that the voice keeps its note of the chord.
-		double fittedShift(const Task& task, int voice, const analysis::PitchSegment& note)
+		double fittedShift(const Task& task, int voice, const ClipPitchSegment& segment)
 		{
-			double shift = shiftOf(task, voice, note);
+			double shift = shiftOf(task, voice, segment);
 			while (shift > dsp::g_maxRealtimePitchSemitones)
 				shift -= 12.0;
 			while (shift < -dsp::g_maxRealtimePitchSemitones)
@@ -117,7 +115,7 @@ namespace gnubase::engine
 				for (const DetectedNote& detected : found)
 				{
 					ClipPitchSegment segment = detected.segment;
-					segment.shift = fittedShift(task, voice, detected.note);
+					segment.shift = fittedShift(task, voice, segment);
 					segment.straighten = task.reduceVibrato;
 					segments.push_back(toJson(segment));
 				}
@@ -183,6 +181,7 @@ namespace gnubase::engine
 			for (const Json& voice : voices)
 				names.push_back(voice.at("name").get<std::string>());
 			const std::vector<ObjectId> tracks = emptyCopies(model, project, source.track, names, context);
+			const bool chords = hasChordTrack(project);
 			Json events = Json::array();
 			Json clips = Json::array();
 			for (size_t i = 0; i < tracks.size(); ++i)
@@ -217,6 +216,14 @@ namespace gnubase::engine
 				events.push_back(event.id);
 				clips.push_back(clip.id);
 			}
+			// The voices follow the chord track in Single Voice mode with their voice, so that they change with its
+			// chords (reference manual pp. 690, 1340).
+			if (chords)
+			{
+				for (size_t i = 0; i < tracks.size(); ++i)
+					followInSingleVoice(project, tracks[i], static_cast<int>(i));
+				context.emit("chord.changed", chordJson(project));
+			}
 			return {{"tracks", tracks}, {"events", std::move(events)}, {"clips", std::move(clips)}};
 		}
 
@@ -233,9 +240,12 @@ namespace gnubase::engine
 		const Json number = {{"type", "number"}};
 		const Json text = {{"type", "string"}};
 		const Json ids = {{"type", "array"}, {"items", integer}};
-		const Json segmentSchema = objectSchema({{"start", integer}, {"end", integer}, {"pitch", number},
-													{"curve", text}, {"shift", number}, {"straighten", number}},
-			{"start", "end", "pitch"});
+		const Json fraction = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+		const Json segmentSchema =
+			objectSchema({{"start", integer}, {"end", integer}, {"pitch", number}, {"curve", text}, {"shift", number},
+							 {"straighten", number}, {"tiltStart", number}, {"tiltEnd", number}, {"anchor", fraction},
+							 {"straightenFrom", fraction}, {"straightenTo", fraction}},
+				{"start", "end", "pitch"});
 		const Json voicesSchema = {{"type", "array"},
 			{"items",
 				objectSchema({{"name", text}, {"segments", {{"type", "array"}, {"items", segmentSchema}}}},
@@ -263,7 +273,9 @@ namespace gnubase::engine
 				"its notes as pitch segments at the voice's pitches (see clip.getPitchSegments and the other pitch "
 				"edits): they stay editable in the sample editor, and the clip shares the original's media file, so "
 				"nothing is rendered. Where the chord track has a chord, each note moves to the voice's pitch in the "
-				"voicing of the chord playing at the note's start; a shift of more than 24 semitones, the most a "
+				"voicing of the chord where the note's pitch is reached: the first curve value within 50 cents of its "
+				"pitch (its start without a curve), plus 50 ms or half of what is left, whichever is less; a shift of "
+				"more than 24 semitones, the most a "
 				"pitch segment can move, goes by octaves until it fits, so that the voice keeps its note of the chord. "
 				"Before the first chord, under an undefined one, and with no or a muted chord track, soprano is 3 "
 				"semitones above the original, and alto, tenor and bass are 3, 6 and 9 semitones below it. "
@@ -272,9 +284,11 @@ namespace gnubase::engine
 				"percent the notes play level and two notes with a slide between them meet in a step. What is between "
 				"the notes, such as breath and consonants, and the timing stay as they are. A cancellable job, whose "
 				"result has the new tracks, "
-				"events and clips. One undo step. Fails for an event in an audio part, on a frozen track or without "
-				"notes, and if the project changes while the job runs. Emits clip.added, track.added and "
-				"audioEvent.added. Not usable inside history.transaction.",
+				"events and clips. The voice tracks follow the chord track in Single Voice mode with their voice, "
+				"soprano to bass, with the chord track's voicings, so that they change with its chords. One undo "
+				"step. Fails for an event in an audio part, on a frozen track or without notes, and if the project "
+				"changes while the job runs. Emits clip.added, track.added, audioEvent.added and chord.changed. Not "
+				"usable inside history.transaction.",
 				objectSchema(
 					{{"event", integer}, {"voices", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_mostVoices}}},
 						{"reduceVibrato", {{"type", "number"}, {"minimum", 0}, {"maximum", 100}}}},

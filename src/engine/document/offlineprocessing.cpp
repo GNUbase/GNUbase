@@ -1030,13 +1030,14 @@ namespace gnubase::engine
 
 		// Runs one process over its section of the input. Frames before and after it pass unchanged.
 		void renderStage(Engine& engine, Stage& stage, OfflineProcess& process, const MediaFile& input,
-			const OfflineFrames& before, const OfflineMediaMap& media)
+			const OfflineFrames& before, const OfflineMediaMap& media, const plugin::MusicalContent* musical)
 		{
 			if (process.type == g_extensionProcess) // always the whole clip
 			{
 				Json settings = Json::parse(process.settings);
-				const std::vector<uint8_t> edits = playExtension(engine, settings, input,
-					[&stage](const float* frames, size_t count) { stage.append(frames, count); });
+				const std::vector<uint8_t> edits = playExtension(
+					engine, settings, input,
+					[&stage](const float* frames, size_t count) { stage.append(frames, count); }, musical);
 				settings["state"] = toBase64(edits);
 				process.settings = settings.dump();
 				stage.close();
@@ -1569,7 +1570,7 @@ namespace gnubase::engine
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
 		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written,
 		const std::map<ObjectId, MediaFile>& media, double progressBase, double progressSpan,
-		const OfflineRenderPrefix* rendered)
+		const OfflineRenderPrefix* rendered, const plugin::MusicalContent* musical)
 	{
 		const std::vector<OfflineProcess> done =
 			rendered != nullptr ? rendered->processes : std::vector<OfflineProcess>{};
@@ -1599,7 +1600,7 @@ namespace gnubase::engine
 			written.push_back(next.path);
 			{
 				Stage stage(current, next.path, job, progress);
-				renderStage(engine, stage, process, current, before, media);
+				renderStage(engine, stage, process, current, before, media, musical);
 			}
 			before.add(process);
 			next.length = before.length;
@@ -1616,13 +1617,13 @@ namespace gnubase::engine
 
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
 		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media,
-		const OfflineRenderPrefix* rendered)
+		const OfflineRenderPrefix* rendered, const plugin::MusicalContent* musical)
 	{
 		std::vector<std::string> written;
 		try
 		{
 			const MediaFile renderedFile =
-				renderProcesses(engine, job, source, stack, folder, written, media, 0.0, 0.95, rendered);
+				renderProcesses(engine, job, source, stack, folder, written, media, 0.0, 0.95, rendered, musical);
 			Json processes = Json::array();
 			for (const OfflineProcess& process : stack)
 				processes.push_back(toJson(process));
@@ -1672,13 +1673,18 @@ namespace gnubase::engine
 			require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 		}
 		std::optional<OfflineRenderPrefix> prefix = renderedPrefix(project, clip, stack, source, media);
+		const plugin::MusicalContent musical =
+			musicalContentOf(project, clipStartSeconds(project, clip.id, given.value("event", ObjectId{0})));
 		Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")}};
 		if (newVersion != 0)
 			parameters["event"] = newVersion;
 		return engine.startJob("clip.process",
 			[&engine, source = std::move(source), stack = std::move(stack), folder = std::move(folder),
-				parameters = std::move(parameters), media, prefix = std::move(prefix)](JobContext& job)
-			{ return renderClip(engine, job, source, stack, folder, parameters, media, prefix ? &*prefix : nullptr); });
+				parameters = std::move(parameters), media, prefix = std::move(prefix), musical](JobContext& job)
+			{
+				return renderClip(
+					engine, job, source, stack, folder, parameters, media, prefix ? &*prefix : nullptr, &musical);
+			});
 	}
 
 	std::optional<OfflineRenderPrefix> renderedPrefix(const Project& project, const Clip& clip,
