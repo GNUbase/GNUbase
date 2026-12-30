@@ -5473,6 +5473,22 @@ TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[u
 	app.shell().step(std::chrono::milliseconds(0));
 	audit(".inspector");
 
+	// The Chords section (pp. 1338-1340) shows for the audio track too, while the project has a chord track, with the
+	// two modes an audio track may follow in: Off and Single Voice (#3300). The live input is a MIDI track's.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		CHECK(!hasClass(app, chords, "unavailable"));
+		CHECK(element(app, chords).at("visible") == true);
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		const Json options = follow[0].value("options", Json::array());
+		REQUIRE(options.size() == 2);
+		CHECK(options[0].value("text", std::string()) == app.appUi().strings().text("common.off"));
+		CHECK(options[1].value("text", std::string()) == app.appUi().strings().text("inspector.singleVoice"));
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == false);
+	}
+
 	// The sends' pop-up menu.
 	app.ui().click(
 		std::nullopt, {".inspector [section=sends] .audio-send", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
@@ -5488,6 +5504,16 @@ TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[u
 	showSections();
 	app.shell().step(std::chrono::milliseconds(0));
 	audit(".inspector");
+
+	// The MIDI track follows the chord track in any mode: the whole list, and the live input's row too.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		CHECK(follow[0].value("options", Json::array()).size() == 7);
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == true);
+	}
 	app.ui().click(
 		std::nullopt, {".inspector .inspector-expression-functions", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-expression-menu", "open"); }));

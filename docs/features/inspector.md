@@ -537,8 +537,10 @@ The pseudo-mode audit in `tests/inspector_tests.cpp` opens the inspector on a tr
 plays into a 5.1 output bus, has two versions and sends to an effect channel, a MIDI track, a layered instrument, and
 the chord, arranger and signature tracks. It shows every section in Set up Sections, expands each one, and checks that
 no visible text, tooltip, drop-down list's fixed entry or menu item is untranslated: the sections and their rows, the
-channel strip's bands and dynamics, the sends' rows, the note expression list, the quick controls, the arranger's
-lists, and the menus for the sends, the expression functions, retrospective recording and the quick controls.
+channel strip's bands and dynamics with their tooltips, the sends' rows, the note expression list, the quick controls,
+the arranger's lists, and the menus for the sends, the expression functions, retrospective recording and the quick
+controls. The audio track's Chords section shows, since the project has a chord track, and lists the two modes that an
+audio track follows in, Off and Single Voice (reference manual p. 1340), the MIDI track's the whole list.
 
 A second test checks the lists the inspector builds again as the project changes, which come after the document's own
 localize pass: the arranger's events and chain, the signature events, a layer's Delete, and the quick controls' Presets
