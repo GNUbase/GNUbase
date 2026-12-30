@@ -260,14 +260,31 @@ namespace gnubase::engine::midi
 												  .append(device);
 					const Json* target = byName(embedded);
 					if (target == nullptr)
-						throw CommandError(
-							title + " embeds the panel " + embedded + ", which " + device + " doesn't have");
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ")
+							.append(embedded)
+							.append(", which ")
+							.append(device)
+							.append(" doesn't have");
+						throw CommandError(problem);
+					}
 					const auto targetNode = target->value("node", std::string());
 					if (!isBelow(targetNode, node))
-						throw CommandError(title + " embeds the panel " + embedded + " of " +
-							(targetNode.empty() ? std::string("the device itself") : "node " + targetNode) +
-							", which is not below the panel's node " +
-							(node.empty() ? std::string("of the device itself") : node));
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ").append(embedded);
+						if (targetNode.empty())
+							problem.append(" of the device itself");
+						else
+							problem.append(" of node ").append(targetNode);
+						problem.append(", which is not below the panel's node ");
+						if (node.empty())
+							problem.append("of the device itself");
+						else
+							problem.append(node);
+						throw CommandError(problem);
+					}
 				}
 			}
 		}

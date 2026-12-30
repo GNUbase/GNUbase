@@ -203,7 +203,7 @@ namespace gnubase::ui
 				R"(<div class="device-controls"/>)");
 			for (const Rml::EventId id : {Rml::EventId::Change, Rml::EventId::Click})
 				element.AddEventListener(id, this);
-			m_sections.push_back({element.GetObserverPtr(), device, nullptr});
+			m_sections.push_back({element.GetObserverPtr(), device, nullptr, {}, {}});
 			section = std::prev(m_sections.end());
 		}
 		else if (section->device == device)
