@@ -371,17 +371,17 @@ namespace gnubase::engine
 	inline constexpr size_t g_pointExpressionCount =
 		static_cast<size_t>(plugin::expressionId(plugin::NoteExpression::MidiControlLast)) + 1;
 
-	inline constexpr bool isKnownExpression(uint32_t type)
+	constexpr bool isKnownExpression(uint32_t type)
 	{
 		return type < g_pointExpressionCount;
 	}
 
-	inline constexpr bool isPluginExpression(uint32_t type)
+	constexpr bool isPluginExpression(uint32_t type)
 	{
 		return type >= plugin::g_firstPluginExpression;
 	}
 
-	inline constexpr bool isValidExpression(uint32_t type)
+	constexpr bool isValidExpression(uint32_t type)
 	{
 		return isKnownExpression(type) || isPluginExpression(type);
 	}

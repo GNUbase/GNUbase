@@ -952,7 +952,7 @@ namespace gnubase::engine
 
 	std::optional<uint32_t> expressionFromName(std::string_view name)
 	{
-		if (const auto found = std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name);
+		if (const auto* const found = std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name);
 			found != g_pointExpressionNames.end())
 			return static_cast<uint32_t>(std::distance(g_pointExpressionNames.begin(), found));
 		constexpr std::string_view prefix = "plugin";
@@ -973,6 +973,7 @@ namespace gnubase::engine
 	{
 		const time::Ticks at = std::max<time::Ticks>(from, 0);
 		std::vector<ExpressionPoint> moved;
+		moved.reserve(points.size() * 2);
 		// The last of each type's points up to at: they are sorted by position.
 		std::map<uint32_t, double> lastAt;
 		for (const ExpressionPoint& point : points)

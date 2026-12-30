@@ -132,10 +132,10 @@ namespace gnubase::engine::midi
 					std::clamp(velocity, static_cast<double>(velocityFromMidi1(1)), g_maxVelocity));
 			}
 			// A note with a volume expression of its own keeps that.
-			const uint32_t volume = plugin::expressionId(plugin::NoteExpression::Volume);
+			constexpr uint32_t volume = plugin::expressionId(plugin::NoteExpression::Volume);
 			if (mapping.volume != DynamicsVolume::NoteVolume ||
 				std::any_of(note.expressions.begin(), note.expressions.end(),
-					[volume](const ExpressionPoint& point) { return point.type == volume; }))
+					[](const ExpressionPoint& point) { return point.type == volume; }))
 				continue;
 			if (level != nullptr)
 				note.expressions.push_back({volume, 0, level->volume / 127.0});
