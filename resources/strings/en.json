@@ -1075,6 +1075,7 @@
 	"help.activateVersion": "Activates one of the selected track's versions.",
 	"help.advancedQuantize": "Quantizes the lengths or the ends of MIDI events, freezes MIDI quantize, or creates a groove quantize preset.",
 	"help.audioAdvanced": "Advanced audio functions: detect silence, close gaps, delete overlaps, set a definition from the tempo, and copy or paste warp markers.",
+	"help.audioPartEditor.autoScroll": "Auto-Scroll keeps the cursor of this editor in view while the project plays; its settings choose how the display scrolls.",
 	"help.audioProcesses": "Applies a built-in process, such as Reverse or Normalize, to the selected audio events or clips. Remove Processing takes it off again.",
 	"help.audioRecordMode": "Chooses what audio recording does with the audio that is already on the track when the cycle repeats.",
 	"help.autoScrollMenu": "Sets how the display scrolls while the project plays: page by page, or with a stationary cursor.",
