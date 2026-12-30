@@ -2,6 +2,7 @@
 // Anticipative processing in the audio engine (#1866, #3209, docs/features/prefetch.md): which channels, groups,
 // effect channels and busses run ahead of the device, and the threads that process them.
 #include "engine/audio/audioengine.h"
+#include "engine/document/stripparameters.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/settings/usersettings.h"
 #include "platform/log.h"
@@ -33,17 +34,39 @@ namespace gnubase::engine
 			return channelCount(node.output == ChannelFormat::None ? node.format : node.output);
 		}
 
+		// Whether a channel's decoder turns the sound field by the listener's head, which is live input, or a lane can
+		// turn that on.
+		bool followsHead(const RenderChannel& channel)
+		{
+			if (channel.panner != Panner::Decoder)
+				return false;
+			if (channel.sections.surround.decoderHeadTracking > 0.0)
+				return true;
+			return std::any_of(channel.automation.begin(), channel.automation.end(),
+				[](const RenderAutomationLane& lane)
+				{
+					return lane.target.type == AutomationTargetType::Strip &&
+						lane.target.parameter == StripParameter::DecoderHeadTracking &&
+						std::any_of(lane.points.begin(), lane.points.end(),
+							[](const RenderAutomationPoint& point) { return point.value > 0.0; });
+				});
+		}
+
 		// Whether a channel's own settings let it, its strip and its sends run ahead of the device: no input that is
 		// heard, no MIDI input from a device, no channel or output bus that plays into it, which its clips are lined
-		// up with, no modulator, whose sources may be live, and no automation of its sends or direct routes.
+		// up with, no modulator, whose sources may be live, no automation of its sends or direct routes, no drum sound
+		// that plays to a MIDI output port, whose events the audio thread reads after the graph, and no decoder that
+		// follows the head.
 		bool runsAhead(const RenderChannel& channel)
 		{
 			const bool chainable = channel.type == TrackType::Audio || channel.type == TrackType::Instrument ||
 				channel.type == TrackType::Group || channel.type == TrackType::Effect ||
 				channel.type == TrackType::Folder;
 			return chainable && channel.format != ChannelFormat::None && !channel.monitor && !channel.recordEnable &&
-				!channel.midiThru && channel.midiPort == 0 && !channel.padThru &&
+				!channel.midiThru && channel.midiPort == 0 && !channel.padThru && !followsHead(channel) &&
 				channel.inputMix.kind == RenderTarget::Kind::None && channel.modulators.empty() &&
+				std::none_of(channel.soundOutputs.begin(), channel.soundOutputs.end(),
+					[](const std::string& output) { return isPortSoundOutput(output); }) &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane)
 					{
@@ -306,7 +329,9 @@ namespace gnubase::engine
 			unit.key = 0;
 			unit.nodes.push_back(clickNode);
 			unit.mainNode = clickNode;
-			unit.eligible = on;
+			// The audio thread reads the click's events for a port after the graph (sendToPorts).
+			const metronome::MetronomeSettings& click = clickSettings(snapshot);
+			unit.eligible = on && !(click.midi && !click.port.empty());
 			unit.queued = queued.count(0) != 0;
 			if (unit.eligible || unit.queued)
 				units.push_back(std::move(unit));
@@ -324,15 +349,22 @@ namespace gnubase::engine
 		}
 		const auto unitOf = [&nodeUnit](int node)
 		{ return node >= 0 && node < static_cast<int>(nodeUnit.size()) ? nodeUnit[static_cast<size_t>(node)] : -1; };
+		std::vector<std::set<int>> boundary(units.size());
+		std::vector<ObjectId> destination(desc.nodes.size(), 0);
+		std::vector<int> destinationPort(desc.nodes.size(), -1);
 		for (const graph::Connection& connection : desc.audio)
 		{
-			const int to = unitOf(connection.to);
-			if (to < 0)
-				continue;
 			const int from = unitOf(connection.from);
-			if (from == to)
-				continue;
-			if (connection.liveInput)
+			const int to = unitOf(connection.to);
+			if (from >= 0 && to != from)
+				boundary[static_cast<size_t>(from)].insert(connection.from);
+			if (from >= 0 && connection.to >= 0 && connection.to < static_cast<int>(desc.nodes.size()))
+			{
+				destination[static_cast<size_t>(connection.from)] =
+					desc.nodes[static_cast<size_t>(connection.to)].object;
+				destinationPort[static_cast<size_t>(connection.from)] = connection.port;
+			}
+			if (to < 0 || from == to || connection.liveInput)
 				continue;
 			Unit& unit = units[static_cast<size_t>(to)];
 			if (connection.port >= 0 || from < 0)
@@ -396,8 +428,9 @@ namespace gnubase::engine
 			units[u].ahead = can[u] && needed[u];
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
-		for (const Unit& unit : units)
+		for (size_t u = 0; u < units.size(); ++u)
 		{
+			const Unit& unit = units[u];
 			if (!unit.ahead && !unit.queued)
 				continue;
 			if (unit.mainNode < 0 || unit.nodes.empty())
@@ -415,24 +448,33 @@ namespace gnubase::engine
 			chain.channel = unit.key;
 			chain.outputs.push_back({unit.mainNode, std::shared_ptr<graph::PrefetchRing>(state, &state->main)});
 			// Every node that other nodes read outside this chain has a ring of its own.
-			std::set<int> boundary;
-			for (const graph::Connection& connection : desc.audio)
-			{
-				if (std::binary_search(unit.nodes.begin(), unit.nodes.end(), connection.from) &&
-					!std::binary_search(unit.nodes.begin(), unit.nodes.end(), connection.to))
-					boundary.insert(connection.from);
-			}
-			boundary.erase(unit.mainNode);
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> keptRings;
-			for (const int node : boundary)
+			for (const int node : boundary[u])
 			{
+				if (node == unit.mainNode)
+					continue;
 				const graph::NodeDesc& nodeDesc = desc.nodes[static_cast<size_t>(node)];
 				uint32_t role = 3;
+				uint64_t number = identities[static_cast<size_t>(node)];
+				ObjectId target = 0;
+				int port = -1;
 				if (nodeDesc.kind == graph::NodeKind::Send)
+				{
 					role = 1;
+					target = destination[static_cast<size_t>(node)];
+					port = destinationPort[static_cast<size_t>(node)];
+					if (number >= g_maxSends && number < 3 * g_maxSends)
+						number = (number - g_maxSends) / 2; // the send whose node glides out
+					else if (number >= 3 * g_maxSends)
+						number = 0; // a side-chain send, whose node number shifts as others go
+				}
 				else if (nodeDesc.kind == graph::NodeKind::CueSend)
+				{
 					role = 2;
-				const RingKey key{role, unit.key, identities[static_cast<size_t>(node)]};
+					target = destination[static_cast<size_t>(node)];
+					port = destinationPort[static_cast<size_t>(node)];
+				}
+				const RingKey key{role, unit.key, target, port, number};
 				const int channels = outputChannels(nodeDesc);
 				std::shared_ptr<graph::PrefetchRing> ring;
 				if (reuse)

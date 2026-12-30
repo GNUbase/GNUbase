@@ -1934,7 +1934,9 @@ namespace gnubase::engine::graph
 			link.claimed.store(false, std::memory_order_release);
 			return;
 		}
-		if (chain.frames > 0)
+		// after a stop or a locate, a thread may still be reading the rings along the old timeline: the new frames
+		// are thrown away with it, and no thread starts work until the new timeline is there
+		if (chain.frames > 0 && m_stream->timelineEpoch() == m_stream->epoch())
 		{
 			for (const ChainOutput& output : chain.outputs)
 			{

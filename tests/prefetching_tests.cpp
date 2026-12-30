@@ -2,6 +2,7 @@
 // Anticipative processing in the audio engine (#1866): the user setting audio.prefetch, which tracks' inserts run
 // ahead of the device, and that what they play stays the same.
 #include "engine/document/document.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
@@ -56,7 +57,7 @@ namespace
 	class Song
 	{
 	public:
-		Song()
+		explicit Song(int outputChannels = 2)
 		{
 			gnubase::test::Audio audio;
 			audio.channels = 2;
@@ -65,7 +66,9 @@ namespace
 				audio.samples.insert(audio.samples.end(), 2, ramp(f));
 			const std::filesystem::path file = m_dir.path() / "ramp.wav";
 			gnubase::test::writeWav(file, audio);
-			run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 2}, {"captureSeconds", 10}});
+			run(client, "audio.setDevice",
+				{{"blockSize", g_block}, {"inputChannels", 2}, {"outputChannels", outputChannels},
+					{"captureSeconds", 10}});
 			const ObjectId media = idOf(run(client, "media.add", {{"path", file.u8string()}}), "media");
 			m_media = idOf(run(client, "clip.add", {{"media", media}}), "clip");
 		}
@@ -112,9 +115,9 @@ namespace
 				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		}
 
-		std::vector<float> captured(int64_t frames)
+		std::vector<float> captured(int64_t frames, int channel = 0)
 		{
-			return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", frames}})
+			return run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", frames}})
 				.at("samples")
 				.get<std::vector<float>>();
 		}
@@ -940,4 +943,127 @@ TEST_CASE(
 		if (entry.at("bytes").at(0) == 0x90)
 			++ons;
 	CHECK(ons == 1);
+}
+
+TEST_CASE("a channel whose decoder follows the head stays in the device's block", "[integration]")
+{
+	Song song;
+	const ObjectId bus =
+		idOf(run(song.client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}}), "bus");
+	const Json added = run(song.client, "track.add", {{"type", "group"}, {"format", "1OA"}});
+	const ObjectId track = idOf(added, "track");
+	const ObjectId group = idOf(added, "channel");
+	song.insert(group, "builtin:gainPan");
+	run(song.client, "channel.set", {{"channel", group}, {"output", bus}});
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 1); // the group runs ahead
+
+	run(song.client, "channel.set", {{"channel", group}, {"surround", {{"decoderHeadTracking", true}}}});
+	CHECK(song.prefetch().at("channels") == 0); // head tracking is live input
+	run(song.client, "channel.set", {{"channel", group}, {"surround", {{"decoderHeadTracking", false}}}});
+	CHECK(song.prefetch().at("channels") == 1);
+
+	const Json target = {{"type", "strip"}, {"parameter", StripParameter::DecoderHeadTracking}};
+	song.automate(track, target, {{0, 0.0}});
+	CHECK(song.prefetch().at("channels") == 1); // a lane that stays off keeps it ahead
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
+	CHECK(song.prefetch().at("channels") == 1);
+	song.automate(track, target, {{0, 1.0}});
+	CHECK(song.prefetch().at("channels") == 0); // a lane that can turn it on keeps it live
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
+	CHECK(song.prefetch().at("channels") == 1);
+}
+
+TEST_CASE(
+	"a send that moves to another effect channel glides in both while its track runs ahead", "[integration][realtime]")
+{
+	Song song(4);
+	const auto [track, channel] = song.addTrack({0}, 0, 200000);
+	(void)track;
+	song.insert(channel, "builtin:gainPan");
+	run(song.client, "channel.set", {{"channel", channel}, {"output", 0}});
+	const ObjectId effectA = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+	song.insert(effectA, "builtin:gainPan");
+	const ObjectId effectB = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+	const ObjectId busA = idOf(run(song.client, "bus.add",
+								   {{"direction", "output"}, {"name", "A"}, {"format", "stereo"},
+									   {"ports", Json::array({"Output 1", "Output 2"})}}),
+		"bus");
+	const ObjectId busB = idOf(run(song.client, "bus.add",
+								   {{"direction", "output"}, {"name", "B"}, {"format", "stereo"},
+									   {"ports", Json::array({"Output 3", "Output 4"})}}),
+		"bus");
+	run(song.client, "channel.set", {{"channel", effectA}, {"output", busA}});
+	run(song.client, "channel.set", {{"channel", effectB}, {"output", busB}});
+	const auto sendTo = [&](ObjectId destination)
+	{
+		run(song.client, "channel.set",
+			{{"channel", channel},
+				{"sends", {{{"send", 1}, {"destination", destination}, {"on", true}, {"level", 0.0}}}}});
+	};
+	sendTo(effectA);
+	song.setLevel("extra");
+	CHECK(song.prefetch().at("channels") == 2);
+	song.engine.waitForPrefetch(true);
+	run(song.client, "transport.play");
+	run(song.client, "audio.start");
+	song.playUntil(12000);
+	sendTo(effectB);
+	song.playUntil(36000);
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+	const std::vector<float> a = song.captured(36000, 0);
+	const std::vector<float> b = song.captured(36000, 2);
+	REQUIRE(a.size() == 36000);
+	REQUIRE(b.size() == 36000);
+	CHECK(a[8000] > 0.02f);   // A plays before the move
+	CHECK(a[35999] < 0.001f); // and glides out after it
+	CHECK(b[35999] > 0.05f);  // B glides in
+	float stepA = 0.0f;
+	float stepB = 0.0f;
+	for (size_t i = 1; i < a.size(); ++i)
+	{
+		stepA = std::max(stepA, std::abs(a[i] - a[i - 1]));
+		stepB = std::max(stepB, std::abs(b[i] - b[i - 1]));
+	}
+	CHECK(stepA < 0.005f);
+	CHECK(stepB < 0.005f);
+}
+
+TEST_CASE("a group that goes live while it plays reads the other track ahead without a gap", "[integration][realtime]")
+{
+	Song song;
+	const auto [first, firstChannel] = song.addTrack({0}, 0, 200000);
+	(void)first;
+	song.insert(firstChannel, "builtin:gainPan");
+	const auto [second, secondChannel] = song.addTrack({0}, 0, 200000);
+	(void)second;
+	song.insert(secondChannel, "builtin:gainPan");
+	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+	song.insert(group, "builtin:gainPan");
+	run(song.client, "channel.set", {{"channel", firstChannel}, {"output", group}});
+	run(song.client, "channel.set", {{"channel", secondChannel}, {"output", group}});
+	song.setLevel("high");
+	CHECK(song.prefetch().at("channels") == 3); // both tracks and the group
+	song.engine.waitForPrefetch(true);
+	run(song.client, "transport.play");
+	run(song.client, "audio.start");
+	song.playUntil(12000);
+	run(song.client, "channel.set", {{"channel", firstChannel}, {"monitor", true}});
+	CHECK(song.prefetch().at("channels") == 1); // only the second track runs ahead: the group stays live
+	song.playUntil(40000);
+	run(song.client, "channel.set", {{"channel", firstChannel}, {"monitor", false}});
+	song.playUntil(52000);
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+	CHECK(run(song.client, "audio.get").at("prefetch").at("dropouts") == 0);
+	const std::vector<float> samples = song.captured(52000);
+	REQUIRE(samples.size() == 52000);
+	int64_t wrong = 0;
+	for (size_t i = 0; i < samples.size(); ++i)
+		wrong += samples[i] != 2.0f * ramp(static_cast<int64_t>(i)) ? 1 : 0;
+	CHECK(wrong == 0);
 }

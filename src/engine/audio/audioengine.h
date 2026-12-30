@@ -1176,8 +1176,10 @@ namespace gnubase::engine
 		Json prefetchStatus() const;
 		std::shared_ptr<graph::PrefetchStream> m_prefetch = std::make_shared<graph::PrefetchStream>();
 		std::optional<graph::PrefetchLevel> m_prefetchLevel;
-		// The rings a chain's other outputs go to, by role, object and node identity.
-		using RingKey = std::tuple<uint32_t, ObjectId, uint64_t>;
+		// The rings a chain's other outputs go to, by role, source object, destination object and side-chain port,
+		// and node identity: a send's number, also for the node that glides out of the send it replaces, or 0 for a
+		// side-chain send, whose number shifts when one before it is removed.
+		using RingKey = std::tuple<uint32_t, ObjectId, ObjectId, int, uint64_t>;
 		struct KeptChain
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;

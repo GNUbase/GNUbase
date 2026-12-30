@@ -17,8 +17,10 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   events, automation and pre section; on an instrument track its instrument, sequencer and MIDI parts; on a group or
   effect channel its inputs' output; on an output bus its source, inserts, fader and output node. A channel's
   post-fader inserts, a split insert, modulators, a side-chain input, an external effect or instrument, an open
-  insert editor, automated sends or direct routes, or a render tap keeps it in the device's block, and so do a bus
-  with automated direct routes, an external effect or an open editor, and an input bus. A group or effect channel
+  insert editor, automated sends or direct routes, a render tap, a drum sound with a MIDI output port, a decoder that
+  head tracking turns or a lane can turn it on, or the MIDI click while it plays to a MIDI output port keeps it in
+  the device's block, and so do a bus with automated direct routes, an external effect or an open editor, and an
+  input bus. A group or effect channel
   and an output bus run ahead only when every node that plays into them runs ahead too: one that sums a monitored
   track stays in the device's block while the other tracks feeding it run ahead. A channel or bus without inserts
   runs ahead when it feeds one that does, and the metronome runs ahead when it plays into an output bus that does.
@@ -88,13 +90,16 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
 - **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without
   chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, for audio and
   instrument tracks, groups, effect channels, output busses and their live inputs, and plays edits, level changes, a
-  track that goes live, a locate and a stop on a running device, including MIDI injection while playing and stopped, a
-  key held through MIDI thru as the track starts running ahead, a short key press while a track that just went live
-  plays out its ring, a sustain pedal at a stop and a locate, MIDI inserts above the divider, `midi.capture` with and
-  without prefetching, and checks which chains run ahead and that a track playing an external instrument stays in the
-  device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
-  the machine's load); `tests/midi_tests.cpp` queues input of two device blocks into one processed block. The
-  `[benchmark]` test plays an insert that stalls for longer than High's lead: Extra has fewer dropouts.
+  track that goes live, a group with an insert that goes live reading the other track, a send that moves to another
+  effect channel, a locate and a stop on a running device, including MIDI injection while playing and stopped, a key
+  held through MIDI thru as the track starts running ahead, a short key press while a track that just went live plays
+  out its ring, a sustain pedal at a stop and a locate, MIDI inserts above the divider, `midi.capture` with and
+  without prefetching, and checks which chains run ahead and that a channel whose decoder follows the head and a track
+  playing an external instrument stay in the device's block (`Engine::waitForPrefetch` makes blocks wait as long as it
+  takes, so that the tests don't depend on the machine's load); `tests/midioutput_tests.cpp` checks that the MIDI
+  click to a port and an instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp`
+  queues input of two device blocks into one processed block. The `[benchmark]` test plays an insert that stalls for
+  longer than High's lead: Extra has fewer dropouts.
 
 ## Prefetch links
 
