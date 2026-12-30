@@ -5564,7 +5564,7 @@
 	"help.dialog.controllerLanePreset.ok": "Saves the controller lane setup as a preset under the name typed.",
 	"help.dialog.deleteTemplate.cancel": "Keeps the template and closes the dialog.",
 	"help.dialog.deleteTemplate.delete": "Deletes the template and its file from the disk.",
-	"help.dialog.discardChanges.cancel": "Keeps the project's changes and returns to it.",
+	"help.dialog.discardChanges.cancel": "Keeps the project and its changes as they are.",
 	"help.dialog.discardChanges.discard": "Closes the project and loses the changes that aren't saved.",
 	"help.dialog.emptyTrash.cancel": "Keeps the files in the Trash.",
 	"help.dialog.emptyTrash.erase": "Deletes the files in the Trash from the disk and clears the edit history.",
