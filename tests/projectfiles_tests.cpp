@@ -4990,6 +4990,48 @@ TEST_CASE("project.newFiles lists the audio files recorded or created since the 
 	CHECK(!modified(client));
 }
 
+TEST_CASE("a take that an exported track archive refers to is no new file, which closing deletes", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	const ObjectId exported = addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> first = newFiles(client);
+	REQUIRE(first.size() == 1);
+	const Json exportedChannel = run(client, "project.get").at("channels").at(0).at("id");
+	run(client, "channel.set", {{"channel", exportedChannel}, {"recordEnable", false}});
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> both = newFiles(client);
+	REQUIRE(both.size() == 2);
+
+	// An archive with the media in it needs no file of the project's.
+	const fs::path archive = dir.path() / "Track.dawproject";
+	run(client, "track.export", {{"tracks", {exported}}, {"path", utf8(archive)}});
+	CHECK(newFiles(client) == both);
+
+	// One that refers to the take keeps it, and not the other track's.
+	run(client, "track.export", {{"tracks", {exported}}, {"path", utf8(archive)}, {"copyMedia", false}});
+	const std::vector<std::string> other = newFiles(client);
+	REQUIRE(other.size() == 1);
+	CHECK(other.front() != first.front());
+
+	const char* const command = GENERATE("project.close", "project.revert");
+	CAPTURE(command);
+	const Json removed = run(client, command, {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").get<std::vector<std::string>>() == other);
+	CHECK(!fs::exists(fs::u8path(other.front())));
+	CHECK(fs::exists(fs::u8path(first.front())));
+	run(client, "track.import", {{"path", utf8(archive)}});
+	CHECK(run(client, "project.get").at("media").at(0).at("path") == first.front());
+}
+
 TEST_CASE("project.newFiles lists takes that were undone and dropped from the history, and a take that was recording "
 		  "during the save",
 	"[integration]")
