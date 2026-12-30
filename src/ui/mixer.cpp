@@ -1661,6 +1661,7 @@ namespace gnubase::ui
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
 		m_insertRack->setModulatorActions(m_actions.modulators);
+		m_insertRack->setOpenRemoteControlEditor(m_actions.openRemoteControlEditor);
 		if (!settings)
 		{
 			requestView();
@@ -3455,6 +3456,7 @@ namespace gnubase::ui
 		if (const auto destination = destinationFormatOf(m_project, json))
 			state.destination = *destination;
 		state.stereo = json.at("format").get<std::string>() == "stereo";
+		state.objectMode = objectSourceChannel(m_project, channel.id);
 		state.pan = m_binding.playing(json, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(json, "surround").at("surround")}}).surround;

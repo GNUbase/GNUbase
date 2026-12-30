@@ -170,6 +170,8 @@ add_library(gnubase-ui STATIC
 	quantizepanel.h
 	recentprojectsmenu.cpp
 	recentprojectsmenu.h
+	remotecontroleditor.cpp
+	remotecontroleditor.h
 	renderer.h
 	rmlui.cpp
 	rmlui.h

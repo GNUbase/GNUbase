@@ -94,6 +94,12 @@ so MCP and Lua scripts can do all it does.
   their rate and can be conformed later with the pool's Conform Files; if the dialog's step is undone while it runs, the
   project is no longer at the rate the files were converted to, so the job changes nothing and removes its files,
   and a redo brings back the rate alone. Off, the files keep their rate.
+- **Get Frame Rate from Video** (p. 1529, [video.md](video.md)): the button beside the Project Frame Rate list asks
+  `video.frameRateFromVideo` for the upper video track's first video file's rate, picks it in the list and relabels
+  Start and Length at that rate, keeping their times. OK then sends the new rate and any typed Start or Length with
+  `project.set` as one undo step, also in the settings window, which applies it at once; Cancel drops it. Without a
+  video event, or with a variable-rate video, the engine's message shows in `#project-setup-message` and the frame rate
+  stays as it was.
 - **Timecodes in Lua.** The dialog's Lua formats and reads timecodes with `gnubase.ui.formatTimecode{seconds,
   frameRate}` (returns `text`) and `gnubase.ui.parseTimecode{text, frameRate}` (returns `seconds`, or nothing for text
   that isn't a timecode), which `app::AppUi` adds to the UI's Lua next to `gnubase.ui.command`, so it converts exactly
@@ -101,8 +107,8 @@ so MCP and Lua scripts can do all it does.
 
 ## Not yet
 
-- The reference's Get Frame Rate From Video, Time Offset for the other formats, Author and Company, Hermode tuning, and
-  the project location with Show in Explorer.
+- The reference's Time Offset for the other formats, Author and Company, Hermode tuning, and the project location with
+  Show in Explorer.
 
 ## Tests
 
@@ -117,7 +123,10 @@ is missing, whether a clip uses it or not, the others at the new rate, takes the
 status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
 opens it, and Escape closes it without a change; the Sample Rate drop-down marks the selected rate with `unsupported`
 when the dummy device doesn't support it, follows the selection, and marks nothing while the device is externally
-clocked.
+clocked; Get Frame Rate from Video reports a project without a video event and the engine's refusal messages without ids
+or command names, adopts a video's rate, relabels the start and length, keeps a typed start and length through the
+button and the frame rate list, applies the rate in one undo step on OK and drops it on Cancel, and
+`video.frameRateFromVideo` reports the rate without changing the project (`tests/videotrack_tests.cpp`).
 `tests/projectfiles_tests.cpp`: Run Setup on Create New Project is off by default and opens no dialog, on it opens
 Project Setup for a Create Empty Project and a template, Cancel leaves the new project in place, and `project.new`
 through the engine API or opening an existing project doesn't open it. `tests/preferences_tests.cpp`: the setting is a
@@ -126,13 +135,12 @@ preference, off by default and saved in the settings file, and the General page 
 the GNUbase-only data through another save and load; a linear marker at one second keeps its time at both bounds,
 non-positive rates keep sample counts, and tiny rates saturate linear positions and ruler offsets safely while zero
 stays zero and cycle markers keep a sample of length. Rates within the bounds, including the bounds themselves, and
-already repaired files load without warnings.
-`tests/timeformat_tests.cpp`: the ruler's marks counting from the start time and bar offset, the negative-bar round
-trip, and `readTimeContext` leaving the context as it was for a project it can't read. `tests/markers_ui_tests.cpp`:
-cycle marker lengths with a start time, and the markers window in the project's time format.
-`tests/eventdisplay_tests.cpp`: the ruler following the project's time format, and opening a project with the ruler
-format it was saved with; Zoom Full and the overview line with the project's length. `tests/snap_tests.cpp`: the
-seconds and frame grids counting from the start time, also through `snap.position`. `tests/transportbar_tests.cpp`:
-the primary format menu and Exchange Time Formats setting the project's time format, and the displays following it,
-also by undo and redo. `tests/uiapp_tests.cpp`: a format picked in the ruler's menu with Ctrl sets the project's time
-format, without it doesn't.
+already repaired files load without warnings. `tests/timeformat_tests.cpp`: the ruler's marks counting from the start
+time and bar offset, the negative-bar round trip, and `readTimeContext` leaving the context as it was for a project it
+can't read. `tests/markers_ui_tests.cpp`: cycle marker lengths with a start time, and the markers window in the
+project's time format. `tests/eventdisplay_tests.cpp`: the ruler following the project's time format, and opening a
+project with the ruler format it was saved with; Zoom Full and the overview line with the project's length.
+`tests/snap_tests.cpp`: the seconds and frame grids counting from the start time, also through `snap.position`.
+`tests/transportbar_tests.cpp`: the primary format menu and Exchange Time Formats setting the project's time format, and
+the displays following it, also by undo and redo. `tests/uiapp_tests.cpp`: a format picked in the ruler's menu with Ctrl
+sets the project's time format, without it doesn't.

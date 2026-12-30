@@ -68,6 +68,12 @@ namespace gnubase::ui
 		void openPanel(uint64_t slot);
 		// What the modulation connections of the control panels open.
 		void setModulatorActions(ModulatorActions actions) { m_modulatorActions = std::move(actions); }
+		// What Remote Control Editor in a loaded slot's context menu (reference manual p. 1083) asks for: the slot
+		// whose plug-in the editor window shows.
+		void setOpenRemoteControlEditor(std::function<void(uint64_t slot)> open)
+		{
+			m_openRemoteControlEditor = std::move(open);
+		}
 		// For a parameter context menu outside the rack (the inspector's MIDI effects): sets what the quick control
 		// items add and turns the slot items off.
 		void setParameterMenu(uint64_t track, const engine::Json& target, const std::string& name);
@@ -181,6 +187,7 @@ namespace gnubase::ui
 		uint64_t m_chainChannel = 0;
 		uint64_t m_chainDialogChannel = 0;
 		std::function<void()> m_showAgain;
+		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		engine::Json m_processors = engine::Json::array();
 		engine::Json m_plugins = engine::Json::object();
 		engine::Json m_effectFavorites = engine::Json::array();

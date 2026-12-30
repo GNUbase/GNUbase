@@ -2186,8 +2186,9 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	const auto value = [&](const char* key)
 	{ return test::controlValue(app, pannerWindow, std::string("#panner-") + key); };
 	const auto history = [&] { return app.call("history.get").at("position").get<int64_t>(); };
-	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817).
-	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 12);
+	// One knob for the pan and one for each of the panner's settings (reference manual pp. 816-817), with Object
+	// Size for the Object Mode (p. 854).
+	CHECK(elements(app, pannerWindow, "#panner knob[param]").size() == 13);
 	CHECK(value("pan") == Approx(0.0));
 	CHECK(value("front") == Approx(1.0));
 	CHECK(value("height") == Approx(0.0));
@@ -2276,6 +2277,95 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.waitUntil([&] { return !has(element(app, pannerWindow, "#panner-bypass"), "checked"); }));
 	click(app, pannerWindow, "#panner-bypass");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("panBypass") == true; }));
+}
+
+TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object Size for ADM objects", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"channels", 1}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"output", room}});
+	REQUIRE(app.appUi().openPanner(channel) != nullptr);
+	const Window pannerWindow = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	const auto surround = [&] { return channelJson(app, channel).at("surround"); };
+	const auto zones = [&] { return surround().at("objectZones"); };
+
+	// Without an object using the track as its source there is no Object Mode.
+	CHECK(!has(element(app, pannerWindow, "#panner"), "object-mode"));
+	CHECK(!element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>());
+
+	// Making the track a source track of an ADM object switches the panel to Object Mode (p. 853).
+	const Json structure = app.call("adm.createFromTracks", {{"tracks", {track}}});
+	const uint64_t object = structure.at("objects").at(0).at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return has(element(app, pannerWindow, "#panner"), "object-mode"); }));
+	REQUIRE(
+		app.waitUntil([&] { return element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>(); }));
+	// All four speaker zones are active at first, shown as small squares around the top view.
+	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone").size() == 4);
+	CHECK(elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 4);
+	CHECK(zones() == Json::array({"front", "rear", "left", "right"}));
+
+	// Select Object Zone toggles a speaker zone and its square.
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"rear", "left", "right"}); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !has(element(app, pannerWindow, "#panner-top .panner-zone[objectzone=front]"), "active") &&
+				elements(app, pannerWindow, "#panner-top .panner-zone.active").size() == 3;
+		}));
+	// Toggling it again puts it back, in the zone list's order.
+	const auto activeZones = [&] { return elements(app, pannerWindow, "#panner-top .panner-zone.active").size(); };
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
+	REQUIRE(app.waitUntil(
+		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
+
+	// The last active zone can't be switched off: its toggle stays on and the engine keeps it (p. 854).
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=rear]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "left", "right"}) && activeZones() == 3; }));
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=left]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "right"}) && activeZones() == 2; }));
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=right]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front"}) && activeZones() == 1; }));
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=front]");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(zones() == Json::array({"front"}));
+	REQUIRE(app.waitUntil(
+		[&] { return has(element(app, pannerWindow, ".panner-zone-toggle[objectzone=front]"), "checked"); }));
+	CHECK(activeZones() == 1);
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=rear]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear"}) && activeZones() == 2; }));
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=left]");
+	REQUIRE(app.waitUntil([&] { return zones() == Json::array({"front", "rear", "left"}) && activeZones() == 3; }));
+	click(app, pannerWindow, ".panner-zone-toggle[objectzone=right]");
+	REQUIRE(app.waitUntil(
+		[&] { return zones() == Json::array({"front", "rear", "left", "right"}) && activeZones() == 4; }));
+
+	// Speaker Snap disables Object Size, which has its own knob that follows the engine.
+	CHECK(!element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"));
+	click(app, pannerWindow, "[param=\"surround.speakerSnap\"]");
+	REQUIRE(app.waitUntil([&] { return surround().at("speakerSnap") == true; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"); }));
+	click(app, pannerWindow, "[param=\"surround.speakerSnap\"]");
+	REQUIRE(app.waitUntil([&] { return surround().at("speakerSnap") == false; }));
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, pannerWindow, "#panner-objectSize").at("attributes").contains("disabled"); }));
+	app.call("channel.set", {{"channel", channel}, {"surround", {{"objectSize", 40.0}}}});
+	REQUIRE(app.waitUntil([&] { return test::controlValue(app, pannerWindow, "#panner-objectSize") == Approx(40.0); }));
+
+	// Removing the object leaves Object Mode.
+	app.call("adm.remove", {{"objects", {object}}});
+	REQUIRE(app.waitUntil([&] { return !has(element(app, pannerWindow, "#panner"), "object-mode"); }));
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, pannerWindow, "#panner .panner-object").at("visible").get<bool>(); }));
 }
 
 TEST_CASE("the panner window disables the settings the channel and destination have no effect for", "[ui]")
@@ -5437,11 +5527,6 @@ namespace
 
 	Drag drag(test::UiApp& app, Window window, const std::string& selector, int moves, Gesture gesture = Gesture::Drag)
 	{
-#ifdef GNUBASE_SANITIZED
-		// Long gestures took 250 to 300 s of ctest's 300 s under tsan: 20 moves make the same zigzag and end at the
-		// same offset, so every assertion sees the same end state.
-		moves = std::min(moves, 20);
-#endif
 		ui::EngineBinding& binding = app.appUi().binding();
 		const auto settled = [&binding]
 		{ return binding.waiting("history.transaction") == 0 && binding.waiting("project.get") == 0; };
@@ -5540,7 +5625,7 @@ namespace
 	// (#1881): the views take channel.changed instead, and read only after other changes. The test cases below drag in
 	// a project of 18 tracks, with the project window, the inspector and the mixer open. Each gesture has a test case
 	// of its own, since each starts the app: all five in one took 170 to 300 s under tsan, and ctest stops a test at
-	// 300 s.
+	// 300 s. 20 moves are enough to see a read per move: 100 took up to 54 s in CI, and over 300 s in a Debug build.
 	struct DragFixture
 	{
 		DragFixture() : app({1024, 600}), display(app.appUi().showProject())
@@ -5577,7 +5662,7 @@ namespace
 TEST_CASE("a fader drag follows the mouse without reading the project, in one undo step", "[ui]")
 {
 	DragFixture f;
-	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	const Drag dragged = drag(f.app, f.window, f.fader, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < 0.0);
@@ -5607,7 +5692,7 @@ TEST_CASE("a fader drag with the MIDI Remote tab open reads the project at most 
 	DragFixture f;
 	f.app.appUi().docking().open("midiRemote");
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("midiRemote"); }));
-	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	const Drag dragged = drag(f.app, f.window, f.fader, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < 0.0);
@@ -5619,7 +5704,7 @@ TEST_CASE(
 	"a drag of the inspector's volume field follows the mouse without reading the project, in one undo step", "[ui]")
 {
 	DragFixture f;
-	const Drag dragged = drag(f.app, f.main, f.field, 100);
+	const Drag dragged = drag(f.app, f.main, f.field, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value != 0.0);
@@ -5633,7 +5718,7 @@ TEST_CASE("a panner drag follows the mouse without reading the project, in one u
 {
 	DragFixture f;
 	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
-	const Drag dragged = drag(f.app, f.window, pan, 100);
+	const Drag dragged = drag(f.app, f.window, pan, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value != 0.0);
@@ -5649,7 +5734,7 @@ TEST_CASE("wheel turns on a panner follow the mouse without reading the project,
 	// The ticket's other gestures, wheel turns and held arrow keys, send their steps as a drag does (sendStep).
 	DragFixture f;
 	const std::string pan = strip(f.guitar.channel) + " [param=pan]";
-	const Drag turned = drag(f.app, f.window, pan, 30, Gesture::Wheel);
+	const Drag turned = drag(f.app, f.window, pan, 20, Gesture::Wheel);
 	CHECK(turned.reads <= 1);
 	CHECK(turned.queries <= 2);
 	CHECK(turned.value < 0.0);
@@ -5666,7 +5751,7 @@ TEST_CASE("a send level drag follows the mouse without reading the project, in o
 	showSection(f.app, f.window, f.guitar.channel, "sends");
 	const std::string knob = strip(f.guitar.channel) + " [param=\"sends.1.level\"]";
 	const double before = valueOf(f.app, f.window, knob);
-	const Drag dragged = drag(f.app, f.window, knob, 100);
+	const Drag dragged = drag(f.app, f.window, knob, 20);
 	CHECK(dragged.reads <= 1);
 	CHECK(dragged.queries <= 2);
 	CHECK(dragged.value < before);
@@ -7289,7 +7374,7 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	click(app, window, link);
 	REQUIRE(app.waitUntil([&] { return !element(app, window, pan).at("attributes").contains("disabled"); }));
 	REQUIRE(app.waitUntil([&] { return valueOf(app, window, pan) == 0.5; }));
-	const Drag moved = drag(app, window, pan, 80);
+	const Drag moved = drag(app, window, pan, 20);
 	CHECK(moved.value < 0.5);
 	CHECK(moved.reads <= 1);
 	CHECK(channelJson(app, source.channel).at("pan") == 0.75);

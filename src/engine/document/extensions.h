@@ -52,10 +52,18 @@ namespace gnubase::engine
 	Json normalizedExtensionSettings(const Json& given);
 
 	// [job thread] Plays what the extension with these settings makes of the input's audio, all of it, to write
-	// (interleaved frames in the input's channels, their count). The plugin runs offline in its host process. Returns
-	// the plugin's edits, for settings without a state. Throws if the plugin is missing, refuses the audio or fails.
+	// (interleaved frames in the input's channels, their count). The plugin runs offline in its host process and gets
+	// musical, when given. Returns the plugin's edits, for settings without a state. Throws if the plugin is missing,
+	// refuses the audio or fails.
 	std::vector<uint8_t> playExtension(Engine& engine, const Json& settings, const MediaFile& input,
-		const std::function<void(const float* frames, size_t count)>& write);
+		const std::function<void(const float* frames, size_t count)>& write,
+		const plugin::MusicalContent* musical = nullptr);
+
+	// The project time in seconds where the clip's first frame plays: the start of the event the editor is for, or of
+	// the first event that plays the clip, less the event's offset into the clip. 0 without an event.
+	double clipStartSeconds(const Project& project, ObjectId clip, ObjectId event);
+	// The project's musical context in project time, with startSeconds in the clip's place.
+	plugin::MusicalContent musicalContentOf(const Project& project, double startSeconds);
 
 	// The extensions whose editor is open, by clip. Each has a plugin instance of its own, apart from the rendering
 	// ones, that lives while its editor is open: what the user edits there is saved into the clip's extension and
@@ -74,7 +82,7 @@ namespace gnubase::engine
 		// those of the clip's editors before and after it (has, finish).
 		// With an area of the desktop, a new editor is docked over it if its host process can.
 		plugins::SlotInstances::PendingEditor open(
-			const Clip& clip, double scale, const std::optional<plugin::EditorArea>& area);
+			const Clip& clip, ObjectId event, double scale, const std::optional<plugin::EditorArea>& area);
 		// Docks the clip's open editor over the area, or without one makes it a window of its own.
 		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area);
 		// Whether that instance is still the clip's.

@@ -5196,3 +5196,30 @@ TEST_CASE(
 	const Json point = f.event(f.first).at("volumeCurve").at(0);
 	CHECK(std::abs(point.at("volume").get<double>() - 6.0) < 0.05);
 }
+
+TEST_CASE("a selection range in the audio part editor processes the range of each event it touches", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.tool("rangeSelection");
+	f.drag(f.at(0.25, 0), f.at(1.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	const ui::AudioPartEditor* editor = f.audioPartEditor();
+	REQUIRE(editor != nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("audio.processReverse", f.app.main(), editor->zone()); }));
+	f.app.keys().run("audio.processReverse", Json::object(), f.app.main(), editor->zone());
+	const auto stack = [&]() -> Json
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == f.clip)
+				return clip.at("processes");
+		return Json::array();
+	};
+	REQUIRE(f.app.waitUntil([&] { return stack().size() == 2; }));
+	const Json processes = stack();
+	CHECK(processes.at(0).at("start") == 12000);
+	CHECK(processes.at(0).at("end") == 24000);
+	CHECK(processes.at(1).at("start") == 48000);
+	CHECK(processes.at(1).at("end") == 60000);
+}

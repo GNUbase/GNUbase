@@ -11,6 +11,7 @@
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/audioquantize.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
 #include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
@@ -401,10 +402,10 @@ namespace gnubase::engine
 		void stretchSlice(Project& project, AudioEvent& event, time::Samples duration,
 			const std::filesystem::path& folder, SliceFiles& files, CommandContext& context, JobContext& job)
 		{
-			const Clip source = project.clips.at(event.clip);
+			const auto map = playedMap(project, event);
+			const Clip source = playedClip(project, event, ChordFollower(project, event.track), map);
 			const MediaFile& media = project.media.at(source.media);
 			const bool processed = warped(source) || playsPitchEdits(source, event);
-			const auto map = playedMap(project, event);
 			const auto edges = warpedClipEdges(source, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};

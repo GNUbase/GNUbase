@@ -1340,6 +1340,17 @@
 		border-color: #303754;
 		opacity: .6;
 	}
+	panner .panner-zone
+	{
+		background-color: #171c32;
+		border-color: #303754;
+		border-radius: 3dp;
+	}
+	panner .panner-zone.active
+	{
+		background-color: #10dff2;
+		border-color: #10dff2;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/engine.h"
+#include "ui/enginebinding.h"
+#include "ui/helppanel.h"
+
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Rml
+{
+	class Element;
+	class ElementDocument;
+}
+
+// The Remote Control Editor's window (#194, docs/features/remote-control-editor.md, reference manual pp. 1083-1087), on
+// the engine's model (#3262): a plug-in's layouts map the controls of a hardware controller type to its parameters.
+namespace gnubase::ui
+{
+	class StringTable;
+
+	// The window that a plug-in panel's Remote Control Editor entry opens. It shows the editor of resources/ui/
+	// remote-control-editor.rml: the plug-in's name and the layout selection (#remote-layouts), Get Default Factory
+	// Layout (#remote-factory), Remove All Assignments (#remote-remove) and Apply Current Layout (#remote-apply) in the
+	// toolbar, the layout section with the cells of the page that the editor shows (#remote-cells, a .remote-cell with
+	// the cell's index and its long label and assigned parameter's name, .selected on the cell the inspector shows, and
+	// #remote-page-previous, #remote-page and #remote-page-next below it), the inspector (#remote-inspector: the long,
+	// short and tiny labels, the knob's parameter and type with Invert Control Value and Hide When Inactive, and a row
+	// per switch of the cell), and the status bar (#remote-status) with the help for the element under the mouse. The
+	// window edits a copy of the plug-in's layouts, which Apply Current Layout saves with remoteControlEditor.set: the
+	// factory layouts are what it shows until the plug-in has saved ones, and Get Default Factory Layout puts them back
+	// in the copy. A parameter that the plug-in doesn't have now, such as a hidden one or one of a plug-in that isn't
+	// loaded, keeps its assignment as an option of its own, Not Available; a refused Apply keeps the copy and its
+	// changes, and its message stays in the status bar until the user acts on the window again, while a refused read
+	// leaves nothing to show. A remoteControlEditor.changed of another client that the window hasn't edited follows.
+	// Use it on the UI thread; the binding, the strings, the help and the document must outlive it, and it shows
+	// nothing more once the document goes.
+	class RemoteControlEditorWindow final : private Rml::EventListener
+	{
+	public:
+		RemoteControlEditorWindow(
+			EngineBinding& binding, const StringTable& strings, ContextHelp& help, Rml::ElementDocument& document);
+		~RemoteControlEditorWindow() override;
+		RemoteControlEditorWindow(const RemoteControlEditorWindow&) = delete;
+		RemoteControlEditorWindow& operator=(const RemoteControlEditorWindow&) = delete;
+		RemoteControlEditorWindow(RemoteControlEditorWindow&&) = delete;
+		RemoteControlEditorWindow& operator=(RemoteControlEditorWindow&&) = delete;
+
+		// Shows the plug-in of an insert slot, or of a hosted instrument's channel, reading its layouts with
+		// remoteControlEditor.get. The slot whose plug-in the window already shows keeps its layouts and the changes
+		// in them: the window only comes to the front.
+		void show(uint64_t slot);
+		// The slot whose plug-in the window shows, or 0.
+		uint64_t slot() const { return m_slot; }
+		// Whether the editor has a layout to show.
+		bool loaded() const { return !m_layouts.is_null(); }
+
+	private:
+		void ProcessEvent(Rml::Event& event) override;
+		void request();
+		void taken(const engine::Json& state);
+		void changed(const engine::Event& event);
+		void showToolbar();
+		void showCells();
+		void showInspector();
+		void showActions();
+		void showStatus(const Help& help);
+		// A refused get, which leaves nothing to show, and a refused set, which keeps the copy and its changes.
+		void refuse(const std::string& message);
+		void failed(const std::string& message);
+		// A refusal's message, which the status bar keeps until the user acts on the window again.
+		void showError(const std::string& message);
+		void dismissError();
+		void select(int chosen);
+		void editLabel(const std::string& which, Rml::Element& field);
+		void editControl(Rml::Element& target, const std::string& value);
+		// The layout of the hardware type that the editor shows, in the copy that it edits.
+		engine::Json* working();
+		// The page of that layout that the editor shows, and the cell of it that the inspector shows.
+		engine::Json* page();
+		engine::Json* cell();
+		engine::Json* switched(size_t index);
+		// The name of the parameter, or empty for none and the string for one that the plug-in doesn't have now.
+		std::string parameterName(const engine::Json& parameter) const;
+		// The options of a drop-down list: the plug-in's parameters with None first, or the control types.
+		std::string parameterOptions(const engine::Json& selected) const;
+		std::string typeOptions(bool knob, const std::string& selected) const;
+
+		EngineBinding& m_binding;
+		const StringTable& m_strings;
+		ContextHelp* m_help = nullptr;
+		uint64_t m_statusSubscription = 0;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
+		Rml::ObserverPtr<Rml::Element> m_root;
+		engine::Json m_state;    // remoteControlEditor.get's answer
+		engine::Json m_layouts;  // the copy of the layouts that the editor edits, null while none is read
+		engine::Json m_original; // the copy as it was read or saved, to tell what Apply saves
+		std::string m_hardware;  // the hardware type whose layout the editor shows
+		std::string m_error;     // the last refusal's message, empty while none shows
+		uint64_t m_slot = 0;
+		int m_page = 0;
+		int m_cell = 0;
+		uint64_t m_edits = 0; // how many changes the editor made since it read the layouts
+		Subscription m_changed;
+	};
+}
