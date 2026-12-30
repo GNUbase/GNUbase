@@ -204,8 +204,8 @@ namespace gnubase::engine
 				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize,
 				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
 				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
-				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadTracking, pan.decoderYaw, pan.decoderPitch,
-				pan.decoderRoll);
+				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadphones, pan.decoderHeadTracking,
+				pan.decoderYaw, pan.decoderPitch, pan.decoderRoll);
 		};
 		return tie(a) == tie(b);
 	}

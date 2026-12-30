@@ -1,14 +1,14 @@
 # Linux packages on the openSUSE Build Service
 
-The project `home:Kuhbeat` on build.opensuse.org builds packages of main's head for openSUSE (Tumbleweed, Leap 16.0),
-Fedora, Debian, Ubuntu and Arch Linux from the files in this folder. They are copies of the OBS package `kuhbeat`:
-change them here and commit them there with `osc commit`, which runs the source services again and rebuilds every
-target. Only the account's owners commit to OBS; the credentials never go into this repository.
+The project `home:CharlieStonemountain:kuhbeat` on build.opensuse.org builds packages of main's head for openSUSE
+(Tumbleweed, Leap 16.0), Fedora, Debian, Ubuntu and Arch Linux from the files in this folder. They are copies of the OBS
+package `kuhbeat`: change them here and commit them there with `osc commit`, which runs the source services again and
+rebuilds every target. Only the account's owners commit to OBS; the credentials never go into this repository.
 
 New commits on main don't need a commit to OBS: `.github/workflows/obs.yml` triggers a service run after every push
 to main that changes more than docs and Markdown, with the runservice token (only allowed to do that, for this
 package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions tab. A new token:
-`osc token --create --operation runservice home:Kuhbeat kuhbeat`, then replace the secret.
+`osc token --create --operation runservice home:CharlieStonemountain:kuhbeat kuhbeat`, then replace the secret.
 
 - `_service` fetches the sources with `obs_scm`, as `tar_scm` can't fetch Git LFS files (fonts, program icon). OBS
   unpacks its archives into the sources folder before a build, so the recipes copy the sources from there.
@@ -25,8 +25,9 @@ package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions t
   also build the 32-bit plugin host, `gnubase-pluginhost-x86`, with `-DGNUBASE_BRIDGES=x86`, and install it next
   to `gnubase-pluginhost` (#3079, [docs/features/plugin-bridges.md](../../docs/features/plugin-bridges.md)): the build
   needs the distributions' 32-bit C and C++ libraries (`g++-multilib` on Debian and Ubuntu, `glibc-devel-32bit` and
-  `libstdc++-devel-32bit` on openSUSE, `glibc-devel.i686` and `libstdc++-devel.i686` on Fedora, `gcc-multilib` and
-  `lib32-glibc` on Arch), and the 32-bit runtime libraries are a Recommends/optdepends, not a hard dependency. The
-  build checks that the x86 host is a 32-bit program (`readelf -h`).
+  `libstdc++-devel-32bit` on openSUSE, `gcc-multilib` and `lib32-glibc` on Arch), and the 32-bit runtime libraries
+  are a Recommends/optdepends, not a hard dependency. The build checks that the x86 host is a 32-bit program
+  (`readelf -h`). Fedora's packages come without it: OBS's Fedora x86_64 repositories have no i686 packages.
 
-Watching builds: `osc results home:Kuhbeat kuhbeat` and `osc remotebuildlog home:Kuhbeat kuhbeat <repository> x86_64`.
+Watching builds: `osc results home:CharlieStonemountain:kuhbeat kuhbeat` and
+`osc remotebuildlog home:CharlieStonemountain:kuhbeat kuhbeat <repository> x86_64`.

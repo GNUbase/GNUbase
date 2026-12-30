@@ -103,7 +103,8 @@ namespace gnubase::engine
 					onOff(P::DecoderHeadTracking, "Head Tracking"),
 					number(P::DecoderYaw, "Yaw", -180.0, 180.0, 0.0, "°"),
 					number(P::DecoderPitch, "Pitch", -180.0, 180.0, 0.0, "°"),
-					number(P::DecoderRoll, "Roll", -180.0, 180.0, 0.0, "°")});
+					number(P::DecoderRoll, "Roll", -180.0, 180.0, 0.0, "°"),
+					onOff(P::DecoderHeadphones, "Headphones")});
 			return list;
 		}
 
@@ -212,8 +213,8 @@ namespace gnubase::engine
 		const auto flag = [](bool on) { return on ? 1.0 : 0.0; };
 		if (isSurroundPan(id))
 		{
-			const size_t field = id - P::SurroundFront;
-			return field < g_surroundFields.size() ? sections.surround.*g_surroundFields[field].member : 0.0;
+			const SurroundField* field = findSurroundField(id);
+			return field != nullptr ? sections.surround.*field->member : 0.0;
 		}
 		switch (id)
 		{
@@ -291,8 +292,8 @@ namespace gnubase::engine
 		const bool on = value >= 0.5;
 		if (isSurroundPan(id))
 		{
-			if (const size_t field = id - P::SurroundFront; field < g_surroundFields.size())
-				sections.surround.*g_surroundFields[field].member = value;
+			if (const SurroundField* field = findSurroundField(id))
+				sections.surround.*field->member = value;
 			return;
 		}
 		switch (id)
