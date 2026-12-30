@@ -65,10 +65,10 @@ namespace gnubase::ui
 			return list;
 		}
 
-		// The text of the control room's string ids, which the Control Room window shows too.
-		std::string text(const StringTable& strings, const std::string& name)
+		// The text of a control room string id, which the Control Room window shows too.
+		std::string text(const StringTable& strings, const std::string& id)
 		{
-			return encode(strings.text("controlRoom." + name));
+			return encode(strings.text(id));
 		}
 
 		// What a control names: the channel's type and number and the field, as the Control Room window's controls do.
@@ -83,8 +83,8 @@ namespace gnubase::ui
 		{
 			const std::string tip = field == "on" ? "on" : field + "Tip";
 			return R"(<button type="toggle" class="toggle text")" + target(channel, field) +
-				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, tip) + R"(">)" +
-				text(strings, field) + "</button>";
+				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, "controlRoom." + tip) +
+				R"(">)" + text(strings, "controlRoom." + field) + "</button>";
 		}
 
 		std::string option(const std::string& value, const std::string& label, bool user)
@@ -96,10 +96,11 @@ namespace gnubase::ui
 		std::string level(const StringTable& strings, const Revealed& channel, const std::string& field,
 			const std::string& label, float reference)
 		{
-			return R"(<div class="room-panel-row"><span class="room-panel-label">)" + text(strings, label) +
-				R"(</span><valuefield)" + target(channel, field) +
+			return R"(<div class="room-panel-row"><span class="room-panel-label">)" +
+				text(strings, "controlRoom." + label) + R"(</span><valuefield)" + target(channel, field) +
 				R"( min="-144" max="6" step="0.5" decimals="1" default=")" + widgets::format(reference) +
-				R"(" unit=")" + text(strings, "decibels") + R"(" title=")" + text(strings, label) + R"("/></div>)";
+				R"(" unit=")" + text(strings, "controlRoom.decibels") + R"(" title=")" +
+				text(strings, "controlRoom." + label) + R"("/></div>)";
 		}
 
 		// The project's cue mixes, in slot order.
@@ -137,20 +138,19 @@ namespace gnubase::ui
 			bool found = false;
 			for (const auto& [value, name] : list)
 			{
-				options += option(value, value == "mix" ? text(strings, "mix") : encode(name), value != "mix");
+				options +=
+					option(value, value == "mix" ? text(strings, "controlRoom.mix") : encode(name), value != "mix");
 				found = found || value == current;
 			}
 			if (!found && !current.empty())
 			{
 				// A source that is gone stays listed, as the Control Room window keeps it.
 				const size_t digits = current.find_first_of("0123456789");
-				options += option(current,
-					encode(strings.text(
-						"controlRoom.missing." + current.substr(0, digits), {{"number", current.substr(digits)}})),
-					false);
+				const std::string id = "controlRoom.missing." + current.substr(0, digits);
+				options += option(current, encode(strings.text(id, {{"number", current.substr(digits)}})), false);
 			}
 			return R"(<div class="room-panel-row"><select)" + target(channel, "source") + R"( title=")" +
-				text(strings, "source") + R"(">)" + options +
+				text(strings, "controlRoom.source") + R"(">)" + options +
 				R"(</select><span class="event-indicator" room-indicator="source"/></div>)";
 		}
 
@@ -196,8 +196,9 @@ namespace gnubase::ui
 	{
 		element.SetInnerRML(
 			R"(<div id="control-room-panel" class="control-room-panel"><div id="room-panel-off" class="room-panel-off"><span>)" +
-			text(strings, "disabled") + R"(</span><button id="room-panel-enable" class="panel-button" title=")" +
-			text(strings, "enable") + R"(">)" + text(strings, "enable") +
+			text(strings, "controlRoom.disabled") +
+			R"(</span><button id="room-panel-enable" class="panel-button" title=")" +
+			text(strings, "controlRoom.enable") + R"(">)" + text(strings, "controlRoom.enable") +
 			R"(</button></div><div id="room-panel-sections"/><div id="room-panel-message" class="room-panel-message"/></div>)");
 		m_root = element.QuerySelector("#control-room-panel")->GetObserverPtr();
 		m_root->AddEventListener(Rml::EventId::Change, this);
