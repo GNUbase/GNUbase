@@ -3020,8 +3020,12 @@ namespace gnubase::engine
 		{
 			const std::optional<Speaker> speaker = speakerFromName(speakerKey);
 			if (!speaker.has_value())
-				throw std::invalid_argument(name + " has no speaker named \"" + speakerKey + "\"");
-			const std::string where = name + "." + speakerKey;
+			{
+				std::string message = name;
+				throw std::invalid_argument(message.append(" has no speaker named \"").append(speakerKey).append("\""));
+			}
+			std::string where = name;
+			where.append(".").append(speakerKey);
 			if (!state.is_object())
 				throw std::invalid_argument(where + " must be an object");
 			uint8_t& flags = states.at(*speaker);
