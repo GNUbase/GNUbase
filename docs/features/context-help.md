@@ -41,16 +41,23 @@ docking system the panel.
 - **Through the automation API.** The panel is DOM like the rest of the UI: `ui_move` over an element and `ui_dom` on
   `.help-panel` (`.help-name`, `.help-description`, `.help-keys`, `.help-link`) read the help for it; `ui::helpFor`
   does so in C++ tests. The `ui_dom` of the window with the panel in a window of its own shows the same.
-- **Coverage.** Every document of `resources/ui` has a `help` on its `<body>`, so that the controls of a dialog say
-  what the dialog does when they have nothing of their own, except two: `project.rml` has texts per item (its menus,
-  toolbar and clickable status fields), and `transport.rml` is a fragment that `app::AppUi` fills into other documents,
-  so it has one `help` per section, which the buttons that pass parameters (Punch In, Cycle, Record and the others)
-  take. Controls that C++ makes set their `help` where they are made, localized from the table where their RML says
+- **Coverage.** Every document of `resources/ui` has a `help` on its `<body>`, so that the controls of a dialog say what
+  the dialog does when they have nothing of their own, except two: `project.rml` has texts per item (its menus, toolbar
+  and clickable status fields), and `transport.rml` is a fragment that `app::AppUi` fills into other documents, so it
+  has one `help` per section, which the buttons that pass parameters (Punch In, Cycle, Record and the others) take.
+  Controls that C++ makes set their `help` where they are made, localized from the table where their RML says
   `data-i18n-help`: the track list's rows, its track controls and its automation rows (`help.trackList.*` and
   `help.trackControl.*`), the inspector's sections and pop-up menus (`help.inspector.*`), the mixer's strip sections and
   buttons (`help.mixer.*` and `help.trackControl.*`), and the editors' toolbar sections, info lines and pop-up menus
   (`help.keyEditor.*`, `help.audioPartEditor.*`, `help.listEditor.*` and `help.midiEditor.*`). The dialogs' controls
-  still use their document-wide help.
+  have help texts of their own, and a `title` where that gives their name, in the project, file, pool, transport and
+  preset dialogs whose controls are in their RML (`help.dialog.*.*`): Add Rack Instrument, New Workspace, Save Template,
+  Remove Tracks, Remove from Pool, Rename Version, Bounce Selection, Bounce Extension, Confirm, Unsaved Changes, Lock
+  Record, Prepare Archive, Replace File, Delete Template, Empty Trash, Clean Up Media Folders, Revert, VCA Fader
+  Automation, Shared Copies, Insert Tempo, Insert Signature, Calculate Tempo, Freeze and Unfreeze Channel Options, Map
+  to Chord Track, the preset name dialogs, Add Configuration, Plugin Failed, Project Error, Load Warnings, Statistics
+  and the backup and render progress dialogs. The other dialogs still use their document-wide help, and so do controls
+  that Lua adds to a dialog.
 - **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel:
   name, description, keys as assigned (also after a new binding) and "none assigned", including the tool and the zone
   toggle's implied commands; the panel keeps what it shows while the mouse is in it or crosses its tab, and its link
@@ -59,8 +66,8 @@ docking system the panel.
   shows and hides the panel, and the menu bar ends with the Help menu holding its item; the C++-built panels and strips
   have help texts, read with `ui::helpFor` on the track list's rows and controls, the inspector's sections, the mixer
   window's strips, and the key editor window's toolbar sections, buttons and pop-up menus; an item that passes
-  parameters shows the help of its submenu and not
-  its command's description; every button, menu item, field and clickable element of every document of `resources/ui`,
-  loaded into a window of its own (a fragment into the body of one, as `AppUi` does), has a description from `help` or
-  from a command that the registry describes; and every `help-link` names a page of `docs/features`.
-  `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.
+  parameters shows the help of its submenu and not its command's description; every button, menu item, field and
+  clickable element of every document of `resources/ui`, loaded into a window of its own (a fragment into the body of
+  one, as `AppUi` does), has a description from `help` or from a command that the registry describes; every control of
+  the dialogs with help of their own is named and has a description other than their dialog's; and every `help-link`
+  names a page of `docs/features`. `tests/localization_tests.cpp` checks that every `data-i18n-help` text exists.

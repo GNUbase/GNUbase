@@ -47,9 +47,9 @@
 		<div id="revert-files-question" class="row" data-i18n="files.newFilesQuestion"/>
 		<div class="row" id="revert-files-list"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="revert-delete-files" result="delete" data-i18n="common.delete"/>
-			<button id="revert-keep-files" class="primary" result="keep" data-i18n="files.keepFiles"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.revertFiles.cancel"/>
+			<button id="revert-delete-files" result="delete" data-i18n="common.delete" data-i18n-help="help.dialog.revertFiles.deleteFiles"/>
+			<button id="revert-keep-files" class="primary" result="keep" data-i18n="files.keepFiles" data-i18n-help="help.dialog.revertFiles.keepFiles"/>
 		</div>
 	</dialog>
 </body>

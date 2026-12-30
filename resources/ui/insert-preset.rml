@@ -59,11 +59,11 @@
 		<div class="row">
 			<label for="insert-preset-name" data-i18n="common.name"/>
 			<input type="text" id="insert-preset-name" data-i18n-title="inserts.presetName" autofocus="autofocus"
-				onchange="InsertPreset.check(document)"/>
+				onchange="InsertPreset.check(document)" data-i18n-help="help.dialog.insertPreset.name"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" id="insert-preset-ok" result="ok" disabled="" data-i18n="common.ok"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.insertPreset.cancel"/>
+			<button class="primary" id="insert-preset-ok" result="ok" disabled="" data-i18n="common.ok" data-i18n-help="help.dialog.insertPreset.ok"/>
 		</div>
 	</dialog>
 </body>

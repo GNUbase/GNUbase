@@ -430,6 +430,83 @@ TEST_CASE("every interactive element of every UI document has a help text", "[ui
 	CHECK(missing == std::vector<std::string>{});
 }
 
+TEST_CASE("the dialogs' controls describe themselves instead of sharing their dialog's help", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	ui::WindowSpec spec;
+	spec.hidden = true;
+	const ui::WindowId window = app.shell().open(spec).id();
+	Rml::Context& context = app.shell().find(window)->context();
+	// The dialogs whose controls have help texts of their own; the other dialogs follow the same way.
+	const std::vector<std::string> dialogs = {
+		"add-rack-instrument.rml",
+		"add-workspace.rml",
+		"backup-progress.rml",
+		"bounce-extension.rml",
+		"bounce-selection.rml",
+		"calculate-tempo.rml",
+		"cleanup.rml",
+		"confirm.rml",
+		"controller-lane-preset.rml",
+		"delete-template.rml",
+		"discard-changes.rml",
+		"empty-trash.rml",
+		"freeze-options.rml",
+		"insert-preset.rml",
+		"insert-signature.rml",
+		"insert-tempo.rml",
+		"link-group-automation.rml",
+		"load-warnings.rml",
+		"lock-record.rml",
+		"map-to-chord-track.rml",
+		"plugin-failed.rml",
+		"prepare-archive.rml",
+		"project-error.rml",
+		"quick-control-preset.rml",
+		"remove-clips.rml",
+		"remove-tracks.rml",
+		"rename-version.rml",
+		"render-progress.rml",
+		"replace-file.rml",
+		"revert-files.rml",
+		"sample-editor-shared-copy.rml",
+		"save-template.rml",
+		"setup-preset.rml",
+		"statistics.rml",
+		"unfreeze-options.rml",
+		"visibility-configuration.rml",
+		"zoom-preset.rml",
+	};
+	std::vector<std::string> problems;
+	size_t controls = 0;
+	for (const std::string& name : dialogs)
+	{
+		INFO(name);
+		const std::filesystem::path file = std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / name;
+		Rml::ElementDocument* document = context.LoadDocument(file.generic_u8string());
+		REQUIRE(document != nullptr);
+		const std::string dialogHelp = document->GetAttribute<Rml::String>("help", "");
+		REQUIRE(!dialogHelp.empty());
+		Rml::ElementList found;
+		document->QuerySelectorAll(found, g_interactive);
+		CHECK(!found.empty());
+		for (const Rml::Element* control : found)
+		{
+			++controls;
+			const ui::Help help = ui::helpFor(*control, app.keys());
+			const std::string where = name + ": " + control->GetTagName() + "#" + control->GetId();
+			if (help.description.empty() || help.description == dialogHelp)
+				problems.push_back(where + " uses its dialog's help");
+			if (help.name.empty())
+				problems.push_back(where + " has no name");
+		}
+		document->Close();
+	}
+	app.shell().close(window);
+	CHECK(controls > 90);
+	CHECK(problems == std::vector<std::string>{});
+}
+
 TEST_CASE("every docs link of a help text names a page of the docs", "[unit]")
 {
 	const std::regex link(R"re(help-link="([^"]+)")re");
