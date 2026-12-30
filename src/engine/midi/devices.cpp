@@ -122,8 +122,7 @@ namespace gnubase::engine::midi
 								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background", "subpanel"}}}},
 						{"panel", {{"type", "string", "minLength", 1}}}, {"controller", value}, {"min", value},
 						{"max", value}, {"default", value}, {"parameter", {{"type", "string"}}},
-						{"node", {{"type", "string"}}}, {"x", place}, {"y", place},
-						{"width", place}, {"height", place},
+						{"node", {{"type", "string"}}}, {"x", place}, {"y", place}, {"width", place}, {"height", place},
 						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
@@ -176,11 +175,11 @@ namespace gnubase::engine::midi
 					if (embedded)
 					{
 						const std::string title = std::string("the subpanel ")
-								.append(controlName)
-								.append(" of the panel ")
-								.append(name)
-								.append(" of ")
-								.append(device);
+													  .append(controlName)
+													  .append(" of the panel ")
+													  .append(name)
+													  .append(" of ")
+													  .append(device);
 						if (control.contains("controller") || control.contains("min") || control.contains("max") ||
 							control.contains("default") || assigned || control.contains("color") ||
 							control.contains("width") || control.contains("height"))
@@ -241,8 +240,8 @@ namespace gnubase::engine::midi
 			// The panel of each subpanel is one of them, of a node below its own panel's.
 			const auto byName = [&panels](const std::string& wanted) -> const Json*
 			{
-				const auto found = std::find_if(panels.begin(), panels.end(),
-					[&wanted](const Json& panel) { return panel.at("name") == wanted; });
+				const auto found = std::find_if(
+					panels.begin(), panels.end(), [&wanted](const Json& panel) { return panel.at("name") == wanted; });
 				return found == panels.end() ? nullptr : &*found;
 			};
 			for (const Json& panel : panels)
@@ -254,19 +253,21 @@ namespace gnubase::engine::midi
 						continue;
 					const auto embedded = control.at("panel").get<std::string>();
 					const std::string title = std::string("the subpanel ")
-							.append(control.at("name").get<std::string>())
-							.append(" of the panel ")
-							.append(panel.at("name").get<std::string>())
-							.append(" of ")
-							.append(device);
+												  .append(control.at("name").get<std::string>())
+												  .append(" of the panel ")
+												  .append(panel.at("name").get<std::string>())
+												  .append(" of ")
+												  .append(device);
 					const Json* target = byName(embedded);
 					if (target == nullptr)
-						throw CommandError(title + " embeds the panel " + embedded + ", which " + device + " doesn't have");
+						throw CommandError(
+							title + " embeds the panel " + embedded + ", which " + device + " doesn't have");
 					const auto targetNode = target->value("node", std::string());
 					if (!isBelow(targetNode, node))
 						throw CommandError(title + " embeds the panel " + embedded + " of " +
 							(targetNode.empty() ? std::string("the device itself") : "node " + targetNode) +
-							", which is not below the panel's node " + (node.empty() ? std::string("of the device itself") : node));
+							", which is not below the panel's node " +
+							(node.empty() ? std::string("of the device itself") : node));
 				}
 			}
 		}

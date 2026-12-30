@@ -246,13 +246,13 @@ namespace gnubase::ui
 					continue;
 				section.panels.push_back(engine::midi::resolvedPanel(device, *embedded));
 				path.push_back(name);
-				rml += objectsRml(device, section.panels.back(), section, path, x + control.value("x", 0),
-					y + control.value("y", 0));
+				rml += objectsRml(
+					device, section.panels.back(), section, path, x + control.value("x", 0), y + control.value("y", 0));
 				path.pop_back();
 				continue;
 			}
-			section.objects.push_back({section.panels.size() - 1, i, x + control.value("x", 0),
-				y + control.value("y", 0)});
+			section.objects.push_back(
+				{section.panels.size() - 1, i, x + control.value("x", 0), y + control.value("y", 0)});
 			rml += controlRml(control, section.objects.size() - 1);
 		}
 		return rml;
@@ -320,6 +320,8 @@ namespace gnubase::ui
 				for (size_t i = 0; i < section.objects.size(); ++i)
 				{
 					const Object& object = section.objects[i];
+					if (object.panel >= section.panels.size())
+						continue; // the panel changed under a rebuild that came late
 					const Json& embedded = section.panels[object.panel];
 					const Json& control = embedded.at("controls").at(object.control);
 					const auto kind = control.value("kind", std::string("knob"));
@@ -329,10 +331,10 @@ namespace gnubase::ui
 						continue;
 					if (control.contains("x"))
 					{
-						const int w = control.value("width",
-							kind == "background" ? embedded.value("width", 352) : defaultWidth(kind));
-						const int h = control.value("height",
-							kind == "background" ? embedded.value("height", 352) : defaultHeight(kind));
+						const int w = control.value(
+							"width", kind == "background" ? embedded.value("width", 352) : defaultWidth(kind));
+						const int h = control.value(
+							"height", kind == "background" ? embedded.value("height", 352) : defaultHeight(kind));
 						objectElement->SetProperty(Rml::PropertyId::Left, dp(object.x));
 						objectElement->SetProperty(Rml::PropertyId::Top, dp(object.y));
 						objectElement->SetProperty(Rml::PropertyId::Width, dp(w));
@@ -365,6 +367,8 @@ namespace gnubase::ui
 		for (size_t i = 0; i < section.objects.size(); ++i)
 		{
 			const Object& object = section.objects[i];
+			if (object.panel >= section.panels.size())
+				continue; // the panel changed under an answer that came late
 			const Json& panel = section.panels[object.panel];
 			const Json& control = panel.at("controls").at(object.control);
 			const Json values = device != m_values.end()
@@ -479,6 +483,8 @@ namespace gnubase::ui
 		if (index >= section->objects.size())
 			return; // stale, from before the panel was made again
 		const Object& object = section->objects[index];
+		if (object.panel >= section->panels.size())
+			return; // the panel changed under a move that came late
 		const Json& panel = section->panels[object.panel];
 		const Json& control = panel.at("controls").at(object.control);
 		int value = 0;

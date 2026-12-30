@@ -62,7 +62,7 @@ namespace gnubase::ui
 		{
 			Rml::ObserverPtr<Rml::Element> element;
 			std::string device;
-			engine::Json panel; // whose objects the element has, null for none
+			engine::Json panel;               // whose objects the element has, null for none
 			std::vector<engine::Json> panels; // the panel shown, resolved, and the panels that its subpanels embed
 			std::vector<Object> objects;      // its objects, by the index in their control attribute
 		};
@@ -77,9 +77,8 @@ namespace gnubase::ui
 		void openBrowser(Rml::Element& button, const std::string& device);
 		void takeSettings(const engine::Json& values);
 		void readValues(const std::string& device);
-		std::string objectsRml(
-			const engine::Json& device, engine::Json panel, Section& section, std::vector<std::string>& path, int x,
-			int y);
+		std::string objectsRml(const engine::Json& device, engine::Json panel, Section& section,
+			std::vector<std::string>& path, int x, int y);
 		void fill(Section& section);
 		void fillValues(const Section& section);
 		void fillAll(const std::string& device = {}); // of every device when empty

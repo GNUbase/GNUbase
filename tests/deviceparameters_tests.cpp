@@ -561,8 +561,8 @@ TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[inte
 	const Json mixer = {{"name", "Mixer"}, {"node", "Drums"},
 		{"controls", Json::array({{{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"x", 16}, {"y", 24}}})}};
 	// A panel of the device itself may embed the panel of a node, whose own subpanels follow.
-	const Json top = {{"name", "Top"},
-		{"controls", Json::array({{{"name", "Mixer"}, {"kind", "subpanel"}, {"panel", "Mixer"}}})}};
+	const Json top = {
+		{"name", "Top"}, {"controls", Json::array({{{"name", "Mixer"}, {"kind", "subpanel"}, {"panel", "Mixer"}}})}};
 	const Json device = rack.set({{"nodes", nodes}, {"sysexMessages", messages}, {"panels", {kick, mixer, top}}});
 	// A subpanel keeps the panel it embeds and its place, and nothing of its own.
 	const Json& subpanel = device.at("panels")[1].at("controls")[0];
@@ -590,7 +590,8 @@ TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[inte
 			{"panels", {kick, {{"name", "Mixer"}, {"node", "Drums"}, {"controls", Json::array({control})}}, top}}});
 	};
 	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Other"}}),
-		ContainsSubstring("the subpanel Kick of the panel Mixer of Rack embeds the panel Other, which Rack doesn't have"));
+		ContainsSubstring(
+			"the subpanel Kick of the panel Mixer of Rack embeds the panel Other, which Rack doesn't have"));
 	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Top"}}),
 		ContainsSubstring("embeds the panel Top of the device itself, which is not below the panel's node Drums"));
 	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Mixer"}}),
