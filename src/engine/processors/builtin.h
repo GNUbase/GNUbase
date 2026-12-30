@@ -45,6 +45,8 @@ namespace gnubase::engine::processors
 		std::string description;
 		bool instrument = false; // plays notes; has no audio input
 		std::vector<ParameterInfo> parameters;
+		// Audio inputs after the main one (#74): side-chain inputs, as a plugin has them through AudioPorts.
+		uint32_t sideChainInputs = 0;
 	};
 
 	// Every built-in processor, sorted by id.

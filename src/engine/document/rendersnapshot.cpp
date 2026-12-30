@@ -1708,6 +1708,10 @@ namespace gnubase::engine
 			render.active = slot.active;
 			render.sideChainEnabled =
 				sideChainEnabled(slot.sideChainEnabled, !slot.sideChain.empty(), sideChainDestinations, slot.id);
+			// A built-in effect switches its side-chain input between blocks, so with nothing connected an unset
+			// switch means off; leaving it on would feed the detector silence.
+			if (processors::findBuiltinPlugin(slot.plugin) != nullptr)
+				render.sideChainEnabled = render.sideChainEnabled.value_or(false);
 			render.preFader = preFader;
 			render.parameters = slot.parameters;
 			render.state = slot.state;

@@ -94,18 +94,22 @@ namespace gnubase::engine::processors
 	{
 		if (m_noteEffect)
 			return processNotes(process);
-		const uint32_t inputs = m_info.instrument ? 0 : 1;
+		const uint32_t mainInputs = mainInputCount();
+		const uint32_t inputs = mainInputs + m_info.sideChainInputs;
 		if (!m_processor || process.audioInputCount != inputs || process.audioOutputCount != 1 ||
 			process.audioOutputs[0].channelCount != m_channels ||
-			(inputs == 1 && process.audioInputs[0].channelCount != m_channels) || process.transportCount == 0 ||
+			(mainInputs == 1 && process.audioInputs[0].channelCount != m_channels) || process.transportCount == 0 ||
 			process.frames > m_maxFrames)
 			return plugin::ProcessStatus::Error;
+		for (uint32_t i = mainInputs; i < inputs; ++i)
+			if (process.audioInputs[i].channelCount != m_channels)
+				return plugin::ProcessStatus::Error;
 
 		// graph::Processor processes in place, in the plugin's output.
 		const plugin::AudioBuffer& out = process.audioOutputs[0];
 		for (uint32_t c = 0; c < m_channels; ++c)
 		{
-			if (inputs == 1)
+			if (mainInputs == 1)
 				std::memcpy(out.channels[c], process.audioInputs[0].channels[c], process.frames * sizeof(float));
 			else
 				std::fill(out.channels[c], out.channels[c] + process.frames, 0.0f);
@@ -117,9 +121,19 @@ namespace gnubase::engine::processors
 		for (const plugin::Event& event : process.eventsIn)
 			translate(event);
 
+		// Side-chain audio goes to the processor for each input the host switched on; the others stay empty, so a
+		// processor that detects a side-chain follows its main input when the side-chain is off.
+		std::array<graph::AudioBus, g_maxSideChainInputs> sideChain{};
+		const uint32_t sideChainCount = std::min(m_info.sideChainInputs, g_maxSideChainInputs);
+		for (uint32_t i = 0; i < sideChainCount; ++i)
+			if (m_sideChainActive[i])
+			{
+				sideChain[i].audio = process.audioInputs[mainInputs + i].channels;
+				sideChain[i].channels = static_cast<int>(process.audioInputs[mainInputs + i].channelCount);
+			}
 		const graph::TransportBlock transport = convert(process);
-		m_processor->process(
-			{out.channels, static_cast<int>(m_channels), process.frames, m_events, m_eventsOut, transport});
+		m_processor->process({out.channels, static_cast<int>(m_channels), process.frames, m_events, m_eventsOut,
+			transport, sideChainCount > 0 ? sideChain.data() : nullptr, static_cast<int>(sideChainCount)});
 		return plugin::ProcessStatus::Continue;
 	}
 
@@ -156,6 +170,8 @@ namespace gnubase::engine::processors
 	{
 		if (m_noteEffect && id == plugin::NotePorts::extensionId())
 			return static_cast<plugin::NotePorts*>(this);
+		if (id == plugin::AudioPortsActivation::extensionId() && m_info.sideChainInputs > 0)
+			return static_cast<plugin::AudioPortsActivation*>(this);
 		if (id == plugin::KeySwitches::extensionId() && !keySwitches().empty())
 			return static_cast<plugin::KeySwitches*>(this);
 		if (id == plugin::Presets::extensionId() && !builtinPrograms(m_info.id).empty())
@@ -168,7 +184,25 @@ namespace gnubase::engine::processors
 	{
 		if (m_noteEffect)
 			return 0;
-		return input && m_info.instrument ? 0 : 1;
+		if (input)
+			return mainInputCount() + m_info.sideChainInputs;
+		return 1;
+	}
+
+	bool BuiltinPlugin::setAudioPortActive(bool input, uint32_t index, bool active)
+	{
+		if (!input || index < mainInputCount() || index >= audioPortCount(true))
+			return false;
+		const uint32_t sideChain = index - mainInputCount();
+		if (sideChain >= g_maxSideChainInputs)
+			return false;
+		m_sideChainActive[sideChain] = active;
+		return true;
+	}
+
+	bool BuiltinPlugin::setAudioPortActiveWhileProcessing(bool input, uint32_t index, bool active) noexcept
+	{
+		return setAudioPortActive(input, index, active);
 	}
 
 	uint32_t BuiltinPlugin::notePortCount(bool /*input*/) const
@@ -191,11 +225,18 @@ namespace gnubase::engine::processors
 	{
 		if (index >= audioPortCount(input))
 			return false;
-		info.id = 0;
-		info.name = input ? "Input" : "Output";
+		info = plugin::AudioPortInfo{};
+		const bool main = !input || (index == 0 && mainInputCount() == 1);
+		info.id = index;
+		if (!input)
+			info.name = "Output";
+		else if (main)
+			info.name = "Input";
+		else
+			info.name = "Side-chain In";
 		info.channelCount = m_channels;
 		info.layout = layoutOf(m_channels);
-		info.flags = plugin::AudioPortInfo::Main;
+		info.flags = main ? plugin::AudioPortInfo::Main : plugin::AudioPortInfo::Optional;
 		return true;
 	}
 
