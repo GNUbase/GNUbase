@@ -4655,7 +4655,8 @@ namespace gnubase::app
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
-		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
+		actions.openPanner = [this](const ui::PannerSource& source)
+		{ m_shell.post([this, source] { openPanner(source.channel, source.send, source.cue); }); };
 		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
 		actions.openRemoteControlEditor = [this](uint64_t slot)
 		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
@@ -4913,7 +4914,7 @@ namespace gnubase::app
 		return shown->mixer.get();
 	}
 
-	ui::PannerPanel* AppUi::openPanner(uint64_t channel)
+	ui::PannerPanel* AppUi::openPanner(uint64_t channel, int send, int cue)
 	{
 		if (channel == 0)
 			return nullptr;
@@ -4937,13 +4938,13 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the panner window from " + file.u8string());
 			}
 			document->Show();
-			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_strings, m_projectReads, *root);
 		}
 		else if (!m_hidden)
 		{
 			m_shell.raise(m_pannerWindow);
 		}
-		m_pannerPanel->show(channel);
+		m_pannerPanel->show({channel, send, cue});
 		return m_pannerPanel.get();
 	}
 

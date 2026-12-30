@@ -1766,6 +1766,10 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 			return hasClass(window.app, view + " .panner-zone[objectzone=front]", "active") &&
 				!hasClass(window.app, view + " .panner-zone[objectzone=rear]", "active");
 		}));
+	// A double click between the handle and the buttons, on the view itself, opens the panner's window (p. 815).
+	const size_t windowsBefore = window.app.shell().windows().size();
+	window.app.ui().click(std::nullopt, {view, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	REQUIRE(window.app.waitUntil([&] { return window.app.shell().windows().size() == windowsBefore + 1; }));
 	// Without the surround panner, on a MIDI track, the section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	window.list.select({midi});

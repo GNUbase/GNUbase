@@ -1542,7 +1542,7 @@ namespace gnubase::ui
 	{
 		if (!m_channel.is_object())
 			return;
-		Json parameters = pannerChangeParameters(m_channel.at("id").get<uint64_t>(), event);
+		Json parameters = pannerChangeParameters({m_channel.at("id").get<uint64_t>()}, event);
 		Json shown = Json::object();
 		if (parameters.contains("pan"))
 			shown["pan"] = parameters.at("pan");
@@ -3923,7 +3923,7 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Dblclick:
 			// A double click on the panner miniature opens the panner's window (p. 815).
-			if (target->Closest("panner") != nullptr)
+			if (pannerViewAt(*target) != nullptr)
 				if (m_channel.is_object() && m_openPanner)
 					m_openPanner(m_channel.at("id").get<uint64_t>());
 			// A time signature event's pattern opens the Click Pattern Editor on its own pattern (pp. 183, 321).

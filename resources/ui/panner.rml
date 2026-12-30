@@ -4,7 +4,8 @@
      with the extended display), the movement restriction, overview, orbit, counter shot and radius controls, the
      knobs for the pan and the panner's settings, Reset Parameters and Bypass Effect, and the speaker buttons around
      the pan areas. The app opens the window with a double click on a miniature view in the mixer, the channel
-     settings window or the inspector (p. 815). -->
+     settings window or the inspector (p. 815), or on a send's or cue send's in the mixer, whose panner it then shows
+     and names. -->
 <rml>
 <head>
 	<title>Surround Panner</title>
@@ -56,6 +57,28 @@
 
 		#panner.no-panner .panner-views,
 		#panner.no-panner .panner-controls
+		{
+			display: none;
+		}
+
+		/* A send's or cue send's panner: its track and number over the views, and no bypass, which only channels have. */
+		.panner-source
+		{
+			display: none;
+			flex: none;
+			flex-direction: row;
+			gap: 6dp;
+			padding: 8dp 8dp 0 8dp;
+			white-space: nowrap;
+			overflow: hidden;
+		}
+
+		#panner.send .panner-source
+		{
+			display: flex;
+		}
+
+		#panner.no-panner .panner-source, #panner:not(.linked) .panner-linked, #panner.send #panner-bypass
 		{
 			display: none;
 		}
@@ -139,6 +162,11 @@
 </head>
 <body data-i18n-help="help.pannerWindow" help-link="surround.md" data-i18n-document-title="panner.title">
 	<div id="panner">
+		<div class="panner-source">
+			<span id="panner-track" data-i18n-user=""/>
+			<span id="panner-send"/>
+			<span class="panner-linked" data-i18n="panner.linked"/>
+		</div>
 		<div class="panner-views">
 			<panner id="panner-top" class="panner-view"/>
 			<panner id="panner-rear" class="panner-view" view="rear"/>

@@ -25,6 +25,7 @@
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
@@ -296,7 +297,25 @@ namespace gnubase::ui
 		bool hasSendPanner(const Json& project, const Json& channel)
 		{
 			const engine::Panner panner = pannerOf(project, channel);
-			return panner == engine::Panner::Mono || panner == engine::Panner::Stereo;
+			return panner != engine::Panner::None && panner != engine::Panner::Decoder;
+		}
+
+		// Whose panner a <panner> in a strip shows: a send's or cue send's in its row, else the channel's.
+		PannerSource pannerSource(const Rml::Element& view, uint64_t channel)
+		{
+			const Rml::Element* row = view.GetParentNode();
+			return row == nullptr
+				? PannerSource{channel}
+				: PannerSource{channel, row->GetAttribute<int>("send-pan", 0), row->GetAttribute<int>("cue", 0)};
+		}
+
+		// What a gesture in that view changes: the param of stepKey.
+		std::string pannerParam(const PannerSource& source)
+		{
+			if (source.own())
+				return "panner";
+			return (source.send != 0 ? "sends." : "cueSends.") +
+				std::to_string(source.send != 0 ? source.send : source.cue) + ".surround";
 		}
 
 		// A strip control's value in the channel's JSON, or null.
@@ -3446,7 +3465,7 @@ namespace gnubase::ui
 
 	void Mixer::showPanner(Rml::Element& strip, const MixerChannel& channel, const Json& json, engine::Panner panner)
 	{
-		auto* view = dynamic_cast<PannerView*>(strip.QuerySelector("panner"));
+		auto* view = dynamic_cast<PannerView*>(strip.QuerySelector(".mixer-panner-view"));
 		if (view == nullptr || channel.channel == nullptr || panner != engine::Panner::Surround)
 			return;
 		if (m_binding.sending(stepKey(m_stepOwner, channel.id, "panner")))
@@ -3463,15 +3482,50 @@ namespace gnubase::ui
 		view->show(state);
 	}
 
+	void Mixer::showSendPanners(Rml::Element& strip, const MixerChannel& channel, const Json& json)
+	{
+		const auto format = engine::formatFromName(json.at("format").get<std::string>());
+		const bool channelSurround = pannerOf(m_project, json) == engine::Panner::Surround;
+		Rml::ElementList rows;
+		strip.QuerySelectorAll(rows, "[send-pan], [cue]");
+		for (Rml::Element* row : rows)
+		{
+			const PannerSource source{
+				channel.id, row->GetAttribute<int>("send-pan", 0), row->GetAttribute<int>("cue", 0)};
+			const auto destination = sendFormatOf(m_project, json, source);
+			const bool surround =
+				format && destination && engine::sendPannerFor(*format, *destination) == engine::Panner::Surround;
+			// Only the sends that have the surround panner have a view: a strip has 24 sends, and a view many parts.
+			Rml::Element* shown = row->QuerySelector("panner");
+			if (!surround)
+			{
+				if (shown != nullptr)
+					row->RemoveChild(shown);
+				continue;
+			}
+			if (shown == nullptr)
+			{
+				Rml::XMLAttributes attributes;
+				attributes["class"] = "send-panner-view";
+				attributes["title"] = m_strings.text("mixer.sendSurroundPanner");
+				shown = row->AppendChild(Rml::Factory::InstanceElement(row, "panner", "panner", attributes));
+			}
+			auto* view = dynamic_cast<PannerView*>(shown);
+			if (view != nullptr && !m_binding.sending(stepKey(m_stepOwner, channel.id, pannerParam(source))))
+				view->show(sendPannerState(m_binding, json, source, *destination, channelSurround));
+		}
+	}
+
 	void Mixer::changePanner(Rml::Element& view, const Rml::Event& event)
 	{
 		const MixerChannel* channel = channelOf(&view);
 		if (channel == nullptr || channel->channel == nullptr)
 			return;
-		Json parameters = pannerChangeParameters(channel->id, event);
+		const PannerSource source = pannerSource(view, channel->id);
+		Json parameters = pannerChangeParameters(source, event);
 		applyLinkModes(parameters);
 		// A press and its drag are one undo step.
-		const std::string what = stepKey(m_stepOwner, channel->id, "panner");
+		const std::string what = stepKey(m_stepOwner, channel->id, pannerParam(source));
 		m_binding.sendStep(event.GetParameter("gesture", 0), what, m_strings.text("undo.panInSurround"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			whenAnswered(what, channel->id));
@@ -3513,7 +3567,10 @@ namespace gnubase::ui
 			if (moved.count("eq") != 0 || moved.count("pre") != 0)
 				showEqualizer(*strip->second, channel);
 			if (channel.channel != nullptr && (moved.count("pan") != 0 || moved.count("surround") != 0))
+			{
 				showPanner(*strip->second, channel, *json, pannerOf(m_project, *json));
+				showSendPanners(*strip->second, channel, *json); // the linked ones follow
+			}
 			Rml::ElementList controls;
 			strip->second->QuerySelectorAll(controls, "[param]");
 			m_updating = true; // filling a drop-down list sends a change
@@ -3652,6 +3709,8 @@ namespace gnubase::ui
 		strip.SetClass("surround", panner == engine::Panner::Surround);
 		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		showPanner(strip, channel, json, panner);
+		if (channel.channel != nullptr)
+			showSendPanners(strip, channel, json);
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
 			const Json& sends = json.at("sends");
@@ -3718,17 +3777,17 @@ namespace gnubase::ui
 					const bool linked = send.value("linkPan", false);
 					if (linked)
 						value = m_binding.playing(json, field).at(field);
-					setEnabled(*control,
-						!linked &&
-							hasSendPanner(
-								m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
-					const bool combined =
-						json.at("format") == "stereo" && (linked ? json.at("panner") : send.at("panner")) == "combined";
+					const Json routed = {{"format", json.at("format")}, {"output", send.at("destination")}};
+					setEnabled(*control, !linked && hasSendPanner(m_project, routed));
+					// The surround panner has the pan and its view, whatever panner a stereo send has elsewhere.
+					const bool surround = pannerOf(m_project, routed) == engine::Panner::Surround;
+					const bool combined = !surround && json.at("format") == "stereo" &&
+						(linked ? json.at("panner") : send.at("panner")) == "combined";
 					bool hidden = !combined;
 					if (field == "pan")
 						hidden = combined;
 					else if (field == "panner")
-						hidden = json.at("format") != "stereo";
+						hidden = surround || json.at("format") != "stereo";
 					control->SetClass("hidden", hidden);
 				}
 			}
@@ -5756,13 +5815,13 @@ namespace gnubase::ui
 					if (m_actions.choosePicture)
 						m_actions.choosePicture(*target, channel->track);
 			}
-			// A double click on a strip's panner miniature opens the panner's window (p. 815).
-			else if (closest(target, "mixer-panner-view", m_root.get()) != nullptr)
+			// A double click on a strip's panner miniature opens the panner's window (p. 815), also on a send's.
+			else if (const Rml::Element* view = pannerViewAt(*target); view != nullptr)
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{
 					if (m_actions.openPanner)
-						m_actions.openPanner(channel->id);
+						m_actions.openPanner(pannerSource(*view, channel->id));
 				}
 			}
 			break;

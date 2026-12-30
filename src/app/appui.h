@@ -260,8 +260,9 @@ namespace gnubase::app
 		// The Mackie Control's EDIT (reference manual p. 50): opens the channel settings window for the first
 		// selected track's channel, or closes the open one.
 		void toggleChannelSettings();
-		// The panner's window for a channel (reference manual p. 815), opened by a double click on a panner miniature.
-		ui::PannerPanel* openPanner(uint64_t channel);
+		// The panner's window for a channel, or one of its sends (1 to 16) or cue sends (the cue mix's slot) (reference
+		// manual p. 815), opened by a double click on a panner miniature.
+		ui::PannerPanel* openPanner(uint64_t channel, int send = 0, int cue = 0);
 		ui::Mixer* channelSettings()
 		{
 			return m_shell.find(m_channelSettings.window) != nullptr ? m_channelSettings.mixer.get() : nullptr;

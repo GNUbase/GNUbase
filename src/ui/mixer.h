@@ -136,6 +136,8 @@ namespace gnubase::ui
 	// the output busses.
 	std::vector<MixerChannel> mixerChannels(const engine::Json& project);
 
+	struct PannerSource;
+
 	// Where a mixer shows: in the project window's lower zone, in a mixer window, or in the channel settings window
 	// (#112, docs/features/channel-settings.md), which shows one channel with all its sections.
 	enum class MixerKind : uint8_t
@@ -154,7 +156,7 @@ namespace gnubase::ui
 		std::function<void(uint64_t track)> editChannel;
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
 		// channel.
-		std::function<void(uint64_t channel)> openPanner;
+		std::function<void(const PannerSource& source)> openPanner;
 		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
 		// the plug-in in the slot.
 		std::function<void(uint64_t slot)> openRemoteControlEditor;
@@ -359,6 +361,9 @@ namespace gnubase::ui
 		// has the surround panner.
 		void showPanner(
 			Rml::Element& strip, const MixerChannel& channel, const engine::Json& json, engine::Panner panner);
+		// The miniatures of the sends and cue sends whose destination gives them the surround panner, made and removed
+		// with it (docs/features/surround.md).
+		void showSendPanners(Rml::Element& strip, const MixerChannel& channel, const engine::Json& json);
 		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
 		void changePanner(Rml::Element& view, const Rml::Event& event);
 		// The controls that the last automation.values moved.
