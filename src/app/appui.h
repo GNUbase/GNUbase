@@ -148,7 +148,9 @@ namespace gnubase::app
 		ui::WindowId markersWindow() const { return m_markersWindow; }
 		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
 		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
-		// Editor entry of a plug-in panel's context menu. Throws std::runtime_error if the document can't be loaded.
+		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
+		// front, with the changes that it has, and project.reset closes it, as its slot may hold another plug-in then.
+		// Throws std::runtime_error if the document can't be loaded.
 		void openRemoteControlEditor(uint64_t slot);
 		// The Remote Control Editor's window while it is open, or null, and its id (0 while it has none).
 		ui::RemoteControlEditorWindow* remoteControlEditor()

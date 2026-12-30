@@ -1147,6 +1147,11 @@ namespace gnubase::app
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
+						  // So does the Remote Control Editor's window: ids start again in every project, so its slot
+						  // may hold another plug-in now, and Apply would save the layouts it shows for that one.
+						  if (m_shell.find(m_remoteControlEditorWindow) != nullptr)
+							  m_shell.close(m_remoteControlEditorWindow);
+						  m_remoteEditor.reset();
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
