@@ -177,7 +177,7 @@ namespace gnubase::ui
 		void setViewSetting(const std::string& name, bool on);
 		// The columns' header and the rows, from m_items, with the rows whose ids are chosen selected: those the
 		// list has selected now unless it is given.
-		void renderItems(const std::set<std::string>& chosen = {});
+		void renderItems(const std::set<std::string>& selectedIds = {});
 		// The ids of the rows that the list has selected.
 		std::set<std::string> chosenIds() const;
 		// A column's title in the string table, or the name the user gave their own attribute.

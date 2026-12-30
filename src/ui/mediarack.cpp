@@ -16,7 +16,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iomanip>
@@ -894,8 +893,10 @@ namespace gnubase::ui
 		}
 		else if (id == "media-rating")
 		{
-			// The fewest stars a file must have to show (p. 781).
-			const int rating = std::atoi(event.GetParameter<Rml::String>("value", "0").c_str());
+			// The fewest stars a file must have to show (p. 781). The list's values are "0" to "5".
+			const Rml::String value = event.GetParameter<Rml::String>("value", "0");
+			const int rating =
+				value.size() == 1 && value.front() >= '0' && value.front() <= '9' ? value.front() - '0' : 0;
 			if (rating == m_rating)
 				return;
 			m_rating = rating;
@@ -1727,10 +1728,12 @@ namespace gnubase::ui
 					rml += R"(<span class="detail">)" + encode(item.detail) + "</span>";
 			}
 			else
+			{
 				for (const std::string& column : columns)
 					rml += R"(<span class="col col-)" + column + R"(")" +
 						(userAttribute(column) ? R"( data-i18n-user="")" : "") + ">" + encode(cellText(item, column)) +
 						"</span>";
+			}
 			rml += "</listitem>";
 			if (chosen.count(item.id) != 0)
 				value += (value.empty() ? "" : ",") + std::to_string(i);
