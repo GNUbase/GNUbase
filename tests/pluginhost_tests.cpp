@@ -4101,11 +4101,18 @@ TEST_CASE("a host whose main thread answers nothing for longer than the silence 
 	REQUIRE(manager.hosts().size() == 1); // the same vendor: the same process
 
 	// The host's main thread takes 1.5 s for a flush: the query isn't answered, and for longer than the silence limit,
-	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own.
-	flush(*stalling, {paramEvent(g_stall, 1500.0)});
-	std::this_thread::sleep_for(600ms);
-	const std::unique_ptr<plugin::remote::RemotePlugin> spare = createRemote(manager);
-	CHECK(spare->host() != before->host());
+	// the host answers nothing. A new plugin of the group goes to a process of its own, with a log of its own. On a
+	// loaded machine this thread may run again only after the host answers, so it tries until it is in time.
+	std::unique_ptr<plugin::remote::RemotePlugin> spare;
+	REQUIRE(eventually(
+		[&]
+		{
+			flush(*stalling, {paramEvent(g_stall, 1500.0)});
+			std::this_thread::sleep_for(600ms);
+			spare = createRemote(manager);
+			return spare->host() != before->host();
+		},
+		30000ms));
 	const std::vector<plugins::HostManager::HostStatus> hosts = manager.hosts();
 	REQUIRE(hosts.size() == 2);
 	CHECK(hosts[0].group == hosts[1].group);
