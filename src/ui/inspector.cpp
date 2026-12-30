@@ -1367,9 +1367,13 @@ namespace gnubase::ui
 			change = routeFields(shown);
 		}
 		else if (field == "level")
+		{
 			shown = widgets::format(value.get<float>());
+		}
 		else
+		{
 			shown = value.get<bool>() ? "1" : "0";
+		}
 		change["send"] = number;
 		const Json step = {{"command", "channel.set"},
 			{"parameters", {{"channel", channel}, {"sends", Json::array({std::move(change)})}}}};
