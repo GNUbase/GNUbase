@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -105,6 +104,12 @@ namespace gnubase::ui
 				element->SetAttribute("checked", "");
 			else
 				element->RemoveAttribute("checked");
+		}
+
+		int gridCoordinate(const Rml::Element& element, const char* attribute)
+		{
+			const std::optional<float> parsed = widgets::parse(element.GetAttribute<Rml::String>(attribute, "0"));
+			return parsed ? static_cast<int>(std::lround(*parsed)) : 0;
 		}
 
 		Rml::Property dp(double value)
@@ -1117,8 +1122,8 @@ namespace gnubase::ui
 		grid->QuerySelectorAll(cells, ".midi-controller-editor-cell");
 		for (Rml::Element* cell : cells)
 		{
-			const int column = std::atoi(cell->GetAttribute<Rml::String>("grid-x", "0").c_str());
-			const int row = std::atoi(cell->GetAttribute<Rml::String>("grid-y", "0").c_str());
+			const int column = gridCoordinate(*cell, "grid-x");
+			const int row = gridCoordinate(*cell, "grid-y");
 			cell->SetProperty(Rml::PropertyId::Left, dp(column * g_gridCell));
 			cell->SetProperty(Rml::PropertyId::Top, dp(row * g_gridCell));
 			cell->SetProperty(Rml::PropertyId::Width, dp(g_gridCell));
@@ -1345,10 +1350,15 @@ namespace gnubase::ui
 		{
 			const std::string choice = value("#midi-prop-message", "cc");
 			const std::string status = choice == "cc" ? value("#midi-prop-resolution", "cc") : choice;
-			const int64_t limit = status == "pitchBend" || status == "nrpn" || status == "cc14" ? 16383 : 127;
-			const int64_t numberLimit = status == "cc14"
-				? 31
-				: (status == "nrpn" ? 16383 : (status == "pitchBend" || status == "channelPressure" ? 0 : 127));
+			const bool fourteenBits = status == "pitchBend" || status == "nrpn" || status == "cc14";
+			const int64_t limit = fourteenBits ? 16383 : 127;
+			int64_t numberLimit = 127;
+			if (status == "cc14")
+				numberLimit = 31;
+			else if (status == "nrpn")
+				numberLimit = 16383;
+			else if (status == "pitchBend" || status == "channelPressure")
+				numberLimit = 0;
 			auto channel = static_cast<int64_t>(std::lround(parsed("#midi-prop-channel", 0)));
 			channel = std::clamp<int64_t>(channel, 0, 15);
 			auto number = static_cast<int64_t>(std::lround(parsed("#midi-prop-number", 0)));
@@ -1360,7 +1370,9 @@ namespace gnubase::ui
 			if (maximum <= minimum)
 			{
 				if (minimum < limit)
+				{
 					maximum = minimum + 1;
+				}
 				else
 				{
 					minimum = limit - 1;
@@ -1600,7 +1612,7 @@ namespace gnubase::ui
 		case Rml::EventId::Click:
 		{
 			if (m_editing)
-				for (Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
+				for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 				{
 					if (const auto controlName = up->GetAttribute<Rml::String>("control", ""); !controlName.empty())
 					{
@@ -1609,8 +1621,8 @@ namespace gnubase::ui
 					}
 					if (up->IsClassSet("midi-controller-editor-cell"))
 					{
-						const int column = std::atoi(up->GetAttribute<Rml::String>("grid-x", "0").c_str());
-						const int row = std::atoi(up->GetAttribute<Rml::String>("grid-y", "0").c_str());
+						const int column = gridCoordinate(*up, "grid-x");
+						const int row = gridCoordinate(*up, "grid-y");
 						if (m_edit.placement)
 						{
 							m_edit.cursorX = column;

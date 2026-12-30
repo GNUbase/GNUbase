@@ -1590,7 +1590,8 @@ namespace gnubase::engine::midi
 				objectSchema({{"surface", surfaceName}}, {"surface"}), objectSchema(Json::object()), false},
 			[all](CommandContext& context)
 			{
-				const Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
+				const std::string named = context.parameters().at("surface").get<std::string>();
+				const Surface& surface = findSurface(*all, named);
 				require(!surface.connected, surface.id + " is connected, so it can't be removed");
 				const std::string id = surface.id;
 				const bool edited = surface.definition.value("editor", false);
