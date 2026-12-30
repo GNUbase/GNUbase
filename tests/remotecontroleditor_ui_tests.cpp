@@ -3,6 +3,7 @@
 // which a plug-in panel's context menu opens: the layout section with its cells, page by page, the inspector that
 // edits the selected cell, the toolbar and the status bar, driven with ui::Automation as MCP's UI tools drive it.
 // tests/remotecontroleditor_tests.cpp checks the engine's side.
+#include "testutils/heldjob.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -321,6 +322,29 @@ TEST_CASE("the Remote Control Editor's toolbar removes all assignments and goes 
 			return !layouts.empty() &&
 				layouts.at(0).at("pages").at(0).at("cells").at(1).at("knob").at("parameter") == 1;
 		}));
+}
+
+TEST_CASE("the Remote Control Editor keeps the factory layout chosen before the engine answered Apply", "[ui]")
+{
+	test::UiApp app;
+	const Editor editor = open(app);
+	const Window window = editor.window;
+
+	// The engine saves the cleared layout only after the user went back to the factory layout, which the window read
+	// first: the event of its own Apply isn't another client's change, which the window would read.
+	test::whileCommandsHeld(app.engine(),
+		[&]
+		{
+			click(app, window, "#remote-remove");
+			click(app, window, "#remote-apply");
+			click(app, window, "#remote-factory");
+		});
+	// Apply is on again once its answer came, as the factory layout isn't what the engine saved.
+	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+	REQUIRE(saved(app, editor).size() == 1);
+	app.shell().step(std::chrono::milliseconds(0)); // hands on the answer to a read that the event asked for
+	CHECK(text(app, window, "#remote-cells .remote-cell[cell=0] .remote-cell-parameter") == "Gain");
+	CHECK_FALSE(disabled(app, window, "#remote-apply"));
 }
 
 TEST_CASE("the Remote Control Editor edits the switches of a saved layout's cell", "[ui]")

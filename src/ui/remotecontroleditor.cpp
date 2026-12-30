@@ -171,8 +171,10 @@ namespace gnubase::ui
 	void RemoteControlEditorWindow::changed(const engine::Event& event)
 	{
 		// Another client saved layouts: unless the editor has changes of its own that the layouts would replace, it
-		// shows them. Its own Apply answers what it saved.
-		if (!loaded() || event.data.value("plugin", std::string()) != m_state.value("plugin", std::string()))
+		// shows them. Its own Apply answers what it saved: the events that come before that answer are Apply's own or
+		// older, and reading the layouts for them would drop what the user changed since.
+		if (m_applying != 0 || !loaded() ||
+			event.data.value("plugin", std::string()) != m_state.value("plugin", std::string()))
 			return;
 		if (event.data.value("layouts", Json::array()) == m_layouts || m_layouts != m_original)
 			return;
@@ -497,11 +499,13 @@ namespace gnubase::ui
 				// that the user makes while the answer is on its way stay: the answer would replace them.
 				const uint64_t edits = m_edits;
 				const Json sent = m_layouts;
+				++m_applying;
 				m_binding.send("remoteControlEditor.set", {{"slot", m_slot}, {"layouts", sent}},
 					[this, alive = std::weak_ptr<bool>(m_alive), edits, sent](const engine::Result& result)
 					{
 						if (alive.expired())
 							return;
+						--m_applying;
 						if (!result.ok())
 						{
 							failed(result.error);
