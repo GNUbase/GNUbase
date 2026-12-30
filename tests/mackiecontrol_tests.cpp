@@ -7,9 +7,12 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/volumescale.h"
 #include "engine/engine.h"
+#include "engine/time/signaturemap.h"
+#include "engine/time/tempomap.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "testutils/commandholds.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -23,6 +26,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -1633,12 +1637,7 @@ TEST_CASE("the Mackie Control holds its display text back after a meter mode cha
 
 TEST_CASE("the Mackie Control holds its display text again after a reset and when the device returns", "[integration]")
 {
-	gnubase::test::CommandHolds holds;
 	Device device;
-	const gnubase::test::ReleaseHolds releaseHolds{holds};
-	device.engine->registerCommand(
-		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
-		[&holds](CommandContext&) { return holds.hold(); });
 	Client& client = *device.client;
 	addTrack(client);
 	const int id = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
@@ -1669,19 +1668,17 @@ TEST_CASE("the Mackie Control holds its display text again after a reset and whe
 	CHECK(displays(take()) == 0);
 	run(client, "mackieControl.refresh", {{"time", 1600.0}});
 	CHECK(displays(take()) > 0);
-	// The device unplugged and back gets the meter modes again, which hold its text back as well. The backend posts a
-	// midi.refresh of its own when the port returns: hold the command thread so that it waits until the input listens
-	// and the received messages are cleared.
+	// The device unplugged and back gets the meter modes again, which hold its text back as well.
 	device.input.reset();
 	device.backend->removeLoopback("Lights");
 	run(client, "midi.refresh");
-	Client holder(*device.engine, "holder");
-	holder.send("test.hold");
-	REQUIRE(holds.waitEntered(1));
-	device.backend->addLoopback("Lights");
-	device.listen();
-	device.clearReceived();
-	holds.release(1);
+	gnubase::test::whileCommandsHeld(*device.engine,
+		[&]
+		{
+			device.backend->addLoopback("Lights");
+			device.listen();
+			device.clearReceived();
+		});
 	run(client, "midi.refresh");
 	const std::vector<Bytes> back = take();
 	CHECK(modes(back) == 8);
@@ -1969,4 +1966,105 @@ TEST_CASE("the Mackie Control's time display follows playback on its own", "[int
 	}
 	run(client, "transport.stop");
 	run(client, "audio.stop");
+}
+
+TEST_CASE("a Mackie Control display refresh waits at most one behind a busy engine (#3243)", "[integration]")
+{
+	// The engine's command thread is held while a device's display follows the cursor; what the cue thread posted
+	// queues behind the hold until it is released, and the stop waits after it.
+	gnubase::test::CommandHolds holds;
+	std::mutex mutex;
+	std::map<std::string, size_t> ran;
+	bool stopped = false;
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend* backend = dummy.get();
+	backend->addLoopback("Keys");
+	backend->addLoopback("Lights");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), "", std::move(midi));
+	Client client(engine);
+	Client holder(engine, "holder");
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	engine.setCommandRanHook(
+		[&](const std::string& command)
+		{
+			const std::scoped_lock lock(mutex);
+			if (stopped)
+				return;
+			++ran[command];
+			stopped = command == "transport.stop";
+		});
+	const gnubase::test::ReleaseHolds releaseHolds{holds};
+
+	std::vector<Bytes> received;
+	std::mutex receivedMutex;
+	auto listener = backend->openInput("Lights",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+		{
+			const std::scoped_lock lock(receivedMutex);
+			received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	Screen screen;
+	const auto digitsNow = [&]
+	{
+		std::vector<Bytes> batch;
+		{
+			const std::scoped_lock lock(receivedMutex);
+			batch.swap(received);
+		}
+		screen.take(batch);
+		return screen.digits;
+	};
+	const auto until = [](const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			if (condition())
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return condition();
+	};
+	run(client, "project.set", {{"sampleRate", 48000}});
+	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "audio.start");
+	run(client, "transport.play");
+	REQUIRE(until([&] { return run(client, "transport.get").at("position").get<int64_t>() > 0; }));
+
+	// Held: the cursor goes on and the cue thread would post a refresh every interval. At most one may wait.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	{
+		const std::scoped_lock lock(mutex);
+		ran.clear();
+		stopped = false;
+	}
+	std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	client.send("transport.stop");
+	holds.release(1);
+	const Json stoppedTransport = run(client, "transport.get");
+	REQUIRE(stoppedTransport.at("playing") == false);
+	{
+		const std::scoped_lock lock(mutex);
+		INFO(Json(ran).dump());
+		CHECK(ran["mackieControl.refresh"] <= 1);
+	}
+
+	// The cursor has stopped by now; the display still shows where it stopped, without a command from the test.
+	const int64_t position = stoppedTransport.at("position").get<int64_t>();
+	const gnubase::time::BarsBeats at = gnubase::time::SignatureMap().toBarsBeats(
+		gnubase::time::TempoMap(120.0).toTicks(static_cast<double>(position) / 48000.0));
+	char text[48];
+	std::snprintf(
+		text, sizeof text, "%3d%2d%2d%3d", static_cast<int>(at.bar + 1), at.beat + 1, at.sixteenth + 1, at.tick);
+	const std::string expected = std::string(text).substr(0, 10);
+	REQUIRE(until([&] { return digitsNow() == expected; }));
+	CHECK(digitsNow() == expected);
+	run(client, "audio.stop");
+	listener.reset();
 }

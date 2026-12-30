@@ -3290,11 +3290,9 @@ namespace gnubase::engine
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
 		const Json surround = section(json, "surround", "surround");
-		for (size_t i = 0; i < g_surroundFields.size(); ++i)
-			if (const processors::ParameterInfo* info =
-					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
+		for (const SurroundField& field : g_surroundFields)
+			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
 			{
-				const SurroundField& field = g_surroundFields[i];
 				if (!field.flag)
 				{
 					read(

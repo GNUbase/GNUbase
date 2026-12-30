@@ -139,7 +139,16 @@ namespace gnubase::ui
 					  fillDestinations(*m_project);
 			  }))
 	{
-		// A control panel, which shows one modulator, has only the tools for a track that it needs.
+		// A control panel, which shows one modulator, has only the tools for a track that it needs, and its own A/B
+		// settings buttons (p. 1069).
+		const std::string ab = only != 0
+			? std::string(R"(<button id="modulator-switch-setting" class="modulator-ab" action="compare" title=")") +
+				encode(strings.text("modulators.switchSettingTip")) + R"(">)" +
+				encode(strings.text("modulators.switchToB")) + R"(</button>)" +
+				R"(<button id="modulator-apply-compare" class="modulator-ab" action="applyCompare" title=")" +
+				encode(strings.text("modulators.applyCompareTip")) + R"(">)" +
+				encode(strings.text("modulators.applyCompare")) + R"(</button>)"
+			: std::string();
 		element.SetInnerRML(std::string(R"(<div class="modulators)") + (only != 0 ? " single" : "") +
 			R"("><div class="toolbar modulators-toolbar">)"
 			R"(<button id="modulators-keep" class="track-tool" type="toggle" action="keep" title=")" +
@@ -153,7 +162,7 @@ namespace gnubase::ui
 			R"("><svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
 			R"(<button id="modulators-write" class="toggle write" action="write" title=")" +
 			encode(strings.text("undo.writeAutomation")) +
-			R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
+			R"("><svg class="icon" src="../icons/track-write-automation.svg"/></button>)" + ab +
 			R"(<button id="modulators-bypass-all" class="track-tool" type="toggle" action="bypassAll" title=")" +
 			encode(strings.text("modulators.bypassAllTip")) + R"(">)" + encode(strings.text("modulators.bypassAll")) +
 			R"(</button>)"
@@ -1012,6 +1021,11 @@ namespace gnubase::ui
 				all = all && modulator.at("bypass").get<bool>();
 			setChecked(*bypassAll, all);
 		}
+		// A control panel's switch button names the bank it switches to (p. 1069).
+		if (m_only != 0 && m_root)
+			if (const Json* shown = modulatorById(m_only); shown != nullptr)
+				setText(m_root->QuerySelector("#modulator-switch-setting"),
+					m_strings.text(shown->value("settingsB", false) ? "modulators.switchToA" : "modulators.switchToB"));
 	}
 
 	const Json* ModulatorsPanel::modulatorById(uint64_t id) const
@@ -1092,6 +1106,16 @@ namespace gnubase::ui
 				rml += R"(</menuitem>)";
 			}
 		}
+		// Switch to A Setting/Switch to B Setting and Apply Current Settings to A and B (p. 1066).
+		rml += R"(<menuseparator/><menuitem action="compare" title=")";
+		rml += text("modulators.switchSettingTip");
+		rml += R"(">)";
+		rml += text(modulator->at("settingsB").get<bool>() ? "modulators.switchToA" : "modulators.switchToB");
+		rml += R"(</menuitem><menuitem action="applyCompare" title=")";
+		rml += text("modulators.applyCompareTip");
+		rml += R"(">)";
+		rml += text("modulators.applyCompare");
+		rml += R"(</menuitem>)";
 		if (m_only == 0 && m_actions.openModulator)
 		{
 			rml += R"(<menuseparator/>)";
@@ -1339,6 +1363,12 @@ namespace gnubase::ui
 		{
 			if (m_actions.moveModulators)
 				m_actions.moveModulators(!m_window);
+		}
+		else if (name == "compare" || name == "applyCompare")
+		{
+			const uint64_t id = m_only != 0 ? m_only : m_menuFor;
+			if (id != 0)
+				send(name == "compare" ? "modulator.compare" : "modulator.applyCompare", {{"modulator", id}});
 		}
 		else if (name == "openPanel")
 		{

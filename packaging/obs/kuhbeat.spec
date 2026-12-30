@@ -48,34 +48,27 @@ BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(xrandr)
 BuildRequires:  pkgconfig(xscrnsaver)
 BuildRequires:  pkgconfig(xtst)
+# The 32-bit plugin host (docs/features/plugin-bridges.md), on x86_64 except on Fedora: OBS's Fedora x86_64
+# repositories have no i686 packages to build it with.
 %ifarch x86_64
-# The 32-bit plugin host (docs/features/plugin-bridges.md), built with -m32: the distributions' 32-bit C and C++
-# libraries to build it with.
-%if 0%{?fedora}
-BuildRequires:  glibc-devel.i686
-BuildRequires:  libstdc++-devel.i686
-%else
-# -m32 also needs GCC's own 32-bit files; gcc-c++-32bit brings all of them.
+%if !0%{?fedora}
+%global with_x86 1
+%endif
+%endif
+%if 0%{?with_x86}
+# It is built with -m32, which needs the 32-bit C and C++ libraries and GCC's own 32-bit files; gcc-c++-32bit brings
+# all of the latter.
 BuildRequires:  gcc-32bit
 BuildRequires:  gcc-c++-32bit
 BuildRequires:  glibc-devel-32bit
 BuildRequires:  libstdc++-devel-32bit
-%endif
-%endif
-
-%ifarch x86_64
 # The 32-bit plugin host's libraries are the optional Recommends below, so rpmbuild must not turn the ones it
 # finds with readelf into hard requirements of this package.
 %global __requires_exclude_from %{_libdir}/%{name}/gnubase-pluginhost-x86$
 # The 32-bit runtime libraries that the x86 plugin host needs to run, as an optional package: not everyone has
 # 32-bit plugins.
-%if 0%{?fedora}
-Recommends:       glibc(x86-32)
-Recommends:       libstdc++(x86-32)
-%else
 Recommends:       glibc-32bit
 Recommends:       libstdc++6-32bit
-%endif
 %endif
 
 %description
@@ -91,26 +84,16 @@ cp -a %{_sourcedir}/vst3sdk/. ext/vst3sdk/
 
 %build
 # The program finds its resources next to itself and starts the plugin host from its own folder, so all three go
-# into one folder under %{_libdir}. On x86_64 the 32-bit plugin host is built too, next to the native one.
-%ifarch x86_64
+# into one folder under %{_libdir}, with the 32-bit plugin host next to the native one where it is built.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_C_FLAGS="%{optflags}" -DCMAKE_CXX_FLAGS="%{optflags}" \
-	-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF -DGNUBASE_BRIDGES=x86
-%else
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-	-DCMAKE_C_FLAGS="%{optflags}" -DCMAKE_CXX_FLAGS="%{optflags}" \
-	-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF
-%endif
-%ifarch x86_64
-cmake --build build --target gnubase gnubase-pluginhost gnubase-bridge-x86 %{?_smp_mflags}
-%else
-cmake --build build --target gnubase gnubase-pluginhost %{?_smp_mflags}
-%endif
+	-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF %{?with_x86:-DGNUBASE_BRIDGES=x86}
+cmake --build build --target gnubase gnubase-pluginhost %{?with_x86:gnubase-bridge-x86} %{?_smp_mflags}
 
 %install
 install -Dm755 build/bin/gnubase %{buildroot}%{_libdir}/%{name}/gnubase
 install -Dm755 build/bin/gnubase-pluginhost %{buildroot}%{_libdir}/%{name}/gnubase-pluginhost
-%ifarch x86_64
+%if 0%{?with_x86}
 install -Dm755 build/bin/gnubase-pluginhost-x86 %{buildroot}%{_libdir}/%{name}/gnubase-pluginhost-x86
 %endif
 cp -r resources %{buildroot}%{_libdir}/%{name}/
@@ -123,7 +106,7 @@ install -Dm644 art/icon/programicon.png %{buildroot}%{_datadir}/pixmaps/%{name}.
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{buildroot}%{_libdir}/%{name}/gnubase --version
-%ifarch x86_64
+%if 0%{?with_x86}
 # The x86 plugin host is a 32-bit program.
 readelf -h build/bin/gnubase-pluginhost-x86 | grep -q 'Class:.*ELF32'
 %endif

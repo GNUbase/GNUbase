@@ -99,7 +99,8 @@ namespace gnubase::engine::midi
 
 		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-12): each a name, the MIDI channel it
 		// sends on (1 to 16, 1 if left out), its size in dp (width and height, the general size 352 by 352 when left
-		// out) and its controls in their z-order, the first at the back. Each control a name, a kind (knob, the
+		// out), the node it belongs to (node, its path; empty for the device itself) and its controls in their
+		// z-order, the first at the back. Each control a name, a kind (knob, the
 		// default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, width and height
 		// in dp, at the kind's own size when the size is left out; a control without a place is laid out in the
 		// panel's flow of controls) and, unless it is a label or a background, the MIDI
@@ -124,7 +125,7 @@ namespace gnubase::engine::midi
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
 				{"properties",
-					{{"name", {{"type", "string"}}},
+					{{"name", {{"type", "string"}}}, {"node", {{"type", "string"}}},
 						{"channel", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
 						{"width", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
 						{"height", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
@@ -204,7 +205,7 @@ namespace gnubase::engine::midi
 
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
-		// <Folder name>s, its <BankAssignment channel bank>s, its <Panel name channel width height>s with their
+		// <Folder name>s, its <BankAssignment channel bank>s, its <Panel name node channel width height>s with their
 		// <Control name kind controller min max default parameter node x y width height color>s, and its
 		// <ControllerName kind number name>s. Programs and banks count from 0, as in midi.devices; the panel's size and
 		// the controls' places count in dp from the panel's top left corner. Its structure (deviceparameters.h) is its
@@ -325,6 +326,8 @@ namespace gnubase::engine::midi
 				{
 					pugi::xml_node panelNode = node.append_child("Panel");
 					panelNode.append_attribute("name") = panel.at("name").get<std::string>().c_str();
+					if (panel.contains("node"))
+						panelNode.append_attribute("node") = panel.at("node").get<std::string>().c_str();
 					if (panel.contains("channel"))
 						panelNode.append_attribute("channel") = panel.at("channel").get<int>();
 					for (const char* key : {"width", "height"})
@@ -496,6 +499,7 @@ namespace gnubase::engine::midi
 				{
 					Json panel = {{"name", panelNode.attribute("name").value()}, {"controls", Json::array()}};
 					const std::string of = " of panel " + panel.at("name").get<std::string>() + " of " + name;
+					readStrings(panel, panelNode, {"node"});
 					readNumber(panel, "channel", panelNode.attribute("channel"), "the channel" + of);
 					for (const char* key : {"width", "height"})
 						readNumber(panel, key, panelNode.attribute(key), std::string("the ") + key + of);
@@ -609,7 +613,8 @@ namespace gnubase::engine::midi
 				"names the device and plays to neither an instrument nor a port of its own plays there. "
 				"panels, the device panels (pp. 1115-1117), replaces them, kept when left out: each a unique name, "
 				"the MIDI channel it sends on (1 to 16, 1 if left out), its size in dp (width and height, 352 by 352 "
-				"when left out) and its controls in their z-order, the first at the back; each a unique name, a kind "
+				"when left out), the node it belongs to (node, the path of a node of the device; empty for the "
+				"device itself) and its controls in their z-order, the first at the back; each a unique name, a kind "
 				"(knob, the default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, "
 				"width and height in dp from its top left corner, at the kind's own size when the size is left out; "
 				"a control without a place is laid out in the panel's flow of controls), the "

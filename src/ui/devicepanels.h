@@ -16,6 +16,7 @@
 namespace Rml
 {
 	class Element;
+	class ElementDocument;
 }
 
 // The Device Panel sections of the inspector and the mixer (#877, reference manual pp. 1115-1117,
@@ -25,14 +26,16 @@ namespace gnubase::ui
 	class StringTable;
 
 	// Fills sections with the panels of MIDI devices: a list of the device's panels, of which the user setting
-	// ui.devicePanels names the one shown (none at first), a button that opens the device's panel window, and the
-	// panel's controls, whose moves send midiDevice.sendControl. The sections of one device show the same panel and the
-	// same values, also those that another client sends. Use it on the UI thread; the binding must outlive it.
+	// ui.devicePanels names the one shown (none at first), a button that opens the device's panel window
+	// (Ctrl/Cmd-click opens a browser menu of all its panels, grouped by node), and the panel's controls, whose moves
+	// send midiDevice.sendControl. The sections of one device show the same panel and the same values, also those that
+	// another client sends. Use it on the UI thread; the binding must outlive it.
 	class DevicePanels final : private Rml::EventListener
 	{
 	public:
-		// open opens the panel window of the device by its name.
-		DevicePanels(EngineBinding& binding, const StringTable& strings, std::function<void(const std::string&)> open);
+		// open opens the panel window of the device by its name, showing that panel (empty for the one it shows now).
+		DevicePanels(EngineBinding& binding, const StringTable& strings,
+			std::function<void(const std::string& device, const std::string& panel)> open);
 		~DevicePanels() override;
 		DevicePanels(const DevicePanels&) = delete;
 		DevicePanels& operator=(const DevicePanels&) = delete;
@@ -51,7 +54,14 @@ namespace gnubase::ui
 			engine::Json panel; // whose controls the element has, null for none
 		};
 
+		struct Browser
+		{
+			Rml::ObserverPtr<Rml::Element> document;
+			Rml::ObserverPtr<Rml::Element> menu;
+		};
+
 		void ProcessEvent(Rml::Event& event) override;
+		void openBrowser(Rml::Element& button, const std::string& device);
 		void takeSettings(const engine::Json& values);
 		void readValues(const std::string& device);
 		void fill(Section& section);
@@ -61,8 +71,9 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
-		std::function<void(const std::string&)> m_open;
+		std::function<void(const std::string& device, const std::string& panel)> m_open;
 		std::vector<Section> m_sections;
+		std::vector<Browser> m_browsers;
 		engine::Json m_devices = engine::Json::object(); // midi.devices
 		engine::Json m_shown = engine::Json::object();   // ui.devicePanels
 		std::map<std::string, engine::Json> m_values;    // midiDevice.panelValues by device

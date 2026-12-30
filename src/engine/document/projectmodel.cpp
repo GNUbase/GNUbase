@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/projectmodel.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
@@ -225,8 +226,9 @@ namespace gnubase::engine
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
 				{
-					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+					const SurroundField* field = findSurroundField(info.id);
+					if (field != nullptr)
+						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
 			Json zones = arraySchema(enumSchema({"front", "rear", "left", "right"}));
 			zones["minItems"] = 1;
@@ -1981,6 +1983,25 @@ namespace gnubase::engine
 			require(manager.inActiveCollection(id), id + " is not in the active collection");
 		}
 
+		// An instrument a track can play: a built-in one, an external instrument that is set up, or a plugin
+		// instrument the selectors offer (#73, #1867).
+		void requireInstrument(const Engine& engine, const plugins::PluginManager& manager,
+			const plugins::HostManager& hosts, const std::string& id)
+		{
+			if (const processors::BuiltinInfo* info = processors::findBuiltin(id))
+			{
+				require(info->instrument, id + " is not an instrument");
+				return;
+			}
+			if (const std::optional<std::string> external = externalInstrumentName(id))
+			{
+				require(engine.setting("audio.externalInstruments").contains(*external),
+					"there is no external instrument " + *external);
+				return;
+			}
+			requireInstrumentPlugin(manager, hosts, id);
+		}
+
 		// The input, output and instrument in the parameters, if any, for channel.set and track.add.
 		void route(const Project& project, const Channel& channel, Channel& changed, const Json& parameters)
 		{
@@ -2350,19 +2371,24 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context,
+		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context, const Engine& engine,
 			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
+			requireInstrument(engine, manager, hosts, instrument);
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
-			if (info != nullptr)
-				require(info->instrument, instrument + " is not an instrument");
-			else
-				requireInstrumentPlugin(manager, hosts, instrument);
+			const std::optional<std::string> external = externalInstrumentName(instrument);
 			std::string title = parameters.value("name", std::string());
 			if (title.empty())
-				title = info != nullptr ? std::string(info->name) : manager.entry(instrument).value("name", instrument);
+			{
+				if (info != nullptr)
+					title = info->name;
+				else if (external)
+					title = *external;
+				else
+					title = manager.entry(instrument).value("name", instrument);
+			}
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
@@ -9404,8 +9430,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", [this, &manager, &hosts](Project& project, CommandContext& context)
-			{ return createRackInstrument(*this, project, context, manager, hosts); });
+			"Add Rack Instrument", [this, &engine, &manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(*this, project, context, engine, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
@@ -9470,13 +9496,13 @@ namespace gnubase::engine
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			[this, &manager, &hosts](Project& project, CommandContext& context)
+			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
-						requireInstrumentPlugin(manager, hosts, instrument);
+						requireInstrument(engine, manager, hosts, instrument);
 				return addTrack(*this, project, context);
 			});
 		add(engine,
@@ -9677,8 +9703,9 @@ namespace gnubase::engine
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
 				"or to L and R at the pan law's center). instrument is the instrument an instrument track or rack "
-				"return plays: a built-in instrument (see processor.list) or a plugin id (\"<format>:<id>\", as "
-				"plugins.get lists), or empty for none. "
+				"return plays: a built-in instrument (see processor.list), a plugin id (\"<format>:<id>\", as "
+				"plugins.get lists) or an external instrument (\"externalInstrument:<name>\", see "
+				"externalInstrument.add), or empty for none. "
 				"Loading a different nonempty instrument activates it and resets its parameters and A/B banks; "
 				"reselecting the same instrument or unloading preserves its activation. volume "
 				"is the fader in "
@@ -9707,8 +9734,9 @@ namespace gnubase::engine
 				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
 				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
 				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
-				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
-				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
+				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
+				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
 				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
@@ -9753,7 +9781,11 @@ namespace gnubase::engine
 				"mute silences a channel; with the user setting "
 				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
 				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
-				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
+				"in the same undo step and with channel.changed for each; mute automation is unaffected. On a MIDI "
+				"track, a mute drops the controllers, program, pitch bend and channel pressure of its parts and input "
+				"and unmuting sends the latest of each, a kept bank select before the track's own later program "
+				"change; a later program change of another track on that MIDI channel isn't sent after the bank "
+				"select, so the instrument keeps that program and takes the bank with its next program change. "
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
@@ -9942,13 +9974,13 @@ namespace gnubase::engine
 												{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
-			[this, &manager, &hosts](Project& project, CommandContext& context)
+			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
-						requireInstrumentPlugin(manager, hosts, instrument);
+						requireInstrument(engine, manager, hosts, instrument);
 				const ObjectId channel = context.parameters().at("channel").get<ObjectId>();
 				std::optional<Channel> before; // for the automation it writes
 				if (const auto found = project.channels.find(channel);

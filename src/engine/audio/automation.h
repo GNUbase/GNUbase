@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/heardagain.h"
+#include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
@@ -275,7 +276,7 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
-		void midiReset() noexcept { m_midiReset = true; }
+		void midiReset() noexcept { m_midiReset.store(true, std::memory_order_release); }
 
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
@@ -301,9 +302,9 @@ namespace gnubase::engine
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
-		uint64_t m_played = 0;    // the revision played last
-		bool m_quiet = false;     // the quiet of the automation played last
-		bool m_midiReset = false; // see midiReset
+		uint64_t m_played = 0;                // the revision played last
+		bool m_quiet = false;                 // the quiet of the automation played last
+		std::atomic<bool> m_midiReset{false}; // see midiReset; a prefetch thread may play the automation
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.
@@ -334,6 +335,10 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		// For Panner::Decoder in Headphones mode on a stereo destination: the built-in HRTF filters for the channel's
+		// Ambisonics order, computed with the graph off the audio thread, and the delay lines of this graph.
+		std::shared_ptr<const BinauralFilters> binaural;
+		std::shared_ptr<BinauralState> binauralState;
 		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
 		const HeadTracking* headTracking = nullptr;
 		SpeakerStates speakers =
@@ -537,6 +542,9 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
+		// Command thread: the binaural decoder's delay lines of the last graph that had any, handed to a new graph
+		// when the filters have the same components and taps so that the convolution goes on without a gap.
+		std::shared_ptr<BinauralState> binauralState;
 		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
 		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
 		// bus's first block, which takes the volume at once (#2950).
@@ -559,6 +567,9 @@ namespace gnubase::engine
 		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
 		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
 		graph::EventBuffer prefetchedEvents;
+		// Audio thread: what the channel's instrument played, carried with the audio from a chain that runs ahead
+		// for midi.capture (#3209). No room before the channel's first such graph.
+		graph::EventBuffer prefetchedPlayed;
 		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
 		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
 		// before the source and their events for it go with this block; only such a follower's come with the next
@@ -809,6 +820,9 @@ namespace gnubase::engine
 		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
 		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
 		void followsPrefetched() { m_followsPrefetched = true; }
+		// Audio thread, at a chain's restart in the device's block, after it is claimed: a MIDI reset's, which a
+		// prefetch thread may have taken on a block that was thrown away (#3209).
+		void resetMidi() noexcept override;
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
 		bool readyAhead(const graph::TransportBlock& transport) const noexcept override

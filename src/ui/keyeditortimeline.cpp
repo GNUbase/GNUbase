@@ -4,6 +4,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/editorruler.h"
 #include "ui/keyeditor.h"
+#include "ui/localization.h"
 #include "ui/partborders.h"
 
 #include <RmlUi/Core/Context.h>
@@ -133,6 +134,7 @@ namespace gnubase::ui
 			EditorRuler::Handlers{[this](double ticks) { return snapToProject(ticks); },
 				[this](double ticks, double fraction, double length) { showRange(ticks, fraction, length); },
 				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); }});
+		localize(*row, m_strings);
 		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
 		flags->SetClassNames("part-border-flags");
 		m_borders = std::make_unique<PartBorders>(m_binding, *row->AppendChild(std::move(flags)), *lines,

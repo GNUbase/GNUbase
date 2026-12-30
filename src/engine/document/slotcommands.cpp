@@ -4,6 +4,7 @@
 // (ProjectModel::add); plugin.list and plugin.get read them. The engine makes and runs the plugins from the render
 // snapshot.
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -1215,25 +1216,27 @@ namespace gnubase::engine
 				"name, whether it is the track's instrument, its status as the plugin.* commands report it "
 				"(\"failed\" or \"unavailable\") and the reason: \"missing\" (this computer doesn't have it, or no "
 				"plugin scan found it), \"safeMode\" (GNUbase started without third-party plugins), "
-				"\"externalEffect\" (no external effect of that name is set up) or \"failed\" (it couldn't be made or "
-				"activated), with the error if there is one. The project keeps such a plugin with its id, state and "
+				"\"externalEffect\" (no external effect of that name is set up), \"externalInstrument\" (no external "
+				"instrument of that name is set up) or \"failed\" (it couldn't be made or activated), with the error "
+				"if there is one. The project keeps such a plugin with its id, state and "
 				"automation. settled is false while plugins are still being loaded, a plugin scan may still find one "
 				"or the project has plugins but no audio device is open, as plugins load for a device. "
 				"plugin.problemsChanged tells when to ask "
 				"again: other plugins couldn't be loaded, or all have been tried (settled).",
 				objectSchema(Json::object()),
-				objectSchema(
-					{{"settled", {{"type", "boolean"}}},
-						{"plugins",
-							arraySchema(objectSchema(
-								{{"slot", idSchema}, {"channel", idSchema}, {"track", idSchema},
-									{"trackName", {{"type", "string"}}}, {"plugin", {{"type", "string"}}},
-									{"name", {{"type", "string"}}}, {"instrument", {{"type", "boolean"}}},
-									{"status", enumSchema({"failed", "unavailable"})},
-									{"reason", enumSchema({"missing", "safeMode", "externalEffect", "failed"})},
-									{"error", {{"type", "string"}}}},
-								{"slot", "channel", "track", "trackName", "plugin", "name", "instrument", "status",
-									"reason", "error"}))}},
+				objectSchema({{"settled", {{"type", "boolean"}}},
+								 {"plugins",
+									 arraySchema(objectSchema(
+										 {{"slot", idSchema}, {"channel", idSchema}, {"track", idSchema},
+											 {"trackName", {{"type", "string"}}}, {"plugin", {{"type", "string"}}},
+											 {"name", {{"type", "string"}}}, {"instrument", {{"type", "boolean"}}},
+											 {"status", enumSchema({"failed", "unavailable"})},
+											 {"reason",
+												 enumSchema({"missing", "safeMode", "externalEffect",
+													 "externalInstrument", "failed"})},
+											 {"error", {{"type", "string"}}}},
+										 {"slot", "channel", "track", "trackName", "plugin", "name", "instrument",
+											 "status", "reason", "error"}))}},
 					{"settled", "plugins"}),
 				true},
 			[this](Project& project, CommandContext&)
@@ -1268,9 +1271,16 @@ namespace gnubase::engine
 					each["track"] = track;
 					each["trackName"] = trackName;
 					if (instrument)
-						each["name"] = instrumentName(plugin);
+					{
+						if (const std::optional<std::string> external = externalInstrumentName(plugin))
+							each["name"] = *external;
+						else
+							each["name"] = instrumentName(plugin);
+					}
 					else
+					{
 						each["name"] = slot->second.name.empty() ? plugin : slot->second.name;
+					}
 					each["instrument"] = instrument;
 					known.push_back(std::move(each));
 				}

@@ -83,54 +83,61 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   `midiDevice.exportSetup` and `midiDevice.importSetup`.
 - **Device panels** (pp. 1115–1117, and the separate document MIDI Devices it cites, pp. 10–17). A device's `panels`
   (`midiDevice.set`, kept when left out, an empty list removes them) are panels of control objects assigned to MIDI
-  controllers: each panel a name, the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), its size in dp
-  (`width` and `height`, the general size 352 by 352 when left out) and its controls in their z-order, the first at the
-  back; each control a name, a `kind` (`knob`, the default, `fader`, `dataEntry`, a value field, `switch`, `label`, or
-  `background`), where it is on the panel (`x`, `y`, `width` and `height` in dp from the panel's top left corner, at
-  the kind's own size when the size is left out; a control without a place is laid out in the panel's flow of
-  controls), the `controller` it sends (0 to 127), a range from `min` (0) to `max` (127)
-  and the `default` it starts at (`min`). A control of the kind `label` is only its name and has no controller; a
-  `background` is its name and its `color` (`#rrggbb`, the theme's when left out) and has no controller either. Panels
-  of a device and the controls of a panel have names of their own, a default lies within its range, and a switch's
-  default is its `min` or its `max`; `midiDevice.set` and Import Setup refuse other panels. `midiDevice.sendControl`
-  sends a control's value, within its range (a switch only its `min` or `max`), as a controller message on the panel's
-  channel to the device's `output`, now, from the command thread, as `midi.reset` does ([midi-output.md](midi-
-  output.md)); without an output it sends nothing and says so (`sent`). The panel keeps the value either way until
-  GNUbase quits: `midiDevice.panelValues` returns the values of a device's controls, their defaults before the first
-  move, and the event `midiDevice.controlChanged` announces each move, so every view of a panel shows the same. Export
-  Setup and Import Setup take the panels, structure, SysEx messages and snapshots along, panels as `<Panel name
-  channel width height>`s with their `<Control name kind controller min max default parameter node x y width height color>`s. The
-  manager's Open Device (p. 1115) opens the selected device's panels (`resources/ui/midi-device-panel.rml`, the Lua
-  function `gnubase.ui.openDevicePanel`) in a window of their own beside the project, which shows another device when
-  that one is opened: one panel at a time, chosen from its panels by name, at its size when it has one, each control
-  at its place when the panel places it, as a knob, a fader, a value field or a check box for a switch, at the value
-  it has, which shows below it, and each background as a rectangle of its color. Every change of a control sends it;
-  the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels are a format of
-  its own, as the reference's panel files have no published schema.
+  controllers: each panel a name, the node it belongs to (`node`, the path of a node of the device, empty or left out
+  for the device itself; `midiDevice.set` and Import Setup refuse a node the device doesn't have), the MIDI channel it
+  sends on (`channel`, 1 to 16, 1 if left out), its size in dp (`width` and `height`, the general size 352 by 352 when
+  left out) and its controls in their z-order, the first at the back; each control a name, a `kind` (`knob`, the
+  default, `fader`, `dataEntry`, a value field, `switch`, `label`, or `background`), where it is on the panel (`x`, `y`,
+  `width` and `height` in dp from the panel's top left corner, at the kind's own size when the size is left out; a
+  control without a place is laid out in the panel's flow of controls), the `controller` it sends (0 to 127), a range
+  from `min` (0) to `max` (127) and the `default` it starts at (`min`). A control of the kind `label` is only its name
+  and has no controller; a `background` is its name and its `color` (`#rrggbb`, the theme's when left out) and has no
+  controller either. Panels of a device and the controls of a panel have names of their own, a default lies within its
+  range, and a switch's default is its `min` or its `max`; `midiDevice.set` and Import Setup refuse other panels.
+  `midiDevice.sendControl` sends a control's value, within its range (a switch only its `min` or `max`), as a controller
+  message on the panel's channel to the device's `output`, now, from the command thread, as `midi.reset` does
+  ([midi-output.md](midi-output.md)); without an output it sends nothing and says so (`sent`). The panel keeps the value
+  either way until GNUbase quits: `midiDevice.panelValues` returns the values of a device's controls, their defaults
+  before the first move, and the event `midiDevice.controlChanged` announces each move, so every view of a panel shows
+  the same. Export Setup and Import Setup take the panels, structure, SysEx messages and snapshots along, panels as
+  `<Panel name node channel width height>`s with their `<Control name kind controller min max default parameter node x y
+  width height color>`s. The manager's Open Device (p. 1115) opens the selected device's panels
+  (`resources/ui/midi-device-panel.rml`, the Lua function `gnubase.ui.openDevicePanel`) in a window of their own beside
+  the project, which shows another device when that one is opened: the device's nodes beside the list of the chosen
+  node's panels, one panel at a time, chosen by name, at its size when it has one, each control at its place when the
+  panel places it, as a knob, a fader, a value field or a check box for a switch, at the value it has, which shows below
+  it, and each background as a rectangle of its color. Every change of a control sends it; the panel says so when the
+  device has no output, and follows `settings.changed`. GNUbase's panels are a format of its own, as the reference's
+  panel files have no published schema.
 
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
-  device's panels, No Panel at first, the panel chosen with its controls, and Open Device Panels, which opens the
-  device's window. The choice is the user's for the device (`ui.devicePanels`), so both sections show the same panel.
-- **Building panels** (MIDI Devices pp. 9–12). The panel window's New Panel adds a panel of the general size, 352 by 352
-  dp, without controls, named "Panel" (numbered when that name is taken); Edit Panel and Remove Panel work on the panel
-  shown and are disabled without one, and Edit Panel opens the Edit Panel window (`resources/ui/midi-panel-editor.rml`,
-  the Lua function `gnubase.ui.openPanelEditor{device, panel}`; New Panel opens it too) on it: the panel's name, MIDI
-  channel, width and height, an edit area that shows the panel at its size with its objects at their places, and below
-  it a row for each control — the Control Parameter Assignment — with its name, kind, controller, min, max and default,
-  or for a background its color; a double click on an object opens its row. Add Control adds an object of the kind
-  chosen beside it ("Control N", with the lowest controller number from 1 that the panel's controls don't use) at a free
-  place; Remove takes the selected objects out. A control of a panel made before places were a thing has no place; the
-  Edit Panel window gives the panel's controls without one places, one after the other in rows, when it loads the
-  panel. In the edit area a click selects an object, Shift-click adds to or takes
-  from the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag moves
-  the selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to the
-  raster (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several selected
-  objects makes them all the same size; the context menu aligns them left, center, right, top, middle or bottom, spaces
-  them evenly horizontally or vertically, sends them to front or background, and cuts, copies, pastes and deletes them.
-  Apply writes the panel with `midiDevice.set`, which refuses what isn't valid (the window shows why and changes
-  nothing); the panel window follows the change. Numbers that aren't whole are refused before the call. The window works
-  on a copy until Apply, and doesn't follow other changes to the setting.
+  device's panels, No Panel at first, a panel of a node shown as "Node / Panel", the panel chosen with its controls, and
+  Open Device Panels, which opens the device's window on the chosen panel; Ctrl/Cmd-click on it opens a menu of all the
+  device's panels, named with their nodes, and picking one opens the window on that panel. The choice is the user's for
+  the device (`ui.devicePanels`), so both sections show the same panel.
+- **Building panels** (MIDI Devices pp. 9–12, 18–20). The panel window's New Panel adds a panel to the chosen node, of
+  the general size, 352 by 352 dp, without controls, named "Panel" (numbered when that name is taken); Edit Panel and
+  Remove Panel work on the panel shown and are disabled without one, and Edit Panel opens the Edit Panel window
+  (`resources/ui/midi-panel-editor.rml`, the Lua function `gnubase.ui.openPanelEditor{device, panel}`; New Panel opens
+  it too) on it: the panel's name, node, MIDI channel, width and height, an edit area that shows the panel at its size
+  with its objects at their places, and below it a row for each control — the Control Parameter Assignment — with its
+  name, kind, controller, min, max and default, or for a background its color; a double click on an object opens its
+  row. The Node list reassigns the panel to another node or to the device itself. All Templates lists every panel of the
+  device by node and name; choosing one opens that panel in the window, keeping the cut or copied objects for pasting
+  and the working copy of every panel edited since the window opened, so switching away and back loses no change. Add
+  Control adds an object of the kind chosen beside it ("Control N", with the lowest controller number from 1 that the
+  panel's controls don't use) at a free place; Remove takes the selected objects out. A control of a panel made before
+  places were a thing has no place; the Edit Panel window gives the panel's controls without one places, one after the
+  other in rows, when it loads the panel. In the edit area a click selects an object, Shift-click adds to or takes from
+  the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag moves the
+  selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to the raster
+  (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several selected objects
+  makes them all the same size; the context menu aligns them left, center, right, top, middle or bottom, spaces them
+  evenly horizontally or vertically, sends them to front or background, and cuts, copies, pastes and deletes them. Apply
+  writes every panel changed in the window, with the current one, in one `midiDevice.set`, which refuses what isn't
+  valid (the window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are
+  refused before the call. The window works on copies until Apply, and doesn't follow other changes to the setting.
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
   list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
@@ -182,10 +189,11 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   Create Multiple makes the selection once for each value of a variable's range: nodes that share the parameters, each
   with its value of the variable (or its MIDI channel, for the variable `channel`), but without the subnodes, which only
   the first keeps, or parameters in whose formulas the value replaces the variable. Panels' controls and snapshots
-  follow nodes and parameters that are renamed or moved here, and snapshots lose the values of those removed. Snapshot
-  stores a snapshot of the selected node with `midiDevice.storeSnapshot` `node`, or of the whole device for the root,
-  with the name typed as in the panel window; a node added here has to be applied first. Like the Edit Panel window,
-  whose rows assign a parameter to a control (Parameter), it works on a copy until Apply.
+  follow nodes and parameters that are renamed or moved here, and snapshots lose the values of those removed. A panel of
+  a node follows its new path when the node is renamed or moved, and a panel whose node is gone is refused as it
+  applies. Snapshot stores a snapshot of the selected node with `midiDevice.storeSnapshot` `node`, or of the whole
+  device for the root, with the name typed as in the panel window; a node added here has to be applied first. Like the
+  Edit Panel window, whose rows assign a parameter to a control (Parameter), it works on a copy until Apply.
 
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
 instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
@@ -197,9 +205,9 @@ and undo.
 
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
-- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): panels of nodes, subpanels and templates (and with them
-  Ctrl/Cmd-click on Open Device Panels), importing bitmaps as backgrounds, and the MIDI Device Automation track that
-  Write Automation writes from the panel.
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): subpanels (a subnode's panel embedded in a parent
+  panel's), importing bitmaps as backgrounds, and the MIDI Device Automation track that Write Automation writes from the
+  panel.
 
 ## Checks
 
@@ -213,6 +221,13 @@ and undo.
   with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
   elsewhere, recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters
   renamed, moved and removed, which controls and snapshots follow.
+- `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
+  one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
+  showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel
+  and All Templates opening another panel while keeping the working copy of each edited panel, Apply writing every
+  edited panel in one `midiDevice.set`, a node renamed in the Device Structure window taking its panels' node paths
+  along, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that opens the chosen panel, and Open
+  Device Panels opening the panel chosen in the section.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's

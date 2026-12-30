@@ -613,6 +613,13 @@ namespace gnubase::engine::graph
 		// while the last nodes of a narrow part of the graph run. The audio thread stays until every node is done.
 		constexpr auto g_idleSpin = std::chrono::microseconds(50);
 
+		// A path's latency with a processor's own: added in 64 bits and no more than g_maxPathLatency, so that many
+		// large latencies in a row never wrap around to a small one, which the delay lines would then be sized by.
+		uint32_t addLatency(uint32_t path, uint32_t own)
+		{
+			return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{path} + own, g_maxPathLatency));
+		}
+
 		// How long what ran ahead fades out where playback stops or goes elsewhere, in seconds.
 		constexpr double g_restartFade = 0.005;
 
@@ -1026,7 +1033,8 @@ namespace gnubase::engine::graph
 			uint32_t after = 0;
 			for (const int receiver : node.receivers)
 				after = std::max(after, toOutput[static_cast<size_t>(receiver)]);
-			toOutput[static_cast<size_t>(*index)] = after + (node.processor != nullptr ? node.processor->latency() : 0);
+			toOutput[static_cast<size_t>(*index)] =
+				addLatency(after, node.processor != nullptr ? node.processor->latency() : 0);
 		}
 		const auto inputFloor = [this, &toOutput](size_t index, uint32_t outputFloor)
 		{ return m_nodes[index].toDevice && outputFloor > toOutput[index] ? outputFloor - toOutput[index] : 0; };
@@ -1050,7 +1058,7 @@ namespace gnubase::engine::graph
 					for (const SideChainSource& source : bus.inputs)
 						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
 				node.inputLatency = latency;
-				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
+				node.pathLatency = addLatency(latency, node.processor != nullptr ? node.processor->latency() : 0);
 			}
 		};
 		computeLatencies(0);
@@ -1698,14 +1706,20 @@ namespace gnubase::engine::graph
 				link.head.load(std::memory_order_acquire) >= next + frames;
 		};
 		if (ready())
+		{
+			chain.resetOnRestart = false;
 			return;
+		}
 		// A prefetch thread may be processing these very frames: it is done sooner than this block's side would be if
 		// it had only started now, as the blocks are the same.
 		const auto start = std::chrono::steady_clock::now();
 		while (link.claimed.exchange(true, std::memory_order_acq_rel))
 		{
 			if (ready())
+			{
+				chain.resetOnRestart = false;
 				return;
+			}
 			if (m_stream->waitedTooLong(start, frames / m_sampleRate))
 			{
 				chain.silent = true;
@@ -1721,8 +1735,13 @@ namespace gnubase::engine::graph
 			chain.restarts = true;
 			chain.frames = frames;
 			chain.transport = transport;
+			if (std::exchange(chain.resetOnRestart, false))
+				for (const int node : chain.desc.nodes)
+					if (Processor* const processor = m_nodes[static_cast<size_t>(node)].processor)
+						processor->resetMidi();
 			return;
 		}
+		chain.resetOnRestart = false;
 		if (head >= next + frames)
 			return; // it was done meanwhile
 		const auto ahead = static_cast<uint32_t>(head - next);
@@ -1738,6 +1757,9 @@ namespace gnubase::engine::graph
 		EventBuffer* const played = chain.desc.played.get();
 		if (played != nullptr)
 			played->clear();
+		EventBuffer* const instrumentPlayed = chain.desc.instrumentPlayed.get();
+		if (instrumentPlayed != nullptr)
+			instrumentPlayed->clear();
 		if (EventBuffer* const direct = chain.desc.direct.get(); direct != nullptr)
 		{
 			if (chain.frames == 0)
@@ -1773,6 +1795,9 @@ namespace gnubase::engine::graph
 			if (played != nullptr && chain.desc.made != nullptr)
 				for (const ProcessEvent& event : *chain.desc.made)
 					played->add(event);
+			if (instrumentPlayed != nullptr && chain.desc.instrumentMade != nullptr)
+				for (const ProcessEvent& event : *chain.desc.instrumentMade)
+					instrumentPlayed->add(event);
 			link.eventsTail.store(link.eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
 			link.position.store(positionAfter(chain.transport), std::memory_order_release);
 			link.head.store(next + frames, std::memory_order_release);
@@ -1801,8 +1826,15 @@ namespace gnubase::engine::graph
 				break;
 			ProcessEvent event = made.event;
 			event.offset = made.frame > next ? static_cast<uint32_t>(made.frame - next) : 0;
-			if (played != nullptr)
+			if (made.instrument)
+			{
+				if (instrumentPlayed != nullptr)
+					instrumentPlayed->add(event);
+			}
+			else if (played != nullptr)
+			{
 				played->add(event);
+			}
 		}
 		link.eventsTail.store(read, std::memory_order_release);
 	}
@@ -1821,17 +1853,21 @@ namespace gnubase::engine::graph
 			std::memcpy(ring + from, in, first * sizeof(float));
 			std::memcpy(ring, in + first, (frames - first) * sizeof(float));
 		}
-		if (chain.desc.made != nullptr)
+		// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
+		// out what came before.
+		const auto addEvents = [&link, head](const EventBuffer* const made, bool instrument)
 		{
-			// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
-			// out what came before.
+			if (made == nullptr)
+				return;
 			uint64_t written = link.eventsHead.load(std::memory_order_relaxed);
 			const uint64_t read = link.eventsTail.load(std::memory_order_acquire);
-			for (const ProcessEvent& event : *chain.desc.made)
+			for (const ProcessEvent& event : *made)
 				if (written - read < link.events.size())
-					link.events[written++ % link.events.size()] = {head + event.offset, event};
+					link.events[written++ % link.events.size()] = {head + event.offset, event, instrument};
 			link.eventsHead.store(written, std::memory_order_release);
-		}
+		};
+		addEvents(chain.desc.made.get(), false);
+		addEvents(chain.desc.instrumentMade.get(), true);
 		link.position.store(positionAfter(transport), std::memory_order_release);
 		link.head.store(head + frames, std::memory_order_release);
 	}

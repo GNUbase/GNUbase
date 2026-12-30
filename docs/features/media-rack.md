@@ -58,16 +58,21 @@ project window. What it shows of files comes from the [media library](media-libr
   and drum pads take them. Files the media library tags as drums or effects start with Global Transpose Independent
   (p. 421, [transpose.md](transpose.md)). An instrument dropped on the track list or the event display makes a track;
   an effect makes an effect track on the track list or below the tracks, and an insert on a track's lane; a track
-  preset dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect track with its effect is
-  one undo step. Why the engine refused something shows in the dialog of failed imports.
+  preset dropped on a track gives that track its sound, elsewhere it adds its tracks. On the inspector, an instrument
+  dropped on an instrument track exchanges the track's instrument (`channel.set` `instrument`), a track preset gives
+  the shown track its sound (`track.loadPreset`), and an effect dropped on the Inserts or Sends section becomes an
+  insert (`plugin.insert`). A mixer strip's Inserts and Sends sections take effects as inserts too, in the lower zone's
+  mixer, in a mixer window and in the channel settings window; an FX chain preset dropped on the Inserts section of the
+  inspector or a mixer strip replaces the channel's inserts (`channel.loadFxChainPreset`, p. 803). An effect track with
+  its effect is one undo step. Why the engine refused something shows in the dialog of failed imports.
 
 ## Not yet
 
 In #196: pausing the preview, Link to Transpose Track, Transpose to Root Key, Tapemachine Style, a preview that starts
 in sync with the project, Musical Mode for a file inserted with Link to Project Tempo on, and inserting only the
 selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and patterns (pp. 785-790), which need an
-instrument to play them through; dropping onto the inspector's and the mixer's insert slots and onto an instrument
-track's inspector to exchange its instrument (pp. 769-770); pictures of plugins (pp. 771-772); sorting by collection
+instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
+inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
 folder, category or vendor (p. 766); result columns, shuffling, showing a file in the system's file manager, moving and
 deleting files (pp. 778-780); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a folder's
 context menu (p. 771); taking single subfolders out of a scan (p. 776); the browser window's own layout with the
@@ -81,8 +86,11 @@ selection, the previewer's waveform, selection range, its handles at any UI scal
 speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
 selected, the Presets and User Presets pages with their files and the FX chain preset loaded from one, the Loops &
 Samples page's types, inserting MIDI loops and refusing the other types, inserting and dropping files, instruments,
-effects and track presets with their undo steps, the window that F5 opens and a drag from it into the project, and the
-pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that a loop of slices previews as its
-slices at its own tempo, and the previewer's speed with and without kept pitch, transpose, tempo link at the cursor,
-and live level ramp on other files; `tests/peaks_tests.cpp` checks `audioFile.peaks`, including long files and a
-cancelled job.
+effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto
+the inspector, effects and FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings
+window and the lower zone's mixer, across windows with known window positions and as on native Wayland, from a docked
+and a floating rack, a mixer window overlapping the track list or minimized over it, the window that F5 opens and a drag
+from it into the project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that
+a loop of slices previews as its slices at its own tempo, and the previewer's speed with and without kept pitch,
+transpose, tempo link at the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks
+`audioFile.peaks`, including long files and a cancelled job.

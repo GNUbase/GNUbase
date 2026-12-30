@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Edit Panel window of a MIDI device's panels (docs/features/midi-devices.md, the separate document MIDI
      Devices, pp. 9-12): the device panel's Edit Panel and New Panel open it with the device's name and the panel's
-     (gnubase.ui.openPanelEditor). It edits one panel: its name, MIDI channel and size in dp, and its controls placed
-     on the edit area, each with its name, a kind (knob, fader, data entry, switch, label or background), the MIDI
-     controller it sends, its range and its default, and for a background its color. A background's color is user
+     (gnubase.ui.openPanelEditor). It edits a panel: its name, node, MIDI channel and size in dp, and its controls
+     placed on the edit area, each with its name, a kind (knob, fader, data entry, switch, label or background), the
+     MIDI controller it sends, its range and its default, and for a background its color. A background's color is user
      data: background-color from Lua (tests/stylerules_tests.cpp). Objects are selected, moved (drag, the arrow keys,
      snapped to the raster when Use Raster is on), resized with their handles, aligned and spaced evenly, sent to
      front or background, and cut, copied, pasted and deleted. Add Control adds an object of the chosen kind; Remove
-     takes the selected ones out; Apply writes the panel with midiDevice.set, which refuses what isn't valid. The
-     controls' rows below the edit area are the Control Parameter Assignment: a row per control, which can take a
-     parameter of the device (midi-device-structure.rml) in place of a controller and a range, and a double click on
-     an object opens its row. -->
+     takes the selected ones out. The window keeps the working copy of every panel it has loaded, All Templates
+     switches between them without losing edits or the clipboard, and Apply writes every changed panel in one
+     midiDevice.set, which refuses what isn't valid. The controls' rows below the edit area are the Control Parameter
+     Assignment: a row per control, which can take a parameter of the device (midi-device-structure.rml) in place of a
+     controller and a range, and a double click on an object opens its row. -->
 <rml>
 <head>
 	<title>Edit Panel</title>
@@ -41,6 +42,11 @@
 		#panel-width, #panel-height, #raster-value
 		{
 			width: 44dp;
+		}
+
+		#panel-node, #panel-template
+		{
+			width: 120dp;
 		}
 
 		#edit-area-wrap
@@ -222,6 +228,15 @@
 		local selected = {}
 		-- The cut or copied controls, for pasting.
 		local clipboard = {}
+		-- The working copy of each panel the window has loaded, by its saved name (the name it has in the device
+		-- until Apply writes it): its state as edited and its state as loaded or last applied. Switching templates
+		-- keeps them, and Apply writes every changed one in one midiDevice.set.
+		local working = {}
+		local currentKey = nil
+		-- The device's panel names, by the value of an option of the All Templates list, and while the window loads,
+		-- whose selections aren't the user's.
+		local templateNames = {}
+		local loading = false
 		-- The drag in progress: its mode ("move", "resize" or "marquee"), where the mouse went down and where each
 		-- selected control started.
 		local drag = nil
@@ -478,20 +493,191 @@
 			rendering = false
 		end
 
-		function PanelEditor.load(document)
-			PanelEditor.document = document
+		local function copyState(state)
+			local copy = {name = state.name, node = state.node, channel = state.channel, width = state.width,
+				height = state.height, controls = {}}
+			for i, control in ipairs(state.controls) do
+				local each = {x = control.x, y = control.y, width = control.width, height = control.height}
+				for _, field in ipairs(fields) do
+					each[field] = control[field]
+				end
+				copy.controls[i] = each
+			end
+			return copy
+		end
+
+		local function sameState(a, b)
+			if a.name ~= b.name or a.node ~= b.node or a.channel ~= b.channel or a.width ~= b.width or
+				a.height ~= b.height or #a.controls ~= #b.controls then
+				return false
+			end
+			for i, first in ipairs(a.controls) do
+				local second = b.controls[i]
+				if first.x ~= second.x or first.y ~= second.y or first.width ~= second.width or
+					first.height ~= second.height then
+					return false
+				end
+				for _, field in ipairs(fields) do
+					if first[field] ~= second[field] then
+						return false
+					end
+				end
+			end
+			return true
+		end
+
+		-- The current panel as the window shows it, with the fields typed and the controls' places.
+		local function snapshotState(document)
+			collect(document)
+			local state = {name = value(document, "#panel-name"), node = value(document, "#panel-node"),
+				channel = value(document, "#panel-channel"), width = value(document, "#panel-width"),
+				height = value(document, "#panel-height"), controls = {}}
+			for _, control in ipairs(controls) do
+				if not control.removed then
+					local each = {x = control.x, y = control.y, width = control.width, height = control.height}
+					for _, field in ipairs(fields) do
+						each[field] = control[field]
+					end
+					state.controls[#state.controls + 1] = each
+				end
+			end
+			return state
+		end
+
+		local function saveCurrent(document)
+			if currentKey ~= nil and working[currentKey] ~= nil then
+				working[currentKey].state = snapshotState(document)
+			end
+		end
+
+		-- A saved panel as the window edits it. A control the panel doesn't place (a panel made before places
+		-- were a thing) gets one, one after the other in rows, instead of lying on top of the others in the
+		-- corner.
+		local function buildState(document, panel)
+			local state = {name = panel.name, node = panel.node or "", channel = tostring(panel.channel or 1),
+				width = tostring(panel.width or generalSize[1]),
+				height = tostring(panel.height or generalSize[2]), controls = {}}
+			local rowX, rowY, rowHeight = 8, 8, 0
+			for i, control in ipairs(panel.controls) do
+				local each = {x = tonumber(control.x), y = tonumber(control.y), width = tonumber(control.width),
+					height = tonumber(control.height)}
+				for _, field in ipairs(fields) do
+					each[field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
+						field == "max" and 127 or field == "controller" and 0 or ""))
+				end
+				each.assigned = "0"
+				for p, parameter in ipairs(parameters) do
+					if parameter.parameter == control.parameter and parameter.node == (control.node or "") then
+						each.assigned = tostring(p)
+					end
+				end
+				if each.x == nil or each.y == nil then
+					local w, h = sizeOf(document, each)
+					if rowX + w > panelWidth(document) - 8 then
+						rowX = 8
+						rowY = rowY + rowHeight + 8
+						rowHeight = 0
+					end
+					each.x, each.y = rowX, rowY
+					rowX = rowX + w + 8
+					rowHeight = math.max(rowHeight, h)
+				end
+				state.controls[i] = each
+			end
+			return state
+		end
+
+		-- All Templates lists every panel of the device, each with its node when it has one; an edited panel
+		-- shows by its working name.
+		local function fillTemplates(document)
+			templateNames = {}
+			local templateSelect = document:GetElementById("panel-template")
+			Element.As.ElementFormControlSelect(templateSelect):RemoveAll()
+			local templateOptions, templateSelection = {}, 1
+			for i, candidate in ipairs(device(document) and device(document).panels or {}) do
+				templateNames[i] = candidate.name
+				local shown = working[candidate.name] and working[candidate.name].state or candidate
+				local node = shown.node or ""
+				local label = (node ~= "" and node .. " / " or "") .. shown.name
+				if candidate.name == currentKey then
+					templateSelection = i
+				end
+				templateOptions[i] = '<option value="' .. i .. '"' ..
+					(candidate.name == currentKey and " selected" or "") .. ' data-i18n-user="">' ..
+					escape(label) .. "</option>"
+			end
+			templateSelect.inner_rml = table.concat(templateOptions)
+			Element.As.ElementFormControlSelect(templateSelect).selection = templateSelection
+		end
+
+		local function showPanel(document, key)
 			local panel
 			for _, candidate in ipairs(device(document) and device(document).panels or {}) do
-				panel = panel or (candidate.name == document:GetAttribute("panel") and candidate or nil)
+				if candidate.name == key then
+					panel = candidate
+				end
+			end
+			local entry = working[key]
+			if entry == nil then
+				if panel == nil then
+					report(document, translate("panelEditor.noPanel"))
+					return
+				end
+				document:GetElementById("panel-width"):SetAttribute("value", tostring(panel.width or generalSize[1]))
+				document:GetElementById("panel-height"):SetAttribute("value", tostring(panel.height or generalSize[2]))
+				local state = buildState(document, panel)
+				entry = {state = state, pristine = copyState(state)}
+				working[key] = entry
+			end
+			currentKey = key
+			document:SetAttribute("panel", key)
+			local state = entry.state
+			loading = true
+			document:GetElementById("panel-name"):SetAttribute("value", state.name)
+			document:GetElementById("panel-channel"):SetAttribute("value", state.channel)
+			document:GetElementById("panel-width"):SetAttribute("value", state.width)
+			document:GetElementById("panel-height"):SetAttribute("value", state.height)
+			-- The node the panel belongs to: the device itself, or one of its nodes.
+			local nodeSelect = document:GetElementById("panel-node")
+			Element.As.ElementFormControlSelect(nodeSelect):RemoveAll()
+			local nodeOptions = {'<option value=""' .. ((state.node or "") == "" and " selected" or "") ..
+				' data-i18n-user="">' .. escape(document:GetAttribute("device")) .. "</option>"}
+			for _, node in ipairs(device(document) and device(document).nodes or {}) do
+				if node.path ~= "" then
+					nodeOptions[#nodeOptions + 1] = '<option value="' .. escape(node.path) .. '"' ..
+						((state.node or "") == node.path and " selected" or "") .. ' data-i18n-user="">' ..
+						escape(node.path) .. "</option>"
+				end
+			end
+			nodeSelect.inner_rml = table.concat(nodeOptions)
+			fillTemplates(document)
+			loading = false
+			controls = {}
+			for i, control in ipairs(state.controls) do
+				local each = {x = control.x, y = control.y, width = control.width, height = control.height}
+				for _, field in ipairs(fields) do
+					each[field] = control[field]
+				end
+				controls[i] = each
+			end
+			selected = {}
+			render(document)
+		end
+
+		function PanelEditor.load(document)
+			PanelEditor.document = document
+			working = {}
+			currentKey = nil
+			local panel
+			for _, candidate in ipairs(device(document) and device(document).panels or {}) do
+				if candidate.name == document:GetAttribute("panel") then
+					panel = candidate
+				end
 			end
 			if panel == nil then
 				report(document, translate("panelEditor.noPanel"))
 				return
 			end
-			document:GetElementById("panel-name"):SetAttribute("value", panel.name)
-			document:GetElementById("panel-channel"):SetAttribute("value", tostring(panel.channel or 1))
-			document:GetElementById("panel-width"):SetAttribute("value", tostring(panel.width or generalSize[1]))
-			document:GetElementById("panel-height"):SetAttribute("value", tostring(panel.height or generalSize[2]))
 			local options = {}
 			for i, kind in ipairs(kinds) do
 				options[i] = '<option value="' .. kind .. '"' .. (i == 1 and " selected" or "") .. ">" ..
@@ -500,49 +686,38 @@
 			document:GetElementById("new-control-kind").inner_rml = table.concat(options)
 			parameters = {}
 			local nodes = {}
-			for _, node in ipairs(device(document).nodes or {}) do
+			local dev = device(document) or {}
+			for _, node in ipairs(dev.nodes or {}) do
 				nodes[node.path] = node
 			end
-			for _, node in ipairs(device(document).nodes or {}) do
+			for _, node in ipairs(dev.nodes or {}) do
 				for _, parameter in ipairs((nodes[node.sameAs] or node).parameters or {}) do
 					parameters[#parameters + 1] = {node = node.path, parameter = parameter.name}
 				end
 			end
-			controls = {}
-			selected = {}
-			-- A control the panel doesn't place (a panel made before places were a thing) gets one, one
-			-- after the other in rows, instead of lying on top of the others in the corner.
-			local rowX, rowY, rowHeight = 8, 8, 0
-			for i, control in ipairs(panel.controls) do
-				controls[i] = {x = tonumber(control.x), y = tonumber(control.y), width = tonumber(control.width),
-					height = tonumber(control.height)}
-				for _, field in ipairs(fields) do
-					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
-						field == "max" and 127 or field == "controller" and 0 or ""))
-				end
-				controls[i].assigned = "0"
-				for p, each in ipairs(parameters) do
-					if each.parameter == control.parameter and each.node == (control.node or "") then
-						controls[i].assigned = tostring(p)
-					end
-				end
-				if controls[i].x == nil or controls[i].y == nil then
-					local w, h = sizeOf(document, controls[i])
-					if rowX + w > panelWidth(document) - 8 then
-						rowX = 8
-						rowY = rowY + rowHeight + 8
-						rowHeight = 0
-					end
-					controls[i].x, controls[i].y = rowX, rowY
-					rowX = rowX + w + 8
-					rowHeight = math.max(rowHeight, h)
-				end
-			end
-			render(document)
+			showPanel(document, panel.name)
 		end
 
 		function PanelEditor.unload()
 			PanelEditor.document = nil
+			working = {}
+			currentKey = nil
+		end
+
+		-- A template chosen from All Templates: that panel opens in the window, keeping the edits of the panel
+		-- it shows and those of the one chosen since the window opened.
+		function PanelEditor.templateChanged(document)
+			if loading then
+				return
+			end
+			local select = document:GetElementById("panel-template")
+			local index = tonumber(select:GetAttribute("value") or "0")
+			local name = templateNames[index]
+			if name == nil or name == currentKey then
+				return
+			end
+			saveCurrent(document)
+			showPanel(document, name)
 		end
 
 		-- A control's kind changed in its row: the row's kind-dependent fields are drawn again (a background
@@ -1137,8 +1312,6 @@
 		end
 
 		function PanelEditor.apply(document)
-			collect(document)
-			local list = {}
 			local function number(text, optional)
 				local parsed = tonumber(text)
 				if parsed == nil and (text ~= "" or not optional) or parsed ~= nil and parsed % 1 ~= 0 then
@@ -1150,9 +1323,16 @@
 			local function whole(value)
 				return math.floor(value)
 			end
+			saveCurrent(document)
+			local replaced, present = {}, {}
 			local ok, result = pcall(function()
-				for _, control in ipairs(controls) do
-					if not control.removed then
+				local current = device(document)
+				if current == nil then
+					error(translate("panelEditor.noPanel"), 0)
+				end
+				local function panelFromState(state)
+					local list = {}
+					for _, control in ipairs(state.controls) do
 						local entry = {name = control.name, kind = control.kind}
 						if control.kind == "background" then
 							if control.color ~= nil and control.color ~= "" then
@@ -1174,30 +1354,46 @@
 						if control.height ~= nil then entry.height = whole(control.height) end
 						list[#list + 1] = entry
 					end
-				end
-				local current = device(document)
-				if current == nil then
-					error(translate("panelEditor.noPanel"), 0)
+					local node = (state.node or "") ~= "" and state.node or nil
+					return {name = state.name, node = node, channel = number(state.channel, true),
+						width = number(state.width), height = number(state.height), controls = list}
 				end
 				local panels = {}
-				local found = false
 				for i, panel in ipairs(current.panels or {}) do
+					present[panel.name] = true
 					panels[i] = panel
-					if panel.name == document:GetAttribute("panel") then
-						found = true
-						panels[i] = {name = value(document, "#panel-name"), channel = number(value(document, "#panel-channel"),
-							true), width = number(value(document, "#panel-width")), height = number(value(document, "#panel-height")),
-							controls = list}
+					local entry = working[panel.name]
+					if entry ~= nil and not sameState(entry.state, entry.pristine) then
+						panels[i] = panelFromState(entry.state)
+						replaced[panel.name] = true
 					end
 				end
-				if not found then
+				if currentKey == nil or not present[currentKey] then
 					error(translate("panelEditor.noPanel"), 0)
+				end
+				for key, entry in pairs(working) do
+					if not present[key] and not sameState(entry.state, entry.pristine) then
+						error(translate("panelEditor.noPanel"), 0)
+					end
 				end
 				return gnubase.midiDevice.set{name = document:GetAttribute("device"), banks = current.banks,
 					panels = panels}
 			end)
 			if ok then
-				document:SetAttribute("panel", value(document, "#panel-name"))
+				local currentName = working[currentKey].state.name
+				local updated = {}
+				for key, entry in pairs(working) do
+					if present[key] then
+						local newKey = replaced[key] and entry.state.name or key
+						updated[newKey] = {state = entry.state, pristine = copyState(entry.state)}
+					end
+				end
+				working = updated
+				currentKey = currentName
+				document:SetAttribute("panel", currentKey)
+				loading = true
+				fillTemplates(document)
+				loading = false
 				report(document, "")
 			else
 				report(document, result, result ~= translate("panelEditor.numberInvalid") and
@@ -1218,6 +1414,8 @@
 			<span data-i18n="panelEditor.channel">MIDI Channel</span>
 			<input type="text" class="text" id="panel-channel" title="MIDI Channel"
 				data-i18n-title="panelEditor.channel"/>
+			<span data-i18n="panelEditor.node">Node</span>
+			<select id="panel-node" title="Node" data-i18n-title="panelEditor.node"/>
 			<span data-i18n="panelEditor.width">Width</span>
 			<input type="text" class="text" id="panel-width" title="Width" data-i18n-title="panelEditor.width"
 				onchange="PanelEditor.sizeChanged(document, event)" onblur="PanelEditor.sizeChanged(document, event)"/>
@@ -1244,6 +1442,11 @@
 			<div id="panel-stage" class="panel" data-i18n-title="panelEditor.editArea"
 				onmousedown="PanelEditor.down(document, event)" ondblclick="PanelEditor.openAssignment(document, event)"
 				contextmenu="edit-area-menu"/>
+		</div>
+		<div class="row">
+			<span data-i18n="panelEditor.templates">All Templates</span>
+			<select id="panel-template" title="All Templates" data-i18n-title="panelEditor.templates"
+				onchange="PanelEditor.templateChanged(document)"/>
 		</div>
 		<div class="row control-head">
 			<span class="control-name" data-i18n="common.name">Name</span>

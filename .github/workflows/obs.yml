@@ -21,4 +21,4 @@ jobs:
           TOKEN: ${{ secrets.OBS_RUNSERVICE_TOKEN }}
         run: >-
           curl -sS --fail-with-body -X POST -H "Authorization: Token $TOKEN"
-          "https://api.opensuse.org/trigger/runservice?project=home:Kuhbeat&package=kuhbeat"
+          "https://api.opensuse.org/trigger/runservice?project=home:CharlieStonemountain:kuhbeat&package=kuhbeat"

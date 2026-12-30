@@ -2758,96 +2758,117 @@ TEST_CASE("a Ctrl drag of the audio part editor along its event's lane moves not
 	CHECK(f.event(f.second).at("lane") == 0);
 }
 
-// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole dp
-// its top row may read as the lane above, and its last row is next to the display's next lane: a press on either is on
-// the event's lane all the same, and the drag goes from there (#1226).
-TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the event's lane", "[ui]")
+namespace
 {
-	const std::string edge = GENERATE("bottom", "bottom, dragged a pixel up", "top");
-	const bool ctrl = GENERATE(false, true);
-	const double scale = GENERATE(1.0, 1.2);
-	CAPTURE(edge, ctrl, scale);
-	Fixture f;
-	// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
-	int lane = 1;
-	f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
-	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
-	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
-	f.open();
-	// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
-	// lanes at the larger scale.
-	if (f.elements("#menu-bar.hidden").empty())
-		f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
-	REQUIRE(f.app.waitUntil(
-		[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
-	f.settle();
-	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
-	// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM tool
-	// rounds it.
-	const auto row = [&]
+	// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole
+	// dp its top row may read as the lane above, and its last row is next to the display's next lane: a press on either
+	// is on the event's lane all the same, and the drag goes from there (#1226).
+	void moveFromEdge(const std::string& edge)
 	{
-		Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
-		REQUIRE(shown != nullptr);
-		const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
-		const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
-		return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
-	};
-	if (edge == "top" && scale != 1.0)
-	{
-		// The lane a row reads as by the editor's rule for the mouse, in float as it has it (AudioPartEditor::at()).
-		Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
-		REQUIRE(display != nullptr);
-		// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
-		// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
-		const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
-		display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
-		f.app.shell().step(std::chrono::milliseconds(0));
-		const auto readAs = [&](int y)
+		const bool ctrl = GENERATE(false, true);
+		const double scale = GENERATE(1.0, 1.2);
+		CAPTURE(edge, ctrl, scale);
+		Fixture f;
+		// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
+		int lane = 1;
+		f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
+		const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
+		f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+		f.open();
+		// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
+		// lanes at the larger scale.
+		if (f.elements("#menu-bar.hidden").empty())
+			f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
+		REQUIRE(f.app.waitUntil(
+			[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
+		f.settle();
+		const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
+		// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM
+		// tool rounds it.
+		const auto row = [&]
 		{
-			const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
-				f.context().GetDensityIndependentPixelRatio();
-			return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
+			REQUIRE(shown != nullptr);
+			const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+			const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
+			return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
 		};
-		// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its number
-		// add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top row as the
-		// lane above: the event goes onto such a lane.
-		while (readAs(row()) == lane && lane < 5)
+		if (edge == "top" && scale != 1.0)
 		{
-			f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
-			f.settle();
+			// The lane a row reads as by the editor's rule for the mouse, in float as it has it
+			// (AudioPartEditor::at()).
+			Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
+			REQUIRE(display != nullptr);
+			// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
+			// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
+			const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+			display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
+			f.app.shell().step(std::chrono::milliseconds(0));
+			const auto readAs = [&](int y)
+			{
+				const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
+					f.context().GetDensityIndependentPixelRatio();
+				return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			};
+			// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its
+			// number add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top
+			// row as the lane above: the event goes onto such a lane.
+			while (readAs(row()) == lane && lane < 5)
+			{
+				f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
+				f.settle();
+			}
+			REQUIRE(readAs(row()) == lane - 1);
 		}
-		REQUIRE(readAs(row()) == lane - 1);
+		const int pressed = row();
+		const auto onRow = [&](double seconds, int y)
+		{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
+		f.press(onRow(0.25, pressed), modifiers);
+		const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		if (!ctrl)
+			CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
+		// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event
+		// there.
+		const int beyond = edge == "top" ? lane - 1 : lane + 1;
+		f.moveTo(f.at(0.77, beyond), modifiers);
+		CHECK(f.onLane(f.first, beyond));
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		const size_t before = f.steps();
+		f.release(modifiers);
+		if (ctrl)
+		{
+			// Along the lane, a Ctrl drag moves nothing.
+			CHECK(f.steps() == before);
+			CHECK(f.event(f.first).at("position") == 0);
+		}
+		else
+		{
+			REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+			CHECK(f.event(f.first).at("position") == g_second / 2);
+		}
+		CHECK(f.event(f.first).at("lane") == lane);
+		f.settle();
 	}
-	const int pressed = row();
-	const auto onRow = [&](double seconds, int y)
-	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
-	f.press(onRow(0.25, pressed), modifiers);
-	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	if (!ctrl)
-		CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
-	// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event there.
-	const int beyond = edge == "top" ? lane - 1 : lane + 1;
-	f.moveTo(f.at(0.77, beyond), modifiers);
-	CHECK(f.onLane(f.first, beyond));
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	const size_t before = f.steps();
-	f.release(modifiers);
-	if (ctrl)
-	{
-		// Along the lane, a Ctrl drag moves nothing.
-		CHECK(f.steps() == before);
-		CHECK(f.event(f.first).at("position") == 0);
-	}
-	else
-	{
-		REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
-		CHECK(f.event(f.first).at("position") == g_second / 2);
-	}
-	CHECK(f.event(f.first).at("lane") == lane);
-	f.settle();
+}
+
+// A test for each edge, as each starts the app four times: together they took a sanitizer build five minutes.
+TEST_CASE("a move of the audio part editor pressed on its event's bottom edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("bottom");
+}
+
+TEST_CASE(
+	"a move of the audio part editor pressed on its event's bottom edge and dragged a pixel up keeps the lane", "[ui]")
+{
+	moveFromEdge("bottom, dragged a pixel up");
+}
+
+TEST_CASE("a move of the audio part editor pressed on its event's top edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("top");
 }
 
 // Until the editor shows the engine's answer to a move, the moved events' elements stay where the move took them: a
@@ -3358,7 +3379,7 @@ TEST_CASE("a right click in the audio part editor's display opens the toolbox, b
 	CHECK(!toolbox());
 	rightClick(f.at(0.25, 0), {"shift"});
 	REQUIRE(toolbox());
-	CHECK(f.elements("#ape-toolbox > menuitem").size() == 10);
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 12);
 	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
 	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
 	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
@@ -4915,23 +4936,164 @@ TEST_CASE("the audio part editor disables the tools it doesn't have", "[ui]")
 	REQUIRE(window != nullptr);
 	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
 	REQUIRE(zone != nullptr);
-	for (const char* command :
-		{"tool.objectSelection", "tool.rangeSelection", "tool.draw", "tool.erase", "tool.split", "tool.glue",
-			"tool.mute", "tool.zoom", "tool.play", "tool.previous", "tool.next", "tool.combineSelectionTools"})
+	for (const char* command : {"tool.objectSelection", "tool.rangeSelection", "tool.comp", "tool.draw", "tool.erase",
+			 "tool.split", "tool.glue", "tool.mute", "tool.zoom", "tool.play", "tool.timeWarp", "tool.previous",
+			 "tool.next", "tool.combineSelectionTools"})
 	{
 		INFO(command);
 		CHECK(f.app.keys().canRun(command, *window, zone));
 	}
-	// Comp, Line, Time Warp and Color aren't tools of this editor (p. 694), so their commands are disabled here.
-	for (const char* command : {"tool.comp", "tool.line", "tool.timeWarp", "tool.color"})
+	// Line and Color aren't tools of this editor (p. 694), so their commands are disabled here.
+	for (const char* command : {"tool.line", "tool.color"})
 	{
 		INFO(command);
 		CHECK(!f.app.keys().canRun(command, *window, zone));
 	}
 	const ui::AudioPartTool before = f.audioPartEditor()->tool();
-	f.app.keys().run("tool.comp", Json::object(), *window, zone);
+	f.app.keys().run("tool.line", Json::object(), *window, zone);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.audioPartEditor()->tool() == before);
+}
+
+TEST_CASE("the audio part editor's comp tool brings takes to the front and comps a range in the part", "[ui]")
+{
+	Fixture f;
+	const uint64_t take = f.app
+							  .call("audioEvent.add",
+								  {{"track", f.track}, {"clip", f.clip}, {"position", 0}, {"offset", g_second},
+									  {"length", g_second / 2}, {"lane", 1}, {"part", f.part}})
+							  .at("event")
+							  .at("id")
+							  .get<uint64_t>();
+	f.open();
+	f.tool("comp");
+	CHECK(f.has(".ape-tool[ape-tool=comp]", "checked"));
+	// A click brings the take pressed to the front.
+	f.click(of(eventSelector(take)));
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front").get<uint64_t>() > 0; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "To Front");
+
+	// A drag on a lane comps its range: the part's takes split there and the lane's take comes to the front.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front") == 0; }));
+	const size_t positionBefore = f.app.call("history.get").at("position").get<size_t>();
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 5; }));
+	CHECK(f.app.call("history.get").at("position").get<size_t>() == positionBefore + 1);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Comp");
+	CHECK(f.app.call("project.get").at("audioParts").size() == 1);
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.event(f.first).at("length") == g_second / 4);
+	Json piece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			piece = each;
+	REQUIRE(piece.is_object());
+	CHECK(piece.at("length") == g_second / 4);
+	CHECK(piece.at("front").get<uint64_t>() > 0);
+	CHECK(piece.at("part") == f.part);
+
+	// One undo step takes the comp back, the part staying whole.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.event(f.first).at("length") == g_second / 2);
+	CHECK(f.event(f.first).at("position") == 0);
+
+	// With Snap on, the rectangle's moving edge snaps too: released off the grid, it ends where the split lands.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.33, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	const Json display = f.box(".ape-display");
+	const Json rectangle = f.box(".ape-rectangle");
+	const double edge =
+		(rectangle.at("x").get<double>() + rectangle.at("width").get<double>() - display.at("x").get<double>()) /
+		display.at("width").get<double>() * 2.0;
+	CHECK(std::abs(edge - 0.375) <= 2.0 * (2.0 / display.at("width").get<double>()));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 7; }));
+	Json snappedPiece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			snappedPiece = each;
+	REQUIRE(snappedPiece.is_object());
+	CHECK(snappedPiece.at("position").get<double>() + snappedPiece.at("length").get<double>() == g_second * 3 / 8);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+
+	// Escape ends a comp drag without its effect.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.events().size() == 3);
+}
+
+TEST_CASE("the audio part editor's time warp tool warps the grid and adds warp markers by its modes", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	f.open();
+	f.tool("timeWarp");
+	CHECK(f.has(".ape-tool[ape-tool=timeWarp]", "checked"));
+	const std::string button = ".ape-tool[ape-tool=timeWarp]";
+	CHECK(f.elements(button).at(0).at("attributes").at("menu") == "ape-time-warp-menu-window");
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGrid]", "checked"); }));
+
+	// Warp Grid: the musical position pressed plays where the mouse is released, in one undo step.
+	f.drag(f.at(1.0, 0), f.at(1.5, 0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() < 90.0; }));
+	CHECK(std::abs(f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() - 80.0) < 1.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Time Warp");
+	CHECK(f.ran("tempo.warp").at(0).at("parameters").at("follow") == false);
+
+	// A click warps nothing.
+	const size_t afterWarp = f.steps();
+	f.click(f.at(0.625, 0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == afterWarp);
+
+	// The button opens the modes on a second click; Warp Grid (musical events follow) sends follow.
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-warp-mode=warpGridFollow]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=warpGridFollow]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGridFollow]", "checked"); }));
+	f.drag(f.at(0.25, 0), f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("tempo.warp").size() == 2; }));
+	CHECK(f.ran("tempo.warp").at(1).at("parameters").at("follow") == true);
+
+	// Free Warp: a drag on an audio event inserts a warp marker on its clip.
+	f.click(of(button));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements("menuitem[ape-warp-mode=freeWarp]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=freeWarp]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=freeWarp]", "checked"); }));
+	const uint64_t warpClip = f.event(f.first).at("clip").get<uint64_t>();
+	const auto markers = [&]
+	{
+		const Json clips = f.app.call("project.get").at("clips");
+		for (const Json& clip : clips)
+			if (clip.at("id") == warpClip)
+				return clip.at("warp").at("markers");
+		return Json::array();
+	};
+	f.drag(f.at(0.25, 0), f.at(0.375, 0));
+	REQUIRE(f.app.waitUntil([&] { return markers().size() == 1; }));
+	const Json marker = markers().at(0);
+	const double width = f.box(".ape-display").at("width").get<double>();
+	const double tolerance = 4.0 * (2.0 / width) * g_second;
+	CHECK(std::abs(marker.at("position").get<double>() - 12000.0) <= tolerance);
+	CHECK(std::abs(marker.at("target").get<double>() - 18000.0) <= tolerance);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Insert warp marker");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return markers().empty(); }));
 }
 
 TEST_CASE("the audio part editor's draw tool adds and moves volume curve points and draws a curve", "[ui]")

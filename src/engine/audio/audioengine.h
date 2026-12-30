@@ -5,6 +5,7 @@
 #include "engine/audio/automation.h"
 #include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/audio/headtracking.h"
 #include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
@@ -437,13 +438,6 @@ namespace gnubase::engine
 		// block, then each sequencer's instrument channel (MidiSequencer::playOn). A program carries the releases of
 		// the programs before it until the audio thread started one of them, as it may skip programs that follow each
 		// other quickly.
-		// A track's input transformer and the rules it applies; no processor for none.
-		struct InputTransform
-		{
-			std::shared_ptr<processors::InputTransformerProcessor> processor;
-			std::vector<midi::LogicalRules> rules;
-		};
-
 		// A MIDI channel or the MIDI click on a MIDI output port (Program::midiOutputs, Program::portReleases).
 		struct PortOutput
 		{
@@ -485,7 +479,8 @@ namespace gnubase::engine
 			std::map<ObjectId, uint32_t> faderDelays;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
-			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
+			std::vector<ExternalEffect*> externalSlots; // the external effects in the graph's slots, in node order
+			std::vector<ExternalInstrument*> externalInstruments; // the external instruments the tracks play
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			time::SignatureMap signatures;                // the project's, for Ableton Link's bars
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
@@ -502,8 +497,6 @@ namespace gnubase::engine
 			// Per chord pads player, per sequencer: 1 if it plays that player's notes (#1089).
 			std::array<std::vector<uint8_t>, ChordPadKeys::g_maxPlayers> padThru;
 			ChordPadKeys chordPadKeys; // what MIDI inputs' notes on the chord pads' remote keys play
-			// Per sequencer, its input transformer, which changes its input after the MIDI thru.
-			std::vector<InputTransform> inputTransformers;
 			// Per sequencer, the track whose MIDI input's controllers go to an automation track while it records and
 			// writes automation, and which controllers (CC Automation Setup, reference manual p. 1184).
 			struct ControllerInput
@@ -513,7 +506,15 @@ namespace gnubase::engine
 				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
-			MidiTap::Instruments instruments;                       // for midi.capture
+			MidiTap::Instruments instruments;
+			// Channels whose chains run ahead on the prefetch threads (#3209): the audio thread must not touch their
+			// sequencers or instruments, which the prefetch threads process.
+			std::set<ObjectId> aheadChannels;
+			// The sequencers the audio thread may read after the graph for MIDI recording: those of tracks that
+			// don't run ahead, as only they can record input; the same for midi.capture, with each instrument's
+			// played events, from its prefetched chain or its own buffer.
+			MidiTap::Sequencers recordingSequencers;
+			MidiTap::Played capturedInstruments;
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			std::vector<std::shared_ptr<SoundTap>> soundTaps;       // drum sounds' held notes on other instruments
@@ -873,17 +874,26 @@ namespace gnubase::engine
 		// External effects (#1867, externaleffects.cpp).
 		void registerExternalEffectCommands(Engine& engine);
 		Json externalEffects() const; // externalEffect.list
+		// External instruments (#1867, externalinstruments.cpp).
+		void registerExternalInstrumentCommands(Engine& engine);
+		Json externalInstruments() const; // externalInstrument.list
 		// The open device's input and output latency, in frames.
 		uint32_t deviceRoundTrip() const;
 		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
 		// isn't set up, or in a private render.
 		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// The same for an external instrument: its return channels and latency; none for another plugin, for one that
+		// isn't set up, or in a private render.
+		std::shared_ptr<const ExternalInstrumentSetup> externalInstrumentSetup(const std::string& plugin) const;
 		// Command thread: an offline render has no hardware, so this fails if rendering one of objects from point would
-		// leave out an active external effect that isn't bypassed. project, its JSON, names the slot (mixdown.cpp).
+		// leave out an active external effect that isn't bypassed or an active external instrument. project, its JSON,
+		// names the slot (mixdown.cpp).
 		void requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
 			const std::vector<ObjectId>& objects, const std::string& point) const;
 		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
 		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
+		// The external instruments the instrument tracks play, with their gains, after attachMidi.
+		std::vector<ExternalInstrument*> externalInstrumentSlots() const;
 		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.
 		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
 		void abortMeasurement(); // while the device stands
@@ -1146,7 +1156,9 @@ namespace gnubase::engine
 		std::map<std::string, std::string> m_deviceOutputs;
 		std::map<std::string, std::string> deviceOutputs() const;
 		Json m_externalEffects = Json::object(); // the user setting audio.externalEffects, as the newest program has it
-		uint32_t m_externalRoundTrip = 0;        // deviceRoundTrip, as the newest program's external effects have it
+		Json m_externalInstruments =
+			Json::object();               // the user setting audio.externalInstruments, as the newest program has it
+		uint32_t m_externalRoundTrip = 0; // deviceRoundTrip, as the newest program's external hardware has it
 		// A delay measurement that runs (externalEffect.measureDelay): the audio thread lets go of it once it is done,
 		// and the command thread frees it with the next one.
 		std::shared_ptr<DelayMeasurement> m_measurementOwner;

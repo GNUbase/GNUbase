@@ -38,9 +38,11 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
 `audition.*` and `editor.set`; several commands go in one `history.transaction`.
 
 ```
-.audio-part-editor[tool=objectSelection|rangeSelection|draw|erase|split|glue|mute|play|scrub]
+.audio-part-editor[tool=objectSelection|rangeSelection|draw|erase|split|glue|mute|zoom|comp|scrub|timeWarp|play]
   .toolbar.audio-part-editor-toolbar
-    button.ape-tool[ape-tool]       the tools; .checked for the current one
+    button.ape-tool[ape-tool]       the tools; .checked for the current one; the Time Warp button opens
+                                    #ape-time-warp-menu-window or -lower with menuitem[ape-warp-mode=warpGrid|
+                                    warpGridFollow|freeWarp]
     button.ape-combine-selection    Combine Selection Tools; .checked while on
     button.ape-colors               Select Color for Selected Events; disabled without an editable selection
     button.ape-info-toggle          Show/Hide Info; .checked while the info line shows
@@ -92,41 +94,41 @@ snap by the project's snap settings, its snap type and its grid in use ([snap.md
 the mouse is.
 
 A gesture (a move or an audition) follows the drag events of an RmlUi drag element: the editable events with the object
-selection tool and the whole display with the play and scrub tools (`drag: drag` in the style sheet, by the `tool`
-attribute). Nothing else in the display is one, so that a finger pan scrolls it where a press starts no gesture. The
-gesture's mouseup in the editor's whole document or the drag element's dragend ends it, so it ends wherever the button
-goes up, also outside the window, with its effect there. A press anywhere in the document while one goes on, whose end
-never came, ends it without its effect: a move moves nothing, an audition stops, and the events show where they are
-again. A move keeps the press as a frame in the pressed event's clip, mapped through the clip's warp when it plays
-warped, whose definition tempo `project.get` reports ([warp.md](warp.md)), and takes the event to where that point is
-under the mouse, on the grid as it is now, and onto the lane under the mouse; the other selected events move by as much.
-So the pressed point stays under the mouse on both axes whatever else changes during the drag: the display's range (an
-event moved out of its part), the event itself (`event.move`, `event.set` with a `lane` or `event.resize` of its start
-from MCP or Lua; normal sizing moves the event's start and leaves its content where it is), the content in the event
-without its start (`event.resize` of its end with sizing that moves the contents, `audioEvent.set` with an `offset`: the
-event goes along by as much, so that the content pressed stays under the mouse) and both together (a move of the part,
-or its undo, which moves its events and the range; on a musical track a tempo change, which changes the events' time and
-the display's scale): the display shows what it showed and the event goes where the mouse is, not that much further. A
-command that moves the pressed event doesn't carry the move along, so the other selected events go back by as much as it
-moved it. A split of the pressed event goes on with the piece before the cut, which keeps the event's id, as if the
-pressed point were still in it. An event that plays another clip after a command (`audioEvent.set` with a `clip`, or
-flattening it into a new file) keeps the press where it was in the event. A drag with Ctrl that ends over the pressed
-event's own lane moves nothing and leaves the selection as it is: only a click with Ctrl adds the event or takes it out.
-The other selected events go by as many lanes as the pressed one, none above lane 0. A press on an event whose element
-still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and lane,
-also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps the
-element's time. The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a border
-a theme gives the display doesn't shift them. A press on an event's top pixel row, which at a scale whose pixels
+selection tool and the whole display with the comp, play, scrub and time warp tools (`drag: drag` in the style sheet, by
+the `tool` attribute). Nothing else in the display is one, so that a finger pan scrolls it where a press starts no
+gesture. The gesture's mouseup in the editor's whole document or the drag element's dragend ends it, so it ends wherever
+the button goes up, also outside the window, with its effect there. A press anywhere in the document while one goes on,
+whose end never came, ends it without its effect: a move moves nothing, an audition stops, and the events show where
+they are again. A move keeps the press as a frame in the pressed event's clip, mapped through the clip's warp when it
+plays warped, whose definition tempo `project.get` reports ([warp.md](warp.md)), and takes the event to where that point
+is under the mouse, on the grid as it is now, and onto the lane under the mouse; the other selected events move by as
+much. So the pressed point stays under the mouse on both axes whatever else changes during the drag: the display's range
+(an event moved out of its part), the event itself (`event.move`, `event.set` with a `lane` or `event.resize` of its
+start from MCP or Lua; normal sizing moves the event's start and leaves its content where it is), the content in the
+event without its start (`event.resize` of its end with sizing that moves the contents, `audioEvent.set` with an
+`offset`: the event goes along by as much, so that the content pressed stays under the mouse) and both together (a move
+of the part, or its undo, which moves its events and the range; on a musical track a tempo change, which changes the
+events' time and the display's scale): the display shows what it showed and the event goes where the mouse is, not that
+much further. A command that moves the pressed event doesn't carry the move along, so the other selected events go back
+by as much as it moved it. A split of the pressed event goes on with the piece before the cut, which keeps the event's
+id, as if the pressed point were still in it. An event that plays another clip after a command (`audioEvent.set` with a
+`clip`, or flattening it into a new file) keeps the press where it was in the event. A drag with Ctrl that ends over the
+pressed event's own lane moves nothing and leaves the selection as it is: only a click with Ctrl adds the event or takes
+it out. The other selected events go by as many lanes as the pressed one, none above lane 0. A press on an event whose
+element still shows a move the editor hasn't shown the engine's answer to goes from where the element shows, in time and
+lane, also when it ends before that answer: its preview and its own move start from there, and a drag with Ctrl keeps
+the element's time. The mouse is read in the display's padding box, where RmlUi places the lanes and the events, so a
+border a theme gives the display doesn't shift them. A press on an event's top pixel row, which at a scale whose pixels
 aren't whole dp may read as the lane above, counts as on the lane the event shows on: a drag along that row leaves the
-event there, with and without Ctrl. While a move drags, the events it moves show where it takes them, also after the editor shows the
-project again (as when the selection of the press comes back, or after a change of snap, which shows at once) and after
-the display is laid out again: a window that changes its size, a wheel scroll of the lanes and the scrollbar that a new
-lane brings change which time and lane are under the mouse, and the move is worked out again then, before the mouse
-moves; other changes of layout, as of a docking zone, wait for the mouse. The pressed event's element stays when the
-events are drawn again during the drag, as when a command adds one to the part: RmlUi drops a drag without a dragend
-when its element goes. A command that removes the pressed event, or takes its part out of the part editing mode, ends
-the move without its effect. A click shows its selection at once, and a view that comes before the engine has answered
-it, which may be older than it, leaves that selection as it is.
+event there, with and without Ctrl. While a move drags, the events it moves show where it takes them, also after the
+editor shows the project again (as when the selection of the press comes back, or after a change of snap, which shows at
+once) and after the display is laid out again: a window that changes its size, a wheel scroll of the lanes and the
+scrollbar that a new lane brings change which time and lane are under the mouse, and the move is worked out again then,
+before the mouse moves; other changes of layout, as of a docking zone, wait for the mouse. The pressed event's element
+stays when the events are drawn again during the drag, as when a command adds one to the part: RmlUi drops a drag
+without a dragend when its element goes. A command that removes the pressed event, or takes its part out of the part
+editing mode, ends the move without its effect. A click shows its selection at once, and a view that comes before the
+engine has answered it, which may be older than it, leaves that selection as it is.
 
 | Tool | Gesture | Reference |
 |---|---|---|
@@ -140,6 +142,8 @@ it, which may be older than it, leaves that selection as it is.
 | Range Selection | A drag makes the selection range from the snapped press to the snapped mouse across the lanes it passes, leaving no selection while it shows; a click makes a range of no length; another tool selects the editable events in it and ends the range | pp. 285-289, 699 |
 | Draw | A click on an audio event adds a volume curve point, a drag moves one, and a Ctrl (Cmd) drag draws a curve in place of the points between its ends; each release sends `audioEvent.setVolumeCurve`, one undo step | pp. 399-400, 694 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range, a drag zooms to its rectangle's time; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
+| Comp | A click brings the take to the front; a drag on a lane comps the range in the pressed event's part (or the active part), snapped, showing it as `.ape-rectangle` while dragging | pp. 228-229, 695; the drag is Kuhbeat's own addition |
+| Time Warp | Warp Grid: a drag makes the musical position pressed play where it is released, a click warps nothing; Warp Grid (musical events follow) follows; Free Warp: a drag on an event inserts a warp marker; the button's second click opens the modes | pp. 1465-1466, 695 |
 
 - **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
   activates one; its search field narrows them to those whose names contain the text in any case, hiding track
@@ -164,6 +168,18 @@ it, which may be older than it, leaves that selection as it is.
   own volume is kept when the drag goes sideways or up beyond the line's top, as in the project window (#683). The
   volume lines and the waveforms follow the drag, and the release sends one `audioEvent.setVolumeCurve` when the
   curve changed, one undo step.
+- **Comp** (p. 228, 695; the drag is Kuhbeat's own addition): a click with the Comp tool brings the take pressed to
+  the front (`event.toFront`); a drag on a lane comps the range, its edges snapped, in the pressed event's audio part,
+  or the active part when the press is on an empty lane (`event.comp` with the part): that part's takes split at the
+  range's edges and the lane's take comes to the front, while the part stays whole. `.ape-rectangle` shows the range
+  while dragging; Escape drops it.
+- **Time Warp** (pp. 1465-1466, 695): the toolbar's Time Warp button and the toolbox choose the tool; a second click
+  on the button opens its modes (`#ape-time-warp-menu-window` or `-lower`, and the root's `warp-mode`): Warp Grid,
+  Warp Grid (musical events follow) and Free Warp, checked as chosen. In Warp Grid a drag sends `tempo.warp` on
+  release from the snapped position pressed to the time released, with `follow` in the second mode; a click warps
+  nothing, and the project needs tempo track mode. In Free Warp a drag on an audio event inserts a warp marker with
+  `audioEvent.addWarpMarker` at the press that plays at the release. The commands `tool.comp` and `tool.timeWarp`
+  have no default keys and choose the tools with the editor's focus.
 - **Quantize** (p. 697): the toolbar's Quantize section is the project window's (`ui::QuantizePanel`,
   [audio-quantize.md](audio-quantize.md), ids `#ape-quantize-apply`, `-presets`, `-soft`, `-warp` and `-panel`): Apply
   Quantize, the Quantize Presets menu, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel. Apply runs
@@ -332,14 +348,14 @@ it, which may be older than it, leaves that selection as it is.
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on); the
-Comp, Line, Time Warp and Color tools (their commands are disabled in this editor); double-clicking an event or a gap
-to select its range (p. 285); the range's volume handle and range editing commands, and its fields on the info line
-(p. 286); the Draw tool's bend handle, point selection with Delete and nudge, rectangle and smart controls of the
-volume curve editor; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's
-selected events (it opens the crossfade of the project window's selection instead); the toolbar's context menu and the
-part display's context menu (the manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101:
-with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets. The waveforms follow a change of
-the window's size, not yet one of the lower zone's.
+Line and Color tools (their commands are disabled in this editor); double-clicking an event or a gap to select its
+range (p. 285); the range's volume handle and range editing commands, and its fields on the info line (p. 286); the
+Draw tool's bend handle, point selection with Delete and nudge, rectangle and smart controls of the volume curve
+editor; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's selected events
+(it opens the crossfade of the project window's selection instead); the toolbar's context menu and the part display's
+context menu (the manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool
+Standard Mode off; the editor has no vertical zoom) and zoom presets. The waveforms follow a change of the window's
+size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -477,6 +493,11 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
 - `tests/audioparteditor_ui_tests.cpp`: the Range Selection tool's drag making the range in the snapped range and its
   band over the lanes, no selection while it shows and the nudge commands changing no event, a click's range of no
   length, another tool selecting the events in the range and ending it, the selection tools combined in a lane's upper
-  and lower halves, and the tool keys; the Audition button playing a range; Comp, Line, Time Warp and Color disabled;
-  the Draw tool adding and moving a volume curve point, keeping its own volume when dragged sideways above the lane's
-  top, and drawing a curve with Ctrl, with the engine's curve and one undo step each.
+  and lower halves, and the tool keys; the Audition button playing a range; Line and Color disabled; the Draw tool
+  adding and moving a volume curve point, keeping its own volume when dragged sideways above the lane's top, and drawing
+  a curve with Ctrl, with the engine's curve and one undo step each.
+- `tests/audioparteditor_ui_tests.cpp`: the Comp tool bringing a take to the front on a click, comping a range in
+  the part drawn as the rectangle, splitting its takes, leaving the part whole, one undo step, Escape dropping a
+  drag, and its tool command; the Time Warp tool's modes menu and checked states, Warp Grid and Warp Grid (musical
+  events follow) warping the grid and a click warping nothing, Free Warp adding a warp marker to the event's clip,
+  undo, and its tool command.

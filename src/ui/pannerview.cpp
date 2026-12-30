@@ -1458,8 +1458,7 @@ namespace gnubase::ui
 		Json surround = Json::object();
 		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
-				surround[engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key] =
-					info.defaultValue;
+				surround[engine::findSurroundField(info.id)->key] = info.defaultValue;
 		const engine::SurroundPan defaults;
 		Json zones = Json::array();
 		for (const engine::ObjectZone zone : g_zones)

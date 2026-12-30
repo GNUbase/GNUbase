@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "testutils/commandholds.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -222,6 +223,20 @@ namespace gnubase::test
 		patient.realtimeMinimum = patient.offline;
 		patient.realtimeMaximum = patient.offline;
 		engine.pluginHosts().setDeadlines(patient);
+	}
+
+	void whileCommandsHeld(engine::Engine& engine, const std::function<void()>& during)
+	{
+		// The command keeps the holds alive while it waits in them, also when during fails.
+		const auto holds = std::make_shared<CommandHolds>();
+		engine.registerCommand({"test.holdCommands", 1, "Waits for the test to release it.",
+								   engine::CommandInfo{}.parameters, engine::Json::object(), false},
+			[holds](engine::CommandContext&) { return holds->hold(); });
+		engine::Client holder(engine, "holder");
+		const ReleaseHolds releaseHolds{*holds};
+		holder.send("test.holdCommands");
+		REQUIRE(holds->waitEntered(1));
+		during();
 	}
 
 	engine::Json whileHeld(engine::Engine& engine, engine::Client& client, const std::string& command,

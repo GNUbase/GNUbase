@@ -90,7 +90,10 @@ through the DIFAT in the header and in DIFAT sectors, the mini FAT for the strea
 directory with its storages' names, classes, streams and sibling and child links. Every sector id a chain names is
 checked against the file's size, and a chain that loops (it can't be longer than the table it runs in) or leads out of
 the file is refused; the root's chain of whole sectors, which holds the mini stream, is read once when the file opens.
-The directory's sibling and child links are walked remembering the entries seen, so links that form a ring end the
+Every directory entry's sibling and child links are checked when the file opens, those of unused entries too, as a
+link of an entry in use may lead to one: a link is "no entry" or an entry of the directory, and a file with any other
+is refused ("a directory entry links beyond the directory", #3277). The walk for a storage's child skips a link that is
+no entry of the directory once more, and remembers the entries seen, so links that form a ring end the
 walk. A stream is read sector by sector, or mini sector by mini sector from the root's mini stream, so an embedded
 media file is copied to its target in pieces.
 
@@ -170,7 +173,9 @@ content, both tempo maps and undo, refusing a frozen track and a running or coun
 `importAllMedia`, `videoMarkers`, the undo step, and refusals (not an AAF file, a missing file, a video track, a missing
 media file, leaving nothing behind). It also reads `tests/data/pyaaf2-mix.aaf` (made with pyaaf2), which has two tracks,
 an embedded and a referenced media file, a gain with a curve, a dissolve and a 30 fps timecode, and checks the container
-itself: a stream of many sectors read back whole, and a directory whose links form a ring, which the walk ends. The
+itself: a stream of many sectors read back whole, a directory whose links form a ring, which the walk ends, and
+directories with a link that leads out of them or is negative, in an unused entry that the root leads to and in an
+entry in use, which the open and `aafFile.tracks` refuse. The
 export's tests import what it wrote, check that every weak reference names a definition the file has, and on Windows
 open the whole container with the system's own reader. An exported file that another application can't read is a bug to
 report with the file.

@@ -112,9 +112,10 @@ namespace gnubase::ui
 
 	// The choices of a drum sound's Output pop-up (p. 1238): Default for the track's output, the instrument tracks
 	// by their channel as a decimal id, as the Output Routing chooser lists them, and the MIDI output ports as
-	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable.
-	widgets::Options soundOutputChoices(
-		const engine::Json& project, const engine::Json& ports, const std::string& selected);
+	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable. The fixed
+	// entries take their text from strings.
+	widgets::Options soundOutputChoices(const engine::Json& project, const engine::Json& ports,
+		const std::string& selected, const StringTable& strings);
 
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
@@ -160,8 +161,9 @@ namespace gnubase::ui
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
-		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name.
-		std::function<void(const std::string& device)> openDevicePanel;
+		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name and the
+		// panel to show (empty for the one its window shows now).
+		std::function<void(const std::string& device, const std::string& panel)> openDevicePanel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
@@ -652,10 +654,10 @@ namespace gnubase::ui
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
 		std::map<std::string, std::unique_ptr<ModulatorMenu>> m_modulatorMenus; // by the context menu they are in
-		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
 			{
 				if (m_actions.openDevicePanel)
-					m_actions.openDevicePanel(device);
+					m_actions.openDevicePanel(device, panel);
 			}};
 	};
 

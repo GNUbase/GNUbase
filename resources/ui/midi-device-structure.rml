@@ -837,6 +837,12 @@
 			local renamed = {}
 			eachNode(function(node, path) renamed[node.saved or 0] = path end)
 			for _, panel in ipairs(device.panels or {}) do
+				if panel.node ~= nil then
+					panel.node = renamed[panel.node] or panel.node
+					if panel.node == "" then
+						panel.node = nil
+					end
+				end
 				for _, control in ipairs(panel.controls) do
 					local place = control.parameter and places[(control.node or "") .. "\n" .. control.parameter]
 					if place then

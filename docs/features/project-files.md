@@ -26,6 +26,14 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its CRC-32 isn't read again while it keeps its size and write time (#1827): the CRC-32s are kept in memory, so the
   first load after a start reads the files once more. `media.cleanup` lists and removes the numbered files and others
   that nothing uses any more ([pool.md](pool.md)).
+  Nothing is extracted outside that folder (#3277): an embedded file's name must be a plain relative path, so one that
+  is empty, starts with `..` or has a root is refused as "unsafe media path", a root directory without a drive
+  included (`/Users/x` or `\Users\x`, which Windows doesn't count as absolute and would put on the folder's drive).
+  Before anything is looked at or written, `Importer::resolvedPath` also checks that the normalized target is inside
+  the media folder (`isInside`). This holds for the files `project.xml` names, where the load fails, and for the media
+  files, freeze files and track pictures GNUbase's entry names, where the project opens from its `project.xml` with a
+  warning, as for any other damage to that entry (`embedded files with a rooted path are never extracted outside the
+  media folder` in `tests/dawproject_tests.cpp`).
 - **Media in the project file or beside it** (#2882). `project.save` and `project.saveNewVersion` copy the media files,
   freeze files and track pictures into the file (`audio/`, `freeze/` and `pictures/` in it), or with `embedMedia` false
   refer to them where they are: relative to the file if they are in its folder, so that the folder can move, else by

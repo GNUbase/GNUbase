@@ -227,6 +227,41 @@ namespace
 		bool m_initializes = true;
 	};
 
+	// A plugin without ports that reports the latency the test sets and says whether it is active.
+	class LatentPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Latency
+	{
+	public:
+		explicit LatentPlugin(uint32_t latency) : reported(latency) { m_descriptor.id = "test:latent"; }
+
+		uint32_t reported = 0;
+		bool active = false;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override
+		{
+			active = true;
+			return true;
+		}
+		void deactivate() override { active = false; }
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Latency>(this, id);
+		}
+
+		uint32_t latency() const override { return reported; }
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+	};
+
 	// A plugin whose state is set by the test; saving it fails while there is none.
 	class StatePlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::State
 	{
@@ -666,6 +701,35 @@ TEST_CASE("bypassing a plugin with latency delays the input by as much, so the t
 	for (size_t i = latency; i < played.size(); ++i)
 		largest = std::max(largest, std::abs(played[i] - input[i - latency]));
 	CHECK(largest < 1e-3f); // 0.23 where the undelayed input comes in
+}
+
+TEST_CASE("a plugin that reports a latency above the limit is not activated", "[unit]")
+{
+	// 2^32 - 128 and 2^32 - 1: with a block of 128 frames, the delayed input's ring would have a 32-bit length of 0
+	// and of 127. And one frame more than a plugin can have.
+	const uint32_t latency = GENERATE(0xffffff80U, 0xffffffffU, gnubase::plugin::g_maxPluginLatency + 1);
+	CAPTURE(latency);
+	auto created = std::make_unique<LatentPlugin>(latency);
+	LatentPlugin* plugin = created.get();
+	REQUIRE(created->init());
+	plugins::PluginSlot slot(std::move(created));
+	REQUIRE(!slot.activate(48000.0, 128));
+	CHECK(!plugin->active); // activated to ask for its latency, and deactivated again
+	CHECK(slot.latency() == 0);
+	CHECK(!slot.activeFor(48000.0, 128));
+
+	// It plays nothing meanwhile, like any plugin that isn't active.
+	std::vector<float> left(128, 0.5f);
+	std::vector<float> right(128, 0.5f);
+	processBlock(slot, left, right);
+	CHECK(left == std::vector<float>(128, 0.0f));
+
+	// Once it reports a latency that a plugin can have, it is activated with it.
+	plugin->reported = 64;
+	REQUIRE(slot.activate(48000.0, 128));
+	CHECK(plugin->active);
+	CHECK(slot.latency() == 64);
+	processBlock(slot, left, right);
 }
 
 TEST_CASE("a plugin sees which segments of a block record", "[unit]")
@@ -2945,10 +3009,72 @@ TEST_CASE("a plugin whose info the engine refuses stays uninitialized, without a
 	plugins::HostManager::Options options;
 	options.executable = GNUBASE_PLUGINHOST;
 	plugins::HostManager hosts(options);
-	const auto plugin = hosts.create({"test:toowide", "", "GNUbase"});
+	// More channels than an audio connection has, and counts that add up to 2 in 32 bits.
+	const char* id = GENERATE("test:toowide", "test:wrapports");
+	CAPTURE(id);
+	const auto plugin = hosts.create({id, "", "GNUbase"});
 	CHECK(!plugin->init());
 	CHECK(!plugin->init());
 	CHECK(instancesIn(*plugin->host()) == 0);
+}
+
+TEST_CASE("a hosted plugin whose channel counts wrap around once it is active is not activated", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	// Outputs of 2, 2 and 1 channels until it is activated, and of 0xffffffff, 2 and 4 then: 5 both times for whoever
+	// adds them in 32 bits, so the audio connection made for 5 channels would be written far past its end.
+	const auto plugin = hosts.create({"test:wrapactiveports", "", "GNUbase"});
+	REQUIRE(plugin->init());
+	REQUIRE(plugin->audioPortCount(false) == 3);
+	REQUIRE(!plugin->activate(48000.0, 1, 128));
+	CHECK(!plugin->host()->exited());
+	CHECK(instancesIn(*plugin->host()) == 1);
+}
+
+TEST_CASE(
+	"a hosted plugin that reports a latency above the limit is not activated until it reports less", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:reportedlatency", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin* remote = created.get();
+	const auto report = [remote](double latency)
+	{
+		gnubase::plugin::EventList in(1);
+		gnubase::plugin::EventList out(1);
+		gnubase::plugin::Event event;
+		event.type = gnubase::plugin::EventType::ParamValue;
+		event.param = 1;
+		event.value = latency;
+		in.push(event);
+		remote->flushParams(in, out);
+	};
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	// 2^32 - 128, so that the latency and a block of 128 frames are 0 in 32 bits, and one frame above the limit.
+	for (const double latency : {4294967168.0, static_cast<double>(gnubase::plugin::g_maxPluginLatency) + 1.0})
+	{
+		CAPTURE(latency);
+		report(latency);
+		REQUIRE(!slot.activate(48000.0, 128));
+		CHECK(slot.latency() == 0);
+		CHECK(!remote->host()->exited());
+	}
+
+	// The engine refused what the host process answered, and deactivated the instance there again: it activates as
+	// soon as the plugin reports a latency that one can have.
+	report(64.0);
+	REQUIRE(slot.activate(48000.0, 128));
+	CHECK(slot.latency() == 64);
+	std::vector<float> left(128, 0.5f);
+	std::vector<float> right(128, 0.25f);
+	processBlock(slot, left, right);
+	CHECK(left == std::vector<float>(128, 0.5f));
+	CHECK(right == std::vector<float>(128, 0.25f));
 }
 
 TEST_CASE("flushed values that a plugin's state lacks until it processes survive a move and a reload", "[integration]")

@@ -64,6 +64,11 @@ namespace gnubase::engine::graph
 	// it steady for a node that stays. A node whose place can change under a rebuild names one itself, as a send does.
 	inline constexpr uint32_t g_autoIdentity = UINT32_MAX;
 
+	// The longest path latency a graph has, in samples: about six hours at 48 kHz. The latencies along a path are
+	// added in 64 bits and stop here, so no number of processors wraps a path latency around to a short one, and a
+	// path latency plus a block or a device latency, or a difference of two, fits a 32-bit number, signed or not.
+	inline constexpr uint32_t g_maxPathLatency = uint32_t{1} << 30;
+
 	struct NodeDesc
 	{
 		NodeKind kind = NodeKind::Channel;
@@ -275,7 +280,7 @@ namespace gnubase::engine::graph
 
 		// Samples of delay on the longest path from the graph's sources to the node's output. Every output bus that
 		// plays on the device (NodeDesc::toDevice) has the longest of them, so the device's outputs line up with each
-		// other; a child bus feeds its parent and keeps its own path latency.
+		// other; a child bus feeds its parent and keeps its own path latency. g_maxPathLatency at most.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
 		// How late the node's inputs are, which its processor delays further: the longest path into it.
@@ -322,6 +327,14 @@ namespace gnubase::engine::graph
 
 		// The chains of GraphDesc::chains.
 		size_t prefetchChains() const { return m_chains.size(); }
+		// Audio thread, before process: a MIDI reset or a stop with Reset on Stop applies to each chain when it
+		// restarts in the device's block and is claimed, not when a prefetch thread takes the flags on a block that
+		// is thrown away (#3209).
+		void requestMidiReset() const noexcept
+		{
+			for (Chain& chain : m_chains)
+				chain.resetOnRestart = true;
+		}
 		// The stream frame up to which any of them has run ahead for the stream's epoch, or 0. Real-time safe.
 		uint64_t prefetchHead() const noexcept;
 		// A prefetch thread, through PrefetchStream::work: processes the next block, of maxFrames frames, of the chain
@@ -505,6 +518,7 @@ namespace gnubase::engine::graph
 			bool claimed = false;
 			bool restarts = false; // at this block, whatever ran ahead
 			bool silent = false;
+			bool resetOnRestart = false; // requestMidiReset: reset the MIDI state when restarting
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its

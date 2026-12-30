@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/audioengine.h"
 
+#include "engine/audio/hrtf.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -487,16 +488,22 @@ namespace gnubase::engine
 						if (m_playsAutomation() && free("automation.syncValues"))
 							m_engine->post("automation.syncValues");
 					}
-					// The Mackie Control devices' displays follow the cursor (#194), as often.
+					// The Mackie Control devices' displays follow the cursor (#194), as often. At most one refresh
+					// waits on the command thread (#3243): one run brings the display up to date, and winding goes by
+					// the time that has passed, so what runs left out loses nothing. The position shown is noted
+					// only when the command is posted, so that the last position still shows after the cursor stops.
 					if (const midi::RemoteDisplay display = m_remoteDisplay.load(std::memory_order_relaxed);
 						m_engine != nullptr && display != midi::RemoteDisplay::Off)
 						if (const auto now = std::chrono::steady_clock::now(); now - displayTaken >= g_valuesInterval)
 						{
 							displayTaken = now;
 							const time::Samples position = m_transport.position();
-							if (display == midi::RemoteDisplay::Always || position != displayed)
+							if ((display == midi::RemoteDisplay::Always || position != displayed) &&
+								free("mackieControl.refresh"))
+							{
 								m_engine->post("mackieControl.refresh");
-							displayed = position;
+								displayed = position;
+							}
 						}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
@@ -1194,9 +1201,10 @@ namespace gnubase::engine
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
+				m_settings.value("audio.externalInstruments") != m_externalInstruments ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
-				(prefetching && !hadPrefetch) ||
+				(prefetching != hadPrefetch) ||
 				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
 				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
@@ -1534,6 +1542,7 @@ namespace gnubase::engine
 		m_listenGains = listenGains();
 		m_deviceOutputs = deviceOutputs();
 		m_externalEffects = m_settings.value("audio.externalEffects");
+		m_externalInstruments = m_settings.value("audio.externalInstruments");
 		m_externalRoundTrip = deviceRoundTrip();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
@@ -1543,6 +1552,13 @@ namespace gnubase::engine
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
 		const std::set<ObjectId> queued = queuedChains();
+		// Instrument tracks run ahead too: with prefetching on, their source node is kept apart from the fader so
+		// that the instrument and its pre-fader inserts can be processed ahead of the device (#3209).
+		std::set<ObjectId> sources = queued;
+		if (prefetchLevel().has_value())
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.type == TrackType::Instrument)
+					sources.insert(channel.id);
 		// Channels that stopped listening stay on the listen bus until their listen node glided them out.
 		std::vector<ObjectId> fading;
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1558,7 +1574,7 @@ namespace gnubase::engine
 			fadingSends.push_back(send.node);
 		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
 		const bool listenPreFader = m_controlRoom.listenPreFader();
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, queued);
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, sources);
 		if (!going.empty())
 			try
 			{
@@ -1567,7 +1583,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading, {}, listenPreFader, queued);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader, sources);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1649,6 +1665,7 @@ namespace gnubase::engine
 		attachSlots(snapshot, desc);
 		std::vector<ExternalEffect*> external = externalSlots(desc); // before attachStrips wraps the slots
 		attachMidi(snapshot, desc, generation);
+		std::vector<ExternalInstrument*> externalInstruments = externalInstrumentSlots();
 		attachStrips(snapshot, desc, going);
 		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
@@ -1712,7 +1729,11 @@ namespace gnubase::engine
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		for (const graph::PrefetchChainDesc& chain : desc.chains)
+			if (chain.ahead)
+				program->aheadChannels.insert(chain.channel);
 		program->externalSlots = std::move(external);
+		program->externalInstruments = std::move(externalInstruments);
 		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
 		program->signatures = snapshot.signatures;
@@ -1790,10 +1811,6 @@ namespace gnubase::engine
 			const int player = pads && found->padPlayer >= 0 ? found->padPlayer : snapshot.chordPadKeys.selected;
 			for (size_t i = 0; i < program->padThru.size(); ++i)
 				program->padThru.at(i).push_back(static_cast<uint8_t>(pads && static_cast<int>(i) == player));
-			const auto transformer = m_inputTransformers.find(channel);
-			program->inputTransformers.push_back(
-				{transformer != m_inputTransformers.end() ? transformer->second : nullptr,
-					found != snapshot.channels.end() ? found->inputTransformer : std::vector<midi::LogicalRules>()});
 			Program::ControllerInput controllerInput;
 			if (found != snapshot.channels.end())
 			{
@@ -1802,6 +1819,22 @@ namespace gnubase::engine
 				controllerInput.latencyCompensation = found->latencyCompensation;
 			}
 			program->controllerInput.push_back(controllerInput);
+		}
+		// What the audio thread may read after the graph: tracks that run ahead have their sequencers and instruments
+		// on the prefetch threads, and never record input; their played events come with the audio for midi.capture.
+		for (const auto& entry : program->sequencers)
+			if (program->aheadChannels.count(entry.first) == 0)
+				program->recordingSequencers.push_back(entry);
+		for (const auto& [channel, instrument] : program->instruments)
+		{
+			const graph::EventBuffer* played = &instrument->played();
+			for (const graph::PrefetchChainDesc& chain : desc.chains)
+				if (chain.channel == channel && chain.instrumentPlayed != nullptr)
+				{
+					played = chain.instrumentPlayed.get();
+					break;
+				}
+			program->capturedInstruments.emplace_back(channel, played);
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
@@ -1920,6 +1953,20 @@ namespace gnubase::engine
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
 	{
+		if (channel.type == TrackType::Instrument)
+		{
+			const std::optional<std::string> name = externalInstrumentName(channel.instrument);
+			if (!name)
+				return {};
+			const auto instrument = m_externalInstruments.find(*name);
+			if (instrument == m_externalInstruments.end())
+				return {};
+			const std::string port = instrument->value("midiDevice", std::string());
+			if (port.empty())
+				return {};
+			const auto output = m_deviceOutputs.find(port);
+			return output == m_deviceOutputs.end() ? std::string() : output->second;
+		}
 		const auto device = m_deviceOutputs.find(channel.device);
 		if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
 			channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
@@ -1977,7 +2024,8 @@ namespace gnubase::engine
 		};
 		for (const RenderChannel& channel : snapshot.channels)
 		{
-			const int node = program.graph.find(channel.id);
+			const int sourceNodeIndex = sourceNode(channel.id);
+			const int node = sourceNodeIndex >= 0 ? sourceNodeIndex : program.graph.find(channel.id);
 			const std::string own = midiOutputPort(channel);
 			attach(channel.id, node, own, nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
@@ -2082,6 +2130,8 @@ namespace gnubase::engine
 				std::string reason = "failed";
 				if (externalEffectName(slot.plugin))
 					reason = "externalEffect";
+				else if (externalInstrumentName(slot.plugin))
+					reason = "externalInstrument";
 				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
 					reason = "safeMode";
 				else if (problem.unknown || status == "unavailable")
@@ -2388,7 +2438,8 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			if (channel.instrumentSlot)
-				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true,
+					nullptr, externalInstrumentSetup(channel.instrumentSlot->plugin)});
 			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
 			{
@@ -2629,14 +2680,20 @@ namespace gnubase::engine
 				if (sequence->layerSource)
 					sequence->liveSources.push_back({sequence->layerSource->liveControls(), false});
 			}
-			sequencer->setSequence(std::move(sequence), m_blocks);
-			sequencer->setChase(m_chase);
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
+			// The sequencer runs it on the input it takes from its queue, on whichever thread processes its chain.
 			if (const auto old = m_inputTransformers.find(channel.id); old != m_inputTransformers.end())
 				transformers[channel.id] = old->second;
 			else if (!channel.inputTransformer.empty())
 				transformers[channel.id] =
 					std::make_shared<processors::InputTransformerProcessor>(sequencer->input().capacity());
+			if (const auto found = transformers.find(channel.id); found != transformers.end())
+			{
+				sequence->inputTransformer = found->second;
+				sequence->inputTransformerRules = channel.inputTransformer;
+			}
+			sequencer->setSequence(std::move(sequence), m_blocks);
+			sequencer->setChase(m_chase);
 
 			std::shared_ptr<graph::Processor> processor = sequencer;
 			if (channel.type == TrackType::Instrument)
@@ -2731,6 +2788,7 @@ namespace gnubase::engine
 					sampler->setModulationValues(channel.instrumentParameters, tempo);
 				}
 				instrument.sources = from;
+				instrument.channel->playsToPort(!midiOutputPort(channel).empty());
 				processor = instrument.channel;
 				// Its drum sounds on an output of their own leave for it before its instrument gets them.
 				if (const auto sounds = soundEvents.find(channel.id); sounds != soundEvents.end())
@@ -3238,8 +3296,30 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
+			std::shared_ptr<const BinauralFilters> binaural;
+			std::shared_ptr<BinauralState> binauralState;
+			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
+			{
+				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
+				if (binaural)
+				{
+					const size_t needed = binaural->components * binaural->taps * 2;
+					if (!state->binauralState || state->binauralState->components != binaural->components ||
+						state->binauralState->taps != binaural->taps || state->binauralState->delay.size() != needed)
+					{
+						state->binauralState = std::make_shared<BinauralState>();
+						state->binauralState->components = binaural->components;
+						state->binauralState->taps = binaural->taps;
+						state->binauralState->delay.assign(needed, 0.0f);
+					}
+					binauralState = state->binauralState;
+				}
+			}
+			if (!binauralState)
+				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, &m_headTracking, channel.sections.speakers, channel.objectMode};
+				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
+				channel.objectMode};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3370,7 +3450,7 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -4096,8 +4176,14 @@ namespace gnubase::engine
 		{
 			if (stopped)
 				m_midi.queueReset(portTime);
+			// Chains apply the reset when they restart in the device's block and are claimed, as a prefetch thread
+			// may take the flags here on a block that is thrown away (#3209).
+			program.graph.requestMidiReset();
 			for (const auto& entry : program.sequencers)
-				(*entry.second).reset();
+				if (program.aheadChannels.count(entry.first) != 0)
+					entry.second->requestReset(); // the prefetch thread resets it in its next block
+				else
+					(*entry.second).reset();
 			for (const auto& entry : program.instruments)
 				(*entry.second).reset();
 			for (const auto& tap : program.midiSendTaps)
@@ -4125,8 +4211,8 @@ namespace gnubase::engine
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
-		m_tap.deliver(block.position, block.frames, program.sequencers);
-		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru);
+		m_tap.deliver(block.position, block.frames, transport.position, program.sequencers);
+		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru, transport.position);
 		// Snap Playback to Musical Grid: the pads' note-ons wait for the next grid position while playing (#1089).
 		const int64_t snap = program.chordPadKeys.snapTicks;
 		// The pattern player mode plays the pattern at the tempo where the transport is (#1089).
@@ -4148,16 +4234,15 @@ namespace gnubase::engine
 				});
 			m_padPattern.at(player).process(
 				m_padOutput.at(player), program.chordPadKeys.pattern, block.frames, ticksPerFrame);
-			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player));
+			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player), transport.position);
 		}
-		for (size_t i = 0; i < program.sequencers.size() && i < program.inputTransformers.size(); ++i)
-			if (const InputTransform& transform = program.inputTransformers[i]; transform.processor)
-				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		transport.generation = program.generation;
 		for (ExternalEffect* effect : program.externalSlots)
 			effect->setInputs(block.inputs, format.inputChannels);
+		for (ExternalInstrument* instrument : program.externalInstruments)
+			instrument->setInputs(block.inputs, format.inputChannels);
 		m_prefetch->begin(program.graph, transport, block.frames, program.sampleRate);
 		program.graph.process(block.frames, transport, m_workers.get());
 		// Where external sync or Ableton Link may move playback, nothing runs ahead.
@@ -4179,10 +4264,10 @@ namespace gnubase::engine
 		}
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
-		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
+		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.recordingSequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
 			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
-		m_tap.capture(block.position, program.instruments);
+		m_tap.capture(block.position, program.capturedInstruments);
 		m_playback.endBlock(m_prefetch->attached());
 		output(block, program);
 		processExternalSends(block, program);
@@ -4393,7 +4478,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
 		{
 			const Program::ControllerInput& target = program.controllerInput[i];
-			if (target.track == 0 || target.controllers.none())
+			if (target.track == 0 || target.controllers.none() ||
+				program.aheadChannels.count(program.sequencers[i].first) != 0)
 				continue;
 			for (const graph::ProcessEvent& event : program.sequencers[i].second->input())
 			{
@@ -4482,6 +4568,8 @@ namespace gnubase::engine
 		m_recorder.prepare(0, 0); // ends a recording
 		m_capturedInput.clear();
 		m_tap.clear(); // the next device starts at position 0
+		for (auto& entry : m_sequencers)
+			entry.second->discardQueued();
 		m_lost.reset();
 		m_waitingForDevice = false;
 	}
@@ -4997,7 +5085,9 @@ namespace gnubase::engine
 		m_midiLatency.store(
 			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
 			std::memory_order_relaxed);
-		if (m_programs && !m_programs->latest().externalSlots.empty() && deviceRoundTrip() != m_externalRoundTrip)
+		if (m_programs &&
+			(!m_programs->latest().externalSlots.empty() || !m_programs->latest().externalInstruments.empty()) &&
+			deviceRoundTrip() != m_externalRoundTrip)
 			rebuild();
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
@@ -6208,6 +6298,7 @@ namespace gnubase::engine
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
 		registerExternalEffectCommands(engine);
+		registerExternalInstrumentCommands(engine);
 	}
 
 	void AudioEngine::sent(bool accepted)

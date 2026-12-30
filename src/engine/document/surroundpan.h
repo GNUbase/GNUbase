@@ -59,8 +59,9 @@ namespace gnubase::engine
 		double decoderOffFocus = -6.0;  // dB, for directions outside the sector
 		double decoderSize = 90.0;      // degrees, the sector's half angle
 		double decoderFollowHead = 0.0;
-		double decoderAzimuth = 0.0;   // degrees, 0 front
-		double decoderElevation = 0.0; // degrees, 0 ear level
+		double decoderAzimuth = 0.0;    // degrees, 0 front
+		double decoderElevation = 0.0;  // degrees, 0 ear level
+		double decoderHeadphones = 0.0; // binaural decoding with the built-in HRTF set on a stereo destination
 		// Head tracking (reference manual pp. 860-863): whether the decoder turns the field by the head tracking
 		// orientation, and otherwise by its own yaw, pitch and roll in degrees.
 		double decoderHeadTracking = 0.0;

@@ -231,6 +231,9 @@ namespace gnubase::plugin::remote
 
 	// The most audio ports a remote plugin has per direction.
 	inline constexpr uint32_t g_maxPorts = 64;
+	// The most audio channels a remote plugin has per direction, all its ports together: as many as an audio
+	// connection has room for (ipc::Config::maxChannels).
+	inline constexpr uint32_t g_maxPluginChannels = 256;
 	// The most note ports a remote plugin has per direction.
 	inline constexpr uint32_t g_maxNotePorts = 64;
 	// Capacities of the event lists on both sides of the audio path.
@@ -339,6 +342,13 @@ namespace gnubase::plugin::remote
 	// [main] Collects a plugin's info through its extensions. `active` reads the latency, which is only valid then.
 	PluginInfo describe(Plugin& plugin, bool active);
 
+	// The channels of the ports together. Added in 64 bits, so that no counts a plugin or a host process reports wrap
+	// the sum around to a small number.
+	uint64_t channelsOf(const std::vector<AudioPortInfo>& ports);
+
+	// read() refuses an info the engine can't size its buffers by: a port or a direction with more than
+	// g_maxPluginChannels channels, or a latency above g_maxPluginLatency. The tail is a time and never a size, so
+	// every value of it is taken (g_infiniteTail is the largest).
 	void write(Writer& writer, const PluginInfo& info);
 	bool read(Reader& reader, PluginInfo& info);
 

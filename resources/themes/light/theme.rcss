@@ -2138,6 +2138,83 @@
 	{
 		color: #c92d42;
 	}
+	.midi-remote-info-line
+	{
+		background-color: #ffffff;
+		border-color: #b9c1cc;
+	}
+	.midi-controller-name, .midi-field-description, .midi-field-value
+	{
+		color: #17202d;
+	}
+	.midi-field-label, .midi-overview-title, .midi-empty
+	{
+		color: #566273;
+	}
+	.midi-incoming svg.icon
+	{
+		image-color: #566273;
+	}
+	.midi-incoming.active svg.icon
+	{
+		image-color: #0969da;
+	}
+	.midi-surface-canvas
+	{
+		background-color: #eef1f5;
+	}
+	.midi-control
+	{
+		color: #566273;
+		background-color: #ffffff;
+		border-color: #b9c1cc;
+		border-radius: 3dp;
+	}
+	.midi-control.mapped
+	{
+		color: #17202d;
+		background-color: #f7f9fc;
+	}
+	.midi-control .midi-control-function
+	{
+		color: #566273;
+	}
+	.midi-control .midi-control-place
+	{
+		color: #566273;
+	}
+	.midi-remote-panel.rectangles .midi-control
+	{
+		border-color: #9a6500;
+	}
+	.midi-control.touched
+	{
+		border-color: #0969da;
+	}
+	.midi-control.hovered
+	{
+		border-color: #6554c0;
+	}
+	.midi-overview-item
+	{
+		color: #17202d;
+		background-color: #ffffff;
+		border-color: #b9c1cc;
+		border-radius: 3dp;
+	}
+	.midi-overview-item.selected
+	{
+		background-color: #f7f9fc;
+		border-color: #0969da;
+	}
+	.midi-overview-status
+	{
+		color: #566273;
+	}
+	.midi-overview-status.connected
+	{
+		color: #157f5b;
+	}
 	.ds-display, .sa-graph
 	{
 		background-color: #ffffff;

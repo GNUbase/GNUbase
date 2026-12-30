@@ -368,6 +368,37 @@ TEST_CASE("a note that starts where another source's note of the same pitch ends
 	CHECK(player.heard == std::vector<Heard>{on(0, 60), off(8, 60), on(8, 60)});
 }
 
+TEST_CASE("input queued from two device blocks plays in the order it came in one processed block", "[unit]")
+{
+	const std::string kind = GENERATE(std::string("injected"), std::string("thru"));
+	const auto [pressOffset, releaseOffset, heardRelease] =
+		GENERATE(table<uint32_t, uint32_t, uint32_t>({{400, 10, 10}, {0, 0, 0}, {400, 400, 127}}));
+	CAPTURE(kind, pressOffset, releaseOffset);
+	auto seq = sequencer({});
+	auto channel = std::make_shared<InstrumentChannel>(seq, std::make_shared<Echo>());
+	Player player(channel, 128);
+	ProcessEvent press = noteOnEvent(pressOffset, 60);
+	ProcessEvent release = press;
+	release.type = Type::NoteOff;
+	release.offset = releaseOffset;
+	release.velocity = 0;
+	if (kind == "injected")
+	{
+		seq->queueInjected(press, 0, false, 0);
+		seq->queueInjected(release, 0, false, 512);
+	}
+	else
+	{
+		seq->queueThru(true, 0, 0);
+		seq->queueThruEvent(press, 0);
+		seq->queueThru(true, 0, 512);
+		seq->queueThruEvent(release, 512);
+	}
+	player.locate(512);
+	player.play(128);
+	CHECK(player.heard == std::vector<Heard>{on(0, 60), off(static_cast<int64_t>(heardRelease), 60)});
+}
+
 TEST_CASE("when a MIDI track leaves, its instrument ends the notes only that track holds", "[unit]")
 {
 	// Two MIDI tracks routed to the instrument track: one stays, one is removed or rerouted.
@@ -465,16 +496,14 @@ TEST_CASE("a held live note that a second note-on for its key ends in a full blo
 	played->setSequence(transposed(12));
 	Player player(played, block);
 	// The audio engine fills the input for each block.
-	played->input().add(noteOnEvent(2, 60));
+	played->queueInjected(noteOnEvent(2, 60), 0, false, 0);
 	player.play(block);
-	played->input().clear();
 	// The key is still held when the transpose changes: its next note-on goes elsewhere, so the first note must end,
 	// but incoming events fill the block. It ends where the next block starts.
 	played->setSequence(transposed(5));
 	fillInput(player);
-	played->input().add(noteOnEvent(4, 60));
+	played->queueInjected(noteOnEvent(4, 60), 0, false, block);
 	player.play(block);
-	played->input().clear();
 	player.play(block);
 	CHECK(notesIn(player.heard) == std::vector<Heard>{on(2, 72), off(2 * static_cast<int64_t>(block), 72)});
 }

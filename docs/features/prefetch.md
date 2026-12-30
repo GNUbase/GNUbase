@@ -1,9 +1,9 @@
 # Anticipative processing: insert chains, levels and prefetch links
 
 [Anticipative processing](../anticipative-processing.md) (#192, #1866, reference manual pp. 1591-1592) computes what
-nothing live reaches ahead of the audio device. The audio engine does it for the inserts of audio tracks, in real time
-and on threads of its own. The processing graph can also run any part of itself ahead in larger blocks, which nothing
-in the engine uses yet ([Prefetch links](#prefetch-links)).
+nothing live reaches ahead of the audio device. The audio engine does it for the source nodes and inserts of audio and
+instrument tracks, in real time and on threads of its own. The processing graph can also run any part of itself ahead
+in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefetch-links)).
 
 ## Insert chains
 
@@ -12,16 +12,24 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   ahead, scaled with the sample rate and at least two of the device's blocks. Extra (#1866) is for big projects with
   many heavy plugins. `audio.get` has them in `prefetch`: the `level`, its `latency` in frames, the `latencies` of all
   levels, on how many `channels` inserts may run ahead, and the `dropouts`.
-- **What runs ahead.** A chain is an audio track's source node (its events, the automation, the pre section) and its
-  pre-fader inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's
-  block. The fader's automation events, also those of a moved fader or the mute button, come from the source node, so
-  they travel with the audio and are heard as late as the chain is ahead. A track keeps its chain in the device's block
-  while it monitors or is record-enabled, a channel or an output bus plays into it, with which its clips are lined up,
-  one of its insert editors is open, it has modulators, a side-chain input, a
-  split insert, an external effect, an insert after the fader, whose automation comes from the source node in the same
-  block, or automation of its sends or direct routes, or while meters measure the input (`meter.position`). Automation
-  in a write mode doesn't keep it there yet, so moves that a plugin makes itself while its editor is closed are
-  recorded early by what the chain is ahead. Instrument tracks, groups and busses aren't processed ahead yet.
+- **What runs ahead.** A chain is an audio or instrument track's source node (an audio track's events, an instrument
+  track's instrument, sequencer and MIDI parts, and in both the automation and the pre section) and its pre-fader
+  inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's block. The
+  fader's automation events, also those of a moved fader or the mute button, come from the source node, so they travel
+  with the audio and are heard as late as the chain is ahead. `midi.inject`'s notes, MIDI thru and the keys and pedals
+  MIDI thru holds reach a sequencer through a lock-free queue that the thread processing its block empties at the
+  start, after clearing its input; an injected note into a track that runs ahead is heard as late as the chain is
+  ahead while playback runs, on time while it stands, and the keys and pedals MIDI thru holds are released when a
+  monitored or record-enabled track starts running ahead. What its instrument played travels with the audio for
+  `midi.capture`, at the frames where it is heard. A track keeps its chain in the device's block while it monitors or
+  is record-enabled; an instrument track receives live MIDI (MIDI thru, a MIDI port or the chord pads), a MIDI track,
+  MIDI send or drum sound plays into it, it plays a further output of another instrument, is a layer or routes a
+  further output to a return; an audio track has a channel or an output bus playing into it, with which its clips are
+  lined up; one of its insert editors or its hosted instrument's is open; it has modulators, a side-chain input, a
+  split insert, an external effect or instrument, an insert after the fader, whose automation comes from the source
+  node in the same block, or automation of its sends or direct routes; or while meters measure the input
+  (`meter.position`). Automation in a write mode doesn't keep it there yet, so moves that a plugin makes itself while
+  its editor is closed are recorded early by what the chain is ahead. Groups and busses aren't processed ahead yet.
 - **The same blocks.** Chains run in blocks of the device's own size, along the transport as it goes on from the
   current block (`Transport::steadyFrames`). So a plugin gets exactly the blocks it would get without prefetching, and
   the output is bit-identical, whatever the level, the number of threads and how far they got. Changes of a parameter
@@ -35,11 +43,16 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
 - **A stop or a locate** applies at once (`PrefetchStream::begin` finds that playback isn't where the chains expected
   it, also while none is ahead, as a thread may just be processing the next block along the old timeline): what ran
   ahead fades out over 5 ms, or a block if that is shorter, into what plays now. The inserts can't take back what they
-  have processed, so the tail of a reverb goes on from up to the latency later.
+  have processed, so the tail of a reverb goes on from up to the latency later. A MIDI reset, a stop with Reset on
+  Stop, and a stop's or locate's controller reset apply to a chain when it restarts in the device's block and is
+  claimed there, not in a prefetch block along the old timeline that is thrown away: its sequencer, instrument and
+  automation reset in that block.
 - **Going live.** A track that starts monitoring gets a new graph at once. Its chain first plays out what ran ahead,
   then goes on in the device's blocks from exactly there: nothing is lost or played twice, and the input is heard
-  after at most the latency. The same happens as the setting goes off or the last insert goes, for which the track
-  keeps its source node (`graph::describe`'s `sources`) until a graph after that.
+  after at most the latency. Input that comes while it plays out its ring waits in the sequencer's queue and plays in
+  its first block in the device's block. Input that waits while the ring plays out is recorded where it is taken, so
+  up to the latency late. The same happens as the setting goes off or the last insert goes, for which the track keeps
+  its source node (`graph::describe`'s `sources`) until a graph after that.
 - **Waiting.** When a thread is processing exactly the frames a block needs, the block waits for it: it takes no
   longer than processing them itself would. After half the block's duration it gives up and plays silence for the
   chain, counted in `dropouts`, and the chain starts again where playback is.
@@ -64,10 +77,15 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
 - **Offline.** `audio.render`, exports and previews process chains in the blocks: how far ahead of a stop a thread got
   must not show in a file.
 - **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without
-  chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, and plays edits,
-  level changes, a track that goes live, a locate and a stop on a running device (`Engine::waitForPrefetch` makes
-  blocks wait as long as it takes, so that the tests don't depend on the machine's load). The `[benchmark]` test plays
-  an insert that stalls for longer than High's lead: Extra has fewer dropouts.
+  chains; `tests/prefetching_tests.cpp` compares a project's output with and without the setting, for audio and
+  instrument tracks and their live inputs, and plays edits, level changes, a track that goes live, a locate and a stop
+  on a running device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track
+  starts running ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a
+  stop and a locate, MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks that a
+  track playing an external instrument stays in the device's block (`Engine::waitForPrefetch` makes blocks wait as long
+  as it takes, so that the tests don't depend on the machine's load); `tests/midi_tests.cpp` queues input of two device
+  blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead:
+  Extra has fewer dropouts.
 
 ## Prefetch links
 
