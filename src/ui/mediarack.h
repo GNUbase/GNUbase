@@ -131,7 +131,14 @@ namespace gnubase::ui
 		void loadAttributes();
 		// Builds the logical filter's lines, and fills in what they show.
 		void showLogical();
-		void fillLogical();
+		// Fills in what the lines show, and returns whether one of them went back to Any Attribute, which the
+		// files it finds may differ from those of the attribute it named.
+		bool fillLogical();
+		// Whether a filter line's attribute is one whose values are yes and no, which the line offers as Yes and No.
+		bool yesNoAttribute(const std::string& name) const;
+		// The value of the line at index in the control its attribute takes: a field, or for a yes-and-no
+		// attribute a list of Yes and No.
+		void showLineValue(size_t index);
 		// The logical filter's lines as mediaLibrary.search takes them: those that the user filled in.
 		engine::Json logicalFilter() const;
 		void showFolder(const engine::Json& folder);

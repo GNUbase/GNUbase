@@ -414,13 +414,49 @@ TEST_CASE("the logical filter compares attributes with its operators, and a file
 	// is empty finds the files that have no value of the attribute.
 	CHECK(fits(one("key", "isEmpty", nullptr)) == Names{"Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
 	// matches takes boolean operators and quotation marks, as the text search does; Any Attribute looks at the
-	// name and every attribute.
+	// name and the attributes, as the text search does too.
 	CHECK(fits(one("comment", "matches", "warm or cold")) == Names{"Drums 01.wav"});
 	CHECK(fits(Json::array({{{"operator", "matches"}, {"value", "groove"}}})) == Names{"Groove.mid"});
 	CHECK(fits(Json::array({{{"operator", "contains"}, {"value", "rim"}}})) == Names{"Snare-Rim.wav"});
 	// Several attributes match either one of them.
 	CHECK(fits(Json::array({{{"attributes", {"category", "key"}}, {"operator", "equals"}, {"value", "C"}}})) ==
 		Names{"Bass.wav"});
+
+	// The words of another script's letters count as words too, so a line of them finds the file that has them
+	// rather than every file; a value without a word, such as "-", counts as one with nothing typed in it.
+	library.tag({bass},
+		{{"comment",
+			"\xC3\x9C"
+			"ber Fl\xC3\xB6te"}});                                              // Über Flöte
+	library.tag({snare}, {{"author", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"}}); // 日本語
+	CHECK(fits(one("comment", "matchesWords", "fl\xC3\xB6te")) == Names{"Bass.wav"});
+	CHECK(fits(one("author", "matchesWords", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E")) == Names{"Snare-Rim.wav"});
+	CHECK(fits(one("comment", "matchesWords", "fl")) == Names{}); // a word is whole
+	CHECK(fits(one("name", "matchesWords", "-")) == Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+
+	// Any Attribute looks at the name and the attributes, as the text search does: the numbers of the row, which
+	// the user never sees, count only when a line names the attribute they belong to.
+	const Json all = run(library.client, "mediaLibrary.search").at("files");
+	const auto file = [&all](const char* name)
+	{
+		for (const Json& each : all)
+			if (each.at("name") == name)
+				return each;
+		return Json();
+	};
+	const Json drumsFile = file("Drums 01.wav");
+	const Json bassFile = file("Bass.wav");
+	REQUIRE(drumsFile.contains("size"));
+	REQUIRE(bassFile.contains("length"));
+	const std::string size = std::to_string(drumsFile.at("size").get<int64_t>());
+	const std::string length = bassFile.at("length").dump();
+	CHECK(fits(Json::array({{{"operator", "contains"}, {"value", size}}})) == Names{});
+	CHECK(fits(Json::array({{{"operator", "contains"}, {"value", length}}})) == Names{});
+	CHECK(fits(Json::array({{{"operator", "omits"}, {"value", size}}})) ==
+		Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+	// Naming them, the four numbers are there: the size that two files share, and a length with its decimals.
+	CHECK(fits(one("size", "contains", size)) == Names{"Drums 01.wav", "Snare-Rim.wav"});
+	CHECK(fits(one("length", "equals", bassFile.at("length"))) == Names{"Bass.wav"});
 
 	// Every line must fit, and one that has nothing typed in it yet doesn't count, as while the user types.
 	CHECK(fits(Json::array({{{"attributes", {"rating"}}, {"operator", "atLeast"}, {"value", 4}},
@@ -497,11 +533,25 @@ TEST_CASE("the user's own attributes: defining them, giving files values and sea
 		ContainsSubstring("has an attribute called Mood"));
 	CHECK_FALSE(
 		library.client.call("mediaLibrary.addUserAttribute", {{"name", std::string(101, 'x')}, {"type", "text"}}).ok());
+	// A name is one line of any text: a colon or a comma belongs to it, and its length counts characters rather
+	// than bytes, so sixty Cyrillic letters are sixty of them.
+	const std::string named = "BPM: source, take";
+	CHECK(run(library.client, "mediaLibrary.addUserAttribute", {{"name", named}, {"type", "text"}}) ==
+		Json{{"attribute", {{"name", named}, {"type", "text"}}}});
+	std::string cyrillic;
+	for (int i = 0; i < 60; ++i)
+		cyrillic += "\xD0\x90";
+	CHECK(
+		run(library.client, "mediaLibrary.addUserAttribute", {{"name", cyrillic}, {"type", "text"}}).at("attribute") ==
+		Json{{"name", cyrillic}, {"type", "text"}});
+	CHECK_THAT(library.client.call("mediaLibrary.addUserAttribute", {{"name", "two\nlines"}}).error,
+		ContainsSubstring("is one line"));
 
 	// The values go by the type of the attribute, and null or an empty text takes one away.
 	run(library.client, "mediaLibrary.setAttributes",
 		{{"files", {drums, bass}}, {"user", {{"Mood", "calm"}, {"Loop", true}}}});
 	run(library.client, "mediaLibrary.setAttributes", {{"files", {drums}}, {"user", {{"BPM drift", 2.5}}}});
+	run(library.client, "mediaLibrary.setAttributes", {{"files", {drums}}, {"user", {{named, "slow"}}}});
 	const auto attributesOf = [&library](const std::string& name)
 	{
 		const Json files = run(library.client, "mediaLibrary.search").at("files");
@@ -510,7 +560,7 @@ TEST_CASE("the user's own attributes: defining them, giving files values and sea
 				return file.at("attributes");
 		return Json();
 	};
-	CHECK(attributesOf("Drums 01.wav") == Json{{"Mood", "calm"}, {"BPM drift", 2.5}, {"Loop", true}});
+	CHECK(attributesOf("Drums 01.wav") == Json{{"Mood", "calm"}, {"BPM drift", 2.5}, {"Loop", true}, {named, "slow"}});
 	CHECK(attributesOf("Bass.wav") == Json{{"Mood", "calm"}, {"Loop", true}});
 	CHECK_THAT(library.client.call("mediaLibrary.setAttributes", {{"files", {drums}}, {"user", {{"Mood", 3}}}}).error,
 		ContainsSubstring("Mood is a text attribute"));
@@ -523,8 +573,10 @@ TEST_CASE("the user's own attributes: defining them, giving files values and sea
 	CHECK_THAT(library.client.call("mediaLibrary.setAttributes", {{"files", {drums}}}).error,
 		ContainsSubstring("takes attributes or user"));
 
-	// The text search, the attribute filter, the counts and the logical filter find them.
+	// The text search, the attribute filter, the counts and the logical filter find them, also under a name with a
+	// colon and a comma.
 	CHECK(library.names({{"text", "calm"}}) == Names{"Bass.wav", "Drums 01.wav"});
+	CHECK(library.names({{"text", "slow"}}) == Names{"Drums 01.wav"});
 	CHECK(library.names({{"text", "calm true"}}) == Names{"Bass.wav", "Drums 01.wav"});
 	CHECK(library.names({{"filters", {{{"attribute", "Mood"}, {"values", {"calm"}}}}}}) ==
 		Names{"Bass.wav", "Drums 01.wav"});
@@ -536,12 +588,15 @@ TEST_CASE("the user's own attributes: defining them, giving files values and sea
 	CHECK(library.names(
 			  {{"logical", Json::array({{{"attributes", {"Loop"}}, {"operator", "equals"}, {"value", "true"}}})}}) ==
 		Names{"Bass.wav", "Drums 01.wav"});
+	CHECK(library.names(
+			  {{"logical", Json::array({{{"attributes", {named}}, {"operator", "contains"}, {"value", "slow"}}})}}) ==
+		Names{"Drums 01.wav"});
 
 	// Another engine with the same settings folder has the definitions and the values.
 	Engine other(gnubase::audio::makeBackends(), library.settings);
 	Client client(other);
 	CHECK(run(client, "mediaLibrary.search", {{"text", "calm"}}).at("total") == 2);
-	CHECK(run(client, "mediaLibrary.get").at("attributes").size() == 19);
+	CHECK(run(client, "mediaLibrary.get").at("attributes").size() == 21);
 
 	// Taking the attribute away takes its values with it.
 	run(library.client, "mediaLibrary.removeUserAttribute", {{"name", "Mood"}});

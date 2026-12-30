@@ -275,23 +275,6 @@ namespace gnubase::app
 
 	void AppUi::editMediaAttributes(const std::vector<ui::MediaItem>& items)
 	{
-		// The user's own attributes are the dialog's too, so the library names them with their types (reference
-		// manual p. 800).
-		m_binding.send("mediaLibrary.get", Json::object(),
-			[this, items](const engine::Result& result)
-			{
-				std::string users;
-				if (result.ok())
-					for (const Json& attribute : result.value.value("attributes", Json::array()))
-						if (attribute.value("group", std::string()) == "user")
-							users += (users.empty() ? "" : ";") + attribute.at("name").get<std::string>() + ":" +
-								attribute.at("type").get<std::string>();
-				showMediaAttributes(items, users);
-			});
-	}
-
-	void AppUi::showMediaAttributes(const std::vector<ui::MediaItem>& items, const std::string& users)
-	{
 		std::string files;
 		std::set<std::string> names;
 		for (const ui::MediaItem& item : items)
@@ -310,14 +293,16 @@ namespace gnubase::app
 				return value.get<bool>() ? "yes" : "no";
 			return ui::widgets::format(value.get<float>());
 		};
-		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}, {"user-attributes", users}};
+		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
+		// One name per line, as the files come: a name may have commas, and the dialog's names have no line breaks
+		// (mediaLibrary.addUserAttribute takes none).
 		std::string different;
 		for (const std::string& name : names)
 		{
 			const Json first = items.front().attributes.value(name, Json());
 			if (std::any_of(items.begin(), items.end(),
 					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
-				different += (different.empty() ? "" : ",") + name;
+				different += (different.empty() ? "" : "\n") + name;
 			else
 				attributes.emplace_back("value-" + name, text(first));
 		}

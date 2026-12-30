@@ -103,6 +103,22 @@
 	display: block;
 }
 
+/* A yes-and-no attribute's value is Yes and No in a list of its own, and any other one is a field. */
+.media-logical-line .media-logical-bool
+{
+	display: none;
+}
+
+.media-logical-line.boolean .media-logical-bool
+{
+	display: block;
+}
+
+.media-logical-line.boolean .media-logical-value
+{
+	display: none;
+}
+
 .media-logical-line button
 {
 	flex-shrink: 0;

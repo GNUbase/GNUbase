@@ -728,13 +728,9 @@ namespace gnubase::engine
 				return text::asciiLower(value.get<std::string>());
 			if (value.is_boolean())
 				return value.get<bool>() ? "true" : "false";
+			// As searchable() has a number's text: with all its digits, whatever the locale.
 			if (value.is_number())
-			{
-				std::ostringstream out;
-				out.imbue(std::locale::classic());
-				out << value;
-				return out.str();
-			}
+				return value.dump();
 			return {};
 		}
 
@@ -747,29 +743,26 @@ namespace gnubase::engine
 				return value.get<bool>() ? 1.0 : 0.0;
 			if (!value.is_string())
 				return std::nullopt;
-			const std::string given = value.get<std::string>();
-			try
-			{
-				size_t used = 0;
-				const double number = std::stod(given, &used);
-				if (!given.empty() && used == given.size())
-					return number;
-			}
-			catch (const std::exception&) // not a number
-			{
+			// A stream with the classic locale, since std::stod takes the one the program runs under, where a
+			// comma is the decimal separator and "120.5" is no number.
+			std::istringstream given(value.get<std::string>());
+			given.imbue(std::locale::classic());
+			double number = 0.0;
+			given >> number;
+			if (given.fail() || given.peek() != std::char_traits<char>::eof())
 				return std::nullopt;
-			}
-			return std::nullopt;
+			return number;
 		}
 
-		// The words of a text in lower case, for matches words.
+		// The words of a text in lower case, for matches words: the ASCII letters and digits, and every byte from
+		// 0x80 on, which is a letter of another script, such as Cyrillic or Japanese, that asciiLower leaves alone.
 		std::vector<std::string> wordsOf(const std::string& given)
 		{
 			std::vector<std::string> words;
 			std::string word;
 			for (const char c : given)
 			{
-				if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+				if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || static_cast<unsigned char>(c) >= 0x80U)
 				{
 					word += c;
 				}
@@ -791,8 +784,8 @@ namespace gnubase::engine
 		}
 
 		// The logical filter (reference manual pp. 791-793): filter lines, each with the attributes it looks at, or
-		// every attribute of the file for Any Attribute, an operator and a value. A file is in the result when it
-		// fits every line; a line with nothing typed in it yet, as while the user types, doesn't count.
+		// the file's name and its attributes for Any Attribute, an operator and a value. A file is in the result when
+		// it fits every line; a line with nothing typed in it yet, as while the user types, doesn't count.
 		class LogicalFilter
 		{
 		public:
@@ -818,6 +811,12 @@ namespace gnubase::engine
 				std::string op;
 				Json value; // a text or a number
 				Json to;    // the upper limit of inRange
+				// What the value's comparisons need, which fits works out for every file otherwise.
+				std::string text;                 // the value as text, in lower case
+				std::vector<std::string> words;   // its words, for matchesWords
+				std::optional<TextSearch> search; // for matches
+				std::optional<double> number;     // its number, for equals and the limits
+				std::optional<double> upper;      // to's number
 			};
 
 			static std::optional<Condition> read(const Library& library, const Json& given)
@@ -839,10 +838,27 @@ namespace gnubase::engine
 				if (condition.op != "isEmpty" && emptyValue(condition.value))
 					return std::nullopt;
 				require(condition.op != "inRange" || !emptyValue(condition.to), "inRange takes a value and a to");
+				condition.text = comparableText(condition.value);
+				if (condition.op == "matchesWords")
+				{
+					condition.words = wordsOf(condition.text);
+					// A value without a word, such as "-", has nothing to match, so it doesn't count either.
+					if (condition.words.empty())
+						return std::nullopt;
+				}
+				if (condition.op == "equals" || condition.op == "atLeast" || condition.op == "atMost" ||
+					condition.op == "inRange")
+					condition.number = numberOf(condition.value);
+				if (condition.op == "inRange")
+					condition.upper = numberOf(condition.to);
+				if (condition.op == "matches")
+					condition.search.emplace(condition.text);
 				return condition;
 			}
 
-			// The values of the file that a condition looks at.
+			// The values of the file that a condition looks at: those of the attributes it names, or for Any
+			// Attribute the name and the attributes that the text search looks at (searchable). The numbers of the
+			// row, which the user never sees, are only there when the line names them.
 			static std::vector<Json> valuesOf(const Json& found, const Condition& condition)
 			{
 				std::vector<Json> values;
@@ -853,10 +869,6 @@ namespace gnubase::engine
 					return values;
 				}
 				values.push_back(found.at("name"));
-				values.push_back(found.at("type"));
-				for (const char* detail : {"length", "size", "sampleRate", "channels"})
-					if (const auto given = found.find(detail); given != found.end())
-						values.push_back(*given);
 				for (const Json& attribute : found.at("attributes"))
 					values.push_back(attribute);
 				return values;
@@ -868,59 +880,58 @@ namespace gnubase::engine
 				const std::vector<Json> values = valuesOf(found, condition);
 				const auto any = [&values](const std::function<bool(const Json&)>& test)
 				{ return std::any_of(values.begin(), values.end(), test); };
-				const std::string wanted = comparableText(condition.value);
-				const auto contains = [&wanted](const Json& value)
-				{ return comparableText(value).find(wanted) != std::string::npos; };
+				const auto contains = [&condition](const Json& value)
+				{ return comparableText(value).find(condition.text) != std::string::npos; };
 				if (condition.op == "contains")
 					return any(contains);
 				if (condition.op == "omits")
 					return !any(contains);
 				if (condition.op == "equals")
 				{
-					const std::optional<double> number = numberOf(condition.value);
 					return any(
-						[&](const Json& value)
+						[&condition](const Json& value)
 						{
-							if (number)
-								if (const std::optional<double> other = numberOf(value); other && *other == *number)
+							if (condition.number)
+								if (const std::optional<double> other = numberOf(value);
+									other && *other == *condition.number)
 									return true;
-							return comparableText(value) == wanted;
+							return comparableText(value) == condition.text;
 						});
 				}
 				if (condition.op == "matchesWords")
 				{
-					const std::vector<std::string> wantedWords = wordsOf(wanted);
+					const std::vector<std::string>& wanted = condition.words;
 					return any(
-						[&wantedWords](const Json& value)
+						[&wanted](const Json& value)
 						{
 							const std::vector<std::string> words = wordsOf(comparableText(value));
-							return std::all_of(wantedWords.begin(), wantedWords.end(), [&words](const std::string& word)
+							return std::all_of(wanted.begin(), wanted.end(), [&words](const std::string& word)
 								{ return std::find(words.begin(), words.end(), word) != words.end(); });
 						});
 				}
 				if (condition.op == "matches")
 				{
-					const TextSearch search(wanted);
+					if (!condition.search.has_value())
+						return false;
+					const TextSearch& search = condition.search.value();
 					return any([&search](const Json& value) { return search.matches(comparableText(value)); });
 				}
 				if (condition.op == "isEmpty")
 					return any([](const Json& value) { return emptyValue(value); });
 				// atLeast, atMost and inRange compare numbers.
-				const std::optional<double> lower = numberOf(condition.value);
-				const std::optional<double> upper = numberOf(condition.to);
-				if (!lower || (condition.op == "inRange" && !upper))
+				if (!condition.number || (condition.op == "inRange" && !condition.upper))
 					return false;
 				return any(
-					[&](const Json& value)
+					[&condition](const Json& value)
 					{
 						const std::optional<double> number = numberOf(value);
 						if (!number)
 							return false;
 						if (condition.op == "atLeast")
-							return *number >= *lower;
+							return *number >= *condition.number;
 						if (condition.op == "atMost")
-							return *number <= *lower;
-						return *number >= *lower && *number <= *upper;
+							return *number <= *condition.number;
+						return *number >= *condition.number && *number <= *condition.upper;
 					});
 			}
 
@@ -1533,9 +1544,10 @@ namespace gnubase::engine
 				"each of filters, one of the values of the attribute, which is one that mediaLibrary.get lists. "
 				"count names such attributes to count the values of (the Attribute Filter, pp. 793-794): counts has, "
 				"for each, the values found and how many files have them, regardless of a filter by the same "
-				"attribute. length is in seconds. A filter line of logical names the attributes it looks at, or every "
-				"attribute of the file without any, and an operator: contains and omits a text or a number, in any "
-				"case; matchesWords the words of it; equals the whole value, with the file's extension for its name; "
+				"attribute. length is in seconds. A filter line of logical names the attributes it looks at, or the "
+				"file's name and attributes without any, and an operator: contains and omits a text or a number, in "
+				"any case; matchesWords the words of it; equals the whole value, with the file's extension for its "
+				"name; "
 				"atLeast and atMost a number, and inRange one between value and to; isEmpty a value it has none of; "
 				"and matches takes the text search's operators and quotation marks. A line with nothing typed in it "
 				"yet doesn't count.",
@@ -1583,7 +1595,16 @@ namespace gnubase::engine
 			{
 				const std::string name = trimmed(context.parameters().at("name").get<std::string>());
 				require(!name.empty(), "a user attribute needs a name");
-				require(name.size() <= g_maxNameLength, "a user attribute's name is at most 100 characters");
+				// In characters, not in bytes: a name of another script is one of them per letter.
+				size_t characters = 0;
+				for (size_t at = 0; at < name.size(); ++characters)
+				{
+					const size_t length = text::utf8Length(name, at);
+					at += length == 0 ? 1 : length;
+				}
+				require(characters <= g_maxNameLength, "a user attribute's name is at most 100 characters");
+				// The dialog shows the names that differ as a list, one per line.
+				require(name.find_first_of("\r\n") == std::string::npos, "a user attribute's name is one line");
 				require(!knownAttribute(*library, name), "the library has an attribute called " + name);
 				const Json added = {{"name", name}, {"type", context.parameters().value("type", std::string("text"))}};
 				library->modify(g_userAttributes,

@@ -66,13 +66,16 @@ style, subStyle, character, key, rating, tempo), `file` (author, comment) and `u
   have audio GNUbase can play); the preset, pattern and project files are listed without their content being read.
 - `count` names attributes whose values the result counts in `counts`, for the filter's columns: what the text, the
   folder, the types and the other attributes' filters leave, so that further values of a filtered attribute can be seen.
-- `logical` is the logical filter (pp. 791-793): up to seven lines, each with the `attributes` it looks at, or every
-  attribute of the file and its name without any, an `operator`, a `value` and, for `inRange`, a `to`. A file must fit
+- `logical` is the logical filter (pp. 791-793): up to seven lines, each with the `attributes` it looks at, or the
+  file's name and its attributes without any, an `operator`, a `value` and, for `inRange`, a `to`. A file must fit
   every line. `contains` and `omits` look for a text or a number as part of the value, in any case, `matchesWords` for
-  all the words of it, `equals` for the whole value, with the file's extension for its name, `atLeast`, `atMost` and
-  `inRange` compare numbers, and `isEmpty` finds the files that have no value of the attribute. `matches` takes the
-  text search's operators and quotation marks. Several attributes in a line match either one of them, and a line with
-  nothing typed in it yet, as while the user types, doesn't count.
+  all the words of it, which are the ASCII letters, the digits and the letters of every other script, `equals` for the
+  whole value, with the file's extension for its name, `atLeast`, `atMost` and `inRange` compare numbers, and `isEmpty`
+  finds the files that have no value of the attribute. `matches` takes the text search's operators and quotation marks.
+  Several attributes in a line match either one of them, and a line with nothing typed in it yet, as while the user
+  types, doesn't count: neither does one whose value has no word for `matchesWords`, such as `-`. Without an attribute,
+  a line looks at the name and the attributes only, as the text search does, and not at the length, the size, the
+  sample rate and the channels of the file's row, which it names to compare them.
 - An attribute that `filters`, `count` or `logical` names must be one that `mediaLibrary.get` lists; another one is a
   mistake of the client, not an empty result.
 
@@ -95,5 +98,7 @@ the library read again by another engine; a folder spelled in another case; a fo
 each other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder,
 type and attributes with their counts and limit; attributes set and taken away, all or none; favorites and browsing;
 the media types of p. 781 beside audio and MIDI files, in a search and in browsing; the logical filter's operators, Any
-Attribute, several attributes in a line, its seven lines and the mistakes it refuses; the attributes the user defines,
-their values by type, the searches that find them, and taking one away with its values.
+Attribute and the numbers it leaves to the lines that name them, words of other scripts and a value without one,
+several attributes in a line, its seven lines and the mistakes it refuses; the attributes the user defines, a name with
+a colon and a comma, one of sixty letters, the values by type, the searches that find them, and taking one away with its
+values.

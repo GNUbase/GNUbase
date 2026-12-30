@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The media rack's Edit Attributes (docs/features/media-rack.md, reference manual pp. 796-798): the attributes of the
      media files in the body's attribute files, a path per line. The body also has the values that all of them share
-     as value-category and so on, and those that they don't in the attribute different, separated by commas. Only fields that the user changed go to
+     as value-category and so on, and those that they don't in the attribute different, one name per line. The values of
+     the user's own attributes, with their types, come from the library itself. Only fields that the user changed go to
      mediaLibrary.setAttributes. -->
 <rml>
 <head>
@@ -59,29 +60,34 @@
 			document:GetElementById("media-attributes-message").inner_rml = escape(text)
 		end
 		-- The attributes the user defined have rows of their own (reference manual p. 800): text, a number, or yes and
-		-- no. Their names and types come as name:type, separated by semicolons.
+		-- no. The library names them with their types, and a name is any text, so it comes as it is rather than in a
+		-- list that a separator would break.
 		function MediaAttributes.openUser(document)
 			MediaAttributes.user = {}
 			MediaAttributes.beforeUser = {}
 			local rows = {}
-			for name, kind in tostring(document:GetAttribute("user-attributes") or ""):gmatch("([^:;]+):([^;]+)") do
-				local index = #MediaAttributes.user + 1
-				MediaAttributes.user[index] = {name = name, kind = kind}
-				local id = "media-user-" .. index
-				local control
-				if kind == "boolean" then
-					control = '<select id="' .. id .. '"><option value=""></option>' .. '<option value="yes">' ..
-						gnubase.ui.translate{id = "mediaAttributes.yes"} .. '</option>' .. '<option value="no">' ..
-						gnubase.ui.translate{id = "mediaAttributes.no"} .. '</option></select>'
-				else
-					control = '<input type="text" id="' .. id .. '"/>'
+			local ok, library = pcall(gnubase.mediaLibrary.get)
+			for _, attribute in ipairs(ok and library.attributes or {}) do
+				if attribute.group == "user" then
+					local name, kind = attribute.name, attribute.type
+					local index = #MediaAttributes.user + 1
+					MediaAttributes.user[index] = {name = name, kind = kind}
+					local id = "media-user-" .. index
+					local control
+					if kind == "boolean" then
+						control = '<select id="' .. id .. '"><option value=""></option>' .. '<option value="yes">' ..
+							gnubase.ui.translate{id = "mediaAttributes.yes"} .. '</option>' .. '<option value="no">' ..
+							gnubase.ui.translate{id = "mediaAttributes.no"} .. '</option></select>'
+					else
+						control = '<input type="text" id="' .. id .. '"/>'
+					end
+					rows[#rows + 1] = '<div class="row"><label for="' .. id .. '" data-i18n-user="">' .. escape(name) ..
+						'</label>' .. control .. '</div>'
 				end
-				rows[#rows + 1] = '<div class="row"><label for="' .. id .. '" data-i18n-user="">' .. escape(name) ..
-					'</label>' .. control .. '</div>'
 			end
 			document:GetElementById("media-attributes-user").inner_rml = table.concat(rows)
 			local different = {}
-			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^,]+") do different[name] = true end
+			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^\n]+") do different[name] = true end
 			for index, attribute in ipairs(MediaAttributes.user) do
 				local value = document:GetAttribute("value-" .. attribute.name)
 				value = value and tostring(value) or ""
@@ -101,7 +107,7 @@
 				field(document, name):SetAttribute("value", value)
 				MediaAttributes.before[name] = value
 			end
-			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^,]+") do
+			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^\n]+") do
 				if name ~= "rating" and field(document, name) then
 					field(document, name):SetAttribute("placeholder",
 						gnubase.ui.translate{id="mediaAttributes.different"})
