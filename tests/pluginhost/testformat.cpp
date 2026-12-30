@@ -1944,16 +1944,13 @@ namespace gnubase::testformat
 					info.name = "Side-chain In";
 				else
 					info.name = index == 0 ? "Main In" : "Side-chain In";
-<<<<<<< HEAD
 				if (input && m_entry.secondSideChain && index + 1 == audioPortCount(true))
 				{
 					info.id = index;
 					info.name = "Second Side-chain";
 				}
-=======
 				if (isLatin1(m_entry))
 					info.name = "Ausg\xE4nge";
->>>>>>> origin/main
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
 				if (!input && index > 0)
