@@ -15,6 +15,7 @@
 #include "plugin/remote/protocol.h"
 #include "plugin/remote/proxy.h"
 #include "plugin/remote/stub.h"
+#include "pluginhost/formats.h"
 #include "pluginhost/testformat.h"
 #include "testutils/heldjob.h"
 #include "testutils/stopandjoin.h"
@@ -1020,6 +1021,72 @@ TEST_CASE("the remote proxy covers every plugin extension id of the API", "[inte
 		CAPTURE(id);
 		CHECK(remote->extension(id) != nullptr);
 	}
+}
+
+TEST_CASE("texts of a plugin that aren't UTF-8 reach the engine with replacement characters", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:notutf8", "", "GNUbase"});
+	CHECK(remote->descriptor().name == "GNUbase Test Fl\xEF\xBF\xBDgel");
+	CHECK(remote->descriptor().vendor == "Kl\xEF\xBF\xBDnge");
+
+	plugin::ParamInfo param;
+	REQUIRE(remote->paramInfo(0, param));
+	CHECK(param.name == "H\xEF\xBF\xBDhe");
+	CHECK(param.unit == "\xEF\xBF\xBDs");
+	CHECK(param.module == "Ger\xEF\xBF\xBDt");
+	std::string text;
+	REQUIRE(remote->paramValueToText(param.id, 0.5, text));
+	CHECK(text == "gro\xEF\xBF\xBD");
+
+	plugin::AudioPortInfo audioPort;
+	REQUIRE(remote->audioPortInfo(false, 0, audioPort));
+	CHECK(audioPort.name == "Ausg\xEF\xBF\xBDnge");
+	plugin::NotePortInfo notePort;
+	REQUIRE(remote->notePortInfo(true, 0, notePort));
+	CHECK(notePort.name == "T\xEF\xBF\xBDne");
+
+	const std::vector<plugin::NoteName> noteNames = remote->noteNames();
+	REQUIRE(noteNames.size() == 1);
+	CHECK(noteNames[0].name == "B\xEF\xBF\xBDsse");
+	const std::vector<plugin::KeySwitch> keySwitches = remote->keySwitches();
+	REQUIRE(keySwitches.size() == 1);
+	CHECK(keySwitches[0].name == "D\xEF\xBF\xBDmpfer");
+	const std::vector<plugin::NoteExpressionInfo> expressions = remote->noteExpressions(0, 0);
+	REQUIRE(expressions.size() == 2);
+	CHECK(expressions[1].name == "Schw\xEF\xBF\xBDrze");
+	const std::vector<plugin::RemoteControlsPage> pages = remote->remoteControlsPages();
+	REQUIRE(pages.size() == 1);
+	CHECK(pages[0].section == "Kn\xEF\xBF\xBDpfe");
+	CHECK(pages[0].name == "Kn\xEF\xBF\xBDpfe");
+	std::vector<plugin::MenuItem> menu;
+	REQUIRE(remote->populateContextMenu(plugin::g_noParam, menu));
+	REQUIRE(menu.size() == 1);
+	CHECK(menu[0].label == "L\xEF\xBF\xBDschen");
+
+	// The preset whose key isn't UTF-8 is left out: with another key, the plugin wouldn't find it.
+	const std::vector<plugin::PresetInfo> presets = remote->presets();
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].name == "H\xEF\xBF\xBDrner");
+	CHECK(presets[0].category == "Bl\xEF\xBF\xBDser");
+	CHECK(presets[0].key == "horns");
+}
+
+TEST_CASE("an error of the plugin host with text that isn't UTF-8 reaches the engine as UTF-8", "[integration]")
+{
+	plugin::remote::LaunchOptions options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.timeout = test::g_waitTimeout;
+	const std::shared_ptr<plugin::remote::HostConnection> host = plugin::remote::HostConnection::launch(options);
+	plugin::remote::Writer create;
+	create.string("test:nothing");
+	create.string("Ger\xE4t");
+	create.u8(0); // no track info
+	create.u8(0); // no menus
+	const plugin::remote::HostConnection::Reply reply =
+		host->request(plugin::remote::Message::Create, host->newInstance(), create.data(), test::g_waitTimeout);
+	CHECK(!reply.ok);
+	CHECK(reply.error == "no plugin test:nothing in Ger\xEF\xBF\xBDt");
 }
 
 TEST_CASE("the remote proxy leaves out note expressions with broken ranges, defaults or ids", "[integration]")
@@ -4453,6 +4520,111 @@ TEST_CASE("the plugin protocol's reader never reads past its data", "[unit]")
 	plugin::remote::PluginInfo info;
 	plugin::remote::Reader truncated(data.data(), 3);
 	CHECK(!plugin::remote::read(truncated, info));
+}
+
+TEST_CASE("a plugin's texts are read as UTF-8 up to a limit, what identifies a preset as it is", "[unit]")
+{
+	using plugin::remote::g_maxText;
+	const std::string tooLong(g_maxText + 1, 'x');
+	const std::string longest(g_maxText, 'x');
+
+	plugin::remote::ScanResult scan;
+	scan.format = "test";
+	scan.plugins.resize(1);
+	plugin::Descriptor& written = scan.plugins[0];
+	written.id = "test:\xE4";
+	written.formatId = "\xE4";
+	written.name = tooLong;
+	written.vendor = tooLong;
+	written.version = tooLong;
+	written.features = {"instrument", tooLong};
+	plugin::remote::Writer writer;
+	plugin::remote::writeScanResult(writer, scan);
+	plugin::remote::Reader reader(writer.data());
+	plugin::remote::ScanResult result;
+	REQUIRE(plugin::remote::readScanResult(reader, result));
+	CHECK(reader.remaining() == 0);
+	REQUIRE(result.plugins.size() == 1);
+	const plugin::Descriptor& descriptor = result.plugins[0];
+	CHECK(descriptor.id == "test:\xEF\xBF\xBD");
+	CHECK(descriptor.formatId == "\xEF\xBF\xBD");
+	CHECK(descriptor.name == longest);
+	CHECK(descriptor.vendor == longest);
+	CHECK(descriptor.version == longest);
+	CHECK(descriptor.features == std::vector<std::string>{"instrument", longest});
+
+	plugin::PresetInfo preset;
+	preset.name = tooLong;
+	preset.location = tooLong;
+	preset.key = "\xE4";
+	preset.category = tooLong;
+	plugin::remote::Writer presetWriter;
+	write(presetWriter, preset);
+	plugin::remote::Reader presetReader(presetWriter.data());
+	plugin::PresetInfo read;
+	REQUIRE(plugin::remote::read(presetReader, read));
+	CHECK(read.name == longest);
+	CHECK(read.category == longest);
+	CHECK(read.location == tooLong);
+	CHECK(read.key == "\xE4");
+}
+
+namespace
+{
+	// A plugin file whose plugins have ids that the engine can't have as they are. It makes no plugin, but says which
+	// one it was asked for.
+	class OddIds final : public pluginhost::Format
+	{
+	public:
+		explicit OddIds(std::vector<std::string>& created) : m_created(created) {}
+		std::string_view name() const override { return "odd"; }
+		bool handles(std::string_view /*path*/) const override { return true; }
+		std::unique_ptr<plugin::Factory> load(const std::string& /*path*/) override
+		{
+			return std::make_unique<Factory>(m_created);
+		}
+
+		static std::string longId() { return "odd:" + std::string(plugin::remote::g_maxText, 'x'); }
+
+	private:
+		class Factory final : public plugin::Factory
+		{
+		public:
+			explicit Factory(std::vector<std::string>& created) : m_created(created)
+			{
+				for (const std::string& id : {std::string("odd:plain"), std::string("odd:Ger\xE4t"), longId()})
+				{
+					m_descriptors.emplace_back();
+					m_descriptors.back().id = id;
+				}
+			}
+			size_t count() const override { return m_descriptors.size(); }
+			const plugin::Descriptor& descriptor(size_t index) const override { return m_descriptors.at(index); }
+			std::unique_ptr<plugin::Plugin> create(std::string_view id, plugin::Host& /*host*/) override
+			{
+				m_created.emplace_back(id);
+				return nullptr;
+			}
+
+		private:
+			std::vector<std::string>& m_created;
+			std::vector<plugin::Descriptor> m_descriptors;
+		};
+
+		std::vector<std::string>& m_created;
+	};
+}
+
+TEST_CASE("the host process finds a plugin by the id that the engine has of it", "[unit]")
+{
+	std::vector<std::string> created;
+	pluginhost::Formats formats;
+	formats.add(std::make_unique<OddIds>(created));
+	LocalHost host;
+	for (const std::string& id : {std::string("odd:plain"), std::string("odd:Ger\xEF\xBF\xBDt"),
+			 OddIds::longId().substr(0, plugin::remote::g_maxText), std::string("odd:none\xEF\xBF\xBD")})
+		CHECK_THROWS(formats.create(id, "file", host));
+	CHECK(created == std::vector<std::string>{"odd:plain", "odd:Ger\xE4t", OddIds::longId(), "odd:none\xEF\xBF\xBD"});
 }
 
 TEST_CASE("the entries a plugin adds to the host's menu are checked: count, labels and submenus", "[unit]")
