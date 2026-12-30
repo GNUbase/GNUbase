@@ -324,7 +324,9 @@ namespace gnubase::ui
 			const int number = control->GetAttribute<int>("room-number", 0);
 			const Json* state = nullptr;
 			if (type == "room")
+			{
 				state = &m_room;
+			}
 			else if (const auto list = m_room.find(type == "phones" ? "phones" : "cues"); list != m_room.end())
 			{
 				if (type == "phones")
@@ -357,7 +359,9 @@ namespace gnubase::ui
 					list->SetValue(widgets::format(static_cast<float>(value.get<double>())));
 			}
 			else if (value.is_number())
+			{
 				control->SetAttribute("value", widgets::format(static_cast<float>(value.get<double>())));
+			}
 		}
 		m_showing = false;
 	}
@@ -390,7 +394,7 @@ namespace gnubase::ui
 		// A source's indicator lights while that source sends signal to the channel it is chosen on.
 		Rml::ElementList selects;
 		m_root->QuerySelectorAll(selects, "select[room-field=\"source\"]");
-		for (Rml::Element* select : selects)
+		for (const Rml::Element* select : selects)
 		{
 			Rml::Element* parent = select->GetParentNode();
 			Rml::Element* indicator = parent == nullptr ? nullptr : parent->QuerySelector("[room-indicator]");
@@ -415,7 +419,7 @@ namespace gnubase::ui
 		if (target == nullptr)
 			return;
 		// The Enable button of the disabled panel's message.
-		for (Rml::Element* element = target; element != nullptr; element = element->GetParentNode())
+		for (const Rml::Element* element = target; element != nullptr; element = element->GetParentNode())
 			if (element->GetId() == "room-panel-enable")
 			{
 				if (event.GetType() == "click")
@@ -440,17 +444,17 @@ namespace gnubase::ui
 		const auto type = control->GetAttribute<Rml::String>("room-type", "");
 		const int number = control->GetAttribute<int>("room-number", 0);
 		Json parameters = Json::object();
-		const bool level_field = control->GetTagName() == "valuefield";
+		const bool levelField = control->GetTagName() == "valuefield";
 		if (control->GetTagName() == "button")
 			parameters[field] = control->HasAttribute("checked");
-		else if (level_field)
+		else if (levelField)
 			parameters[field] = event.GetParameter<float>("value", 0.0F);
 		else if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(control))
-			parameters[field] =
-				field == "monitor" ? Json(std::atoi(list->GetValue().c_str())) : Json(list->GetValue().c_str());
+			parameters[field] = field == "monitor" ? Json(std::strtol(list->GetValue().c_str(), nullptr, 10))
+												   : Json(list->GetValue().c_str());
 		else
 			return;
-		parameters["save"] = !level_field;
+		parameters["save"] = !levelField;
 		if (type == "room")
 		{
 			send("controlRoom.set", parameters);
