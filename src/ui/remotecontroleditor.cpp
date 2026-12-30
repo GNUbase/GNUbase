@@ -43,15 +43,16 @@ namespace gnubase::ui
 			{"decreasingStepwiseCycle", "remoteControlEditor.switchDecreasingStepwiseCycle"},
 			{"smartSwitch", "remoteControlEditor.switchSmartSwitch"}}};
 
-		// The labels of a cell, as long as they may be, with the string ids of their fields.
+		// The labels of a cell, as long as they may be, with the attribute that names their text.
 		struct Label
 		{
 			const char* which;
 			size_t characters;
-			const char* stringId;
+			const char* attribute;
 		};
-		constexpr std::array<Label, 3> g_labels = {{{"long", 128, "remoteControlEditor.labelLong"},
-			{"short", 8, "remoteControlEditor.labelShort"}, {"tiny", 4, "remoteControlEditor.labelTiny"}}};
+		constexpr std::array<Label, 3> g_labels = {{{"long", 128, R"rml(data-i18n="remoteControlEditor.labelLong")rml"},
+			{"short", 8, R"rml(data-i18n="remoteControlEditor.labelShort")rml"},
+			{"tiny", 4, R"rml(data-i18n="remoteControlEditor.labelTiny")rml"}}};
 
 		std::string encode(const std::string& text)
 		{
@@ -79,11 +80,11 @@ namespace gnubase::ui
 			return text;
 		}
 
-		// A checkbox of the inspector: its attributes, the name of its string and whether it is on.
-		std::string check(const std::string& attributes, bool on, const char* stringId)
+		// A checkbox of the inspector: its attributes, whether it is on and the attribute that names its text.
+		std::string check(const char* attributes, bool on, const char* label)
 		{
 			return std::string(R"rml(<label class="remote-inspector-check"><input type="checkbox" )rml") + attributes +
-				(on ? " checked" : "") + R"rml(/><span data-i18n=")rml" + stringId + R"rml("></span></label>)rml";
+				(on ? " checked" : "") + R"rml(/><span )rml" + label + R"rml(></span></label>)rml";
 		}
 	}
 
@@ -248,8 +249,8 @@ namespace gnubase::ui
 		const Json& knob = shown->at("knob");
 		std::string rml = R"rml(<div class="remote-inspector-section">)rml";
 		for (const Label& each : g_labels)
-			rml += R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n=")rml" +
-				std::string(each.stringId) + R"rml("></label><input type="text" id="remote-label-)rml" + each.which +
+			rml += R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" )rml" +
+				std::string(each.attribute) + R"rml(></label><input type="text" id="remote-label-)rml" + each.which +
 				R"rml(" maxlength=")rml" + std::to_string(each.characters) + R"rml(" value=")rml" +
 				encode(label.at(each.which).get<std::string>()) + R"rml("/></div>)rml";
 		rml +=
@@ -259,9 +260,10 @@ namespace gnubase::ui
 			R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.controlType"></label><select id="remote-knob-type">)rml" +
 			typeOptions(true, knob.at("type").get<std::string>()) + "</select></div>";
 		rml += R"rml(<div class="remote-inspector-checks">)rml" +
-			check("id=\"remote-knob-invert\"", knob.at("invert").get<bool>(), "remoteControlEditor.invert") +
-			check("id=\"remote-knob-hide\"", knob.at("hideWhenInactive").get<bool>(),
-				"remoteControlEditor.hideWhenInactive") +
+			check(R"rml(id="remote-knob-invert")rml", knob.at("invert").get<bool>(),
+				R"rml(data-i18n="remoteControlEditor.invert")rml") +
+			check(R"rml(id="remote-knob-hide")rml", knob.at("hideWhenInactive").get<bool>(),
+				R"rml(data-i18n="remoteControlEditor.hideWhenInactive")rml") +
 			"</div></div>";
 		rml +=
 			R"rml(<div class="remote-inspector-section"><div class="remote-inspector-head" data-i18n="remoteControlEditor.switches"></div><div id="remote-switches">)rml";
@@ -275,9 +277,10 @@ namespace gnubase::ui
 				R"rml(</div><div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.controlType"></label>)rml" +
 				"<select class=\"remote-switch-type\">" + typeOptions(false, each.at("type").get<std::string>()) +
 				"</select></div>" + R"rml(<div class="remote-inspector-checks">)rml" +
-				check("class=\"remote-switch-invert\"", each.at("invert").get<bool>(), "remoteControlEditor.invert") +
-				check("class=\"remote-switch-hide\"", each.at("hideWhenInactive").get<bool>(),
-					"remoteControlEditor.hideWhenInactive") +
+				check(R"rml(class="remote-switch-invert")rml", each.at("invert").get<bool>(),
+					R"rml(data-i18n="remoteControlEditor.invert")rml") +
+				check(R"rml(class="remote-switch-hide")rml", each.at("hideWhenInactive").get<bool>(),
+					R"rml(data-i18n="remoteControlEditor.hideWhenInactive")rml") +
 				"</div></div>";
 		}
 		rml += "</div></div>";
