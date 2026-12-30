@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1706,4 +1707,33 @@ TEST_CASE("the media rack filters by the attributes the user defined", "[ui]")
 	f.app.ui().key(std::nullopt, "Down");
 	f.click("#media-logical-bool-0");
 	CHECK(f.shows({"Drums.wav"}));
+
+	// A text attribute in the same line takes the value the list left, and the field shows it: the line never hides
+	// the value it filters with, so the file it finds is one whose comment has it.
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"comment", "false"}}}});
+	const Json texts = options();
+	const auto placeOf = [&texts](const char* name)
+	{
+		return std::find_if(
+			texts.begin(), texts.end(), [name](const Json& option) { return option.at("value") == name; });
+	};
+	const auto comment = placeOf("comment");
+	const auto loopPlace = placeOf("Loop");
+	REQUIRE(comment != texts.end());
+	REQUIRE(loopPlace != texts.end());
+	// The list opens at the line's Loop, so Up counts back to Comment, which comes before it.
+	const int steps = static_cast<int>(std::distance(comment, loopPlace));
+	f.click("#media-logical-attribute-0");
+	for (int i = 0; i < steps; ++i)
+		f.app.ui().key(std::nullopt, "Up");
+	f.click("#media-logical-attribute-0");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json field = f.elements("#media-logical-value-0");
+			return !field.empty() && field.at(0).at("value") == "false";
+		}));
+	CHECK(f.elements("#media-logical-bool-0").empty());
+	CHECK(f.elements("#media-logical-attribute-0").at(0).at("value") == "comment");
+	CHECK(f.shows({"Bass.wav"}));
 }

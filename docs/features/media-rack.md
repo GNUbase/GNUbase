@@ -102,7 +102,8 @@ selection, the previewer's waveform, selection range, its handles at any UI scal
 speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
 selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
 and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
-defined and took away again, and a yes-and-no attribute's choice of Yes and No, the Presets and User
+defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once
+a text attribute takes the line, the Presets and User
 Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
 MIDI loops and refusing the other types, inserting and dropping files, instruments,
 effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto

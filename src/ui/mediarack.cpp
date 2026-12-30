@@ -1268,14 +1268,16 @@ namespace gnubase::ui
 		const bool yesNo = yesNoAttribute(condition.attribute);
 		if (Rml::Element* row = m_root ? m_root->GetElementById("media-logical-row-" + at) : nullptr)
 			row->SetClass("boolean", yesNo);
-		if (!yesNo)
-			return;
 		// A text that is neither true nor false has no place in the list, and the field before it goes too.
-		if (condition.value != "true" && condition.value != "false")
+		if (yesNo && condition.value != "true" && condition.value != "false")
 			condition.value.clear();
+		// The field shows the value in both cases: a line that takes another attribute keeps the one the list left,
+		// so a list that goes empty says why.
 		if (Rml::Element* field = m_root ? m_root->GetElementById("media-logical-value-" + at) : nullptr;
 			field != nullptr && field->GetAttribute<Rml::String>("value", "") != condition.value)
 			field->SetAttribute("value", condition.value);
+		if (!yesNo)
+			return;
 		if (Rml::Element* list = m_root ? m_root->GetElementById("media-logical-bool-" + at) : nullptr)
 			widgets::fill(*list, yesNoOptions(m_strings), yesNoChoice(condition.value));
 	}
