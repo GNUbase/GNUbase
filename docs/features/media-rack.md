@@ -19,11 +19,24 @@ project window. What it shows of files comes from the [media library](media-libr
 - **Search.** The search field looks through the page's names; on Loops & Samples and in the File Browser it is the
   library's text search, with its operators, and on the Home and Favorites pages it searches the Loops & Samples
   files, as Show All Results shows them.
-- **Results.** Files show their length and tempo. Media Types (p. 781: Audio Files, MIDI Files, MIDI Loops, Patterns,
-  Track Presets, Plug-in Presets, Strip Presets, FX Chain Presets, Video Files, Projects) and the lists Category, Style
-  and Key filter them; each list has the values that the files have, with how many have them, and Reset Filter clears
-  them. At most 500 rows show, and the message line says of how many. The rack follows what other clients change in the
-  library.
+- **Results.** Media Types (p. 781: Audio Files, MIDI Files, MIDI Loops, Patterns, Track Presets, Plug-in Presets, Strip
+  Presets, FX Chain Presets, Video Files, Projects) and the lists Category, Style and Key filter them; each list has the
+  values that the files have, with how many have them, and Reset Filter clears them. At most 500 rows show, and the
+  message line says of how many. The rack follows what other clients change in the library.
+- **Result columns** (p. 778). Set up Result Columns above the results turns the attributes that `mediaLibrary.get`
+  lists into columns: the names of the attributes are the menu's items, each switched on or off. The Name column always
+  shows, Select None leaves it alone, Use Defaults brings back the length and the tempo, and All Available shows every
+  attribute that the files on show have a value of. The columns are those of the media type that the results show, so
+  Audio Files can have others than MIDI Files, or than all the types together, which is the set that applies while no
+  type is chosen; what a set leaves out has its default. The user setting `ui.mediaColumns` keeps them, by media type
+  and `all`. A value shows as the file has it, with its unit for the length ("2 s"), the tempo ("120 BPM") and the
+  sample rate ("48000 Hz"), Yes and No for a yes-and-no attribute, and the media type's own name for the Type column.
+- **Rating filter** (p. 781). The Rating Filter list in the Filters section shows the files that have at least as many
+  stars as it says, or all of them; Reset Filter clears it with the other filters. The reference has it in its browser
+  window only (p. 781), where our browser window is the same rack, as with the logical filter.
+- **Settings** (p. 807). Settings above the results holds how the media browser shows its files, in the user setting
+  `ui.mediaSettings`: Show File Extensions in Results List, on unless the user turns it off, which leaves the extension
+  out of the row's name.
 - **Logical filter** (pp. 791-793). Logical in the Filters section replaces the attribute lists by filter lines, of
   which there is at least one and at most seven: each names what it looks at (Any Attribute by default, or one of the
   attributes that `mediaLibrary.get` lists, the user's own too), how it compares it and the value, with a second field
@@ -87,12 +100,14 @@ in sync with the project, Musical Mode for a file inserted with Link to Project 
 selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and patterns (pp. 785-790), which need an
 instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
 inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
-folder, category or vendor (p. 766); result columns, shuffling, showing a file in the system's file manager, moving and
-deleting files (pp. 778-780); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a folder's
-context menu (p. 771); taking single subfolders out of a scan (p. 776); filter lines that name several attributes at
-once, where a line of ours takes one and the reference's Select Filter Attributes takes more (p. 792); is empty with
-Any Attribute, which finds no file, since a file always has a name; the browser window's own layout with the rating
-filter and the attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800).
+folder, category or vendor (p. 766); shuffling the results, showing a file in the system's file manager, moving and
+deleting files, and columns that the user reorders or makes wider (pp. 778-779); Forward (p. 765); naming a favorite
+when it is added, and Add Favorite in a folder's context menu (p. 771); taking single subfolders out of a scan (p. 776);
+filter lines that name several attributes at once, where a line of ours takes one and the reference's Select Filter
+Attributes takes more (p. 792); is empty with Any Attribute, which finds no file, since a file always has a name; the
+browser window's own layout with the attribute inspector where the user defines attributes and picks the ones it shows
+(pp. 772-800); and the other settings of p. 807, Allow Editing in Results List, Scan Unknown File Types, Hide Folders
+That Are Not Scanned, Show Only Selected Folder and Scan Folders Only When the Browser Is Open.
 
 ## Checks
 
@@ -103,7 +118,10 @@ speed, transpose, tempo-link, level and wait-for-play options, dropping a wavefo
 selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
 and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
 defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once
-a text attribute takes the line, the Presets and User
+a text attribute takes the line, the result columns that show by default and the values they show, one turned on from
+the menu and kept in `ui.mediaColumns`, Select None, Use Defaults and All Available, the columns of one media type and
+of all of them, what another client saves to `ui.mediaColumns`, the rating filter at three stars and at five, Reset
+Filter, the file extensions shown and left out with `ui.mediaSettings`, the Presets and User
 Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
 MIDI loops and refusing the other types, inserting and dropping files, instruments,
 effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto

@@ -361,7 +361,7 @@ TEST_CASE("the media rack finds the files of a favorite folder by text, type and
 	f.openFavorite();
 	CHECK(f.elements("#media-place")[0].at("text") == "My Loops");
 	CHECK(f.elements("#media-message")[0].at("text") == "4 files");
-	CHECK(f.elements("#media-list listitem span.detail")[1].at("text") == "2 s");
+	CHECK(f.elements("#media-list listitem[value='1'] span.col-length").at(0).at("text") == "2 s");
 
 	f.click("#media-search");
 	f.app.ui().text(std::nullopt, "bass or snare");
@@ -407,6 +407,116 @@ TEST_CASE("the media rack finds the files of a favorite folder by text, type and
 	f.click("#media-remove-favorite");
 	CHECK(f.app.waitUntil([&f] { return f.elements("button.media-tile.favorite").empty(); }));
 	CHECK(f.app.call("mediaLibrary.get").at("files") == 4);
+}
+
+TEST_CASE("the media rack's results show the columns it is set up to show", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	const auto header = [&f](const std::string& column)
+	{ return !f.elements(".media-columns span.col-" + column).empty(); };
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaColumns"}}).at("value"); };
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"rating", 4}}}});
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.search", {{"text", "bass"}}).at("total") == 1; }));
+
+	// The name, the length and the tempo by default (p. 778), with the file's own values.
+	CHECK(header("length"));
+	CHECK(header("tempo"));
+	CHECK(!header("rating"));
+	CHECK(f.elements("#media-list listitem span.col-length").size() == 4);
+	CHECK(f.elements("#media-list listitem[value='1'] span.col-length").at(0).at("text") == "2 s");
+	CHECK(f.elements(".media-columns span.col-length").at(0).at("text") == "Length");
+
+	// Set up Result Columns shows one more, and the setting keeps it.
+	f.click("#media-columns");
+	REQUIRE(f.wait("#media-columns-menu"));
+	f.click("#media-columns-menu menuitem[media-column=rating]");
+	REQUIRE(f.app.waitUntil([&] { return setting().value("all", Json::object()).value("rating", false); }));
+	REQUIRE(f.app.waitUntil([&] { return header("rating"); }));
+	CHECK(f.elements("#media-list listitem[value='0'] span.col-rating").at(0).at("text") == "4");
+	CHECK(f.elements(".media-columns span.col-rating").at(0).at("text") == "Rating");
+
+	// Select None leaves the name alone, Use Defaults brings the two back, and All Available shows what the files
+	// have a value of.
+	f.click("#media-columns");
+	f.click("#media-columns-menu #media-columns-none");
+	REQUIRE(f.app.waitUntil([&] { return !header("length"); }));
+	CHECK(!header("tempo"));
+	f.click("#media-columns");
+	f.click("#media-columns-menu #media-columns-defaults");
+	REQUIRE(f.app.waitUntil([&] { return header("length") && header("tempo"); }));
+	CHECK(!header("rating"));
+	f.click("#media-columns");
+	f.click("#media-columns-menu #media-columns-all");
+	REQUIRE(f.app.waitUntil([&] { return header("rating") && header("sampleRate"); }));
+
+	// The columns are those of the media type that the results show: Audio Files keep their own set (p. 778).
+	const Json all = setting().value("all", Json::object());
+	f.click("#media-type");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-type");
+	REQUIRE(f.app.waitUntil([&f] { return f.rows().size() == 3; })); // the audio files
+	f.click("#media-columns");
+	f.click("#media-columns-menu menuitem[media-column=tempo]");
+	REQUIRE(f.app.waitUntil([&] { return !header("tempo"); }));
+	CHECK(!setting().value("audio", Json::object()).value("tempo", true));
+	CHECK(setting().value("all", Json::object()) == all); // the set of every media type stays as it was
+
+	// What another client saves shows at once, and a column left out takes its default.
+	f.app.call("settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"audio", {{"rating", true}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return header("rating") && header("tempo"); }));
+	CHECK(!header("sampleRate"));
+}
+
+TEST_CASE("the media rack's rating filter leaves the files rated at least that many stars", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"rating", 4}}}});
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Drums.wav")}}, {"attributes", {{"rating", 2}}}});
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// Three stars or more leave the one file that has them (p. 781).
+	f.click("#media-rating");
+	for (int i = 0; i < 3; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-rating");
+	CHECK(f.shows({"Bass.wav"}));
+
+	// Reset Filter clears it with the other filters.
+	f.click("#media-filter-reset");
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// Five stars leave none of them.
+	f.click("#media-rating");
+	for (int i = 0; i < 5; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-rating");
+	CHECK(f.app.waitUntil([&f] { return f.rows().empty(); }));
+	CHECK(f.message() == "0 files");
+}
+
+TEST_CASE("the media rack's settings show the file extensions or leave them out", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// Show File Extensions in Results List (p. 807) is on at first, and goes off from the rack's settings.
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=showExtensions]");
+	REQUIRE(f.app.waitUntil([&] { return setting().value("showExtensions", true) == false; }));
+	CHECK(f.shows({"Bass", "Drums", "Groove", "Snare"}));
+
+	f.click("#media-settings");
+	f.click("#media-settings-menu menuitem[media-setting=showExtensions]");
+	REQUIRE(f.app.waitUntil([&] { return setting().value("showExtensions", false); }));
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
 }
 
 TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
@@ -467,8 +577,15 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	CHECK(files[1].at("attributes") ==
 		Json{{"category", "Drums"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}, {"Mood", "calm"},
 			{"Loop", true}, {named, "fast"}});
+	// The length and tempo columns show what the user gave the files (p. 778).
 	CHECK(f.app.waitUntil(
-		[&f] { return f.elements("#media-list listitem span.detail")[1].at("text") == "2 s, 120.5 BPM"; }));
+		[&f]
+		{
+			const Json length = f.elements("#media-list listitem[value='1'] span.col-length");
+			const Json tempo = f.elements("#media-list listitem[value='1'] span.col-tempo");
+			return !length.empty() && !tempo.empty() && length[0].at("text") == "2 s" &&
+				tempo[0].at("text") == "120.5 BPM";
+		}));
 }
 
 TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui]")

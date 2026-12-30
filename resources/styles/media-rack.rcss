@@ -206,9 +206,42 @@ listview.media-list
 	display: inline-block;
 }
 
-.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list
+.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list,
+.page-home #media-columns-head, .page-favorites #media-columns-head, .page-presets #media-columns-head
 {
 	display: none;
+}
+
+/* The result columns (reference manual p. 778): their titles above the rows, and a value in each row, in the same
+   order and as wide. */
+.media-columns
+{
+	display: flex;
+	flex-shrink: 0;
+	padding: 2dp 10dp;
+	white-space: nowrap;
+}
+
+.media-columns span
+{
+	display: block;
+	flex-shrink: 0;
+	width: 88dp;
+	padding-right: 6dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.media-columns span.name
+{
+	flex: 1;
+	min-width: 60dp;
+}
+
+.media-list listitem span.col
+{
+	width: 88dp;
+	padding-right: 6dp;
 }
 
 /* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */
