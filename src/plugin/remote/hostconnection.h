@@ -36,7 +36,9 @@ namespace gnubase::plugin::remote
 		std::string scanPath;                     // non-empty: a scan host for this plugin file, which then exits
 		std::filesystem::path errorOutput;        // the host's standard error goes there; empty: GNUbase's own
 		bool visibleEditors = false;              // false: plugin editors open where no monitor shows them
-		std::chrono::milliseconds timeout{10000}; // for starting and the handshake
+		// For starting and the handshake. On a busy machine a process can take more than 10 seconds to start; a host
+		// that exits first fails at once.
+		std::chrono::milliseconds timeout{std::chrono::seconds(30)};
 		// The versions sent in the handshake; tests change them to check that hosts refuse other versions.
 		uint32_t protocolVersion = g_protocolVersion;
 		uint32_t apiVersion = g_apiVersion;

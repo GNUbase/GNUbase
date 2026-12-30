@@ -109,7 +109,7 @@ namespace gnubase::engine::plugins
 			// process of their own until it answers again. As long as the default job deadline, the longest a call may
 			// take.
 			std::chrono::milliseconds silenceLimit{std::chrono::seconds(30)};
-			std::chrono::milliseconds launchTimeout{10000};
+			std::chrono::milliseconds launchTimeout = plugin::remote::LaunchOptions().timeout;
 			std::chrono::milliseconds monitorInterval{20};
 		};
 
