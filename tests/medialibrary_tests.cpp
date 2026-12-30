@@ -749,3 +749,29 @@ TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, pre
 	CHECK(browsedType("Clip.mov") == "video");
 	CHECK(browsed.at("total") == 11); // notes.txt isn't one
 }
+
+TEST_CASE("the library deletes the files it is asked to, from the disk and from itself", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	library.tag({library.path("Drums 01.wav")}, {{"category", "Drums"}});
+	const std::string drums = library.path("Drums 01.wav");
+	// A file that another program deleted meanwhile, and a folder: the first is gone as it was asked, the folder can't
+	// be removed empty, so it stays and says so.
+	const std::string elsewhere = library.path("Elsewhere.wav");
+	const std::string folder = library.path("deep");
+	const Json deleted =
+		run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({drums, elsewhere, folder})}});
+	CHECK(deleted.at("deleted") == Json::array({drums, elsewhere}));
+	CHECK(deleted.at("failed") == Json::array({folder}));
+	CHECK(!fs::exists(fs::u8path(drums)));
+	CHECK(!fs::exists(fs::u8path(elsewhere)));
+	// The folder and what it holds stay, as does the rest of the library, without the file's attributes.
+	CHECK(fs::exists(library.loops / "deep" / "Bass.wav"));
+	CHECK(library.names() == Names{"Bass.wav", "Groove.mid", "Snare-Rim.wav"});
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 3);
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 0);
+	// The command takes media files only, at least one of them.
+	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles").ok());
+	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles", {{"files", Json::array()}}).ok());
+}

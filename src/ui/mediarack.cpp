@@ -8,6 +8,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -21,7 +22,9 @@
 #include <iomanip>
 #include <iterator>
 #include <locale>
+#include <numeric>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -95,6 +98,47 @@ namespace gnubase::ui
 		// The columns of the results that show until the user sets them up (p. 778): the name first, then the length
 		// and the tempo, as the rows showed them before they had columns.
 		constexpr std::array<const char*, 2> g_defaultColumns = {"length", "tempo"};
+
+		// The attributes that Allow Editing in Results List lets the user type in place (p. 807): those of the library
+		// that mediaLibrary.setAttributes takes, as the attributes dialog offers them, and the ones the user defined.
+		constexpr std::array<const char*, 10> g_editableAttributes = {
+			"category", "subCategory", "style", "subStyle", "character", "key", "rating", "tempo", "author", "comment"};
+
+		// How the media browser shows its files (p. 807): a setting of ui.mediaSettings, its name in the string table
+		// and whether it is on until the user turns it off.
+		struct ViewSetting
+		{
+			const char* name;
+			const char* text;
+			const char* help;
+			bool on;
+		};
+
+		constexpr std::array<ViewSetting, 2> g_viewSettings = {{
+			{"allowEditing", "mediaRack.allowEditing", "mediaRack.allowEditingHelp", false},
+			{"showExtensions", "mediaRack.showExtensions", "mediaRack.showExtensionsHelp", true},
+		}};
+
+		// Whether a setting of the media browser is on: what the user saved, or else its default.
+		bool viewSettingOn(const Json& settings, const std::string& name)
+		{
+			for (const ViewSetting& each : g_viewSettings)
+				if (name == each.name)
+					return settings.value(name, each.on);
+			return false;
+		}
+
+		// The setting that lets the user type a value in the results list (p. 807).
+		constexpr const char* g_editSetting = "allowEditing";
+
+		// Show in File Explorer, Reveal in Finder or Show in File Manager: the name the platform's file manager has.
+#ifdef __APPLE__
+		constexpr const char* g_revealText = "mediaRack.revealMac";
+#elif defined(_WIN32)
+		constexpr const char* g_revealText = "mediaRack.revealWindows";
+#else
+		constexpr const char* g_revealText = "mediaRack.revealLinux";
+#endif
 
 		// The yes and no of an attribute's value (p. 800), and the choice of none yet, as the dialog offers them.
 		widgets::Options yesNoOptions(const StringTable& strings)
@@ -269,6 +313,16 @@ namespace gnubase::ui
 			return std::nullopt;
 		}
 
+		// The cell of a row of the results that shows a value the user can type there, or null: only such a cell has
+		// the attribute that names the value (Allow Editing in Results List, p. 807).
+		const Rml::Element* valueCell(const Rml::Element* element)
+		{
+			for (; element != nullptr && element->GetId() != "media-list"; element = element->GetParentNode())
+				if (element->HasAttribute("media-attribute"))
+					return element;
+			return nullptr;
+		}
+
 		// Whether an item can be inserted into the project or dragged out of the rack (p. 769).
 		bool insertable(const MediaItem& item)
 		{
@@ -315,6 +369,11 @@ namespace gnubase::ui
 		const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto button = [&text](const char* id, const char* label, const char* attributes = "")
 		{ return std::string(R"(<button id=")") + id + R"(" )" + attributes + ">" + text(label) + "</button>"; };
+		const auto toggle = [&text](const char* id, const char* label, const char* help)
+		{
+			return std::string(R"(<button id=")") + id + R"(" type="toggle" help=")" + text(help) + R"(">)" +
+				text(label) + "</button>";
+		};
 		const auto icon = [&text](const char* id, const char* title, const char* file, const char* attributes)
 		{
 			return std::string(R"(<button id=")") + id + R"(" class="icon-only" )" + attributes + R"( title=")" +
@@ -332,8 +391,9 @@ namespace gnubase::ui
 			R"(</div><div class="toolbar media-view"><button id="media-columns" menu="media-columns-menu" title=")" +
 			text("mediaRack.columnsTip") + R"(">)" + text("mediaRack.columns") +
 			R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
-			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") +
-			R"(</button></div><div class="toolbar media-filters">)"
+			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") + R"(</button>)" +
+			toggle("media-shuffle", "mediaRack.shuffle", "mediaRack.shuffleHelp") +
+			R"(</div><div class="toolbar media-filters">)"
 			R"(<select id="media-type" title=")" +
 			text("mediaRack.types") + R"("/><select id="media-rating" title=")" + text("mediaRack.rating") + R"("/>)";
 		for (const char* attribute : g_filterAttributes)
@@ -366,6 +426,8 @@ namespace gnubase::ui
 			m_wave = wave->GetObserverPtr();
 		for (const Rml::EventId id : g_events)
 			root->AddEventListener(id, this);
+		// Blur doesn't bubble: leaving the field that edits a cell of the results sends what was typed (p. 807).
+		root->AddEventListener(Rml::EventId::Blur, this, true);
 		// The menus go into the document's body, as menus must (docs/features/widgets.md).
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
@@ -379,16 +441,20 @@ namespace gnubase::ui
 			};
 			m_menu = menu(R"(<menu id="media-list-menu"><menuitem id="media-insert">)" + text("mediaRack.insert") +
 				R"(</menuitem><menuitem id="media-edit-attributes">)" + text("mediaRack.editAttributes") +
-				"</menuitem></menu>");
+				R"(</menuitem><menuitem id="media-show-in-folder" help=")" + text("mediaRack.revealHelp") + R"(">)" +
+				text(g_revealText) + R"(</menuitem><menuitem id="media-delete" help=")" + text("mediaRack.deleteHelp") +
+				R"(">)" + text("mediaRack.delete") + "</menuitem></menu>");
 			m_tileMenu = menu(R"(<menu id="media-favorite-menu"><menuitem id="media-remove-favorite">)" +
 				text("mediaRack.removeFavorite") + "</menuitem></menu>");
 			// Set up Result Columns fills its items in once the library's attributes are known (p. 778).
 			m_columnMenu = menu(R"(<menu id="media-columns-menu"/>)");
 
 			// The media browser's settings (p. 807), each item a toggle that ui.mediaSettings keeps.
-			m_settingsMenu =
-				menu(R"(<menu id="media-settings-menu"><menuitem type="toggle" media-setting="showExtensions">)" +
-					text("mediaRack.showExtensions") + "</menuitem></menu>");
+			std::string settings;
+			for (const ViewSetting& each : g_viewSettings)
+				settings += R"(<menuitem type="toggle" media-setting=")" + std::string(each.name) + R"(" help=")" +
+					text(each.help) + R"(">)" + text(each.text) + "</menuitem>";
+			m_settingsMenu = menu(R"(<menu id="media-settings-menu">)" + settings + "</menu>");
 		}
 		// A menu item's toggle reports its change, as a button's does (docs/features/widgets.md).
 		for (const Rml::ObserverPtr<Rml::Element>& menu : {m_columnMenu, m_settingsMenu})
@@ -550,6 +616,7 @@ namespace gnubase::ui
 			return;
 		for (const Rml::EventId id : g_events)
 			m_root->RemoveEventListener(id, this);
+		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 	}
 
 	void MediaRack::ProcessEvent(Rml::Event& event)
@@ -628,6 +695,15 @@ namespace gnubase::ui
 			return;
 		}
 		const std::optional<size_t> row = rowOf(target);
+		if (event == Rml::EventId::Blur)
+		{
+			// Leaving the field that edits a cell of the results sends what was typed (p. 807), not what another
+			// element loses as it does.
+			if (Rml::Element* cell = m_editCell.get();
+				cell != nullptr && (target == cell || target->GetParentNode() == cell))
+				commitEdit();
+			return;
+		}
 		if (event == Rml::EventId::Click)
 		{
 			if (const Rml::Element* button = buttonOf(target); button != nullptr && !button->HasAttribute("disabled"))
@@ -641,12 +717,30 @@ namespace gnubase::ui
 		}
 		else if (event == Rml::EventId::Dblclick)
 		{
+			// A value of an attribute that Allow Editing in Results List lets the user type is edited in its cell, not
+			// opened as the row's file (p. 807).
+			if (const Rml::Element* cell = valueCell(target); cell != nullptr && row)
+			{
+				event.StopPropagation();
+				startEdit(*cell, *row);
+				return;
+			}
 			if (row && *row < m_items.size())
 				open(MediaItem(m_items[*row]));
 		}
 		else if (event == Rml::EventId::Keydown)
 		{
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
+			// Enter sends what was typed in a cell and Escape takes it back, both by leaving the field (p. 807).
+			if (m_editCell && (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_ESCAPE))
+			{
+				event.StopPropagation();
+				if (key == Rml::Input::KI_RETURN)
+					commitEdit();
+				else
+					cancelEdit();
+				return;
+			}
 			const bool modified = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0 ||
 				event.GetParameter("alt_key", 0) != 0 || event.GetParameter("shift_key", 0) != 0;
 			const std::string tag = target->GetTagName();
@@ -856,10 +950,40 @@ namespace gnubase::ui
 		{
 			send("mediaLibrary.removeFavorite", {{"folder", m_menuFolder}});
 		}
+		else if (id == "media-show-in-folder" || id == "media-delete")
+		{
+			// Show in File Explorer (p. 779) shows one file; Delete removes the selected files from the disk for good,
+			// after the dialog that the app opens for it.
+			const std::vector<MediaItem> items = selected();
+			const auto files = [](const std::vector<MediaItem>& chosen)
+			{
+				return !chosen.empty() &&
+					std::all_of(chosen.begin(), chosen.end(),
+						[](const MediaItem& item) { return item.kind == MediaItem::Kind::File; });
+			};
+			if (!files(items))
+				return;
+			if (id == "media-show-in-folder")
+			{
+				if (items.size() == 1 && m_actions.reveal)
+					m_actions.reveal(items.front().id);
+			}
+			else if (m_actions.deleteFiles)
+			{
+				m_actions.deleteFiles(items);
+			}
+		}
 	}
 
 	void MediaRack::changed(Rml::Event& event, const Rml::Element& target)
 	{
+		// The field that edits a cell of the results: Enter sends what was typed, and a list of yes and no its choice
+		// at once (p. 807).
+		if (Rml::Element* cell = m_editCell.get(); cell != nullptr && target.GetParentNode() == cell)
+		{
+			commitEdit();
+			return;
+		}
 		// Set up Result Columns and the media browser's settings are menus of toggles, which report their change by
 		// the attribute that names what they show.
 		if (target.HasAttribute("media-column"))
@@ -1036,6 +1160,24 @@ namespace gnubase::ui
 			// The level changes what already plays, without restarting it (p. 784).
 			if (!m_previewing.empty())
 				send("audition.setLevel", {{"level", m_level}});
+		}
+		else if (id == "media-shuffle")
+		{
+			// Shuffle Results (p. 779): the rows in a random order, off again in the order the library keeps them.
+			const bool on = event.GetParameter("value", false);
+			if (on == m_shuffle)
+				return; // the button shows what it is
+			m_shuffle = on;
+			if (m_shuffle)
+			{
+				++m_shuffles;
+				shuffleItems();
+				renderItems();
+			}
+			else
+			{
+				refresh();
+			}
 		}
 		else if (id == "media-list")
 		{
@@ -1591,6 +1733,9 @@ namespace gnubase::ui
 		// The rows keep what was selected of them, by what each is (p. 785: a previewer that goes on with it).
 		const std::set<std::string> chosen = chosenIds();
 		m_items = std::move(items);
+		// Shuffle Results shows what comes in a random order too (p. 779).
+		if (m_shuffle)
+			shuffleItems();
 		renderItems(chosen);
 		if (total > m_items.size())
 			showMessage(m_strings.text("mediaRack.more",
@@ -1731,8 +1876,9 @@ namespace gnubase::ui
 			{
 				for (const std::string& column : columns)
 					rml += R"(<span class="col col-)" + column + R"(")" +
-						(userAttribute(column) ? R"( data-i18n-user="")" : "") + ">" + encode(cellText(item, column)) +
-						"</span>";
+						(userAttribute(column) ? R"( data-i18n-user="")" : "") +
+						(editableValue(item, column) ? R"( media-attribute=")" + column + R"(")" : "") + ">" +
+						encode(cellText(item, column)) + "</span>";
 			}
 			rml += "</listitem>";
 			if (chosen.count(item.id) != 0)
@@ -1746,6 +1892,181 @@ namespace gnubase::ui
 	{
 		return std::any_of(m_attributes.begin(), m_attributes.end(),
 			[&name](const Json& attribute) { return attribute.at("name") == name && attribute.at("group") == "user"; });
+	}
+
+	std::string MediaRack::attributeType(const std::string& name) const
+	{
+		for (const Json& attribute : m_attributes)
+			if (attribute.at("name") == name)
+				return attribute.value("type", std::string("string"));
+		return {};
+	}
+
+	bool MediaRack::editableValue(const MediaItem& item, const std::string& attribute) const
+	{
+		// Only a file that the library knows has attributes to change (p. 807), and only those that
+		// mediaLibrary.setAttributes takes: the library's own that the attributes dialog offers, and the user's.
+		if (!viewSettingOn(m_viewSettings, g_editSetting) || item.kind != MediaItem::Kind::File || !item.inLibrary)
+			return false;
+		if (userAttribute(attribute))
+			return true;
+		return std::any_of(g_editableAttributes.begin(), g_editableAttributes.end(),
+			[&attribute](const char* name) { return attribute == name; });
+	}
+
+	std::string MediaRack::editText(const MediaItem& item, const std::string& attribute) const
+	{
+		// What the field shows: the value as the library keeps it, not as the column shows it with its unit.
+		const auto found = item.attributes.find(attribute);
+		if (found == item.attributes.end() || found->is_null())
+			return {};
+		if (found->is_boolean())
+			return m_strings.text(found->get<bool>() ? "mediaAttributes.yes" : "mediaAttributes.no");
+		return found->is_string() ? found->get<std::string>() : found->dump();
+	}
+
+	void MediaRack::startEdit(const Rml::Element& cell, size_t row)
+	{
+		if (row >= m_items.size())
+			return;
+		const MediaItem& item = m_items[row];
+		const std::string attribute = cell.GetAttribute<Rml::String>("media-attribute", "");
+		if (!editableValue(item, attribute))
+			return;
+		if (m_editCell)
+		{
+			// One cell at a time: what another one shows goes first, unless the engine refused it.
+			commitEdit();
+			if (m_editCell)
+				return;
+		}
+		Rml::Element* editing = const_cast<Rml::Element*>(&cell);
+		editing->SetInnerRML(
+			R"(<input type="text" class="media-cell-edit" value=")" + encode(editText(item, attribute)) + R"("/>)");
+		m_editCell = editing->GetObserverPtr();
+		m_editRow = row;
+		m_editAttribute = attribute;
+		Rml::Element* field = editing->GetFirstChild();
+		if (field == nullptr)
+			return;
+		field->Focus();
+		// The field starts with its text selected: typing replaces the value.
+		if (auto* input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(field); input != nullptr)
+			input->SetSelectionRange(0, static_cast<int>(editText(item, attribute).size()));
+	}
+
+	void MediaRack::commitEdit()
+	{
+		Rml::Element* cell = m_editCell.get();
+		const size_t row = m_editRow;
+		const std::string attribute = m_editAttribute;
+		m_editCell.reset();
+		m_editAttribute.clear();
+		// The focus goes back to the list, from the field that goes (as the history panel's rows do): RmlUi would keep
+		// it on an element that is gone.
+		if (Rml::Element* list = m_root ? m_root->GetElementById("media-list") : nullptr)
+			list->Focus();
+		if (cell == nullptr || row >= m_items.size() || attribute.empty())
+			return;
+		const MediaItem item = m_items[row];
+		Rml::Element* field = cell->GetFirstChild();
+		const std::string typed = field != nullptr ? field->GetAttribute<Rml::String>("value", "") : std::string();
+		const std::string before = editText(item, attribute);
+		if (typed == before)
+		{
+			renderItems(); // nothing changed: the column shows the value again
+			return;
+		}
+		// The value goes by the attribute's type: a number, a yes or no, or the text as it is. An empty field takes the
+		// value away, as null does (p. 798).
+		Json value = nullptr;
+		const std::string type = attributeType(attribute);
+		if (typed.empty())
+		{
+			value = nullptr;
+		}
+		else if (type == "boolean")
+		{
+			// Yes and No, as the attributes dialog writes them (p. 800).
+			const bool yes = typed == "true" || typed == "1" || typed == m_strings.text("mediaAttributes.yes");
+			const bool no = typed == "false" || typed == "0" || typed == m_strings.text("mediaAttributes.no");
+			if (!yes && !no)
+			{
+				showMessage(m_strings.text("mediaRack.yesOrNo"), true);
+				renderItems();
+				return;
+			}
+			value = yes;
+		}
+		else if (type == "number" || type == "integer")
+		{
+			const std::optional<float> parsed = widgets::parse(typed);
+			if (!parsed)
+			{
+				showMessage(m_strings.text("mediaRack.numberExpected"), true);
+				renderItems();
+				return;
+			}
+			const auto amount = static_cast<double>(*parsed);
+			if (attribute == "rating")
+			{
+				const auto stars = static_cast<int>(std::lround(amount));
+				if (stars < 1 || stars > 5)
+				{
+					showMessage(m_strings.text("mediaRack.ratingRange"), true);
+					renderItems();
+					return;
+				}
+				value = stars;
+			}
+			else
+			{
+				value = amount;
+			}
+		}
+		else
+		{
+			value = typed;
+		}
+		const bool mine = userAttribute(attribute);
+		m_binding.send("mediaLibrary.setAttributes",
+			{{"files", Json::array({item.id})}, {mine ? "user" : "attributes", Json{{attribute, value}}}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || result.ok())
+					return; // mediaLibrary.changed brings the value the library took
+				showMessage(result.error, true);
+				renderItems();
+			});
+		renderItems();
+	}
+
+	void MediaRack::cancelEdit()
+	{
+		m_editCell.reset();
+		m_editAttribute.clear();
+		if (Rml::Element* list = m_root ? m_root->GetElementById("media-list") : nullptr)
+			list->Focus();
+		renderItems();
+	}
+
+	void MediaRack::shuffleItems()
+	{
+		if (m_items.size() < 2)
+			return;
+		// A permutation that the run can repeat, from the count of shuffles so far, which never shows the order the
+		// rows had: a shuffle that came out the same would look as if the button did nothing (p. 779).
+		std::mt19937 random(static_cast<uint32_t>(m_shuffles));
+		std::vector<size_t> order(m_items.size());
+		std::iota(order.begin(), order.end(), size_t{0});
+		std::shuffle(order.begin(), order.end(), random);
+		if (std::is_sorted(order.begin(), order.end()))
+			std::swap(order[0], order[1]);
+		std::vector<MediaItem> items;
+		items.reserve(m_items.size());
+		for (const size_t index : order)
+			items.push_back(m_items[index]);
+		m_items = std::move(items);
 	}
 
 	void MediaRack::loadView()
@@ -1822,7 +2143,7 @@ namespace gnubase::ui
 		};
 		check(m_columnMenu.get(), "media-column", [this](const std::string& name) { return columnShown(name); });
 		check(m_settingsMenu.get(), "media-setting",
-			[this](const std::string& name) { return m_viewSettings.value(name, true); });
+			[this](const std::string& name) { return viewSettingOn(m_viewSettings, name); });
 	}
 
 	void MediaRack::setColumn(const std::string& attribute, bool shown)
@@ -1874,7 +2195,7 @@ namespace gnubase::ui
 
 	void MediaRack::setViewSetting(const std::string& name, bool on)
 	{
-		if (name.empty() || m_viewSettings.value(name, true) == on)
+		if (name.empty() || viewSettingOn(m_viewSettings, name) == on)
 			return;
 		m_viewSettings[name] = on;
 		checkColumns();
@@ -1915,6 +2236,13 @@ namespace gnubase::ui
 			setAttribute(insert, "disabled",
 				items.empty() ||
 					std::any_of(items.begin(), items.end(), [](const MediaItem& item) { return !insertable(item); }));
+		// Show in File Explorer takes one file and Delete files, not the folders and the presets (p. 779).
+		const bool files = !items.empty() &&
+			std::all_of(
+				items.begin(), items.end(), [](const MediaItem& item) { return item.kind == MediaItem::Kind::File; });
+		if (Rml::Element* show = m_menu ? m_menu->GetElementById("media-show-in-folder") : nullptr)
+			setAttribute(show, "disabled", items.size() != 1 || !files);
+		setAttribute(m_menu ? m_menu->GetElementById("media-delete") : nullptr, "disabled", !files);
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)

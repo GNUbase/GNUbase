@@ -1461,6 +1461,53 @@ namespace gnubase::engine
 			});
 
 		engine.registerCommand(
+			{"mediaLibrary.deleteFiles", 1,
+				"Deletes media files from the disk for good, as Delete in the results list does (reference manual p. "
+				"779), and takes them out of the library with the attributes they were given. A file that the library "
+				"doesn't know goes too, and one that isn't there any more counts as deleted. Emits "
+				"mediaLibrary.changed. Returns deleted, the files that are gone, and failed, those that couldn't be "
+				"removed, which keep what the library has of them.",
+				object({{"files", {{"type", "array"}, {"items", path}, {"minItems", 1}}}}, {"files"}),
+				object({{"deleted", listOf(text)}, {"failed", listOf(text)}}, {"deleted", "failed"}), false},
+			[library](CommandContext& context)
+			{
+				Json deleted = Json::array();
+				Json failed = Json::array();
+				const Paths paths(library->files());
+				std::set<std::string> gone;
+				for (const Json& given : context.parameters().at("files"))
+				{
+					const std::string file = given.get<std::string>();
+					std::error_code error;
+					const bool removed = fs::remove(fs::u8path(file), error);
+					if (!removed && error)
+					{
+						failed.push_back(file);
+						continue;
+					}
+					deleted.push_back(file);
+					// The library's spelling of the path, which may differ in case (Windows).
+					for (const std::string& spelled : {paths.find(file), file})
+						if (library->files().contains(spelled))
+							gone.insert(spelled);
+				}
+				if (!gone.empty())
+				{
+					library->modify(g_files,
+						[&gone](const Json& before)
+						{
+							Json after = Json::object();
+							for (const auto& item : before.items())
+								if (gone.count(item.key()) == 0)
+									after[item.key()] = item.value();
+							return after;
+						});
+					context.emit(g_changed);
+				}
+				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+			});
+
+		engine.registerCommand(
 			{"mediaLibrary.addFavorite", 1,
 				"Adds a favorite folder (Add Favorite, reference manual pp. 770-771), named name or else as the "
 				"folder, "

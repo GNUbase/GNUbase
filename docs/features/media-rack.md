@@ -31,6 +31,21 @@ project window. What it shows of files comes from the [media library](media-libr
   type is chosen; what a set leaves out has its default. The user setting `ui.mediaColumns` keeps them, by media type
   and `all`. A value shows as the file has it, with its unit for the length ("2 s"), the tempo ("120 BPM") and the
   sample rate ("48000 Hz"), Yes and No for a yes-and-no attribute, and the media type's own name for the Type column.
+- **Editing values in the results** (p. 807). Allow Editing in Results List, off until the user turns it on, lets the
+  user type the value of a column of a file that the library knows: a double click on the value turns its cell into a
+  field, Enter or leaving the field sends it through `mediaLibrary.setAttributes` and Escape takes it back. The values
+  are those that the attributes dialog writes, the library's own that it offers and the user's own, and an empty field
+  takes one away; a yes-and-no attribute reads and takes Yes and No, a number attribute a number (the rating one to
+  five). A value that isn't one of the attribute's stays as it was, and the message line says what it takes. Without the
+  setting the values are read-only, and a double click inserts the file as it does elsewhere.
+- **Shuffle Results** (p. 779). The toolbar's Shuffle Results shows the rows in a random order, another one each time it
+  goes on, and in the library's order again when it goes off. What comes in while it is on is shuffled too.
+- **Show in File Explorer and Delete** (p. 779). The rows' context menu shows the one selected file in the system's file
+  manager, the way the start screen's Show in File Explorer does. Delete turns the selected files into the question of
+  `resources/ui/media-delete.rml`, which names them; OK deletes them from the disk for good through
+  `mediaLibrary.deleteFiles` and they go from the library and the results with the attributes they were given, while the
+  ones that couldn't be deleted stay and the dialog says which. Cancel and Escape keep every file. A folder row leaves
+  both items off, as does a file that isn't the only one selected for Show in File Explorer.
 - **Rating filter** (p. 781). The Rating Filter list in the Filters section shows the files that have at least as many
   stars as it says, or all of them; Reset Filter clears it with the other filters. The reference has it in its browser
   window only (p. 781), where our browser window is the same rack, as with the logical filter.
@@ -100,14 +115,14 @@ in sync with the project, Musical Mode for a file inserted with Link to Project 
 selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and patterns (pp. 785-790), which need an
 instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
 inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
-folder, category or vendor (p. 766); shuffling the results, showing a file in the system's file manager, moving and
-deleting files, and columns that the user reorders or makes wider (pp. 778-779); Forward (p. 765); naming a favorite
-when it is added, and Add Favorite in a folder's context menu (p. 771); taking single subfolders out of a scan (p. 776);
-filter lines that name several attributes at once, where a line of ours takes one and the reference's Select Filter
-Attributes takes more (p. 792); is empty with Any Attribute, which finds no file, since a file always has a name; the
-browser window's own layout with the attribute inspector where the user defines attributes and picks the ones it shows
-(pp. 772-800); and the other settings of p. 807, Allow Editing in Results List, Scan Unknown File Types, Hide Folders
-That Are Not Scanned, Show Only Selected Folder and Scan Folders Only When the Browser Is Open.
+folder, category or vendor (p. 766); moving a file to another folder by dragging its row onto one, and columns that the
+user reorders or makes wider (pp. 778-779); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a
+folder's context menu (p. 771); taking single subfolders out of a scan (p. 776); filter lines that name several
+attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more (p. 792); is
+empty with Any Attribute, which finds no file, since a file always has a name; the browser window's own layout with the
+attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800); and the other settings
+of p. 807, Scan Unknown File Types, Hide Folders That Are Not Scanned, Show Only Selected Folder and Scan Folders Only
+When the Browser Is Open.
 
 ## Checks
 
@@ -121,7 +136,10 @@ defined and took away again, a yes-and-no attribute's choice of Yes and No and t
 a text attribute takes the line, the result columns that show by default and the values they show, one turned on from
 the menu and kept in `ui.mediaColumns`, Select None, Use Defaults and All Available, the columns of one media type and
 of all of them, what another client saves to `ui.mediaColumns`, the rating filter at three stars and at five, Reset
-Filter, the file extensions shown and left out with `ui.mediaSettings`, the Presets and User
+Filter, the file extensions shown and left out with `ui.mediaSettings`, Shuffle Results and the library's order again
+with it off, Show in File Explorer of the selected file and the item switched off for a folder, Delete after the
+question and with Cancel, a value typed in the results list with Allow Editing in Results List on and read-only with it
+off, and that the values of a user attribute are theirs to type, the Presets and User
 Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
 MIDI loops and refusing the other types, inserting and dropping files, instruments,
 effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto

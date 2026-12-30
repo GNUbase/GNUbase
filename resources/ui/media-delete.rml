@@ -1,0 +1,97 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The question before the media rack deletes media files from the disk (docs/features/media-rack.md, reference manual
+     p. 779). The body has the files in its attribute files, a path per line, and the message of the body's attribute
+     message. OK runs mediaLibrary.deleteFiles, which deletes them for good: they go from the library with them. A file
+     that can't be deleted keeps the dialog open, with the ones that couldn't be. -->
+<rml>
+<head>
+	<title>Delete Media Files</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#media-delete-names
+		{
+			display: block;
+			max-height: 200dp;
+			overflow-y: auto;
+			word-break: break-word;
+		}
+
+		#media-delete-message
+		{
+			display: block;
+			word-break: break-word;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MediaDelete = {}
+		local function escape(value)
+			return tostring(value):gsub('[&<>\"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+		-- The names of the files, one per line, without the folders that the message line doesn't need.
+		function MediaDelete.names(document)
+			local names = {}
+			for path in tostring(document:GetAttribute("files") or ""):gmatch("[^\n]+") do
+				names[#names + 1] = escape(path:match("[^\\/]+$") or path)
+			end
+			return names
+		end
+		function MediaDelete.open(document)
+			document:GetElementById("media-delete-message").inner_rml = escape(document:GetAttribute("message") or "")
+			document:GetElementById("media-delete-names").inner_rml = table.concat(MediaDelete.names(document), "<br/>")
+		end
+		function MediaDelete.ok(document)
+			local files = {}
+			for path in tostring(document:GetAttribute("files") or ""):gmatch("[^\n]+") do
+				files[#files + 1] = path
+			end
+			local ok, result = pcall(gnubase.mediaLibrary.deleteFiles, {files = files})
+			if not ok then
+				document:GetElementById("media-delete-message").inner_rml = escape(tostring(result))
+				return
+			end
+			if result.failed and #result.failed > 0 then
+				local failed = {}
+				for _, path in ipairs(result.failed) do
+					failed[#failed + 1] = escape(path:match("[^\\/]+$") or path)
+				end
+				document:GetElementById("media-delete-message").inner_rml =
+					escape(gnubase.ui.translate{id = "mediaRack.deleteFailed"}) .. "<br/>" ..
+					table.concat(failed, "<br/>")
+				return
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.mediaDelete" onshow="MediaDelete.open(document)" data-i18n-document-title="mediaRack.deleteTitle">
+	<dialog id="media-delete-dialog">
+		<div class="dialog-titlebar" data-i18n="mediaRack.deleteTitle"/>
+		<div class="row" id="media-delete-message"/>
+		<div class="row" id="media-delete-names"/>
+		<div class="row buttons">
+			<button id="media-delete-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="media-delete-ok" class="primary" onclick="MediaDelete.ok(document)" data-i18n="common.delete"/>
+		</div>
+	</dialog>
+</body>
+</rml>

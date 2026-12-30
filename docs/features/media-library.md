@@ -24,6 +24,10 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   there now stay, with their attributes. A changed file keeps the attributes the user gave it.
 - `mediaLibrary.removeFolder` takes one of the library's folders out with its files and their attributes; the disk stays
   as it is.
+- `mediaLibrary.deleteFiles` deletes media files from the disk for good, as Delete in the results list does (p. 779),
+  and takes them out of the library with the attributes they were given. A file that the library doesn't know goes too,
+  and one that isn't there any more counts as deleted. A file that can't be removed, such as a folder's own path, stays
+  with what the library has of it and comes back in `failed`.
 - `mediaLibrary.addFavorite` (pp. 770-771) keeps a folder under a name and scans it, `mediaLibrary.removeFavorite`
   forgets the favorite but keeps the folder scanned. `mediaLibrary.get` lists the folders and favorites.
 - `mediaLibrary.browse` shows what a folder on the disk holds, scanned or not, and without `folder` where to start: the
@@ -99,8 +103,9 @@ effects by their words; scans of new, changed, removed, hidden and unreadable fi
 the library read again by another engine; a folder spelled in another case; a folder that isn't there; folders inside
 each other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder,
 type and attributes with their counts and limit, and the rating filter with its stars; attributes set and taken away,
-all or none; favorites and browsing; the media types of p. 781 beside audio and MIDI files, in a search and in
-browsing; the logical filter's operators, Any Attribute and the numbers it leaves to the lines that name them, words of
-other scripts and a value without one, several attributes in a line, its seven lines and the mistakes it refuses; the
-attributes the user defines, a name with a colon and a comma, one of sixty letters, the values by type, the searches
-that find them, and taking one away with its values.
+all or none; favorites and browsing; deleting files from the disk and from the library, a file that is gone already and
+one that can't be removed; the media types of p. 781 beside audio and MIDI files, in a search and in browsing; the
+logical filter's operators, Any Attribute and the numbers it leaves to the lines that name them, words of other scripts
+and a value without one, several attributes in a line, its seven lines and the mistakes it refuses; the attributes the
+user defines, a name with a colon and a comma, one of sixty letters, the values by type, the searches that find them,
+and taking one away with its values.

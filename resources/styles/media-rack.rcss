@@ -244,6 +244,19 @@ listview.media-list
 	padding-right: 6dp;
 }
 
+/* Allow Editing in Results List (reference manual p. 807): the field that edits a value where its cell shows it, as
+   wide as the cell. */
+.media-list listitem span.col[media-attribute]
+{
+	border-radius: 2dp;
+}
+
+.media-list listitem span.col .media-cell-edit
+{
+	width: 100%;
+	min-width: 40dp;
+}
+
 /* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */
 .media-previewer
 {

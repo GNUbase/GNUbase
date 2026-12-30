@@ -69,6 +69,10 @@ namespace gnubase::ui
 			std::function<void(std::function<void(const std::string& folder)>)> chooseFolder;
 			// Edit Attributes for files that the library knows.
 			std::function<void(const std::vector<MediaItem>&)> editAttributes;
+			// Show in File Explorer (reference manual p. 779): a file in the system's file manager.
+			std::function<void(const std::string& file)> reveal;
+			// Delete: deletes the files from the disk for good, after asking (reference manual p. 779).
+			std::function<void(const std::vector<MediaItem>&)> deleteFiles;
 			// Runs the task in the shell's next step (Shell::post): what an event handler changes that destroys the
 			// element handling it, such as the tiles for the page a tile's click goes to.
 			std::function<void(std::function<void()>)> later;
@@ -184,6 +188,20 @@ namespace gnubase::ui
 		std::string columnTitle(const std::string& attribute) const;
 		// A file's text in a column.
 		std::string cellText(const MediaItem& item, const std::string& attribute) const;
+		// The type of an attribute's values, as mediaLibrary.get lists them.
+		std::string attributeType(const std::string& name) const;
+		// Whether the user can type the attribute's value in the results list (p. 807).
+		bool editableValue(const MediaItem& item, const std::string& attribute) const;
+		// The value that the field of a cell shows: the attribute's, without the unit the column adds.
+		std::string editText(const MediaItem& item, const std::string& attribute) const;
+		// Types a value in a cell of the results (p. 807), or offers the yes and no of a yes-and-no attribute.
+		void startEdit(const Rml::Element& cell, size_t row);
+		// Sends what was typed in the cell that is edited, or puts the value back if it isn't one.
+		void commitEdit();
+		// Puts the cell that is edited back as it was.
+		void cancelEdit();
+		// Shuffle Results: the rows in a random order (p. 779).
+		void shuffleItems();
 		// Whether the attribute is one the user defined, whose title and values are their own text.
 		bool userAttribute(const std::string& name) const;
 		// A row's name, with the file's extension unless Show File Extensions in Results List is off (p. 807).
@@ -236,6 +254,11 @@ namespace gnubase::ui
 		engine::Json m_viewSettings = engine::Json::object(); // ui.mediaSettings
 		int m_rating = 0;                                     // the rating filter: the fewest stars (p. 781)
 		std::vector<MediaItem> m_items;                       // the rows
+		bool m_shuffle = false;                               // Shuffle Results (p. 779)
+		uint64_t m_shuffles = 0;                              // how many of its orders the rack made
+		Rml::ObserverPtr<Rml::Element> m_editCell;            // the cell of the results that is typed in (p. 807)
+		size_t m_editRow = 0;                                 // its row
+		std::string m_editAttribute;                          // the attribute it shows
 		std::vector<MediaItem> m_favorites;                   // the tiles of the Favorites page
 		MediaItem m_shownFolder;    // whether the folder that the File Browser shows is scanned
 		std::string m_menuFolder;   // the favorite whose menu is open
