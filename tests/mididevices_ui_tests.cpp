@@ -2522,7 +2522,9 @@ TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
 		{
 			choose(app, section + " select[device-panel=choose]", 2);
 			CHECK(selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel");
-			click(app, section + " button[device-panel=open]");
+			// Without a step: the window opens in the next one, after the hold, as its script calls commands.
+			app.ui().click(
+				std::nullopt, {section + " button[device-panel=open]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		});
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId panel = app.appUi().devicePanelWindow();
