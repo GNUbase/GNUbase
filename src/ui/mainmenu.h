@@ -64,7 +64,7 @@ namespace gnubase::ui
 		std::vector<SystemMenuBar::Menu> systemMenus() const;
 		// The items of one of those menus, updated: what they show, and as their choose a click on the item, handed to
 		// later (Shell::post), or on the one that took the item's place if its menu was built again since. They are all
-		// disabled while a modal document has the focus, as key commands are.
+		// disabled while a modal document has the focus, as key commands are, and do nothing if one got it since.
 		// Preferences and Quit are in the application menu only.
 		std::vector<SystemMenuItem> systemItems(
 			const std::string& menu, const std::function<void(std::function<void()>)>& later);

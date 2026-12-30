@@ -95,7 +95,7 @@ project window.
   AppKit has the main thread, and the shell works and draws from a timer in its event loop
   ([architecture.md](../architecture.md), "The OS's own event loops"). A list built again meanwhile, such as the recent
   projects, keeps its items valid: a chosen item clicks the one with the same text and attributes that took its place
-  (#3099). MCP's `ui_menu_bar` and
+  (#3099). If a modal dialog or a file dialog opened meanwhile, a chosen item does nothing. MCP's `ui_menu_bar` and
   Lua's `gnubase.ui.menu_bar` list the menus and choose an item ([ui-automation.md](ui-automation.md)). The UI tests'
   windows keep their menu bars on macOS, unless a test calls `useSystemMenuBar`, so that they click the same menus
   everywhere.

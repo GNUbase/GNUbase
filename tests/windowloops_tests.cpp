@@ -36,6 +36,7 @@ namespace
 		bool posted = false;
 		bool worked = false;
 		uint64_t frames = 0;
+		std::chrono::steady_clock::time_point left; // when the loop last asked whether it is done
 		std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 
 		void enter()
@@ -47,8 +48,9 @@ namespace
 
 		bool done()
 		{
+			left = std::chrono::steady_clock::now();
 			worked = posted && window.frames() >= frames + 3;
-			return worked || std::chrono::steady_clock::now() >= deadline;
+			return worked || left >= deadline;
 		}
 	};
 	Loop* g_loop = nullptr;
@@ -117,8 +119,10 @@ TEST_CASE("the windows draw and posted work runs in an event loop of the OS's ow
 	g_loop = &loop;
 	startLoop();
 	while (!loop.entered)
-		app.shell().step(std::chrono::seconds(1));
+		app.shell().step(std::chrono::seconds(60));
 	g_loop = nullptr;
+	// The step returns soon after the loop, not only at its timeout.
+	CHECK(std::chrono::steady_clock::now() - loop.left < std::chrono::seconds(20));
 	CHECK(loop.posted);
 	CHECK(loop.worked);
 	app.shell().step(std::chrono::milliseconds(0)); // as before
