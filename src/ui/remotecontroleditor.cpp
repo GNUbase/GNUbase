@@ -642,19 +642,21 @@ namespace gnubase::ui
 		for (size_t index = 0; index < cells; ++index)
 		{
 			const Json& each = shown->at("cells").at(index);
-			const std::string& label = each.at("label").at("long").get_ref<const std::string&>();
-			const std::string name = label.empty()
-				? "<span class=\"remote-config-cell-label\">" +
-					encode(m_strings.text("remoteControlEditor.cell", {{"cell", std::to_string(index + 1)}})) +
-					"</span>"
-				: "<span class=\"remote-config-cell-label\" data-i18n-user=\"\">" + encode(label) + "</span>";
-			rml += "<div class=\"remote-config-cell\" cell=\"" + std::to_string(index) + "\">" + name +
-				"<div class=\"remote-config-switches\">";
+			const auto& label = each.at("label").at("long").get_ref<const std::string&>();
+			rml += R"rml(<div class="remote-config-cell" cell=")rml" + std::to_string(index) +
+				R"rml("><span class="remote-config-cell-label")rml";
+			if (label.empty())
+				rml += ">" + encode(m_strings.text("remoteControlEditor.cell", {{"cell", std::to_string(index + 1)}})) +
+					"</span>";
+			else
+				rml += R"rml( data-i18n-user="">)rml" + encode(label) + "</span>";
+			rml += R"rml(<div class="remote-config-switches">)rml";
 			const size_t switches = each.at("switches").size();
 			for (size_t which = 0; which < g_maxSwitches; ++which)
-				rml += std::string("<button class=\"remote-config-switch") + (which < switches ? " checked" : "") +
-					"\" cell=\"" + std::to_string(index) + "\" switch=\"" + std::to_string(which) +
-					"\" data-i18n-help=\"help.remoteControlEditor.cellSwitch\">" + std::to_string(which + 1) +
+				rml += R"rml(<button class="remote-config-switch)rml" +
+					(which < switches ? R"rml( checked)rml" : std::string()) + R"rml(" cell=")rml" +
+					std::to_string(index) + R"rml(" switch=")rml" + std::to_string(which) +
+					R"rml(" data-i18n-help="help.remoteControlEditor.cellSwitch">)rml" + std::to_string(which + 1) +
 					"</button>";
 			rml += "</div></div>";
 		}
@@ -1140,7 +1142,7 @@ namespace gnubase::ui
 				return;
 			if (id == "remote-cells-per-page")
 			{
-				setCellCount(std::atoi(value.c_str()));
+				setCellCount(static_cast<int>(std::strtol(value.c_str(), nullptr, 10)));
 				return;
 			}
 			for (const Label& each : g_labels)
