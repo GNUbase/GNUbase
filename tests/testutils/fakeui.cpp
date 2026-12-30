@@ -203,6 +203,8 @@ namespace gnubase::test
 
 	std::optional<ui::WindowEvent> FakeWindowSystem::nextEvent(std::optional<std::chrono::milliseconds> /*timeout*/)
 	{
+		if (const auto loop = std::exchange(m_loop, nullptr))
+			loop(m_waiting);
 		if (m_pendingWakes > 0)
 		{
 			--m_pendingWakes;
