@@ -9,6 +9,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
 #include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
@@ -487,7 +488,9 @@ namespace gnubase::engine
 							require(event.part == 0, "the tracks' events must not be in audio parts");
 							require(!warped(project.clips.at(event.clip)),
 								"the tracks' events must not be warped: in musical mode or with warp markers");
-							require(!playsPitchEdits(project.clips.at(event.clip), event),
+							const Clip played = playedClip(
+								project, event, ChordFollower(project, event.track), playedMap(project, event));
+							require(!playsPitchEdits(played, event),
 								"the tracks' events must not have pitch edits: flatten them first");
 							auto& events = positions[{
 								event.lane, time::toSamples(event.position, project.tempo, project.sampleRate)}];

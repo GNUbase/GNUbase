@@ -1466,6 +1466,38 @@ TEST_CASE("Close Gaps time stretches a slice with its pitch edits", "[integratio
 	CHECK(f.call("clip.getPitchSegments", {{"clip", clip}}).at("segments").empty());
 }
 
+TEST_CASE("Close Gaps time stretches a slice with its track's Single Voice follow", "[integration]")
+{
+	Fixture f;
+	test::Audio tone;
+	tone.samples = test::sing({{69.0, 4.0}});
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setPitchSegments", {{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 192000}, {"pitch", 69}}}}});
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.follow", {{"track", f.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}, {"length", 24000}});
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", f.track}, {"clip", f.clip}, {"position", 144000}, {"offset", 168000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	f.stretch(Json::array({f.event, second}));
+	const Json events = f.call("project.get").at("audioEvents");
+	const auto stretched =
+		std::find_if(events.begin(), events.end(), [&](const Json& event) { return event.at("id") == f.event; });
+	REQUIRE(stretched != events.end());
+	CHECK(stretched->at("length") == 48000);
+	const Json clip = stretched->at("clip");
+	CHECK(clip != f.clip);
+	const Json job = f.waitForJob(f.call("clip.estimatePitch", {{"clip", clip}}));
+	REQUIRE(job.at("state") == "done");
+	// C's soprano is G4: the slice plays two semitones below the sung A4.
+	CHECK(job.at("result").at("channels")[0].at("pitch").get<double>() ==
+		Catch::Approx(440.0 * std::exp2(-2.0 / 12.0)).margin(3));
+	CHECK(f.call("clip.getPitchSegments", {{"clip", clip}}).at("segments").empty());
+}
+
 TEST_CASE("Close Gaps time stretch follows musical warping and rolls back failed pairs", "[integration]")
 {
 	Fixture f;
