@@ -501,3 +501,6 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
   drag, and its tool command; the Time Warp tool's modes menu and checked states, Warp Grid and Warp Grid (musical
   events follow) warping the grid and a click warping nothing, Free Warp adding a warp marker to the event's clip,
   undo, and its tool command.
+- `tests/audioparteditor_ui_tests.cpp` audits the toolbar with its tools and nudge buttons, the info line, both setup
+  panes and the nudge settings, sizing, solo, warp, snap type, grid type, ruler format and toolbox menus in pseudo mode
+  (docs/features/localization.md).
