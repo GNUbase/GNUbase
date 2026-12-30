@@ -7,6 +7,7 @@
 #include "engine/document/snap.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/settings/usersettings.h"
 #include "engine/time/tempomap.h"
 #include "ui/canvas.h"
 #include "ui/cursors.h"
@@ -479,6 +480,20 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [this](const engine::Event& event) { followTransport(event.data); }));
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const Json& values = event.data.at("values");
+				if (const auto value = values.find(engine::settings::g_editingOnProcessingSharedClips.name);
+					value != values.end())
+					takeSharedCopies(*value, true);
+			}));
+		m_binding.send("settings.get", {{"key", engine::settings::g_editingOnProcessingSharedClips.name}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					takeSharedCopies(result.value.at("value"), false);
+			});
 		m_binding.send("transport.get", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -542,6 +557,17 @@ namespace gnubase::ui
 				{{"event", m_event}, {"operation", operation}, {"start", m_selectionStart}, {"end", m_selectionEnd}});
 	}
 
+	void SampleEditor::takeSharedCopies(const Json& value, bool fromChange)
+	{
+		if (!value.is_string())
+			return;
+		if (fromChange)
+			m_sharedCopiesKnown = true;
+		else if (m_sharedCopiesKnown)
+			return;
+		m_sharedCopies = value.get<std::string>();
+	}
+
 	void SampleEditor::cancelQuestion()
 	{
 		++m_processEpoch;
@@ -575,6 +601,14 @@ namespace gnubase::ui
 				}
 				else if (epoch == m_processEpoch && result.error == "choose sharedCopies: newVersion or all")
 				{
+					// On Processing Shared Clips answers the question in advance (reference manual pp. 1597-1598).
+					if (m_sharedCopies == "createNewVersion" || m_sharedCopies == "processExistingClip")
+					{
+						Json answered = parameters;
+						answered["sharedCopies"] = m_sharedCopies == "createNewVersion" ? "newVersion" : "all";
+						sendProcess(answered);
+						return;
+					}
 					const auto path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
 										  .replace_filename("sample-editor-shared-copy.rml");
 					if (auto* dialog = m_root->GetContext()->LoadDocument(path.generic_u8string()))

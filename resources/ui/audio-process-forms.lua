@@ -270,6 +270,15 @@ end
 forms.processes = {"fadeIn", "fadeOut", "gain", "invertPhase", "normalize", "pitchShift", "dcOffset", "resample",
 	"reverse", "silence", "stereoFlip", "timeStretch"}
 
+-- On Processing Shared Clips (reference manual pp. 1597-1598): "newVersion", "all" or nil when the preference asks in
+-- the dialog.
+function forms.sharedChoice()
+	local value = gnubase.settings.get{key = "editing.onProcessingSharedClips"}.value
+	if value == "createNewVersion" then return "newVersion" end
+	if value == "processExistingClip" then return "all" end
+	return nil
+end
+
 -- The clips of the selected events that something else uses too: another event, a sampler track or a drum pad. The
 -- pool's clips (pool) are processed for all their users.
 function forms.sharedClips(sources, pool)
