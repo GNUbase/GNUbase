@@ -33,19 +33,32 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   last block's to this one's, without a new graph.
 - **Downmix presets** (pp. 525–528, 834–835). Each monitor keeps downmix presets of its own, saved with the user
   settings, in `downmixPresets`, and `downmixPreset` says which of them plays. A preset has a `format`, the output
-  configuration the main mix is converted to (the monitor's `format` by default and while it is not set), `centerLevel`,
-  `lfeLevel`, `surroundLevel`, `sideLevel` and `topLevel` in dB on the center, LFE, surround, side and top channels of
-  the main mix, and `gain` over all of them. A monitor keeps at least one preset: `controlRoom.addDownmixPreset` adds
-  one after the others, at 0 dB in the monitor's own configuration, and selects it, and
-  `controlRoom.removeDownmixPreset` removes one and refuses the last, the preset selected staying selected, the next
-  one if it is the one removed, or the last. `controlRoom.setChannel` `downmix` changes the levels and the format of the selected preset, and its
-  `downmixPreset` selects another. A setting saved before a monitor kept several has its `downmix` as the first preset.
-  The monitor keeps its own `format` and `ports`: the main mix is converted to the selected preset's format and then
-  that to the monitor's format, both with `conversionGains`, so speakers of the same name stay as they are and the
-  others fold as on the busses. The conversion is plain gains in the routing; the levels reach the audio thread
-  through the levels buffer and scale the source speakers while mixing, gliding over a block, so a drag builds no
-  graph. A change of the selected preset's `format`, of the preset selected, or of the monitor's format while no preset
-  has one, builds the graph again.
+  configuration the main mix is converted to (the monitor's `format` by default and while it is not set),
+  `centerLevel`, `lfeLevel`, `surroundLevel`, `sideLevel` and `topLevel` in dB on the center, LFE, surround, side and
+  top channels of the main mix, `gain` over all of them, and the low-pass and the encoding below. A monitor keeps at
+  least one preset: `controlRoom.addDownmixPreset` adds one after the others, at 0 dB in the monitor's own
+  configuration, and selects it, and `controlRoom.removeDownmixPreset` removes one and refuses the last, the preset
+  selected staying selected, the next one if it is the one removed, or the last. `controlRoom.setChannel` `downmix`
+  changes the levels, the switches and the format of the selected preset, and its `downmixPreset` selects another. A
+  setting saved before a monitor kept several has its `downmix` as the first preset. The monitor keeps its own
+  `format` and `ports`: the main mix is converted to the selected preset's format and then that to the monitor's
+  format, both with `conversionGains`, so speakers of the same name stay as they are and the others fold as on the
+  busses. The conversion is plain gains in the routing; the levels reach the audio thread through the levels buffer
+  and scale the source speakers while mixing, gliding over a block, so a drag builds no graph. A change of the
+  selected preset's `format`, of the preset selected, of the monitor's format while no preset has one, or of the
+  switches below, builds the graph again.
+- **The LFE low-pass and the Lt/Rt encoding of a downmix preset** (p. 835). `lfeLowPass`, off by default, low-passes the
+  main mix's LFE channel at 120 Hz on its way into the monitor, a second-order Butterworth section that the routing
+  keeps, so that an LFE channel of a film mix stays in its band. `ltRt`, off by default, encodes the surround channels
+  of a 5.1 main mix into left and right when the preset's output configuration is stereo: the left surround channels
+  fold as they do, the right ones turned around, so that a decoder takes them apart from the left ones again. Switching
+  the encoding on sets the preset's `surroundLevel` to -1.2 dB, as the reference manual describes, and the user changes
+  it afterwards. `ltRtPhaseShift`, off by default, turns the surround channels by 90 degrees from the front ones before
+  they are encoded, which the reference manual asks for with it: two branches of first-order all passes, whose corners
+  interleave from 70 Hz to 13 kHz, keep that turn within ten degrees of 90 between 150 Hz and 6 kHz, with the front
+  channels through one branch and the surround channels through the other, so no latency is added and nothing waits for
+  a delay line. Both switches keep their settings in a main mix of another format and in another output configuration,
+  and act again as soon as the preset downmixes 5.1 to stereo.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
@@ -136,8 +149,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   the monitor's presets (`[room-field=downmixPreset]`) with Add (`#downmix-add`) and Remove (`#downmix-remove`), which
   send `controlRoom.addDownmixPreset` and `controlRoom.removeDownmixPreset` and is off for a monitor's last preset, then
   the preset's output configuration and downmix levels, the center, LFE, surround, side and top ones and the global
-  gain. They follow the selected monitor and change `controlRoom.setChannel`; below them each channel's input gain and
-  phase, which the reference has on an Inserts tab. While the control room is disabled it offers to enable it.
+  gain, and the LFE low-pass and the Lt/Rt encoding with its phase shift (p. 835), whose switches are off for a main mix
+  without an LFE channel, and for the encoding one that is not 5.1 downmixed to stereo. They follow the selected monitor
+  and change `controlRoom.setChannel`; below them each channel's input gain and phase, which the reference has on an
+  Inserts tab. While the control room is disabled it offers to enable it.
   A level's drag is heard at once and saved when it ends. Ctrl-click sets the control room's and the phones' level to
   the reference level (pp. 526–527) and the others to their defaults. A source without its cue mix or external input
   stays and is listed as missing. The Talk button latches the talkback on a click and is momentary when held (p. 528). A
@@ -215,8 +230,7 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 ## Not yet
 
 Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
-external input or the talkback as a track's input (p. 522), cue send automation, and the LFE low-pass filter and Lt/Rt
-encoding of a downmix preset (p. 835).
+external input or the talkback as a track's input (p. 522), and cue send automation.
 
 ## Checks
 
@@ -239,7 +253,11 @@ encoding of a downmix preset (p. 835).
   the solos lasting only for the session; the side and top levels of a 7.1.4 main mix moving those speakers alone; a
   monitor's several presets, each with its own levels and output configuration, a new one at 0 dB in the monitor's own
   configuration and selected, the preset selected playing and building the graph only when its configuration differs,
-  the last preset kept, and a saved setting whose downmix becomes the first preset.
+  the last preset kept, and a saved setting whose downmix becomes the first preset; the preset's LFE low-pass turning
+  the LFE channel of a 5.1 main mix down above 120 Hz and leaving the other speakers as they are, its Lt/Rt encoding
+  turning the right surround channels around, setting the surround level to -1.2 dB when it is switched on and only
+  encoding a 5.1 main mix that the preset downmixes to stereo, and its phase shift turning the surround channels by 90
+  degrees from the front ones, and doing nothing without the encoding.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
@@ -247,7 +265,8 @@ encoding of a downmix preset (p. 835).
   speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
   selected monitor's levels and output configuration without changing the monitor's own format or ports, with its side
   and top levels, and its preset selector with Add and Remove, which add a selected preset and remove one, off for a
-  monitor's last; and the Control Room panel in the right zone, which the key command shows there: the speakers of a
+  monitor's last, and its LFE low-pass and Lt/Rt switches, off where the main mix allows neither; and the Control Room
+  panel in the right zone, which the key command shows there: the speakers of a
   stereo main mix with the switches for the ones it lacks off, a 5.1 main mix with all of them, its solo, the control
   room channel's switches, source, level and the level saved when its drag ends, the phones' switch, the cue channel's
   level, another client's change, and the Enable Control Room button on the disabled panel.

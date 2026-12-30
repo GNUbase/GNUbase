@@ -28,6 +28,9 @@ namespace gnubase::engine::dsp
 		// First-order Butterworth sections: s / (s + 1) and 1 / (s + 1), bilinear with prewarping.
 		static Biquad highPass1(double sampleRate, double frequency);
 		static Biquad lowPass1(double sampleRate, double frequency);
+		// A first-order all pass, bilinear with prewarping: its magnitude is 1 at every frequency and its phase turns
+		// from 0 at the lowest frequencies to -180 degrees at the highest, by -90 degrees at frequency.
+		static Biquad allPass1(double sampleRate, double frequency);
 
 		// The coefficients a fraction t of the way from a to b. Every pair of stable second-order sections stays stable
 		// in between: the region of stable (a1, a2) is a triangle, which holds every line between two of its points.
