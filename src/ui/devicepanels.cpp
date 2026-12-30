@@ -226,6 +226,38 @@ namespace gnubase::ui
 				fill(section);
 	}
 
+	// The objects of a panel and of the panels that its subpanels embed, as RML, each at its place on the panel shown
+	// and added to the section's objects: the panel it belongs to (the section's panels, which starts with the one
+	// shown), its control there and its place, a subpanel's objects moved by the subpanel's place. path holds the
+	// panels on the way down, so that a setting that loops can't here.
+	std::string DevicePanels::objectsRml(
+		const Json& device, Json panel, Section& section, std::vector<std::string>& path, int x, int y)
+	{
+		std::string rml;
+		const Json& controls = panel.at("controls");
+		for (size_t i = 0; i < controls.size(); ++i)
+		{
+			const Json& control = controls[i];
+			if (control.value("kind", std::string("knob")) == "subpanel")
+			{
+				const auto name = control.value("panel", std::string());
+				const Json* embedded = engine::midi::devicePanel(device, name);
+				if (embedded == nullptr || std::find(path.begin(), path.end(), name) != path.end())
+					continue;
+				section.panels.push_back(engine::midi::resolvedPanel(device, *embedded));
+				path.push_back(name);
+				rml += objectsRml(device, section.panels.back(), section, path, x + control.value("x", 0),
+					y + control.value("y", 0));
+				path.pop_back();
+				continue;
+			}
+			section.objects.push_back({section.panels.size() - 1, i, x + control.value("x", 0),
+				y + control.value("y", 0)});
+			rml += controlRml(control, section.objects.size() - 1);
+		}
+		return rml;
+	}
+
 	void DevicePanels::fill(Section& section)
 	{
 		Rml::Element& element = *section.element.get();
@@ -263,10 +295,15 @@ namespace gnubase::ui
 		}
 		if (panel != section.panel)
 		{
+			section.panels.clear();
+			section.objects.clear();
 			std::string rml = "<div class=\"device-panel-area\">";
-			const Json controls = panel.is_object() ? panel.at("controls") : Json::array();
-			for (size_t i = 0; i < controls.size(); ++i)
-				rml += controlRml(controls[i], i);
+			if (panel.is_object())
+			{
+				section.panels.push_back(panel);
+				std::vector<std::string> path{panel.at("name").get<std::string>()};
+				rml += objectsRml(m_devices.at(section.device), section.panels.front(), section, path, 0, 0);
+			}
 			rml += "</div>";
 			if (Rml::Element* body = element.QuerySelector(".device-controls"))
 			{
@@ -280,31 +317,35 @@ namespace gnubase::ui
 					area->SetProperty(Rml::PropertyId::Width, dp(width));
 					area->SetProperty(Rml::PropertyId::Height, dp(height));
 				}
-				for (size_t i = 0; i < controls.size(); ++i)
+				for (size_t i = 0; i < section.objects.size(); ++i)
 				{
-					const Json& control = controls[i];
+					const Object& object = section.objects[i];
+					const Json& embedded = section.panels[object.panel];
+					const Json& control = embedded.at("controls").at(object.control);
 					const auto kind = control.value("kind", std::string("knob"));
-					Rml::Element* object =
+					Rml::Element* objectElement =
 						body->QuerySelector(".device-control[control=\"" + std::to_string(i) + "\"]");
-					if (object == nullptr)
+					if (objectElement == nullptr)
 						continue;
 					if (control.contains("x"))
 					{
-						const int w = control.value("width", kind == "background" ? width : defaultWidth(kind));
-						const int h = control.value("height", kind == "background" ? height : defaultHeight(kind));
-						object->SetProperty(Rml::PropertyId::Left, dp(control.at("x").get<int>()));
-						object->SetProperty(Rml::PropertyId::Top, dp(control.value("y", 0)));
-						object->SetProperty(Rml::PropertyId::Width, dp(w));
-						object->SetProperty(Rml::PropertyId::Height, dp(h));
+						const int w = control.value("width",
+							kind == "background" ? embedded.value("width", 352) : defaultWidth(kind));
+						const int h = control.value("height",
+							kind == "background" ? embedded.value("height", 352) : defaultHeight(kind));
+						objectElement->SetProperty(Rml::PropertyId::Left, dp(object.x));
+						objectElement->SetProperty(Rml::PropertyId::Top, dp(object.y));
+						objectElement->SetProperty(Rml::PropertyId::Width, dp(w));
+						objectElement->SetProperty(Rml::PropertyId::Height, dp(h));
 					}
 					if (kind == "background")
 					{
 						// The background's color is user data (tests/stylerules_tests.cpp).
 						const std::string color = control.value("color", std::string());
 						if (!color.empty())
-							object->SetProperty("background-color", color);
+							objectElement->SetProperty("background-color", color);
 						else
-							object->RemoveProperty("background-color");
+							objectElement->RemoveProperty("background-color");
 					}
 				}
 			}
@@ -321,13 +362,14 @@ namespace gnubase::ui
 		if (m_sending != 0 || !section.panel.is_object())
 			return; // the answer of the last move fills them
 		const auto device = m_values.find(section.device);
-		const Json values = device != m_values.end()
-			? device->second.value(section.panel.at("name").get<std::string>(), Json::object())
-			: Json::object();
-		const Json& controls = section.panel.at("controls");
-		for (size_t i = 0; i < controls.size(); ++i)
+		for (size_t i = 0; i < section.objects.size(); ++i)
 		{
-			const Json& control = controls[i];
+			const Object& object = section.objects[i];
+			const Json& panel = section.panels[object.panel];
+			const Json& control = panel.at("controls").at(object.control);
+			const Json values = device != m_values.end()
+				? device->second.value(panel.at("name").get<std::string>(), Json::object())
+				: Json::object();
 			const std::string number = std::to_string(i);
 			Rml::Element* widget = section.element->QuerySelector("[device-control=\"" + number + "\"]");
 			if (widget == nullptr)
@@ -433,8 +475,12 @@ namespace gnubase::ui
 		}
 		if (!target->HasAttribute("device-control") || !section->panel.is_object())
 			return;
-		const auto index = target->GetAttribute<int>("device-control", 0);
-		const Json& control = section->panel.at("controls").at(static_cast<size_t>(index));
+		const auto index = static_cast<size_t>(target->GetAttribute<int>("device-control", 0));
+		if (index >= section->objects.size())
+			return; // stale, from before the panel was made again
+		const Object& object = section->objects[index];
+		const Json& panel = section->panels[object.panel];
+		const Json& control = panel.at("controls").at(object.control);
 		int value = 0;
 		if (target->GetTagName() == "input")
 			value = target->HasAttribute("checked") ? control.value("max", 127) : control.value("min", 0);
@@ -444,7 +490,7 @@ namespace gnubase::ui
 			text->SetInnerRML(std::to_string(value));
 		++m_sending;
 		m_binding.send("midiDevice.sendControl",
-			{{"device", section->device}, {"panel", section->panel.at("name")}, {"control", control.at("name")},
+			{{"device", section->device}, {"panel", panel.at("name")}, {"control", control.at("name")},
 				{"value", value}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{

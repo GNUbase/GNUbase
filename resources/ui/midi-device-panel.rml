@@ -94,8 +94,9 @@
 	<script src="midi-snapshots.lua"/>
 	<script>
 		DevicePanel = {}
-		-- The shown panel's controls, by the index in their control attribute.
-		local controls = {}
+		-- The objects on the shown panel, the panels that its subpanels embed included: the panel each belongs to
+		-- and its control, by the index in its control attribute.
+		local objects = {}
 		local shown = nil
 		-- The node whose panels the window lists, "" for the device itself, and the position of the shown panel in
 		-- the list, kept for when its name is gone (renamed by the Edit Panel window).
@@ -163,6 +164,81 @@
 				end
 			end
 			return list
+		end
+
+		-- The device's panel by its name, nil when it doesn't have it.
+		local function panelByName(document, name)
+			for _, panel in ipairs(panels(document)) do
+				if panel.name == name then
+					return panel
+				end
+			end
+			return nil
+		end
+
+		-- An object of a panel as RML: at its place and its size when the panel places it (its x, and the offset of
+		-- the panels it is embedded in), its widget at the value that it has in values, or only its name for a label.
+		-- A background gets the panel's size when it has none of its own.
+		local function controlRml(document, panel, index, control, values, offsetX, offsetY)
+			local kind = control.kind or "knob"
+			local min, max = control.min or 0, control.max or 127
+			local value = values[control.name] or control.default or min
+			local style, class = "", "device-control"
+			if control.x ~= nil then
+				class = class .. " placed"
+				local size = defaultSize[kind] or defaultSize.knob
+				local w = control.width or (kind == "background" and (panel.width or 352) or size[1])
+				local h = control.height or (kind == "background" and (panel.height or 352) or size[2])
+				style = string.format(' style="left:%ddp;top:%ddp;width:%ddp;height:%ddp"',
+					(offsetX or 0) + control.x, (offsetY or 0) + (control.y or 0), w, h)
+			end
+			if kind == "background" then
+				return '<div class="' .. class .. ' device-background" control="' .. index .. '"' .. style .. '/>'
+			end
+			local widget
+			if kind == "label" then
+				widget = nil
+			elseif kind == "switch" then
+				widget = '<input type="checkbox" class="checkbox device-widget" control="' .. index .. '"' ..
+					(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
+			else
+				widget = "<" .. (kind == "dataEntry" and "valuefield" or kind) ..
+					' class="device-widget" control="' .. index .. '" min="' .. min .. '" max="' .. max ..
+					'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
+					'" onchange="DevicePanel.change(document, event)"/>'
+			end
+			return '<div class="' .. class .. (widget == nil and " device-label" or "") .. '" control="' .. index ..
+				'"' .. style .. '><span class="device-control-name" data-i18n-user="">' ..
+				escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
+				'<span class="device-value" control="' .. index .. '">' .. value .. "</span>") .. "</div>"
+		end
+
+		-- A panel's objects as RML, and every object's panel and control in objects, by the index in its control
+		-- attribute. A subpanel is the panel that it embeds, its objects at the subpanel's place plus their own;
+		-- path holds the panels on the way down, so that a setting that loops can't here.
+		local function objectsRml(document, panel, values, path, offsetX, offsetY)
+			local items = {}
+			offsetX, offsetY = offsetX or 0, offsetY or 0
+			for _, control in ipairs(resolved(document, panel.controls)) do
+				local kind = control.kind or "knob"
+				local embedded = kind == "subpanel" and not path[control.panel or ""] and
+					panelByName(document, control.panel or "") or nil
+				if embedded ~= nil then
+					local inner = {}
+					for name in pairs(path) do
+						inner[name] = true
+					end
+					inner[embedded.name] = true
+					items[#items + 1] = objectsRml(document, embedded, values, inner, offsetX + (control.x or 0),
+						offsetY + (control.y or 0))
+				elseif kind ~= "subpanel" then
+					local index = #objects + 1
+					objects[index] = {panel = panel.name, control = control}
+					items[#items + 1] = controlRml(document, panel, index, control, values[panel.name] or {},
+						offsetX, offsetY)
+				end
+			end
+			return table.concat(items)
 		end
 
 		-- The values that the engine has, by panel and control: none if the device is gone.
@@ -245,7 +321,7 @@
 			local panel = list[index]
 			shownIndex = index
 			shown = panel and panel.name
-			controls = panel and resolved(document, panel.controls) or {}
+			objects = {}
 			for _, id in ipairs({"edit-panel", "remove-panel"}) do
 				local button = document:GetElementById(id)
 				if panel ~= nil then
@@ -254,7 +330,7 @@
 					button:SetAttribute("disabled", "")
 				end
 			end
-			local values = panel and panelValues(document)[panel.name] or {}
+			local values = panel and panelValues(document) or {}
 			-- The area the panel's objects are placed on: the panel's own size when it has one; a panel without
 			-- a size flows its controls that have no place, as before.
 			local body = document:GetElementById("device-controls")
@@ -263,51 +339,16 @@
 				area = string.format('<div class="device-panel-area" style="width:%ddp;height:%ddp">', panel.width,
 					panel.height)
 			end
-			local items = {}
-			for i, control in ipairs(controls) do
-				local kind = control.kind or "knob"
-				local min, max = control.min or 0, control.max or 127
-				local value = values[control.name] or control.default or min
-				-- Where the panel places the object: absolutely at its x and y, sized; a background gets the
-				-- panel's size when it has none of its own.
-				local style, class = "", "device-control"
-				if control.x ~= nil then
-					class = class .. " placed"
-					local size = defaultSize[kind] or defaultSize.knob
-					local w = control.width or (kind == "background" and (panel.width or 352) or size[1])
-					local h = control.height or (kind == "background" and (panel.height or 352) or size[2])
-					style = string.format(' style="left:%ddp;top:%ddp;width:%ddp;height:%ddp"', control.x,
-						control.y or 0, w, h)
-				end
-				if kind == "background" then
-					items[i] = '<div class="' .. class .. ' device-background" control="' .. i .. '"' .. style .. '/>'
-				else
-					local widget
-					if kind == "label" then
-						widget = nil
-					elseif kind == "switch" then
-						widget = '<input type="checkbox" class="checkbox device-widget" control="' .. i .. '"' ..
-							(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
-					else
-						widget = "<" .. (kind == "dataEntry" and "valuefield" or kind) ..
-							' class="device-widget" control="' .. i .. '" min="' .. min .. '" max="' .. max ..
-							'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
-							'" onchange="DevicePanel.change(document, event)"/>'
-					end
-					items[i] = '<div class="' .. class .. (widget == nil and " device-label" or "") .. '" control="' .. i ..
-						'"' .. style .. '><span class="device-control-name" data-i18n-user="">' ..
-						escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
-						'<span class="device-value" control="' .. i .. '">' .. value .. "</span>") .. "</div>"
-				end
-			end
 			filling = true
-			body.inner_rml = area .. table.concat(items) .. close
+			body.inner_rml = area ..
+				(panel ~= nil and objectsRml(document, panel, values, {[panel.name] = true}) or "") .. close
 			-- A background's color is user data (tests/stylerules_tests.cpp).
-			for i, control in ipairs(controls) do
+			for i, object in ipairs(objects) do
+				local control = object.control
 				if (control.kind or "knob") == "background" and control.color ~= nil and control.color ~= "" then
-					local object = body:QuerySelector('.device-background[control="' .. i .. '"]')
-					if object ~= nil then
-						object.style["background-color"] = control.color
+					local element = body:QuerySelector('.device-background[control="' .. i .. '"]')
+					if element ~= nil then
+						element.style["background-color"] = control.color
 					end
 				end
 			end
@@ -400,11 +441,11 @@
 			end
 		end
 
-		-- The control at index at the value that the engine has.
+		-- The object at index at the value that the engine has.
 		local function showValue(document, index, value)
-			local control = controls[index]
+			local control = objects[index] and objects[index].control
 			local text = document:QuerySelector('.device-value[control="' .. index .. '"]')
-			if text == nil or value == nil or text.inner_rml == tostring(value) then
+			if control == nil or text == nil or value == nil or text.inner_rml == tostring(value) then
 				return
 			end
 			local widget = document:QuerySelector('.device-widget[control="' .. index .. '"]')
@@ -420,17 +461,20 @@
 			filling = false
 		end
 
+		-- The object at index sending its value: a control of the panel shown, or of the panel that a subpanel of
+		-- it embeds, on that panel.
 		local function send(document, index, value)
-			local control = controls[index]
-			if filling or control == nil then
+			local object = objects[index]
+			if filling or object == nil then
 				return
 			end
+			local control = object.control
 			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
 			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
-				panel = shown, control = control.name, value = value})
+				panel = object.panel, control = control.name, value = value})
 			reportSent(document, ok, result)
 			if not ok then -- such as a formula that refuses the value
-				showValue(document, index, (panelValues(document)[shown] or {})[control.name])
+				showValue(document, index, (panelValues(document)[object.panel] or {})[control.name])
 			end
 		end
 
@@ -445,9 +489,11 @@
 
 		function DevicePanel.switch(document, event)
 			local index = tonumber(event.current_element:GetAttribute("control"))
-			local control = controls[index]
-			send(document, index, event.current_element:HasAttribute("checked") and (control.max or 127) or
-				(control.min or 0))
+			local control = objects[index] and objects[index].control
+			if control ~= nil then
+				send(document, index, event.current_element:HasAttribute("checked") and (control.max or 127) or
+					(control.min or 0))
+			end
 		end
 
 		-- Writes the device's panels, reporting why it failed.
@@ -583,8 +629,8 @@
 			if snapshot ~= "" and value ~= (snapshotValues[moved.panel] or {})[moved.control] then
 				forgetSnapshot(document)
 			end
-			for i, control in ipairs(moved.panel == shown and controls or {}) do
-				if control.name == moved.control then
+			for i, object in ipairs(objects) do
+				if object.panel == moved.panel and object.control.name == moved.control then
 					showValue(document, i, value)
 				end
 			end

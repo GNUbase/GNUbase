@@ -188,6 +188,11 @@
 			width: 312dp;
 		}
 
+		.control-row select.control-subpanel
+		{
+			width: 312dp;
+		}
+
 		.control-row select.control-kind, .control-head .control-kind
 		{
 			width: 72dp;
@@ -243,11 +248,14 @@
 		-- While the rows and the edit area are made again: making the rows fires the kind list's onchange, which
 		-- must not start the render again from inside itself.
 		local rendering = false
-		local fields = {"name", "kind", "controller", "min", "max", "default", "color", "assigned"}
+		local fields = {"name", "kind", "controller", "min", "max", "default", "color", "assigned", "subpanel"}
 		-- The device's parameters that a control can have: {node, parameter}. A control's assigned is the index of
 		-- its own as text, 0 for a controller of its own.
 		local parameters = {}
-		local kinds = {"knob", "fader", "dataEntry", "switch", "label", "background"}
+		local kinds = {"knob", "fader", "dataEntry", "switch", "label", "background", "subpanel"}
+		-- The device's panels that a subpanel can embed, as {node, name, width, height}, by the index that a
+		-- control's subpanel field holds; a subpanel embeds the panel of a node below its own panel's.
+		local subpanels = {}
 		-- The size a new object of each kind gets, in dp, the same the panel's window and the Device Panel
 		-- sections give a control without a size of its own; a background gets the panel's size.
 		local defaultSize = {knob = {56, 88}, fader = {32, 152}, dataEntry = {72, 56}, switch = {32, 56},
@@ -326,15 +334,45 @@
 		-- The control's size on the stage: its own when it has one, else the kind's default, a background's the
 		-- panel's.
 		local function sizeOf(document, control)
+			local kind = control.kind ~= "" and control.kind or "knob"
+			if kind == "subpanel" then -- the size of the panel that it embeds
+				local embedded = subpanels[tonumber(control.subpanel) or 0] or {}
+				return embedded.width or generalSize[1], embedded.height or generalSize[2]
+			end
 			if control.width ~= nil and control.height ~= nil then
 				return control.width, control.height
 			end
-			local kind = control.kind ~= "" and control.kind or "knob"
 			if kind == "background" then
 				return control.width or panelWidth(document), control.height or panelHeight(document)
 			end
 			local size = defaultSize[kind] or defaultSize.knob
 			return control.width or size[1], control.height or size[2]
+		end
+
+		-- Whether a node path lies below another one, as the engine checks the panel that a subpanel embeds.
+		local function isBelow(path, parent)
+			return path ~= "" and (parent == "" or path:sub(1, #parent + 1) == parent .. "/")
+		end
+
+		-- The panels of the device that a panel on node can embed: those of the nodes below it.
+		local function embeddable(node)
+			local list = {}
+			for i, panel in ipairs(subpanels) do
+				if isBelow(panel.node, node) then
+					list[#list + 1] = i
+				end
+			end
+			return list
+		end
+
+		-- The panel of the device that a subpanel control's field names, when that panel can be embedded on the node,
+		-- else the first one that can, else nil.
+		local function subpanelIndex(node, control)
+			local own = tonumber(control.subpanel)
+			if own ~= nil and isBelow((subpanels[own] or {}).node or "", node) then
+				return own
+			end
+			return embeddable(node)[1]
 		end
 
 		local function raster(document)
@@ -361,8 +399,9 @@
 			local w, h = sizeOf(document, control)
 			control.x = round(math.max(0, math.min(control.x or 0, math.max(0, panelWidth(document) - w))))
 			control.y = round(math.max(0, math.min(control.y or 0, math.max(0, panelHeight(document) - h))))
-			-- A background without a size of its own follows the panel's, so it keeps none.
-			if control.kind ~= "background" then
+			-- A background without a size of its own follows the panel's, and a subpanel its panel's, so they keep
+			-- none.
+			if control.kind ~= "background" and control.kind ~= "subpanel" then
 				control.width, control.height = w, h
 			end
 		end
@@ -380,7 +419,8 @@
 			local style = string.format("left:%ddp;top:%ddp;width:%ddp;height:%ddp", control.x or 0, control.y or 0,
 				w, h)
 			local handles = ""
-			if isSelected(control) and not control.removed and control.kind ~= "background" then
+			if isSelected(control) and not control.removed and control.kind ~= "background" and
+				control.kind ~= "subpanel" then
 				for _, corner in ipairs({"nw", "ne", "sw", "se"}) do
 					handles = handles .. '<div class="panel-handle ' .. corner .. '" handle="' .. corner .. '"/>'
 				end
@@ -433,7 +473,28 @@
 		-- range and default otherwise, nothing for a label.
 		local function kindCells(document, i, control)
 			local cells = {}
-			if control.kind == "background" then
+			if control.kind == "subpanel" then
+				local node = value(document, "#panel-node")
+				local chosen = subpanelIndex(node, control)
+				local options = {}
+				local listed = {}
+				for _, index in ipairs(embeddable(node)) do
+					local panel = subpanels[index]
+					listed[index] = true
+					options[#options + 1] = '<option value="' .. index .. '"' ..
+						(index == chosen and " selected" or "") .. ' data-i18n-user="">' ..
+						escape((panel.node ~= "" and panel.node .. " / " or "") .. panel.name) .. "</option>"
+				end
+				-- The panel that it embeds now, when that one can no longer be embedded, so that Apply says why.
+				local own = tonumber(control.subpanel)
+				if own ~= nil and not listed[own] and subpanels[own] ~= nil then
+					options[#options + 1] = '<option value="' .. own .. '" selected data-i18n-user="">' ..
+						escape(subpanels[own].node .. " / " .. subpanels[own].name) .. "</option>"
+				end
+				cells[#cells + 1] = '<select class="control-subpanel" control="' .. i ..
+					'" field="subpanel" title="' .. escape(translate("panelEditor.subpanelPanel")) ..
+					'">' .. table.concat(options) .. "</select>"
+			elseif control.kind == "background" then
 				cells[#cells + 1] = '<input type="text" class="text control-color" data-i18n-user="" control="' .. i ..
 					'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
 					escape(translate("panelEditor.color")) .. '"/>'
@@ -1334,7 +1395,13 @@
 					local list = {}
 					for _, control in ipairs(state.controls) do
 						local entry = {name = control.name, kind = control.kind}
-						if control.kind == "background" then
+						if control.kind == "subpanel" then
+							local index = subpanelIndex(state.node or "", control)
+							if index == nil then
+								error(translate("panelEditor.noSubpanel"), 0)
+							end
+							entry.panel = subpanels[index].name
+						elseif control.kind == "background" then
 							if control.color ~= nil and control.color ~= "" then
 								entry.color = control.color
 							end

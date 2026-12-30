@@ -550,3 +550,67 @@ TEST_CASE("MIDI device panels belong to nodes of the device", "[integration]")
 	rack.run("midiDevice.import", {{"path", path}});
 	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
 }
+
+TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[integration]")
+{
+	Rack rack;
+	const Json nodes = tutorialNodes();
+	const Json messages = Json::array({tutorialMessage()});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums/Kick"}, {"channel", 3}, {"width", 120}, {"height", 80},
+		{"controls", Json::array({{{"name", "Level"}, {"controller", 7}, {"max", 100}, {"x", 8}, {"y", 8}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"node", "Drums"},
+		{"controls", Json::array({{{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"x", 16}, {"y", 24}}})}};
+	// A panel of the device itself may embed the panel of a node, whose own subpanels follow.
+	const Json top = {{"name", "Top"},
+		{"controls", Json::array({{{"name", "Mixer"}, {"kind", "subpanel"}, {"panel", "Mixer"}}})}};
+	const Json device = rack.set({{"nodes", nodes}, {"sysexMessages", messages}, {"panels", {kick, mixer, top}}});
+	// A subpanel keeps the panel it embeds and its place, and nothing of its own.
+	const Json& subpanel = device.at("panels")[1].at("controls")[0];
+	CHECK(subpanel.at("kind") == "subpanel");
+	CHECK(subpanel.at("panel") == "Kick");
+	CHECK(!subpanel.contains("node"));
+	CHECK(subpanel.at("x") == 16);
+	CHECK(subpanel.at("y") == 24);
+
+	// It has no value of its own, and the embedded panel's control sends on the embedded panel.
+	CHECK(rack.run("midiDevice.panelValues", {{"device", "Rack"}}).at("panels") ==
+		Json{{"Kick", {{"Level", 0}}}, {"Mixer", Json::object()}, {"Top", Json::object()}});
+	CHECK_THAT(rack.reject("midiDevice.sendControl",
+				   {{"device", "Rack"}, {"panel", "Mixer"}, {"control", "Kick"}, {"value", 1}}),
+		ContainsSubstring("sends nothing"));
+	CHECK(rack.run("midiDevice.sendControl",
+			  {{"device", "Rack"}, {"panel", "Kick"}, {"control", "Level"}, {"value", 42}}) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB2, 7, 42}});
+
+	// A panel the device doesn't have, a panel of the same node or of one above, a subpanel without a panel, and a
+	// subpanel with a controller or a size of its own are refused, as is a panel on a control that isn't one.
+	const auto refused = [&](const Json& control)
+	{
+		return rack.refused({{"nodes", nodes}, {"sysexMessages", messages},
+			{"panels", {kick, {{"name", "Mixer"}, {"node", "Drums"}, {"controls", Json::array({control})}}, top}}});
+	};
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Other"}}),
+		ContainsSubstring("the subpanel Kick of the panel Mixer of Rack embeds the panel Other, which Rack doesn't have"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Top"}}),
+		ContainsSubstring("embeds the panel Top of the device itself, which is not below the panel's node Drums"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Mixer"}}),
+		ContainsSubstring("embeds the panel Mixer of node Drums, which is not below the panel's node Drums"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}}),
+		ContainsSubstring("the subpanel Kick of the panel Mixer of Rack needs the panel that it embeds"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"controller", 1}}),
+		ContainsSubstring("is only the panel it embeds and its place"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"width", 20}}),
+		ContainsSubstring("is only the panel it embeds and its place"));
+	CHECK_THAT(refused({{"name", "Kick"}, {"controller", 1}, {"panel", "Kick"}}),
+		ContainsSubstring("names a panel, which only a subpanel embeds"));
+
+	// Export Setup and Import Setup carry a subpanel.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	const Json read = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0);
+	CHECK(read.at("panels") == device.at("panels"));
+	rack.run("midiDevice.remove", {{"name", "Rack"}});
+	rack.run("midiDevice.import", {{"path", path}});
+	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
+}
