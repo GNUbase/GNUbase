@@ -3205,16 +3205,9 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 				graph.render(input);
 				return proxy->failure() != plugin::remote::Failure::None;
 			}));
-		bool failed = false;
-		const auto failureDeadline = std::chrono::steady_clock::now() + 5s;
-		while (!failed && std::chrono::steady_clock::now() < failureDeadline)
-		{
-			const std::optional<Message> message = client.wait(100ms);
-			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
-			if (event != nullptr && event->name == "plugin.failed" && event->data.at("plugin") == id)
-				failed = true;
-		}
-		CHECK(failed);
+		const std::map<uint64_t, Json> failures = waitForFailures(client, {instance});
+		REQUIRE(failures.size() == 1);
+		CHECK(failures.at(instance).at("plugin") == id);
 		CHECK(client.call("engine.version").ok());
 
 		// Reloading it in a new host process restores the saved state, so the trigger is off again and the plugin
