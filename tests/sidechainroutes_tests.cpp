@@ -572,43 +572,67 @@ TEST_CASE("pasted, recalled and loaded channel settings keep a send to a side-ch
 	const ObjectId slot = insert(client, host.channel, "builtin:gainPan");
 	const auto sent = [&](ObjectId channel)
 	{ return channelOf(client, channel).at("sends").at(0).at("destination").get<ObjectId>(); };
+	const auto inputOf = [&](ObjectId channel)
+	{ return channelOf(client, channel).at("sends").at(0).value("sideChainInput", 0U); };
 	const auto clear = [&](ObjectId channel)
 	{
 		run(client, "channel.set", {{"channel", channel}, {"sends", send(1, 0)}});
 		REQUIRE(sent(channel) == 0);
+		REQUIRE(inputOf(channel) == 0);
 	};
-	run(client, "channel.set", {{"channel", source.channel}, {"sends", send(1, slot)}});
+	Json toSideChain = send(1, slot);
+	toSideChain[0]["sideChainInput"] = 1;
+	run(client, "channel.set", {{"channel", source.channel}, {"sends", toSideChain}});
 
 	run(client, "channel.copySettings", {{"channel", source.channel}});
 	run(client, "channel.pasteSettings", {{"channels", {other.channel}}});
 	CHECK(sent(other.channel) == slot);
+	CHECK(inputOf(other.channel) == 1);
 	// The plugin's own channel can't send into it, and the paste replaces its inserts.
 	run(client, "channel.pasteSettings", {{"channels", {host.channel}}});
 	CHECK(sent(host.channel) == 0);
+	CHECK(inputOf(host.channel) == 0);
 	CHECK(sent(source.channel) == 0);
 	run(client, "history.undo");
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 
 	const Json snapshot = run(client, "mixer.saveSnapshot").at("snapshot");
 	clear(source.channel);
 	run(client, "mixer.recallSnapshot", {{"snapshot", snapshot}, {"channels", {source.channel}}});
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 
+	// The snapshot keeps the input in a saved project, and a recall after loading it brings it back.
 	const gnubase::test::TempDir dir;
+	const std::string projectFile = (dir.path() / "snapshot.dawproject").u8string();
+	run(client, "project.save", {{"path", projectFile}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", projectFile}});
+	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
+	clear(source.channel);
+	run(client, "mixer.recallSnapshot", {{"snapshot", snapshot}, {"channels", {source.channel}}});
+	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
+
 	const std::string file = (dir.path() / "channels.mcs").u8string();
 	run(client, "mixer.saveChannels", {{"channels", {source.channel}}, {"path", file}});
 	clear(source.channel);
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 	// The slot's id alone doesn't make it the plugin: its track has another name now.
 	run(client, "track.set", {{"track", host.track}, {"name", "Renamed"}});
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == 0);
+	CHECK(inputOf(source.channel) == 0);
 	run(client, "history.undo");
 	run(client, "history.undo");
 	run(client, "plugin.remove", {{"slot", slot}});
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == 0);
+	CHECK(inputOf(source.channel) == 0);
 }
 
 TEST_CASE("loading a track preset clears the routes to the plugins it replaces", "[unit]")
@@ -816,6 +840,85 @@ TEST_CASE("an output, a direct route and a send choose a plugin's side-chain inp
 	CHECK(cleared.sends[0].sideChainInput == 0);
 	run(client, "history.undo");
 	CHECK(routed() == Routes{{"output", 1}, {"send", 4}});
+}
+
+TEST_CASE("render in place keeps an output's side-chain input", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	const Added source = addTrack(client, "audio");
+	run(client, "track.set", {{"track", source.track}, {"timeBase", "linear"}});
+	gnubase::test::Audio audio;
+	audio.channels = 2;
+	audio.samples.assign(size_t{2} * 4800, 0.5f);
+	const std::filesystem::path file = dir.path() / "source.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	run(client, "audioEvent.add",
+		{{"track", source.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	const Added host = addTrack(client, "audio");
+	const ObjectId slot = insert(client, host.channel, "builtin:gainPan");
+	run(client, "channel.set", {{"channel", source.channel}, {"output", slot}, {"outputSideChainInput", 1}});
+	for (const char* processing : {"channelSettings", "dry"})
+	{
+		INFO(processing);
+		const Json job = gnubase::test::waitForJob(client,
+			run(client, "track.renderInPlace",
+				{{"tracks", {source.track}}, {"processing", processing}, {"tail", 0},
+					{"folder", dir.path().u8string()}})
+				.at("job")
+				.at("id")
+				.get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const ObjectId rendered = job.at("result").at("tracks").at(0).get<ObjectId>();
+		const Json project = run(client, "project.get");
+		bool found = false;
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == rendered)
+			{
+				const Json channel = channelOf(project, track.at("channel").get<ObjectId>());
+				CHECK(channel.at("output") == slot);
+				CHECK(channel.at("outputSideChainInput") == 1);
+				found = true;
+			}
+		CHECK(found);
+		run(client, "history.undo");
+	}
+}
+
+TEST_CASE("track.import without settings keeps an output's side-chain input", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "host.dawproject").u8string();
+	Engine engine;
+	registerPlugin(engine, "sidechaininstrument", "instrument");
+	Client client(engine);
+	const Added source = addTrack(client, "audio");
+	const Added host = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", host.channel}, {"instrument", "test:sidechaininstrument"}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", host.channel}, {"outputSideChainInput", 1}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "track.import", {{"path", file}, {"settings", false}});
+	const Json project = run(client, "project.get");
+	ObjectId sourceChannel = 0;
+	ObjectId hostChannel = 0;
+	for (const Json& track : project.at("tracks"))
+	{
+		if (track.at("type") == "audio")
+			sourceChannel = track.at("channel").get<ObjectId>();
+		else if (track.at("type") == "instrument")
+			hostChannel = track.at("channel").get<ObjectId>();
+	}
+	REQUIRE(sourceChannel != 0);
+	REQUIRE(hostChannel != 0);
+	const Json channel = channelOf(project, sourceChannel);
+	CHECK(channel.at("output") == hostChannel);
+	CHECK(channel.value("outputSideChainInput", 0U) == 1);
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS

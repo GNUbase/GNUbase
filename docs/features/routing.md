@@ -333,9 +333,11 @@ The Group/Effect page (pp. 36–37, 44) lists group and effect tracks with their
 Group and Add Effect open the existing Add Track dialog on their respective pages. Return commits a name with
 `track.set`; Remove uses `track.remove`. The output lists reuse the mixer's routing helpers, offering output busses,
 group, effect and folder channels, and leaving out every destination that would close a loop, including through sends
-that are off or an audio track recording an output bus. Track and routing events update the page. A cached routing
-signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
-faders cause no whole-project reads here.
+that are off or an audio track recording an output bus. They also offer the plugins with side-chaining on, with an
+entry for each side-chain input of a loaded plugin, and follow `plugin.changed`, `plugin.sideChainInputsChanged` and
+the side-chain switch of a hosted instrument. Track and routing events update the page. A cached routing signature
+ignores changes confined to levels, pan and processing, so channel faders, send levels and bus faders cause no
+whole-project reads here.
 
 Add Child Bus on a surround input/output bus or group/effect channel opens Add Bus with that parent (pp. 43, 811–813).
 Configuration offers smaller formats; each child channel chooses a parent channel, starting with the parent's first
@@ -491,8 +493,9 @@ release and belong to milestone M19.
   applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
   out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
   errors and following presets saved by another client. The Group/Effect page's Add Track dialogs, names, removal and
-  loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
-  bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
+  loop-safe output lists, including off sends and recording from output busses, and each side-chain input of a loaded
+  plugin, its switch and another client's change; no project reads for channel, send or bus levels; mapped child
+  creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
   its five pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine

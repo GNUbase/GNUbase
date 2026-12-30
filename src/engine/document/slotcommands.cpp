@@ -1436,9 +1436,8 @@ namespace gnubase::engine
 				"Describes the side-chain routing of an insert or hosted instrument (use its channel id as slot). "
 				"Inputs are in side-chain order and empty while the plugin isn't loaded. Routes include every "
 				"configured source, output, direct route and send, with zero-based input and source or routing index. "
-				"Output is direct routing slot 0; channel.set's sideChainInput gives the input that an output, a "
-				"direct "
-				"route or a send goes to. "
+				"Output is direct routing slot 0; channel.set's outputSideChainInput gives an output's input, and "
+				"sideChainInput the input of a direct route or a send. "
 				"The enabled field gives the plugin's side-chain switch, or whether any route is configured when "
 				"no explicit switch was saved. Each route also has its own enabled state, independent of the switch.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),

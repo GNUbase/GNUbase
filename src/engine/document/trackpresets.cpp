@@ -242,6 +242,8 @@ namespace gnubase::engine
 						channel.input = destination(original.input, false);
 					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
+					channel.directRouting.sideChainInputs[0] =
+						isSideChainDestination(m_to, channel.output) ? original.directRouting.sideChainInputs[0] : 0;
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
 					for (Send& send : channel.sends)
@@ -252,6 +254,8 @@ namespace gnubase::engine
 						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
 						if (channel.output == 0 && original.output != 0)
 							channel.output = mainMix(m_to);
+						if (!isSideChainDestination(m_to, channel.output))
+							channel.directRouting.sideChainInputs[0] = 0;
 						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
 							channel.directRouting.destinations[repeat->slot - 2] = 0;
 						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
@@ -374,6 +378,7 @@ namespace gnubase::engine
 				channel.input = original.input;
 				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
+				channel.directRouting.sideChainInputs[0] = original.directRouting.sideChainInputs[0];
 				channel.id = m_to.newId();
 				channel.track = track;
 				channel.sample = clip(original.sample, samplerPoolFolder); // a sampler's (#180), with the instrument

@@ -2288,13 +2288,14 @@ namespace gnubase::engine
 			const bool hasAudio = hasChannel && type != TrackType::Midi && type != TrackType::Vca;
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
-						!parameters.contains("instrument")),
+						!parameters.contains("outputSideChainInput") && !parameters.contains("instrument")),
 				"a VCA track has no input, output or instrument");
 			require(hasAudio || (!parameters.contains("channels") && !parameters.contains("format")),
 				"this track has no audio channels");
 			require(hasChannel ||
 					(!parameters.contains("input") && !parameters.contains("inputChannel") &&
-						!parameters.contains("output") && !parameters.contains("instrument")),
+						!parameters.contains("output") && !parameters.contains("outputSideChainInput") &&
+						!parameters.contains("instrument")),
 				"this track has no channel");
 			requireRuler(type, parameters);
 			const ChannelFormat format =
@@ -8860,8 +8861,12 @@ namespace gnubase::engine
 							"The clip's definition tempo in BPM: its own, or without one the project's at "
 							"the start of the first event that plays it on the active track versions, or on an "
 							"inactive version."}}}}}};
-		const Json projectResultSchema = {
-			{"type", "object"}, {"properties", {{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}}}}};
+		const Json sideChainInputsSchema =
+			arraySchema(objectSchema({{"slot", idSchema}, {"inputs", arraySchema(stringSchema)}}, {"slot", "inputs"}));
+		const Json projectResultSchema = {{"type", "object"},
+			{"properties",
+				{{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}},
+					{"sideChainInputs", sideChainInputsSchema}}}};
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -9502,8 +9507,8 @@ namespace gnubase::engine
 				"editing.defaultTimeBase decides. "
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
-				"from the first input bus; input, inputChannel, output and instrument set them as channel.set does, "
-				"and an "
+				"from the first input bus; input, inputChannel, output, outputSideChainInput and instrument set "
+				"them as channel.set does, and an "
 				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
 				"plays "
 				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
@@ -9540,14 +9545,14 @@ namespace gnubase::engine
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
 				"(see track.set).",
-				objectSchema(
-					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
-						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema},
-						{"eventType", eventTypes}},
+				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+								 {"inputChannel", inputChannelSchema}, {"output", idSchema},
+								 {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
+								 {"timeFormat", timeFormats}, {"timeOffset", positionSchema},
+								 {"timeOffsetOn", booleanSchema}, {"tracks", arraySchema(idSchema)},
+								 {"send", integerSchema}, {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},

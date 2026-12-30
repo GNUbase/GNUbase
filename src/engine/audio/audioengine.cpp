@@ -5969,11 +5969,11 @@ namespace gnubase::engine
 				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
-				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
-				"then "
-				"gets carries the generation of the slot's plugin instance it came from. Left out of "
-				"engine.commandLog.",
+				"plugin.changed for the slots whose plugin's status changed, plugin.sideChainInputsChanged when the "
+				"loaded plugins with several side-chain inputs or their names changed, and plugin.problemsChanged when "
+				"other plugins couldn't be loaded than before or all plugins have been tried. Each list "
+				"plugin.parameters then gets carries the generation of the slot's plugin instance it came from. "
+				"Left out of engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
