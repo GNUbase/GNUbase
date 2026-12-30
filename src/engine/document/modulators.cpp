@@ -754,8 +754,6 @@ namespace gnubase::engine
 				const ObjectId trigger = modulator.trigger == 0 ? 0 : trackCopy(modulator.trigger);
 				if (trigger != 0 || &from != &to)
 					copy.trigger = trigger;
-				const auto copied = to.trackById.find(track);
-				const ObjectId own = copied == to.trackById.end() ? 0 : copied->second.channel;
 				std::vector<SideChainSource> sideChain;
 				for (const SideChainSource& source : modulator.sideChain)
 				{
@@ -763,8 +761,6 @@ namespace gnubase::engine
 					moved.channel = channelCopy(source.channel);
 					if (moved.channel == 0 && &from != &to)
 						continue; // the source's track wasn't copied
-					if (moved.channel != 0 && own != 0 && routingLoops(to, moved.channel, own))
-						continue; // as loading a project leaves out a source that would close a loop
 					sideChain.push_back(moved);
 				}
 				copy.sideChain = std::move(sideChain);
@@ -787,6 +783,12 @@ namespace gnubase::engine
 				connections.push_back(connection);
 			}
 			copy.connections = std::move(connections);
+			const auto copied = to.trackById.find(copy.track);
+			const ObjectId own = copied == to.trackById.end() ? 0 : copied->second.channel;
+			const auto looping =
+				std::remove_if(copy.sideChain.begin(), copy.sideChain.end(), [&to, own](const SideChainSource& source)
+					{ return source.channel != 0 && own != 0 && routingLoops(to, source.channel, own); });
+			copy.sideChain.erase(looping, copy.sideChain.end());
 			to.modulators.push_back(copy);
 		}
 		return !copies.empty();

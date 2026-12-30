@@ -1712,6 +1712,54 @@ TEST_CASE("track.loadPreset leaves out a side-chain source that would close a ro
 	CHECK(modulators.at(0).at("sideChain").at(0).at("channel") == dChannel);
 }
 
+TEST_CASE("track.loadPreset leaves out a side-chain source that loops together with another of the preset", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json first = run(client, "track.add", {{"type", "group"}, {"name", "First"}}).at("track");
+	const ObjectId firstTrack = first.at("id").get<ObjectId>();
+	const ObjectId firstChannel = first.at("channel").get<ObjectId>();
+	const Json second = run(client, "track.add", {{"type", "group"}, {"name", "Second"}}).at("track");
+	const ObjectId secondTrack = second.at("id").get<ObjectId>();
+	const ObjectId secondChannel = second.at("channel").get<ObjectId>();
+	const Json third = run(client, "track.add", {{"type", "group"}, {"name", "Third"}}).at("track");
+	const ObjectId thirdTrack = third.at("id").get<ObjectId>();
+	const ObjectId firstFollower = run(client, "modulator.add", {{"track", firstTrack}, {"type", "envelopeFollower"}})
+									   .at("modulator")
+									   .at("id")
+									   .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", firstFollower}, {"sideChain", {{{"channel", secondChannel}, {"level", 0.0}}}}});
+	const ObjectId thirdFollower = run(client, "modulator.add", {{"track", thirdTrack}, {"type", "envelopeFollower"}})
+									   .at("modulator")
+									   .at("id")
+									   .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", thirdFollower}, {"sideChain", {{{"channel", firstChannel}, {"level", 0.0}}}}});
+	run(client, "track.savePreset", {{"tracks", {firstTrack, secondTrack, thirdTrack}}, {"name", "Groups"}});
+
+	// The third group plays into the second: the first group's side-chain from the second makes the second feed
+	// the first, and then the third's side-chain from the first closes the loop through the third group.
+	const Json a = run(client, "track.add", {{"type", "group"}, {"name", "A"}}).at("track");
+	const ObjectId aTrack = a.at("id").get<ObjectId>();
+	const Json b = run(client, "track.add", {{"type", "group"}, {"name", "B"}}).at("track");
+	const ObjectId bTrack = b.at("id").get<ObjectId>();
+	const ObjectId bChannel = b.at("channel").get<ObjectId>();
+	const Json c = run(client, "track.add", {{"type", "group"}, {"name", "C"}}).at("track");
+	const ObjectId cTrack = c.at("id").get<ObjectId>();
+	const ObjectId cChannel = c.at("channel").get<ObjectId>();
+	run(client, "channel.set", {{"channel", cChannel}, {"output", bChannel}});
+	run(client, "track.loadPreset", {{"tracks", {aTrack, bTrack, cTrack}}, {"name", "Groups"}});
+	Json modulators = run(client, "modulator.list", {{"track", aTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	REQUIRE(modulators.at(0).at("sideChain").size() == 1);
+	CHECK(modulators.at(0).at("sideChain").at(0).at("channel") == bChannel);
+	modulators = run(client, "modulator.list", {{"track", cTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	CHECK(modulators.at(0).at("sideChain").empty());
+}
+
 TEST_CASE("a folder's modulators go with its group channel", "[integration]")
 {
 	Modulated track("lfo");
