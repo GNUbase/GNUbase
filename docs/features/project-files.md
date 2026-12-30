@@ -190,9 +190,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
   look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
   and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
-  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed on
-  the way to the main mix ([external-hardware.md](external-hardware.md)), as a mixdown is. It is not an undo step but
-  counts as a change, as the project file changes.
+  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed or
+  an active external instrument on the way to the main mix, which only a mixdown plays
+  ([external-hardware.md](external-hardware.md)). It is not an undo step but counts as a change, as the project file
+  changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`

@@ -366,45 +366,129 @@ TEST_CASE(
 	CHECK(run(client, "externalInstrument.list").at("instruments").at(0).at("midiDevice").get<std::string>().empty());
 }
 
-TEST_CASE("renders and previews through an external instrument are refused instead of leaving it out", "[integration]")
+TEST_CASE(
+	"exports and freezes play an external instrument and have its return, and previews refuse it", "[integration]")
 {
 	Rig rig;
 	Client& client = rig.client;
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
-	const ObjectId slot = [&]
-	{
-		const Json track = run(client, "track.add", {{"type", "instrument"}});
-		const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
-		run(client, "channel.set", {{"channel", channel}, {"instrument", "externalInstrument:Synth"}});
-		const ObjectId part = run(client, "midiPart.add",
-			{{"track", track.at("track").at("id").get<ObjectId>()}, {"position", 0}, {"length", ticks(1000)}})
-								  .at("part")
-								  .at("id")
-								  .get<ObjectId>();
-		run(client, "note.add",
-			{{"part", part}, {"notes", {{{"position", 0}, {"length", ticks(500)}, {"pitch", 60}, {"velocity", 0.5}}}}});
-		return channel;
-	}();
-	waitForInstrument(client, slot);
-	rig.addTrack(); // audio to play, so the project has a preview
-	ObjectId trackId = 0;
-	const Json project = run(client, "project.get");
-	for (const Json& item : project.at("tracks"))
-		if (item.at("channel") == slot)
-			trackId = item.at("id").get<ObjectId>();
-	REQUIRE(trackId != 0);
-	const Json exportRequest = {
-		{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480}};
-	CHECK_THAT(reject(client, "mixdown.export", exportRequest), ContainsSubstring("external instrument"));
-	CHECK_THAT(reject(client, "project.createPreview", Json::object()), ContainsSubstring("external instrument"));
-	CHECK_THAT(
-		reject(client, "track.freeze", {{"tracks", {trackId}}, {"tail", 0}}), ContainsSubstring("external instrument"));
-	CHECK_THAT(
-		reject(client, "track.renderInPlace", {{"tracks", {trackId}}, {"tail", 0}, {"processing", "channelSettings"}}),
-		ContainsSubstring("external instrument"));
+	// The hardware's audio output, as above: it plays the ramp from the project's start.
+	run(client, "externalEffect.add",
+		{{"name", "Feed"}, {"sendPorts", {rig.outputs[2], rig.outputs[3]}}, {"returnPorts", {""}}});
+	const ObjectId feed = rig.addTrack();
+	const Json feedSlot =
+		run(client, "plugin.insert", {{"channel", feed}, {"plugin", "external:Feed"}}).at("slot").at("id");
+	waitForPlugin(client, feedSlot);
+	rig.addTrack();
+	const ObjectId instrument = rig.addInstrumentTrack("Synth");
+	const ObjectId track = rig.lastTrack;
+	// And a note that lasts beyond the export's range.
+	const Json part =
+		run(client, "midiPart.add", {{"track", track}, {"position", ticks(4000)}, {"length", ticks(90000)}});
+	run(client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", ticks(80000)}, {"pitch", 72}, {"velocity", 0.5}}}}});
+	waitForInstrument(client, instrument);
+	CHECK_THAT(reject(client, "project.createPreview", Json::object()), ContainsSubstring("external"));
 
-	// Deactivated, the track holds no external instrument any more, so the export runs.
-	run(client, "instrument.setActive", {{"channel", slot}, {"active", false}});
-	const Json job = run(client, "mixdown.export", exportRequest).at("job");
-	CHECK(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	// The job at its end, while audio.render drives the device, which the render through the hardware goes along with.
+	const auto drive = [&client](const Json& job)
+	{
+		for (;;)
+		{
+			Json now = run(client, "job.get", {{"job", job.at("id")}}).at("job");
+			INFO(now.dump());
+			REQUIRE(now.at("state") != "failed");
+			if (now.at("state") != "running")
+				return now;
+			run(client, "audio.render", {{"frames", 4096}});
+		}
+	};
+	const auto played = [&rig]
+	{
+		return Rig::waitUntil(
+			[&]
+			{
+				return rig.hasMessage(0x90, 60, true) && rig.hasMessage(0x80, 60, false) &&
+					rig.hasMessage(0xC0, 5, false) && rig.hasMessage(0x90, 72, true) && rig.hasMessage(0x80, 72, false);
+			});
+	};
+	const Json exportRequest = {{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0},
+		{"end", 48000}, {"sampleFormat", "float32"}};
+	const Json done = drive(run(client, "mixdown.export", exportRequest).at("job"));
+	const gnubase::test::Audio file = gnubase::test::readWav(
+		std::filesystem::u8path(done.at("result").at("files").at(0).at("path").get<std::string>()));
+	REQUIRE(file.channels == 2);
+	for (int64_t f = 0; f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(file.samples.at(static_cast<size_t>(f) * 2) == 2.0f * ramp(f));
+	}
+	REQUIRE(played());
+
+	// Freezing the track plays its notes to the hardware too.
+	{
+		const std::scoped_lock lock(rig.mutex);
+		rig.messages.clear();
+	}
+	drive(run(client, "track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job"));
+	REQUIRE(played());
+	run(client, "history.undo");
+
+	// A render that is cancelled within a note ends it.
+	waitForInstrument(client, instrument);
+	{
+		const std::scoped_lock lock(rig.mutex);
+		rig.messages.clear();
+	}
+	Json longer = exportRequest;
+	longer["name"] = "longer";
+	longer["end"] = 4800000;
+	const Json job = run(client, "mixdown.export", longer).at("job");
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	while (!rig.hasMessage(0x90, 72, true) && std::chrono::steady_clock::now() < deadline)
+		run(client, "audio.render", {{"frames", 64}});
+	REQUIRE(rig.hasMessage(0x90, 72, true));
+	run(client, "job.cancel", {{"job", job.at("id")}});
+	CHECK(drive(job).at("state") == "cancelled");
+	CHECK(Rig::waitUntil([&] { return rig.hasMessage(0x80, 72, false); }));
+
+	// Deactivated, the track holds no external instrument any more, so nothing has to drive the device.
+	run(client, "instrument.setActive", {{"channel", instrument}, {"active", false}});
+	run(client, "plugin.set", {{"slot", feedSlot}, {"bypass", true}});
+	const Json dry = run(client, "mixdown.export", exportRequest).at("job");
+	CHECK(gnubase::test::waitForJob(client, dry.at("id").get<uint64_t>()).at("state") == "done");
+}
+
+TEST_CASE("an export through an external instrument plays from half a minute before its range", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	run(client, "audio.setDevice", // fewer blocks, as the export takes half a minute of them
+		{{"blockSize", 2048}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 1024},
+			{"outputLatency", 1024}, {"loopback", true}, {"captureSeconds", 1}});
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	const ObjectId instrument = rig.addInstrumentTrack("Synth");
+	const Json part =
+		run(client, "midiPart.add", {{"track", rig.lastTrack}, {"position", ticks(960000)}, {"length", ticks(48000)}});
+	run(client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", ticks(500)}, {"pitch", 72}, {"velocity", 0.5}}}}});
+	waitForInstrument(client, instrument);
+	const Json job = run(client, "mixdown.export",
+		{{"folder", (rig.dir.path() / "out").u8string()}, {"name", "late"}, {"start", 40 * 48000},
+			{"end", (40 * 48000) + 480}})
+						 .at("job");
+	Json now = job;
+	while (now.at("state") == "running")
+	{
+		run(client, "audio.render", {{"frames", 16384}});
+		now = run(client, "job.get", {{"job", job.at("id")}}).at("job");
+	}
+	INFO(now.dump());
+	CHECK(now.at("state") == "done");
+	// The note 20 s before the range plays. The one at the project's start doesn't, but the program set there does.
+	CHECK(Rig::waitUntil([&] { return rig.hasMessage(0x90, 72, true) && rig.hasMessage(0x80, 72, false); }));
+	CHECK(rig.hasMessage(0xC0, 5, false));
+	CHECK(!rig.hasMessage(0x90, 60, true));
 }

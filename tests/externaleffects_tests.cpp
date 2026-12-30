@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // External effects (#1867, docs/features/external-hardware.md) over the dummy device's loopback, a cable from each
 // output to the input of the same number: what a slot sends comes back a round trip later, in line with the other
-// tracks; measuring the hardware's own delay, the setup in the user settings, and projects whose effect isn't there.
+// tracks; measuring the hardware's own delay, the setup in the user settings, and projects whose effect isn't there;
+// and exports, freezes and renders in place through the hardware, for which audio.render drives the device.
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/processors/gainpan.h"
+#include "platform/audio/dummydevice.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -14,7 +16,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,26 +54,109 @@ namespace
 		return frame >= 0 && frame < g_ramp ? static_cast<float>(frame + 1) / 65536.0f : 0.0f;
 	}
 
+	// A device with a clock of its own, as hardware has: the engine doesn't know it as the dummy device. Its outputs
+	// come back at its inputs, as in Rig.
+	class ClockedBackend final : public gnubase::audio::DummyBackend
+	{
+	public:
+		std::string name() const override { return "clocked"; }
+		std::unique_ptr<gnubase::audio::Device> open(const gnubase::audio::DeviceConfig& /*config*/) override
+		{
+			auto device =
+				std::make_unique<gnubase::audio::DummyDevice>(gnubase::audio::DeviceFormat{48000.0, 64, 4, 4}, 0);
+			device->setLatency({100, 156}, true);
+			return device;
+		}
+	};
+
+	std::vector<std::unique_ptr<gnubase::audio::Backend>> clockedBackends()
+	{
+		std::vector<std::unique_ptr<gnubase::audio::Backend>> backends;
+		backends.push_back(std::make_unique<ClockedBackend>());
+		return backends;
+	}
+
 	// Four outputs, each looped back into the input of its number, of which the main mix takes the first two.
 	struct Rig
 	{
 		gnubase::test::TempDir dir;
-		Engine engine{gnubase::audio::makeBackends(), dir.path()};
+		Engine engine;
 		Client client{engine};
 		std::vector<std::string> inputs;
 		std::vector<std::string> outputs;
 		ObjectId lastTrack = 0; // the one addTrack added last
 
-		Rig()
+		// With clocked the device runs by its own clock once it starts, and audio.render can't drive it.
+		explicit Rig(bool clocked = false)
+			: engine(clocked ? clockedBackends() : gnubase::audio::makeBackends(), dir.path())
 		{
-			run(client, "audio.setDevice",
-				{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100},
-					{"outputLatency", 156}, {"loopback", true}, {"captureSeconds", 1}});
+			if (clocked)
+				run(client, "audio.setDevice", {{"backend", "clocked"}});
+			else
+				openDevice();
 			const Json ports = run(client, "audio.ports");
 			for (const Json& port : ports.at("inputs"))
 				inputs.push_back(port.at("name").get<std::string>());
 			for (const Json& port : ports.at("outputs"))
 				outputs.push_back(port.at("name").get<std::string>());
+		}
+
+		// Again, with nothing played or captured yet.
+		void openDevice()
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100},
+					{"outputLatency", 156}, {"loopback", true}, {"captureSeconds", 1}});
+			m_position = 0;
+		}
+
+		// The job at its end, while audio.render drives the device: a render through external hardware goes along with
+		// it block by block, however fast the threads are.
+		Json drive(const Json& job)
+		{
+			for (;;)
+			{
+				Json now = run(client, "job.get", {{"job", job.at("id")}}).at("job");
+				if (now.at("state") != "running")
+					return now;
+				run(client, "audio.render", {{"frames", 4096}});
+			}
+		}
+
+		// Drives the job until its render plays, which it does for as long as its range is.
+		void driveUntilRendering(const Json& job)
+		{
+			for (;;)
+			{
+				const Json now = run(client, "job.get", {{"job", job.at("id")}}).at("job");
+				INFO(now.dump());
+				REQUIRE(now.at("state") == "running");
+				if (now.value("detail", std::string()) == "Rendering audio")
+					return;
+				run(client, "audio.render", {{"frames", 64}});
+			}
+		}
+
+		// Exports a range as 32-bit float files in a folder of their own.
+		Json exportJob(int64_t start, int64_t end, Json parameters = Json::object())
+		{
+			const Json range = {{"folder", (dir.path() / ("out" + std::to_string(++m_exports))).u8string()},
+				{"name", "mix"}, {"start", start}, {"end", end}, {"sampleFormat", "float32"}};
+			parameters.update(range);
+			return run(client, "mixdown.export", std::move(parameters)).at("job");
+		}
+
+		// The first channel of the first file of an export that is done.
+		static std::vector<float> exported(const Json& job)
+		{
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const gnubase::test::Audio audio = gnubase::test::readWav(
+				std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()));
+			std::vector<float> samples;
+			for (size_t i = 0; i < audio.samples.size(); i += static_cast<size_t>(audio.channels))
+				samples.push_back(audio.samples[i]);
+			return samples;
 		}
 
 		// A stereo effect on the ports 3 and 4: with the loopback, hardware that changes nothing and has no delay.
@@ -133,6 +220,7 @@ namespace
 	private:
 		std::map<int, ObjectId> m_clips; // the ramp by its channels
 		int64_t m_position = 0;
+		int m_exports = 0;
 	};
 }
 
@@ -451,21 +539,121 @@ TEST_CASE("an external effect's settings are kept as a favorite and set up again
 	CHECK(run(client, "externalEffect.list").at("effects").size() == 1);
 }
 
-TEST_CASE("an export through an external effect is refused instead of leaving it out", "[integration]")
+TEST_CASE("an export has what an external effect returns, in line with the other tracks", "[integration]")
+{
+	Rig rig;
+	rig.addEffect("Reverb");
+	rig.addTrack();
+	const ObjectId slot = rig.insert(rig.addTrack(), "Reverb");
+	// The project plays through the same hardware when the export begins, which has it to itself from then on.
+	run(rig.client, "transport.set", {{"cycle", true}, {"left", 0}, {"right", g_ramp}});
+	run(rig.client, "transport.play");
+	run(rig.client, "audio.render", {{"frames", 4096}});
+	std::vector<float> file = Rig::exported(rig.drive(rig.exportJob(0, g_ramp + 200)));
+	REQUIRE(file.size() == g_ramp + 200);
+	for (int64_t f = 0; f < g_ramp + 200; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(file.at(static_cast<size_t>(f)) == 2.0f * ramp(f));
+	}
+	run(rig.client, "transport.stop");
+	run(rig.client, "transport.set", {{"cycle", false}});
+
+	// A later range has the same audio, also as a real-time export. Hardware that takes 48 frames more: here it
+	// doesn't, so its return comes that much ahead of the other track.
+	run(rig.client, "externalEffect.set", {{"name", "Reverb"}, {"delay", 1.0}});
+	waitForPlugin(rig.client, slot);
+	file = Rig::exported(rig.drive(rig.exportJob(200, 800, {{"realTime", true}})));
+	REQUIRE(file.size() == 600);
+	for (int64_t f = 0; f < 600; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(file.at(static_cast<size_t>(f)) == ramp(200 + f) + ramp(200 + f + 48));
+	}
+
+	// Afterwards the project has the hardware back.
+	run(rig.client, "externalEffect.set", {{"name", "Reverb"}, {"delay", 0.0}});
+	rig.openDevice();
+	waitForPlugin(rig.client, slot);
+	CHECK(rig.play().at(g_roundTrip + 500) == 2.0f * ramp(500));
+
+	// Bypassed, nothing drives the device: the export doesn't wait for it.
+	run(rig.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+	const Json job = rig.exportJob(0, 480);
+	file = Rig::exported(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()));
+	CHECK(file.at(400) == 2.0f * ramp(400));
+}
+
+TEST_CASE("an export plays through external effects after one another", "[integration]")
+{
+	Rig rig;
+	for (const size_t port : {size_t{2}, size_t{3}})
+		run(rig.client, "externalEffect.add",
+			{{"name", "Box " + std::to_string(port)}, {"sendPorts", {rig.outputs.at(port)}},
+				{"returnPorts", {rig.inputs.at(port)}}});
+	const ObjectId channel = rig.addTrack(1);
+	const ObjectId group =
+		run(rig.client, "track.add", {{"type", "group"}, {"channels", 1}}).at("channel").at("id").get<ObjectId>();
+	run(rig.client, "channel.set", {{"channel", channel}, {"output", group}});
+	rig.insert(channel, "Box 2");
+	rig.insert(group, "Box 3");
+	// The group's is within the limit of Constrain Delay Compensation, but for what the render buffers.
+	run(rig.client, "settings.set", {{"key", "audio.constrainLatencyThreshold"}, {"value", 100.0}});
+	run(rig.client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	const std::vector<float> file =
+		Rig::exported(rig.drive(rig.exportJob(0, g_ramp, {{"channels", {group}}, {"point", "inserts"}})));
+	REQUIRE(file.size() == g_ramp);
+	for (int64_t f = 0; f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(file.at(static_cast<size_t>(f)) == ramp(f));
+	}
+}
+
+TEST_CASE("an export through external hardware ends when it is cancelled or the device goes", "[integration]")
 {
 	Rig rig;
 	rig.addEffect("Reverb");
 	const ObjectId slot = rig.insert(rig.addTrack(), "Reverb");
-	const Json request = {{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480}};
-	CHECK_THAT(reject(rig.client, "mixdown.export", request), ContainsSubstring("external effect"));
-	run(rig.client, "plugin.set", {{"slot", slot}, {"bypass", true}});
-	const Json job = run(rig.client, "mixdown.export", request).at("job");
-	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
+	Json job = rig.exportJob(0, 480000);
+	rig.driveUntilRendering(job);
+	CHECK_THAT(reject(rig.client, "externalEffect.measureDelay", {{"name", "Reverb"}}), ContainsSubstring("running"));
+	run(rig.client, "job.cancel", {{"job", job.at("id")}});
+	CHECK(rig.drive(job).at("state") == "cancelled");
+
+	job = rig.exportJob(0, 480000);
+	rig.driveUntilRendering(job);
+	run(rig.client, "audio.updateLatency", {{"inputLatency", 200}});
+	job = rig.drive(job);
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("latency changed"));
+
+	job = rig.exportJob(0, 480000);
+	rig.driveUntilRendering(job);
+	rig.openDevice();
+	job = rig.drive(job);
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("the audio device stopped"));
+
+	// None of them keeps the hardware.
+	waitForPlugin(rig.client, slot);
+	CHECK(Rig::exported(rig.drive(rig.exportJob(0, g_ramp))).at(500) == ramp(500));
 }
 
-TEST_CASE("an export refuses at once a complete signal path through an external effect", "[integration]")
+TEST_CASE("exports through external hardware take turns", "[integration]")
 {
 	Rig rig;
+	rig.addEffect("Reverb");
+	rig.insert(rig.addTrack(), "Reverb");
+	const Json first = rig.exportJob(0, 600);
+	const Json second = rig.exportJob(100, g_ramp);
+	CHECK(Rig::exported(rig.drive(first)).at(500) == ramp(500));
+	CHECK(Rig::exported(rig.drive(second)).at(500) == ramp(600));
+}
+
+TEST_CASE("an export through an external effect needs a device that runs", "[integration][realtime]")
+{
+	Rig rig(true);
 	rig.addEffect("Reverb");
 	const ObjectId dry = rig.addTrack();
 	const ObjectId wet = rig.addTrack();
@@ -473,14 +661,24 @@ TEST_CASE("an export refuses at once a complete signal path through an external 
 		run(rig.client, "track.add", {{"type", "group"}, {"channels", 2}}).at("channel").at("id").get<ObjectId>();
 	run(rig.client, "channel.set", {{"channel", wet}, {"output", group}});
 	rig.insert(group, "Reverb");
-	Json request = {{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480},
-		{"processing", "completeSignalPath"}, {"channels", {dry, wet}}};
-	const Result refused = rig.client.call("mixdown.export", request);
-	CHECK(!refused.ok());
-	CHECK_THAT(refused.error, ContainsSubstring("external effect"));
-	request["channels"] = Json::array({dry});
-	const Json job = run(rig.client, "mixdown.export", request).at("job");
-	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
+	Json request = {{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480}};
+	CHECK_THAT(reject(rig.client, "mixdown.export", request),
+		ContainsSubstring("external effect") && ContainsSubstring("start the device"));
+	// So does a complete signal path through one, at once, but not one without.
+	request["processing"] = "completeSignalPath";
+	request["channels"] = {dry, wet};
+	CHECK_THAT(reject(rig.client, "mixdown.export", request), ContainsSubstring("external effect"));
+	Json job = rig.exportJob(0, 480, {{"processing", "completeSignalPath"}, {"channels", Json::array({dry})}});
+	CHECK(Rig::exported(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>())).at(400) == ramp(400));
+
+	run(rig.client, "audio.start");
+	job = rig.exportJob(0, g_ramp);
+	CHECK(
+		Rig::exported(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>())).at(500) == 2.0f * ramp(500));
+	job = rig.exportJob(0, g_ramp, {{"processing", "completeSignalPath"}, {"channels", {dry, wet}}});
+	job = gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>());
+	CHECK(Rig::exported(job).at(500) == ramp(500));
+	CHECK(job.at("result").at("files").size() == 2);
 }
 
 TEST_CASE("a project preview through an external effect is refused instead of leaving it out", "[integration]")
@@ -504,7 +702,7 @@ TEST_CASE("a project preview through an external effect is refused instead of le
 	CHECK(run(rig.client, "project.preview").at("available") == true);
 }
 
-TEST_CASE("a render from inside a channel leaves out only the external effects after the point", "[integration]")
+TEST_CASE("a render from inside a channel plays only through the external effects before the point", "[integration]")
 {
 	Rig rig;
 	rig.addEffect("Reverb");
@@ -513,43 +711,40 @@ TEST_CASE("a render from inside a channel leaves out only the external effects a
 	const ObjectId group =
 		run(rig.client, "track.add", {{"type", "group"}, {"channels", 2}}).at("channel").at("id").get<ObjectId>();
 	run(rig.client, "channel.set", {{"channel", channel}, {"output", group}});
-	const auto request = [&rig](const Json& channels, const char* point)
-	{
-		return Json{{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480},
-			{"channels", channels}, {"point", point}};
-	};
-	const auto works = [&rig, &request](const Json& channels, const char* point)
+	// Without the hardware the export doesn't wait for the device, which nothing drives then.
+	const auto without = [&rig](const Json& channels, const char* point)
 	{
 		CAPTURE(channels.dump(), point);
-		const Json job = run(rig.client, "mixdown.export", request(channels, point)).at("job");
-		CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
+		const Json job = rig.exportJob(0, 480, {{"channels", channels}, {"point", point}});
+		CHECK(Rig::exported(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>())).at(400) == ramp(400));
 	};
-	const auto refused = [&rig, &request](const Json& channels, const char* point)
+	const auto through = [&rig](const Json& channels, const char* point)
 	{
 		CAPTURE(channels.dump(), point);
-		CHECK_THAT(
-			reject(rig.client, "mixdown.export", request(channels, point)), ContainsSubstring("external effect"));
+		const Json job = rig.exportJob(0, 480, {{"channels", channels}, {"point", point}});
+		rig.driveUntilRendering(job);
+		CHECK(Rig::exported(rig.drive(job)).at(400) == ramp(400));
 	};
 	// Before the fader: only the track's source comes before it. The group plays the track with it, whether or not
 	// the track is exported too.
-	works({channel}, "source");
+	without({channel}, "source");
 	for (const char* point : {"inserts", "strip", "fader", "panner", "output"})
-		refused({channel}, point);
-	refused({group}, "source");
-	refused({channel, group}, "source");
-	refused({group, channel}, "source");
+		through({channel}, point);
+	through({group}, "source");
+	through({channel, group}, "source");
+	through({group, channel}, "source");
 
 	// After the fader it comes after every point but the output.
 	run(rig.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
 	for (const char* point : {"source", "inserts", "strip", "fader", "panner"})
 	{
-		works({channel}, point);
-		refused({channel, group}, point);
+		without({channel}, point);
+		through({channel, group}, point);
 	}
-	refused({channel}, "output");
+	through({channel}, "output");
 }
 
-TEST_CASE("freezing and rendering in place refuse only the external effects that the file would hold", "[integration]")
+TEST_CASE("freezing and rendering in place play through the external effects that the file holds", "[integration]")
 {
 	Rig rig;
 	rig.addEffect("Reverb");
@@ -563,20 +758,49 @@ TEST_CASE("freezing and rendering in place refuse only the external effects that
 		INFO(ended.dump());
 		REQUIRE(ended.at("state") == "done");
 	};
+	// The same through the hardware, and what the project plays then.
+	const auto finishThrough = [&rig](const std::string& command, const Json& parameters)
+	{
+		const Json job = run(rig.client, command, parameters).at("job");
+		rig.driveUntilRendering(job);
+		const Json ended = rig.drive(job);
+		INFO(ended.dump());
+		REQUIRE(ended.at("state") == "done");
+		rig.openDevice();
+	};
 	const auto inPlace = [track](const char* processing)
 	{ return Json{{"tracks", {track}}, {"tail", 0}, {"processing", processing}}; };
 	const Json freeze = {{"tracks", {track}}, {"tail", 0}};
-	CHECK_THAT(reject(rig.client, "track.freeze", freeze), ContainsSubstring("external effect"));
-	CHECK_THAT(
-		reject(rig.client, "track.renderInPlace", inPlace("channelSettings")), ContainsSubstring("external effect"));
+	// Frozen, the track plays what the effect returned, without the hardware and its round trip.
+	finishThrough("track.freeze", freeze);
+	std::vector<float> played = rig.play();
+	for (int64_t f = 0; f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(played.at(static_cast<size_t>(f)) == ramp(f));
+	}
+	CHECK(rig.play(2).at(500) == 0.0f);
+	run(rig.client, "history.undo");
+	waitForPlugin(rig.client, slot);
+	for (const char* processing : {"channelSettings", "completeSignalPath"})
+	{
+		CAPTURE(processing);
+		finishThrough("track.renderInPlace", inPlace(processing));
+		const Json tracks = run(rig.client, "project.get").at("tracks");
+		run(rig.client, "channel.set", {{"channel", channel}, {"mute", true}});
+		played = rig.play();
+		// The rendered track is in line with where the effect on the muted one would be.
+		CHECK(played.at(g_roundTrip + 500) == ramp(500));
+		run(rig.client, "history.undo");
+		run(rig.client, "history.undo");
+		waitForPlugin(rig.client, slot);
+	}
 
 	// After the fader the files don't hold it, but the complete signal path does.
 	run(rig.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
 	waitForPlugin(rig.client, slot);
 	const std::vector<float> before = rig.play();
 	REQUIRE(before.at(g_roundTrip + 500) == ramp(500));
-	CHECK_THAT(
-		reject(rig.client, "track.renderInPlace", inPlace("completeSignalPath")), ContainsSubstring("external effect"));
 	for (const char* processing : {"dry", "channelSettings"})
 	{
 		CAPTURE(processing);

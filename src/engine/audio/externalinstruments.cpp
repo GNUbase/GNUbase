@@ -198,16 +198,16 @@ namespace gnubase::engine
 
 	std::shared_ptr<const ExternalInstrumentSetup> AudioEngine::externalInstrumentSetup(const std::string& plugin) const
 	{
-		// A private render has no hardware to take the return from (requireNoExternalEffects refuses the ones that
-		// need it).
+		// A private render only has hardware to take the return from when it needs it (renderMixdown).
 		const std::optional<std::string> name = externalInstrumentName(plugin);
-		if (!name || m_renderJob != nullptr)
+		if (!name || (m_renderJob != nullptr && !m_hardware))
 			return nullptr;
 		const auto instrument = m_externalInstruments.find(*name);
 		if (instrument == m_externalInstruments.end())
 			return nullptr;
 		auto setup = std::make_shared<ExternalInstrumentSetup>();
-		setup->returnPorts = portIndices(instrument->at("returnPorts"), m_inputPorts);
+		setup->returnPorts =
+			portIndices(instrument->at("returnPorts"), m_hardware ? m_hardware->setup().inputPorts : m_inputPorts);
 		const int64_t delay =
 			std::llround(instrument->at("delay").get<double>() * m_device->format().sampleRate / 1000.0);
 		setup->latency = static_cast<uint32_t>(std::max<int64_t>(deviceRoundTrip() + delay, 0));

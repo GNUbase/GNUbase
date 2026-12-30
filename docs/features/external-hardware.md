@@ -67,6 +67,22 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   says so. The External Effects page lists it as "(Missing)", and Connect External Effect in its context menu opens Add
   External Effect with its name. Setting up an effect of that name connects it again at once.
 
+- **Rendering through the hardware** (p. 51). Exports, render in place and freeze play through the external effects and
+  instruments that their files hold, in real time and with the plugins in real-time mode, so the files have what the
+  hardware returned, in line with the rest. A render has the hardware to itself: the project's external effects and the
+  MIDI of its external instruments are silent meanwhile, while the rest of it plays on, and several renders take turns.
+  What else plays to a send's device port, such as an output bus on the same port, goes to the hardware too. A render
+  takes as long as its range, its tail and a second for each external effect or instrument on the way after another. For
+  what still sounds into its range, an export plays from at most 30 seconds before it, not from the project's start. The device
+  must run (the dummy device, which `audio.render` drives, may stand), else the command is refused and names the effect
+  or instrument. The job fails if the device stops, changes, reports another latency or a dropout, or if the computer
+  falls more than a second behind, rather than leave a gap in the file; cancelling it ends the notes that it plays.
+  Each file is checked on its own: an effect on the rendered channel itself may come after the point it renders from
+  (any slot for `source`, post-fader slots for `inserts`, `strip` and `panner`) and then isn't needed, but one on
+  another channel that plays into it is. An external instrument is the track's source, so any render of it or of what
+  it plays into needs it. A render that needs no hardware runs offline as ever, so a track with an external effect after
+  the fader freezes without it, and still plays through it.
+
 ## In the engine
 
 `ExternalEffect` (`src/engine/audio/externaleffects.h`) is a plugin like the built-in ones, so slots host it with their
@@ -83,16 +99,26 @@ instrument, and the audio engine attaches that node to the MIDI output port of t
 (`midiOutputPort`), so the port gets the notes, controllers and program changes at their frames' times. The plugin
 itself outputs the device's return inputs with its return gain, and reports the setup's latency.
 
+`HardwareRender` (`src/engine/audio/hardwarerender.h`) connects a render's private engine to the live one. The render
+runs behind the device by up to a second, its buffer: once the device has brought a block's inputs, the job renders that
+block with them, and its sends leave with the device's block a buffer later. So an external effect's or instrument's
+latency in the render is the live one plus the buffer, which delay compensation and the files' skipped latency cover,
+and Constrain Delay Compensation leaves out. The audio thread copies its inputs into a ring and adds the due sends
+from another one, without waiting: what isn't rendered in time fails the render. The private engine's MIDI ports are the
+instruments' ports by the same keys (`HardwareRender::midiBackends`), and pass their messages, timed in the render's
+frames, to the audio thread, which sends them at the live ports when they are due. It resets those ports before the
+render's first block and after its last one. The job connects right before the first block, between two blocks of the
+device, and the audio thread lets go of the render at the block after it finished; stopping the device does it at once.
+Before an offline block (`audio.render`), the live engine waits for the render instead, so tests don't depend on how
+fast either is.
+
 ## Not yet
 
-- Rendering through the hardware (p. 51): exports, render in place and freeze run on an engine of their own without the
-  device, and the project preview with the device stopped, so they are refused if a file or the preview would lack an
+- The project preview through the hardware: it is made with the device stopped, so it is refused if it would lack an
   external effect that isn't bypassed or an active external instrument. The reference creates the preview in real time
-  then (p. 133). Each file is checked on its own: an effect on the rendered channel itself may come after the point it
-  renders from (any slot for `source`, post-fader slots for `inserts`, `strip` and `panner`), but one on another channel
-  that plays into it counts, also when that channel gets a file too. An external instrument is the track's source, so
-  any render of it or of what it plays into is refused. So a track with an external effect after the fader can be
-  frozen, and still plays through it. Rendering in real time over the device is left.
+  then (p. 133).
+- MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of the instrument
+  track's renders, which play only what is routed to the instrument track.
 - The External Instruments page of the Audio Connections, its favorites, and choosing an external instrument in the
   instrument selectors; MIDI device patches for an external instrument track.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
@@ -109,13 +135,15 @@ with another track, with one and with four threads, and bypassed; delay, gains a
 mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
 same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
 that stops; the MIDI device association in the settings, favorites and measuring event; the commands, the user setting
-and a project whose effect isn't set up; and the refused exports, previews, freezes and renders in place, those that
-don't need the effect, and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects,
+and a project whose effect isn't set up; exports sample by sample, also of a later range, while the project plays through
+the same effect, through two effects after one another, cancelled, with the device closed or a new latency meanwhile and
+two at once; freezes and renders in place; those that don't need the effect; the refused previews, and exports with a
+device that stands, and one with a device that runs by its own clock; and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects,
 also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with its errors, and an effect
 that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI device association and
 missing device, favorites, connecting a missing effect, Measure Delay opening the device's window only while the device
 is installed, and the page not reading the MIDI devices on each refresh. `tests/localizeddialogs_ui_tests.cpp` audits
 the page and the add dialog in pseudo mode. `tests/externalinstruments_tests.cpp`: the track's MIDI arriving at the MIDI
 device's output port, the return sample by sample in line with another track, delay, return gain and a new device
-latency while in use; the settings, the user setting on another engine and a project whose instrument isn't set up; and
-the refused exports, previews, freezes and renders in place.
+latency while in use; the settings, the user setting on another engine and a project whose instrument isn't set up; an
+export with the instrument's return and MIDI, a freeze, a cancelled export that ends its note, and the refused preview.

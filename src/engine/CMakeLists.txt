@@ -308,6 +308,7 @@ add_library(gnubase-engine STATIC
 	audio/fades.cpp audio/fades.h
 	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
+	audio/hardwarerender.cpp audio/hardwarerender.h
 	audio/hrtf.cpp audio/hrtf.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
