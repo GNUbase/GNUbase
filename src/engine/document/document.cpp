@@ -952,9 +952,11 @@ namespace gnubase::engine
 
 	std::optional<uint32_t> expressionFromName(std::string_view name)
 	{
-		if (const auto* const found = std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name);
-			found != g_pointExpressionNames.end())
-			return static_cast<uint32_t>(std::distance(g_pointExpressionNames.begin(), found));
+		const size_t index =
+			static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name) -
+				g_pointExpressionNames.begin());
+		if (index < g_pointExpressionNames.size())
+			return static_cast<uint32_t>(index);
 		constexpr std::string_view prefix = "plugin";
 		if (name.rfind(prefix, 0) != 0 || name.size() == prefix.size())
 			return std::nullopt;
