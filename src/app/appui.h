@@ -35,6 +35,7 @@
 #include "ui/projectfiles.h"
 #include "ui/quantizepanel.h"
 #include "ui/recentprojectsmenu.h"
+#include "ui/remotecontroleditor.h"
 #include "ui/rmlui.h"
 #include "ui/rulertracks.h"
 #include "ui/sampleeditor.h"
@@ -145,6 +146,20 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
+		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
+		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
+		// front, with the changes that it has, and project.reset closes it, as its slot may hold another plug-in then.
+		// Throws std::runtime_error if the document can't be loaded.
+		void openRemoteControlEditor(uint64_t slot);
+		// The Remote Control Editor's window while it is open, or null, and its id (0 while it has none).
+		ui::RemoteControlEditorWindow* remoteControlEditor()
+		{
+			if (m_shell.find(m_remoteControlEditorWindow) == nullptr)
+				m_remoteEditor.reset();
+			return m_remoteEditor.get();
+		}
+		ui::WindowId remoteControlEditorWindow() const { return m_remoteControlEditorWindow; }
 		// Opens the video player window (#198, reference manual p. 1533) in a window of its own
 		// (resources/ui/video-player.rml), hidden like the main window, or closes it if it is open: the UI command
 		// window.videoPlayer, which the Studio menu runs. Returns it, or null when it closed it. Throws
@@ -803,6 +818,8 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
+		ui::WindowId m_remoteControlEditorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
 		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
