@@ -3559,6 +3559,9 @@ splitter.column .splitter-grip-horizontal
 	flex-wrap: wrap;
 	flex-shrink: 0;
 	position: relative;
+	/* RmlUi clips only content that overflows in flow, not the absolute parts: a panel whose controls stand
+	   further right or lower than its size would lie over what is beside it. */
+	clip: always;
 }
 
 .device-control

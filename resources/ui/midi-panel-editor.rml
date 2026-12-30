@@ -64,6 +64,10 @@
 			padding: 0;
 			tab-index: auto;
 			overflow: hidden;
+			/* RmlUi clips only content that overflows in flow, not the absolute parts: an object larger than the
+			   stage, an embedded panel's for a subpanel, would lie over the rows and the buttons below it there and
+			   take their presses. */
+			clip: always;
 		}
 
 		.panel-object
@@ -507,7 +511,7 @@
 				end
 				cells[#cells + 1] = '<select class="control-subpanel" control="' .. i ..
 					'" field="subpanel" title="' .. escape(translate("panelEditor.subpanelPanel")) ..
-					'">' .. table.concat(options) .. "</select>"
+					'" onchange="PanelEditor.subpanelChanged(document, event)">' .. table.concat(options) .. "</select>"
 			elseif control.kind == "background" then
 				cells[#cells + 1] = '<input type="text" class="text control-color" data-i18n-user="" control="' .. i ..
 					'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
@@ -625,14 +629,15 @@
 			end
 		end
 
-		-- The device's panels that a subpanel can embed, as {node, name, width, height}, by the index that a
-		-- control's subpanel field holds: an edited panel's as the window has it, its working copy's name and size.
+		-- The device's panels that a subpanel can embed, as {node, name, width, height, saved}, by the index that a
+		-- control's subpanel field holds: an edited panel's as the window has it, its working copy's name and size,
+		-- and the name that it was saved with, which Apply writes so that a rename maps it once.
 		local function fillSubpanels(document)
 			subpanels = {}
 			for _, panel in ipairs((device(document) or {}).panels or {}) do
 				local state = working[panel.name] and working[panel.name].state or {}
 				subpanels[#subpanels + 1] = {node = state.node or panel.node or "", name = state.name or panel.name,
-					width = tonumber(state.width or panel.width) or generalSize[1],
+					saved = panel.name, width = tonumber(state.width or panel.width) or generalSize[1],
 					height = tonumber(state.height or panel.height) or generalSize[2]}
 			end
 		end
@@ -823,12 +828,27 @@
 			local index = tonumber(event.target_element:GetAttribute("control"))
 			local control = controls[index]
 			if control ~= nil then
+				-- A control that becomes a subpanel embeds the first panel that fits: its row's list is made just
+				-- below, so it has no choice yet, and its size is that panel's from now on.
+				if control.kind == "subpanel" and (control.subpanel or "") == "" then
+					control.subpanel = tostring(embeddable(value(document, "#panel-node"))[1] or "")
+				end
 				local fields = document:QuerySelector('.control-row[control="' .. index .. '"] .control-fields')
 				if fields ~= nil then
 					fields.inner_rml = kindCells(document, index, control)
 				end
 				renderObjects(document)
 			end
+		end
+
+		-- Another panel chosen in a subpanel's row: the object takes the size of the panel chosen now. The rows
+		-- stay, so the list keeps its focus.
+		function PanelEditor.subpanelChanged(document, event)
+			if rendering then
+				return
+			end
+			collect(document)
+			renderObjects(document)
 		end
 
 		-- A control got a parameter of the device, or a controller of its own again: its numbers go or come back.
@@ -1413,6 +1433,13 @@
 			if event ~= nil and event.type == "change" and not event.parameters.linebreak then
 				return
 			end
+			-- A width or height that Apply refuses, one that isn't a whole number of dp or that is below one, leaves
+			-- the edit area at its size: taking it over would clamp every object into it while nothing is saved.
+			local width = tonumber(value(document, "#panel-width"))
+			local height = tonumber(value(document, "#panel-height"))
+			if width == nil or height == nil or width % 1 ~= 0 or height % 1 ~= 0 or width < 1 or height < 1 then
+				return
+			end
 			for _, control in ipairs(controls) do
 				clamp(document, control)
 			end
@@ -1447,7 +1474,8 @@
 							if index == nil or subpanels[index] == nil then
 								error(translate("panelEditor.noSubpanel"), 0)
 							end
-							entry.panel = subpanels[index].name
+							-- The name that the panel is saved with: a rename in this Apply maps it once below.
+							entry.panel = subpanels[index].saved or subpanels[index].name
 						elseif control.kind == "background" then
 							if control.color ~= nil and control.color ~= "" then
 								entry.color = control.color
@@ -1482,7 +1510,9 @@
 					panels[i] = panel
 				end
 				-- A panel renamed here takes the panels that embed it along, as the Device Structure window takes
-				-- the panels of a renamed node along.
+				-- the panels of a renamed node along. Every subpanel names the panel that it embeds as that one was
+				-- saved, and is mapped here once: two panels that take each other's name in one Apply would
+				-- otherwise rename it twice.
 				local renamed = {}
 				for key, entry in pairs(working) do
 					if present[key] and entry.state.name ~= key then
@@ -1495,7 +1525,9 @@
 						panels[i] = panelFromState(entry.state)
 						replaced[panel.name] = true
 					end
-					for _, control in ipairs(panels[i].controls or {}) do
+				end
+				for _, panel in ipairs(panels) do
+					for _, control in ipairs(panel.controls or {}) do
 						if renamed[control.panel or ""] ~= nil then
 							control.panel = renamed[control.panel]
 						end
