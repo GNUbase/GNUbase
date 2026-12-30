@@ -8,6 +8,7 @@
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/localization.h"
+#include "ui/presetdialog.h"
 #include "ui/quantizepanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -20,7 +21,6 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
@@ -163,22 +163,6 @@ namespace gnubase::ui
 			while (element != nullptr && element->GetTagName() != tag)
 				element = element->GetParentNode();
 			return element;
-		}
-
-		// The result that a click on the element closes a dialog with: its own, or its nearest ancestor's.
-		std::string resultOf(Rml::Element* element)
-		{
-			while (element != nullptr && !element->HasAttribute("result"))
-				element = element->GetParentNode();
-			return element != nullptr && !element->HasAttribute("disabled")
-				? element->GetAttribute<Rml::String>("result", "")
-				: std::string();
-		}
-
-		std::string valueOf(Rml::Element* field)
-		{
-			auto* control = dynamic_cast<Rml::ElementFormControl*>(field);
-			return control != nullptr ? control->GetValue() : std::string();
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -332,8 +316,11 @@ namespace gnubase::ui
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-range"/>)"
 			R"(<fade-lines class="ape-volume"/><div class="project-cursor off"/>)"
-			R"(<div class="ape-rectangle"/></div></div>)");
+			R"(<div class="ape-rectangle"/></div></div>)"
+			R"(<notification id="ape-refused" class="ape-refused edit-refused tool-notification tooltip" duration="4"/>)");
 		localize(root, m_strings);
+		if (Rml::Element* refusal = root.QuerySelector("#ape-refused"))
+			m_refusal = refusal->GetObserverPtr();
 		Rml::ElementList toolbarSections;
 		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
 		for (Rml::Element* toolbarSection : toolbarSections)
@@ -1897,11 +1884,12 @@ namespace gnubase::ui
 		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
 		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
 		// With Zoom Tool Standard Mode: Horizontal Zooming Only off, the lanes it spans fill the body's height,
-		// scrolled to its top (p. 101).
+		// scrolled to its top (p. 101), also while they keep the height they have.
+		const bool vertical = !m_zoomHorizontalOnly && body != nullptr && display != nullptr && to.y > from.y &&
+			body->GetClientHeight() > 0.0F;
 		double laneZoom = oldLaneZoom;
 		double topDp = 0.0;
-		if (!m_zoomHorizontalOnly && body != nullptr && display != nullptr && to.y > from.y &&
-			body->GetClientHeight() > 0.0F)
+		if (vertical)
 		{
 			laneZoom =
 				std::clamp(oldLaneZoom * (body->GetClientHeight() / (to.y - from.y)), g_minLaneZoom, g_maxLaneZoom);
@@ -1915,7 +1903,12 @@ namespace gnubase::ui
 			changed = true;
 			m_laneZoom = laneZoom;
 			render();
+		}
+		if (vertical)
+		{
 			setLanesScroll(topDp * (laneZoom / oldLaneZoom) * ratio);
+			if (lanesScroll() != before.scrollTop)
+				changed = true;
 		}
 		if (changed)
 		{
@@ -2561,17 +2554,18 @@ namespace gnubase::ui
 		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
 		{
 			m_organizedPresets = m_zoomPresets;
-			std::string rows;
-			for (size_t i = 0; i < m_organizedPresets.size(); ++i)
-				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organizedPresets[i].at("name").get<std::string>()) +
-					R"("/><button>)" + Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) +
-					"</button></div>";
-			list->SetInnerRML(rows);
+			list->SetInnerRML(presetdialog::rows(m_organizedPresets, m_strings.text("common.delete")));
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
 		m_zoomPresetDialog = dialog->GetObserverPtr();
+	}
+
+	void AudioPartEditor::showRefusal(const std::string& error)
+	{
+		logging::warning("An edit in the audio part editor failed: {}", error);
+		if (Rml::Element* refusal = m_refusal.get())
+			refusal->SetAttribute("text", error);
 	}
 
 	void AudioPartEditor::zoomPresetMenuClick(Rml::Element& target)
@@ -2594,7 +2588,7 @@ namespace gnubase::ui
 	{
 		Rml::Element* dialog = event.GetCurrentElement();
 		Rml::Element* target = event.GetTargetElement();
-		if (resultOf(target) != "ok")
+		if (presetdialog::resultOf(target) != "ok")
 		{
 			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
 			if (const Rml::Element* button = closestTag(target, "button"))
@@ -2604,55 +2598,31 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* name = dialog != nullptr ? dialog->GetElementById("zoom-preset-name") : nullptr)
 		{
-			if (const std::string text = valueOf(name); !text.empty())
+			if (const std::string text = presetdialog::valueOf(name); !text.empty())
 				addZoomPreset(text);
 		}
 		else if (Rml::Element* list = dialog != nullptr ? dialog->GetElementById("zoom-presets-list") : nullptr)
 		{
 			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
 			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing.
-			Json presets = Json::array();
-			std::vector<std::string> removed;
-			std::vector<std::pair<std::string, std::string>> renamed;
-			Rml::ElementList rows;
-			list->QuerySelectorAll(rows, ".preset");
-			for (Rml::Element* row : rows)
-			{
-				const int index = row->GetAttribute<int>("index", -1);
-				if (index < 0 || index >= static_cast<int>(m_organizedPresets.size()))
-					continue;
-				Json preset = m_organizedPresets[static_cast<size_t>(index)];
-				const std::string from = preset.at("name").get<std::string>();
-				if (row->IsClassSet("deleted"))
-				{
-					removed.push_back(from);
-					continue;
-				}
-				const std::string text = valueOf(row->QuerySelector("input"));
-				if (!text.empty() && text != from)
-				{
-					renamed.emplace_back(from, text);
-					preset["name"] = text;
-				}
-				presets.push_back(std::move(preset));
-			}
-			if (removed.empty() && renamed.empty())
+			presetdialog::Changes changes = presetdialog::read(*list, m_organizedPresets);
+			if (!changes.any())
 				return;
-			m_zoomPresets = std::move(presets);
+			m_zoomPresets = std::move(changes.presets);
 			m_zoomPresetsKnown = true;
 			showZoomPresets();
 			Json removeJson = Json::array();
-			for (const std::string& presetName : removed)
+			for (const std::string& presetName : changes.removed)
 				removeJson.push_back(presetName);
 			Json renameJson = Json::object();
-			for (const auto& [from, to] : renamed)
+			for (const auto& [from, to] : changes.renamed)
 				renameJson[from] = to;
 			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
 					if (alive.expired() || result.ok())
 						return;
-					logging::warning("The audio part editor can't change the zoom presets: {}", result.error);
+					showRefusal(result.error);
 					m_zoomPresetsKnown = false;
 					requestZoomPresets();
 				});

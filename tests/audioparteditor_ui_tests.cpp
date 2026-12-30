@@ -3499,6 +3499,88 @@ TEST_CASE("with Zoom Tool Standard Mode off, the audio part editor's zoom tool z
 	REQUIRE(f.app.waitUntil([&] { return std::abs(laneHeight(2) - (initial * factor)) < (initial * factor * 0.04); }));
 }
 
+TEST_CASE("at eight times, the audio part editor's zoom tool scrolls its lanes to the rectangle's top", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 30}});
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto laneHeight = [&](int lane)
+	{ return f.box(".ape-lane[lane=\"" + std::to_string(lane) + "\"]").at("height").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	const double initial = laneHeight(0);
+	REQUIRE(initial > 0.0);
+	const auto eightTimes = [&]() { return std::abs((laneHeight(0) / initial) - 8.0) < 0.01; };
+	f.app.call("settings.set", {{"key", "ui.zoomToolHorizontalOnly"}, {"value", false}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const ui::AudioPartEditor* editor = f.audioPartEditor();
+			return editor != nullptr && !editor->zoomToolHorizontalOnly();
+		}));
+	// Zoom the lanes to eight times their height, their limit.
+	for (int i = 0; i < 12; ++i)
+		f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, -10.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil(eightTimes));
+	f.tool("zoom");
+	Rml::Element* body = f.context().GetDocument(0)->QuerySelector(".ape-body");
+	REQUIRE(body != nullptr);
+	const Json bodyBox = f.box(".ape-body");
+	const Json displayBox = f.box(".ape-display");
+	const double bodyTop = bodyBox.at("y").get<double>();
+	const double bodyHeight = bodyBox.at("height").get<double>();
+	const double x = displayBox.at("x").get<double>() + (displayBox.at("width").get<double>() * 0.75);
+	const double startY = bodyTop + (bodyHeight * 0.6);
+	int lane = -1;
+	double laneTop = 0.0;
+	for (int each = 0; each <= 30; ++each)
+	{
+		const double top = f.box(".ape-lane[lane=\"" + std::to_string(each) + "\"]").at("y").get<double>();
+		if (startY >= top && startY < top + laneHeight(each))
+		{
+			lane = each;
+			laneTop = top;
+			break;
+		}
+	}
+	REQUIRE(lane >= 0);
+	const double rectTopOffset = startY - laneTop;
+	const std::string laneSelector = ".ape-lane[lane=\"" + std::to_string(lane) + "\"]";
+	const ui::Target from{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(startY))}};
+	const ui::Target to{"", 0,
+		ui::Point{static_cast<int>(
+					  std::lround(displayBox.at("x").get<double>() + (displayBox.at("width").get<double>() * 0.25))),
+			static_cast<int>(std::lround(bodyTop + (bodyHeight * 0.85)))}};
+	f.press(from);
+	f.moveTo(to);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	// The rectangle starts in the lower half of the view: its top scrolls to the top of the body, although the lanes
+	// keep their height.
+	REQUIRE(f.app.waitUntil([&] { return body->GetScrollTop() > 0.0F; }));
+	CHECK(std::abs((f.box(laneSelector).at("y").get<double>() - bodyTop) + rectTopOffset) <= 4.0);
+	CHECK(std::abs(static_cast<double>(body->GetScrollTop()) - (startY - displayBox.at("y").get<double>())) <= 4.0);
+	// Undo Zoom goes back to where the lanes were.
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	REQUIRE(f.app.waitUntil(eightTimes));
+	REQUIRE(f.app.waitUntil([&] { return body->GetScrollTop() == 0.0F; }));
+	CHECK(std::abs(f.box(laneSelector).at("y").get<double>() - laneTop) <= 3.0);
+}
+
 TEST_CASE("the audio part editor's zoom presets menu adds, applies and organizes presets", "[ui]")
 {
 	Fixture f;
@@ -3588,6 +3670,83 @@ TEST_CASE("the audio part editor's zoom presets menu adds, applies and organizes
 	REQUIRE(f.app.waitUntil([&] { return f.elements(menu + " menuitem[ape-zoom-preset]").size() == 1; }));
 	choose(menu + " menuitem[ape-zoom-preset=\"Close-up\"]");
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.0); }));
+}
+
+TEST_CASE("a refused Organize in the audio part editor says why, in its window and the lower zone", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto presets = [&] { return f.app.call("settings.get", {{"key", "ui.zoomPresets"}}).at("value"); };
+	const Json initial =
+		Json::array({{{"name", "Detail"}, {"seconds", 1.0}}, {{"name", "Overview"}, {"seconds", 2.0}}});
+	f.app.call("settings.set", {{"key", "ui.zoomPresets"}, {"value", initial}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#ape-zoom-presets-menu-window menuitem[ape-zoom-preset]").size() == 2; }));
+
+	// The editor window's Organize dialog renames Detail to the name Overview that is in use: the engine refuses the
+	// whole change, the dialog closes and the window says why.
+	const std::string menu = "#ape-zoom-presets-menu-window";
+	f.app.ui().click(f.window, of(".ape-zoom-presets"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(menu + " menuitem[ape-zoom-action=organize]");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	f.click(of(menu + " menuitem[ape-zoom-action=organize]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog .preset").size() == 2; }));
+	f.click(of("#zoom-presets-dialog .preset input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Overview");
+	f.click(of("#zoom-presets-dialog button.primary"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements("#ape-refused");
+			return found.size() == 1 && found.at(0).value("visible", false) &&
+				found.at(0).value("text", std::string()).find("Overview") != std::string::npos;
+		}));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog").empty(); }));
+	CHECK(presets() == initial);
+
+	// The lower zone's audio part editor shows the reason too.
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#lower-zone .ape-zoom-presets", 0).at("elements").size() == 1; }));
+	const std::string lowerMenu = "#ape-zoom-presets-menu-lower";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.ui().dom(std::nullopt, lowerMenu + " menuitem[ape-zoom-preset]", 0).at("elements").size() == 2;
+		}));
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-zoom-presets"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found =
+				f.app.ui().dom(std::nullopt, lowerMenu + " menuitem[ape-zoom-action=organize]", 0).at("elements");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	f.app.ui().click(std::nullopt, of(lowerMenu + " menuitem[ape-zoom-action=organize]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#zoom-presets-dialog .preset", 0).at("elements").size() == 2; }));
+	f.app.ui().click(std::nullopt, of("#zoom-presets-dialog .preset input"), ui::MouseButton::Left, 1, {});
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().text(std::nullopt, "Overview");
+	f.app.ui().click(std::nullopt, of("#zoom-presets-dialog button.primary"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.app.ui().dom(std::nullopt, "#lower-zone #ape-refused", 0).at("elements");
+			return found.size() == 1 && found.at(0).value("visible", false) &&
+				found.at(0).value("text", std::string()).find("Overview") != std::string::npos;
+		}));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#zoom-presets-dialog", 0).at("elements").empty(); }));
+	CHECK(presets() == initial);
 }
 
 TEST_CASE("a right click in the audio part editor's display opens the toolbox, by the setting and modifiers", "[ui]")

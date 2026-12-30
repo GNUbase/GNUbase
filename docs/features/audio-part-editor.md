@@ -216,29 +216,31 @@ engine has answered it, which may be older than it, leaves that selection as it 
   aligned with the lanes beside their scrollbar and after a window resize. These display choices add no undo steps.
 - **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
   whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
-  with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line,
-  Ctrl (Cmd) - Shift and the wheel zoom the lanes' heights by 1.25 per line, and Shift and the wheel scroll a tenth of
-  what shows per line; a drag down in the ruler's lower half zooms in, up out, 2 per 40 dp, around where it started,
-  which stays under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note
-  at the project tempo and at most the range of the parts and the events outside them, and stays within it as they
-  change. Lane heights show at 48 dp times the vertical zoom, from a quarter to eight times. A zoom or scroll step only
-  moves the parts, lanes and events and the waveforms, and sets the ruler; the elements stay. The zoom and scroll are
-  each editor's own: no engine state, and the MCP UI tools reach them with the mouse. A rectangle dragged with the Zoom
-  tool zooms to its time; with Zoom Tool Standard Mode: Horizontal Zooming Only off (`ui.zoomToolHorizontalOnly`, also
-  from `settings.changed`), it zooms the lanes it spans to fill the body's height, scrolled to its top, in the same
-  step (the click's zoom comes at the release; Escape drops the rectangle). **Zoom key commands and history** (pp. 101,
-  1573): while the focus is in the editor (its `audioPartEditor` focus zone), the Zoom category's `zoom.in` and
-  `zoom.out` (H, G) zoom by 2 around the middle of what shows, as the editor has no cursor of its own,
-  `zoom.inVertically` and `zoom.outVertically` (Shift+H, Shift+G) change the lanes' heights by 1.25, `zoom.full`
-  (Shift+F) shows the parts' whole range, and `zoom.undo` and `zoom.redo` go through the zoom history, which is each
-  editor's own like the zoom. Every zoom, horizontal or vertical, and a drag in the ruler as a whole, is a step;
-  scrolling isn't, and a new zoom drops the steps that could be redone. The project window's zoom is left alone.
-  **Zoom presets** (pp. 103-104): the toolbar's `.ape-zoom-presets` button opens `#ape-zoom-presets-menu-window` or
-  `-lower`, with the presets of the user setting `ui.zoomPresets` shared with the project window (which the editor
-  follows as `settings.changed` reports it), Zoom Full, Add... and Organize.... A preset stores the seconds the display
-  shows and applies keeping its left edge; Add... asks for its name in `zoom-preset.rml` and saves the stretch shown
-  with `zoom.savePreset`; Organize... lists them in `zoom-presets.rml` to rename and delete, and applies them together
-  with `zoom.applyPresets`. The dialogs load from the folder of the editor's document, as the project window's do.
+  with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, Ctrl
+  (Cmd) - Shift and the wheel zoom the lanes' heights by 1.25 per line, and Shift and the wheel scroll a tenth of what
+  shows per line; a drag down in the ruler's lower half zooms in, up out, 2 per 40 dp, around where it started, which
+  stays under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note at the
+  project tempo and at most the range of the parts and the events outside them, and stays within it as they change. Lane
+  heights show at 48 dp times the vertical zoom, from a quarter to eight times. A zoom or scroll step only moves the
+  parts, lanes and events and the waveforms, and sets the ruler; the elements stay. The zoom and scroll are each
+  editor's own: no engine state, and the MCP UI tools reach them with the mouse. A rectangle dragged with the Zoom tool
+  zooms to its time; with Zoom Tool Standard Mode: Horizontal Zooming Only off (`ui.zoomToolHorizontalOnly`, also from
+  `settings.changed`), it zooms the lanes it spans to fill the body's height and scrolls them to the rectangle's top,
+  also when they keep the height they have, in the same step (the click's zoom comes at the release; Escape drops the
+  rectangle). **Zoom key commands and history** (pp. 101, 1573): while the focus is in the editor (its `audioPartEditor`
+  focus zone), the Zoom category's `zoom.in` and `zoom.out` (H, G) zoom by 2 around the middle of what shows, as the
+  editor has no cursor of its own, `zoom.inVertically` and `zoom.outVertically` (Shift+H, Shift+G) change the lanes'
+  heights by 1.25, `zoom.full` (Shift+F) shows the parts' whole range, and `zoom.undo` and `zoom.redo` go through the
+  zoom history, which is each editor's own like the zoom. Every zoom, horizontal or vertical, a rectangle that scrolls
+  the lanes alone, and a drag in the ruler as a whole, is a step; other scrolling isn't, and a new zoom drops the steps
+  that could be redone. The project window's zoom is left alone. **Zoom presets** (pp. 103-104): the toolbar's
+  `.ape-zoom-presets` button opens `#ape-zoom-presets-menu-window` or `-lower`, with the presets of the user setting
+  `ui.zoomPresets` shared with the project window (which the editor follows as `settings.changed` reports it), Zoom
+  Full, Add... and Organize.... A preset stores the seconds the display shows and applies keeping its left edge; Add...
+  asks for its name in `zoom-preset.rml` and saves the stretch shown with `zoom.savePreset`; Organize... lists them in
+  `zoom-presets.rml` to rename and delete, and applies them together with `zoom.applyPresets`; a refusal shows why in
+  `#ape-refused` and reads the presets again. The dialogs load from the folder of the editor's document, as the project
+  window's do.
 - **Project cursor and Auto-Scroll** (pp. 316-317, 693-694): a line over the part display at the project cursor, or
   while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view during playback, as far
   as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown stretch, Stationary Cursor
@@ -455,19 +457,19 @@ follow a change of the window's size, not yet one of the lower zone's.
   palette when the lower zone changes content. `tests/color_tests.cpp` checks the shared color menu's project-window
   behavior; `tests/stylerules_tests.cpp` allows only user-data background colors in the audio part editor.
 
-- `tests/audioparteditor_ui_tests.cpp` checks the zoom key commands (H, G, Shift+F) and the zoom history through
-  undo and redo, a ruler drag as one step, Shift and the wheel scrolling without a step, and a new zoom dropping the
-  redo steps; it checks the ruler's stretch with
-  the Zoom tool zooming in by 2 around a click and
-  with Alt out, no further than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel
-  scrolling as far as the parts' end, the plain wheel leaving it, the same over the ruler, a drag in the ruler's lower
-  half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
-  it in place, the stretch keeping its length inside the parts as they shorten and the whole range following them as
-  they grow, and tools working in the stretch shown. It also checks the lanes' vertical zoom with Ctrl (Cmd) - Shift
-  and the wheel, Shift+H and Shift+G, at its limits, through undo and redo; with Zoom Tool Standard Mode: Horizontal
-  Zooming Only off, the Zoom tool's rectangle zooming the time axis and the lanes in one step, scrolled to its top, and
-  with it on the lanes staying as they are; and the zoom presets menu's Add, passing Escape, applying, Zoom Full,
-  Organize, presets changed from another client, and the dialogs cancelled with Escape.
+- `tests/audioparteditor_ui_tests.cpp` checks the zoom key commands (H, G, Shift+F) and the zoom history through undo
+  and redo, a ruler drag as one step, Shift and the wheel scrolling without a step, and a new zoom dropping the redo
+  steps; it checks the ruler's stretch with the Zoom tool zooming in by 2 around a click and with Alt out, no further
+  than the parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts'
+  end, the plain wheel leaving it, the same over the ruler, a drag in the ruler's lower half zooming in and out around
+  where it started and one in its upper half not, zooming in at the least stretch keeping it in place, the stretch
+  keeping its length inside the parts as they shorten and the whole range following them as they grow, and tools working
+  in the stretch shown. It also checks the lanes' vertical zoom with Ctrl (Cmd) - Shift and the wheel, Shift+H and
+  Shift+G, at its limits, through undo and redo; with Zoom Tool Standard Mode: Horizontal Zooming Only off, the Zoom
+  tool's rectangle zooming the time axis and the lanes in one step, scrolled to its top, also at eight times when the
+  lanes keep their height and with undo going back, and with it on the lanes staying as they are; and the zoom presets
+  menu's Add, passing Escape, applying, Zoom Full, Organize, presets changed from another client, a refused Organize
+  showing why in the editor window and the lower zone, and the dialogs cancelled with Escape.
 
 - `tests/audioparteditor_ui_tests.cpp`: the setup panes of the toolbar and the info line hiding a section each, also
   with an event selected, and Reset All.
