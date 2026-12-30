@@ -11,7 +11,7 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   the default, or a level: `low`, `normal`, `high` or `extra`, which run 2, 4, 8 or 16 blocks of 512 frames at 48 kHz
   ahead, scaled with the sample rate and at least two of the device's blocks. Extra (#1866) is for big projects with
   many heavy plugins. `audio.get` has them in `prefetch`: the `level`, its `latency` in frames, the `latencies` of all
-  levels, on how many `channels` inserts may run ahead, and the `dropouts`.
+  levels, on how many channels and busses `channels` run ahead, and the `dropouts`.
 - **What runs ahead.** A chain holds the nodes from what plays on a channel or output bus through its pre-fader
   inserts, strip and fader, and on a channel its sends, cue sends and side-chain sends. On an audio track these are its
   events, automation and pre section; on an instrument track its instrument, sequencer and MIDI parts; on a group or
