@@ -14,12 +14,14 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -617,9 +619,15 @@ TEST_CASE("an export through external hardware ends when it is cancelled or the 
 	const ObjectId slot = rig.insert(rig.addTrack(), "Reverb");
 	Json job = rig.exportJob(0, 480000);
 	rig.driveUntilRendering(job);
-	CHECK_THAT(reject(rig.client, "externalEffect.measureDelay", {{"name", "Reverb"}}), ContainsSubstring("running"));
 	run(rig.client, "job.cancel", {{"job", job.at("id")}});
 	CHECK(rig.drive(job).at("state") == "cancelled");
+
+	job = rig.exportJob(0, 480000);
+	rig.driveUntilRendering(job);
+	run(rig.client, "audio.simulateOverload");
+	job = rig.drive(job);
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("dropout"));
 
 	job = rig.exportJob(0, 480000);
 	rig.driveUntilRendering(job);
@@ -679,6 +687,38 @@ TEST_CASE("an export through an external effect needs a device that runs", "[int
 	job = gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>());
 	CHECK(Rig::exported(job).at(500) == ramp(500));
 	CHECK(job.at("result").at("files").size() == 2);
+}
+
+TEST_CASE("measuring a delay and an export through external hardware don't overlap", "[integration][realtime]")
+{
+	Rig rig(true);
+	rig.addEffect("Reverb");
+	rig.insert(rig.addTrack(), "Reverb");
+	run(rig.client, "audio.start");
+
+	// An export that starts during a measurement waits for it.
+	const Json measurement = run(rig.client, "externalEffect.measureDelay", {{"name", "Reverb"}}).at("job");
+	Json job = rig.exportJob(0, g_ramp);
+	CHECK_THAT(reject(rig.client, "externalEffect.measureDelay", {{"name", "Reverb"}}), ContainsSubstring("already"));
+	const Json measured = gnubase::test::waitForJob(rig.client, measurement.at("id").get<uint64_t>());
+	INFO(measured.dump());
+	REQUIRE(measured.at("state") == "done");
+	CHECK(measured.at("result").at("effect").at("delay") == 0.0);
+	CHECK(Rig::exported(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>())).at(500) == ramp(500));
+
+	// While one plays, there is no measurement.
+	job = rig.exportJob(0, 4800000);
+	for (Json now = job; now.value("detail", std::string()) != "Rendering audio";
+		now = run(rig.client, "job.get", {{"job", job.at("id")}}).at("job"))
+	{
+		INFO(now.dump());
+		REQUIRE(now.at("state") == "running");
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK_THAT(reject(rig.client, "externalEffect.measureDelay", {{"name", "Reverb"}}),
+		ContainsSubstring("a render plays through the external hardware"));
+	run(rig.client, "job.cancel", {{"job", job.at("id")}});
+	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "cancelled");
 }
 
 TEST_CASE("a project preview through an external effect is refused instead of leaving it out", "[integration]")

@@ -108,6 +108,9 @@ namespace gnubase::engine
 		uint64_t m_overloads = 0;
 		std::vector<int> m_midiSlots;
 		std::vector<MidiPorts::HeldNotes> m_held; // by m_midiSlots
+		// Taken from m_messages and not due yet, in its order: a render block's messages come track by track, so a due
+		// one can follow one that isn't.
+		std::vector<Message> m_pending;
 		audio::MidiBuffer m_message{1};
 	};
 }

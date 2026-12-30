@@ -60,7 +60,7 @@ namespace
 		return frame >= 0 && frame < g_ramp ? static_cast<float>(frame + 1) / 65536.0f : 0.0f;
 	}
 
-	// Four outputs and inputs with the dummy device's loopback, and a dummy MIDI loopback "Synth".
+	// Four outputs and inputs with the dummy device's loopback, and the dummy MIDI loopbacks "Synth" and "Second".
 	struct Rig
 	{
 		gnubase::test::TempDir dir;
@@ -68,6 +68,7 @@ namespace
 		{
 			auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
 			dummy->addLoopback("Synth");
+			dummy->addLoopback("Second");
 			return dummy;
 		}
 		static std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends(
@@ -458,6 +459,93 @@ TEST_CASE(
 	run(client, "plugin.set", {{"slot", feedSlot}, {"bypass", true}});
 	const Json dry = run(client, "mixdown.export", exportRequest).at("job");
 	CHECK(gnubase::test::waitForJob(client, dry.at("id").get<uint64_t>()).at("state") == "done");
+}
+
+TEST_CASE("an export plays the notes of two external instruments in time order", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	// The second that a render buffers isn't a whole number of these blocks, so the device's blocks straddle the
+	// render's: they start at the render blocks' frame 128.
+	run(client, "audio.setDevice",
+		{{"blockSize", 512}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 256}, {"outputLatency", 256},
+			{"loopback", true}, {"captureSeconds", 1}});
+	run(client, "midi.setPort", {{"backend", "dummy"}, {"id", "Second"}, {"input", true}, {"visible", false}});
+	run(client, "midiDevice.install", {{"name", "Rack 2"}});
+	run(client, "midiDevice.set", {{"name", "Rack 2"}, {"banks", Json::array()}, {"output", "dummy/out/Second"}});
+	rig.addInstrument("Synth", {rig.inputs[2]});
+	run(client, "externalInstrument.add",
+		{{"name", "Second"}, {"returnPorts", {rig.inputs[3]}}, {"midiDevice", "Rack 2"}});
+
+	// Pairs of notes of the same pitch, one per instrument, at the frames 25 and 325 of a render block, so on both
+	// sides of a device block's start. The first instrument has the earlier note in every other pair, the second one in
+	// the others.
+	constexpr int pairs = 6;
+	constexpr int64_t pairFrames = int64_t{25} * 512;
+	constexpr int firstPitch = 30;
+	std::vector<ObjectId> channels;
+	for (const bool second : {false, true})
+	{
+		channels.push_back(rig.addInstrumentTrack(second ? "Second" : "Synth"));
+		const Json part = run(
+			client, "midiPart.add", {{"track", rig.lastTrack}, {"position", 0}, {"length", ticks(pairs * pairFrames)}});
+		Json notes = Json::array();
+		for (int pair = 0; pair < pairs; ++pair)
+		{
+			const bool later = second == (pair % 2 == 0);
+			notes.push_back({{"position", ticks((pair * pairFrames) + (later ? 325 : 25))}, {"length", ticks(100)},
+				{"pitch", firstPitch + pair}, {"velocity", 0.5}});
+		}
+		run(client, "note.add", {{"part", part.at("part").at("id")}, {"notes", notes}});
+	}
+	for (const ObjectId channel : channels)
+		waitForInstrument(client, channel);
+
+	std::mutex mutex;
+	std::vector<std::pair<bool, int>> arrived; // the notes in the order they came: whether at Second, and the pitch
+	const auto listen = [&](const std::string& port, bool second)
+	{
+		return rig.backend->openInput(port,
+			[&mutex, &arrived, second](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+			{
+				if (message.size != 3 || (message.bytes[0] & 0xF0) != 0x90 || message.bytes[2] == 0)
+					return;
+				const std::scoped_lock lock(mutex);
+				if (message.bytes[1] < firstPitch + pairs)
+					arrived.emplace_back(second, message.bytes[1]);
+			});
+	};
+	const std::unique_ptr<gnubase::midi::Input> first = listen("Synth", false);
+	const std::unique_ptr<gnubase::midi::Input> other = listen("Second", true);
+	const Json job = run(client, "mixdown.export",
+		{{"folder", (rig.dir.path() / "out").u8string()}, {"name", "two"}, {"start", 0}, {"end", 96000}})
+						 .at("job");
+	Json now = job;
+	while (now.at("state") == "running")
+	{
+		run(client, "audio.render", {{"frames", 4096}});
+		now = run(client, "job.get", {{"job", job.at("id")}}).at("job");
+	}
+	INFO(now.dump());
+	REQUIRE(now.at("state") == "done");
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			const std::scoped_lock lock(mutex);
+			return arrived.size() >= size_t{2} * pairs;
+		}));
+	const std::scoped_lock lock(mutex);
+	REQUIRE(arrived.size() == size_t{2} * pairs);
+	for (int pair = 0; pair < pairs; ++pair)
+	{
+		CAPTURE(pair);
+		const auto at = static_cast<size_t>(pair) * 2;
+		const bool secondFirst = pair % 2 != 0;
+		CHECK(arrived[at].second == firstPitch + pair);
+		CHECK(arrived[at].first == secondFirst);
+		CHECK(arrived[at + 1].second == firstPitch + pair);
+		CHECK(arrived[at + 1].first == !secondFirst);
+	}
 }
 
 TEST_CASE("an export through an external instrument plays from half a minute before its range", "[integration]")

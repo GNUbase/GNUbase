@@ -103,22 +103,23 @@ itself outputs the device's return inputs with its return gain, and reports the 
 runs behind the device by up to a second, its buffer: once the device has brought a block's inputs, the job renders that
 block with them, and its sends leave with the device's block a buffer later. So an external effect's or instrument's
 latency in the render is the live one plus the buffer, which delay compensation and the files' skipped latency cover,
-and Constrain Delay Compensation leaves out. The audio thread copies its inputs into a ring and adds the due sends
-from another one, without waiting: what isn't rendered in time fails the render. The private engine's MIDI ports are the
+and Constrain Delay Compensation leaves out. The audio thread copies its inputs into a ring and adds the due sends from
+another one, without waiting: what isn't rendered in time fails the render. The private engine's MIDI ports are the
 instruments' ports by the same keys (`HardwareRender::midiBackends`), and pass their messages, timed in the render's
-frames, to the audio thread, which sends them at the live ports when they are due. It resets those ports before the
-render's first block and after its last one. The job connects right before the first block, between two blocks of the
-device, and the audio thread lets go of the render at the block after it finished; stopping the device does it at once.
-Before an offline block (`audio.render`), the live engine waits for the render instead, so tests don't depend on how
-fast either is.
+frames, to the audio thread, which keeps them and sends each at the live ports when it is due, as they come track by
+track, not in time order. It resets those ports before the render's first block and after its last one. The job connects
+right before the first block, between two blocks of the device, and the audio thread lets go of the render at the block
+after it finished; stopping the device does it at once. Before an offline block (`audio.render`), the live engine waits
+for the render instead, so tests don't depend on how fast either is.
 
 ## Not yet
 
 - The project preview through the hardware: it is made with the device stopped, so it is refused if it would lack an
   external effect that isn't bypassed or an active external instrument. The reference creates the preview in real time
   then (p. 133).
-- MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of the instrument
-  track's renders, which play only what is routed to the instrument track.
+- MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of any render, neither
+  of the instrument track's nor of an export of the whole mix: renders play only what is routed to the instrument track,
+  so the files lack those notes.
 - The External Instruments page of the Audio Connections, its favorites, and choosing an external instrument in the
   instrument selectors; MIDI device patches for an external instrument track.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
@@ -134,16 +135,19 @@ fast either is.
 with another track, with one and with four threads, and bypassed; delay, gains and a new device latency while in use; a
 mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
 same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
-that stops; the MIDI device association in the settings, favorites and measuring event; the commands, the user setting
-and a project whose effect isn't set up; exports sample by sample, also of a later range, while the project plays through
-the same effect, through two effects after one another, cancelled, with the device closed or a new latency meanwhile and
-two at once; freezes and renders in place; those that don't need the effect; the refused previews, and exports with a
-device that stands, and one with a device that runs by its own clock; and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects,
-also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with its errors, and an effect
-that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI device association and
-missing device, favorites, connecting a missing effect, Measure Delay opening the device's window only while the device
-is installed, and the page not reading the MIDI devices on each refresh. `tests/localizeddialogs_ui_tests.cpp` audits
-the page and the add dialog in pseudo mode. `tests/externalinstruments_tests.cpp`: the track's MIDI arriving at the MIDI
-device's output port, the return sample by sample in line with another track, delay, return gain and a new device
-latency while in use; the settings, the user setting on another engine and a project whose instrument isn't set up; an
-export with the instrument's return and MIDI, a freeze, a cancelled export that ends its note, and the refused preview.
+that stops, an export that waits for a measurement, and the measurement refused during one; the MIDI device association
+in the settings, favorites and measuring event; the commands, the user setting and a project whose effect isn't set up;
+exports sample by sample, also of a later range, while the project plays through the same effect, through two effects
+after one another, cancelled, with a dropout, the device closed or a new latency meanwhile and two at once; freezes and
+renders in place; those that don't need the effect; the refused previews, and exports with a device that stands, and one
+with a device that runs by its own clock; and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector
+listing external effects, also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with
+its errors, and an effect that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI
+device association and missing device, favorites, connecting a missing effect, Measure Delay opening the device's window
+only while the device is installed, and the page not reading the MIDI devices on each refresh.
+`tests/localizeddialogs_ui_tests.cpp` audits the page and the add dialog in pseudo mode.
+`tests/externalinstruments_tests.cpp`: the track's MIDI arriving at the MIDI device's output port, the return sample by
+sample in line with another track, delay, return gain and a new device latency while in use; the settings, the user
+setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
+one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
+refused preview.

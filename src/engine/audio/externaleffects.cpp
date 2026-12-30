@@ -513,7 +513,8 @@ namespace gnubase::engine
 				"the device's own latency it comes back as the effect's delay and sets it (externalEffect.set). It "
 				"takes "
 				"about a second, in which all external effects are silent. The audio device must run, and the "
-				"effect must let a click through. Emits externalEffect.measuring with the effect's name and its "
+				"effect must let a click through. It is refused while an export, a freeze or a render in place plays "
+				"through the external hardware. Emits externalEffect.measuring with the effect's name and its "
 				"midiDevice when the measurement starts. Returns the job; its result is the effect, and it fails if "
 				"nothing comes back.",
 				parametersSchema(false),

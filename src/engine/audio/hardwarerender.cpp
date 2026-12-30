@@ -20,6 +20,8 @@ namespace gnubase::engine
 	{
 		constexpr double g_bufferSeconds = 1.0;                  // how late a block of the render may be
 		constexpr auto g_offlineWait = std::chrono::seconds(30); // for a render before an offline block
+		constexpr const char* g_tooManyMessages =
+			"there were too many MIDI messages for the external instrument at once";
 	}
 
 	class HardwareRender::MidiOutput final : public gnubase::midi::Output
@@ -79,6 +81,7 @@ namespace gnubase::engine
 		for (const auto& [key, slot] : m_setup.midi)
 			m_midiSlots.push_back(slot);
 		m_held.resize(m_midiSlots.size());
+		m_pending.reserve(m_messages.capacity());
 	}
 
 	std::vector<std::unique_ptr<gnubase::midi::Backend>> HardwareRender::midiBackends()
@@ -101,7 +104,7 @@ namespace gnubase::engine
 	{
 		const double frame = static_cast<double>(std::max<HostTime>(time, 0)) * m_setup.sampleRate / 1e9;
 		if (!m_messages.tryPush(Message{static_cast<uint64_t>(std::llround(frame)), slot, message}))
-			fail("there were too many MIDI messages for the external instrument at once");
+			fail(g_tooManyMessages);
 	}
 
 	void HardwareRender::begin(uint32_t frames, const JobContext& job)
@@ -173,13 +176,24 @@ namespace gnubase::engine
 			i < block.frames; ++i)
 			for (size_t c = 0; c < m_setup.outputPorts.size(); ++c)
 				block.outputs[c][i] += m_outputRing[(c * m_frames) + ((now + i - m_buffered) % m_frames)];
-		while (const Message* next = m_messages.peek())
+		for (Message message; m_messages.tryPop(message);)
 		{
-			const uint64_t due = next->frame + m_buffered;
+			if (m_pending.size() == m_pending.capacity())
+			{
+				fail(g_tooManyMessages);
+				return;
+			}
+			m_pending.push_back(message);
+		}
+		size_t kept = 0;
+		for (Message message : m_pending)
+		{
+			const uint64_t due = message.frame + m_buffered;
 			if (due >= now + block.frames)
-				break;
-			Message message;
-			m_messages.tryPop(message);
+			{
+				m_pending[kept++] = message;
+				continue;
+			}
 			message.message.offset = static_cast<uint32_t>(std::max(due, now) - now);
 			m_message.clear();
 			m_message.add(message.message);
@@ -191,6 +205,7 @@ namespace gnubase::engine
 						m_held[s].set(((message.message.bytes[0] & 0x0Fu) * 128u) + (message.message.bytes[1] & 0x7Fu),
 							status == 0x90 && message.message.bytes[2] != 0);
 		}
+		m_pending.erase(m_pending.begin() + static_cast<std::ptrdiff_t>(kept), m_pending.end());
 		m_captured.store(now + block.frames, std::memory_order_release);
 	}
 
