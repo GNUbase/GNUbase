@@ -24,6 +24,7 @@
 #include "engine/plugins/slotinstances.h"
 #include "engine/rulepresets.h"
 #include "engine/settings/usersettings.h"
+#include "platform/files.h"
 
 #include <algorithm>
 #include <array>
@@ -1618,6 +1619,10 @@ namespace gnubase::engine
 					if (!target.speaker.empty())
 						files.back()["speaker"] = target.speaker;
 				}
+				// Before the first file is replaced, so that a power loss or a failing flush doesn't cost the old ones.
+				if (format.overwrite)
+					for (const Target& target : targets)
+						files::flushToDisk(target.ready);
 				if (job != nullptr)
 					job->checkCancelled();
 				if (batch != nullptr)

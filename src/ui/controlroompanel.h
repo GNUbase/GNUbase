@@ -21,10 +21,13 @@ namespace gnubase::ui
 	// the speakers of the main mix with the Channels section's solos (pp. 524-525), the phones and the project's cue
 	// channels. Each channel's section has its switch, its source, which lights an indicator while that source sends
 	// signal, and its level; the control room channel's also its dim and listen switches, the monitor it plays on and
-	// its click (pp. 526-527). A control names the channel it changes with room-type, room-number and room-field, as
-	// the Control Room window's do, and sends controlRoom.set or controlRoom.setChannel, a drag's steps without saving
-	// them; it follows controlRoom.changed and controlRoom.meters, whichever client changed the control room. Disabled,
-	// the panel offers to enable it. Use it on the UI thread; the binding must outlive it.
+	// its click, the phones' its listen and click, and a cue channel's its talkback and click (pp. 524-527). A control
+	// names the channel it changes with room-type, room-number and room-field, as the Control Room window's do, and
+	// sends controlRoom.set or controlRoom.setChannel, a drag's steps without saving them; it shows what every
+	// controlRoom.changed carries, the control room itself, and follows controlRoom.meters, whichever client changed
+	// the control room. The project, for the cue mixes and the main mix's speakers, it reads only as they come and go,
+	// through the reads its views share. Disabled, the panel offers to enable it. Use it on the UI thread; the binding
+	// must outlive it.
 	class ControlRoomPanel final : private Rml::EventListener
 	{
 	public:
@@ -37,21 +40,20 @@ namespace gnubase::ui
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
-		// Asks the engine for the control room and the project, which refresh shows.
-		void request();
-		void refresh();
-		void show(const engine::Json& room, const engine::Json& project);
+		// Reads the project, for the cue mixes and the main mix's speakers, which the views share (ProjectReads).
+		void readProject();
+		// Asks the engine for the control room, once at the start: controlRoom.changed brings it from then on.
+		void askRoom();
+		void show();
 		void showMarkup(const std::string& markup);
 		void showMeters(const engine::Json& readings);
-		// Sends a control's change, the levels' steps without saving them.
-		void change(Rml::Element& control, const Rml::Event& event);
 		void send(const std::string& command, const engine::Json& parameters);
 		void message(const std::string& text);
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
-		engine::Json m_room = engine::Json::object();    // controlRoom.get's answer, as shown
+		engine::Json m_room = engine::Json::object();    // the control room, as shown: controlRoom.get's and changed's
 		engine::Json m_project = engine::Json::object(); // project.get's, for the main mix's speakers
 		std::string m_shown;                             // the sections' markup shown
 		bool m_showing = false;                          // the controls are being set: a change isn't the user's

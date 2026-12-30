@@ -1480,7 +1480,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".modulators-message.error", {"color": c["danger"]}),
         # The Control Room panel (docs/features/control-room.md): the speakers of the main mix it displays as
         # chips and its message line
-        (".room-panel-speaker", {"color": c["textMuted"], "background-color": c["surface"]}),
+        (".room-panel-speaker", {"color": c["textMuted"], "background-color": c["surface"],
+                                 "font-size": f"{sizes['small']}dp"}),
         (".room-panel-message.error", {"color": c["danger"]}),
         # The MIDI Remote tab (docs/features/controller-surfaces.md): the info line, the controls of the surface with
         # the touched one in the accent and the hovered one in the second accent, the element places shown while

@@ -791,9 +791,9 @@ namespace gnubase::engine
 				"such as recordings, renders, freeze files and the copies that conversions and imports make, and that "
 				"came into the project since, also if they were removed or undone again, as an export made since and "
 				"imported from where it is does. Not a file that something else made or that was there before the "
-				"save, one that the saved project uses or one that a template saved since refers to. None for a "
-				"project without a file or a project folder that project.new made it in, whose files project.close can "
-				"delete.",
+				"save, one that the saved project uses or one that a template saved since or a track archive exported "
+				"since with copyMedia false (track.export) refers to. None for a project without a file or a project "
+				"folder that project.new made it in, whose files project.close can delete.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
 

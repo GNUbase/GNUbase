@@ -64,7 +64,8 @@ they are.
   file with the tracks, a folder with the tracks inside it, their channels, inserts, events, parts, patterns, markers,
   track versions and automation, and the project's sample rate, busses, tempo, time signatures and fader top, so that
   positions, volumes and routing mean the same there. `copyMedia` (default true, the reference's Copy Media Files)
-  embeds the media files in the archive; false refers to them where they are (Reference Media Files). The archive is a
+  embeds the media files in the archive; false refers to them where they are (Reference Media Files), and
+  `project.newFiles` no longer lists them, so that closing the project can't delete them (#3294). The archive is a
   DAWproject file rather than the reference's XML, as the project format is DAWproject. Routing to tracks that weren't
   exported doesn't go along. Tracks inside an exported folder that can't be exported yet (VCA tracks) stay behind,
   and the result lists them as `skipped`; listed themselves, they are refused.

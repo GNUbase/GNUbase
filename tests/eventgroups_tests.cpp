@@ -282,8 +282,8 @@ TEST_CASE("copies of a group form a group of their own", "[unit]")
 
 	const Json twice = f.edit("event.duplicate", {{"count", 2}}).at("events");
 	REQUIRE(twice.size() == 6);
-	ownGroup(Json(std::vector<Json>(twice.begin(), twice.begin() + 3)));
-	ownGroup(Json(std::vector<Json>(twice.begin() + 3, twice.end())));
+	ownGroup(Json::array({twice.at(0), twice.at(1), twice.at(2)}));
+	ownGroup(Json::array({twice.at(3), twice.at(4), twice.at(5)}));
 	ownGroup(f.edit("event.fillLoop", {{"start", 1488000}, {"end", 1584000}}).at("events"));
 
 	// Cut, copied and pasted.
