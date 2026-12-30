@@ -31,11 +31,11 @@ namespace gnubase::plugin::remote
 
 	struct LaunchOptions
 	{
-		std::filesystem::path executable;         // gnubase-pluginhost
-		std::string logFile;                      // the host's log file name in the log folder
-		std::string scanPath;                     // non-empty: a scan host for this plugin file, which then exits
-		std::filesystem::path errorOutput;        // the host's standard error goes there; empty: GNUbase's own
-		bool visibleEditors = false;              // false: plugin editors open where no monitor shows them
+		std::filesystem::path executable;  // gnubase-pluginhost
+		std::string logFile;               // the host's log file name in the log folder
+		std::string scanPath;              // non-empty: a scan host for this plugin file, which then exits
+		std::filesystem::path errorOutput; // the host's standard error goes there; empty: GNUbase's own
+		bool visibleEditors = false;       // false: plugin editors open where no monitor shows them
 		// For starting and the handshake. On a busy machine a process can take more than 10 seconds to start; a host
 		// that exits first fails at once.
 		std::chrono::milliseconds timeout{std::chrono::seconds(30)};
