@@ -206,8 +206,9 @@ namespace gnubase::ui
 		for (const char* event : {"controlRoom.changed", "cue.added", "cue.changed", "cue.removed", "bus.added",
 				 "bus.changed", "bus.removed", "project.reset", "settings.changed"})
 			m_subscriptions.push_back(m_binding.on(event, [this](const engine::Event&) { request(); }));
-		m_subscriptions.push_back(m_binding.on(
-			"controlRoom.meters", [this](const engine::Event& event) { showMeters(event.data.at("controlRoom")); }));
+		// controlRoom.meters announces the readings themselves: the control room channel's meter and the sources'.
+		m_subscriptions.push_back(
+			m_binding.on("controlRoom.meters", [this](const engine::Event& event) { showMeters(event.data); }));
 		request();
 	}
 
@@ -368,7 +369,7 @@ namespace gnubase::ui
 
 	void ControlRoomPanel::showMeters(const Json& readings)
 	{
-		if (!m_root)
+		if (!m_root || !readings.is_object())
 			return;
 		// The control room channel's meter shows its loudest channel, as the Control Room window's does (p. 527).
 		const auto loudest = [&readings](const char* name)
