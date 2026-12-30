@@ -6,6 +6,7 @@
 
 #include "engine/engine.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
@@ -2514,11 +2515,15 @@ TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
 	const std::string section = ".inspector [section=devicePanel]";
 	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
 
-	// Choose the node's panel in the section's list, then click Open Device Panels: the window shows that one.
-	choose(app, section + " select[device-panel=choose]", 2);
-	REQUIRE(
-		app.waitUntil([&] { return selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel"; }));
-	click(app, section + " button[device-panel=open]");
+	// Choose the node's panel in the section's list, then click Open Device Panels: the window shows that one, also
+	// when the engine doesn't have the choice yet.
+	test::whileCommandsHeld(app.engine(),
+		[&]
+		{
+			choose(app, section + " select[device-panel=choose]", 2);
+			CHECK(selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel");
+			click(app, section + " button[device-panel=open]");
+		});
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId panel = app.appUi().devicePanelWindow();
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));

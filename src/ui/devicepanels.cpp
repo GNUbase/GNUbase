@@ -411,8 +411,14 @@ namespace gnubase::ui
 				if (modified && !panels(section->device).empty())
 					openBrowser(const_cast<Rml::Element&>(*button), section->device);
 				else if (m_open)
-					m_open(section->device,
-						section->panel.is_object() ? section->panel.at("name").get<std::string>() : std::string());
+				{
+					// The panel the list shows: the section's own controls change only once the engine has the choice.
+					const std::string chosen = m_shown.value(section->device, std::string());
+					const Json& list = panels(section->device);
+					const bool exists = std::any_of(
+						list.begin(), list.end(), [&chosen](const Json& each) { return each.at("name") == chosen; });
+					m_open(section->device, exists ? chosen : std::string());
+				}
 			}
 			return;
 		}
@@ -428,6 +434,7 @@ namespace gnubase::ui
 				shown.erase(section->device);
 			else
 				shown[section->device] = list[index - 1].at("name");
+			m_shown = shown; // a click that comes before the engine's answer finds it
 			m_binding.send("settings.set", {{"key", "ui.devicePanels"}, {"value", std::move(shown)}});
 			return;
 		}
