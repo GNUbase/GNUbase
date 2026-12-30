@@ -37,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -1114,6 +1115,11 @@ namespace gnubase::engine
 			m_audition.cue(block, false);
 			waitForStreams(m_playback);
 			waitForStreams(m_audition);
+			// The block takes the voices of that cue only while no prefetch thread is at work. A device plays on with
+			// the old ones, as the cue looks seconds ahead, but these blocks may come faster than a stalled thread gets
+			// on.
+			while (prefetches && m_playback.stale() && !m_prefetch->pause())
+				std::this_thread::sleep_for(std::chrono::microseconds(50));
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
