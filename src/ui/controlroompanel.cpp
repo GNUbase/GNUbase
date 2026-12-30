@@ -415,7 +415,7 @@ namespace gnubase::ui
 	{
 		if (m_showing || !m_root)
 			return;
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
 		// The Enable button of the disabled panel's message.
@@ -428,7 +428,7 @@ namespace gnubase::ui
 			}
 		// The control belongs to a channel, as the Control Room window's controls name theirs; a value field's text
 		// sends its changes from the field.
-		Rml::Element* control = target->HasAttribute("room-field") ? target : nullptr;
+		const Rml::Element* control = target->HasAttribute("room-field") ? target : nullptr;
 		if (control == nullptr)
 			return;
 		if (event == "gestureend")
@@ -449,7 +449,7 @@ namespace gnubase::ui
 			parameters[field] = control->HasAttribute("checked");
 		else if (levelField)
 			parameters[field] = event.GetParameter<float>("value", 0.0F);
-		else if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(control))
+		else if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(control))
 			parameters[field] = field == "monitor" ? Json(std::strtol(list->GetValue().c_str(), nullptr, 10))
 												   : Json(list->GetValue().c_str());
 		else
