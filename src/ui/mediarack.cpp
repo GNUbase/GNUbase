@@ -894,7 +894,7 @@ namespace gnubase::ui
 		else if (id == "media-rating")
 		{
 			// The fewest stars a file must have to show (p. 781). The list's values are "0" to "5".
-			const Rml::String value = event.GetParameter<Rml::String>("value", "0");
+			const auto value = event.GetParameter<Rml::String>("value", "0");
 			const int rating =
 				value.size() == 1 && value.front() >= '0' && value.front() <= '9' ? value.front() - '0' : 0;
 			if (rating == m_rating)
