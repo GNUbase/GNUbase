@@ -1983,20 +1983,17 @@ namespace gnubase::engine::settings
 					Json{{"type", "boolean"}}, true},
 				{"ui.mediaColumns",
 					"The columns of the media browser's results (reference manual p. 778), by media type (audio, midi "
-					"and "
-					"so on), or all for every type: for each, the attributes that show as columns and whether each "
-					"does. "
-					"The name has a column always, and what a type leaves out has its default: the length and the "
-					"tempo. "
-					"What it leaves out of a media type has its default too.",
+					"and so on), or all for every type: for each, the attributes that show as columns and whether "
+					"each does. The name has a column always, and what a set leaves out has its default: the length "
+					"and the tempo.",
 					Json{{"type", "object"},
 						{"additionalProperties",
 							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
 					Json::object()},
 				{"ui.mediaSettings",
 					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
-					"whether the "
-					"results show the files' name extensions. What it leaves out has its default, which shows them.",
+					"whether the results show the files' name extensions. What it leaves out has its default, which "
+					"shows them.",
 					Json{{"type", "object"}, {"properties", Json{{"showExtensions", Json{{"type", "boolean"}}}}},
 						{"additionalProperties", false}},
 					Json::object()},
