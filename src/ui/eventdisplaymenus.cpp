@@ -7,6 +7,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/mixer.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -667,51 +668,6 @@ namespace gnubase::ui
 			return grid ? engine::gridTypes(*grid) : std::vector<engine::GridType>();
 		}
 
-		// The string table's id for a grid type, as the grid type menus name them.
-		const char* gridTypeMessageId(engine::GridType grid)
-		{
-			using engine::GridType;
-			switch (grid)
-			{
-			case GridType::Bar:
-				return "gridType.bar";
-			case GridType::Beat:
-				return "gridType.beat";
-			case GridType::Quantize:
-				return "gridType.quantize";
-			case GridType::AdaptToZoom:
-				return "gridType.adaptToZoom";
-			case GridType::Ms1:
-				return "gridType.1ms";
-			case GridType::Ms10:
-				return "gridType.10ms";
-			case GridType::Ms100:
-				return "gridType.100ms";
-			case GridType::Ms1000:
-				return "gridType.1000ms";
-			case GridType::Subframe:
-				return "gridType.subframe";
-			case GridType::QuarterFrame:
-				return "gridType.quarterFrame";
-			case GridType::HalfFrame:
-				return "gridType.halfFrame";
-			case GridType::Frame:
-				return "gridType.frame";
-			case GridType::TwoFrames:
-				return "gridType.twoFrames";
-			case GridType::Second:
-				return "gridType.second";
-			case GridType::Samples1:
-				return "gridType.1sample";
-			case GridType::Samples10:
-				return "gridType.10samples";
-			case GridType::Samples100:
-				return "gridType.100samples";
-			case GridType::Samples44100:
-				return "gridType.44100samples";
-			}
-			return "gridType.bar";
-		}
 	}
 
 	// A format sent along counts until the engine answers: settings it sent before keep the display's (takeSnap).

@@ -144,4 +144,7 @@ namespace gnubase::ui
 	// What the grid type menu and its button, and the nudge settings menu, call a grid type (reference manual
 	// pp. 107-108): "Bar", "Use Quantize", "100ms", and the engine's name for the rest.
 	const char* gridTypeText(engine::GridType grid);
+
+	// The string table's id for that name, as the grid type menus and the buttons that show the chosen one have it.
+	const char* gridTypeMessageId(engine::GridType grid);
 }

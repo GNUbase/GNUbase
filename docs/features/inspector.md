@@ -493,7 +493,9 @@ window's document, doesn't open, waits for #517.
 - `tests/rangeinfoline_ui_tests.cpp`: the info line of a selection range, its labels and fields and the others
   unavailable; Range Start, Range Length and Range End setting the range with no undo step, a start past the end and an
   end before the start changing nothing; Top Track and Bottom Track taking tracks in and out, not past the other edge;
-  and another tool giving the info line back to the selected part with its own labels.
+  and another tool giving the info line back to the selected part with its own labels. `tests/infoline_ui_tests.cpp`
+  audits the line and its Set up pane in pseudo mode with nothing selected, a part, a marker, a time signature event and
+  a range.
 - `tests/quickcontrols_ui_tests.cpp`: the Quick Controls section (#195, [quick-controls.md](quick-controls.md))
   assigning parameters to slots from the drop-down lists, its value field and options list changing them in one undo
   step, No Parameter and Remove All QC Assignments clearing the slots, the Presets submenu saving, loading, renaming and

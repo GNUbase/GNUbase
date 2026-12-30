@@ -8,9 +8,11 @@
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "testutils/commandholds.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/timeformat.h"
 #include "uiapp.h"
 
@@ -60,7 +62,8 @@ namespace
 	// the list editor through Open List Editor.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		// The app, in pseudo mode for the audit of the editor's text.
+		explicit Fixture(bool pseudo = false) : app({1400, 800}, pseudo), display(app.appUi().showProject())
 		{
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
@@ -287,7 +290,7 @@ namespace
 			return top - box(first).at("y").get<double>();
 		}
 
-		test::UiApp app{{1400, 800}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
@@ -2850,4 +2853,49 @@ TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and 
 	REQUIRE(f.app.waitUntil([&] { return disabled(); }));
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
 	REQUIRE(f.app.waitUntil([&] { return !f.elements(".list-editor-status").empty() && status("loopStart").empty(); }));
+}
+
+TEST_CASE("the list editor's toolbar, columns and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	// Hidden elements still have their text and tooltips audited: the filters bar and the status line are hidden until
+	// the window layout shows them, and a menu's items show one at a time.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&f, &reveal](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".list-editor-toolbar");
+	audit(".list-editor-filters");
+	audit(".list-editor-status");
+	audit(".list-editor-header");
+	for (const char* menu : {"#list-insert-type-menu", "#list-length-menu", "#list-focus-menu",
+			 "#list-event-colors-menu", "#list-layout-menu", "#list-ruler-format-menu", "#list-nudge-settings-menu",
+			 "#list-snap-type-menu", "#list-solo-menu"})
+	{
+		INFO(menu);
+		audit(menu);
+	}
+	// The toolbar buttons show what their menus chose, from the table.
+	const auto text = [&f](const std::string& selector)
+	{ return f.elements(selector).empty() ? std::string() : f.elements(selector).at(0).value("text", std::string()); };
+	CHECK(text("#list-insert-type") == ui::pseudoLocalize("Note"));
+	CHECK(text("#list-length-quantize") == ui::pseudoLocalize("Quantize Link"));
+	CHECK(text("#list-snap-type") == ui::pseudoLocalize("Grid"));
+	CHECK(text("#list-event-colors") == ui::pseudoLocalize("Velocity"));
+	CHECK(text("#list-nudge-settings") == ui::pseudoLocalize("Nudge Settings"));
 }
