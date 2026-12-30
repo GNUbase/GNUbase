@@ -348,29 +348,110 @@ TEST_CASE("a control panel's connection takes another destination from its list 
 	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
 	const auto target = [&] { return app.targets(track, 0).at(0); };
 
+	const auto menuOpen = [&] { return !app.elements(".modulation-targets-menu.open", window).empty(); };
+	const auto openList = [&]
+	{
+		app.click(row + ".connection-target", window);
+		REQUIRE(app.wait(menuOpen));
+	};
+	const auto choose = [&](const std::string& name)
+	{
+		const Json items = app.elements(".modulation-targets-menu.open menuitem[action=destination]", window);
+		std::string index;
+		for (const Json& item : items)
+			if (item.value("text", std::string()) == name)
+				index = item.at("attributes").at("data-index").get<std::string>();
+		REQUIRE(!index.empty());
+		app.click(".modulation-targets-menu menuitem[action=destination][data-index=\"" + index + "\"]", window);
+	};
+	const auto checkedTarget = [&]
+	{
+		const Json found = app.elements(row + ".connection-target", window);
+		if (found.size() != 1)
+			return false;
+		const Json classes = found.at(0).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "checked") != classes.end();
+	};
+
 	// The destination's name lists the track's destinations and takes another (p. 1073).
-	app.click(row + ".connection-target", window);
-	REQUIRE(app.wait([&] { return !app.elements(".modulation-targets-menu.open", window).empty(); }));
-	const Json items = app.elements(".modulation-targets-menu.open menuitem[action=destination]", window);
-	std::string index;
-	for (const Json& item : items)
-		if (item.value("text", std::string()) == "Volume")
-			index = item.at("attributes").at("data-index").get<std::string>();
-	REQUIRE(!index.empty());
-	app.click(".modulation-targets-menu menuitem[action=destination][data-index=\"" + index + "\"]", window);
+	openList();
+	choose("Volume");
 	CHECK(app.wait([&] { return target() == Json{{"type", "volume"}}; }));
+	CHECK(app.wait([&] { return !menuOpen(); }));
 	CHECK(app.wait([&] { return app.elements(section + ".modulation-row", window).empty(); }));
 	app.call("history.undo");
 	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
 
-	// Learn Parameter takes the track parameter that is moved next.
-	app.click(row + ".connection-target", window);
-	REQUIRE(app.wait([&] { return !app.elements(".modulation-targets-menu.open", window).empty(); }));
+	// Learn Parameter takes the track parameter that is moved next, and closes the list.
+	openList();
 	app.click(".modulation-targets-menu menuitem[action=learnDestination]", window);
+	CHECK(app.wait([&] { return !menuOpen(); }));
 	app.call("parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
 	CHECK(app.wait([&] { return target() == Json{{"type", "volume"}}; }));
 	CHECK(app.wait([&] { return app.elements(section + ".modulation-row", window).empty(); }));
 	CHECK(app.modulators(track).at(0).at("id") == lfo);
+	app.call("history.undo");
+	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
+
+	// A choice from the list ends learn mode, so the next moved parameter leaves the destination alone.
+	openList();
+	app.click(".modulation-targets-menu menuitem[action=learnDestination]", window);
+	CHECK(app.wait([&] { return !menuOpen(); }));
+	REQUIRE(app.wait(checkedTarget));
+	openList();
+	CHECK(!checkedTarget());
+	choose("Volume");
+	CHECK(app.wait([&] { return target() == Json{{"type", "volume"}}; }));
+	CHECK(app.wait([&] { return !menuOpen(); }));
+	app.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
+	app.step();
+	CHECK(target() == Json{{"type", "volume"}});
+}
+
+TEST_CASE("a control panel's destination list follows inserts added and removed while its panel is open", "[ui]")
+{
+	App app;
+	const Json added = app.add({{"type", "audio"}, {"name", "Keys"}});
+	const auto track = added.at("track").at("id").get<uint64_t>();
+	const auto channel = added.at("track").at("channel").get<uint64_t>();
+	const Json slot =
+		app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	const Json gain = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
+	app.call("modulator.add",
+		{{"track", track}, {"type", "lfo"}, {"connections", Json::array({{{"target", gain}, {"depth", 0.5}}})}});
+	REQUIRE(app.app.appUi().openChannelSettings(track) != nullptr);
+	const WindowId window = app.app.appUi().channelSettingsWindow();
+	const std::string first =
+		".mixer-channel[channel=\"" + std::to_string(channel) + "\"] [section=inserts] .insert[slot=0] ";
+	app.click(first + ".insert-name", window);
+	const std::string section = first + ".insert-modulation ";
+	app.click(section + "button[action=modulation]", window);
+	const std::string row = section + ".modulation-row ";
+	REQUIRE(app.wait([&] { return app.text(row + ".connection-target", window) == "Gain"; }));
+	const auto listed = [&](const std::string& name)
+	{
+		const Json items = app.elements(".modulation-targets-menu.open menuitem[action=destination]", window);
+		return std::any_of(items.begin(), items.end(),
+			[&name](const Json& item) { return item.value("text", std::string()) == name; });
+	};
+	const auto openList = [&]
+	{
+		app.click(row + ".connection-target", window);
+		REQUIRE(app.wait([&] { return !app.elements(".modulation-targets-menu.open", window).empty(); }));
+	};
+
+	// An insert added while the panel's connections are open comes into the list.
+	const auto second =
+		app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:compressor"}}).at("slot").at("id");
+	openList();
+	CHECK(app.wait([&] { return listed("Threshold"); }));
+	app.app.ui().key(window, "Escape");
+	REQUIRE(app.wait([&] { return app.elements(".modulation-targets-menu.open", window).empty(); }));
+
+	// One removed while the panel is open goes out of the list.
+	app.call("plugin.remove", {{"slot", second}});
+	openList();
+	CHECK(app.wait([&] { return !listed("Threshold") && listed("Gain"); }));
 }
 
 TEST_CASE("a context menu opened for something else before the modulators were read offers no modulator", "[ui]")

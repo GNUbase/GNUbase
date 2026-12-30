@@ -173,8 +173,7 @@ namespace gnubase::ui
 				}
 				m_shown.clear();
 				show();
-				if (Rml::Element* menu = m_menu.get();
-					menu != nullptr && menu->IsClassSet("open") && m_menuConnection != 0)
+				if (Rml::Element* menu = m_menu.get(); menu != nullptr && menu->IsClassSet("open"))
 				{
 					fillOffered(m_menuModulator);
 					fillDestinationMenu(*menu);
@@ -318,10 +317,8 @@ namespace gnubase::ui
 
 	void ModulationConnections::fillDestinationMenu(Rml::Element& menu) const
 	{
-		std::string rml;
-		if (m_menuConnection != 0)
-			rml += R"(<menuitem action="learnDestination">)" + encode(m_strings.text("modulators.learn")) +
-				R"(</menuitem><menuseparator/>)";
+		std::string rml = R"(<menuitem action="learnDestination">)" + encode(m_strings.text("modulators.learn")) +
+			R"(</menuitem><menuseparator/>)";
 		size_t index = 0;
 		for (const Json& each : m_offered)
 		{
@@ -341,9 +338,11 @@ namespace gnubase::ui
 			return;
 		m_menuConnection = connection;
 		m_menuModulator = modulator;
+		learn(false);
 		fillOffered(modulator);
 		fillDestinationMenu(*menu);
 		openMenu(*menu, {anchor.GetAbsoluteLeft(), anchor.GetAbsoluteTop() + anchor.GetOffsetHeight()});
+		requestParameters(); // inserts may have come or gone since the list was read
 	}
 
 	void ModulationConnections::connect(const Json& target)
@@ -462,7 +461,8 @@ namespace gnubase::ui
 		}
 		else if (action == "learn")
 		{
-			learn(!m_learn.active());
+			const bool cancel = m_learn.active() && m_learnConnection == 0;
+			learn(!cancel);
 		}
 		else if (action == "changeDestination")
 		{
@@ -472,13 +472,12 @@ namespace gnubase::ui
 		}
 		else if (action == "learnDestination")
 		{
-			if (m_menuConnection != 0)
-				learn(true, m_menuConnection);
+			learn(true, m_menuConnection);
 		}
 		else if (action == "destination")
 		{
 			const auto index = control.GetAttribute<size_t>("data-index", 0);
-			if (index < m_offered.size() && m_menuConnection != 0)
+			if (index < m_offered.size())
 				m_binding.send("modulator.setConnection",
 					{{"connection", m_menuConnection}, {"target", m_offered.at(index).at("target")}}, whenRefused());
 		}
@@ -495,7 +494,8 @@ namespace gnubase::ui
 		const bool inMenu = m_menu && m_menu->Contains(control);
 		if (!(inRoot || inMenu))
 			return;
-		event.StopPropagation(); // the panel around it has controls with actions of its own
+		if (inRoot) // the panel around it has controls with actions of its own; the menu closes in its default action
+			event.StopPropagation();
 		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, *control, event, whenRefused()))
 			return;
 		if (event == Rml::EventId::Click)

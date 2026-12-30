@@ -38,27 +38,26 @@ they are.
   step (the reference can't undo it; GNUbase can, as every edit): the pre section, the equalizer, the strip, the fader
   and pan, the inserts (copies of the preset's, which replace the track's own and the automation of their plugins, as
   Paste Channel Settings does), the delay ([playback.md](playback.md)), except on a track where a freeze locks it, the
-  MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
-  channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
-  parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
-  the color, the quick control assignments, a plugin target on the track's copy of its insert
-  ([quick-controls.md](quick-controls.md), p. 243), and the modulators, with their connections to the track's inserts
-  and parameters remapped to the copies and a trigger track or side-chain source among the preset's tracks remapped to
-  their copies. The samples' files are extracted next to the preset
-  (`Track Presets/<name> media`), as `track.import` extracts an archive's: a file there with other content, as after the
-  preset was saved again with another file of the same name, stays, as a project may play it, and the new one goes
-  beside it under a numbered name (`2-kick.wav`); one
-  with the same content (size and CRC-32) is used as it is, write time included, so that loading the preset again
-  doesn't write over the files the project plays (#1567); `media.cleanup` removes the ones nothing uses any more
-  (#1827, [pool.md](pool.md)). Their clips come into the pool (`media.added`, `clip.added`)
-  unless it has the same clips already, so loading a preset again adds none, a media file with the same audio as one of
-  the project's, as in the project the preset was saved in, shares the project's file, and the lanes of a drum track's
-  patterns take the names of the pads (`pattern.changed`). Not the name, routing, sends, buttons or notes. The tracks
-  must be as many as the preset's, of the same types in the same order (p. 241): the first of `tracks` gets the sound of
-  the preset's top track, and so on. `track.savePreset` saves no rack returns, but a project file put into the presets'
-  folder may have one: a return that plays another instrument's output ([plugin-slots.md](plugin-slots.md)) refuses it
-  if it has an instrument, as `channel.set` refuses the instrument, and otherwise keeps its output. Checked in
-  `tests/instrumenthosting_tests.cpp`.
+  MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI channel (`channel.set` `midiChannel`;
+  of a preset that keeps only one of them, that one), the instrument with its parameters, a sampler's sample, a drum
+  machine's pads with their names and samples, and for MIDI and instrument tracks the color, the quick control
+  assignments, a plugin target on the track's copy of its insert ([quick-controls.md](quick-controls.md), p. 243), and
+  the modulators, with their connections to the track's inserts and parameters remapped to the copies and a trigger
+  track or side-chain source among the preset's tracks remapped to their copies; a side-chain source that would close a
+  routing loop with the tracks' own routing is left out. The samples' files are extracted next to the preset (`Track
+  Presets/<name> media`), as `track.import` extracts an archive's: a file there with other content, as after the preset
+  was saved again with another file of the same name, stays, as a project may play it, and the new one goes beside it
+  under a numbered name (`2-kick.wav`); one with the same content (size and CRC-32) is used as it is, write time
+  included, so that loading the preset again doesn't write over the files the project plays (#1567); `media.cleanup`
+  removes the ones nothing uses any more (#1827, [pool.md](pool.md)). Their clips come into the pool (`media.added`,
+  `clip.added`) unless it has the same clips already, so loading a preset again adds none, a media file with the same
+  audio as one of the project's, as in the project the preset was saved in, shares the project's file, and the lanes of
+  a drum track's patterns take the names of the pads (`pattern.changed`). Not the name, routing, sends, buttons or
+  notes. The tracks must be as many as the preset's, of the same types in the same order (p. 241): the first of `tracks`
+  gets the sound of the preset's top track, and so on. `track.savePreset` saves no rack returns, but a project file put
+  into the presets' folder may have one: a return that plays another instrument's output
+  ([plugin-slots.md](plugin-slots.md)) refuses it if it has an instrument, as `channel.set` refuses the instrument, and
+  otherwise keeps its output. Checked in `tests/instrumenthosting_tests.cpp`.
 - **Adding tracks from a preset** (Use Track Preset, p. 199). `track.addFromPreset` `{name, track}` adds the preset's
   tracks below `track` in its folder, or at the bottom of the track list, with their sound. Outputs go to the project's
   busses with the same names, or the main output.

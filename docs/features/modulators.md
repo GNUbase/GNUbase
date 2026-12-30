@@ -23,9 +23,10 @@ B settings (pp. 1066, 1069): `modulator.compare` switches between them, starting
 and `modulator.applyCompare` copies the active settings to the other bank. `settingsB` says which bank is active, and
 `modulator.list` and the project file carry the other one in `otherParameters` and a shaper's `otherNodes`; presets hold
 the active settings only. The modulators are copied with their track (`track.duplicate`, `track.export`, `track.import`,
-`track.savePreset` with `track.loadPreset` and `track.addFromPreset`), connected to the copies' plugins; a duplicate
-keeps a trigger track that wasn't duplicated with it. A plugin that goes takes the connections to its parameters along,
-and a track, or a folder's group channel, its modulators.
+`track.savePreset` with `track.loadPreset` and `track.addFromPreset`), connected to the copies' plugins, and a
+side-chain source that would close a routing loop is left out; a duplicate keeps a trigger track that wasn't duplicated
+with it. A plugin that goes takes the connections to its parameters along, and a track, or a folder's group channel, its
+modulators.
 
 A target is what `parameter.list` returns, of the types `volume`, `pan`, `panLeft`, `panRight`, `sendLevel`, `strip`,
 `instrument` and `plugin`, or `{"type": "modulator", "modulator": id, "parameter": key}`. Switches such as mute, and the
@@ -217,19 +218,19 @@ modulators of modulators, depth, polarity and ranges around an automated value, 
 modulated fader, which match for 1, 2 and 8 processing threads, send, drum pad, plugin parameter and pan, and behind
 latency; trigger tracks that are frozen, soloed out and muted, and freezes; every command with undo and redo, the A/B
 settings' switches, apply, saving and loading; saving, loading, duplicating and importing; and track presets carrying
-the modulators with their connections, trigger tracks and side-chain sources remapped.
-`tests/pluginstates_tests.cpp` saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its
-knob, switches its A/B settings and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`.
-`tests/rtcheck_tests.cpp` adds, connects and removes modulators of every type, with side-chain sources, while they play.
-A bypassed modulator's side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too.
-The side-chain and preset commands, the project sync of both, and a render of an envelope follower side-chained from
-another track are in `tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab
-and its A/B controls and learn mode on the channel strip's sections, and `tests/modulation_ui_tests.cpp` the parameters'
-context menus, the modulators' control panels and the connections on control panels, including choosing another
-destination from the list or by learning it.
-`tests/pluginpresets_tests.cpp` checks that presets, copied settings
-and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
-while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
+the modulators with their connections, trigger tracks and side-chain sources remapped, and leaving out a side-chain
+source that would close a routing loop. `tests/pluginstates_tests.cpp` saves and loads a hosted plugin while a modulator
+moves it, and loads presets, turns its knob, switches its A/B settings and crashes its host meanwhile;
+`tests/pluginslots_tests.cpp` checks `settingsSerial`. `tests/rtcheck_tests.cpp` adds, connects and removes modulators
+of every type, with side-chain sources, while they play. A bypassed modulator's side-chain source still counts in the
+routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset commands, the project sync of both,
+and a render of an envelope follower side-chained from another track are in `tests/modulators_tests.cpp` too;
+`tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls and learn mode on the channel
+strip's sections, and `tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and
+the connections on control panels, including choosing another destination from the list or by learning it, and a list
+that follows inserts added or removed while it is open. `tests/pluginpresets_tests.cpp` checks that presets, copied
+settings and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value,
+also while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
 gives the plugin the stepped value afterwards; `tests/pluginparameters_tests.cpp` checks that a hosted plugin's values
 rescan changes a modulated parameter's own value only when the plugin changed it, and that an LFO moving a parameter
 through several rescans leaves the document's own value alone, also with a block held between noting the LFO's next
