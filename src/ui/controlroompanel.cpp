@@ -473,9 +473,13 @@ namespace gnubase::ui
 		Json parameters = Json::object();
 		const bool levelField = control->GetTagName() == "valuefield";
 		if (control->GetTagName() == "button")
+		{
 			parameters[field] = control->HasAttribute("checked");
+		}
 		else if (levelField)
+		{
 			parameters[field] = event.GetParameter<float>("value", 0.0F);
+		}
 		else if (const auto* list = rmlui_dynamic_cast<const Rml::ElementFormControlSelect*>(control))
 		{
 			const std::string chosen = Rml::String(list->GetValue());
@@ -487,7 +491,9 @@ namespace gnubase::ui
 				return;
 		}
 		else
+		{
 			return;
+		}
 		parameters["save"] = !levelField;
 		if (type == "room")
 		{
