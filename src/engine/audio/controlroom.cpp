@@ -16,6 +16,15 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr const char* g_setting = "audio.controlRoom";
+		// The user's own presets of the control room's channels (reference manual p. 40), which save their insert
+		// slots too once the channels have some.
+		constexpr const char* g_presetsSetting = "audio.controlRoomPresets";
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
 
 		// The channel types a user adds (reference manual pp. 521-522): the state's list of them, how many there can
 		// be, the name of the first, and the only format they have, if they have only one.
@@ -264,6 +273,62 @@ namespace gnubase::engine
 			for (const auto& property : properties.items())
 				if (const auto given = parameters.find(property.key()); given != parameters.end())
 					to[property.key()] = *given;
+		}
+
+		// The channels of a state as one of the user's own presets keeps them (reference manual pp. 40, 528-530):
+		// what the Control Room page sets up, each channel with its name, format, device ports, input gain and phase
+		// and, a monitor, its downmix presets. What a channel plays, its level and its switches are the user's, as on
+		// the Main tab, and the cue mixes aren't the control room's.
+		Json presetChannels(const Json& state)
+		{
+			Json preset = Json::object();
+			for (const ChannelType& type : g_types)
+			{
+				preset[type.list] = Json::array();
+				for (const Json& channel : state.at(type.list))
+				{
+					Json kept = {{"name", channel.at("name")}, {"format", channel.at("format")},
+						{"ports", channel.at("ports")}, {"gain", channel.at("gain")}, {"phase", channel.at("phase")}};
+					if (channel.contains("downmixPresets"))
+					{
+						kept["downmixPresets"] = channel.at("downmixPresets");
+						kept["downmixPreset"] = channel.at("downmixPreset");
+					}
+					preset[type.list].push_back(std::move(kept));
+				}
+			}
+			return preset;
+		}
+
+		// A channel of a preset: what presetChannels keeps of one.
+		Json presetChannelSchema()
+		{
+			Json properties = {{"name", {{"type", "string"}, {"minLength", 1}}},
+				{"format", {{"type", "string"}, {"enum", formatNames()}}},
+				{"ports", {{"type", "array"}, {"items", {{"type", "string"}}}}}, {"gain", range(-24, 24)},
+				{"phase", boolean()}, {"downmixPresets", {{"type", "array"}, {"items", downmixSchema()}}},
+				{"downmixPreset", {{"type", "integer"}, {"minimum", 1}}}};
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", {"name", "format"}}};
+		}
+
+		// The parameters of controlRoom.applyPreset, controlRoom.savePreset and controlRoom.removePreset: the name
+		// of one of the user's own presets.
+		Json presetParameters()
+		{
+			return {{"type", "object"}, {"additionalProperties", false},
+				{"properties", {{"name", {{"type", "string"}}}}}, {"required", {"name"}}};
+		}
+
+		// What controlRoom.presets, controlRoom.savePreset and controlRoom.removePreset return.
+		Json presetsResult()
+		{
+			Json properties = {{"name", {{"type", "string"}}}, {"exclusiveMonitorPorts", boolean()}};
+			for (const ChannelType& type : g_types)
+				properties[type.list] = {{"type", "array"}, {"items", presetChannelSchema()}};
+			Json preset = {{"type", "object"}, {"properties", std::move(properties)}};
+			return {{"type", "object"},
+				{"properties", {{"presets", {{"type", "array"}, {"items", std::move(preset)}}}}},
+				{"required", {"presets"}}};
 		}
 
 		float gainOf(const Json& decibels)
@@ -1137,6 +1202,45 @@ namespace gnubase::engine
 		return state();
 	}
 
+	Json ControlRoom::presets() const
+	{
+		const Json stored = m_settings.value(g_presetsSetting);
+		Json presets = Json::array();
+		if (!stored.is_object())
+			return presets;
+		std::vector<std::string> names;
+		names.reserve(stored.size());
+		for (const auto& item : stored.items())
+			names.push_back(item.key());
+		std::sort(names.begin(), names.end());
+		for (const std::string& name : names)
+		{
+			if (!stored.at(name).is_object())
+				continue;
+			Json preset = stored.at(name);
+			preset["name"] = name;
+			presets.push_back(std::move(preset));
+		}
+		return presets;
+	}
+
+	Json ControlRoom::appliedPreset(const std::string& name)
+	{
+		const Json stored = m_settings.value(g_presetsSetting);
+		if (!stored.is_object() || !stored.contains(name) || !stored.at(name).is_object())
+			throw CommandError("there is no control room preset " + name);
+		const Json& preset = stored.at(name);
+		Json next = m_state;
+		for (const ChannelType& type : g_types)
+			next[type.list] =
+				preset.contains(type.list) && preset.at(type.list).is_array() ? preset.at(type.list) : Json::array();
+		next = complete(next);
+		// The monitor that plays stays the one selected, as far as the preset has monitors.
+		const auto monitors = next.at("monitors").size();
+		next["monitor"] = monitors == 0 ? 1 : std::min(next.at("monitor").get<size_t>(), monitors);
+		return next;
+	}
+
 	void ControlRoom::registerCommands(Engine& engine)
 	{
 		const Json result = {{"type", "object"}, {"properties", controlRoomSchema().at("properties")}};
@@ -1390,6 +1494,87 @@ namespace gnubase::engine
 				if (!readings.is_null())
 					context.emit("controlRoom.meters", readings);
 				return readings;
+			});
+		engine.registerCommand(
+			{"controlRoom.presets", 1,
+				"The control room presets of the user's own (controlRoom.savePreset), by name: each with the "
+				"monitors, phones, external inputs and talkbacks that it brings back, their names, formats, device "
+				"ports, input gains and phases and a monitor's downmix presets, and the state of Exclusive Device "
+				"Ports for Monitor Channels it saves (reference manual pp. 40, 521, 528-530).",
+				CommandInfo{}.parameters, presetsResult(), true},
+			[this](CommandContext&) { return Json{{"presets", presets()}}; });
+		engine.registerCommand(
+			{"controlRoom.applyPreset", 1,
+				"Applies one of the user's own control room presets (controlRoom.presets): its monitors, phones, "
+				"external inputs and talkbacks replace the control room's, with their names, formats, device ports, "
+				"input gains, phases and downmix presets (reference manual pp. 40, 520-521, 528-530). What the "
+				"channels play, their levels and switches stay as they are, and so do the cue mixes. Exclusive Device "
+				"Ports for Monitor Channels comes back with it, as p. 521 has it: the user setting "
+				"audio.controlRoomExclusiveMonitorPorts. Returns the control room and announces it as "
+				"controlRoom.changed.",
+				presetParameters(), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				Json next = appliedPreset(name);
+				Json values = {{g_setting, next}};
+				// The state of Exclusive Device Ports for Monitor Channels comes with the preset (p. 521).
+				if (const Json& preset = m_settings.value(g_presetsSetting).at(name);
+					preset.contains("exclusiveMonitorPorts") && preset.at("exclusiveMonitorPorts").is_boolean())
+					values[std::string(settings::g_audioControlRoomExclusiveMonitorPorts.name)] =
+						preset.at("exclusiveMonitorPorts");
+				engine.setSettings(context, values);
+				m_saved = m_settings.value(g_setting);
+				apply(std::move(next));
+				context.emit("controlRoom.changed", state());
+				return state();
+			});
+		engine.registerCommand(
+			{"controlRoom.savePreset", 1,
+				"Saves the control room's monitors, phones, external inputs and talkbacks as one of the user's own "
+				"presets, in the user setting audio.controlRoomPresets, replacing one of the same name: each "
+				"channel's name, format, device ports, input gain and phase, a monitor's downmix presets, and the "
+				"state of Exclusive Device Ports for Monitor Channels (reference manual pp. 40, 521, 528-530). What "
+				"the channels play is not saved, nor are the cue mixes. Returns the presets.",
+				presetParameters(), presetsResult(), false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				require(!name.empty(), "name must not be empty");
+				Json preset = presetChannels(m_state);
+				preset["exclusiveMonitorPorts"] = m_settings.get(settings::g_audioControlRoomExclusiveMonitorPorts);
+				// From the presets in the settings file, so that those another GNUbase process saved stay.
+				engine.modifySetting(context, g_presetsSetting,
+					[&name, &preset](const Json& value)
+					{
+						Json presets = value.is_object() ? value : Json::object();
+						presets[name] = preset;
+						return presets;
+					});
+				return Json{{"presets", presets()}};
+			});
+		engine.registerCommand(
+			{"controlRoom.removePreset", 1,
+				"Removes one of the user's own control room presets (controlRoom.savePreset): the user setting "
+				"audio.controlRoomPresets keeps the others. Returns the presets.",
+				presetParameters(), presetsResult(), false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const Json stored = m_settings.value(g_presetsSetting);
+				const bool listed = stored.is_object() && stored.contains(name);
+				// One that another GNUbase process removed from the settings file is still in this process's copy
+				// until it takes the file's value, which removing it here does.
+				engine.modifySetting(context, g_presetsSetting,
+					[&name, listed](const Json& value)
+					{
+						Json presets = value;
+						if (presets.is_object() && presets.erase(name) == 1)
+							return presets;
+						require(listed, "there is no control room preset " + name);
+						return value;
+					});
+				return Json{{"presets", presets()}};
 			});
 	}
 

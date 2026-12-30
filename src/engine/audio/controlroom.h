@@ -254,6 +254,10 @@ namespace gnubase::engine
 		// Sets what parameters give of the channel of that type (cue: a cue channel, by slot), as
 		// controlRoom.setChannel does.
 		void setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters) const;
+		// The user's own control room presets, each with its channels and the state of Exclusive Device Ports for
+		// Monitor Channels (controlRoom.presets), and what applying one makes of this state (controlRoom.applyPreset).
+		Json presets() const;
+		Json appliedPreset(const std::string& name);
 		void apply(Json next);
 		Json state() const; // m_state with talk
 

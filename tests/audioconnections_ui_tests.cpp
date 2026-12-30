@@ -249,6 +249,72 @@ TEST_CASE("Audio Connections adds, names, formats, connects and removes cue mixe
 	CHECK(elements(app, "#connections-add-cue")[0].at("visible") == false);
 }
 
+TEST_CASE("Audio Connections stores, applies and removes presets of the control room's channels", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	open(app);
+	click(app, "#connections-cues");
+	settle(app);
+	const auto room = [&app] { return app.call("controlRoom.get"); };
+	const auto presets = [&app] { return app.call("controlRoom.presets").at("presets"); };
+	CHECK(elements(app, "#room-preset").size() == 1);
+	CHECK(test::selectedOption(app, "#room-preset") == "Select Preset");
+	CHECK(elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+
+	// A monitor on outputs 3 and 4, stored as a preset.
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	REQUIRE(app.waitUntil([&] { return !elements(app, ".connection-room[room='monitor1']").empty(); }));
+	type(app, "#room-preset-name", "Studio <A>");
+	click(app, "#room-preset-save");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Studio <A>"; }));
+	CHECK(!elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+	CHECK(presets().size() == 1);
+
+	// Another monitor position, stored as a second preset.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"ports", {"Output 5", "Output 6"}}});
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 5", "Output 6"}); }));
+	type(app, "#room-preset-name", "Studio B");
+	click(app, "#room-preset-save");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Studio B"; }));
+	CHECK(presets().size() == 2);
+
+	// Choosing the first one brings its ports back, and the page shows them.
+	choose(app, "#room-preset", "Studio <A>");
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json port = elements(app, ".connection-room[room='monitor1'] .bus-port[speaker='1']");
+			return !port.empty() &&
+				test::selectedOption(app, ".connection-room[room='monitor1'] .bus-port[speaker='1']") ==
+				"Output 3 [Monitor 1]";
+		}));
+
+	// Apply keeps applying the selected preset; Remove deletes it and clears the selection.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"ports", {"Output 1", "Output 2"}}});
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 1", "Output 2"}); }));
+	click(app, "#room-preset-apply");
+	REQUIRE(
+		app.waitUntil([&] { return room().at("monitors")[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	click(app, "#room-preset-remove");
+	REQUIRE(app.waitUntil([&app] { return test::selectedOption(app, "#room-preset") == "Select Preset"; }));
+	CHECK(elements(app, "#room-preset-remove")[0].at("attributes").contains("disabled"));
+	CHECK(presets().size() == 1);
+	CHECK(presets()[0].at("name") == "Studio B");
+
+	// Another client's presets show too, and the row is the Control Room page's only.
+	app.call("controlRoom.savePreset", {{"name", "Studio C"}});
+	REQUIRE(app.waitUntil([&app] { return test::selectOptions(app, "#room-preset").size() == 3; }));
+	click(app, "#connections-outputs");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 1; }));
+	CHECK(elements(app, "#room-preset")[0].at("visible") == false);
+}
+
 TEST_CASE("Audio Connections saves, applies and removes bus presets for each direction", "[ui]")
 {
 	test::UiApp app({1000, 700});

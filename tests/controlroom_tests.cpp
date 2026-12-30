@@ -1424,3 +1424,109 @@ TEST_CASE("auditions and previews play on the phones channel when Use Phones Cha
 	plays(6, 0.25F);
 	run(client, "audition.stop");
 }
+
+TEST_CASE("the control room keeps its channels as presets of its own and applies them", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "audio.setDevice", {{"inputChannels", 3}, {"outputChannels", 6}});
+		CHECK(run(client, "controlRoom.presets").at("presets").empty());
+		CHECK_THAT(reject(client, "controlRoom.applyPreset", {{"name", "Studio A"}}),
+			ContainsSubstring("no control room preset Studio A"));
+
+		// A studio: a stereo monitor on its own ports, the phones, an external input and the talkback.
+		run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+		run(client, "controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"gain", 3.0}, {"phase", true}});
+		run(client, "controlRoom.setChannel",
+			{{"type", "monitor"}, {"number", 1}, {"downmix", {{"centerLevel", -3.0}}}});
+		run(client, "controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 5", "Output 6"}}});
+		run(client, "controlRoom.addChannel",
+			{{"type", "external"}, {"name", "Tape"}, {"ports", {"Input 1", "Input 2"}}});
+		run(client, "controlRoom.addChannel", {{"type", "talkback"}, {"ports", {"Input 3"}}});
+		run(client, "controlRoom.set", {{"enabled", true}});
+		REQUIRE(gnubase::test::waitForEvent(
+			client, "controlRoom.changed", [](const Json& event) { return event.at("enabled") == true; }));
+		CHECK_THAT(reject(client, "controlRoom.savePreset", {{"name", ""}}), ContainsSubstring("must not be empty"));
+		run(client, "controlRoom.savePreset", {{"name", "Studio A"}});
+
+		// The preset keeps what the Control Room page sets up, not what each channel plays (pp. 523-528).
+		Json presets = run(client, "controlRoom.presets").at("presets");
+		REQUIRE(presets.size() == 1);
+		CHECK(presets[0].at("name") == "Studio A");
+		CHECK(presets[0].at("exclusiveMonitorPorts") == false);
+		REQUIRE(presets[0].at("monitors").size() == 1);
+		CHECK(presets[0].at("monitors")[0].at("format") == "stereo");
+		CHECK(presets[0].at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+		CHECK(presets[0].at("monitors")[0].at("gain") == 3.0);
+		CHECK(presets[0].at("monitors")[0].at("phase") == true);
+		CHECK(presets[0].at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -3.0);
+		CHECK(!presets[0].at("monitors")[0].contains("level"));
+		CHECK(!presets[0].at("monitors")[0].contains("source"));
+		CHECK(presets[0].at("phones")[0].at("ports") == Json{"Output 5", "Output 6"});
+		CHECK(presets[0].at("externals")[0].at("name") == "Tape");
+		CHECK(presets[0].at("externals")[0].at("ports") == Json{"Input 1", "Input 2"});
+		CHECK(presets[0].at("talkbacks")[0].at("ports") == Json{"Input 3"});
+		CHECK(run(client, "settings.get", {{"key", "audio.controlRoomPresets"}}).at("value").contains("Studio A"));
+
+		// Another studio: a second monitor, an external input that is gone and the monitor elsewhere.
+		run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 1", "Output 2"}}});
+		run(client, "controlRoom.removeChannel", {{"type", "external"}, {"number", 1}});
+		run(client, "controlRoom.setChannel",
+			{{"type", "monitor"}, {"number", 1}, {"ports", {"Output 5", "Output 6"}}, {"gain", 0.0}, {"phase", false}});
+		run(client, "controlRoom.setChannel", {{"type", "phones"}, {"name", "Headphones"}});
+		run(client, "settings.set", {{"key", "audio.controlRoomExclusiveMonitorPorts"}, {"value", true}});
+		run(client, "controlRoom.set", {{"level", -10.0}, {"source", "cue1"}});
+		run(client, "controlRoom.savePreset", {{"name", "Studio B"}});
+		CHECK(run(client, "controlRoom.presets").at("presets").size() == 2);
+
+		// Applying one brings back its channels, and the ports that it had them on.
+		const Json applied = run(client, "controlRoom.applyPreset", {{"name", "Studio A"}});
+		CHECK(gnubase::test::waitForEvent(client, "controlRoom.changed",
+			[](const Json& event)
+			{
+				const Json& monitors = event.at("monitors");
+				return monitors.size() == 1 && monitors[0].at("ports") == Json{"Output 3", "Output 4"};
+			}));
+		CHECK(applied.at("monitors").size() == 1);
+		CHECK(applied.at("monitors")[0].at("gain") == 3.0);
+		CHECK(applied.at("monitors")[0].at("phase") == true);
+		CHECK(applied.at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+		CHECK(applied.at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -3.0);
+		CHECK(applied.at("phones")[0].at("name") == "Phones");
+		CHECK(applied.at("externals").size() == 1);
+		CHECK(applied.at("externals")[0].at("ports") == Json{"Input 1", "Input 2"});
+		CHECK(applied.at("monitor") == 1);
+		// What the channels play is the user's, not the preset's.
+		CHECK(applied.at("level") == -10.0);
+		CHECK(applied.at("source") == "cue1");
+		CHECK(applied.at("enabled") == true);
+		CHECK(run(client, "settings.get", {{"key", "audio.controlRoomExclusiveMonitorPorts"}}).at("value") == false);
+		CHECK(run(client, "audio.ports").at("outputs")[2].at("controlRoom") == Json{"Monitor 1"});
+
+		// Saving one of the same name replaces it; removing one it doesn't have is refused.
+		run(client, "controlRoom.savePreset", {{"name", "Studio B"}});
+		CHECK(run(client, "controlRoom.presets").at("presets").size() == 2);
+		CHECK_THAT(reject(client, "controlRoom.removePreset", {{"name", "Studio C"}}),
+			ContainsSubstring("no control room preset Studio C"));
+		run(client, "controlRoom.removePreset", {{"name", "Studio B"}});
+		presets = run(client, "controlRoom.presets").at("presets");
+		REQUIRE(presets.size() == 1);
+		CHECK(presets[0].at("name") == "Studio A");
+	}
+	// The presets belong to the user: they come back with the next start.
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json presets = run(client, "controlRoom.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Studio A");
+	CHECK(presets[0].at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+	CHECK(run(client, "controlRoom.get").at("monitors").size() == 1);
+	run(client, "controlRoom.removeChannel", {{"type", "monitor"}, {"number", 1}});
+	CHECK(run(client, "controlRoom.get").at("monitors").empty());
+	const Json applied = run(client, "controlRoom.applyPreset", {{"name", "Studio A"}});
+	CHECK(applied.at("monitors").size() == 1);
+	CHECK(applied.at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+	CHECK(applied.at("monitors")[0].at("format") == "stereo");
+}

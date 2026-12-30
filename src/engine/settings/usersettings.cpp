@@ -862,6 +862,12 @@ namespace gnubase::engine::settings
 					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
 					"of the control room channel's monitors.",
 					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPresets",
+					"The user's own control room presets, by name (controlRoom.savePreset): each the monitors, "
+					"phones, external inputs and talkbacks of the control room with their names, formats, device "
+					"ports, input gains, phases and downmix presets, and the state of Exclusive Device Ports for "
+					"Monitor Channels that it brings back (reference manual pp. 40, 521, 528-530).",
+					Json{{"type", "object"}}, Json::object()},
 				{"audio.controlRoomShowVolume",
 					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
 					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",

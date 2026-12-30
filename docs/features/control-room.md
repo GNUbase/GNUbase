@@ -88,6 +88,14 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   use plays only them, also when a bus has it, so a main mix on outputs 1 and 2 makes room for a monitor there. Without
   a monitor the main mix stays the monitoring bus, and its meter still shows the mix itself when the phones have its
   ports. Disabled, everything plays as if there were no control room, and its settings stay.
+- **Presets of its channels** (pp. 40, 521, 528-530). `controlRoom.presets` lists the user's own, from the user setting
+  `audio.controlRoomPresets`, and `controlRoom.savePreset` stores the current channels under a name, replacing one of
+  the same name; `controlRoom.applyPreset` puts a preset back, and `controlRoom.removePreset` removes one. A preset is
+  the monitors, phones, external inputs and talkbacks with their names, formats, device ports, input gain and phase and
+  a monitor's downmix presets, and the state of Exclusive Device Ports for Monitor Channels, which applying it writes
+  back (p. 521). What a channel plays, its level and its switches are not a preset's, as they are the Main tab's, and
+  neither are the cue mixes. As the control room is no part of a project, none of this is an undo step either, and a
+  preset survives a restart; once the channels have insert slots, a preset keeps those too.
 - **Rendering.** `ControlRoom::process` runs on the audio thread after the graph: it reads the main mix's and the cue
   mixes' nodes and the device's inputs and adds what the channels play to the device's outputs, converted between
   formats as busses are ([channel-formats.md](channel-formats.md)). Channels, formats, ports and the downmix formats
@@ -172,6 +180,12 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   disabled while there are eight. Everything sends `cue.add`, `cue.set` and `cue.remove`, one undo step each. A cue mix
   can use a device port that a bus or another cue mix uses, and they add up there, as busses that share a port do
   ([busses.md](busses.md)); the reference doesn't let a control room channel share a port with a bus (p. 520).
+  Above the channels, the page stores them as presets of the user's own: `#room-preset-name` with Store
+  (`#room-preset-save`) sends `controlRoom.savePreset`; the selector `#room-preset` lists what `controlRoom.presets`
+  has, and applying one sends `controlRoom.applyPreset`, which Apply (`#room-preset-apply`) repeats, and Remove
+  (`#room-preset-remove`, off while none is selected) sends `controlRoom.removePreset`. The page follows the presets
+  that another client saves or removes. What the Main tab sets stays as it is when a preset comes back, and a cue mix
+  is the project's, not the control room's.
 - **Cue Sends section** (pp. 492, 512). The mixer windows' strips and the channel settings window have the section
   `cueSends`, hidden until Set up Window Layout shows it; the project window's mixer has none, as in the reference. An
   audio channel's section has a row for every cue mix, by slot (`[cue=<slot>]`): the slot's number switches the send on
@@ -229,8 +243,8 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
-external input or the talkback as a track's input (p. 522), and cue send automation.
+Of the control room (#191): the insert slots of its channels (pp. 528–530), which a preset saves once they exist,
+recording an external input or the talkback as a track's input (p. 522), and cue send automation.
 
 ## Checks
 
@@ -253,7 +267,10 @@ external input or the talkback as a track's input (p. 522), and cue send automat
   the solos lasting only for the session; the side and top levels of a 7.1.4 main mix moving those speakers alone; a
   monitor's several presets, each with its own levels and output configuration, a new one at 0 dB in the monitor's own
   configuration and selected, the preset selected playing and building the graph only when its configuration differs,
-  the last preset kept, and a saved setting whose downmix becomes the first preset; the preset's LFE low-pass turning
+  the last preset kept, and a saved setting whose downmix becomes the first preset; the user's own presets of the
+  channels, saved with their names, formats, ports, gains, phases and downmix presets and the Exclusive Device Ports
+  setting, one applied to another studio's room, what the channels play left alone, one of the same name replacing the
+  first, removing one, and the presets surviving a restart; the preset's LFE low-pass turning
   the LFE channel of a 5.1 main mix down above 120 Hz and leaving the other speakers as they are, its Lt/Rt encoding
   turning the right surround channels around, setting the surround level to -1.2 dB when it is switched on and only
   encoding a 5.1 main mix that the preset downmixes to stereo, and its phase shift turning the surround channels by 90
@@ -284,7 +301,8 @@ external input or the talkback as a track's input (p. 522), and cue send automat
   channels, and a link group with `sends` doesn't.
 - `tests/audioconnections_ui_tests.cpp`: the device port menu names cue mixes and follows their changes; the Control
   Room page adds, renames, formats, connects, collapses and removes cue mixes, up to eight, and leaves a new one without
-  ports. `tests/localizeddialogs_ui_tests.cpp` audits the page in pseudo mode.
+  ports, and stores the channels as presets, applies one so that the page shows the ports it brings back, and removes
+  one, also following another client's. `tests/localizeddialogs_ui_tests.cpp` audits the page in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: the Cue Sends section shows eight cue mixes by name on an audio channel, none on a MIDI
   channel, a bus or in the project window's mixer; its controls change the last one's send; another client's values,
   names, maximum volume, removal and undo show; the pan is disabled from mono to mono; at the default
