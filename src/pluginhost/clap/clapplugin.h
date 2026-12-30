@@ -152,7 +152,7 @@ namespace gnubase::pluginhost::clap
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
 		// MenuPopup: the plugin's entries in the popup are those of its ContextMenu. guiDestroy drops an open popup.
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
-		// Gui: floating editors only; embedded windows and parenting wait for #69.
+		// Gui: floating editors, and embedded ones where the host process has frame windows for them (not on Wayland).
 		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;
 		bool guiCreate(plugin::WindowApi api, bool floating) override;
 		void guiDestroy() override;

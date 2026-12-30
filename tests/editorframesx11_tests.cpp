@@ -10,6 +10,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -31,6 +33,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -41,6 +44,9 @@
 // CMake passes the full paths; the fallbacks only serve tools that compile this file on its own.
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_LV2_ADAPTERTEST
+#define GNUBASE_LV2_ADAPTERTEST "adaptertest.lv2"
 #endif
 #ifndef GNUBASE_TEST_PLUGINS_DIR
 #define GNUBASE_TEST_PLUGINS_DIR "plugins"
@@ -60,6 +66,8 @@ namespace
 	constexpr uint32_t g_request = 1; // 1 resize, 2 show, 3 hide
 	constexpr uint32_t g_width = 2;
 	constexpr uint32_t g_height = 3;
+	constexpr uint32_t g_scale = 10; // 1: its size follows the scale
+	constexpr uint32_t g_fixed = 13; // 1: it can't be resized
 
 	bool eventually(const std::function<bool()>& condition)
 	{
@@ -191,20 +199,38 @@ namespace
 			XFlush(m_display);
 		}
 
-		// A key for the window with the focus. As the server does, it goes on to the parent if no program selects keys
-		// of that window.
-		void sendKey(Window window, KeySym symbol, bool down, unsigned int modifiers = 0) const
+		// A key of the keyboard, which the server sends where the focus is. It repeats a key that stays down.
+		void pressKey(KeySym symbol, bool down) const
 		{
-			XEvent event = {};
-			event.xkey.type = down ? KeyPress : KeyRelease;
-			event.xkey.display = m_display;
-			event.xkey.window = window;
-			event.xkey.root = m_root;
-			event.xkey.keycode = XKeysymToKeycode(m_display, symbol);
-			event.xkey.state = modifiers;
-			event.xkey.same_screen = True;
-			XSendEvent(m_display, window, True, down ? KeyPressMask : KeyReleaseMask, &event);
+			XTestFakeKeyEvent(m_display, XKeysymToKeycode(m_display, symbol), down ? True : False, CurrentTime);
 			XFlush(m_display);
+		}
+		void giveFocus(Window window) const
+		{
+			XSetInputFocus(m_display, window, RevertToParent, CurrentTime);
+			XFlush(m_display);
+		}
+		Window focus() const
+		{
+			Window window = None;
+			int revert = 0;
+			XGetInputFocus(m_display, &window, &revert);
+			return window;
+		}
+
+		// The sizes the window manager may give a window: its smallest and its largest, 0 for one it doesn't name.
+		std::pair<Size, Size> limits(Window window) const
+		{
+			XSizeHints hints = {};
+			long supplied = 0;
+			std::pair<Size, Size> result;
+			if (XGetWMNormalHints(m_display, window, &hints, &supplied) == 0)
+				return result;
+			if ((hints.flags & PMinSize) != 0)
+				result.first = {hints.min_width, hints.min_height};
+			if ((hints.flags & PMaxSize) != 0)
+				result.second = {hints.max_width, hints.max_height};
+			return result;
 		}
 
 	private:
@@ -327,9 +353,10 @@ namespace
 	// A plugin in a host process on a new X server, with a window of GNUbase's, which is this process.
 	struct Fixture
 	{
-		explicit Fixture(const std::string& id = "test:gain", const std::string& path = {})
+		explicit Fixture(const std::string& id = "test:gain", const std::string& path = {}, bool visible = false)
 			: engineWindow(x.makeWindow(getpid())), manager(options())
 		{
+			manager.setVisibleEditors(visible);
 			x.listWindows({engineWindow});
 			remote = manager.create({id, path, "GNUbase"}, &host);
 			REQUIRE(remote->init());
@@ -514,63 +541,125 @@ TEST_CASE("an X11 frame follows what the plugin asks for", "[integration]")
 	CHECK(eventually([&] { return f.x.shows(frame); }));
 }
 
+TEST_CASE("an X11 frame tells the window manager which sizes the editor takes", "[integration]")
+{
+	using Limits = std::pair<Size, Size>;
+	SECTION("any")
+	{
+		const Fixture f("test:editor");
+		CHECK(f.x.limits(f.open()) == Limits{{1, 1}, {}});
+	}
+	SECTION("one that only the engine and the plugin change")
+	{
+		const Fixture f("test:editor");
+		f.set({{g_fixed, 1.0}});
+		const Window frame = f.open();
+		CHECK(f.x.limits(frame) == Limits{{640, 480}, {640, 480}});
+		REQUIRE(f.gui->guiSetSize(800, 600));
+		CHECK(eventually([&] { return f.x.limits(frame) == Limits{{800, 600}, {800, 600}}; }));
+		CHECK(eventually([&] { return f.x.size(frame) == Size(800, 600); }));
+	}
+	SECTION("any, which an LV2 editor says only once it has its parent")
+	{
+		const Fixture f("lv2:urn:gnubase:test:effect", GNUBASE_LV2_ADAPTERTEST);
+		const Window frame = f.open();
+		CHECK(f.x.limits(frame) == Limits{{1, 1}, {}});
+		CHECK(eventually([&] { return f.x.size(frame) == Size(320, 200); }));
+	}
+}
+
+TEST_CASE("an X11 frame has the scale of the desktop's fonts", "[integration]")
+{
+	const Fixture f("test:editor");
+	const std::string resources = "Xft.dpi:\t144\n";
+	XChangeProperty(f.x.display(), f.x.root(), XA_RESOURCE_MANAGER, XA_STRING, 8, PropModeReplace,
+		reinterpret_cast<const unsigned char*>(resources.data()), static_cast<int>(resources.size()));
+	XSync(f.x.display(), False);
+	f.set({{g_scale, 1.0}});
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::X11, false));
+	REQUIRE(f.gui->guiSetScale(1.0));
+	REQUIRE(f.gui->guiShow());
+	CHECK(f.editorSize() == Size(960, 720));
+	const Window frame = f.frame();
+	REQUIRE(frame != None);
+	CHECK(eventually([&] { return f.x.size(frame) == Size(960, 720); }));
+}
+
 TEST_CASE("the keys an editor doesn't use reach the engine on X11", "[integration]")
 {
 	Fixture f;
 	const Window frame = f.open();
 	const Window view = f.viewIn(frame);
-
-	// The view selects no keys, so they go on to the frame.
-	f.x.sendKey(view, XK_space, true);
-	f.x.sendKey(view, XK_space, true);
-	f.x.sendKey(view, XK_space, false);
-	f.x.sendKey(view, XK_a, true, ShiftMask | ControlMask);
-	f.x.sendKey(view, XK_Up, true, Mod1Mask);
-	REQUIRE(eventually([&] { return f.host.keys().size() == 5; }));
-	std::vector<plugin::KeyEvent> keys = f.host.keys();
-	CHECK(keys[0].scancode == 44);
-	CHECK(keys[0].character == ' ');
-	CHECK(keys[0].modifiers == 0);
-	CHECK(keys[0].down);
-	CHECK(!keys[0].repeat);
-	CHECK(keys[1].repeat);
-	CHECK(!keys[2].down);
-	CHECK(keys[2].scancode == 44);
-	CHECK(keys[3].scancode == 4);
-	CHECK(keys[3].character == 'a');
-	CHECK(keys[3].modifiers == (plugin::KeyEvent::Shift | plugin::KeyEvent::Control));
-	CHECK(keys[4].scancode == 82);
-	CHECK(keys[4].character == 0);
-	CHECK(keys[4].modifiers == plugin::KeyEvent::Alt);
-
-	// Without a window manager this test gives the frame the focus. It passes it on to the view, and when another
-	// window gets it, the keys that are down are released.
-	XSetInputFocus(f.x.display(), frame, RevertToParent, CurrentTime);
-	const auto focus = [&]
+	// Without those the server repeats, as this test may be slow to release one.
+	const auto keys = [&]
 	{
-		Window window = None;
-		int revert = 0;
-		XGetInputFocus(f.x.display(), &window, &revert);
-		return window;
+		std::vector<plugin::KeyEvent> all = f.host.keys();
+		all.erase(
+			std::remove_if(all.begin(), all.end(), [](const plugin::KeyEvent& key) { return key.repeat; }), all.end());
+		return all;
 	};
-	CHECK(eventually([&] { return focus() == view; }));
-	CHECK(f.host.keys().size() == 5);
-	XMapWindow(f.x.display(), f.engineWindow);
-	XSetInputFocus(f.x.display(), f.engineWindow, RevertToParent, CurrentTime);
-	XFlush(f.x.display());
-	REQUIRE(eventually([&] { return f.host.keys().size() == 7; }));
-	keys = f.host.keys();
-	for (const size_t i : {5, 6})
-		CHECK(!keys[i].down);
-	CHECK(keys[5].scancode + keys[6].scancode == 82 + 4);
 
-	// A view that selects keys, which this test does for it, uses them: only the next one that it doesn't get arrives.
+	// Without a window manager this test gives the frame the focus. The view selects no keys, so the frame keeps it.
+	f.x.giveFocus(frame);
+	f.x.pressKey(XK_space, true);
+	REQUIRE(eventually([&] { return f.host.keys().size() > 1; }));
+	CHECK(f.x.focus() == frame);
+	const plugin::KeyEvent repeated = f.host.keys()[1];
+	CHECK(repeated.repeat);
+	CHECK(repeated.down);
+	CHECK(repeated.scancode == 44);
+	f.x.pressKey(XK_space, false);
+	f.x.pressKey(XK_Shift_L, true);
+	f.x.pressKey(XK_Control_L, true);
+	f.x.pressKey(XK_a, true);
+	f.x.pressKey(XK_Control_L, false);
+	f.x.pressKey(XK_Shift_L, false);
+	f.x.pressKey(XK_Alt_L, true);
+	f.x.pressKey(XK_Up, true);
+	f.x.pressKey(XK_Alt_L, false);
+	REQUIRE(eventually([&] { return keys().size() == 4; }));
+	std::vector<plugin::KeyEvent> got = keys();
+	CHECK(got[0].scancode == 44);
+	CHECK(got[0].character == ' ');
+	CHECK(got[0].modifiers == 0);
+	CHECK(got[0].down);
+	CHECK(!got[1].down);
+	CHECK(got[1].scancode == 44);
+	CHECK(got[2].scancode == 4);
+	CHECK(got[2].character == 'a');
+	CHECK(got[2].modifiers == (plugin::KeyEvent::Shift | plugin::KeyEvent::Control));
+	CHECK(got[3].scancode == 82);
+	CHECK(got[3].character == 0);
+	CHECK(got[3].modifiers == plugin::KeyEvent::Alt);
+
+	// When another window gets the focus, the keys that are down are released.
+	XMapWindow(f.x.display(), f.engineWindow);
+	f.x.giveFocus(f.engineWindow);
+	REQUIRE(eventually([&] { return keys().size() == 6; }));
+	got = keys();
+	for (const size_t i : {4, 5})
+		CHECK(!got[i].down);
+	CHECK(got[4].scancode + got[5].scancode == 82 + 4);
+	f.x.pressKey(XK_a, false);
+	f.x.pressKey(XK_Up, false);
+
+	// A view that selects keys, which this test does for it, gets the focus from the frame, and the keys with it.
 	XSelectInput(f.x.display(), view, KeyPressMask | KeyReleaseMask);
-	f.x.sendKey(view, XK_b, true);
+	f.x.giveFocus(frame);
+	REQUIRE(eventually([&] { return f.x.focus() == view; }));
+	f.x.pressKey(XK_b, true);
+	f.x.pressKey(XK_b, false);
+	XEvent event = {};
+	CHECK(eventually([&] { return XCheckTypedWindowEvent(f.x.display(), view, KeyRelease, &event) == True; }));
+	// Only the next key that it doesn't select arrives.
 	XSelectInput(f.x.display(), view, NoEventMask);
-	f.x.sendKey(view, XK_c, true);
-	REQUIRE(eventually([&] { return f.host.keys().size() == 8; }));
-	CHECK(f.host.keys().back().character == 'c');
+	f.x.giveFocus(f.engineWindow);
+	f.x.giveFocus(frame);
+	f.x.pressKey(XK_c, true);
+	f.x.pressKey(XK_c, false);
+	REQUIRE(eventually([&] { return keys().size() == 8; }));
+	CHECK(keys()[6].character == 'c');
+	CHECK(f.x.focus() == frame);
 }
 
 TEST_CASE("an X11 frame gives a picture of what the editor paints, also on no monitor", "[integration]")
@@ -600,6 +689,52 @@ TEST_CASE("an X11 frame gives a picture of what the editor paints, also on no mo
 	CHECK(!capture->guiCapture(image, error));
 	CHECK(error.find("hidden") != std::string::npos);
 	CHECK(f.x.state(frame) != nullptr);
+}
+
+TEST_CASE("a picture waits until the window manager shows the X11 frame", "[integration]")
+{
+	Fixture f("test:gain", {}, true);
+	auto* capture = plugin::extension<plugin::GuiCapture>(*f.remote);
+	REQUIRE(capture != nullptr);
+	XSelectInput(f.x.display(), f.x.root(), SubstructureRedirectMask);
+	XSync(f.x.display(), False);
+	const Window frame = f.open();
+	const auto state = f.x.state(frame);
+	REQUIRE(state != nullptr);
+	CHECK(state->override_redirect == False);
+
+	plugin::EditorImage image;
+	std::string error;
+	auto captured = std::async(std::launch::async, [&] { return capture->guiCapture(image, error); });
+	// Long enough that the host process has tried it, and far less than it waits.
+	std::this_thread::sleep_for(50ms);
+	CHECK(!f.x.shows(frame));
+	bool asked = false;
+	while (XPending(f.x.display()) > 0)
+	{
+		XEvent event = {};
+		XNextEvent(f.x.display(), &event);
+		if (event.type == ConfigureRequest)
+		{
+			const XConfigureRequestEvent& request = event.xconfigurerequest;
+			XWindowChanges changes = {};
+			changes.width = request.width;
+			changes.height = request.height;
+			XConfigureWindow(f.x.display(), request.window,
+				static_cast<unsigned int>(request.value_mask) & (CWWidth | CWHeight), &changes);
+		}
+		else if (event.type == MapRequest && event.xmaprequest.window == frame)
+		{
+			asked = true;
+		}
+	}
+	XMapWindow(f.x.display(), frame);
+	XFlush(f.x.display());
+	const bool taken = captured.get();
+	INFO(error);
+	CHECK(asked);
+	REQUIRE(taken);
+	CHECK(Size(image.width, image.height) == Size(640, 480));
 }
 
 TEST_CASE("an X11 frame shows a view that uses XEmbed and tells it so", "[integration]")
@@ -633,10 +768,10 @@ TEST_CASE("an X11 frame shows a view that uses XEmbed and tells it so", "[integr
 	f.x.setValues(view, "_XEMBED_INFO", f.x.atom("_XEMBED_INFO"), {0, 1});
 	CHECK(eventually([&] { return f.x.shows(view); }));
 
-	XSetInputFocus(f.x.display(), frame, RevertToParent, CurrentTime);
+	f.x.giveFocus(frame);
 	CHECK(eventually([&] { return listen() == std::vector<long>{0, 1, 4}; })); // active, with the focus
 	XMapWindow(f.x.display(), f.engineWindow);
-	XSetInputFocus(f.x.display(), f.engineWindow, RevertToParent, CurrentTime);
+	f.x.giveFocus(f.engineWindow);
 	CHECK(eventually([&] { return listen() == std::vector<long>{0, 1, 4, 2, 5}; })); // neither
 }
 

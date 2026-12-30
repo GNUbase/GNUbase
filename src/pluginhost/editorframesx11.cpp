@@ -234,6 +234,8 @@ namespace gnubase::pluginhost
 				describe(title);
 				setHints();
 				followOwner();
+				// The plugin makes its view in it over a connection of its own, whose requests can overtake this one's.
+				g_x.sync(g_display, False);
 			}
 
 			~X11Frame() override
@@ -276,15 +278,24 @@ namespace gnubase::pluginhost
 				setProperty(g_atoms.userTime, XA_CARDINAL, 32, &never, 1);
 				g_x.mapRaised(g_display, m_window);
 				g_x.sync(g_display, False);
+				m_shown = true;
 			}
 
 			void hide() override
 			{
+				m_shown = false;
 				g_x.withdrawWindow(g_display, m_window, DefaultScreen(g_display));
 				g_x.sync(g_display, False);
 			}
 
 			bool capture(plugin::EditorImage& image) override;
+
+			bool appears() const override
+			{
+				XWindowAttributes attributes = {};
+				return m_shown && g_x.getWindowAttributes(g_display, m_window, &attributes) != 0 &&
+					attributes.map_state != IsViewable;
+			}
 
 			// The scale SDL gives GNUbase's windows: the one of the desktop's fonts, as X11 has none.
 			double scale() const override
@@ -474,9 +485,13 @@ namespace gnubase::pluginhost
 				tellView(m_active ? g_focusIn : g_focusOut);
 			}
 
+			// Gives the view the focus if any program selects keys of it. Otherwise the frame keeps it: the X server
+			// never passes a key on from the window with the focus to its parent.
 			void focusView() const
 			{
-				if (m_view != None)
+				XWindowAttributes attributes = {};
+				if (m_view != None && g_x.getWindowAttributes(g_display, m_view, &attributes) != 0 &&
+					(attributes.all_event_masks & (KeyPressMask | KeyReleaseMask)) != 0)
 					g_x.setInputFocus(g_display, m_view, RevertToParent, CurrentTime);
 				g_x.flush(g_display);
 			}
@@ -498,7 +513,7 @@ namespace gnubase::pluginhost
 				g_x.flush(g_display);
 			}
 
-			// ---- Keys: X11 passes one that the view doesn't select on to the frame ----
+			// ---- Keys: the frame has the focus while its view selects none ----
 
 			void key(const XKeyEvent& event)
 			{
@@ -610,6 +625,7 @@ namespace gnubase::pluginhost
 			Window m_view = None;                // the plugin's, in the frame
 			bool m_embeds = false;               // the view uses XEmbed
 			bool m_active = false;               // the frame or its view has the keyboard focus
+			bool m_shown = false;                // asked to show, which the window manager may do later
 			bool m_resizable = false;            // by the user
 			bool m_resized = false;              // by the user, which the listener doesn't know yet
 			Size m_size{400, 300};               // as the server has it

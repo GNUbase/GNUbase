@@ -110,7 +110,8 @@ frame's content, the plug-in's own part, in the frame's pixels.
   paint, through OpenGL or an older kind of swap chain, may come out blank.
 - On X11 the server keeps what the frame shows (the Composite extension, through libXcomposite, without which there are
   no pictures), so that other windows and the screen's edges don't matter. A view paints only when its connection or
-  timer gets its turn on the main thread: the picture gives them theirs, for up to a second while it is all black.
+  timer gets its turn on the main thread: the picture gives them theirs, for up to a second while it is all black or the
+  window manager hasn't shown the frame yet.
 - On macOS the view draws into the picture (`cacheDisplayInRect:toBitmapImageRep:`), with one pixel per point, also
   while the frame is hidden because another application is active. What a view draws with the GPU (Metal, OpenGL) may
   come out blank.
@@ -149,7 +150,7 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - While Kuhbeat runs natively on Wayland, the X server knows none of its windows. The frames are plain windows then,
   which other windows can cover ([plugin-api.md](../plugin-api.md#editors-across-processes)).
 - A frame shows without taking the keyboard focus (`_NET_WM_USER_TIME` 0). When the window manager gives it the focus,
-  it passes it on to the plug-in's view. The keys that the view doesn't select reach Kuhbeat
+  it passes it on to a plug-in's view that selects keys. Otherwise it keeps the focus, and the keys reach Kuhbeat
   ([plugin-editor-keys.md](plugin-editor-keys.md#finding-them-on-x11)).
 - **Resizing:** X11 tells a window its size after the user has changed it, so the frame can't offer only the sizes the
   editor takes: it goes to the nearest one after each step. An editor that can't be resized fixes the frame's size for
@@ -180,9 +181,10 @@ X server's events before it serves the engine's requests, 50 times a second; no 
   the user's dragging has no test.
 - `tests/editorframesx11_tests.cpp` (Linux) runs an X server of its own for each test (Xvfb, without which they skip,
   unless `GNUBASE_REQUIRE_XVFB` is 1, as in CI) and plays the window manager: a frame's size, title, view and hints,
-  the window it is transient for and how it follows the active one, resizing and closing by the user, the engine and
-  the plug-in, the keys the view doesn't use, the focus, XEmbed, the picture on no monitor, a floating editor's owner,
-  and embedded CLAP and VST3 editors. What real window managers do with the hints has no test.
+  the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
+  resizing and closing by the user, the engine and the plug-in, the keys the view doesn't use, the focus, XEmbed, the
+  picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, and embedded CLAP,
+  LV2 and VST3 editors. What real window managers do with the hints has no test.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
   resize request that resizes it, hiding and showing, and closing that destroys the frame.

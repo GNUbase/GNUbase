@@ -263,20 +263,24 @@ namespace gnubase::plugin::remote
 	{
 #ifdef __linux__
 		// Nothing makes an X11 view paint in this call: it learns from its file descriptor or a timer that it has to,
-		// and those wait for this thread. So a picture without anything in it is taken again for a while.
+		// and those wait for this thread. The window manager may also not have shown the frame yet. So a picture that
+		// fails for that or has nothing in it is taken again for a while.
 		const auto deadline = std::chrono::steady_clock::now() + 1s;
+		bool taken = false;
 		do
 		{
 			serveTimers();
 			serveFileDescriptors();
-			if (!m_frame->capture(image))
+			const bool appears = m_frame->appears(); // asked first, as it may be there right after the picture failed
+			taken = m_frame->capture(image);
+			if (!taken && !appears)
 				return false;
 			for (size_t i = 0; i < image.pixels.size(); ++i)
 				if (i % 4 != 3 && image.pixels[i] != 0)
 					return true;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < deadline);
-		return true;
+		return taken;
 #else
 		return m_frame->capture(image);
 #endif

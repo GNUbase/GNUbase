@@ -32,9 +32,11 @@ stay there.
 
 ## Finding them on X11
 
-The X server sends a key to the window with the focus if some program selects keys of that window, and otherwise to the
-nearest parent whose keys are selected. So the frame gets exactly the keys that the plug-in's view doesn't select, and
-passes them to Kuhbeat. A view that selects keys gets them all: X11 has no way for it to say which ones it didn't use.
+The X server sends a key to the window with the focus, or to a window in it that the mouse pointer is over, but never on
+to the parent of the window with the focus. So the frame keeps the focus while no program selects keys of the plug-in's
+view, and passes the keys it gets to Kuhbeat. It looks when it gets the focus, and gives the focus to a view whose keys
+are selected. Such a view gets them all: X11 has no way for it to say which ones it didn't use. The frame doesn't see
+keys that are selected through the X Input Extension.
 
 The scancode comes from the X server's keycode, which is Linux' own (evdev) plus 8, and the character is the first one
 on the key in the active layout, for Latin-1 and the keys whose symbol names a Unicode character. A key that repeats
@@ -69,8 +71,8 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   straight to the window. (`showing a floating editor again doesn't take another plugin's windows`): a window that
   another plugin of the host process opened meanwhile stays out when the editor shows again.
 - `tests/editorframesx11_tests.cpp` (`the keys an editor doesn't use reach the engine on X11`): keys that the view
-  doesn't select, with their characters, modifiers and repeats, the releases when another window gets the focus, and
-  that a view that selects keys keeps them.
+  doesn't select, sent by the X server's keyboard, with their characters, modifiers and repeats, which window has the
+  focus, the releases when another window gets it, and that a view that selects keys keeps them.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test

@@ -499,7 +499,8 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
 		// Where it makes its view: 0 in its parent, 1 in guiCreate, 2 there too, but only once.
 		constexpr uint32_t g_editorEarlyId = 11;
-		constexpr uint32_t g_editorSideId = 12; // 1 makes a window beside the editor, which it keeps top-level
+		constexpr uint32_t g_editorSideId = 12;  // 1 makes a window beside the editor, which it keeps top-level
+		constexpr uint32_t g_editorFixedId = 13; // 1 for an editor that can't be resized
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -586,7 +587,8 @@ namespace gnubase::testformat
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
 					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0),
-					param(g_editorEarlyId, "Early view", 2.0, 0.0), param(g_editorSideId, "Side window", 1.0, 0.0)};
+					param(g_editorEarlyId, "Early view", 2.0, 0.0), param(g_editorSideId, "Side window", 1.0, 0.0),
+					param(g_editorFixedId, "Fixed size", 1.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -2189,7 +2191,7 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			bool guiCanResize() const override { return m_guiCreated; }
+			bool guiCanResize() const override { return m_guiCreated && editorParam(g_editorFixedId) < 0.5; }
 
 			bool guiAdjustSize(uint32_t& width, uint32_t& height) const override
 			{
