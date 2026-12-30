@@ -332,30 +332,46 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	CHECK(elements(f.app, ".automation-row").empty());
 }
 
-TEST_CASE("the automation parameter selector offers audio send controls", "[ui]")
+namespace
 {
-	const auto entry = GENERATE(std::pair{"Send 16 level", "sendLevel"}, std::pair{"Send 16 on", "sendOn"},
-		std::pair{"Send 16 pre/post", "sendPreFader"});
-	const std::string label = entry.first;
-	const std::string type = entry.second;
-	const int height = GENERATE(600, 684);
-	CAPTURE(height);
-	Automation f;
-	f.app.shell().setBounds(f.app.main().id(), {0, 0, 1024, height});
-	f.app.ui().screenshot(f.app.main().id(), {});
-	f.showVolume();
-	f.click(".automation-parameter");
-	f.click("#automation-parameter-menu .automation-search");
-	f.app.ui().text(std::nullopt, label);
-	const std::string choice = "#automation-parameter-menu menuitem.automation-target:not(.hidden)";
-	REQUIRE(f.app.waitUntil([&] { return elements(f.app, choice).size() == 1; }));
-	f.click(choice);
-	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(0).value("text", "") == label; }));
-	REQUIRE(f.display.laneAutomation().size() == 2);
-	const Json* lane = f.display.unaddedLane(f.display.laneAutomation()[1]);
-	REQUIRE(lane != nullptr);
-	CHECK(lane->at("target") == Json{{"type", type}, {"number", 16}});
-	CHECK(f.lanes().empty()); // selecting a parameter creates no project data until points are drawn
+	void offersSendControl(const std::string& label, const std::string& type)
+	{
+		const int height = GENERATE(600, 684);
+		CAPTURE(height);
+		Automation f;
+		f.app.shell().setBounds(f.app.main().id(), {0, 0, 1024, height});
+		f.app.ui().screenshot(f.app.main().id(), {});
+		f.showVolume();
+		f.click(".automation-parameter");
+		f.click("#automation-parameter-menu .automation-search");
+		f.app.ui().text(std::nullopt, label);
+		const std::string choice = "#automation-parameter-menu menuitem.automation-target:not(.hidden)";
+		REQUIRE(f.app.waitUntil([&] { return elements(f.app, choice).size() == 1; }));
+		f.click(choice);
+		REQUIRE(
+			f.app.waitUntil([&] { return elements(f.app, ".automation-parameter").at(0).value("text", "") == label; }));
+		REQUIRE(f.display.laneAutomation().size() == 2);
+		const Json* lane = f.display.unaddedLane(f.display.laneAutomation()[1]);
+		REQUIRE(lane != nullptr);
+		CHECK(lane->at("target") == Json{{"type", type}, {"number", 16}});
+		CHECK(f.lanes().empty()); // selecting a parameter creates no project data until points are drawn
+	}
+}
+
+// A test per send control, as each starts the app twice: together they took a sanitizer build over two minutes.
+TEST_CASE("the automation parameter selector offers the audio send's level control", "[ui]")
+{
+	offersSendControl("Send 16 level", "sendLevel");
+}
+
+TEST_CASE("the automation parameter selector offers the audio send's on switch", "[ui]")
+{
+	offersSendControl("Send 16 on", "sendOn");
+}
+
+TEST_CASE("the automation parameter selector offers the audio send's pre/post switch", "[ui]")
+{
+	offersSendControl("Send 16 pre/post", "sendPreFader");
 }
 
 TEST_CASE("showing automation records no undo step, and the first points add their lane in their undo step", "[ui]")

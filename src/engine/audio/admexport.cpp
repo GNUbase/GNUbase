@@ -96,10 +96,10 @@ namespace gnubase::engine
 				if (channel.panBypass)
 					return sourcePosition(channelCount(channel.format), source, 0.0, {});
 				SurroundPan pan;
-				for (uint32_t i = 0; i < g_surroundFields.size(); ++i)
+				for (const SurroundField& field : g_surroundFields)
 				{
-					const uint32_t id = StripParameter::SurroundFront + i;
-					pan.*g_surroundFields[i].member = valueAt(channel, {AutomationTargetType::Strip, id, 0, 0, 0},
+					const auto id = static_cast<uint32_t>(field.id);
+					pan.*field.member = valueAt(channel, {AutomationTargetType::Strip, id, 0, 0, 0},
 						stripValue(channel.sections, id), position);
 				}
 				const double x = valueAt(channel, {AutomationTargetType::Pan, 0, 0, 0, 0}, channel.pan, position);

@@ -1781,6 +1781,18 @@ namespace gnubase::app
 				m_modulators = modulators;
 				return modulators;
 			}});
+		// The MIDI Remote tab (reference manual pp. 1014-1018, docs/features/controller-surfaces.md) in the lower zone.
+		m_docking.add({"midiRemote", "panel.midiRemote", "project", "lower", [this](Rml::Element& element)
+			{
+				return std::make_shared<ui::MidiRemotePanel>(
+					m_binding, m_projectReads, m_strings, element, m_keys,
+					[this](const std::string& folder)
+					{
+						if (m_openExternally && !folder.empty())
+							m_openExternally(std::filesystem::u8path(folder), false);
+					},
+					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); });
+			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
 		// it: its window comes to the front if it is in one of its own.
@@ -6714,15 +6726,16 @@ namespace gnubase::app
 			const ui::Window* shown = m_docking.windowOf(panel);
 			return shown != nullptr && shown->id() == window.id();
 		};
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		if (window.id() == m_main.id())
 			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
 				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
-					!floatsIn("sampler"));
+					!floatsIn("sampler")) ||
+				(media && !floatsIn("media") && media->dragging());
 		if (window.id() == m_sampleEditor.window)
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
-		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
 			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());

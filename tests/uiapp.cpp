@@ -99,6 +99,12 @@ namespace gnubase::test
 		start(midi::makeBackends(), audio::makeBackends());
 	}
 
+	UiApp::UiApp(ui::Size size, std::vector<std::unique_ptr<midi::Backend>> midiBackends, bool pseudoLocalized)
+		: m_size(size), m_pseudoLocalized(pseudoLocalized)
+	{
+		start(std::move(midiBackends), audio::makeBackends());
+	}
+
 	void UiApp::start(std::vector<std::unique_ptr<midi::Backend>> midiBackends,
 		std::vector<std::unique_ptr<audio::Backend>> audioBackends)
 	{

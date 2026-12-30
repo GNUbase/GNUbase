@@ -11,6 +11,7 @@
 #include "engine/graph/graph.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/testsynth.h"
+#include "platform/files.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -1195,6 +1196,138 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 		CHECK(track.list() == states[i]);
 	}
 	CHECK(announced == 3 * (static_cast<int>(states.size()) - 1));
+}
+
+TEST_CASE("a modulator's A/B settings switch, apply, keep their banks on load and in presets", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId lfo = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	const ObjectId shaper = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "shaper"}})
+								.at("modulator")
+								.at("id")
+								.get<ObjectId>();
+	const auto list = [&](ObjectId id)
+	{
+		const Json modulators = run(client, "modulator.list").at("modulators");
+		for (const Json& each : modulators)
+			if (each.at("id") == id)
+				return each;
+		return Json::object();
+	};
+	const auto frequency = [&](ObjectId id) { return list(id).at("parameters").at("frequency").get<double>(); };
+	const auto nodes = [&](ObjectId id) { return list(id).at("nodes"); };
+	std::atomic<int> announced = 0;
+	const Listener listener(
+		engine, [&announced](const Event& event) { announced += event.name == "modulators.changed" ? 1 : 0; });
+	run(client, "modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 4.5}}}});
+	std::vector<Json> states = {run(client, "modulator.list").at("modulators")};
+	const auto step = [&](const std::string& command, const Json& parameters)
+	{
+		const int before = run(client, "history.get").at("position").get<int>();
+		const Json result = run(client, command, parameters);
+		CHECK(run(client, "history.get").at("position") == before + 1);
+		states.push_back(run(client, "modulator.list").at("modulators"));
+		return result;
+	};
+
+	// A starts without B; the first switch copies A into B and makes B active (the settings stay the same).
+	CHECK(list(lfo).value("settingsB", false) == false);
+	const Json first = step("modulator.compare", {{"modulator", lfo}});
+	CHECK(first.at("modulator").at("settingsB") == true);
+	CHECK(first.at("modulator").at("parameters").at("frequency") == 4.5);
+	// Changes go to the active bank B; switching back restores A and switches again restores B.
+	step("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 9.0}}}});
+	CHECK(frequency(lfo) == 9.0);
+	const Json back = step("modulator.compare", {{"modulator", lfo}});
+	CHECK(back.at("modulator").at("settingsB") == false);
+	CHECK(back.at("modulator").at("parameters").at("frequency") == 4.5);
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(list(lfo).at("settingsB") == true);
+	CHECK(frequency(lfo) == 9.0);
+	// Apply Current Settings to A and B copies the active bank to the other one and stays on it.
+	const Json applied = step("modulator.applyCompare", {{"modulator", lfo}});
+	CHECK(applied.at("modulator").at("settingsB") == true);
+	CHECK(applied.at("modulator").at("parameters").at("frequency") == 9.0);
+	step("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 3.0}}}});
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 9.0);
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 3.0);
+
+	// A shaper's nodes are part of its settings as well.
+	const Json nodesA = Json::array({{{"position", 0.0}, {"value", 0.2}}, {{"position", 0.5}, {"value", 0.8}},
+		{{"position", 1.0}, {"value", 0.2}}});
+	const Json nodesB = Json::array({{{"position", 0.0}, {"value", 0.6}}, {{"position", 0.5}, {"value", 0.1}},
+		{{"position", 1.0}, {"value", 0.6}}});
+	step("modulator.set", {{"modulator", shaper}, {"nodes", nodesA}});
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.2);
+	step("modulator.set", {{"modulator", shaper}, {"nodes", nodesB}});
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.2);
+	CHECK(nodes(shaper).at(1).at("value") == 0.8);
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.6);
+
+	// Undo and redo walk through every state.
+	for (size_t i = states.size() - 1; i > 0; --i)
+	{
+		run(client, "history.undo");
+		CHECK(run(client, "modulator.list").at("modulators") == states[i - 1]);
+	}
+	for (size_t i = 1; i < states.size(); ++i)
+	{
+		run(client, "history.redo");
+		CHECK(run(client, "modulator.list").at("modulators") == states[i]);
+	}
+
+	// Both banks go into the project file, and the active bank is what a duplicate starts with.
+	const Json before = run(client, "modulator.list").at("modulators");
+	const std::string file = (dir.path() / "ab.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	CHECK(run(client, "modulator.list").at("modulators").empty());
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "modulator.list").at("modulators") == before);
+	CHECK(list(lfo).at("settingsB") == true);
+	CHECK(frequency(lfo) == 3.0);
+	run(client, "modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 9.0); // the other bank came back too
+	run(client, "modulator.compare", {{"modulator", lfo}});
+	const Json copy = run(client, "modulator.add", {{"copy", lfo}}).at("modulator");
+	CHECK(copy.at("settingsB") == true);
+	CHECK(copy.at("parameters").at("frequency") == 3.0);
+	run(client, "modulator.compare", {{"modulator", copy.at("id")}});
+	CHECK(frequency(copy.at("id").get<ObjectId>()) == 9.0);
+
+	// A preset keeps the active settings only: loading it leaves the other bank and the active bank's side alone.
+	const Json saved = run(client, "modulator.savePreset", {{"modulator", lfo}, {"name", "Bank"}});
+	const std::string text = gnubase::files::readFile(saved.at("file").get<std::string>()).value_or("");
+	const Json preset = Json::parse(text, nullptr, false);
+	REQUIRE(preset.is_object());
+	CHECK(preset.at("parameters").at("frequency") == 3.0);
+	CHECK(!preset.contains("settingsB"));
+	CHECK(!preset.contains("otherParameters"));
+	CHECK(!preset.contains("otherNodes"));
+	const ObjectId other = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+							   .at("modulator")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "modulator.set", {{"modulator", other}, {"parameters", {{"frequency", 2.0}}}});
+	run(client, "modulator.compare", {{"modulator", other}});
+	run(client, "modulator.loadPreset", {{"modulator", other}, {"name", "Bank"}});
+	CHECK(list(other).at("settingsB") == true);
+	CHECK(frequency(other) == 3.0);
+	run(client, "modulator.compare", {{"modulator", other}});
+	CHECK(list(other).at("settingsB") == false);
+	CHECK(frequency(other) == 2.0);
+	CHECK(announced > 0);
 }
 
 TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with it", "[unit]")

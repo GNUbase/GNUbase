@@ -2037,7 +2037,7 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
 	CHECK(elements(app, window, section + " knob").size() == 9);
-	CHECK(elements(app, window, section + " button.toggle").size() == 6);
+	CHECK(elements(app, window, section + " button.toggle").size() == 7);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
 	CHECK(element(app, window, control("decoderFollowHead")).at("text") == "Follow");
 	CHECK(element(app, window, control("decoderHeadTracking")).at("text") == "Head");
@@ -2047,6 +2047,8 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 		[&] { return element(app, window, control("decoderOutput")).at("attributes").at("value") == "-6"; }));
 	click(app, window, control("decoderFlipLeftRight"));
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderFlipLeftRight") == true; }));
+	click(app, window, control("decoderHeadphones"));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderHeadphones") == true; }));
 }
 
 namespace
@@ -5598,6 +5600,19 @@ TEST_CASE("a fader drag follows the mouse without reading the project, in one un
 		f.app.appUi().binding().onResult("editor.inPlace", [&asked](const engine::Result&) { ++asked; });
 	f.app.call("track.set", {{"track", f.guitar.track}, {"name", "Lead"}});
 	CHECK(f.app.waitUntil([&asked] { return asked != 0; }));
+}
+
+TEST_CASE("a fader drag with the MIDI Remote tab open reads the project at most once", "[ui]")
+{
+	DragFixture f;
+	f.app.appUi().docking().open("midiRemote");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("midiRemote"); }));
+	const Drag dragged = drag(f.app, f.window, f.fader, 100);
+	CHECK(dragged.reads <= 1);
+	CHECK(dragged.queries <= 2);
+	CHECK(dragged.value < 0.0);
+	CHECK(f.channel().at("volume") == Catch::Approx(dragged.value).margin(0.001));
+	CHECK(historyPosition(f.app) == f.position + 1);
 }
 
 TEST_CASE(

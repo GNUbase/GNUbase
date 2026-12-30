@@ -115,6 +115,15 @@ namespace gnubase::ui
 			m_showAutomation = std::move(show);
 		}
 
+		// The track and channel the inspector shows, 0 without them, and whether the track hosts an instrument: what a
+		// media rack item dropped on the inspector changes (reference manual pp. 769-770, 802-803).
+		uint64_t shownTrack() const { return m_track; }
+		uint64_t shownChannel() const
+		{
+			return m_channel.is_object() ? m_channel.value("id", uint64_t{0}) : uint64_t{0};
+		}
+		bool shownInstrumentTrack() const { return m_trackType == "instrument" || m_trackType == "rackInstrument"; }
+
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void show();
@@ -290,6 +299,7 @@ namespace gnubase::ui
 		bool m_sendPre = false; // the explicit position named by the open context menu
 		std::vector<uint64_t> m_sendTracks;
 		uint64_t m_track = 0;
+		std::string m_trackType;          // the track's, as track.add names it
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
 		uint64_t m_read = 0;
