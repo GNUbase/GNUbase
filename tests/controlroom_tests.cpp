@@ -133,8 +133,7 @@ namespace
 	public:
 		SurroundStudio(const std::string& monitorFormat, int monitorChannels, const std::string& mainFormat = "5.1")
 		{
-			const auto main =
-				static_cast<int>(channelCount(formatFromName(mainFormat).value_or(ChannelFormat::Surround51)));
+			const int main = channelCount(formatFromName(mainFormat).value_or(ChannelFormat::Surround51));
 			Json inputs = Json::array();
 			Json outputs = Json::array();
 			for (int c = 1; c <= main; ++c)
@@ -880,7 +879,7 @@ TEST_CASE("a monitor's downmix preset sets the levels of the side and top channe
 	{
 		std::vector<std::pair<int, double>> gains;
 		for (int output = 1; output <= 12; ++output)
-			gains.push_back({output, 1.0}); // the main mix itself, as it is
+			gains.emplace_back(output, 1.0); // the main mix itself, as it is
 		gains.insert(gains.end(),
 			{{13, global}, {14, global}, {15, global}, {16, global}, {17, surround * global}, {18, surround * global},
 				{19, side * global}, {20, side * global}, {21, top * global}, {22, top * global}, {23, top * global},
