@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace Rml
+namespace Rml // NOLINT(readability-identifier-naming): RmlUi's namespace
 {
 	class Element;
 }
