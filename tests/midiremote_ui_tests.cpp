@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -686,4 +687,265 @@ TEST_CASE("the MIDI Remote tab has no untranslated text in pseudo mode", "[ui]")
 	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-remote-overview"); }));
 	window.step();
 	audit(".midi-remote-overview");
+	window.call("controllerSurface.create", {{"vendor", "Acme"}, {"model", "Editor"}, {"creator", "Me"}});
+	REQUIRE(
+		window.app.waitUntil([&] { return !window.elements(".midi-overview-item[surface=\"Acme/Editor\"]").empty(); }));
+	window.click(".midi-overview-item[surface=\"Acme/Editor\"]");
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Editor"; }));
+	window.click(".midi-remote-info-line [action=editSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-controller-editor"); }));
+	window.click(".midi-controller-editor-types button[type=fader]");
+	window.click(".midi-controller-editor-actions [action=addControl]");
+	REQUIRE(window.app.waitUntil([&] { return !window.elements(".midi-controller-editor-control").empty(); }));
+	window.step();
+	window.click(".midi-controller-editor-control[control=\"Fader 1\"]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.hasClass(".midi-controller-editor-control[control=\"Fader 1\"]", "selected"); }));
+	window.step();
+	audit(".midi-controller-editor");
+}
+
+TEST_CASE("the Add MIDI Controller Surface dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	Window window(true);
+	window.open();
+	window.click(".midi-remote-info-line [action=overview]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-remote-overview"); }));
+	window.click(".midi-overview-actions [action=addSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible("#add-midi-controller-surface-dialog"); }));
+	window.step();
+	const Json found = window.app.ui().dom(std::nullopt, "#add-midi-controller-surface-dialog", 32).at("elements");
+	REQUIRE(found.size() == 1);
+	INFO(found.at(0).dump());
+	CHECK(test::translatedTree(found.at(0)));
+}
+
+TEST_CASE("a MIDI Remote mapping asks for a hosted instrument's parameters when it reports them", "[ui]")
+{
+	Window window;
+	window.open();
+	const Json added = window.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	window.call("controllerSurface.define",
+		surface("Mini", {control("Knob", "knob", "cc", 7, 0.0)},
+			Json::array({{{"name", "Mix"},
+				{"mappings",
+					{{"Knob", {{"target", {{"type", "parameter"}, {"channel", 0}, {"target", target}}}}}}}}})));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
+	window.step();
+	const auto lists = std::make_shared<int>(0);
+	window.app.engine().setCommandRanHook(
+		[lists](const std::string& command)
+		{
+			if (command == "parameter.list")
+				++*lists;
+		});
+	// A hosted instrument that loaded its parameters after the channel changed asks for their names again.
+	window.app.engine().broadcast("instrument.parametersChanged", {{"channel", channel}, {"metadata", true}});
+	REQUIRE(window.app.waitUntil([&] { return *lists > 0; }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
+	*lists = 0;
+	window.app.engine().broadcast(
+		"instrument.parametersChanged", {{"channel", channel}, {"metadata", false}, {"values", Json::array()}});
+	for (int frame = 0; frame < 6; ++frame)
+		window.step();
+	CHECK(*lists == 0);
+	window.app.engine().setCommandRanHook({});
+}
+
+TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits controls", "[ui]")
+{
+	Window window;
+	window.open();
+	window.call("controllerSurface.create", {{"vendor", "Acme"}, {"model", "Pad"}, {"creator", "Me"}});
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Pad"; }));
+	window.step();
+	window.click(".midi-remote-info-line [action=editSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-controller-editor"); }));
+	window.step();
+	CHECK(!window.visible(".midi-surface-canvas"));
+	CHECK_THAT(window.text(".midi-controller-editor-message"), ContainsSubstring("Placement Mode"));
+	CHECK(window.elements(".midi-controller-editor-types button").size() == 12);
+	CHECK(!window.visible(".midi-controller-editor-control"));
+
+	// A fader is placed at a grid cell and added to the surface.
+	window.click(".midi-controller-editor-types button[type=fader]");
+	window.click(".midi-controller-editor-cell[grid-x=\"2\"][grid-y=\"1\"]");
+	window.click(".midi-controller-editor-actions [action=addControl]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
+	Json state = window.call("controllerSurface.list").at("surfaces").at(0);
+	const Json& fader = state.at("controls").at(0);
+	CHECK(fader.at("name") == "Fader 1");
+	CHECK(fader.at("type") == "fader");
+	CHECK(fader.at("x") == 2.0);
+	CHECK(fader.at("y") == 1.0);
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".midi-controller-editor-control").size() == 1; }));
+	window.step();
+
+	// Clicking a control edits it: the arrow keys move and resize it, and the properties change its message.
+	window.click(".midi-controller-editor-control[control=\"Fader 1\"]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.hasClass(".midi-controller-editor-control[control=\"Fader 1\"]", "selected"); }));
+	window.step();
+	CHECK_THAT(window.text(".midi-controller-editor-message"), ContainsSubstring("Edit Mode"));
+	window.app.ui().key(std::nullopt, "Right");
+	REQUIRE(window.app.waitUntil([&]
+		{ return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").at(0).at("x") == 3.0; }));
+	window.app.ui().key(std::nullopt, "Shift+Down");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").at(0).at("height") == 2.0;
+		}));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json field = window.elements("#midi-prop-height");
+			return field.size() == 1 && field.at(0).at("value") == "2";
+		}));
+	window.step();
+	const auto typeInto = [&](const std::string& selector, const std::string& value)
+	{
+		window.click(selector);
+		window.app.ui().key(std::nullopt, "Mod+A");
+		window.app.ui().text(std::nullopt, value);
+		window.app.ui().key(std::nullopt, "Enter");
+		window.step();
+	};
+	typeInto("#midi-prop-number", "21");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list")
+					   .at("surfaces")
+					   .at(0)
+					   .at("controls")
+					   .at(0)
+					   .at("message")
+					   .at("number") == 21;
+		}));
+	window.step();
+	window.pick("#midi-prop-valueMode", "relativeSignedBit");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list")
+					   .at("surfaces")
+					   .at(0)
+					   .at("controls")
+					   .at(0)
+					   .at("message")
+					   .at("valueMode") == "relativeSignedBit";
+		}));
+	window.step();
+	window.click("#midi-prop-transmit");
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").at(0).at("transmit") ==
+				false;
+		}));
+	window.step();
+
+	// MIDI Monitor learns the control's message from the surface's input.
+	window.click("#midi-prop-learn");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("learn") == "Fader 1"; }));
+	window.call("controllerSurface.remoteInput",
+		{{"surface", "Acme/Pad"}, {"events", Json::array({message(0x90, 4, 40, 100)})}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list")
+					   .at("surfaces")
+					   .at(0)
+					   .at("controls")
+					   .at(0)
+					   .at("message")
+					   .at("status") == "note";
+		}));
+	state = window.call("controllerSurface.list").at("surfaces").at(0);
+	CHECK(state.at("controls").at(0).at("message").at("channel") == 4);
+	CHECK(state.at("controls").at(0).at("message").at("number") == 40);
+	window.step();
+
+	// An X/Y pad adds its two controls, and undo takes each addition back.
+	window.click(".midi-controller-editor-types button[type=xyPad]");
+	window.click(".midi-controller-editor-cell[grid-x=\"0\"][grid-y=\"0\"]");
+	window.click(".midi-controller-editor-actions [action=addControl]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 3; }));
+	state = window.call("controllerSurface.list").at("surfaces").at(0);
+	CHECK(state.at("controls").at(1).at("name") == "XY Pad X 1");
+	CHECK(state.at("controls").at(2).at("name") == "XY Pad Y 1");
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".midi-controller-editor-control").size() == 3; }));
+	window.step();
+	window.click(".midi-remote-info-line [action=undoEdit]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 2; }));
+	window.step();
+	window.click(".midi-remote-info-line [action=undoEdit]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
+	window.step();
+
+	// Remove from Surface removes the selected control, and undo brings it back.
+	window.click(".midi-controller-editor-control[control=\"Fader 1\"]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.hasClass(".midi-controller-editor-control[control=\"Fader 1\"]", "selected"); }));
+	window.click(".midi-controller-editor-actions [action=removeControl]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").empty(); }));
+	window.step();
+	window.click(".midi-remote-info-line [action=undoEdit]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
+	window.step();
+
+	// Leaving the editor shows the surface again.
+	window.click(".midi-remote-info-line [action=closeEditor]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-surface-canvas"); }));
+	CHECK(!window.visible(".midi-controller-editor"));
+}
+
+TEST_CASE("the Add MIDI Controller Surface dialog creates a surface and opens the surface editor", "[ui]")
+{
+	Window window;
+	window.open();
+	window.click(".midi-remote-info-line [action=overview]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-remote-overview"); }));
+	window.click(".midi-overview-actions [action=addSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible("#add-midi-controller-surface-dialog"); }));
+	window.step();
+	const auto typeInto = [&](const std::string& selector, const std::string& value)
+	{
+		window.click(selector);
+		window.app.ui().key(std::nullopt, "Mod+A");
+		window.app.ui().text(std::nullopt, value);
+		window.step();
+	};
+	// Special characters are refused and the message stays in the dialog.
+	typeInto("#add-surface-vendor", "Acme!");
+	typeInto("#add-surface-model", "Pad");
+	typeInto("#add-surface-creator", "Tester");
+	window.click("#add-surface-create");
+	REQUIRE(window.app.waitUntil([&] { return !window.text("#add-surface-error").empty(); }));
+	CHECK(window.visible("#add-midi-controller-surface-dialog"));
+	CHECK(window.call("controllerSurface.list").at("surfaces").empty());
+	typeInto("#add-surface-vendor", "Acme");
+	window.click("#add-surface-create");
+	REQUIRE(window.app.waitUntil([&] { return window.call("controllerSurface.list").at("surfaces").size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return !window.visible("#add-midi-controller-surface-dialog"); }));
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-controller-editor"); }));
+	const Json created = window.call("controllerSurface.list").at("surfaces").at(0);
+	CHECK(created.at("surface") == "Acme/Pad");
+	CHECK(created.at("creator") == "Tester");
+	CHECK(created.at("editor") == true);
+	CHECK(window.text(".midi-controller-name") == "Acme/Pad");
+	const std::filesystem::path script = window.app.engine().settingsDirectory() / "controllers" / "Acme Pad.lua";
+	CHECK(std::filesystem::exists(script));
 }

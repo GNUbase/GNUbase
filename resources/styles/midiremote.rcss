@@ -205,3 +205,183 @@
 	border-width: 1dp;
 	cursor: pointer;
 }
+
+/* The MIDI Controller Surface Editor (#193, reference manual pp. 1026-1032): the message board, the control types
+   and actions above the grid of the surface display and the properties of the selected control beside it. The
+   controls, cells and the placement cursor take the colors of the surface's controls from the themes. */
+.midi-controller-editor
+{
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+}
+
+.midi-controller-editor-message
+{
+	flex-shrink: 0;
+	padding: 2dp 6dp;
+}
+
+.midi-controller-editor-toolbar
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 8dp;
+	flex-shrink: 0;
+	padding: 2dp 6dp;
+}
+
+.midi-controller-editor-palette
+{
+	flex: 1 1 240dp;
+	min-width: 0;
+}
+
+.midi-controller-editor-types
+{
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2dp;
+	margin-top: 2dp;
+}
+
+.midi-controller-editor-types button
+{
+	min-width: 0;
+	height: 20dp;
+	padding: 1dp 6dp;
+}
+
+.midi-controller-editor-types button.selected
+{
+	font-weight: 600;
+}
+
+.midi-controller-editor-actions
+{
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4dp;
+	align-items: center;
+	margin-top: 14dp;
+}
+
+.midi-controller-editor-actions button
+{
+	height: 22dp;
+	padding: 2dp 8dp;
+}
+
+.midi-controller-editor-main
+{
+	display: flex;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.midi-controller-editor-display
+{
+	flex: 1 1 0;
+	min-width: 0;
+	height: auto;
+	box-sizing: border-box;
+	overflow: auto;
+	padding: 4dp;
+}
+
+.midi-controller-editor-grid
+{
+	position: relative;
+}
+
+.midi-controller-editor-cell
+{
+	position: absolute;
+	box-sizing: border-box;
+	padding: 0;
+	border-width: 1dp;
+}
+
+.midi-controller-editor-control
+{
+	position: absolute;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: 2dp 4dp;
+	border-width: 1dp;
+}
+
+.midi-controller-editor-control.selected
+{
+	border-width: 2dp;
+}
+
+.midi-controller-editor-cursor
+{
+	position: absolute;
+	box-sizing: border-box;
+	border-width: 2dp;
+	pointer-events: none;
+}
+
+.midi-controller-editor-properties
+{
+	width: 260dp;
+	flex-shrink: 0;
+	overflow-y: auto;
+	padding: 4dp 6dp;
+}
+
+.midi-controller-editor-fields
+{
+	margin-top: 2dp;
+}
+
+.midi-prop-row
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin-bottom: 3dp;
+}
+
+.midi-prop-label
+{
+	flex: 0 0 96dp;
+}
+
+.midi-prop-input, .midi-prop-select
+{
+	flex: 1;
+	min-width: 0;
+}
+
+.midi-prop-name
+{
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.midi-prop-check
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	margin: 4dp 0;
+}
+
+.midi-controller-editor-fields button
+{
+	margin: 4dp 0;
+}
+
+.midi-overview-actions
+{
+	margin-bottom: 4dp;
+}

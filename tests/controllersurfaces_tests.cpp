@@ -686,3 +686,215 @@ TEST_CASE("the scripts in the controllers folder define the controller surfaces"
 	CHECK(reloaded.at("surfaces")[0].at("script") == "b same");
 	CHECK(reloaded.at("surfaces")[1].at("model") == "By hand");
 }
+
+TEST_CASE("the surface editor makes controller surfaces, edits their controls and undoes it", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json created = run(client, "controllerSurface.create",
+		{{"vendor", "Acme"}, {"model", "Editor"}, {"creator", "Me"}, {"input", "dummy/in/Keys"}});
+	CHECK(created.at("surface") == "Acme/Editor");
+	CHECK(created.at("editor") == true);
+	CHECK(created.at("script") == "Acme Editor");
+	CHECK(created.at("input") == "dummy/in/Keys");
+	CHECK(created.at("controls").empty());
+	CHECK(created.at("canUndo") == false);
+	CHECK(created.at("learn").is_null());
+	const std::filesystem::path script = dir.path() / "controllers" / "Acme Editor.lua";
+	REQUIRE(std::filesystem::exists(script));
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("gnubase.controllerSurface.define"));
+	CHECK_THAT(reject(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Editor"}}),
+		ContainsSubstring("already"));
+	CHECK_THAT(reject(client, "controllerSurface.create", {{"vendor", "Acme!"}, {"model", "Other"}}),
+		ContainsSubstring("special characters"));
+
+	// A knob is added manually, placed on the surface, and its place and message change.
+	Json knob = control("Knob", "knob", "cc", 7);
+	knob["x"] = 1.0;
+	knob["y"] = 2.0;
+	knob["width"] = 1.0;
+	knob["height"] = 2.0;
+	Json added = run(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", knob}});
+	REQUIRE(added.at("controls").size() == 1);
+	CHECK(added.at("controls")[0].at("x") == 1.0);
+	CHECK(added.at("controls")[0].at("shape") == "rectangular");
+	CHECK(added.at("canUndo") == true);
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("Knob"));
+	CHECK_THAT(reject(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", knob}}),
+		ContainsSubstring("already"));
+	const Json changes = {{"x", 3.0}, {"transmit", false},
+		{"message",
+			{{"status", "cc"}, {"channel", 2}, {"number", 8}, {"valueMode", "absolute"}, {"minimum", 0},
+				{"maximum", 127}}}};
+	Json updated = run(client, "controllerSurface.updateControl",
+		{{"surface", "Acme/Editor"}, {"control", "Knob"}, {"changes", changes}});
+	CHECK(updated.at("controls")[0].at("x") == 3.0);
+	CHECK(updated.at("controls")[0].at("transmit") == false);
+	CHECK(updated.at("controls")[0].at("message").at("number") == 8);
+	CHECK(updated.at("controls")[0].at("message").at("channel") == 2);
+
+	// Piano keys have a key range, and the first key can't be past the last.
+	Json keys = {{"name", "Keys"}, {"type", "keys"}, {"firstKey", 36}, {"lastKey", 60}};
+	added = run(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", keys}});
+	REQUIRE(added.at("controls").size() == 2);
+	CHECK(added.at("controls")[1].at("firstKey") == 36);
+	CHECK(added.at("controls")[1].at("lastKey") == 60);
+	keys["name"] = "Backwards";
+	keys["firstKey"] = 60;
+	keys["lastKey"] = 36;
+	CHECK_THAT(reject(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", keys}}),
+		ContainsSubstring("first key"));
+
+	// A mapping of the user waits while its control is gone and comes back with it.
+	run(client, "controllerSurface.map",
+		{{"surface", "Acme/Editor"}, {"control", "Knob"},
+			{"target", {{"type", "command"}, {"command", "transport.play"}}}});
+	Json removed = run(client, "controllerSurface.removeControl", {{"surface", "Acme/Editor"}, {"control", "Knob"}});
+	REQUIRE(removed.at("controls").size() == 1);
+	CHECK(removed.at("pages")[0].at("mappings").empty());
+	Json restored = run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}});
+	REQUIRE(restored.at("controls").size() == 2);
+	CHECK(restored.at("pages")[0].at("mappings").at("Knob").at("user") == true);
+
+	// Undo goes back through the changes, and redo forward again.
+	CHECK(run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	CHECK(run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	Json undone = run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}});
+	CHECK(undone.at("controls").empty());
+	CHECK(undone.at("canUndo") == false);
+	CHECK(undone.at("canRedo") == true);
+	CHECK_THAT(
+		reject(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}), ContainsSubstring("nothing to undo"));
+	CHECK(run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	CHECK(run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	Json redone = run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}});
+	CHECK(redone.at("controls").size() == 2);
+	CHECK(redone.at("canRedo") == true);
+	redone = run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}});
+	CHECK(redone.at("controls").size() == 1); // Knob was removed again
+	CHECK(redone.at("canRedo") == false);
+	CHECK_THAT(
+		reject(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}), ContainsSubstring("nothing to redo"));
+
+	// The editor's surface is a script, which runs again on the next start with the controls it has.
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("Keys"));
+	// A surface from a script is not the editor's to change.
+	run(client, "controllerSurface.define", surface({control("Value", "knob", "cc", 1)}));
+	CHECK_THAT(reject(client, "controllerSurface.addControl",
+				   {{"surface", g_surface}, {"control", control("Another", "knob", "cc", 2)}}),
+		ContainsSubstring("surface editor"));
+
+	// Removing the surface takes its script and its saved settings with it.
+	CHECK(run(client, "controllerSurface.remove", {{"surface", "Acme/Editor"}}).is_object());
+	CHECK(run(client, "controllerSurface.list").at("surfaces").size() == 1);
+	CHECK(!std::filesystem::exists(script));
+	CHECK_THAT(reject(client, "controllerSurface.remove", {{"surface", "Acme/Editor"}}),
+		ContainsSubstring("no controller surface"));
+	const Json again = run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Editor"}});
+	CHECK(again.at("input").is_null());
+	CHECK(again.at("controls").empty());
+	CHECK(again.at("canUndo") == false);
+}
+
+TEST_CASE("the surface editor learns a control's message from the surface's input", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Learn"}});
+	const auto input = [&client](const std::vector<Json>& messages)
+	{
+		Json events = Json::array();
+		for (const Json& message : messages)
+			events.push_back(message);
+		return run(client, "controllerSurface.remoteInput", {{"surface", "Acme/Learn"}, {"events", events}});
+	};
+	run(client, "controllerSurface.addControl",
+		{{"surface", "Acme/Learn"}, {"control", {{"name", "Knob"}, {"type", "knob"}, {"x", 0.0}, {"y", 0.0}}}});
+	Json state = run(client, "controllerSurface.list").at("surfaces")[0];
+	REQUIRE(state.at("controls").size() == 1);
+	CHECK(!state.at("controls")[0].contains("message"));
+
+	// A note-off is no message to learn; the next controller message is.
+	CHECK(
+		run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}}).at("learn") == "Knob");
+	input({message(0x80, 3, 40, 0)});
+	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("learn") == "Knob");
+	input({message(0xB0, 3, 21, 5)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(state.at("learn").is_null());
+	CHECK(state.at("controls")[0].at("message") ==
+		Json{{"status", "cc"}, {"channel", 3}, {"number", 21}, {"valueMode", "absolute"}, {"minimum", 0},
+			{"maximum", 127}});
+	CHECK(!run(client, "controllerSurface.undo", {{"surface", "Acme/Learn"}}).at("controls")[0].contains("message"));
+
+	// MIDI Learn in Placement Mode adds the control that the message came for.
+	CHECK(run(client, "controllerSurface.learn",
+			  {{"surface", "Acme/Learn"}, {"control", "Mute"}, {"type", "button"}, {"x", 1.0}, {"y", 0.0},
+				  {"width", 1.0}, {"height", 1.0}})
+			  .at("learn") == "Mute");
+	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("controls").size() == 1);
+	input({message(0x90, 5, 36, 100)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	REQUIRE(state.at("controls").size() == 2);
+	CHECK(state.at("controls")[1].at("name") == "Mute");
+	CHECK(state.at("controls")[1].at("x") == 1.0);
+	CHECK(state.at("controls")[1].at("message") ==
+		Json{{"status", "note"}, {"channel", 5}, {"number", 36}, {"valueMode", "absolute"}, {"minimum", 0},
+			{"maximum", 127}});
+
+	// A pitch bend is 14 bits wide.
+	run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}});
+	input({message(0xE0, 0, 0, 64)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(state.at("controls")[0].at("message").at("status") == "pitchBend");
+	CHECK(state.at("controls")[0].at("message").at("maximum") == 16383);
+
+	// A control that is only drawn can't learn a message, and a learn is cancelled without a control.
+	run(client, "controllerSurface.addControl",
+		{{"surface", "Acme/Learn"}, {"control", {{"name", "Keys"}, {"type", "keys"}}}});
+	CHECK_THAT(reject(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Keys"}}),
+		ContainsSubstring("only drawn"));
+	run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}});
+	CHECK(run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}}).at("learn").is_null());
+}
+
+TEST_CASE("controller scripts can be imported, exported and deleted", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const gnubase::test::TempDir outside;
+	const std::filesystem::path source = outside.path() / "Acme Pad.lua";
+	std::ofstream(source, std::ios::binary)
+		<< "gnubase.controllerSurface.define{vendor = \"Acme\", model = \"Pad\", controls = {}}\n";
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json imported = run(client, "controllerSurface.importScript", {{"path", source.u8string()}});
+	CHECK(imported.at("script") == "Acme Pad");
+	const std::filesystem::path importedFile = dir.path() / "controllers" / "Acme Pad.lua";
+	REQUIRE(std::filesystem::exists(importedFile));
+	CHECK(gnubase::test::readText(importedFile) == gnubase::test::readText(source));
+	CHECK_THAT(
+		reject(client, "controllerSurface.importScript", {{"path", source.u8string()}}), ContainsSubstring("already"));
+	CHECK_THAT(
+		reject(client, "controllerSurface.importScript", {{"path", (outside.path() / "missing.lua").u8string()}}),
+		ContainsSubstring("read"));
+
+	const std::filesystem::path exported = outside.path() / "Copy.lua";
+	run(client, "controllerSurface.exportScript", {{"script", "Acme Pad"}, {"path", exported.u8string()}});
+	CHECK(gnubase::test::readText(exported) == gnubase::test::readText(source));
+	CHECK_THAT(reject(client, "controllerSurface.exportScript", {{"script", "None"}, {"path", exported.u8string()}}),
+		ContainsSubstring("no controller script"));
+
+	// Deleting the script removes its surfaces and their saved settings.
+	const Json definition = {{"vendor", "Acme"}, {"model", "Pad"}, {"script", "Acme Pad"}, {"controls", Json::array()}};
+	run(client, "controllerSurface.define", definition);
+	run(client, "controllerSurface.set", {{"surface", "Acme/Pad"}, {"input", "dummy/in/Keys"}});
+	CHECK(run(client, "controllerSurface.list").at("surfaces").size() == 1);
+	run(client, "controllerSurface.deleteScript", {{"script", "Acme Pad"}});
+	CHECK(!std::filesystem::exists(importedFile));
+	CHECK(run(client, "controllerSurface.list").at("surfaces").empty());
+	CHECK_THAT(reject(client, "controllerSurface.deleteScript", {{"script", "Acme Pad"}}),
+		ContainsSubstring("no controller script"));
+	CHECK(run(client, "controllerSurface.define", definition).at("input").is_null());
+}
