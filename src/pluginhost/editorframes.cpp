@@ -34,8 +34,9 @@ namespace gnubase::pluginhost
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
 		constexpr UINT_PTR g_floatingSubclass = 1;
 		constexpr UINT_PTR g_serveTimer = 1;
-		constexpr UINT g_servePeriod = 20;      // ms, as often as the host's main loop
-		constexpr UINT g_renderFullContent = 2; // PW_RENDERFULLCONTENT, which older SDK headers lack
+		constexpr UINT g_servePeriod = 20;           // ms, as often as the host's main loop
+		constexpr UINT g_renderFullContent = 2;      // PW_RENDERFULLCONTENT, which older SDK headers lack
+		constexpr ULONGLONG g_blackPictureMs = 1000; // how long a black picture of an editor is taken again
 		constexpr int g_nowhere = -32000; // left of and above every monitor, where Windows also puts minimized windows
 		constexpr int g_maxMessages =
 			1000; // per pump, so a window that floods the queue can't keep the host from serving
@@ -490,12 +491,26 @@ namespace gnubase::pluginhost
 				{
 					// The window and the views in it paint now, also outside every monitor, and the compositor
 					// takes that and what they present with the GPU before it gives the picture: until it has,
-					// the picture of a new window is black. Without a compositor, Windows has them paint into it.
+					// the picture of a new window is black. On a busy machine that takes more than the one frame
+					// DwmFlush waits for, so a black picture is taken again for a while. Without a compositor,
+					// Windows has them paint into it.
 					RedrawWindow(m_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-					const UINT content = SUCCEEDED(DwmFlush()) ? g_renderFullContent : 0;
 					const HGDIOBJ before = SelectObject(context, bitmap);
-					captured = PrintWindow(m_window, context, PW_CLIENTONLY | content) != FALSE;
-					GdiFlush();
+					const auto* const pixels = static_cast<const uint32_t*>(bits);
+					const size_t count = static_cast<size_t>(area.right) * static_cast<size_t>(area.bottom);
+					const auto black = [pixels, count]
+					{
+						return std::all_of(
+							pixels, pixels + count, [](uint32_t pixel) { return (pixel & 0xFFFFFFU) == 0; });
+					};
+					const ULONGLONG start = GetTickCount64();
+					UINT content = 0;
+					do
+					{
+						content = SUCCEEDED(DwmFlush()) ? g_renderFullContent : 0;
+						captured = PrintWindow(m_window, context, PW_CLIENTONLY | content) != FALSE;
+						GdiFlush();
+					} while (captured && content != 0 && black() && GetTickCount64() - start < g_blackPictureMs);
 					if (captured)
 					{
 						image.width = static_cast<uint32_t>(area.right);

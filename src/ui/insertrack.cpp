@@ -268,7 +268,9 @@ namespace gnubase::ui
 				R"(</menuitem><menuitem class="insert-menu-last-pre">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.lastPreFader")) +
 				R"(</menuitem><menuitem class="insert-menu-remove">)" +
-				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) + "</menuitem>" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) +
+				R"(</menuitem><menuitem class="insert-menu-remote-editor">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.remoteControlEditor")) + "</menuitem>" +
 				R"(<menuitem class="insert-menu-copy"><span class="qc-label"/></menuitem>)"
 				R"(<menuitem class="insert-menu-paste"><span class="qc-label"/></menuitem>)" +
 				quickSlotsMenuRml() + R"(</menu><menu id=")" + m_presetMenuId + R"("></menu><menu id=")" +
@@ -1773,6 +1775,7 @@ namespace gnubase::ui
 		enable(".insert-menu-select", select);
 		enable(".insert-menu-last-pre", lastPre);
 		enable(".insert-menu-remove", remove);
+		enable(".insert-menu-remote-editor", remove); // a loaded slot, as Remove has
 		const bool has = !m_menuParameter.is_null();
 		const std::string argument = has && !m_menuName.empty() ? "\"" + m_menuName + "\"" : std::string();
 		const auto label = [&](const char* selector, const char* id)
@@ -1848,6 +1851,15 @@ namespace gnubase::ui
 
 	void InsertRack::insertMenuClick(Rml::Element& target)
 	{
+		if (target.IsClassSet("insert-menu-remote-editor") || target.Closest(".insert-menu-remote-editor") != nullptr)
+		{
+			// Remote Control Editor (reference manual p. 1083): the window edits the plug-in's layouts.
+			const Json* channel = projectChannel(m_menuChannel);
+			const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr;
+			if (slot != nullptr && m_openRemoteControlEditor)
+				m_openRemoteControlEditor(slot->at("id").get<uint64_t>());
+			return;
+		}
 		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
 		{
 			assignQuickControl(-1);

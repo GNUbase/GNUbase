@@ -100,6 +100,9 @@ namespace gnubase::testplugins
 		}
 		// Runs an entry of the host's menu, for the test format's menu plugin. False if the host says no or nothing.
 		virtual bool performHostMenuAction(uint32_t /*action*/) { return false; }
+		// Fills the engine's answer ring with answers to a block of long ago, for the test format's flood plugin, until
+		// the engine closes the connection.
+		virtual void floodAnswers() {}
 		// The plugin's state changed without a parameter change.
 		virtual void requestStateDirty() {}
 		// The host calls Plugin::onMainThread soon.

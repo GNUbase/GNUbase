@@ -36,25 +36,27 @@ presets to preferences and clients can tell them from the settings that have a p
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
     Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Enable Record on Selected MIDI Track
     (`editing.recordSelectedMidi`, on by default) and Audio Track (`editing.recordSelectedAudio`, off by default,
-    [midi-recording.md](midi-recording.md)), Track Selection Follows Event Selection
-    (`ui.trackSelectionFollowsEvents`, off by default, [track-list.md](track-list.md)), Select Channel/Track on Solo
-    (`ui.selectOnSolo`, off by default, [solo-mute-listen.md](solo-mute-listen.md)), Sync Selection in Project Window
-    and Mixer (`ui.syncSelection`, on by default, [mixer-window.md](mixer-window.md)), Drag Delay (`editing.dragDelay`,
+    [midi-recording.md](midi-recording.md)), Track Selection Follows Event Selection (`ui.trackSelectionFollowsEvents`,
+    off by default, [track-list.md](track-list.md)), Select Channel/Track on Solo (`ui.selectOnSolo`, off by default,
+    [solo-mute-listen.md](solo-mute-listen.md)), Sync Selection in Project Window and Mixer (`ui.syncSelection`, on by
+    default, [mixer-window.md](mixer-window.md)), Drag Delay (`editing.dragDelay`,
     [parts-and-events.md](parts-and-events.md)). Audio: Treat Muted Audio Events like Deleted
     (`editing.treatMutedAudioLikeDeleted`, [comping.md](comping.md)), Use Mouse Wheel for Event Volume and Fades
     (`editing.wheelEventVolumeAndFades`, [volume-curves.md](volume-curves.md)), Enable Automatic Hitpoint Detection
     (`editing.automaticHitpointDetection`, [hitpoints.md](hitpoints.md)), On Import Audio Files
     (`editing.onImportAudio`) and its settings, Copy Files to Project Folder, Convert to Project Sample Rate, Split
-    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)). MIDI: Legato Overlap
-    (`editing.legatoOverlap`), Legato Mode: Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool
-    Modifiers: each action's modifier keys (`ui.toolModifiers`, over the defaults that
-    `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only those that differ), chosen from a list or, as in
-    the reference (p. 1574), by holding the keys and clicking the action's Assign (Ctrl or Cmd, Alt, Shift). Either way,
-    when another action of the same tool already has those keys, the dialog asks first (p. 1602), naming the tool, that
-    action and the keys; Replace gives them to the action and leaves the other without any, and Cancel changes nothing
-    (a list puts itself back). Tools: Show Toolbox on Right-Click (`ui.toolboxOnRightClick`), Show Notification when
-    Switching Tool Mode with Key Command (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal
-    Zooming Only (`ui.zoomToolHorizontalOnly`, [tools.md](tools.md)).
+    Channels and Name Format (`editing.importAudio*`, [file-import.md](file-import.md)), On Processing Shared Clips
+    (`editing.onProcessingSharedClips`: openOptionsDialog, createNewVersion or processExistingClip,
+    [offline-processing.md](offline-processing.md)). MIDI: Legato Overlap (`editing.legatoOverlap`), Legato Mode:
+    Between Selected Notes Only (`editing.legatoBetweenSelected`). Tool Modifiers: each action's modifier keys
+    (`ui.toolModifiers`, over the defaults that `ui::EventDisplay::defaultToolModifiers` has; the dialog keeps only
+    those that differ), chosen from a list or, as in the reference (p. 1574), by holding the keys and clicking the
+    action's Assign (Ctrl or Cmd, Alt, Shift). Either way, when another action of the same tool already has those keys,
+    the dialog asks first (p. 1602), naming the tool, that action and the keys; Replace gives them to the action and
+    leaves the other without any, and Cancel changes nothing (a list puts itself back). Tools: Show Toolbox on
+    Right-Click (`ui.toolboxOnRightClick`), Show Notification when Switching Tool Mode with Key Command
+    (`ui.toolSwitchNotification`). Zoom: Zoom Tool Standard Mode: Horizontal Zooming Only (`ui.zoomToolHorizontalOnly`,
+    [tools.md](tools.md)).
   - Editors: Use Drum Editor when Drum Map is assigned (`editing.useDrumEditor`, [drum-editor.md](drum-editor.md)),
     Double-click opens Editor in a Window/in Lower Zone (`editing.doubleClickOpensEditorIn`,
     [midi-editors.md](midi-editors.md)).
