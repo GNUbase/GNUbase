@@ -2417,6 +2417,158 @@ TEST_CASE("a signal quits without the unsaved changes question, after auto savin
 	CHECK(run(client, "project.get").at("tracks").size() == 2);
 }
 
+namespace
+{
+	// Saves the project as file with a record-enabled audio track in it, starts the device and records.
+	void recordInto(test::UiApp& app, const fs::path& file)
+	{
+		app.call("settings.set", {{"key", "audio.autoMonitoring"}, {"value", "manual"}});
+		const Json added = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+		app.call("project.save", {{"path", utf8(file)}});
+		app.call("audio.start");
+		app.call("transport.record");
+	}
+
+	// The same, until something is recorded.
+	void recordTakeInto(test::UiApp& app, const fs::path& file)
+	{
+		recordInto(app, file);
+		REQUIRE(app.waitUntil([&app] { return !app.call("recording.get").at("tracks").empty(); }));
+		REQUIRE(!app.call("project.revision").at("modified").get<bool>());
+	}
+
+	bool recording(test::UiApp& app)
+	{
+		return app.call("transport.get").at("recording").get<bool>();
+	}
+
+	std::string errorShown(test::UiApp& app)
+	{
+		return app.ui().dom(std::nullopt, "#project-error-message", 0).at("elements")[0].value("text", "");
+	}
+}
+
+TEST_CASE("quitting or closing the project while recording ends the recording and asks with its take (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	recordTakeInto(app, file);
+	const bool quits = GENERATE(true, false);
+	const auto leave = [&app, quits]
+	{
+		SDL_Event request{};
+		request.type = SDL_EVENT_QUIT;
+		if (quits)
+			REQUIRE(SDL_PushEvent(&request));
+		else
+			fileMenu(app, "file.close");
+	};
+
+	leave();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
+	CHECK(!recording(app));
+	CHECK(app.call("project.get").at("audioEvents").size() == 1);
+	click(app, "#discard-changes-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#discard-changes-dialog"); }));
+
+	// Saved, the project has the take, and leaving it asks nothing more.
+	app.call("project.save");
+	leave();
+	if (quits)
+		REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+	else
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
+	Engine verify(gnubase::audio::makeBackends(), dir.path() / "verify");
+	Client client(verify);
+	run(client, "project.load", {{"path", utf8(file)}});
+	CHECK(run(client, "project.get").at("audioEvents").size() == 1);
+}
+
+TEST_CASE("quitting doesn't end a locked recording, and says so (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("transport.set", {{"lockRecord", true}});
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	app.shell().requestQuit();
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("Recording is locked"));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+	CHECK(recording(app));
+	CHECK(app.shell().running());
+
+	// Unlocked, it asks as ever.
+	app.call("transport.set", {{"lockRecord", false}});
+	app.shell().requestQuit();
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }));
+}
+
+TEST_CASE("a signal that quits while recording auto saves the project with the take (#3289)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	app.call("transport.set", {{"lockRecord", true}}); // nobody is there to confirm
+	recordTakeInto(app, dir.path() / "Song.dawproject");
+	REQUIRE(std::raise(SIGTERM) == 0);
+	REQUIRE(app.waitUntil([&app] { return !app.shell().running(); }, std::chrono::seconds(30)));
+	Engine verify(gnubase::audio::makeBackends(), dir.path() / "verify");
+	Client client(verify);
+	run(client, "project.load", {{"path", utf8(dir.path() / "Auto Saves" / "Song-01.bak")}});
+	CHECK(run(client, "project.get").at("audioEvents").size() == 1);
+}
+
+TEST_CASE("the user hears why a recording failed, also when quitting ends it (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	// A file is where the project's media folder would be, so nothing can be written.
+	std::ofstream(dir.path() / "Audio") << "not a folder";
+	recordInto(app, dir.path() / "Song.dawproject");
+	SECTION("while it records")
+	{
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK_THAT(errorShown(app), ContainsSubstring("can't create the record folder"));
+	}
+	SECTION("before it quits")
+	{
+		app.shell().requestQuit();
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+		CHECK_THAT(errorShown(app), ContainsSubstring("can't create the record folder"));
+		CHECK(app.shell().running());
+		click(app, "#project-error-dialog button");
+		REQUIRE(app.waitUntil([&app] { return !app.shell().running(); })); // nothing is unsaved
+	}
+}
+
+TEST_CASE("the user hears what a recording lost, in one message (#3288)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.engine().broadcast("recording.failed", {{"reason", "can't write Audio.wav: the disk is full"}});
+	app.engine().broadcast("recording.inputLost", {{"frames", 12000}, {"seconds", 0.25}, {"midiEvents", 0}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	REQUIRE(app.waitUntil([&app] { return errorShown(app).find("0.250 s") != std::string::npos; }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("the disk is full"));
+	// What comes while it shows joins it.
+	app.engine().broadcast("recording.inputLost", {{"frames", 0}, {"seconds", 0.0}, {"midiEvents", 3}});
+	REQUIRE(app.waitUntil([&app] { return errorShown(app).find("3 MIDI events") != std::string::npos; }));
+	click(app, "#project-error-dialog button");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+
+	// Read once, it is gone from the next message.
+	app.engine().broadcast("recording.inputLost", {{"frames", 0}, {"seconds", 0.0}, {"midiEvents", 1}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK_THAT(errorShown(app), ContainsSubstring("1 MIDI event") && !ContainsSubstring("the disk is full"));
+}
+
 TEST_CASE(
 	"closing the last window asks one question for SDL's close and quit requests, and for requests after them", "[ui]")
 {
