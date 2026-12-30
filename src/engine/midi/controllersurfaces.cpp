@@ -758,9 +758,9 @@ namespace gnubase::engine::midi
 			Json pages = definition.at("pages");
 			for (Json& page : pages)
 				if (const auto mappings = page.find("mappings"); mappings != page.end() && mappings->is_object())
-					for (auto mapping = mappings->begin(); mapping != mappings->end(); ++mapping)
-						if (mapping->is_object())
-							mapping->erase("user");
+					for (Json& mapping : *mappings)
+						if (mapping.is_object())
+							mapping.erase("user");
 			body["pages"] = pages;
 			try
 			{
@@ -803,7 +803,7 @@ namespace gnubase::engine::midi
 		void eraseSetup(Surfaces& all, const std::string& id)
 		{
 			const Json& saved = all.store.value("controllerSurface.surfaces");
-			if (!saved.is_object() || saved.find(id) == saved.end())
+			if (!saved.is_object() || !saved.contains(id))
 				return;
 			all.store.modify("controllerSurface.surfaces",
 				[&id](const Json& current)
@@ -954,11 +954,17 @@ namespace gnubase::engine::midi
 				number = event.data1;
 			}
 			else if (event.status == 0xD0)
+			{
 				status = "channelPressure";
+			}
 			else if (event.status == 0xE0)
+			{
 				status = "pitchBend";
+			}
 			else
+			{
 				return nullptr;
+			}
 			return {{"status", status}, {"channel", event.channel}, {"number", number}, {"valueMode", "absolute"},
 				{"minimum", 0}, {"maximum", status == "pitchBend" ? g_maxData14 : g_maxData7}};
 		}
@@ -1496,7 +1502,7 @@ namespace gnubase::engine::midi
 				Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
 				requireEditable(surface);
 				require(!surface.undo.empty(), "nothing to undo on " + surface.id);
-				Json previous = std::move(surface.undo.back());
+				const Json previous = std::move(surface.undo.back());
 				surface.undo.pop_back();
 				readDefinition(previous);
 				surface.redo.push_back(surface.definition);
@@ -1515,7 +1521,7 @@ namespace gnubase::engine::midi
 				Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
 				requireEditable(surface);
 				require(!surface.redo.empty(), "nothing to redo on " + surface.id);
-				Json next = std::move(surface.redo.back());
+				const Json next = std::move(surface.redo.back());
 				surface.redo.pop_back();
 				readDefinition(next);
 				surface.undo.push_back(surface.definition);
@@ -1584,7 +1590,7 @@ namespace gnubase::engine::midi
 				objectSchema({{"surface", surfaceName}}, {"surface"}), objectSchema(Json::object()), false},
 			[all](CommandContext& context)
 			{
-				Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
+				const Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
 				require(!surface.connected, surface.id + " is connected, so it can't be removed");
 				const std::string id = surface.id;
 				const bool edited = surface.definition.value("editor", false);

@@ -773,7 +773,7 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 
 	// A fader is placed at a grid cell and added to the surface.
 	window.click(".midi-controller-editor-types button[type=fader]");
-	window.click(".midi-controller-editor-cell[grid-x=\"2\"][grid-y=\"1\"]");
+	window.click(R"(.midi-controller-editor-cell[grid-x="2"][grid-y="1"])");
 	window.click(".midi-controller-editor-actions [action=addControl]");
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
@@ -875,7 +875,7 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 
 	// An X/Y pad adds its two controls, and undo takes each addition back.
 	window.click(".midi-controller-editor-types button[type=xyPad]");
-	window.click(".midi-controller-editor-cell[grid-x=\"0\"][grid-y=\"0\"]");
+	window.click(R"(.midi-controller-editor-cell[grid-x="0"][grid-y="0"])");
 	window.click(".midi-controller-editor-actions [action=addControl]");
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 3; }));
