@@ -249,8 +249,9 @@ namespace gnubase::plugin::remote
 		// NoteExpressions: asks the instance each time too.
 		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
-		// RandomAccess: a move or a reload gives the new instance the same audio.
+		// RandomAccess: a move or a reload gives the new instance the same audio and musical context.
 		bool openAudioSource(const AudioSource& source) override;
+		bool setMusicalContent(const MusicalContent& content) override;
 
 		// [main] The host process the instance runs in.
 		std::shared_ptr<HostConnection> host() const;
@@ -338,6 +339,7 @@ namespace gnubase::plugin::remote
 			Binding& binding, Message type, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 		bool create(Binding& binding, PluginInfo& info, std::string& error);
 		bool openIn(Binding& binding, const AudioSource& source, std::string& error) const;
+		bool sendMusicalContent(Binding& binding, const MusicalContent& content, std::string& error) const;
 		bool describeIn(Binding& binding, PluginInfo& info, std::string& error) const;
 		bool activateIn(Binding& binding, PluginInfo& info, std::string& error);
 		bool applyMode(Binding& binding, std::chrono::milliseconds timeout); // under m_callMutex
@@ -347,7 +349,7 @@ namespace gnubase::plugin::remote
 		void publish(Binding* binding);
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
-		void notified(Notification notification, uint32_t detail, uint32_t extra);
+		void notified(Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload);
 		void wake(); // calls m_onNotification
 		// A question of an instance about the engine's menus, until refresh() answers it.
 		struct Question
@@ -445,6 +447,7 @@ namespace gnubase::plugin::remote
 		HostGui* m_hostGui = nullptr;
 		HostContextMenu* m_hostContextMenu = nullptr;
 		HostMenuPopup* m_hostMenuPopup = nullptr;
+		HostPlayback* m_hostPlayback = nullptr;
 		std::function<void()> m_onDestroy;
 
 		// Serializes the slow main-thread calls, which are never meant to overlap. Lock order: after a slot's
@@ -476,6 +479,8 @@ namespace gnubase::plugin::remote
 		std::vector<AudioPortRequest> m_portRequests;
 		// The audio the engine opened (openAudioSource), which every instance gets when it is created.
 		std::optional<AudioSource> m_audioSource;
+		// The musical context the engine gave (setMusicalContent), replayed on a new instance too.
+		std::optional<MusicalContent> m_musicalContent;
 		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.
 		// Written on the main thread and, while the plugin processes, on the audio thread.
 		std::array<std::atomic<uint8_t>, size_t{2} * g_maxPorts> m_portActive{};
@@ -534,6 +539,7 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
 		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
+		std::vector<PlaybackRequest> m_playbacks; // HostPlayback requests until refresh; guarded by m_mutex
 
 		std::vector<Question> m_questions; // guarded by m_mutex
 

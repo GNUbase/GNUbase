@@ -1755,6 +1755,17 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
 	clickSpeaker("C", {"ctrl"});
 	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && !soloOf("Ls"); }));
+	// In Object Mode the miniature shows the active speaker zones as small squares around the pan field (p. 854).
+	CHECK(elements(window.app, view + " .panner-zone.active").empty());
+	window.call("adm.createFromTracks", {{"tracks", {audio}}});
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-zone.active").size() == 4; }));
+	window.call("channel.set", {{"channel", channel}, {"surround", {{"objectZones", {"front"}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return hasClass(window.app, view + " .panner-zone[objectzone=front]", "active") &&
+				!hasClass(window.app, view + " .panner-zone[objectzone=rear]", "active");
+		}));
 	// Without the surround panner, on a MIDI track, the section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	window.list.select({midi});
@@ -2897,11 +2908,11 @@ namespace
 	}
 }
 
-TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first", "[ui]")
+namespace
 {
 	// The shell fits windows into their monitor, 1024 pixels wide on CI: smaller dp ratios give the wider dp widths,
 	// 0.7 about 1463 dp, 0.8 1280 dp and 0.9316 about 1099.2 dp, between the widths of whole dp (#1178).
-	for (const int width : {1024, 900, 840, 800, 700})
+	void toolbarRoomAtWidth(int width)
 	{
 		INFO("window width " << width);
 		Window window(width);
@@ -2938,6 +2949,43 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 			checkToolbarRoom(window, inside, reference);
 		}
 	}
+}
+
+// One test per window width, as each starts the app and runs the dp ratios: together they took a sanitizer build
+// almost three minutes.
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 1024 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(1024);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 900 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(900);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 840 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(840);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 800 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(800);
+}
+
+TEST_CASE("the toolbar shows the sections it has room for, the last before the spacer going first, in a 700 pixel "
+		  "wide window",
+	"[ui]")
+{
+	toolbarRoomAtWidth(700);
 }
 
 TEST_CASE("Warp Quantize On/Off goes from the toolbar before any section does", "[ui]")

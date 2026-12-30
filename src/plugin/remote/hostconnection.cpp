@@ -269,9 +269,12 @@ namespace gnubase::plugin::remote
 			// Notifications of a newer minor version are ignored.
 			if (!notifyReader.ok() || notification < 1 || notification > g_lastNotification)
 				return;
+			const std::vector<uint8_t> payload = message.body.size() > 12
+				? std::vector<uint8_t>(message.body.begin() + 12, message.body.end())
+				: std::vector<uint8_t>();
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
-				found->second.first(static_cast<Notification>(notification), detail, extra);
+				found->second.first(static_cast<Notification>(notification), detail, extra, payload);
 		}
 		else if (isQuestion(message.type) && !message.tooLarge && message.body.size() <= g_maxQuestion)
 		{

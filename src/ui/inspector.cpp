@@ -1530,6 +1530,7 @@ namespace gnubase::ui
 		if (const auto destination = destinationFormatOf(*m_project, m_channel))
 			state.destination = *destination;
 		state.stereo = m_channel.at("format").get<std::string>() == "stereo";
+		state.objectMode = objectSourceChannel(*m_project, m_channel.at("id").get<uint64_t>());
 		state.pan = m_binding.playing(m_channel, "pan").at("pan").get<double>();
 		state.settings =
 			engine::sectionsFromJson({{"surround", m_binding.playing(m_channel, "surround").at("surround")}}).surround;
@@ -2037,6 +2038,7 @@ namespace gnubase::ui
 		available(
 			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
+		const bool audioTrack = channel != nullptr && type == "audio";
 		available("[section=modifiers]", noteTrack);
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
@@ -2060,10 +2062,11 @@ namespace gnubase::ui
 			else
 				button->RemoveAttribute("checked");
 		}
-		// Follow Chord Track (reference manual pp. 1338-1340), while the project has a chord track.
+		// Follow Chord Track (reference manual pp. 1338-1340), while the project has a chord track. Audio tracks follow
+		// only in Single Voice mode (p. 1340).
 		const Json chords = m_project->value("chords", Json::object());
-		available("[section=chords]", noteTrack && chords.value("track", 0) != 0);
-		if (noteTrack)
+		available("[section=chords]", (noteTrack || audioTrack) && chords.value("track", 0) != 0);
+		if (noteTrack || audioTrack)
 		{
 			Json follow = {
 				{"mode", "off"}, {"voice", "soprano"}, {"voicings", "chordTrack"}, {"master", 0}, {"liveInput", "off"}};
@@ -2077,8 +2080,10 @@ namespace gnubase::ui
 					widgets::fill(*select, options, value);
 			};
 			fill("followChords",
-				{{"off", "Off"}, {"chordsAndScales", "Chords & Scales"}, {"chords", "Chords"}, {"scales", "Scales"},
-					{"rootNotes", "Root Notes"}, {"voicings", "Voicings"}, {"singleVoice", "Single Voice"}},
+				audioTrack ? Options{{"off", "Off"}, {"singleVoice", "Single Voice"}}
+						   : Options{{"off", "Off"}, {"chordsAndScales", "Chords & Scales"}, {"chords", "Chords"},
+								 {"scales", "Scales"}, {"rootNotes", "Root Notes"}, {"voicings", "Voicings"},
+								 {"singleVoice", "Single Voice"}},
 				mode);
 			fill("followVoice", {{"soprano", "Soprano"}, {"alto", "Alto"}, {"tenor", "Tenor"}, {"bass", "Bass"}},
 				follow.at("voice").get<std::string>());
@@ -2095,6 +2100,7 @@ namespace gnubase::ui
 				follow.at("liveInput").get<std::string>());
 			available("[row=followVoice]", mode == "singleVoice");
 			available("[row=followMaster]", mode == "singleVoice");
+			available("[row=liveInput]", noteTrack);
 			available("[row=followVoicings]", mode == "voicings" || mode == "singleVoice");
 		}
 		// The chord track's settings.

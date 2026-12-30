@@ -49,14 +49,19 @@ and auditioning chord events.
 - **Chords to MIDI** (`chord.toMidi`, p. 1336): a new MIDI part on a MIDI or instrument track with each chord's voicing
   from its event to the next one, the last one a bar long from where it starts. With `events` only those (chord
   events dragged onto a track); without, all of them, and the track follows the chord track with Voicings.
-- **Follow Chord Track** (`chord.follow`, pp. 1337-1341): a MIDI or instrument track's mode, `off`,
-  `chordsAndScales`, `chords`, `scales`, `rootNotes`, `voicings` or `singleVoice` (one voice of the new chord's voicing,
-  `voice`: soprano, alto, tenor or bass), and its source: the chords its notes were played over. `sync` sets the
-  source as the Follow Chord Track dialog does: `direct` (Follow Directly, the default the first time: the chord track
-  as it is), `analyze` (Analyze Chords: the chords of the track's MIDI notes) or `known` with `chord` (Apply a Known
-  Chord). This Track's Voicings (`voicings`): the chord track's or a library's. A Single Voice track with a `master`
-  takes the master track's voicings. The settings are the chord track's, in `chord.get` `follow`, saved with it; they
-  go when their track goes, with undo bringing them back, and a duplicated track takes its original's.
+- **Follow Chord Track** (`chord.follow`, pp. 1337-1341): a MIDI or instrument track's mode, `off`, `chordsAndScales`,
+  `chords`, `scales`, `rootNotes`, `voicings` or `singleVoice` (one voice of the new chord's voicing, `voice`: soprano,
+  alto, tenor or bass), and its source: the chords its notes were played over. Single Voice doesn't need the source: the
+  voice of the new chord plays wherever the chord track has a chord. An audio track follows only in `singleVoice`: its
+  events' pitch segments play at the voice's note of the chord where each segment's pitch is reached, the first curve
+  value within 50 cents of its pitch (its start without a curve) plus 50 ms or half of what is left, whichever is less,
+  and no earlier than the event's start, keeping the intonation and within 24 semitones by octaves; `sync` `analyze` and
+  `liveInput` need a MIDI or instrument track. `sync` sets the source as the Follow Chord Track dialog does: `direct`
+  (Follow Directly, the default the first time: the chord track as it is), `analyze` (Analyze Chords: the chords of the
+  track's MIDI notes) or `known` with `chord` (Apply a Known Chord). This Track's Voicings (`voicings`): the chord
+  track's or a library's. A Single Voice track with a `master` takes the master track's voicings. The settings are the
+  chord track's, in `chord.get` `follow`, saved with it; they go when their track goes, with undo bringing them back,
+  and a duplicated track takes its original's.
 - **Live Input** (`chord.follow` `liveInput`, p. 1338): `chords` or `scales` moves the notes played into a MIDI or
   instrument track to the nearest note (down on a tie) of the chord or scale playing at the transport position. The
   render snapshot carries the chord track's pitch classes by position to the audio thread (`RenderChannel::liveInput`,
@@ -105,17 +110,23 @@ and auditioning chord events.
 
 ## Playback
 
-The render snapshot maps each note of a track that follows the chord track (`ChordFollower`,
-`document/chordtrack.h`, made once per track) before the MIDI modifiers and global transposition: from the source harmony at the note's
-start to the chord event playing there (with Shift Chords, at the note's start minus the shift), the source's chords
-with their automatic scales and the track's voicings. Every mode but Voicings and Single Voice first moves the pitch
-by the step between the roots, the nearer way (-5 to 6 semitones); Root Notes stops there, Chords moves it to the
-nearest note of the new chord and Scales to the nearest note of the new scale (down on a tie). Chords & Scales keeps
-chord notes the same chord notes (root, third and so on) and the others the same degree of the new scale, as the
-transpose function's scale correction does. Voicings plays the voice of the new voicing that the pitch is of the old
-one, in the same octave; a pitch outside the old voicing maps as Chords does. Single Voice plays its voice of the new
-voicing. Nothing moves before the first chord event, over an undefined chord, on a drum-mapped track or while the
-chord track is muted. The notes themselves stay as they are.
+The render snapshot maps each note of a track that follows the chord track (`ChordFollower`, `document/chordtrack.h`,
+made once per track) before the MIDI modifiers and global transposition: from the source harmony at the note's start to
+the chord event playing there (with Shift Chords, at the note's start minus the shift), the source's chords with their
+automatic scales and the track's voicings. Every mode but Voicings and Single Voice first moves the pitch by the step
+between the roots, the nearer way (-5 to 6 semitones); Root Notes stops there, Chords moves it to the nearest note of
+the new chord and Scales to the nearest note of the new scale (down on a tie). Chords & Scales keeps chord notes the
+same chord notes (root, third and so on) and the others the same degree of the new scale, as the transpose function's
+scale correction does. Voicings plays the voice of the new voicing that the pitch is of the old one, in the same octave;
+a pitch outside the old voicing maps as Chords does. Single Voice plays its voice of the new voicing, and it doesn't
+need the source chords. An audio track that follows in Single Voice maps each pitch segment of its events' clips at the
+segment's chord frame (`segmentChordFrame`: the first curve value within 50 cents of its pitch plus 50 ms or half of
+what is left, whichever is less, and no earlier than the event's start), keeping the segment's intonation in cents and
+its curve edits, moved to the voice's note of the chord and by octaves to stay within the 24 semitones the stretcher
+moves ([pitch-editing.md](pitch-editing.md), [harmony-voices.md](harmony-voices.md)). The same played clip
+(`playedClip`) serves `event.flatten` and Close Gaps (Time Stretch), which render the follow's pitch, and merging mono
+tracks refuses events whose follow moves them. Nothing moves before the first chord event, over an undefined chord, on a
+drum-mapped track or while the chord track is muted. The notes and segments themselves stay as they are.
 
 ## UI
 
@@ -141,7 +152,8 @@ chord track is muted. The notes themselves stay as they are.
   parts are a selection of nothing, not a reason to fall back to the tracks. Both dialogs take their titles, labels,
   buttons and mapping modes from the string table (`chordTrack.*`, [localization.md](localization.md)).
 - **The Inspector's Chords section** has a MIDI or instrument track's Follow Chord Track, the voice and master of
-  Single Voice, This Track's Voicings and Live Input while the project has a chord track; the chord track's own
+  Single Voice, This Track's Voicings and Live Input, and an audio track's Follow Chord Track, which is Off or Single
+  Voice, with its voice, This Track's Voicings and master, while the project has a chord track; the chord track's own
   **Chord Track section** has Adaptive Voicings, Automatic Scales, Acoustic Feedback, the voicing library and its
   subset, the basic voicings' Octave Offset, the piano's Custom Voicing options and range, and Shift Chords in ticks
   of 480 to a quarter note ([inspector.md](inspector.md)).
@@ -153,27 +165,29 @@ hold every note of their chords, recognizing chords, basic, piano and guitar voi
 with Single Voice over the I-vi-IV-V progression. `tests/chordtrack_tests.cpp`: chord and scale events (adding the
 track, timeline order, voicings and scales, the settings, undo, the track's removal), Chords to MIDI with the last chord
 a bar long off the bar line, Follow Chord Track over reference progressions, on drum-mapped tracks, with Mute Chord
-Track, Shift Chords, voicing libraries, This Track's Voicings and Single Voice with a master, follow settings that go
-with their track and come with its copy, Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal, Map to
-Chord Track and Assign Voices to Notes, each note moved to its chord's voicing and given that voicing's voice, chord
-events from a synthesized audio file and after its removal, recorded chord events, also a cycle recording's laps and
-from a track that only monitors (whose input stays in its retrospective buffer, which a later recording's catch range
-and an insert of the buffer don't make chord events from again), Live Input (also two keys on one note) and auditioning
-on the dummy device with the note probe, note-offs that don't fit, a held chord on a removed or frozen audition track
-and the refusal to audition on a frozen one, Acoustic Feedback (also on a MIDI track's channel), and saving and loading,
-also of a hand-edited file. `tests/chordtrack_ui_tests.cpp`: Add Track's Chord page and its refusal of a second one,
-drawing, typing, dragging, double-clicking and erasing chord events on the lane, the scale lane, the track list's chord
-track controls, Project > Chord Track's items and dialogs, whose options reach the commands, on the selected parts (a
-selected audio part counts as one, also for Map to Chord Track and Assign Voices to Notes with a MIDI track selected) or
-the selected tracks' parts and loose audio events, pressing chord and scale events with Acoustic Feedback, and the
-Inspector's chord settings. `tests/localizeddialogs_ui_tests.cpp` opens the Create Chord Events and Map to Chord Track
-dialogs from Project > Chord Track for a selected MIDI part in pseudo mode and audits their titles, labels and drop-down
-options.
+Track, Shift Chords, voicing libraries, This Track's Voicings and Single Voice with a master, audio tracks following
+only in Single Voice, saved and loaded, follow settings that go with their track and come with its copy, Create Chord
+Events with Detect Arpeggios and Interpret Sustain Pedal, Map to Chord Track and Assign Voices to Notes, each note moved
+to its chord's voicing and given that voicing's voice, chord events from a synthesized audio file and after its removal,
+recorded chord events, also a cycle recording's laps and from a track that only monitors (whose input stays in its
+retrospective buffer, which a later recording's catch range and an insert of the buffer don't make chord events from
+again), Live Input (also two keys on one note) and auditioning on the dummy device with the note probe, note-offs that
+don't fit, a held chord on a removed or frozen audition track and the refusal to audition on a frozen one, Acoustic
+Feedback (also on a MIDI track's channel), and saving and loading, also of a hand-edited file. Audio tracks following in
+Single Voice are checked in `tests/harmonyvoices_tests.cpp` (slides, a note after a pause on a chord, an event cut at
+its left edge, a chord track without source chords, flattening) and with Close Gaps and merging in
+`tests/hitpoints_tests.cpp` and `tests/channelformat_tests.cpp`.
+`tests/chordtrack_ui_tests.cpp`: Add Track's Chord page and its refusal of a second one, drawing, typing, dragging,
+double-clicking and erasing chord events on the lane, the scale lane, the track list's chord track controls, Project >
+Chord Track's items and dialogs, whose options reach the commands, on the selected parts (a selected audio part counts
+as one, also for Map to Chord Track and Assign Voices to Notes with a MIDI track selected) or the selected tracks' parts
+and loose audio events, pressing chord and scale events with Acoustic Feedback, the Inspector's chord settings and an
+audio track's Single Voice follow. `tests/localizeddialogs_ui_tests.cpp` opens the Create Chord Events and Map to Chord
+Track dialogs from Project > Chord Track for a selected MIDI part in pseudo mode and audits their titles, labels and
+drop-down options.
 
 ## Not yet
 
-- Audio and pitch-corrected audio segments following the chord track, which need the audio pitch editing of #183.
-  Harmony voices made from audio take the chords as they are when they are made ([harmony-voices.md](harmony-voices.md)).
 - The chord editor's buttons, keyboard display and Activate MIDI Input; the chord track's Chord Assistant (the chord
   pads have the List and Circle of Fifths assistants, [chord-pads.md](chord-pads.md)) and its Detected tab, whose
   chords `chord.get` already lists; the info line of chord and scale events with its per-event Voicing; the Musical

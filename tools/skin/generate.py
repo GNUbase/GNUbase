@@ -1186,6 +1186,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                           "border-color": c["warning"]}),
         ("panner .panner-speaker.disabled", {"color": c["textMuted"], "background-color": c["surfaceRaised"],
                                              "border-color": c["border"], "opacity": ".6"}),
+        # The speaker zones of the Object Mode (p. 854): small squares around the room, active ones in the accent.
+        ("panner .panner-zone", {"background-color": c["surfaceRaised"], "border-color": c["border"],
+                                 "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner .panner-zone.active", {"background-color": c["accent"], "border-color": c["accent"]}),
         # The faders' and the meter scales' marks, small enough that each fits between its neighbors
         (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
          {"font-size": f"{sizes['micro']}dp"}),

@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/schema.h"
 #include "engine/time/tempomap.h"
+#include "plugin/extensions.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -59,13 +60,13 @@ namespace gnubase::engine
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
 		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written,
 		const std::map<ObjectId, MediaFile>& media = {}, double progressBase = 0.0, double progressSpan = 0.95,
-		const OfflineRenderPrefix* rendered = nullptr);
+		const OfflineRenderPrefix* rendered = nullptr, const plugin::MusicalContent* musical = nullptr);
 
 	// [job thread] The same, and makes the result the clip's file and processes with clip.applyProcessing, whose other
 	// parameters are given. Returns that command's result.
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
 		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media = {},
-		const OfflineRenderPrefix* rendered = nullptr);
+		const OfflineRenderPrefix* rendered = nullptr, const plugin::MusicalContent* musical = nullptr);
 
 	// The media files that paste processes use, by media file id; on job threads, where the project isn't reachable.
 	using OfflineMediaMap = std::map<ObjectId, MediaFile>;
