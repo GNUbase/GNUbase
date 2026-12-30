@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/remotecontroleditor.h"
+
+#include "ui/localization.h"
+#include "ui/stringtable.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/StringUtilities.h>
+#include <RmlUi/Core/Types.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <utility>
+
+namespace gnubase::ui
+{
+	namespace
+	{
+		using engine::Json;
+
+		// The control styles of knobs and switches with the string ids of their names, in the engine's order
+		// (reference manual pp. 1085-1086).
+		struct ControlType
+		{
+			const char* id;
+			const char* stringId;
+		};
+		constexpr std::array<ControlType, 7> g_knobTypes = {{{"standard", "remoteControlEditor.knobStandard"},
+			{"toggleSwitch", "remoteControlEditor.knobToggleSwitch"}, {"ledRing", "remoteControlEditor.knobLedRing"},
+			{"ledRingCounterClockwise", "remoteControlEditor.knobLedRingCounterClockwise"},
+			{"centerWidth", "remoteControlEditor.knobCenterWidth"},
+			{"centerNeutral", "remoteControlEditor.knobCenterNeutral"},
+			{"singleDot", "remoteControlEditor.knobSingleDot"}}};
+		constexpr std::array<ControlType, 6> g_switchTypes = {{{"momentary", "remoteControlEditor.switchMomentary"},
+			{"increasingStepwise", "remoteControlEditor.switchIncreasingStepwise"},
+			{"decreasingStepwise", "remoteControlEditor.switchDecreasingStepwise"},
+			{"increasingStepwiseCycle", "remoteControlEditor.switchIncreasingStepwiseCycle"},
+			{"decreasingStepwiseCycle", "remoteControlEditor.switchDecreasingStepwiseCycle"},
+			{"smartSwitch", "remoteControlEditor.switchSmartSwitch"}}};
+
+		// The labels of a cell, as long as they may be, with the attribute that names their text.
+		struct Label
+		{
+			const char* which;
+			size_t characters;
+			const char* attribute;
+		};
+		constexpr std::array<Label, 3> g_labels = {{{"long", 128, R"rml(data-i18n="remoteControlEditor.labelLong")rml"},
+			{"short", 8, R"rml(data-i18n="remoteControlEditor.labelShort")rml"},
+			{"tiny", 4, R"rml(data-i18n="remoteControlEditor.labelTiny")rml"}}};
+
+		std::string encode(const std::string& text)
+		{
+			return Rml::StringUtilities::EncodeRml(text);
+		}
+
+		std::string option(const std::string& value, const std::string& text, bool selected, bool userData)
+		{
+			return "<option value=\"" + encode(value) + "\"" + (selected ? " selected" : "") +
+				(userData ? " data-i18n-user=\"\"" : "") + ">" + encode(text) + "</option>";
+		}
+
+		// The text cut to the characters that a label of the cell allows.
+		std::string clipped(const std::string& text, size_t characters)
+		{
+			size_t counted = 0;
+			for (size_t at = 0; at < text.size(); ++at)
+			{
+				if ((static_cast<unsigned char>(text.at(at)) & 0xC0U) == 0x80U)
+					continue;
+				if (counted == characters)
+					return text.substr(0, at);
+				++counted;
+			}
+			return text;
+		}
+
+		// A checkbox of the inspector: its attributes, whether it is on and the attribute that names its text.
+		std::string check(const char* attributes, bool on, const char* label)
+		{
+			return std::string(R"rml(<label class="remote-inspector-check"><input type="checkbox" )rml") + attributes +
+				(on ? " checked" : "") + R"rml(/><span )rml" + label + R"rml(></span></label>)rml";
+		}
+	}
+
+	RemoteControlEditorWindow::RemoteControlEditorWindow(
+		EngineBinding& binding, const StringTable& strings, ContextHelp& help, Rml::ElementDocument& document)
+		: m_binding(binding), m_strings(strings), m_help(&help),
+		  m_changed(binding.on("remoteControlEditor.changed", [this](const engine::Event& event) { changed(event); }))
+	{
+		m_statusSubscription = help.subscribe([this](const Help& shown) { showStatus(shown); });
+		Rml::Element* root = document.GetElementById("remote-editor");
+		if (root == nullptr)
+			root = document.GetFirstChild();
+		if (root == nullptr)
+			return;
+		m_root = root->GetObserverPtr();
+		root->AddEventListener(Rml::EventId::Click, this);
+		root->AddEventListener(Rml::EventId::Change, this);
+	}
+
+	RemoteControlEditorWindow::~RemoteControlEditorWindow()
+	{
+		*m_alive = false;
+		if (m_help != nullptr)
+			m_help->unsubscribe(m_statusSubscription);
+		if (Rml::Element* root = m_root.get())
+		{
+			root->RemoveEventListener(Rml::EventId::Click, this);
+			root->RemoveEventListener(Rml::EventId::Change, this);
+		}
+	}
+
+	void RemoteControlEditorWindow::show(uint64_t slot)
+	{
+		if (slot == 0)
+			return;
+		// The slot whose plug-in the window already shows keeps its layouts and the changes in them: the window only
+		// comes to the front, which the caller does.
+		if (slot == m_slot && loaded())
+			return;
+		m_slot = slot;
+		m_page = 0;
+		m_cell = 0;
+		m_edits = 0;
+		m_layouts = Json();
+		m_original = Json();
+		request();
+	}
+
+	void RemoteControlEditorWindow::request()
+	{
+		if (m_slot == 0)
+			return;
+		m_binding.send("remoteControlEditor.get", {{"slot", m_slot}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+				{
+					refuse(result.error);
+					return;
+				}
+				taken(result.value);
+			});
+	}
+
+	void RemoteControlEditorWindow::taken(const Json& state)
+	{
+		m_state = state;
+		// The editor shows the layouts that the plug-in has saved, or its factory layouts until it has none.
+		m_layouts = state.at("layouts").empty() ? state.at("factory") : state.at("layouts");
+		m_original = m_layouts;
+		const Json& hardware = state.at("hardware");
+		const bool known = std::any_of(m_layouts.begin(), m_layouts.end(),
+			[this](const Json& layout) { return layout.at("hardware") == m_hardware; });
+		if (!known && !hardware.empty())
+			m_hardware = hardware.at(0).at("id").get<std::string>();
+		showToolbar();
+		showCells();
+		showInspector();
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::changed(const engine::Event& event)
+	{
+		// Another client saved layouts: unless the editor has changes of its own that the layouts would replace, it
+		// shows them. Its own Apply answers what it saved.
+		if (!loaded() || event.data.value("plugin", std::string()) != m_state.value("plugin", std::string()))
+			return;
+		if (event.data.value("layouts", Json::array()) == m_layouts || m_layouts != m_original)
+			return;
+		request();
+	}
+
+	void RemoteControlEditorWindow::showToolbar()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		if (Rml::Element* name = root->QuerySelector("#remote-plugin"))
+			name->SetInnerRML(encode(m_state.value("name", std::string())));
+		if (Rml::Element* layouts = root->QuerySelector("#remote-layouts"))
+		{
+			std::string rml;
+			// The hardware types' names are the engine's, not the string table's.
+			for (const Json& hardware : m_state.value("hardware", Json::array()))
+				rml += option(hardware.at("id").get<std::string>(), hardware.at("name").get<std::string>(),
+					hardware.at("id").get<std::string>() == m_hardware, true);
+			layouts->SetInnerRML(rml);
+		}
+	}
+
+	void RemoteControlEditorWindow::showCells()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* cells = root != nullptr ? root->QuerySelector("#remote-cells") : nullptr;
+		if (cells == nullptr)
+			return;
+		std::string rml;
+		const Json* shown = page() != nullptr ? &page()->at("cells") : nullptr;
+		for (size_t index = 0; shown != nullptr && index < shown->size(); ++index)
+		{
+			const Json& each = shown->at(index);
+			rml += R"rml(<div class="remote-cell list-item)rml" +
+				std::string(static_cast<int>(index) == m_cell ? " selected" : "") + R"rml(" cell=")rml" +
+				std::to_string(index) + R"rml(" data-i18n-user=""><span class="remote-cell-label">)rml" +
+				encode(each.at("label").at("long").get<std::string>()) +
+				R"rml(</span><span class="remote-cell-parameter">)rml" +
+				encode(parameterName(each.at("knob").at("parameter"))) + "</span></div>";
+		}
+		cells->SetInnerRML(rml);
+		const Json* layout = working();
+		const auto pages = static_cast<int>(layout != nullptr ? layout->at("pages").size() : 0);
+		if (Rml::Element* number = root->QuerySelector("#remote-page"))
+			number->SetInnerRML(m_strings.text(
+				"remoteControlEditor.page", {{"page", std::to_string(m_page + 1)}, {"pages", std::to_string(pages)}}));
+		if (Rml::Element* previous = root->QuerySelector("#remote-page-previous"))
+		{
+			if (m_page > 0)
+				previous->RemoveAttribute("disabled");
+			else
+				previous->SetAttribute("disabled", "");
+		}
+		if (Rml::Element* next = root->QuerySelector("#remote-page-next"))
+		{
+			if (layout != nullptr && m_page + 1 < pages)
+				next->RemoveAttribute("disabled");
+			else
+				next->SetAttribute("disabled", "");
+		}
+	}
+
+	void RemoteControlEditorWindow::showInspector()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* inspector = root != nullptr ? root->QuerySelector("#remote-inspector") : nullptr;
+		if (inspector == nullptr)
+			return;
+		const Json* shown = cell();
+		if (shown == nullptr)
+		{
+			inspector->SetInnerRML(std::string());
+			return;
+		}
+		const Json& label = shown->at("label");
+		const Json& knob = shown->at("knob");
+		std::string rml = R"rml(<div class="remote-inspector-section">)rml";
+		for (const Label& each : g_labels)
+			rml += R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" )rml" +
+				std::string(each.attribute) + R"rml(></label><input type="text" id="remote-label-)rml" + each.which +
+				R"rml(" maxlength=")rml" + std::to_string(each.characters) + R"rml(" value=")rml" +
+				encode(label.at(each.which).get<std::string>()) + R"rml("/></div>)rml";
+		rml +=
+			R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.parameter"></label><select id="remote-knob-parameter">)rml" +
+			parameterOptions(knob.at("parameter")) + "</select></div>";
+		rml +=
+			R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.controlType"></label><select id="remote-knob-type">)rml" +
+			typeOptions(true, knob.at("type").get<std::string>()) + "</select></div>";
+		rml += R"rml(<div class="remote-inspector-checks">)rml" +
+			check(R"rml(id="remote-knob-invert")rml", knob.at("invert").get<bool>(),
+				R"rml(data-i18n="remoteControlEditor.invert")rml") +
+			check(R"rml(id="remote-knob-hide")rml", knob.at("hideWhenInactive").get<bool>(),
+				R"rml(data-i18n="remoteControlEditor.hideWhenInactive")rml") +
+			"</div></div>";
+		rml +=
+			R"rml(<div class="remote-inspector-section"><div class="remote-inspector-head" data-i18n="remoteControlEditor.switches"></div><div id="remote-switches">)rml";
+		const Json& switches = shown->at("switches");
+		for (size_t index = 0; index < switches.size(); ++index)
+		{
+			const Json& each = switches.at(index);
+			rml += R"rml(<div class="remote-switch" switch=")rml" + std::to_string(index) + R"rml(">)rml" +
+				R"rml(<div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.parameter"></label>)rml" +
+				"<select class=\"remote-switch-parameter\">" + parameterOptions(each.at("parameter")) + "</select>" +
+				R"rml(</div><div class="remote-inspector-row"><label class="remote-inspector-label" data-i18n="remoteControlEditor.controlType"></label>)rml" +
+				"<select class=\"remote-switch-type\">" + typeOptions(false, each.at("type").get<std::string>()) +
+				"</select></div>" + R"rml(<div class="remote-inspector-checks">)rml" +
+				check(R"rml(class="remote-switch-invert")rml", each.at("invert").get<bool>(),
+					R"rml(data-i18n="remoteControlEditor.invert")rml") +
+				check(R"rml(class="remote-switch-hide")rml", each.at("hideWhenInactive").get<bool>(),
+					R"rml(data-i18n="remoteControlEditor.hideWhenInactive")rml") +
+				"</div></div>";
+		}
+		rml += "</div></div>";
+		inspector->SetInnerRML(rml);
+		localize(*inspector, m_strings);
+	}
+
+	void RemoteControlEditorWindow::showActions()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		const bool dirty = loaded() && m_layouts != m_original;
+		const std::pair<const char*, bool> actions[] = {
+			{"#remote-apply", dirty}, {"#remote-factory", loaded()}, {"#remote-remove", loaded()}};
+		for (const auto& [selector, enabled] : actions)
+			if (Rml::Element* action = root->QuerySelector(selector))
+			{
+				if (enabled)
+					action->RemoveAttribute("disabled");
+				else
+					action->SetAttribute("disabled", "");
+			}
+		if (Rml::Element* layouts = root->QuerySelector("#remote-layouts"))
+		{
+			if (loaded())
+				layouts->RemoveAttribute("disabled");
+			else
+				layouts->SetAttribute("disabled", "");
+		}
+	}
+
+	void RemoteControlEditorWindow::showStatus(const Help& help)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* status = root != nullptr ? root->QuerySelector("#remote-status") : nullptr;
+		if (status == nullptr)
+			return;
+		// A refused Apply's message stays until the user acts on the window again: the help of the next element under
+		// the mouse would replace it at once.
+		if (!m_error.empty())
+			return;
+		// The help of every window comes here: only the elements of this one show.
+		Rml::Context* context = root->GetContext();
+		const Rml::Element* hovered = context != nullptr ? context->GetHoverElement() : nullptr;
+		if (hovered == nullptr || hovered->GetOwnerDocument() != root->GetOwnerDocument())
+			return;
+		status->SetInnerRML(encode(help.description.empty() ? help.name : help.description));
+	}
+
+	void RemoteControlEditorWindow::showError(const std::string& message)
+	{
+		m_error = message;
+		if (Rml::Element* root = m_root.get())
+			if (Rml::Element* status = root->QuerySelector("#remote-status"))
+				status->SetInnerRML(encode(message));
+	}
+
+	void RemoteControlEditorWindow::dismissError()
+	{
+		if (m_error.empty())
+			return;
+		m_error.clear();
+		if (Rml::Element* root = m_root.get())
+			if (Rml::Element* status = root->QuerySelector("#remote-status"))
+				status->SetInnerRML(std::string());
+	}
+
+	void RemoteControlEditorWindow::refuse(const std::string& message)
+	{
+		m_layouts = Json();
+		m_original = Json();
+		if (Rml::Element* root = m_root.get())
+		{
+			if (Rml::Element* cells = root->QuerySelector("#remote-cells"))
+				cells->SetInnerRML(std::string());
+			if (Rml::Element* inspector = root->QuerySelector("#remote-inspector"))
+				inspector->SetInnerRML(std::string());
+		}
+		showError(message);
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::failed(const std::string& message)
+	{
+		// A refused set, such as one for a slot that went or a parameter that went away, keeps the copy and the changes
+		// in it, and Apply on: only a refused get leaves nothing to show.
+		showError(message);
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::select(int chosen)
+	{
+		const Json* cells = page() != nullptr ? &page()->at("cells") : nullptr;
+		if (cells == nullptr || chosen < 0 || static_cast<size_t>(chosen) >= cells->size())
+			return;
+		m_cell = chosen;
+		// Only the cells' states change, and the inspector, which is outside the cell that was clicked.
+		if (Rml::Element* root = m_root.get())
+			if (Rml::Element* container = root->QuerySelector("#remote-cells"))
+			{
+				Rml::ElementList list;
+				container->QuerySelectorAll(list, ".remote-cell");
+				for (Rml::Element* each : list)
+					each->SetClass("selected", each->GetAttribute<int>("cell", -1) == m_cell);
+			}
+		showInspector();
+	}
+
+	void RemoteControlEditorWindow::editLabel(const std::string& which, Rml::Element& field)
+	{
+		Json* shown = cell();
+		const Label* label = nullptr;
+		for (const Label& each : g_labels)
+			if (which == each.which)
+				label = &each;
+		if (shown == nullptr || label == nullptr)
+			return;
+		shown->at("label")[label->which] = clipped(field.GetAttribute<Rml::String>("value", ""), label->characters);
+		++m_edits;
+		if (std::string(label->which) == "long")
+			if (Rml::Element* root = m_root.get())
+				if (Rml::Element* element = root->QuerySelector(
+						"#remote-cells .remote-cell[cell=" + std::to_string(m_cell) + "] .remote-cell-label"))
+					element->SetInnerRML(encode(shown->at("label").at("long").get<std::string>()));
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::editControl(Rml::Element& target, const std::string& value)
+	{
+		Json* shown = cell();
+		if (shown == nullptr)
+			return;
+		// A switch's controls are in its row; the knob's are the inspector's own.
+		Json* control = &shown->at("knob");
+		const Rml::Element* row = target.Closest(".remote-switch");
+		if (row != nullptr)
+		{
+			control = switched(static_cast<size_t>(row->GetAttribute<int>("switch", 0)));
+			if (control == nullptr)
+				return;
+		}
+		const bool parameter =
+			target.IsClassSet("remote-switch-parameter") || target.GetId() == "remote-knob-parameter";
+		const bool type = target.IsClassSet("remote-switch-type") || target.GetId() == "remote-knob-type";
+		if (parameter)
+		{
+			if (value.empty())
+				control->at("parameter") = nullptr;
+			else
+				control->at("parameter") = static_cast<uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+			if (row == nullptr)
+				if (Rml::Element* root = m_root.get())
+					if (Rml::Element* element = root->QuerySelector(
+							"#remote-cells .remote-cell[cell=" + std::to_string(m_cell) + "] .remote-cell-parameter"))
+						element->SetInnerRML(encode(parameterName(control->at("parameter"))));
+		}
+		else if (type)
+		{
+			control->at("type") = value;
+		}
+		else if (target.IsClassSet("remote-switch-invert") || target.GetId() == "remote-knob-invert")
+		{
+			control->at("invert") = target.HasAttribute("checked");
+		}
+		else if (target.IsClassSet("remote-switch-hide") || target.GetId() == "remote-knob-hide")
+		{
+			control->at("hideWhenInactive") = target.HasAttribute("checked");
+		}
+		++m_edits;
+		showActions();
+	}
+
+	void RemoteControlEditorWindow::ProcessEvent(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr)
+			return;
+		if (event.GetId() == Rml::EventId::Click || event.GetId() == Rml::EventId::Change)
+			dismissError();
+		switch (event.GetId())
+		{
+		case Rml::EventId::Click:
+		{
+			if (const Rml::Element* chosen =
+					target->IsClassSet("remote-cell") ? target : target->Closest(".remote-cell");
+				chosen != nullptr)
+			{
+				select(chosen->GetAttribute<int>("cell", -1));
+				return;
+			}
+			const std::string id = target->GetId();
+			if (id == "remote-page-previous" || id == "remote-page-next")
+			{
+				const Json* layout = working();
+				if (layout == nullptr)
+					return;
+				const auto pages = static_cast<int>(layout->at("pages").size());
+				m_page = std::clamp(m_page + (id == "remote-page-next" ? 1 : -1), 0, std::max(pages - 1, 0));
+				m_cell = 0;
+				showCells();
+				showInspector();
+				return;
+			}
+			if (!loaded() || target->HasAttribute("disabled"))
+				return;
+			if (id == "remote-apply")
+			{
+				// Apply Current Layout (p. 1084): the copy of the layouts goes to the engine, which saves it. Changes
+				// that the user makes while the answer is on its way stay: the answer would replace them.
+				const uint64_t edits = m_edits;
+				const Json sent = m_layouts;
+				m_binding.send("remoteControlEditor.set", {{"slot", m_slot}, {"layouts", sent}},
+					[this, alive = std::weak_ptr<bool>(m_alive), edits, sent](const engine::Result& result)
+					{
+						if (alive.expired())
+							return;
+						if (!result.ok())
+						{
+							failed(result.error);
+							return;
+						}
+						// What the engine saved is what the editor sent, also when the user changed more since.
+						m_original = sent;
+						if (edits != m_edits)
+						{
+							showActions();
+							return;
+						}
+						taken(result.value);
+					});
+				return;
+			}
+			if (id == "remote-factory")
+			{
+				// Get Default Factory Layout (p. 1084): the factory layout of the hardware type that the editor
+				// shows, which Apply saves.
+				Json* layout = working();
+				if (layout == nullptr)
+					return;
+				for (const Json& factory : m_state.value("factory", Json::array()))
+					if (factory.at("hardware") == m_hardware)
+						*layout = factory;
+				++m_edits;
+				m_page = 0;
+				m_cell = 0;
+				showCells();
+				showInspector();
+				showActions();
+				return;
+			}
+			if (id == "remote-remove")
+			{
+				// Remove All Assignments: no cell of the layout assigns a parameter, and the labels stay.
+				if (Json* layout = working())
+					for (Json& each : layout->at("pages"))
+						for (Json& every : each.at("cells"))
+						{
+							every.at("knob").at("parameter") = nullptr;
+							for (Json& control : every.at("switches"))
+								control.at("parameter") = nullptr;
+						}
+				++m_edits;
+				showCells();
+				showInspector();
+				showActions();
+			}
+			return;
+		}
+		case Rml::EventId::Change:
+		{
+			const auto value = event.GetParameter<Rml::String>("value", "");
+			const std::string id = target->GetId();
+			if (id == "remote-layouts")
+			{
+				if (value == m_hardware || !loaded())
+					return;
+				if (std::none_of(m_layouts.begin(), m_layouts.end(),
+						[&value](const Json& layout) { return layout.at("hardware") == value; }))
+					return;
+				m_hardware = value;
+				m_page = 0;
+				m_cell = 0;
+				showCells();
+				showInspector();
+				return;
+			}
+			if (!loaded())
+				return;
+			for (const Label& each : g_labels)
+				if (id == std::string("remote-label-") + each.which)
+				{
+					editLabel(each.which, *target);
+					return;
+				}
+			editControl(*target, value);
+			return;
+		}
+		default:
+			return;
+		}
+	}
+
+	Json* RemoteControlEditorWindow::working()
+	{
+		if (!loaded())
+			return nullptr;
+		for (Json& layout : m_layouts)
+			if (layout.at("hardware") == m_hardware)
+				return &layout;
+		return nullptr;
+	}
+
+	Json* RemoteControlEditorWindow::page()
+	{
+		Json* layout = working();
+		if (layout == nullptr || layout->at("pages").empty())
+			return nullptr;
+		m_page = std::clamp(m_page, 0, static_cast<int>(layout->at("pages").size()) - 1);
+		return &layout->at("pages").at(static_cast<size_t>(m_page));
+	}
+
+	Json* RemoteControlEditorWindow::cell()
+	{
+		Json* shown = page();
+		if (shown == nullptr || shown->at("cells").empty())
+			return nullptr;
+		m_cell = std::clamp(m_cell, 0, static_cast<int>(shown->at("cells").size()) - 1);
+		return &shown->at("cells").at(static_cast<size_t>(m_cell));
+	}
+
+	Json* RemoteControlEditorWindow::switched(size_t index)
+	{
+		Json* shown = cell();
+		if (shown == nullptr || index >= shown->at("switches").size())
+			return nullptr;
+		return &shown->at("switches").at(index);
+	}
+
+	std::string RemoteControlEditorWindow::parameterName(const Json& parameter) const
+	{
+		if (parameter.is_null())
+			return {};
+		for (const Json& each : m_state.value("parameters", Json::array()))
+			if (each.at("id") == parameter)
+				return each.at("name").get<std::string>();
+		// A parameter that the plug-in doesn't have now, such as a hidden one, keeps its assignment.
+		return m_strings.text("remoteControlEditor.missingParameter");
+	}
+
+	std::string RemoteControlEditorWindow::parameterOptions(const Json& selected) const
+	{
+		std::string rml =
+			option(std::string(), m_strings.text("remoteControlEditor.noParameter"), selected.is_null(), false);
+		bool listed = false;
+		for (const Json& parameter : m_state.value("parameters", Json::array()))
+		{
+			rml += option(std::to_string(parameter.at("id").get<uint32_t>()), parameter.at("name").get<std::string>(),
+				parameter.at("id") == selected, true);
+			listed = listed || parameter.at("id") == selected;
+		}
+		// A parameter that the plug-in doesn't have now, such as a hidden one or one of a plug-in that isn't loaded,
+		// keeps its assignment: without an option of its own the drop-down lists would select None and the cell would
+		// lose it.
+		if (!selected.is_null() && !listed)
+			rml += option(std::to_string(selected.get<uint32_t>()),
+				m_strings.text("remoteControlEditor.missingParameter"), true, false);
+		return rml;
+	}
+
+	std::string RemoteControlEditorWindow::typeOptions(bool knob, const std::string& selected) const
+	{
+		std::string rml;
+		const auto add = [this, &rml, &selected](const ControlType& type)
+		{ rml += option(type.id, m_strings.text(type.stringId), selected == type.id, false); };
+		if (knob)
+			for (const ControlType& type : g_knobTypes)
+				add(type);
+		else
+			for (const ControlType& type : g_switchTypes)
+				add(type);
+		return rml;
+	}
+}
