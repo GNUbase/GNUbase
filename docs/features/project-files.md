@@ -51,6 +51,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   files keep what the project's file, a project file in the project folder or an auto save in its `Auto Saves` refers to
   (`filesReferredBy`). The deletion also keeps what those in the folder that the freeze file belongs to refer to, such
   as the original's after Save As into another folder.
+- **A failed save keeps the old file.** The project is written into `<file>.saving` next to it, flushed to the disk and
+  only then renamed over the file (`files::replaceDurably`, which `files::writeAtomically` uses too), so that a power
+  loss or a system crash leaves the old project or the new one (#3287). If writing, closing or flushing fails, as on a
+  full disk or a network drive, the save fails and the project stays modified. Tempo track files and ADM exports are
+  replaced the same way, and mixdown and video exports that overwrite files flush theirs before they replace the first.
 - **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
   locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
   into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a

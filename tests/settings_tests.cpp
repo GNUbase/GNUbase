@@ -230,6 +230,34 @@ TEST_CASE("files are written atomically: a failed write leaves the old file as i
 	CHECK_FALSE(files::readFile(dir.path() / "missing.json").has_value());
 }
 
+TEST_CASE("a file is replaced only by one that reached the disk", "[unit]")
+{
+	const TempDir dir;
+	const fs::path file = dir.path() / "song.txt";
+	const fs::path temporary = dir.path() / "song.txt.saving";
+	writeText(file, "old");
+	CHECK_THROWS_AS(files::replaceDurably(temporary, file), std::system_error); // no temporary file
+	CHECK(readText(file) == "old");
+
+	writeText(temporary, "new");
+	files::replaceDurably(temporary, file);
+	CHECK(readText(file) == "new");
+	CHECK_FALSE(fs::exists(temporary));
+
+	// A temporary file that can be renamed but not flushed (#3287).
+#if defined(_WIN32)
+	writeText(temporary, "unflushed");
+	fs::permissions(temporary, fs::perms::owner_write, fs::perm_options::remove); // flushing needs write access
+	CHECK_THROWS_AS(files::replaceDurably(temporary, file), std::system_error);
+	fs::permissions(temporary, fs::perms::owner_write, fs::perm_options::add); // so that the folder can go
+	CHECK(readText(file) == "new");
+#elif defined(__linux__)
+	fs::create_symlink("/dev/null", temporary); // fsync refuses it
+	CHECK_THROWS_AS(files::replaceDurably(temporary, file), std::system_error);
+	CHECK(readText(file) == "new");
+#endif
+}
+
 TEST_CASE("an atomic write through a symbolic link replaces the file it points to and keeps the link", "[unit]")
 {
 	const TempDir dir;
