@@ -5,11 +5,11 @@ exposes it to RML, Lua and C++; the script console, the tempo, signature and bar
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
 dialog, the preferences and key commands dialogs, the mixer's strips, snapshot controls and channel settings window, the
-Audio Connections dialog, the track controls settings dialog, the track list, the chord pads, the sampler and drum
-machine panels, the pattern editor, the history panel, the meter display and the project window's File, Edit, Media,
-Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
-the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the
-Tap Tempo message. The rest of the UI follows in later slices of #52.
+Audio Connections dialog, the track controls settings dialog, the track list, the inspector, the chord pads, the sampler
+and drum machine panels, the pattern editor, the history panel, the meter display and the project window's File, Edit,
+Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips'
+titles, the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu
+and the Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -250,9 +250,24 @@ Tap Tempo message. The rest of the UI follows in later slices of #52.
   shows `mixer.silence`, and the frequency value fields take `mixer.unitHz`. `tests/mixerwindow_tests.cpp` audits the
   mixer window's toolbar, audio, MIDI, VCA and bus strips with every section shown, its menus and pop-up menus, and the
   Visibility, Zones, History and Snapshots tabs in pseudo mode; `tests/channelsettings_tests.cpp` audits the channel
-  settings window, its layout pane and Functions menu in pseudo mode. The inspector's own calls to
-  `channelstrip::choices` and the drum sound Output choices (`ui::soundOutputChoices`) stay as they are for the later
-  slices of their surfaces.
+  settings window, its layout pane and Functions menu in pseudo mode. The drum sound Output choices
+  (`ui::soundOutputChoices`) stay as they are for the later slices of their surfaces.
+- **Inspector.** The inspector (`resources/ui/project.rml`'s panel, which `src/ui/inspector.cpp` builds) takes its
+  sections' labels and headers, the rows' labels, the tooltips, the buttons' letters and its menus from the table
+  (`inspector.section.*` and `inspector.*`); the Basics switches keep the track list's control tooltips and letters
+  (`trackControls.control.*` and `trackControls.*Short`), and the channel strip's Pre, Equalizer and Strip sections
+  reuse the mixer's entries, with a band's own titles naming its number (`inspector.eqBandOn` and the siblings).
+  Messages with a number, such as a quick control's slot, a layer's channel or an equalizer band, come from the table
+  with the number as an argument. A value field's readout is a number with its unit as the engine gives the unit, so
+  the sections' value fields are user data (`data-i18n-user`), as are a panner view's speaker buttons, which name the
+  speakers of the destination's format. The choices a section's drop-down lists offer come from the table too, with
+  buses', channels', devices', patches', articulation maps', effects' and color set entries' names marked as user data
+  option by option, so that the fixed entries such as 'No Bus', 'Not Connected', 'No Map', 'No Parameter' and 'Track
+  Output' stay audited; the inspector's calls to `channelstrip::choices`, `outputChoices`, `inputChoices` and
+  `addSideChainChoices` take the table. The arranger modes and the jump mode's choices reuse the arranger editor's
+  entries, and the panning and layer steps are named `undo.panInSurround` and `undo.changeLayerFilter`.
+  `tests/inspector_tests.cpp` audits the sections of a track of every kind in pseudo mode, with every section shown
+  and expanded and with the send, expression, retrospective and quick controls menus open.
 - **Track controls settings.** The Track Controls Settings dialog takes its title, track types, labels, buttons,
   drop-down entries, preset names list and Lua-built control names and group numbers from the table (`trackControls.*`,
   `addTrack.type*` and `common.*`), and the control tooltips and shortcut letters of the track list and the dialog's

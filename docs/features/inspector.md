@@ -531,3 +531,10 @@ The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an aud
 Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
 solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
 track.
+
+The pseudo-mode audit in `tests/inspector_tests.cpp` opens the inspector on a track of every kind: an audio track that
+plays into a 5.1 output bus, has two versions and sends to an effect channel, a MIDI track, a layered instrument, and
+the chord, arranger and signature tracks. It shows every section in Set up Sections, expands each one, and checks that
+no visible text, tooltip, drop-down list's fixed entry or menu item is untranslated: the sections and their rows, the
+channel strip's bands and dynamics, the sends' rows, the note expression list, the quick controls, the arranger's
+lists, and the menus for the sends, the expression functions, retrospective recording and the quick controls.
