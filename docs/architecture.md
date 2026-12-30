@@ -85,7 +85,7 @@ flowchart TD
 | Engine clock | Posts the check for a due auto save every 30 seconds (`Clock` in `src/engine/clock.h`, whose time tests move forward) | Only posts commands |
 | Audio thread | The device callback, one processing cycle at a time | Real-time rules |
 | Audio workers | Track chains in parallel (#212) | Real-time rules, real-time priority |
-| Prefetch threads | Audio tracks' pre-fader inserts without live input, ahead of the device in blocks of its size ([features/prefetch.md](features/prefetch.md), #1866) | Real-time rules, real-time priority below the audio workers |
+| Prefetch threads | Chains of tracks, groups, effect channels and output busses that no live input reaches, ahead of the device in blocks of its size ([features/prefetch.md](features/prefetch.md), #1866) | Real-time rules, real-time priority below the audio workers |
 | Disk threads | Streaming audio files in and recordings out (#17) | Work ahead of the audio thread |
 | Plugin control | Reads the replies and notifications of one host process and watches the process; main-thread calls to its plugins (loading, state, presets, editors, [plugin-api.md](plugin-api.md#threading-rules)) wait for their replies with a timeout | One per host process connection |
 | Plugin jobs | Everything that waits for a plugin host: starting host processes, creating, activating and moving plugins, states, fetching what plugins' notifications changed (`HostManager::run`) | One, so jobs run in order; host processes are started only here, since on Linux a host ends with the thread that started it |
@@ -187,7 +187,10 @@ plugin slots gets the same nodes before its own, which stays the last one (#2911
 - The **audio engine** (`src/engine/audio`) plays the project through an audio device (`audio::AudioCallback` in `src/platform/audio`). After every command that changes the project it compiles a new graph for the device's sample rate and block size. Once per block it copies the device inputs into the input busses, processes the graph and copies the output busses to the device outputs. Busses use device ports by name ([features/busses.md](features/busses.md)).
 - The **dummy device** (`audio::DummyDevice`, backend `dummy`) has no hardware. Its input is silent, a built-in generator or a loopback of its outputs, its output and MIDI output are captured into memory allocated up front, and MIDI is injected at frame positions. It reports the latencies it is given, and monitors directly. It runs offline (`audio.render`: blocks on the calling thread as fast as possible) or in simulated real time (`audio.start`, `audio.stop`: its own thread processes one block per block duration). Both modes produce the same samples, because the output depends only on the project, the input and the block size. `audio.capture` reads what it captured.
 
-Time is kept in samples and in musical time (PPQ ticks), with tempo and time signature maps (#13). The inserts of audio tracks that are not monitored live can be processed ahead of the device on lower-priority threads ([features/prefetch.md](features/prefetch.md), #1866); [anticipative-processing.md](anticipative-processing.md) describes how this goes on (#23).
+Time is kept in samples and in musical time (PPQ ticks), with tempo and time signature maps (#13). Chains of audio and
+instrument tracks, groups, effect channels and output busses that no live input reaches can be processed ahead of the
+device on lower-priority threads ([features/prefetch.md](features/prefetch.md), #1866);
+[anticipative-processing.md](anticipative-processing.md) describes how this goes on (#23).
 
 ## Audio devices
 
