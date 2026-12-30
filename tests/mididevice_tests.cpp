@@ -1365,6 +1365,40 @@ TEST_CASE("the ALSA sequencer backend sends messages due at the same time in the
 	CHECK(received.back().second >= far - g_ms);
 }
 
+// A port may go between the listing and the connection, and another client may hold it for itself.
+TEST_CASE("the ALSA sequencer backend goes on after an input that can't be connected", "[integration]")
+{
+	needSequencer();
+	const std::unique_ptr<Backend> backend = makeAlsaSeqBackend();
+	const std::string name = "GNUbase test exclusive";
+	const std::string id = name + ":" + name;
+	const SeqLoopback loopback(name.c_str());
+	REQUIRE(eventually([&] { return hasPort(*backend, name); }));
+
+	snd_seq_t* seq = nullptr;
+	REQUIRE(snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, 0) >= 0);
+	const std::unique_ptr<snd_seq_t, decltype(&snd_seq_close)> owner(seq, &snd_seq_close);
+	const int port = snd_seq_create_simple_port(
+		seq, "holder", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_NO_EXPORT, SND_SEQ_PORT_TYPE_APPLICATION);
+	REQUIRE(port >= 0);
+	const snd_seq_addr_t source = loopback.address();
+	const snd_seq_addr_t holder{static_cast<unsigned char>(snd_seq_client_id(seq)), static_cast<unsigned char>(port)};
+	snd_seq_port_subscribe_t* held = nullptr;
+	snd_seq_port_subscribe_alloca(&held);
+	snd_seq_port_subscribe_set_sender(held, &source);
+	snd_seq_port_subscribe_set_dest(held, &holder);
+	snd_seq_port_subscribe_set_exclusive(held, 1);
+	REQUIRE(snd_seq_subscribe_port(seq, held) >= 0);
+
+	Inbox inbox;
+	CHECK_THROWS_AS(backend->openInput(id, inbox.receiver()), std::runtime_error);
+	REQUIRE(snd_seq_unsubscribe_port(seq, held) >= 0);
+	const auto input = backend->openInput(id, inbox.receiver());
+	const auto output = backend->openOutput(id);
+	output->send(noteOn(60), hostTime());
+	CHECK(inbox.waitFor(1));
+}
+
 // Sequencer clients send 14-bit controllers and RPN and NRPN changes as single events, which stand for two or four
 // control changes (#403).
 TEST_CASE("the ALSA sequencer backend receives 14-bit controllers and RPN and NRPN changes as control changes",
