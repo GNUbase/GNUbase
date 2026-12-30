@@ -324,8 +324,10 @@ TEST_CASE(
 	test::UiApp& app = window.app;
 	window.scan();
 	// The panel opens with an extension on the first event, which is then removed so that both are without one.
+	const size_t before = window.steps();
 	window.display.select({window.events[0]});
 	window.choose("[extension]");
+	REQUIRE(app.waitUntil([&] { return window.steps() == before + 2; })); // and the edit in its editor
 	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]); }));
 	window.choose("[command='audio.removeExtension']");
 	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
