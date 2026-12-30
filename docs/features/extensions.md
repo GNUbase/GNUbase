@@ -148,8 +148,8 @@ why in a dialog.
   playback control that an editor asks for, which starts, locates, cycles and stops the transport, also with a range
   that starts before the project.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add
-  Event, Remove Event and Open in Separate Window, the question after a drag, and the clip whose editor it opens for
-  several selected events.
+  Event, Remove Event and Open in Separate Window, Add Event giving the extension to an event clicked while another
+  one's job runs, the question after a drag, and the clip whose editor it opens for several selected events.
 - `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
 
 ## Not yet

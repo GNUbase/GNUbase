@@ -317,6 +317,30 @@ TEST_CASE("the Extension panel opens no editor until every selected event has it
 	CHECK(opened());
 }
 
+TEST_CASE(
+	"the Extension panel's Add Event gives the extension to an event clicked while another one's job runs", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	// The panel opens with an extension on the first event, which is then removed so that both are without one.
+	window.display.select({window.events[0]});
+	window.choose("[extension]");
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]); }));
+	window.choose("[command='audio.removeExtension']");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
+	window.click(".extension-toolbar button[control=addEvent]");
+	{
+		test::HeldJob held(app.engine(), "clip.process");
+		window.display.select({window.events[1]});
+		REQUIRE(app.waitUntil([&] { return held.held(); }));
+		window.display.select({window.events[0]});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(held.release());
+	}
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]) && window.marked(window.events[1]); }));
+}
+
 TEST_CASE("the Extension panel shows the selected event's editor, in the lower zone or a window", "[ui]")
 {
 	Window window;

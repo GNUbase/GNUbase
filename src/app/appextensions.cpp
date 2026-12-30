@@ -172,9 +172,12 @@ namespace gnubase::app
 				clip = audio->at("clip").get<uint64_t>();
 		m_wantedExtension = clip;
 		m_wantedExtensionEvent = event;
-		if (m_eventDisplay)
-			m_extensionEvents = m_eventDisplay->selection();
-		m_extensionTracks = m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
+		if (m_extensionPanel.expired())
+		{
+			if (m_eventDisplay)
+				m_extensionEvents = m_eventDisplay->selection();
+			m_extensionTracks = m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
+		}
 		m_extensionAnswers = 0; // the next step looks for it
 		showExtensionPanel();
 	}
