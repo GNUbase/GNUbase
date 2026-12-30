@@ -528,6 +528,9 @@ namespace gnubase::app
 		void insertMedia(const std::vector<ui::MediaItem>& items);
 		void dropMedia(const std::vector<ui::MediaItem>& items, float x, float y);
 		void addMediaPlugin(const ui::MediaItem& item);
+		// The dialog with the attributes of media files (resources/ui/media-attributes.rml), for those the rack
+		// selected: the files, the values they share and the names of those they don't. The dialog reads the
+		// user's own attributes, with their types, from the library itself.
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
@@ -665,12 +668,25 @@ namespace gnubase::app
 			std::vector<uint64_t> events;
 			std::vector<uint64_t> clips;
 			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+			// A selection range's clip frames for each event it touches, by event id (reference manual p. 575).
+			std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
 
 			bool operator==(const ProcessTarget& other) const
 			{
-				return std::tie(events, clips, range) == std::tie(other.events, other.clips, other.range);
+				return std::tie(events, clips, range, sections) ==
+					std::tie(other.events, other.clips, other.range, other.sections);
 			}
 		};
+		// The project window's range sections as processTarget worked them out last, by the project answer and the
+		// selection range: the main menu asks for them for each of its items in every frame.
+		struct RangeSections
+		{
+			bool valid = false;
+			uint64_t answers = 0;
+			ui::RangeSelection range;
+			std::map<uint64_t, std::pair<int64_t, int64_t>> sections;
+		};
+		RangeSections m_rangeSections;
 		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);
 		// The target's clips in the event display's project, each once.
 		std::vector<const engine::Json*> processClips(const ProcessTarget& target) const;

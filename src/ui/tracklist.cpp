@@ -1152,10 +1152,9 @@ namespace gnubase::ui
 				if (colorSettings(values))
 					showState();
 			}));
-		for (const std::pair<const char*, bool*>& setting :
-			{std::make_pair("ui.removeTracksWarning", &m_warnBeforeRemoving),
-				std::make_pair("ui.upDownSelectsTracksOnly", &m_upDownTracksOnly),
-				std::make_pair("ui.showVersionName", &m_showVersionName)})
+		for (const std::pair<const char*, bool*>& setting : {std::pair{"ui.removeTracksWarning", &m_warnBeforeRemoving},
+				 std::pair{"ui.upDownSelectsTracksOnly", &m_upDownTracksOnly},
+				 std::pair{"ui.showVersionName", &m_showVersionName}})
 			m_binding.send("settings.get", {{"key", setting.first}},
 				[value = setting.second, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
@@ -4102,9 +4101,8 @@ namespace gnubase::ui
 			const bool selection = target.contains("events") || target.contains("start");
 			if (Rml::Element* title = dialog->GetElementById("render-settings-title"); title != nullptr && selection)
 				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("render.selectionTitle")));
-			for (const auto& [row, removed] :
-				{std::make_pair("render-source-row", selection), std::make_pair("render-hide-row", selection),
-					std::make_pair("render-source-events-row", !selection)})
+			for (const auto& [row, removed] : {std::pair{"render-source-row", selection},
+					 std::pair{"render-hide-row", selection}, std::pair{"render-source-events-row", !selection}})
 				if (Rml::Element* found = dialog->GetElementById(row); found != nullptr && removed)
 					found->GetParentNode()->RemoveChild(found);
 			if (Rml::Element* hide = dialog->GetElementById("render-hide");

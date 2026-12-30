@@ -2,10 +2,13 @@
 -- A dialog owns one analysis job. Replacing it or closing the dialog cancels it; only its latest result is shown.
 -- Capture pool clips as whole-clip sources, or the selected project events with their optional editor range.
 function analysisSources(document)
-	local wanted, sources = {}, {}
+	local wanted, sources, sections = {}, {}, {}
 	local pool = tostring(document:GetAttribute("clips") or "")
 	for id in (pool ~= "" and pool or tostring(document:GetAttribute("events") or "")):gmatch("%d+") do
 		wanted[tonumber(id)] = true
+	end
+	for event, start, finish in tostring(document:GetAttribute("sections") or ""):gmatch("(%d+):(%d+):(%d+)") do
+		sections[tonumber(event)] = {tonumber(start), tonumber(finish)}
 	end
 	local project = gnubase.project.get()
 	local clips, media = {}, {}
@@ -24,6 +27,8 @@ function analysisSources(document)
 				event.name, event.media = clips[event.clip].name, clips[event.clip].media
 				event.channels, event.sampleRate = media[event.media].channels, media[event.media].sampleRate
 				event.tempo = clips[event.clip].warp.tempo
+				local section = sections[event.id]
+				if section then event.offset, event.length = section[1], section[2] - section[1] end
 				local start, finish = tonumber(document:GetAttribute("start")), tonumber(document:GetAttribute("end"))
 				if start and finish then event.offset, event.length = start, finish - start end
 				sources[#sources + 1] = event

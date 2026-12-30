@@ -20,7 +20,13 @@ Lua reaches the engine only through the engine API, like every other client.
   render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell, and
   those that arrived meanwhile before a command returns; a handler that fails is logged. So a command that a control
   sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
-  parent's `inner_rml` is replaced during an event until the next update.
+  parent's `inner_rml` is replaced during an event until the next update. `RemoveChild` destroys the element at once,
+  so a handler has to replace `inner_rml` to remove the control whose event it handles. The one exception is a
+  drop-down (`<select>`), which a handler of its change event may also remove with `RemoveChild` when the event comes
+  from an option chosen with a click or a key, from its value set by code, or from closing its list without a choice.
+  When the event comes from the drop-down's own update, which selects an option after the options changed, or from
+  adding or removing an option, `RemoveChild` isn't safe. A handler that can't tell where the event comes from
+  replaces `inner_rml`.
 - **UI automation.** `gnubase.ui` has the MCP UI tools as functions (`app::addUiFunctions`, `src/app/uitools.h`):
   `ui_click` is `gnubase.ui.click`, with the tool's arguments as a table and its result as a table, a screenshot as the
   PNG file's bytes. Both come from one list of tools, and the arguments are checked against the same schemas, so Lua and

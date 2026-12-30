@@ -177,6 +177,7 @@ namespace gnubase::ui
 		void sendProcess(const engine::Json& parameters);
 		void sendFromHitpoints(const engine::Json& parameters); // event.fromHitpoints, a failure in the message
 		void cancelQuestion();
+		void takeSharedCopies(const engine::Json& value, bool fromChange);
 
 		float dpRatio() const;
 		double displayWidth() const; // dp
@@ -277,6 +278,8 @@ namespace gnubase::ui
 		uint64_t m_processEpoch = 0; // invalidates answers after the view or project changed
 		uint64_t m_processJob = 0;
 		bool m_processPending = false;
+		std::string m_sharedCopies = "openOptionsDialog"; // editing.onProcessingSharedClips
+		bool m_sharedCopiesKnown = false;                 // settings.changed came before settings.get's answer
 		bool m_levelDb = false;
 		bool m_halfAxis = false;
 		std::map<int64_t, float> m_drawSamples;
