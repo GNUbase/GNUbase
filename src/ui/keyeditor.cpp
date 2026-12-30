@@ -1904,7 +1904,7 @@ namespace gnubase::ui
 				std::vector<std::string> order;
 				for (const char* type : engine::g_pointExpressionNames)
 					if (used.count(type) != 0)
-						order.push_back(type);
+						order.emplace_back(type);
 				for (const PluginExpression& each : m_pluginExpressions)
 					if (used.count(each.type) != 0)
 						order.push_back(each.type);
