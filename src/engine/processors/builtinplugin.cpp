@@ -227,7 +227,7 @@ namespace gnubase::engine::processors
 			return false;
 		info = plugin::AudioPortInfo{};
 		const bool main = !input || (index == 0 && mainInputCount() == 1);
-		info.id = 0;
+		info.id = index;
 		if (!input)
 			info.name = "Output";
 		else if (main)

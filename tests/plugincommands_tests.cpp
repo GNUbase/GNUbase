@@ -1447,3 +1447,79 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		CHECK(exportedPeak("gate-off") < 1e-4);
 	}
 }
+
+TEST_CASE("a built-in gate leaves its side-chain input off when the last source or switch is gone", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const gnubase::test::TempDir dir;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+
+	// A track that plays a constant sample level, long enough for every render below.
+	const auto addConstant = [&](const char* name, float level)
+	{
+		const TestTrack track = addTrack(client, "audio");
+		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.assign(48000, level);
+		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+		return track;
+	};
+
+	const TestTrack destination = addConstant("gate-plays", 0.5f); // above the gate's threshold
+	const TestTrack source = addConstant("gate-silent-source", 0.0f);
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	const ObjectId slot = insert(client, destination.channel, "builtin:gate");
+	gnubase::test::waitForPlugin(client, slot);
+	const auto setParameter = [&](uint32_t parameter, double value)
+	{
+		run(client, "parameter.set",
+			{{"channel", destination.channel}, {"target", pluginTarget(slot, parameter)}, {"value", value}});
+	};
+	setParameter(dsp::Gate::Threshold, -30.0);
+	setParameter(dsp::Gate::Range, -80.0);
+	setParameter(dsp::Gate::Attack, 0.1);
+	setParameter(dsp::Gate::Hold, 0.0);
+	setParameter(dsp::Gate::Release, 1.0);
+
+	run(client, "transport.play");
+	int64_t rendered = 0;
+	// Renders through the device and returns the peak of the last 10 ms it played.
+	const auto renderPeak = [&]()
+	{
+		run(client, "audio.render", {{"frames", 4800}});
+		rendered += 4800;
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", rendered - 480}, {"frames", 480}})
+				.at("samples")
+				.get<std::vector<float>>();
+		float peak = 0.0f;
+		for (const float sample : samples)
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+
+	// The main signal opens the gate while the side-chain input is off.
+	CHECK(renderPeak() > 0.4f);
+
+	// A silent side-chain source closes it.
+	run(client, "plugin.set",
+		{{"slot", slot}, {"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+	CHECK(renderPeak() < 1e-4f);
+
+	// Removing the last source switches the side-chain input off, so the main signal opens the gate again.
+	run(client, "plugin.set", {{"slot", slot}, {"sideChain", Json::array()}});
+	CHECK(renderPeak() > 0.4f);
+
+	// The switch with no source closes it too; undoing the switch opens it again.
+	run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	CHECK(renderPeak() < 1e-4f);
+	run(client, "history.undo");
+	CHECK(renderPeak() > 0.4f);
+}

@@ -258,8 +258,10 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 		AudioPortInfo info;
 		REQUIRE(ports->audioPortInfo(true, 0, info));
 		CHECK((info.flags & AudioPortInfo::Main) != 0);
+		CHECK(info.id == 0);
 		REQUIRE(ports->audioPortInfo(true, 1, info));
 		CHECK((info.flags & AudioPortInfo::Main) == 0);
+		CHECK(info.id == 1);
 		CHECK(info.name == "Side-chain In");
 		CHECK(info.channelCount == 2);
 		CHECK(info.layout == ChannelLayout::Stereo);
