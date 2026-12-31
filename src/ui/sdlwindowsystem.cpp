@@ -1067,8 +1067,9 @@ namespace gnubase::ui
 		followLayerWindows();
 	}
 
-	// Whether every window of GNUbase's is minimized, the layer's left out: the one a notification named counts as it
-	// said, since Windows sends it before or after the change.
+	// Whether every window of GNUbase's that it shows is minimized, the layer's left out: the one a notification named
+	// counts as it said, since Windows sends it before or after the change. A window GNUbase doesn't show is none of
+	// them, as the hosts count only the engine's visible windows (pluginhost/editorframes.cpp).
 	bool SdlWindowSystem::windowsMinimized() const
 	{
 		int count = 0;
@@ -1080,16 +1081,22 @@ namespace gnubase::ui
 			const WindowId id = SDL_GetWindowID(windows[i]);
 			if (m_layerWindows.count(id) != 0)
 				continue;
-			any = true;
+			const SDL_WindowFlags flags = SDL_GetWindowFlags(windows[i]);
+			const bool showing = (flags & SDL_WINDOW_HIDDEN) == 0;
 #ifdef _WIN32
 			const HWND window = nativeWindow(windows[i]);
-			bool minimized = (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_MINIMIZED) != 0 ||
-				(window != nullptr && IsIconic(window) != FALSE);
+			bool minimized = (flags & SDL_WINDOW_MINIMIZED) != 0 || (window != nullptr && IsIconic(window) != FALSE);
 			if (g_minimizedHeard && window != nullptr && window == g_minimizedWindow)
 				minimized = g_minimizedWindowState;
+			if (!showing && !minimized)
+				continue;
+			any = true;
 			open = open || !minimized;
 #else
-			open = open || (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_MINIMIZED) == 0;
+			if (!showing && (flags & SDL_WINDOW_MINIMIZED) == 0)
+				continue;
+			any = true;
+			open = open || (flags & SDL_WINDOW_MINIMIZED) == 0;
 #endif
 		}
 		SDL_free(static_cast<void*>(windows));

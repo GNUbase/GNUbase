@@ -124,7 +124,8 @@ namespace gnubase::ui
 		// What the active application and GNUbase's minimized state make of the layer windows, as the plugin host
 		// processes keep their frames (pluginhost/editorframes.cpp). Runs when Windows tells of a change.
 		void followLayerWindows();
-		// Whether every window of GNUbase's is minimized, the layer's left out and the one an event named as it said.
+		// Whether every window of GNUbase's that it shows is minimized, the layer's left out and the one an event named
+		// as it said.
 		bool windowsMinimized() const;
 		std::map<WindowId, LayerWindow> m_layerWindows;
 		uint32_t m_layerEvent = 0; // the SDL event type that Windows' notifications push
