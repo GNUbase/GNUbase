@@ -155,8 +155,10 @@ namespace gnubase::app
 			addUiFunctions(lua, shell);
 		}
 
-		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
-		std::string leftOut(const engine::Json& result)
+		// The tracks that track.import or track.export left out (skipped) as the notice says them: the table's
+		// notices.exportTracksLeftOut, one form for a single track and another for several, with their names as user
+		// data in a span of their own. Empty if none stayed behind.
+		std::string leftOut(const ui::StringTable& strings, const engine::Json& result)
 		{
 			const engine::Json& skipped = result.at("skipped");
 			if (skipped.empty())
@@ -164,8 +166,7 @@ namespace gnubase::app
 			std::string names;
 			for (const engine::Json& track : skipped)
 				names += (names.empty() ? "" : ", ") + track.at("name").get<std::string>();
-			return std::string(skipped.size() == 1 ? "the track " : "the tracks ") + names +
-				", which can't be imported or exported yet";
+			return ui::localizedRml(strings, "notices.exportTracksLeftOut", skipped.size(), {{"tracks", names}});
 		}
 
 		// The key command assignments as an HTML table (reference manual p. 1560): every command with the keys that run
@@ -5918,12 +5919,13 @@ namespace gnubase::app
 								}
 								// The tracks left out and the media files missing, both if both (#1736).
 								std::string notice;
-								if (const std::string left = leftOut(result.value); !left.empty())
-									notice = "The tracks were exported without " + left + ".";
-								if (const std::string missing = ui::missingMedia(result.value); !missing.empty())
+								if (const std::string left = leftOut(m_strings, result.value); !left.empty())
+									notice = left;
+								if (const std::string missing = ui::missingMedia(m_strings, result.value);
+									!missing.empty())
 									notice += (notice.empty() ? "" : " ") + missing;
 								if (!notice.empty())
-									m_files.showNotice(id, "notices.exportTracks", notice);
+									m_files.showNotice(id, "notices.exportTracks", notice, true);
 							});
 					});
 			}});

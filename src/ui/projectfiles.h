@@ -33,9 +33,9 @@ namespace gnubase::ui
 	class MeterReader;
 
 	// What a save's result (project.save, track.export and the like) says of the media files that were missing, which
-	// the file refers to where they were instead of having them in it (#1614): a message for the user, or empty if
-	// none was.
-	std::string missingMedia(const engine::Json& result);
+	// the file refers to where they were instead of having them in it (#1614): a message for the user, the table's
+	// notices.missingMediaFiles with each file's name as user data in a span of its own, or empty if none was missing.
+	std::string missingMedia(const StringTable& strings, const engine::Json& result);
 
 	// The File menu's project commands as UI commands with the reference's keys: file.new (the start screen),
 	// file.open, file.save, file.saveAs, file.saveNewVersion, file.saveTemplate, file.backup, file.revert and

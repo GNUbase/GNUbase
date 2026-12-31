@@ -559,8 +559,8 @@ namespace gnubase::ui
 		}
 	}
 
-	// The media and freeze files the project refers to that are missing, which a save left out.
-	std::string missingMedia(const Json& result)
+	// The media and freeze files the project refers to that are missing, which a save or an export left out.
+	std::string missingMedia(const StringTable& strings, const Json& result)
 	{
 		const auto found = result.find("missing");
 		if (found == result.end() || !found->is_array() || found->empty())
@@ -568,7 +568,7 @@ namespace gnubase::ui
 		std::string files;
 		for (const Json& path : *found)
 			files += (files.empty() ? "" : ", ") + path.get<std::string>();
-		return files;
+		return localizedRml(strings, "notices.missingMediaFiles", {{"files", files}});
 	}
 
 	ProjectFiles::ProjectFiles(KeyCommands& keys, EngineBinding& binding, MeterReader& meters, Shell& shell,
@@ -2260,9 +2260,8 @@ namespace gnubase::ui
 		{
 			if (!result.ok())
 				showError(id, result.error);
-			else if (const std::string missing = missingMedia(result.value); !missing.empty())
-				showNotice(id, "notices.missingMedia",
-					localizedRml(m_strings, "notices.missingMediaFiles", {{"files", missing}}), true);
+			else if (const std::string missing = missingMedia(m_strings, result.value); !missing.empty())
+				showNotice(id, "notices.missingMedia", missing, true);
 		};
 	}
 
