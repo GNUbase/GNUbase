@@ -866,10 +866,25 @@ TEST_CASE("the pictures of the device panels are kept once, under the name that 
 		ContainsSubstring("larger than a panel's picture may be"));
 	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", (dir.path() / "None.png").u8string()}}),
 		ContainsSubstring("can't read"));
+	// A picture of Windows 2's 12 byte header, whose 16 bit sides this code would read as one 32 bit one, and one
+	// whose height is 0x80000000, which negating an int would overflow: both are refused.
+	std::vector<uint8_t> windows2 = bmpPicture(2, 2);
+	windows2[14] = 12;
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Windows2.bmp", windows2)}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	std::vector<uint8_t> topDown = bmpPicture(2, 2);
+	topDown[22] = 0;
+	topDown[25] = 0x80; // the height, 22 to 25, is 0x80000000: -2147483648, its rows counted from the top
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "TopDown.bmp", topDown)}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
 	CHECK(files(folder) == 2);
 
 	// The list has the folder and each picture, by the name that a panel shows it by, its own file name while no
-	// panel uses it, and back to that once no panel does.
+	// panel uses it, and back to that once no panel does. A file of another name in the folder is the user's: the
+	// list goes by the names that the imports give, and leaves it out without reading it.
+	writePicture(folder / "My picture.png", pngPicture());
+	writePicture(folder / "John's.bmp", bmpPicture(2, 2));
+	CHECK(files(folder) == 4);
 	const Json listed = rack.run("midiDevice.bitmaps", Json::object());
 	CHECK(listed.at("folder") == folder.generic_u8string());
 	REQUIRE(listed.at("bitmaps").size() == 2);
@@ -882,6 +897,64 @@ TEST_CASE("the pictures of the device panels are kept once, under the name that 
 	CHECK(rack.run("midiDevice.bitmaps", {{"device", "Rack"}}).at("bitmaps")[1].at("name") == "Panel.png");
 	rack.set({{"panels", Json::array()}});
 	CHECK(rack.run("midiDevice.bitmaps", {{"device", "Rack"}}).at("bitmaps")[1].at("name") == pngFile);
+}
+
+TEST_CASE("Import Setup stores the pictures of the devices that it installs, and of those only", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path folder = settings.path() / "MIDI Device Bitmaps";
+	// Two devices, each with a panel that has a picture of its own.
+	rack.run("midiDevice.install", {{"name", "Keys"}});
+	const Json first =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Main.png", pngPicture())}});
+	const Json second =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Other.bmp", bmpPicture(2, 2))}});
+	rack.set({{"panels",
+		{Json{{"name", "Main"}, {"bitmap", first.at("file")}, {"bitmapName", "Main.png"},
+			{"controls", Json::array()}}}}});
+	rack.run("midiDevice.set",
+		{{"name", "Keys"}, {"banks", Json::array()},
+			{"panels",
+				{Json{{"name", "Keys"}, {"bitmap", second.at("file")}, {"bitmapName", "Other.bmp"},
+					{"controls", Json::array()}}}}});
+	const std::string setup = (dir.path() / "Both.xml").u8string();
+	rack.run("midiDevice.export", {{"path", setup}});
+
+	// Another user installs the one device: the picture of the other stays out of the folder, also when the file
+	// is taken back out and the import is refused for a name that is installed already.
+	const gnubase::test::TempDir otherSettings;
+	Rack other(std::make_unique<gnubase::midi::DummyBackend>(), otherSettings.path());
+	other.run("midiDevice.remove", {{"name", "Rack"}});
+	const std::filesystem::path otherFolder = otherSettings.path() / "MIDI Device Bitmaps";
+	const Json installed = other.run("midiDevice.import", {{"path", setup}, {"devices", {"Rack"}}});
+	REQUIRE(installed.at("devices").size() == 1);
+	CHECK(installed.at("devices")[0].at("name") == "Rack");
+	CHECK(std::filesystem::exists(otherFolder / first.at("file").get<std::string>()));
+	CHECK(!std::filesystem::exists(otherFolder / second.at("file").get<std::string>()));
+	std::filesystem::remove(otherFolder / first.at("file").get<std::string>());
+	CHECK_THAT(other.reject("midiDevice.import", {{"path", setup}, {"devices", {"Rack"}}}),
+		ContainsSubstring("there is already a MIDI device"));
+	CHECK(files(otherFolder) == 0); // a refused import copies nothing
+
+	// A picture that an import refuses is refused in a setup too, before either device is installed: its height is
+	// 0x80000000, which negating an int would overflow. The setup carries it from the pictures' folder.
+	std::vector<uint8_t> topDown = bmpPicture(2, 2);
+	topDown[22] = 0;
+	topDown[25] = 0x80;
+	const std::string name = "fedcba9876543210.bmp";
+	writePicture(folder / name, topDown);
+	rack.set({{"panels",
+		{Json{{"name", "Main"}, {"bitmap", name}, {"bitmapName", "TopDown.bmp"}, {"controls", Json::array()}}}}});
+	const std::string odd = (dir.path() / "TopDown.xml").u8string();
+	rack.run("midiDevice.export", {{"path", odd}});
+	CHECK(contents(std::filesystem::u8path(odd)).find("<Bitmap file=\"" + name + "\">") != std::string::npos);
+	const gnubase::test::TempDir thirdSettings;
+	Rack third(std::make_unique<gnubase::midi::DummyBackend>(), thirdSettings.path());
+	CHECK_THAT(third.reject("midiDevice.import", {{"path", odd}}),
+		ContainsSubstring("isn't a PNG or BMP picture that Kuhbeat reads"));
+	CHECK(files(thirdSettings.path() / "MIDI Device Bitmaps") == 0);
 }
 
 TEST_CASE("a panel's picture is its background, and Export Setup carries it", "[integration]")

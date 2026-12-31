@@ -641,7 +641,7 @@ namespace gnubase::engine::midi
 				if (!read.has_value())
 					throw CommandError("the picture " + file +
 						" of the setup isn't a PNG or BMP picture that "
-						"GNUbase reads, or is too large");
+						"Kuhbeat reads, or is too large");
 				if (pictureFileName(*bytes, *read) != file)
 					throw CommandError("the picture " + file +
 						" of the setup doesn't have the name that its bytes "
@@ -955,9 +955,10 @@ namespace gnubase::engine::midi
 			{"midiDevice.import", 1,
 				"Import Setup (reference manual p. 1115): installs MIDI devices from a setup file at path "
 				"(midiDevice.export), those named in devices or else all of them. A name that is already installed "
-				"or that the file doesn't have installs none. The pictures that the panels use as their background go "
-				"into the pictures' folder first, each under the name that its bytes have (MIDI Devices p. 12). "
-				"Returns the devices installed.",
+				"or that the file doesn't have installs none. The pictures that the panels of the devices it "
+				"installs use as their background go into the pictures' folder, after those checks, each under the "
+				"name that its bytes have (MIDI Devices p. 12), and the pictures of the devices that it doesn't "
+				"install stay out. Returns the devices installed.",
 				importSchema, devicesResult, false},
 			[&engine](CommandContext& context)
 			{
@@ -972,15 +973,12 @@ namespace gnubase::engine::midi
 						throw CommandError("the setup has no MIDI device " + name.get<std::string>());
 					chosen.push_back(*found);
 				}
-				// The pictures of the panels that it installs go into the pictures' folder, each under the name that
-				// its bytes have, unless the folder has it already (MIDI Devices p. 12).
-				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
-				for (const auto& [file, bytes] : read.pictures)
-				{
-					if (folder.empty() || engine.settingsDirectory().empty())
-						throw CommandError("there is no settings folder to keep the pictures of the setup in");
-					storeBitmap(folder, file, bytes);
-				}
+				// The pictures that the panels of the chosen devices use, of those that the setup brings.
+				std::set<std::string> used;
+				for (const Json& each : chosen)
+					for (const Json& panel : each.value("panels", Json::array()))
+						if (const auto bitmap = panel.find("bitmap"); bitmap != panel.end())
+							used.insert(bitmap->get<std::string>());
 				engine.modifySetting(context, "midi.devices",
 					[&chosen](const Json& value)
 					{
@@ -995,6 +993,18 @@ namespace gnubase::engine::midi
 						}
 						return changed;
 					});
+				// Their pictures go into the pictures' folder, each under the name that its bytes have, unless the
+				// folder has it already (MIDI Devices p. 12).
+				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
+				for (const std::string& file : used)
+				{
+					const auto picture = read.pictures.find(file);
+					if (picture == read.pictures.end())
+						continue; // the folder keeps it already, or the setup never had it
+					if (folder.empty() || engine.settingsDirectory().empty())
+						throw CommandError("there is no settings folder to keep the pictures of the setup in");
+					storeBitmap(folder, file, picture->second);
+				}
 				return Json{{"devices", std::move(chosen)}};
 			});
 		engine.registerCommand({"midiDevice.remove", 1,
@@ -1044,7 +1054,7 @@ namespace gnubase::engine::midi
 				const std::optional<Picture> picture = readPicture(bytes);
 				if (!picture.has_value())
 					throw CommandError(path +
-						" isn't a PNG or BMP picture that GNUbase reads, or has a side beyond "
+						" isn't a PNG or BMP picture that Kuhbeat reads, or has a side beyond "
 						"8192 pixels");
 				const std::string file = pictureFileName(bytes, *picture);
 				storeBitmap(bitmapsDirectory(engine.settingsDirectory()), file, bytes);
@@ -1060,7 +1070,8 @@ namespace gnubase::engine::midi
 				"they are in, and bitmaps, sorted by name, each a picture's file, its name in that folder, and name, "
 				"the name that a panel of device shows it by (of any device when device is left out), which is the "
 				"file's own name for a picture that no panel uses. A picture that the folder no longer has isn't "
-				"listed, and its panel shows an empty background.",
+				"listed, and its panel shows an empty background. So isn't a file of another name, which "
+				"midiDevice.importBitmap didn't put there.",
 				{{"type", "object"}, {"properties", {{"device", {{"type", "string"}}}}},
 					{"additionalProperties", false}},
 				bitmapsResult, true},
@@ -1093,9 +1104,10 @@ namespace gnubase::engine::midi
 					each.increment(error))
 				{
 					const std::string file = each->path().filename().u8string();
-					const std::optional<std::vector<uint8_t>> bytes = readBitmap(folder, file);
-					if (!bytes.has_value() || !readPicture(*bytes).has_value())
-						continue; // not a picture of a panel, such as a file that the user put there
+					// By their names: midiDevice.importBitmap and midiDevice.import checked the pictures that they
+					// wrote, and a file that the user put there is left out without being read.
+					if (!isPictureFileName(file))
+						continue;
 					const auto name = shown.find(file);
 					bitmaps.push_back({{"file", file}, {"name", name == shown.end() ? file : name->second}});
 				}

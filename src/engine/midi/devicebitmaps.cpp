@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -89,22 +90,26 @@ namespace gnubase::engine::midi
 				return std::nullopt;
 			const size_t offset = number(bytes, 10, 4, false);
 			const size_t header = number(bytes, 14, 4, false);
-			if (header != 12 && header != 40 && header != 52 && header != 56 && header != 108 && header != 124)
+			// A 12 byte header, of Windows 2, has 16 bit sides at 18 and 20, which this code reads as one 32 bit
+			// number: refuse it.
+			if (header != 40 && header != 52 && header != 56 && header != 108 && header != 124)
 				return std::nullopt;
-			Picture picture{
-				"bmp", static_cast<int>(number(bytes, 18, 4, false)), static_cast<int>(number(bytes, 22, 4, false))};
+			const uint32_t width = number(bytes, 18, 4, false);
+			const uint32_t stored = number(bytes, 22, 4, false);
+			// A height of 0x80000000 is -2147483648 top down, whose magnitude no int holds: the magnitude is taken in
+			// 64 bits, and a setup file can bring such a height.
+			const int64_t height = (stored & 0x80000000U) != 0 ? static_cast<int64_t>(0x100000000ULL - stored)
+															   : static_cast<int64_t>(stored);
 			if (header >= 40)
 			{
 				const size_t compression = number(bytes, 30, 4, false);
 				if (compression != 0 && compression != 3)
 					return std::nullopt;
 			}
-			if (picture.height < 0)
-				picture.height = -picture.height;
-			if (offset == 0 || offset >= bytes.size() || picture.width < 1 || picture.height < 1 ||
-				picture.width > g_maxBitmapSide || picture.height > g_maxBitmapSide)
+			if (offset == 0 || offset >= bytes.size() || width < 1 || width > g_maxBitmapSide || height < 1 ||
+				height > g_maxBitmapSide)
 				return std::nullopt;
-			return picture;
+			return Picture{"bmp", static_cast<int>(width), static_cast<int>(height)};
 		}
 
 		// FNV-1a, 64 bits, as peaks and the project's own stamps use it.
@@ -155,6 +160,15 @@ namespace gnubase::engine::midi
 		name.push_back('.');
 		name.append(picture.format);
 		return name;
+	}
+
+	bool isPictureFileName(std::string_view name)
+	{
+		if (name.size() != 16 + 4)
+			return false;
+		const auto hex = [](char digit) { return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'); };
+		return std::all_of(name.begin(), name.begin() + 16, hex) &&
+			(name.substr(16) == ".png" || name.substr(16) == ".bmp");
 	}
 
 	std::optional<Bytes> readBitmap(const std::filesystem::path& folder, std::string_view name)

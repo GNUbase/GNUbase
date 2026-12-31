@@ -44,6 +44,12 @@ namespace gnubase::engine::midi
 	// never overwritten by another one.
 	std::string pictureFileName(const std::vector<uint8_t>& bytes, const Picture& picture);
 
+	// Whether a name is one that pictureFileName gives: sixteen hexadecimal digits and .png or .bmp. A file of
+	// another name in the folder is the user's, which midiDevice.bitmaps leaves out, and reading every picture of
+	// the folder in full to find that out would cost up to 4 MiB apiece. A name with a ' would also break the RML
+	// that offers the pictures.
+	bool isPictureFileName(std::string_view name);
+
 	// A picture's bytes in the folder, or nullopt if it isn't there.
 	std::optional<std::vector<uint8_t>> readBitmap(const std::filesystem::path& folder, std::string_view name);
 
