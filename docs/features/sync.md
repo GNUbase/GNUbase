@@ -303,8 +303,9 @@ recording, gone after a second without one or with its output, fewer tracks, and
 
 `tests/externalinstruments_tests.cpp` has a render's destinations: the clock and MTC of an export through external
 hardware, its clocks across a tempo change (with the project playing its tempo track), the destinations that the
-settings gave before the render's first block, the project playing elsewhere meanwhile and the live engine's clock off
-the port, and the Stop of a cancelled export and of one whose device stops.
+settings gave before the render's first block, the Stop on the ports that it drove rather than the ones that the
+settings named while it played, the project playing elsewhere meanwhile and the live engine's clock off the port, and
+the Stop of a cancelled export and of one whose device stops.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, the follows options, a refused number, Transport
 Start/Stop and what it shows when it opens again; the transport bar's Sync and its status while timecode comes in and

@@ -765,6 +765,55 @@ TEST_CASE("an export through external hardware drives the destinations the setti
 	CHECK(clocks <= 97);
 }
 
+TEST_CASE("an export through external hardware stops the clock on the ports it drove", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addFeed();
+	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
+	// The port that the settings name while the export plays, and that it never drives: what arrives there is what
+	// went to a port that the render didn't play through.
+	std::mutex mutex;
+	std::vector<std::vector<int>> named;
+	const std::unique_ptr<gnubase::midi::Input> listening = rig.backend->openInput("Second",
+		[&mutex, &named](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+		{
+			std::vector<int> bytes;
+			for (size_t i = 0; i < message.size; ++i)
+				bytes.push_back(message.bytes[i]);
+			const std::scoped_lock lock(mutex);
+			named.push_back(std::move(bytes));
+		});
+	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	// A block takes the settings over before the export, so that it doesn't depend on the render connecting before the
+	// live engine plays one.
+	run(client, "audio.render", {{"frames", 64}});
+	rig.forget();
+
+	const Json job = run(client, "mixdown.export", rig.exportRequest("driven", 48000)).at("job");
+	// Three clocks say that the render connected and took the port over.
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 512}});
+			return Rig::count(rig.taken(), 0xF8) >= 3;
+		}));
+	// While it plays, the settings name another port. No block of the live engine takes them over, so its clocks go on
+	// to the one that it drove, and its Stop goes there too (#3334).
+	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Second"}}}}});
+	REQUIRE(rig.drive(job).at("state") == "done");
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 64}});
+			return Rig::count(rig.taken(), 0xFC) != 0;
+		}));
+	CHECK(Rig::count(rig.taken(), 0xFC) == 1);
+	const std::scoped_lock lock(mutex);
+	CHECK(named.empty());
+}
+
 TEST_CASE("an export through external hardware follows a tempo change with its clocks", "[integration]")
 {
 	Rig rig;
@@ -779,11 +828,11 @@ TEST_CASE("an export through external hardware follows a tempo change with its c
 	// The project plays its tempo track, where the change is: in fixed tempo mode the clocks would keep the project's
 	// 120 BPM and the change would never reach them.
 	run(client, "project.set", {{"tempoTrackActive", true}});
-	// Halfway through the second, the tempo halves: a clock every 2000 frames from there on.
+	// Halfway through the first of its two seconds, the tempo halves: a clock every 2000 frames from there on.
 	run(client, "tempo.add", {{"position", gnubase::test::ticks(24000)}, {"bpm", 60.0}, {"ramp", false}});
 	rig.forget();
 
-	const Json job = run(client, "mixdown.export", rig.exportRequest("slower", 48000)).at("job");
+	const Json job = run(client, "mixdown.export", rig.exportRequest("slower", 96000)).at("job");
 	const Json ended = rig.drive(job);
 	REQUIRE(ended.at("state") == "done");
 	REQUIRE(Rig::waitUntil(
@@ -800,11 +849,12 @@ TEST_CASE("an export through external hardware follows a tempo change with its c
 							 << received.size() << " messages, " << clocks
 							 << " clocks between them: " << rig.described());
 	REQUIRE(start < stop);
-	// Every 1000 frames up to the tempo change and every 2000 from there on: 61 clocks in the render's 96256 frames,
-	// and at least the 37 that the range's own second has, as the device may play up to its buffer of a second more of
-	// them before the render lets go. A clock of the unchanged tempo would have made them up to 97.
-	CHECK(clocks >= 37);
-	CHECK(clocks <= 61);
+	// Every 1000 frames up to the tempo change and every 2000 from there on: 85 clocks in the render's 144256 frames,
+	// and at least the 61 that the range's own two seconds has, as the device may play up to its buffer of a second
+	// more of them before the render lets go. A clock of the unchanged tempo would have made them at least 97, past
+	// the limit: the two ranges don't overlap, so the count tells whether the change reached the clocks.
+	CHECK(clocks >= 61);
+	CHECK(clocks <= 85);
 }
 
 TEST_CASE("a render through external hardware keeps the live engine's clock off its destinations", "[integration]")
