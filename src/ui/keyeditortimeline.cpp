@@ -28,6 +28,9 @@ namespace gnubase::ui
 		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
 		// dp: the ruler's 20, a row of notes and the lanes' footer's 22; a lower editor hides the ruler
 		constexpr float g_minRulerRoom = 54.0F;
+		// dp: the status line's 20, the info line's 26, the parts, a row of notes and the lanes' footer's 22, below
+		// the line's top; a lower editor hides the status line, as it hides the ruler
+		constexpr float g_minStatusLineRoom = 98.0F;
 
 		Rml::Property percent(double share)
 		{
@@ -211,6 +214,27 @@ namespace gnubase::ui
 			root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
 		const bool low = height - above < g_minRulerRoom * context->GetDensityIndependentPixelRatio();
 		setClass(row, "off", low);
+		return low != hidden;
+	}
+
+	bool KeyEditor::fitStatusLine()
+	{
+		Rml::Element* root = m_statusLine ? m_root.get() : nullptr;
+		Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
+		Rml::Element* toolbar = root != nullptr ? root->QuerySelector(".key-editor-toolbar") : nullptr;
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (line == nullptr || toolbar == nullptr || context == nullptr || !line->IsClassSet("shown"))
+			return false; // no loop on, so no line to give way
+		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
+		if (height <= 0.0F)
+			return false; // not laid out
+		// Below the line's top, which is the toolbar's bottom whether the line shows or not: the line and the note
+		// display share that room, so that it stays as much while the line comes and goes.
+		const float above = toolbar->GetAbsoluteOffset(Rml::BoxArea::Margin).y +
+			toolbar->GetBox().GetSize(Rml::BoxArea::Margin).y - root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		const bool hidden = line->IsClassSet("off");
+		const bool low = height - above < g_minStatusLineRoom * context->GetDensityIndependentPixelRatio();
+		setClass(line, "off", low);
 		return low != hidden;
 	}
 

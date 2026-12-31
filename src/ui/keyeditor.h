@@ -137,7 +137,8 @@ namespace gnubase::ui
 		// is true when it scrolled. It places the expression editor again for a grid of another width, and is true
 		// then. It also fits the lane list that the divider sized to what the editor leaves the note display's
 		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height. It hides the ruler in
-		// an editor too low for it and shows it again (fitRuler), and is true then.
+		// an editor too low for it and shows it again (fitRuler), and the status line where the note display would lose
+		// its row of notes to it (fitStatusLine), and is true then.
 		bool fitLines(const Rml::Context& updated);
 
 		// Scrolls the note display so that the pitch is in the middle; false before the display has its size. The
@@ -435,6 +436,9 @@ namespace gnubase::ui
 		void showAutoScroll();
 		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer; true when it changed.
 		bool fitRuler();
+		// Hides the status line in an editor too low for the note display's row of notes beside it, and shows it again
+		// where the loop is on; true when it changed. As the ruler gives way (fitRuler, #719).
+		bool fitStatusLine();
 		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
 		// select() does the selection.
 		void setRange(std::optional<std::pair<int64_t, int64_t>> range);

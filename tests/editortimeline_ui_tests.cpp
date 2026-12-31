@@ -903,6 +903,80 @@ TEST_CASE("the independent track loop's start and end show in the key and drum e
 	REQUIRE(f.app.waitUntil([&] { return !shows(); }));
 	CHECK(text("loopStart").empty());
 	CHECK(text("loopEnd").empty());
+
+	// The lower zone of the project window has a status line of its own, and its document says how that one looks
+	// (#719): this one gives up none of the editor's height while the loop is off, and shows below the toolbar with
+	// the loop on.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}, {"content", content}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .key-editor-status").size() == 1; }));
+	const auto lower = [&] { return f.elements("#lower-zone .key-editor-status"); };
+	const auto lowerShows = [&] { return !lower().empty() && lower().at(0).at("visible").get<bool>(); };
+	const auto lowerText = [&](const char* side)
+	{
+		const Json found = f.elements(std::string("#lower-zone .key-editor-status .status-field[status=") + side + "]");
+		return found.empty() ? std::string() : found.at(0).value("text", "");
+	};
+	const auto height = [&](const std::string& selector)
+	{ return f.elements(selector).at(0).at("box").at("height").get<double>(); };
+	const auto bottom = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector).at(0).at("box");
+		return found.at("y").get<double>() + found.at("height").get<double>();
+	};
+	const auto room = [&]
+	{
+		return height("#lower-zone .key-editor") - height("#lower-zone .key-editor-toolbar") -
+			height("#lower-zone .key-editor-info") - height("#lower-zone .editor-parts") -
+			height("#lower-zone .key-editor-ruler") - height("#lower-zone .key-editor-status");
+	};
+	// Laid out, the line gives up none of the editor's height: the note display and the lanes have all of the room
+	// the rows above them leave.
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor") > 0.0; }));
+	const double withoutLine = height("#lower-zone .key-editor-body") + height("#lower-zone .controller-lanes");
+	INFO("off: line " << (lower().empty() ? -1.0 : height("#lower-zone .key-editor-status")));
+	CHECK(!lowerShows());
+	CHECK(height("#lower-zone .key-editor-status") == 0.0);
+	CHECK(withoutLine > 0.0);
+	CHECK(std::abs(withoutLine - room()) <= 1.0);
+
+	// On, it has its 20 dp below the toolbar and both of the loop's ends.
+	f.app.call("editor.set",
+		{{"editor", "lower"}, {"trackLoopStart", 2 * g_quarter}, {"trackLoopEnd", 6 * g_quarter}, {"trackLoop", true},
+			{"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return lowerShows(); }));
+	REQUIRE(f.app.waitUntil([&] { return lowerText("loopStart") == "48000" && lowerText("loopEnd") == "144000"; }));
+	CHECK(height("#lower-zone .key-editor-status") >= 20.0 - 0.5);
+	const double withLine = height("#lower-zone .key-editor-body") + height("#lower-zone .controller-lanes");
+	INFO("on: line " << height("#lower-zone .key-editor-status"));
+	CHECK(std::abs(withLine - room()) <= 1.0);
+
+	// In a lower zone too low for it the line gives way, as the ruler does (KeyEditor::fitStatusLine): the note
+	// display keeps a row of notes and the lanes' footer stays inside the editor.
+	f.app.appUi().docking().setSize("project", "lower", 200.0);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#lower-zone .key-editor-status", "off"); }));
+	CHECK(!lowerShows());
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor-body") >= 12.0 - 0.5; }));
+	CHECK(bottom("#lower-zone .key-editor-body") <= bottom("#lower-zone .key-editor") + 0.5);
+	CHECK(bottom("#lower-zone .controller-lanes-footer") <= bottom("#lower-zone .key-editor") + 0.5);
+
+	// Higher again, it comes back with both of the loop's ends.
+	f.app.appUi().docking().setSize("project", "lower", 240.0);
+	REQUIRE(f.app.waitUntil([&] { return lowerShows(); }));
+	REQUIRE(f.app.waitUntil([&] { return lowerText("loopStart") == "48000" && lowerText("loopEnd") == "144000"; }));
+
+	// Turned off again, it leaves no height behind: the note display and the lanes have the room they had before.
+	f.app.call("editor.set", {{"editor", "lower"}, {"trackLoop", false}});
+	REQUIRE(f.app.waitUntil([&] { return !lowerShows(); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const double now = height("#lower-zone .key-editor-body") + height("#lower-zone .controller-lanes");
+			return std::abs(now - withoutLine) <= 1.0;
+		}));
 }
 
 TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
