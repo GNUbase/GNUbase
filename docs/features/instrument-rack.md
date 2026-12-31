@@ -65,8 +65,8 @@ and channel-only steps refresh their values without a project read.
 
 ## Instrument selector
 
-`ui::InstrumentChoices` (`src/ui/instrumentchoices.h`) gives the inspector's and the track list's instrument lists the
-same offered instruments and their programs.
+`ui::InstrumentChoices` (`src/ui/instrumentchoices.h`) gives the inspector's, the track list's and the rack's instrument
+selector the same offered instruments and their programs.
 
 The instrument selector (reference manual p. 984) lists No Instrument, then the offered instruments of the plugin
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
@@ -74,13 +74,13 @@ name, in the collection's order, with its folders as headers and its separators;
 instruments come from `processor.list`; third-party instruments come from `plugins.get` and must be instruments that
 are not hidden or blocklisted. The external instruments this computer has set up follow them, tagged External
 ([external-hardware.md](external-hardware.md), p. 49), and the selector reads them again when they change. A track whose
-instrument isn't set up any more shows its name without the prefix. The search field keeps the instruments whose name,
-category or features (from
-`plugins.get`) have the text, in any case, and the headers with a kept instrument under them; the collection's
-separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
-the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
-its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
-is local to each rack window. The selector follows `plugins.changed`, also while it is closed; while it is open, its
+instrument isn't set up any more shows its name without the prefix, in the rack's entry and in the panel's title. The
+search field keeps the instruments whose name, category or features (from `plugins.get`) have the text, in any case,
+and the headers with a kept instrument under them; the collection's separators show only without a search. Plug-in
+Collections and Options lists the instrument collections and activates the one chosen (`plugins.collectionActivate`);
+for the Default collection, Sort By Category and Sort By Vendor group its instruments under a header per category or
+vendor, and choosing the checked one again turns sorting off. Sorting is local to each rack window. The selector
+follows `plugins.changed`, also while it is closed; while it is open, its
 search field keeps the focus and the text (`ui::fillSearchMenu`, as in the insert rack's effect selector). The tree's
 Expand and Collapse are left out: its folders and groups are flat headers, and a folder without an offered instrument has
 none. A separator marks the end of a folder before an instrument that follows it, and separators show only between two
@@ -482,7 +482,11 @@ hides, shows and closes two panels through the menu commands and checks their ch
 The third-party instrument tests in `tests/instrumentrack_ui_tests.cpp` scan the test plugins and check that the
 selector lists the scanned instrument while leaving the scanned effect out, searches it by name, loads it through
 `channel.set`, follows hiding and the active collection, and checks that Add Rack Instrument lists it and creates a
-return with it. Its hosted preset browser test uses the test synth with factory presets, waits for background discovery
+return with it. Another test sets up external instruments and checks that the rack's own selector lists them after the
+collection's, tagged External, finds them by the search and with the Default collection sorted, loads one through
+`channel.set`, shows it checked while loaded, names it without its prefix in the entry and in the panel's title, and
+drops it once it isn't set up any more; and that Add Rack Instrument creates a rack with one and opens its panel. Its
+hosted preset browser test uses the test synth with factory presets, waits for background discovery
 in the open browser, loads factory and saved user presets with attributes, removes a user preset, follows presets saved
 and removed by another client, and checks that Rename, Default and Remove are disabled on factory presets.
 `tests/instrumenthosting_tests.cpp` checks that `instrument.createRack` accepts an offered plugin instrument and refuses

@@ -803,7 +803,7 @@ TEST_CASE("the add track dialog offers the external instruments that are set up"
 					created = channel.at("instrument") == "externalInstrument:Lead";
 	CHECK(created);
 
-	// An instrument that isn't set up any more isn't offered, and a track that plays it says which it is.
+	// An instrument that isn't set up any more is no choice any more; the one that is still is.
 	app.call("externalInstrument.remove", {{"name", "Pad"}});
 	click(app, "#add-track");
 	REQUIRE(app.waitUntil([&app] { return open(app); }));

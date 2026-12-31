@@ -99,9 +99,17 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
-				m_externals.clear();
+				// Each step of a value's drag in the External Instruments page changes the setting, so the names come
+				// back the same: only new ones change the selectors, not every step.
+				std::vector<OfferedInstrument> externals;
 				for (const Json& instrument : result.value.at("instruments"))
-					m_externals.push_back(instrument.at("name").get<std::string>());
+				{
+					const auto name = instrument.at("name").get<std::string>();
+					externals.push_back({g_external + name, name});
+				}
+				if (externals == m_externals)
+					return;
+				m_externals = std::move(externals);
 				offer();
 			});
 	}
@@ -129,10 +137,10 @@ namespace gnubase::ui
 								add(id.get<std::string>());
 					}
 		// The hardware instruments this computer has set up come after the collection's (reference manual p. 49).
-		for (const std::string& name : m_externals)
+		for (const OfferedInstrument& external : m_externals)
 			if (std::none_of(m_offered.begin(), m_offered.end(),
-					[&name](const auto& option) { return option.first == g_external + name; }))
-				m_offered.emplace_back(g_external + name, name);
+					[&external](const auto& option) { return option.first == external.id; }))
+				m_offered.emplace_back(external.id, external.name);
 		m_changed();
 	}
 
@@ -157,8 +165,8 @@ namespace gnubase::ui
 		widgets::OptionTags tags;
 		for (const auto& [id, plugin] : m_plugins)
 			tags[withoutBuiltin(id)] = pluginFormatName(strings, plugin.value("format", std::string()));
-		for (const std::string& name : m_externals)
-			tags[g_external + name] = strings.text("plugin.external");
+		for (const OfferedInstrument& external : m_externals)
+			tags[external.id] = strings.text("plugin.external");
 		return tags;
 	}
 

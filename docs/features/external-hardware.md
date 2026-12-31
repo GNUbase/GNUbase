@@ -134,8 +134,10 @@ for the render instead, so tests don't depend on how fast either is.
 - MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of any render, neither
   of the instrument track's nor of an export of the whole mix: renders play only what is routed to the instrument track,
   so the files lack those notes.
-- The favorites of external instruments in their page's menu (pp. 50–51) and MIDI device patches for an external
-  instrument track.
+- The parameter window of an external instrument (pp. 49–50), with Activate, Delay and Return Gain: Edit opens the
+  instrument's panel, which has no parameters, so its delay and return gain are set in its page of the Audio
+  Connections. Favorites of external instruments in their page's menu (pp. 50–51) and MIDI device patches for an
+  external instrument track.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
 - Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
   own.
@@ -168,4 +170,8 @@ sample in line with another track, delay, return gain and a new device latency w
 setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
 one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
 refused preview. `tests/addtrack_tests.cpp`: the Instrument list offering the external instruments that are set up,
-tagged External, adding a track that plays one, and dropping the one that isn't set up any more.
+tagged External, adding a track that plays one, and dropping the one that isn't set up any more; and
+`tests/inspector_tests.cpp` and `tests/instrumentrack_ui_tests.cpp`: the inspector's, the track list's and the rack's
+lists offering one, choosing it, and naming it without the prefix once it isn't set up. The drag test in
+`tests/audioconnections_ui_tests.cpp` renames a track while a drag runs in a value field of either hardware page, which
+refreshes the dialog in full, and checks that the row and the drag stay.

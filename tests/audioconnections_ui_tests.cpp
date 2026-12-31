@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -1143,4 +1144,61 @@ TEST_CASE("Audio Connections shows an external instrument the project misses and
 	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument.missing").size() == 1; }));
 	app.call("channel.set", {{"channel", channel}, {"instrument", ""}});
 	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument").empty(); }));
+}
+
+TEST_CASE("Audio Connections keeps a drag in a value field while the dialog refreshes in full", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json audio = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	open(app);
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	app.call("externalInstrument.add", {{"name", "Horn"}});
+
+	// A renamed track changes, which refreshes the whole dialog: the rows of both hardware pages stay as they are, so
+	// a drag that runs doesn't end in its value field or in an open drop-down.
+	int renames = 0;
+	const auto rename = [&]
+	{
+		app.call("track.set", {{"track", audio.at("track").at("id")}, {"name", "Guitar " + std::to_string(++renames)}});
+		settle(app);
+	};
+	const auto text = [&](const std::string& selector)
+	{ return elements(app, selector + " .valuefield-text")[0].at("text").get<std::string>(); };
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = elements(app, selector)[0].at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto keepsDrag = [&](const std::string& page, const std::string& field, const std::function<Json()>& entry)
+	{
+		CAPTURE(page);
+		click(app, page);
+		settle(app);
+		REQUIRE(app.waitUntil([&] { return elements(app, field).size() == 1; }));
+		// A value field drags vertically: up goes up.
+		const ui::Point at = centre(field);
+		app.ui().press(std::nullopt, {field, 0, std::nullopt}, ui::MouseButton::Left);
+		app.ui().move(std::nullopt, {"", 0, ui::Point{at.x, at.y - 12}});
+		const std::string started = text(field);
+		CHECK(started != "0.00 dB"); // the drag moved the value
+		rename();
+		CHECK(elements(app, field).size() == 1); // the row stayed, so the drag goes on
+		app.ui().move(std::nullopt, {"", 0, ui::Point{at.x, at.y - 24}});
+		const std::string dragged = text(field);
+		CHECK(dragged != started);
+		CHECK(dragged != "0.00 dB");
+		app.ui().release(std::nullopt, {"", 0, ui::Point{at.x, at.y - 24}}, ui::MouseButton::Left);
+		REQUIRE(app.waitUntil(
+			[&] { return std::abs(entry().at("returnGain").get<double>() - std::stod(dragged)) < 0.01; }));
+		settle(app);
+		CHECK(text(field) == dragged);
+	};
+	keepsDrag("#connections-external", ".connection-external[value=external1] valuefield[field=returnGain]",
+		[&] { return app.call("externalEffect.list").at("effects")[0]; });
+	keepsDrag("#connections-external-instruments",
+		".connection-instrument[value=instrument1] valuefield[field=returnGain]",
+		[&] { return app.call("externalInstrument.list").at("instruments")[0]; });
 }
