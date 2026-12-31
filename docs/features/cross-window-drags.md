@@ -39,6 +39,10 @@ SDL can only be a drop target, so GNUbase's fork adds `SDL_StartTextDrag` and `S
 ([dependencies.md](../dependencies.md)). A window dropped on gets SDL's usual `SDL_EVENT_DROP_TEXT`, with the MIME type as
 its `source`.
 
+KWin, KDE Plasma's compositor, tells which window is under a drag only with the mouse's next move after the drag began.
+So if the mouse shoots out of its window and stops on the other one before Kuhbeat has asked for the drag, a drop without
+another move creates nothing.
+
 Not there: a picture of what is dragged next to the mouse, and drags to and from other applications.
 
 ## Checks
@@ -50,6 +54,11 @@ Not there: a picture of what is dragged next to the mouse, and drags to and from
   (`tests/wayland/compositor.h`), which needs no display: drags dropped on another window, in their own and on none, a
   window closed under the drag, the next drag afterwards, and a compositor that ignores the request because the button
   went up first.
+- The same file starts the whole app under KWin on a virtual screen (`tests/wayland/kwin.h`), with a socket, settings and
+  input of its own, and drags a pool clip with the mouse: dropped on the project window, back in its own, on the desktop
+  and cancelled with Escape. It is skipped where `kwin_wayland` isn't installed, as on CI's runners.
+- Tried the same way on KWin 6.6, at scales of 1, 1.5 and 2, with and without window frames and across two monitors: all
+  the drags named at the top. Not tried on GNOME or a wlroots compositor (#2801).
 - `UiApp::dragAcross` drags in the whole app as on native Wayland, on every platform's driver, by sending the drag's SDL
   events: `tests/sampleeditor_ui_tests.cpp` (regions), `tests/poolpanel_tests.cpp` (clips), `tests/sampler_ui_tests.cpp`
   (audio events and phrases) and `tests/arranger_ui_tests.cpp` (arranger events).
