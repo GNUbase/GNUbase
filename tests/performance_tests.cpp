@@ -6,6 +6,7 @@
 #include "engine/plugins/pluginmanager.h"
 #include "platform/audio/dummydevice.h"
 #include "platform/rt/workerpool.h"
+#include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -393,8 +394,8 @@ TEST_CASE("audio.performanceHistory gives the load over time and the dropouts in
 
 namespace
 {
-	// A plugin whose blocks take a millisecond at least.
-	class BusyPlugin final : public gnubase::plugin::Plugin
+	// A plugin whose blocks take a millisecond at least, with a latency.
+	class BusyPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Latency
 	{
 	public:
 		explicit BusyPlugin(std::string id) { m_descriptor.id = std::move(id); }
@@ -414,7 +415,11 @@ namespace
 			}
 			return gnubase::plugin::ProcessStatus::Continue;
 		}
-		void* extension(std::string_view /*id*/) override { return nullptr; }
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Latency>(this, id);
+		}
+		uint32_t latency() const override { return 64; }
 
 	private:
 		gnubase::plugin::Descriptor m_descriptor;
@@ -505,6 +510,59 @@ TEST_CASE("plugin.performance reports the load of each plugin with its track", "
 	run(client, "audio.resetPerformance");
 	CHECK(entry(slot).at("peak") == 0.0);
 	CHECK(entry(slot).at("load").get<double>() > 0.0); // the average goes on
+}
+
+TEST_CASE("plugin.performance leaves out plugins that don't process, and a reset reaches them too", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:busyeffect";
+	descriptor.format = "test";
+	descriptor.name = "Busy Effect";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	const auto setDevice = [&client](int blockSize)
+	{ run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", blockSize}, {"captureSeconds", 1}}); };
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", descriptor.id}}).at("slot").at("id");
+	setDevice(480);
+	gnubase::test::waitForPlugin(client, slot);
+	const auto plugins = [&client] { return run(client, "plugin.performance").at("plugins"); };
+	const auto render = [&client] { run(client, "audio.render", {{"frames", 4800}}); };
+	render();
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
+
+	// Deactivated during a reset, it comes back without its old peak.
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	gnubase::test::waitForPlugin(client, slot, "inactive");
+	CHECK(plugins().empty());
+	run(client, "audio.resetPerformance");
+	run(client, "plugin.set", {{"slot", slot}, {"active", true}});
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == 0.0);
+
+	// Latency constraining takes it out of the channel, where it costs nothing.
+	render();
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK(plugins().empty());
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	CHECK(plugins().size() == 1);
+
+	// A new device starts everything over.
+	setDevice(960);
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == 0.0);
 }
 
 TEST_CASE("audio.performance starts over with a new device or new processing threads", "[integration]")

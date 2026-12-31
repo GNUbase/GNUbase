@@ -5602,6 +5602,8 @@ namespace gnubase::engine
 		m_deviceOverloadsBefore = m_device ? m_device->overloads() : 0;
 		m_deviceOverloadsKept = 0;
 		m_overloadsSeen = m_deviceOverloadsBefore;
+		if (m_slots)
+			m_slots->resetPeakLoads();
 		publishPerformance(PerformanceData{});
 	}
 
@@ -5613,9 +5615,7 @@ namespace gnubase::engine
 		m_deviceOverloadsBefore = deviceOverloads;
 		m_deviceOverloadsKept = 0;
 		if (m_slots)
-			for (const uint64_t slot : m_slots->slots())
-				if (const std::shared_ptr<plugins::PluginSlot> processor = m_slots->processor(slot))
-					processor->resetPeakLoad();
+			m_slots->resetPeakLoads();
 		if (m_device && m_device->running())
 		{
 			m_resetPerformance.store(true, std::memory_order_release); // the audio thread owns the meter
@@ -5663,7 +5663,8 @@ namespace gnubase::engine
 
 	std::optional<Json> AudioEngine::slotLoad(ObjectId slot) const
 	{
-		const std::shared_ptr<plugins::PluginSlot> processor = m_device && m_slots ? m_slots->processor(slot) : nullptr;
+		const std::shared_ptr<plugins::PluginSlot> processor =
+			m_device && m_slots && m_constrainedOff.count(slot) == 0 ? m_slots->processor(slot) : nullptr;
 		if (processor == nullptr)
 			return std::nullopt;
 		const PluginLoad& load = processor->processingLoad();
@@ -5956,7 +5957,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.performanceHistory", 1,
 				"The processing load over time, for the performance monitor's graph: slices of about 0.05 s of "
-				"blocks, or a longer block, from the oldest to the newest, of the last minute of processing at most. "
+				"blocks, or a longer block, from the oldest to the newest, of the last minute of processing, or more "
+				"with blocks longer than that. "
 				"Each has seconds: how long its blocks play; load: their load together; peak: the highest of a "
 				"block; jitter: the highest period jitter, in seconds; overloads: the dropouts in it, as "
 				"audio.performance counts them. Slices are counted from 0 on, across resets and devices: next is the "

@@ -103,8 +103,8 @@ namespace gnubase::engine::plugins
 		void update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames);
 		// [command thread] The processor for a slot's node, or none while its plugin isn't ready.
 		std::shared_ptr<PluginSlot> processor(uint64_t slot) const;
-		// [command thread] The slots that have a plugin instance, also one that isn't ready or leaves.
-		std::vector<uint64_t> slots() const;
+		// [command thread] Starts the peak load of every slot's plugin over, also of one that isn't in the graph now.
+		void resetPeakLoads();
 		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
 		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;

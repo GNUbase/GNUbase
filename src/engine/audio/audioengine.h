@@ -347,7 +347,7 @@ namespace gnubase::engine
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
 		// Command thread: the load of the slot's plugin and its peak since the last reset, for plugin.performance; none
-		// while the graph has no such plugin.
+		// while the graph has no such plugin or latency constraining turned it off.
 		std::optional<Json> slotLoad(ObjectId slot) const;
 		// Command thread: a scan found plugins that were not known, starts or is done; makes those that slots wait for,
 		// or announces that they are loading again or weren't found.

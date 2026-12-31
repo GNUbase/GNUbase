@@ -931,13 +931,11 @@ namespace gnubase::engine::plugins
 		return found->second->processor;
 	}
 
-	std::vector<uint64_t> SlotInstances::slots() const
+	void SlotInstances::resetPeakLoads()
 	{
-		std::vector<uint64_t> slots;
-		slots.reserve(m_instances.size());
 		for (const auto& [slot, instance] : m_instances)
-			slots.push_back(slot);
-		return slots;
+			if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor())
+				processor->resetPeakLoad();
 	}
 
 	std::vector<PluginParameter> SlotInstances::pluginParameters(uint64_t slot) const

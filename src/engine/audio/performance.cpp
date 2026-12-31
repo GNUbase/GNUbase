@@ -120,7 +120,10 @@ namespace gnubase::engine
 		const double load = busySeconds / blockSeconds;
 		const double average = m_load.load(std::memory_order_relaxed);
 		m_load.store(average + ((load - average) * weightOf(blockSeconds)), std::memory_order_relaxed);
-		if (m_reset.exchange(false, std::memory_order_acq_rel) || load > m_peak.load(std::memory_order_relaxed))
+		const bool reset = m_reset.load(std::memory_order_acquire);
+		if (reset || load > m_peak.load(std::memory_order_relaxed))
 			m_peak.store(load, std::memory_order_relaxed);
+		if (reset)
+			m_reset.store(false, std::memory_order_release); // after the new peak, so that nobody reads the old one
 	}
 }
