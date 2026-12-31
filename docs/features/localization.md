@@ -402,9 +402,9 @@ shows. The rest of the UI follows in later slices of #52.
   titles come from the table (`markers.title`, `onscreenKeyboard.title`, `tempoEditor.title`, `arrangerEditor.title`,
   `channelSettings.title`, `sampleEditor.title`, `editor.window`, `mixer.title` and `mixer.titleNumbered`), and the undo
   step names the UI gives its `history.transaction`s come from `undo.*`, as described below. The controller lanes' text
-  and engine errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and
-  dialogs in pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message
-  and a Detect Silence analysis.
+  comes from the table (`controllerLane.*`) while their engine errors still use English; the editor windows and dialogs
+  are audited by `tests/localizeddialogs_ui_tests.cpp` in pseudo mode, including a selected tempo event, a signature
+  event, a user preset, the length error message and a Detect Silence analysis.
 - **Key and drum editors.** The key, drum and in-place editors take their toolbar sections, tool and setting tooltips,
   info line labels, menus, ruler time format menu and drum sound list titles from the table (`keyEditor.*`,
   `keyEditorMenu.*`, `editor.setup`, `undo.field.*`, `trackLoop.*`, `toolbar.*`, `lineMode.*`, `autoScroll.*`,
