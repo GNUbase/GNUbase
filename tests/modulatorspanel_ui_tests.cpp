@@ -998,6 +998,9 @@ TEST_CASE("a modulator's waveform display shows what it plays and edits steps an
 	sloped(2, 0.5); // the falling edges only
 	REQUIRE(window.wait([&] { return std::abs(drawn(0.0625) - 0.5) < 1e-6; }));
 	CHECK(std::abs(drawn(0.3125) - 0.5) < 1e-6);
+	sloped(3, 0.0); // a Slope Amount of 0 jumps to the level at once, so every step is flat at its own
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.0625)) < 1e-6; }));
+	CHECK(std::abs(drawn(0.3125) - 0.5) < 1e-6);
 
 	// A Shaper shows a node at each end of its envelope and one in between (p. 1056).
 	window.call("modulator.remove", {{"modulator", step}});

@@ -145,18 +145,19 @@ namespace gnubase::ui
 			if (count == 0 || m_levels.size() < count)
 				return points;
 			// A step whose edge rises or falls as Slope says starts at the level of the step before it and ramps to
-			// its own over the first Slope Amount of it, as the engine plays it (p. 1053).
+			// its own over the first Slope Amount of it, as the engine plays it (p. 1053). A Slope Amount of 0 ramps
+			// nowhere: the engine jumps to the step's own level at once, so the step is flat at that level.
 			const double width = 1.0 / static_cast<double>(count);
 			for (size_t step = 0; step < count; ++step)
 			{
 				const double now = std::clamp(m_levels.at(step), 0.0, 1.0);
 				const double before = std::clamp(m_levels.at((step + count - 1) % count), 0.0, 1.0);
-				const bool ramps = m_slope == engine::StepSlope::All ||
-					(m_slope == engine::StepSlope::Rising && now > before) ||
-					(m_slope == engine::StepSlope::Falling && now < before);
+				const bool ramps = m_slopeAmount > 0.0 &&
+					(m_slope == engine::StepSlope::All || (m_slope == engine::StepSlope::Rising && now > before) ||
+						(m_slope == engine::StepSlope::Falling && now < before));
 				const double start = static_cast<double>(step) * width;
 				points.push_back({start, ramps ? before : now});
-				if (ramps && m_slopeAmount > 0.0)
+				if (ramps)
 				{
 					points.push_back({start + (width * m_slopeAmount * 0.5), (before + now) * 0.5});
 					points.push_back({start + (width * m_slopeAmount), now});
