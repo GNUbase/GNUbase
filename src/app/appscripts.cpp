@@ -307,17 +307,19 @@ namespace gnubase::app
 				return;
 			}
 		};
+		const std::string mixdownFolder = m_strings.text("fileDialog.mixdownFolder");
 		m_lua.addFunction("ui.chooseMixdownFolder",
-			[chooseFolder](const engine::Json&)
+			[chooseFolder, mixdownFolder](const engine::Json&)
 			{
-				chooseFolder("mixdown-folder", "Mixdown Folder", "mixdownfolderchosen");
+				chooseFolder("mixdown-folder", mixdownFolder, "mixdownfolderchosen");
 				return engine::Json::object();
 			});
 		// For any dialog's field: its id.
+		const std::string destinationFolder = m_strings.text("fileDialog.destinationFolder");
 		m_lua.addFunction("ui.chooseFolder",
-			[chooseFolder](const engine::Json& parameters)
+			[chooseFolder, destinationFolder](const engine::Json& parameters)
 			{
-				chooseFolder(parameters.at("field").get<std::string>(), "Destination Folder", "folderchosen");
+				chooseFolder(parameters.at("field").get<std::string>(), destinationFolder, "folderchosen");
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.luaReference",

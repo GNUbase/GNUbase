@@ -153,6 +153,10 @@
 	{
 		background-color: #666600;
 	}
+	.remote-cell.drop-target
+	{
+		background-color: #404000;
+	}
 	.search-match
 	{
 		background-color: #595900;
@@ -171,6 +175,10 @@
 		background-color: #404000;
 	}
 	.inspector-row.quick-control.selected
+	{
+		background-color: #404000;
+	}
+	.remote-inspector-section.selected, .remote-switch.selected
 	{
 		background-color: #404000;
 	}
@@ -1962,6 +1970,18 @@
 	{
 		background-color: #ffff00;
 	}
+	.se-pitch-tilt
+	{
+		background-color: #ffff00;
+	}
+	.se-pitch-range
+	{
+		background-color: #00ffff;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #ffffff;
+	}
 	.se-pitch-name
 	{
 		color: #ffffff;
@@ -2138,6 +2158,16 @@
 	{
 		color: #ff8c8c;
 	}
+	.room-panel-speaker
+	{
+		color: #c8c8c8;
+		background-color: #000000;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
+	{
+		color: #ff8c8c;
+	}
 	.midi-remote-info-line
 	{
 		background-color: #000000;
@@ -2194,6 +2224,15 @@
 	.midi-control.hovered
 	{
 		border-color: #00ffff;
+	}
+	.midi-control.shape-circular
+	{
+		border-radius: 999dp;
+	}
+	.midi-controller-editor-grid
+	{
+		background-color: #000000;
+		decorator: repeating-linear-gradient(to right, #ffffff 0, #ffffff 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #ffffff 0, #ffffff 1px, transparent 1px, transparent 36dp);
 	}
 	.midi-overview-item
 	{
@@ -2480,7 +2519,7 @@
 	{
 		color: #ff8c8c;
 	}
-	.media-list span.detail
+	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #c8c8c8;
 	}

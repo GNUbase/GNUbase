@@ -11,6 +11,10 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -37,8 +41,11 @@ namespace
 	{
 		Rack() : Rack(std::make_unique<gnubase::midi::DummyBackend>()) {}
 
-		explicit Rack(std::unique_ptr<gnubase::midi::DummyBackend> dummy)
-			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, list(std::move(dummy)))
+		explicit Rack(std::unique_ptr<gnubase::midi::DummyBackend> dummy) : Rack(std::move(dummy), {}) {}
+
+		// An engine whose user settings, and with them the pictures of the device panels, are in settingsDirectory.
+		Rack(std::unique_ptr<gnubase::midi::DummyBackend> dummy, const std::filesystem::path& settingsDirectory)
+			: backend(*dummy), engine(gnubase::audio::makeBackends(), settingsDirectory, list(std::move(dummy)))
 		{
 			backend.addLoopback("Synth");
 			run("midiDevice.install", {{"name", "Rack"}});
@@ -620,4 +627,446 @@ TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[inte
 	rack.run("midiDevice.remove", {{"name", "Rack"}});
 	rack.run("midiDevice.import", {{"path", path}});
 	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
+}
+
+TEST_CASE("a panel of a node belongs to the nodes that share its parameters, each with its own values", "[integration]")
+{
+	Rack rack;
+	// The reference's identical channels (MIDI Devices p. 19): channels 2 and 3 have channel 1's parameters, with a
+	// channel and values of their own, so one panel of channel 1 is every channel's.
+	const Json nodes = {
+		{{"path", ""},
+			{"parameters", {{{"name", "Master"}, {"controller", 11}}, {{"name", "Mode"}, {"controller", 12}}}}},
+		{{"path", "Ch 1"}, {"channel", 1},
+			{"parameters",
+				{{{"name", "Volume"}, {"controller", 7}}, {{"name", "Pan"}, {"controller", 10}, {"default", 64}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}, {{"path", "Ch 3"}, {"channel", 3}, {"sameAs", "Ch 1"}},
+		{{"path", "Drums"}, {"channel", 10}, {"parameters", {{{"name", "Level"}, {"controller", 7}}}}}};
+	// The Edit Panel window writes the node of the parameter that a control is assigned to (midi-panel-editor.rml),
+	// which is the panel's own node for a parameter of a channel.
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"channel", 1},
+		{"controls",
+			{{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}},
+				{{"name", "Pan"}, {"parameter", "Pan"}, {"node", "Ch 1"}}, {{"name", "Cutoff"}, {"controller", 74}},
+				{{"name", "Mode"}, {"parameter", "Mode"}}}}};
+	// A panel of the device itself embeds that one once per channel (MIDI Devices p. 20): each subpanel names the
+	// node whose channel it shows, and one that names none shows the node of the panel that it embeds. Its control
+	// without a node of its own is one of the device's own parameters, as it was before panels had views.
+	const Json mixer = {{"name", "Mixer"},
+		{"controls",
+			{{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}},
+				{{"name", "Ch 3"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 3"}},
+				{{"name", "Master"}, {"parameter", "Master"}}}}};
+	const Json device = rack.set({{"nodes", nodes}, {"panels", {channel, mixer}}});
+	REQUIRE(device.at("panels")[1].at("controls")[1].at("node") == "Ch 2");
+	CHECK(!device.at("panels")[1].at("controls")[3].contains("node"));
+
+	// Every view of the channel panel has its own values, which start at the parameters' defaults.
+	const auto shown = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return rack.run("midiDevice.panelValues", parameters).at("panels");
+	};
+	const Json defaults = Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 0}, {"Mode", 0}};
+	CHECK(shown("") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
+	CHECK(shown("Ch 1") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
+	CHECK(shown("Ch 2") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
+
+	// A move on a shared panel sends on the channel of the node whose view it is, and keeps that view's value: the
+	// channels' faders work independently.
+	const auto move = [&](const std::string& control, int value, const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Channel"}, {"control", control}, {"value", value}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return parameters;
+	};
+	CHECK(rack.run("midiDevice.sendControl", move("Volume", 100, "Ch 2")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB1, 7, 100}});
+	CHECK(shown("Ch 2").at("Channel") == Json{{"Volume", 100}, {"Pan", 64}, {"Cutoff", 0}, {"Mode", 0}});
+	CHECK(shown("Ch 1").at("Channel") == defaults);
+	CHECK(shown("Ch 3").at("Channel") == defaults);
+	CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
+		Json{{"device", "Rack"}, {"panel", "Channel"}, {"control", "Volume"}, {"value", 100}, {"node", "Ch 2"}});
+	// A control with a controller of its own, which a parameter doesn't move, is each view's too.
+	CHECK(rack.run("midiDevice.sendControl", move("Cutoff", 3, "Ch 3")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB2, 74, 3}});
+	CHECK(shown("Ch 3").at("Channel") == Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 3}, {"Mode", 0}});
+	CHECK(shown("Ch 2").at("Channel").at("Cutoff") == 0);
+	// Without a node, the panel's own node's view is meant, as a panel of one node has always been.
+	CHECK(rack.run("midiDevice.sendControl", move("Volume", 20, "")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 7, 20}});
+	CHECK(shown("").at("Channel").at("Volume") == 20);
+	CHECK(shown("Ch 2").at("Channel").at("Volume") == 100);
+
+	// A control without a node of its own on a node's panel is one of the device's own parameters, as a panel saved
+	// before panels had views has it: the device's set takes it and the control sends on the device's channel, every
+	// view of the panel showing its value.
+	CHECK(rack.run("midiDevice.sendControl", move("Mode", 5, "Ch 2")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 12, 5}});
+	CHECK(shown("Ch 1").at("Channel").at("Mode") == 5);
+	CHECK(shown("Ch 2").at("Channel").at("Mode") == 5);
+	CHECK(shown("").at("Channel").at("Volume") == 20); // its own moves stay its own
+
+	// A panel of the device itself belongs to no node, so a move on it is one view and one event, and a node that
+	// shares nothing with it is refused rather than sent on its channel (MIDI Devices pp. 19-20).
+	const auto master = [&](int value, const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Mixer"}, {"control", "Master"}, {"value", value}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return parameters;
+	};
+	CHECK_THAT(rack.reject("midiDevice.sendControl", master(1, "Drums")),
+		ContainsSubstring("the panel Mixer of Rack is not shown for node Drums"));
+	while (
+		gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged", nullptr, std::chrono::milliseconds(100)))
+	{
+	} // whatever the moves above announced
+	CHECK(rack.run("midiDevice.sendControl", master(7, "")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 11, 7}});
+	CHECK(shown("").at("Mixer") == Json{{"Master", 7}});
+	CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
+		Json{{"device", "Rack"}, {"panel", "Mixer"}, {"control", "Master"}, {"value", 7}});
+	CHECK(!gnubase::test::waitForEvent(
+		rack.client, "midiDevice.controlChanged", nullptr, std::chrono::milliseconds(100)));
+
+	// A node that the device doesn't have, and one that doesn't share the panel's node, are refused.
+	CHECK_THAT(
+		rack.reject("midiDevice.sendControl", move("Volume", 1, "Other")), ContainsSubstring("Rack has no node Other"));
+	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Volume", 1, "Drums")),
+		ContainsSubstring("the panel Channel of Rack is not shown for node Drums"));
+	CHECK_THAT(rack.reject("midiDevice.panelValues", {{"device", "Rack"}, {"node", "Other"}}),
+		ContainsSubstring("Rack has no node Other"));
+
+	// A subpanel shows the panel of a node that shares its own node, below its own panel's, and nothing else.
+	const auto refused = [&](const Json& control)
+	{
+		return rack.refused(
+			{{"nodes", nodes}, {"panels", {channel, {{"name", "Mixer"}, {"controls", Json::array({control})}}}}});
+	};
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Drums"}}),
+		ContainsSubstring("the subpanel Ch 2 of the panel Mixer of Rack embeds the panel Channel, whose node Ch 1 is "
+						  "not shared with node Drums"));
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Other"}}),
+		ContainsSubstring("Rack has no node Other"));
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Mixer"}, {"node", "Ch 2"}}),
+		ContainsSubstring("embeds the panel Mixer of the device itself, which is not below"));
+
+	// Export Setup and Import Setup carry each subpanel's node.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	const Json read = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0);
+	CHECK(read.at("panels") == device.at("panels"));
+	rack.run("midiDevice.remove", {{"name", "Rack"}});
+	rack.run("midiDevice.import", {{"path", path}});
+	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
+}
+
+namespace
+{
+	// A PNG of one pixel, as a writer of PNGs makes it: its signature, its header, its data and its end.
+	const std::vector<uint8_t>& pngPicture()
+	{
+		static const std::vector<uint8_t> png = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+			0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+			0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+			0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60,
+			0x82};
+		return png;
+	}
+
+	// A BMP as Windows writes one, 24 bits per pixel, its rows padded to four bytes.
+	std::vector<uint8_t> bmpPicture(int width, int height)
+	{
+		const size_t row = ((static_cast<size_t>(width) * 3) + 3) / 4 * 4;
+		const size_t size = 54 + (row * static_cast<size_t>(height));
+		std::vector<uint8_t> bytes(size, 0);
+		const auto put = [&bytes](size_t at, size_t value, size_t count)
+		{
+			for (size_t i = 0; i < count; ++i)
+				bytes[at + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xFF);
+		};
+		bytes[0] = 'B';
+		bytes[1] = 'M';
+		put(2, size, 4);
+		put(10, 54, 4);
+		put(14, 40, 4);
+		put(18, static_cast<size_t>(width), 4);
+		put(22, static_cast<size_t>(height), 4);
+		put(26, 1, 2);
+		put(28, 24, 2);
+		put(34, row * static_cast<size_t>(height), 4);
+		return bytes;
+	}
+
+	// The picture's bytes in file, as a picture editor on the user's disk would have them.
+	std::string writePicture(const std::filesystem::path& file, const std::vector<uint8_t>& bytes)
+	{
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		return file.u8string();
+	}
+
+	// How many files a folder has.
+	long long files(const std::filesystem::path& folder)
+	{
+		std::error_code error;
+		return std::distance(std::filesystem::directory_iterator(folder, error), std::filesystem::directory_iterator());
+	}
+
+	std::string contents(const std::filesystem::path& file)
+	{
+		std::ifstream in(file, std::ios::binary);
+		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	}
+}
+
+TEST_CASE("the pictures of the device panels are kept once, under the name that their bytes have", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path folder = settings.path() / "MIDI Device Bitmaps";
+
+	// A PNG is copied in under the name of its bytes, and the file's own name comes back to show.
+	const Json png =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Panel.png", pngPicture())}});
+	CHECK(png.at("name") == "Panel.png");
+	const auto pngFile = png.at("file").get<std::string>();
+	CHECK(pngFile.size() == 20); // sixteen hexadecimal digits and ".png"
+	CHECK(pngFile.substr(16) == ".png");
+	CHECK(std::filesystem::file_size(folder / pngFile) == pngPicture().size());
+	// The same picture again, from a file of another name: the same name, and the folder keeps it once.
+	const Json copy =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Copy.png", pngPicture())}});
+	CHECK(copy.at("file") == pngFile);
+	CHECK(copy.at("name") == "Copy.png");
+	CHECK(files(folder) == 1);
+	// A BMP gets its own name, with its format's extension.
+	const Json bitmap =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Keys.bmp", bmpPicture(2, 2))}});
+	CHECK(bitmap.at("file").get<std::string>().substr(16) == ".bmp");
+	CHECK(files(folder) == 2);
+
+	// What it refuses, and nothing of that reaches the folder: another format, a file that isn't a picture, one
+	// that is too large, and a file that isn't there.
+	const std::vector<uint8_t> psd{'8', 'B', 'P', 'S', 0, 1, 0, 0, 0, 0, 0, 0};
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Keys.psd", psd)}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Notes.txt", {'h', 'i'})}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	CHECK_THAT(rack.reject("midiDevice.importBitmap",
+				   {{"path", writePicture(dir.path() / "Huge.png", std::vector<uint8_t>((4 * 1024 * 1024) + 1, 0))}}),
+		ContainsSubstring("larger than a panel's picture may be"));
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", (dir.path() / "None.png").u8string()}}),
+		ContainsSubstring("can't read"));
+	// A picture of Windows 2's 12 byte header, whose 16 bit sides this code would read as one 32 bit one, and one
+	// whose height is 0x80000000, which negating an int would overflow: both are refused.
+	std::vector<uint8_t> windows2 = bmpPicture(2, 2);
+	windows2[14] = 12;
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Windows2.bmp", windows2)}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	std::vector<uint8_t> topDown = bmpPicture(2, 2);
+	topDown[22] = 0;
+	topDown[25] = 0x80; // the height, 22 to 25, is 0x80000000: -2147483648, its rows counted from the top
+	CHECK_THAT(rack.reject("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "TopDown.bmp", topDown)}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	CHECK(files(folder) == 2);
+
+	// The list has the folder and each picture, by the name that a panel shows it by, its own file name while no
+	// panel uses it, and back to that once no panel does. A file of another name in the folder is the user's: the
+	// list goes by the names that the imports give, and leaves it out without reading it.
+	writePicture(folder / "My picture.png", pngPicture());
+	writePicture(folder / "John's.bmp", bmpPicture(2, 2));
+	CHECK(files(folder) == 4);
+	const Json listed = rack.run("midiDevice.bitmaps", Json::object());
+	CHECK(listed.at("folder") == folder.generic_u8string());
+	REQUIRE(listed.at("bitmaps").size() == 2);
+	CHECK(listed.at("bitmaps")[0].at("file") == bitmap.at("file"));
+	CHECK(listed.at("bitmaps")[0].at("name") == bitmap.at("file"));
+	CHECK(listed.at("bitmaps")[1].at("file") == pngFile);
+	CHECK(listed.at("bitmaps")[1].at("name") == pngFile);
+	rack.set({{"panels",
+		{Json{{"name", "Main"}, {"bitmap", pngFile}, {"bitmapName", "Panel.png"}, {"controls", Json::array()}}}}});
+	CHECK(rack.run("midiDevice.bitmaps", {{"device", "Rack"}}).at("bitmaps")[1].at("name") == "Panel.png");
+	rack.set({{"panels", Json::array()}});
+	CHECK(rack.run("midiDevice.bitmaps", {{"device", "Rack"}}).at("bitmaps")[1].at("name") == pngFile);
+}
+
+TEST_CASE("Import Setup stores the pictures of the devices that it installs, and of those only", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path folder = settings.path() / "MIDI Device Bitmaps";
+	// Two devices, each with a panel that has a picture of its own.
+	rack.run("midiDevice.install", {{"name", "Keys"}});
+	const Json first =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Main.png", pngPicture())}});
+	const Json second =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Other.bmp", bmpPicture(2, 2))}});
+	rack.set({{"panels",
+		{Json{{"name", "Main"}, {"bitmap", first.at("file")}, {"bitmapName", "Main.png"},
+			{"controls", Json::array()}}}}});
+	rack.run("midiDevice.set",
+		{{"name", "Keys"}, {"banks", Json::array()},
+			{"panels",
+				{Json{{"name", "Keys"}, {"bitmap", second.at("file")}, {"bitmapName", "Other.bmp"},
+					{"controls", Json::array()}}}}});
+	const std::string setup = (dir.path() / "Both.xml").u8string();
+	rack.run("midiDevice.export", {{"path", setup}});
+
+	// Another user installs the one device: the picture of the other stays out of the folder, also when the file
+	// is taken back out and the import is refused for a name that is installed already.
+	const gnubase::test::TempDir otherSettings;
+	Rack other(std::make_unique<gnubase::midi::DummyBackend>(), otherSettings.path());
+	other.run("midiDevice.remove", {{"name", "Rack"}});
+	const std::filesystem::path otherFolder = otherSettings.path() / "MIDI Device Bitmaps";
+	const Json installed = other.run("midiDevice.import", {{"path", setup}, {"devices", {"Rack"}}});
+	REQUIRE(installed.at("devices").size() == 1);
+	CHECK(installed.at("devices")[0].at("name") == "Rack");
+	CHECK(std::filesystem::exists(otherFolder / first.at("file").get<std::string>()));
+	CHECK(!std::filesystem::exists(otherFolder / second.at("file").get<std::string>()));
+	std::filesystem::remove(otherFolder / first.at("file").get<std::string>());
+	CHECK_THAT(other.reject("midiDevice.import", {{"path", setup}, {"devices", {"Rack"}}}),
+		ContainsSubstring("there is already a MIDI device"));
+	CHECK(files(otherFolder) == 0); // a refused import copies nothing
+
+	// A picture that an import refuses is refused in a setup too, before either device is installed: its height is
+	// 0x80000000, which negating an int would overflow. The setup carries it from the pictures' folder.
+	std::vector<uint8_t> topDown = bmpPicture(2, 2);
+	topDown[22] = 0;
+	topDown[25] = 0x80;
+	const std::string name = "fedcba9876543210.bmp";
+	writePicture(folder / name, topDown);
+	rack.set({{"panels",
+		{Json{{"name", "Main"}, {"bitmap", name}, {"bitmapName", "TopDown.bmp"}, {"controls", Json::array()}}}}});
+	const std::string odd = (dir.path() / "TopDown.xml").u8string();
+	rack.run("midiDevice.export", {{"path", odd}});
+	CHECK(contents(std::filesystem::u8path(odd)).find("<Bitmap file=\"" + name + "\">") != std::string::npos);
+	const gnubase::test::TempDir thirdSettings;
+	Rack third(std::make_unique<gnubase::midi::DummyBackend>(), thirdSettings.path());
+	CHECK_THAT(third.reject("midiDevice.import", {{"path", odd}}),
+		ContainsSubstring("isn't a PNG or BMP picture that Kuhbeat reads"));
+	CHECK(files(thirdSettings.path() / "MIDI Device Bitmaps") == 0);
+}
+
+TEST_CASE("Import Setup installs no device when there is no settings folder to keep its pictures in", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	rack.run("midiDevice.install", {{"name", "Keys"}});
+	const Json picture =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Keys.png", pngPicture())}});
+	rack.run("midiDevice.set",
+		{{"name", "Keys"}, {"banks", Json::array()},
+			{"panels",
+				{Json{{"name", "Keys"}, {"bitmap", picture.at("file")}, {"bitmapName", "Keys.png"},
+					{"controls", Json::array()}}}}});
+	const std::string setup = (dir.path() / "Keys.xml").u8string();
+	rack.run("midiDevice.export", {{"path", setup}});
+
+	// An engine without a settings folder has nowhere to keep the picture of the setup's device: it says so
+	// before it installs any, rather than installing them and then refusing the picture.
+	Rack folderless;
+	const auto devices = [&folderless]
+	{ return folderless.run("settings.get", {{"key", "midi.devices"}}).at("value"); };
+	CHECK(devices().size() == 1); // the Rack that the engine installs itself
+	CHECK_THAT(folderless.reject("midiDevice.import", {{"path", setup}}),
+		ContainsSubstring("there is no settings folder to keep the pictures of the setup in"));
+	CHECK(!devices().contains("Keys"));
+	CHECK(devices().size() == 1);
+}
+
+TEST_CASE("a panel's picture is its background, and Export Setup carries it", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	const Json picture =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Panel.png", pngPicture())}});
+	const auto file = picture.at("file").get<std::string>();
+	const std::filesystem::path folder = settings.path() / "MIDI Device Bitmaps";
+
+	// A panel takes the picture by the name that the import returns, with the file's name to show.
+	Json main = {{"name", "Main"}, {"bitmap", file}, {"bitmapName", "Panel.png"}, {"controls", Json::array()}};
+	CHECK(rack.set({{"panels", {main}}}).at("panels")[0].at("bitmapName") == "Panel.png");
+	// What it refuses: a picture's name with a folder part of any kind, and a name without a picture.
+	const auto refusedPanel = [&rack](const Json& panel) { return rack.refused({{"panels", {panel}}}); };
+	Json withPath = main;
+	withPath["bitmap"] = dir.path().u8string() + "/Panel.png";
+	CHECK_THAT(refusedPanel(withPath), ContainsSubstring("isn't a plain file name"));
+	Json above = main;
+	above["bitmap"] = "../Panel.png";
+	CHECK_THAT(refusedPanel(above), ContainsSubstring("isn't a plain file name"));
+	Json named = main;
+	named.erase("bitmap");
+	CHECK_THAT(refusedPanel(named), ContainsSubstring("has a picture's name but no picture"));
+
+	// Export Setup writes the picture once, though two panels use it, as base64.
+	Json second = main;
+	second["name"] = "Second";
+	rack.set({{"panels", {main, second}}});
+	const std::string setup = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", setup}});
+	const std::string xml = contents(std::filesystem::u8path(setup));
+	CHECK(xml.find("<Bitmap file=\"" + file + "\">") != std::string::npos);
+	CHECK(xml.find("<Bitmap ") == xml.rfind("<Bitmap "));
+	// Import Setup writes it into the pictures' folder of another user, and keeps what is there already.
+	const gnubase::test::TempDir otherSettings;
+	Rack other(std::make_unique<gnubase::midi::DummyBackend>(), otherSettings.path());
+	other.run("midiDevice.remove", {{"name", "Rack"}});
+	const Json unused =
+		other.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Unused.bmp", bmpPicture(4, 4))}});
+	other.run("midiDevice.import", {{"path", setup}});
+	CHECK(std::filesystem::exists(otherSettings.path() / "MIDI Device Bitmaps" / file));
+	CHECK(std::filesystem::exists(otherSettings.path() / "MIDI Device Bitmaps" / unused.at("file").get<std::string>()));
+	const Json imported = other.set(Json::object());
+	REQUIRE(imported.at("panels").size() == 2);
+	CHECK(imported.at("panels")[0].at("bitmap") == file);
+	CHECK(imported.at("panels")[0].at("bitmapName") == "Panel.png");
+
+	// A picture that the folder doesn't have is left out of the setup, and its panel shows an empty background
+	// there: the panel keeps the name, and importing the setup works all the same.
+	std::filesystem::remove(folder / file);
+	const std::string without = (dir.path() / "Without.xml").u8string();
+	rack.run("midiDevice.export", {{"path", without}});
+	CHECK(contents(std::filesystem::u8path(without)).find("<Bitmap ") == std::string::npos);
+	const gnubase::test::TempDir thirdSettings;
+	Rack third(std::make_unique<gnubase::midi::DummyBackend>(), thirdSettings.path());
+	third.run("midiDevice.remove", {{"name", "Rack"}});
+	third.run("midiDevice.import", {{"path", without}});
+	CHECK(third.set(Json::object()).at("panels")[0].at("bitmap") == file);
+	CHECK(third.set(Json::object()).at("panels")[0].at("bitmapName") == "Panel.png");
+	CHECK(files(thirdSettings.path() / "MIDI Device Bitmaps") == 0);
+
+	// A picture of a setup is checked as an import checks it: named plainly, base64, a picture that GNUBase reads,
+	// and named as its bytes say.
+	const auto withPicture = [&dir](const std::string& name, const std::string& pictureElement)
+	{
+		const std::filesystem::path file = dir.path() / name;
+		std::ofstream out(file, std::ios::trunc);
+		out << "<MidiDevices><Device name=\"Rack\"/>" << pictureElement << "</MidiDevices>";
+		out.close();
+		return file.u8string();
+	};
+	CHECK_THAT(rack.reject("midiDevice.import",
+				   {{"path", withPicture("Path.xml", "<Bitmap file=\"../Panel.png\">AAAA</Bitmap>")}}),
+		ContainsSubstring("isn't named by a plain file name"));
+	CHECK_THAT(rack.reject("midiDevice.import",
+				   {{"path", withPicture("Garbage.xml", "<Bitmap file=\"" + file + "\">AAAA</Bitmap>")}}),
+		ContainsSubstring("isn't a PNG or BMP picture"));
+	CHECK_THAT(rack.reject("midiDevice.import",
+				   {{"path",
+					   withPicture("Other.xml",
+						   "<Bitmap file=\"0000000000000000.png\">iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklE"
+						   "QVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==</Bitmap>")}}),
+		ContainsSubstring("doesn't have the name that its bytes give it"));
 }

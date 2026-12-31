@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/schema.h"
+#include "plugin/extensions.h"
 
 #include <cstdint>
 #include <optional>
@@ -107,6 +108,10 @@ namespace gnubase::engine
 	// std::invalid_argument for values out of range.
 	Json pannerSurroundToJson(const SurroundPan& settings);
 	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name);
+	// A panner's speaker states (p. 829) as channel.set's speakerStates, without the speakers that have none, and back;
+	// readSpeakerStates changes the flags the JSON has and throws std::invalid_argument for an unknown speaker.
+	Json speakerStatesToJson(const SpeakerStates& states);
+	void readSpeakerStates(const Json& json, SpeakerStates& states, const std::string& name);
 	Json toJson(const CueMix& cue);
 	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
 	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
@@ -166,8 +171,16 @@ namespace gnubase::engine
 	// values; loading's cutAtLongest cuts the positions then.
 	std::vector<ExpressionPoint> expressionsFromJson(
 		const Json& json, const std::string& name, time::Ticks longest, bool loading = false);
+	// The schema of a note's expression type: a common or MIDI expression's name, or plugin<id> for a plugin's own
+	// expression (#1516).
+	Json expressionTypeSchema();
 	// The schema of a note's expressions in commands.
 	Json expressionsSchema();
+	// A plugin's own note expression as plugin.noteExpressions and the document's metadata carry it (#1516): its id,
+	// type, name, shortName, unit, minimum, maximum, default, stepCount and the bipolar, oneShot and absolute flags.
+	Json noteExpressionJson(const plugin::NoteExpressionInfo& info);
+	plugin::NoteExpressionInfo noteExpressionFromJson(const Json& json);
+	Json noteExpressionSchema();
 	Json toJson(const Controller& controller);
 	// A controller's type and the values the type uses, without checking them; the others are zero. Its id and
 	// position are left to the caller.

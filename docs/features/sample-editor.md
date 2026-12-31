@@ -237,8 +237,8 @@ themes.
   in [hitpoints.md](hitpoints.md).
 - **Warp section** (pp. 648-656): Musical Mode, the audio tempo, Auto Adjust, Free Warp and Reset, and Flatten
   in the Process section, in [warp.md](warp.md).
-- **Pitch section** (pp. 659-689): Edit Pitch, the notes of monophonic audio as segments to move and straighten, in
-  [pitch-editing.md](pitch-editing.md).
+- **Pitch section** (pp. 659-689): Edit Pitch, the notes of monophonic audio as segments to move, straighten, tilt,
+  rotate and warp, in [pitch-editing.md](pitch-editing.md).
 - **Regions list** (pp. 624-626): Add Region makes one of the selection range or else of the event, Remove Region
   removes the one selected in the list, Select Region selects its section and zooms to it, Play Region auditions it
   (`audition.start` up to its end). A click on a region selects it in the list and shows it in the display, scrolled to
@@ -379,6 +379,8 @@ within its visible range instead of repeating cached block peaks.
   the display and the ruler, within the clip; H, G and Shift+F zooming only the window they are pressed in.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
+- `tests/sampleeditor_ui_tests.cpp` audits the toolbar, the info line, the inspector's sections, a region's row and the
+  process, level, zoom, beats, pitch snap and grid type menus in pseudo mode (docs/features/localization.md).
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades
   ([audition.md](audition.md)).
 - `tests/eventediting_tests.cpp`: a double click on an audio event opens it in the sample editor.

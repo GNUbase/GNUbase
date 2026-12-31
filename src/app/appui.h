@@ -220,6 +220,11 @@ namespace gnubase::app
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
 		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
+		// Opens the Head Tracking window (#190, resources/ui/head-tracking.rml, docs/features/head-tracking.md), or
+		// closes it if it is open: the UI command window.headTracking. Its script follows the engine through the
+		// engine API.
+		void toggleHeadTracking();
+		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -260,8 +265,9 @@ namespace gnubase::app
 		// The Mackie Control's EDIT (reference manual p. 50): opens the channel settings window for the first
 		// selected track's channel, or closes the open one.
 		void toggleChannelSettings();
-		// The panner's window for a channel (reference manual p. 815), opened by a double click on a panner miniature.
-		ui::PannerPanel* openPanner(uint64_t channel);
+		// The panner's window for a channel, or one of its sends (1 to 16) or cue sends (the cue mix's slot) (reference
+		// manual p. 815), opened by a double click on a panner miniature.
+		ui::PannerPanel* openPanner(uint64_t channel, int send = 0, int cue = 0);
 		ui::Mixer* channelSettings()
 		{
 			return m_shell.find(m_channelSettings.window) != nullptr ? m_channelSettings.mixer.get() : nullptr;
@@ -408,6 +414,11 @@ namespace gnubase::app
 		// with clipsOnly into the pool only (Media > Import Medium).
 		void chooseImport(
 			ui::Window& window, std::string title, std::vector<ui::FileFilter> filters, bool many, bool clipsOnly);
+		// A filter of the OS's file dialog, which names the files it shows from the string table (#52):
+		// fileFilter("fileDialog.audioFiles", "wav;aif").
+		ui::FileFilter fileFilter(const char* nameId, std::string extensions) const;
+		// The All files filter that most of those dialogs offer after their own.
+		ui::FileFilter allFilesFilter() const;
 		// File > Import > MIDI File, once asked whether to create a new project (import-midi.rml): the OS's file dialog
 		// for the window, then the event display imports the file, with newProject into a new project once the user
 		// agreed to drop the open one's unsaved changes.
@@ -532,6 +543,9 @@ namespace gnubase::app
 		// selected: the files, the values they share and the names of those they don't. The dialog reads the
 		// user's own attributes, with their types, from the library itself.
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
+		// manual p. 779), for those it selected.
+		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -806,6 +820,10 @@ namespace gnubase::app
 		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
 			const std::vector<std::pair<std::string, std::string>>& attributes = {});
+		// Shows a controller surface in the MIDI Remote tab's surface editor, opening the tab in the project window.
+		void showMidiRemoteEditor(const std::string& surface);
+		// Imports a controller script through the OS's file dialog.
+		void importMidiRemoteScript();
 
 		// Made in this order and destroyed in the reverse: RmlUi releases its resources through the renderer and
 		// its Lua plugin's in Lua, the shell's windows need all of them, the settings and the binding tell the shell,
@@ -861,6 +879,7 @@ namespace gnubase::app
 		ui::WindowId m_admWindow = 0;
 		ui::WindowId m_mmcMasterWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
+		ui::WindowId m_headTrackingWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
 		ui::WindowId m_offlineWindow = 0;
@@ -952,9 +971,11 @@ namespace gnubase::app
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus
 		// The tracks last sent to recording.followSelection; none to send them again.
 		std::optional<std::vector<uint64_t>> m_recordFocus = std::vector<uint64_t>();
-		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
-		Rml::ObserverPtr<Rml::Element> m_pluginManager;    // the open plug-in manager's document
-		Rml::ObserverPtr<Rml::Element> m_systemComponents; // the open System Component Information's
+		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_addMidiSurface;      // the open Add MIDI Controller Surface dialog's document
+		std::weak_ptr<ui::MidiRemotePanel> m_midiRemotePanel; // the docking system owns it while it is there
+		Rml::ObserverPtr<Rml::Element> m_pluginManager;       // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_systemComponents;    // the open System Component Information's
 		// Asks for the file to save under title, suggesting name (with its extension), and has the engine's command
 		// write it (path). A failure shows as the notice.
 		void exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
@@ -989,6 +1010,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::MediaRack> m_mediaRack;             // so too
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
+		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

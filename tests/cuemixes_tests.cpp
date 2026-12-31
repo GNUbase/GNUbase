@@ -246,6 +246,19 @@ TEST_CASE("cue sends to a surround cue mix pan in the room", "[integration]")
 	CHECK_THAT(reject(mono.client, "channel.set",
 				   {{"channel", mono.track}, {"cueSends", {{{"cue", 1}, {"surround", {{"bogus", 1.0}}}}}}}),
 		ContainsSubstring("surround.bogus is not allowed"));
+
+	// Its speakers are soloed, muted and disabled on their own (p. 829).
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}}})));
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	for (const int speaker : {2, 3, 4, 5, 6, 7})
+		checkGain(mono.output(speaker, 500, 3500), 0.0, 3500);
+	const Json muted = channelOf(mono.client, mono.track).at("cueSends")[0].at("speakerStates");
+	CHECK(muted == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
+	const Project again = projectFromJson(toJson(projectFromJson(run(mono.client, "project.get"))));
+	CHECK(again.channels.at(mono.track).cueSends[0].speakers.at(Speaker::Ls) == SpeakerStates::Mute);
+	run(mono.client, "history.undo");
+	CHECK(!channelOf(mono.client, mono.track).at("cueSends")[0].contains("speakerStates"));
 }
 
 TEST_CASE("a cue send's pan change glides", "[integration]")
@@ -265,6 +278,35 @@ TEST_CASE("a cue send's pan change glides", "[integration]")
 	checkGain(cues.output(2, 300, 1600), 0.0, 1600);
 	checkGain(cues.output(3, 300, 1600), 1.0, 1600);
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
+}
+
+TEST_CASE("a cue send's speaker states glide its panner's gains", "[integration]")
+{
+	Cues mono(8, "mono");
+	mono.addCue({"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}, "5.1");
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"on", true}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}})));
+	run(mono.client, "audio.render", {{"frames", 4800}});
+	checkGain(mono.output(6, 1000, 3000), 1.0, 3000); // Ls
+	// Muting Ls takes its gain from 1 to 0 over 5 ms, not in one step (p. 829).
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}}})));
+	run(mono.client, "audio.render", {{"frames", 4800}});
+	const std::vector<float> rear = mono.output(6, 3000, 4700);
+	double most = 0.0;
+	double peak = 0.0;
+	for (size_t i = 0; i < rear.size(); ++i)
+	{
+		peak = std::max(peak, static_cast<double>(std::abs(rear[i])));
+		if (i > 0)
+			most = std::max(most, static_cast<double>(std::abs(rear[i] - rear[i - 1])));
+	}
+	INFO("peak " << peak << " step " << most);
+	CHECK(peak > 0.1);
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	const std::vector<float> after = mono.output(6, 3000, 7000);
+	float loudest = 0.0f;
+	for (const float sample : after)
+		loudest = std::max(loudest, std::abs(sample));
+	CHECK(loudest < 1e-4f);
 }
 
 TEST_CASE("cue.set clears ports that no longer fit a new format", "[integration]")

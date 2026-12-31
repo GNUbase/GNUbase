@@ -1036,6 +1036,8 @@ namespace gnubase::engine
 			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
 		if (!(send.surround == SurroundPan{}))
 			json["surround"] = pannerSurroundToJson(send.surround);
+		if (!(send.speakers == SpeakerStates{}))
+			json["speakerStates"] = speakerStatesToJson(send.speakers);
 		if (send.destination != 0 && send.sideChainInput != 0)
 			json["sideChainInput"] = send.sideChainInput;
 		return json;
@@ -1120,6 +1122,8 @@ namespace gnubase::engine
 					{"preFader", send.preFader}};
 				if (!(send.surround == SurroundPan{}))
 					item["surround"] = pannerSurroundToJson(send.surround);
+				if (!(send.speakers == SpeakerStates{}))
+					item["speakerStates"] = speakerStatesToJson(send.speakers);
 				cueSends.push_back(std::move(item));
 			}
 		}
@@ -1513,8 +1517,8 @@ namespace gnubase::engine
 		{
 			Json& points = json["expressions"] = Json::array();
 			for (const ExpressionPoint& point : note.expressions)
-				points.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(point.type))},
-					{"position", point.position}, {"value", point.value}});
+				points.push_back(
+					{{"type", expressionTypeName(point.type)}, {"position", point.position}, {"value", point.value}});
 		}
 		if (note.releaseLength > 0)
 			json["releaseLength"] = note.releaseLength;
@@ -3013,6 +3017,39 @@ namespace gnubase::engine
 		}
 	}
 
+	Json speakerStatesToJson(const SpeakerStates& states)
+	{
+		Json speakers = Json::object();
+		for (size_t i = 0; i < g_speakerCount; ++i)
+			if (const uint8_t flags = states.flags[i]; flags != 0)
+				speakers[speakerName(static_cast<Speaker>(i))] = {{"solo", (flags & SpeakerStates::Solo) != 0},
+					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
+		return speakers;
+	}
+
+	void readSpeakerStates(const Json& json, SpeakerStates& states, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		for (const auto& [speakerKey, state] : json.items())
+		{
+			const std::optional<Speaker> speaker = speakerFromName(speakerKey);
+			if (!speaker.has_value())
+			{
+				std::string message = name;
+				throw std::invalid_argument(message.append(" has no speaker named \"").append(speakerKey).append("\""));
+			}
+			std::string where = name;
+			where.append(".").append(speakerKey);
+			if (!state.is_object())
+				throw std::invalid_argument(where + " must be an object");
+			uint8_t& flags = states.at(*speaker);
+			read(state, "solo", flags, SpeakerStates::Solo, where);
+			read(state, "mute", flags, SpeakerStates::Mute, where);
+			read(state, "disabled", flags, SpeakerStates::Disabled, where);
+		}
+	}
+
 	void readSendPanning(Send& send, const Json& json)
 	{
 		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
@@ -3028,6 +3065,8 @@ namespace gnubase::engine
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
 		if (json.contains("surround"))
 			readPannerSurround(json.at("surround"), send.surround, "send surround");
+		if (json.contains("speakerStates"))
+			readSpeakerStates(json.at("speakerStates"), send.speakers, "send speakerStates");
 	}
 
 	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
@@ -3081,17 +3120,7 @@ namespace gnubase::engine
 			json["surround"]["objectZones"] = std::move(objectZones);
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
-			Json speakers = Json::object();
-			for (size_t i = 0; i < g_speakerCount; ++i)
-			{
-				const uint8_t flags = sections.speakers.flags[i];
-				if (flags == 0)
-					continue;
-				const auto speaker = static_cast<Speaker>(i);
-				speakers[speakerName(speaker)] = {{"solo", (flags & SpeakerStates::Solo) != 0},
-					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
-			}
-			json["speakerStates"] = std::move(speakers);
+			json["speakerStates"] = speakerStatesToJson(sections.speakers);
 		}
 		return json;
 	}
@@ -3104,17 +3133,18 @@ namespace gnubase::engine
 		{
 			const Json& item = json.at(i);
 			const std::string where = name + "[" + std::to_string(i) + "]";
-			const auto type = item.at("type").get<std::string>();
-			// An index, not an iterator: it is a pointer in some standard libraries.
-			const auto index =
-				static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), type) -
-					g_pointExpressionNames.begin());
-			if (index == g_pointExpressionNames.size() && loading)
+			const auto typeName = item.at("type").get<std::string>();
+			const std::optional<uint32_t> type = expressionFromName(typeName);
+			if (!type && loading)
 				continue;
-			if (index == g_pointExpressionNames.size())
-				throw std::invalid_argument(where + ".type: there is no expression " += type);
+			if (!type)
+			{
+				std::string message = where + ".type: there is no expression ";
+				message += typeName;
+				throw std::invalid_argument(message);
+			}
 			ExpressionPoint point;
-			point.type = static_cast<plugin::NoteExpression>(index);
+			point.type = *type;
 			point.position = item.at("position").get<time::Ticks>();
 			if (point.position < 0 && loading)
 				point.position = 0;
@@ -3123,14 +3153,38 @@ namespace gnubase::engine
 			if (point.position > longest && !loading)
 				throw std::invalid_argument(
 					where + ".position must be at most " + std::to_string(longest) + ", the longest project");
-			const auto [minimum, maximum] = expressionRange(point.type);
-			point.value = loading ? std::clamp(item.at("value").get<double>(), minimum, maximum)
-								  : checkedNumber(item.at("value"), minimum, maximum, where + ".value");
+			if (isKnownExpression(*type))
+			{
+				const auto [minimum, maximum] = expressionRange(*type);
+				point.value = loading ? std::clamp(item.at("value").get<double>(), minimum, maximum)
+									  : checkedNumber(item.at("value"), minimum, maximum, where + ".value");
+			}
+			else
+			{
+				// Only the plugin knows its own expressions' ranges.
+				const double value = item.at("value").get<double>();
+				if (!std::isfinite(value))
+				{
+					if (loading)
+						continue;
+					throw std::invalid_argument(where + ".value must be a finite number");
+				}
+				point.value = value;
+			}
 			points.push_back(point);
 		}
 		std::stable_sort(points.begin(), points.end(),
 			[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
 		return points;
+	}
+
+	Json expressionTypeSchema()
+	{
+		return {{"type", "string"}, {"maxLength", 64},
+			{"description",
+				"A common expression (volume, pan, tuning, vibrato, expression, brightness, pressure), a MIDI kind "
+				"(pitchBend, aftertouch, polyPressure, cc0 to cc127), or plugin<id> for a plugin's own expression "
+				"from 65536 on. MIDI expression values are 0-1; pitchBend is centered at 0.5."}};
 	}
 
 	Json expressionsSchema()
@@ -3139,12 +3193,51 @@ namespace gnubase::engine
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"type", "position", "value"}},
 					{"properties",
-						{{"type",
-							 {{"type", "string"}, {"enum", g_pointExpressionNames},
-								 {"description",
-									 "A common expression or cc0-cc127, pitchBend, aftertouch or polyPressure. "
-									 "MIDI expression values are 0-1; pitchBend is centered at 0.5."}}},
-							{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}}}}}}};
+						{{"type", expressionTypeSchema()}, {"position", {{"type", "integer"}}},
+							{"value", {{"type", "number"}}}}}}}};
+	}
+
+	Json noteExpressionJson(const plugin::NoteExpressionInfo& info)
+	{
+		return {{"id", info.id}, {"type", expressionTypeName(info.id)}, {"name", info.name},
+			{"shortName", info.shortName}, {"unit", info.unit}, {"minimum", info.minValue}, {"maximum", info.maxValue},
+			{"default", info.defaultValue}, {"stepCount", info.stepCount},
+			{"bipolar", (info.flags & plugin::NoteExpressionInfo::Bipolar) != 0},
+			{"oneShot", (info.flags & plugin::NoteExpressionInfo::OneShot) != 0},
+			{"absolute", (info.flags & plugin::NoteExpressionInfo::Absolute) != 0}};
+	}
+
+	plugin::NoteExpressionInfo noteExpressionFromJson(const Json& json)
+	{
+		plugin::NoteExpressionInfo info;
+		info.id = json.at("id").get<uint32_t>();
+		info.name = json.at("name").get<std::string>();
+		info.shortName = json.at("shortName").get<std::string>();
+		info.unit = json.at("unit").get<std::string>();
+		info.minValue = json.at("minimum").get<double>();
+		info.maxValue = json.at("maximum").get<double>();
+		info.defaultValue = json.at("default").get<double>();
+		info.stepCount = json.at("stepCount").get<uint32_t>();
+		info.flags = (json.value("bipolar", false) ? uint32_t{plugin::NoteExpressionInfo::Bipolar} : 0U) |
+			(json.value("oneShot", false) ? uint32_t{plugin::NoteExpressionInfo::OneShot} : 0U) |
+			(json.value("absolute", false) ? uint32_t{plugin::NoteExpressionInfo::Absolute} : 0U);
+		return info;
+	}
+
+	Json noteExpressionSchema()
+	{
+		const Json number = {{"type", "number"}};
+		const Json boolean = {{"type", "boolean"}};
+		return {{"type", "object"}, {"additionalProperties", false},
+			{"required",
+				{"id", "type", "name", "shortName", "unit", "minimum", "maximum", "default", "stepCount", "bipolar",
+					"oneShot", "absolute"}},
+			{"properties",
+				{{"id", {{"type", "integer"}, {"minimum", 0}}}, {"type", expressionTypeSchema()},
+					{"name", {{"type", "string"}}}, {"shortName", {{"type", "string"}}}, {"unit", {{"type", "string"}}},
+					{"minimum", number}, {"maximum", number}, {"default", number},
+					{"stepCount", {{"type", "integer"}, {"minimum", 0}}}, {"bipolar", boolean}, {"oneShot", boolean},
+					{"absolute", boolean}}}};
 	}
 
 	Json toJson(const NoteExpressionSetup& setup)
@@ -3354,19 +3447,7 @@ namespace gnubase::engine
 			sections.surround.speakerSnap = value.get<bool>();
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
-		const Json speakers = section(json, "speakerStates", "speakerStates");
-		for (const auto& [name, state] : speakers.items())
-		{
-			const std::optional<Speaker> speaker = speakerFromName(name);
-			if (!speaker.has_value())
-				throw std::invalid_argument("speakerStates has no speaker named \"" + name + "\"");
-			if (!state.is_object())
-				throw std::invalid_argument("speakerStates." + name + " must be an object");
-			uint8_t& flags = sections.speakers.at(*speaker);
-			read(state, "solo", flags, SpeakerStates::Solo, "speakerStates." + name);
-			read(state, "mute", flags, SpeakerStates::Mute, "speakerStates." + name);
-			read(state, "disabled", flags, SpeakerStates::Disabled, "speakerStates." + name);
-		}
+		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
 		return sections;
 	}
 
@@ -3888,6 +3969,9 @@ namespace gnubase::engine
 				if (send.contains("surround"))
 					readPannerSurround(
 						send.at("surround"), parsed.surround, name + " cue send " + std::to_string(cue) + " surround");
+				if (send.contains("speakerStates"))
+					readSpeakerStates(send.at("speakerStates"), parsed.speakers,
+						name + " cue send " + std::to_string(cue) + " speakerStates");
 			}
 		}
 

@@ -37,8 +37,11 @@ namespace gnubase::engine
 			double sampleRate = 48000.0;
 			uint32_t blockSize = 0;
 			std::map<std::string, int> midi; // the external instruments' MIDI output ports: their live slots by key
-			uint64_t device = 0;             // AudioEngine::HardwareAccess::device
-			bool offline = false;            // the dummy device, which audio.render drives while it stands
+			// The synchronization destinations, the MIDI clock's and the timecode's, which the render drives while it
+			// plays (#3334): their live slots by key too.
+			std::map<std::string, int> sync;
+			uint64_t device = 0;  // AudioEngine::HardwareAccess::device
+			bool offline = false; // the dummy device, which audio.render drives while it stands
 		};
 
 		explicit HardwareRender(Setup setup);
@@ -46,8 +49,8 @@ namespace gnubase::engine
 		const Setup& setup() const { return m_setup; }
 		uint32_t buffered() const { return m_buffered; }
 		uint32_t latency() const { return m_setup.roundTrip + m_buffered; }
-		// The MIDI backends of the private engine: the ports of setup.midi, whose messages the live engine sends. Their
-		// times are nanoseconds of the render, not host times.
+		// The MIDI backends of the private engine: the ports of setup.midi and setup.sync, whose messages the live
+		// engine sends. Their times are nanoseconds of the render, not host times.
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> midiBackends();
 		HostTime timeOf(uint64_t frame) const noexcept;
 

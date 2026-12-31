@@ -35,10 +35,11 @@ namespace gnubase::engine
 
 	// The export of audio tracks into an exchange file: omfFile.export and aafFile.export both collect what the
 	// command's parameters choose from the project with it, and write it into their kind of file with write. Media
-	// files written for the export are removed if it fails, and those that are only embedded in any case. Returns the
-	// command's result, the number of tracks and events.
+	// files written for the export are removed if it fails, and those that are only embedded in any case. The media
+	// files that the file refers to where they are stay with it, as a track archive's do (ProjectModel::keepFiles).
+	// Returns the command's result, the number of tracks and events.
 	Json exportExchangeFile(
-		const Project& project, CommandContext& context, const std::function<void(const omf::Export&)>& write);
+		ProjectModel& model, CommandContext& context, const std::function<void(const omf::Export&)>& write);
 
 	// omfFile.tracks, omfFile.import and omfFile.export (#202, docs/features/omf.md). mediaFolder gives the folder that
 	// media files embedded in an OMF file are written into: the project's media folder, or for a project without a file

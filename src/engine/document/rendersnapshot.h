@@ -188,7 +188,7 @@ namespace gnubase::engine
 		time::Samples position = 0;
 		uint8_t pitch = 60;
 		uint8_t channel = 0;
-		plugin::NoteExpression type = plugin::NoteExpression::Volume;
+		uint32_t type = plugin::expressionId(plugin::NoteExpression::Volume);
 		double value = 0.0;
 		uint32_t output = 0; // the note's output, as RenderNote::output
 		// A point of the note's release phase (#1515): the note's RenderNote::end, after which it plays; else -1.
@@ -326,6 +326,7 @@ namespace gnubase::engine
 		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
 		ObjectId sideChain = 0;
 		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
+		SpeakerStates speakers = {}; // that panner's speaker states, a linked send's from its channel
 		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs sideChain means
 	};
 
@@ -339,7 +340,8 @@ namespace gnubase::engine
 		bool preFader = false;
 		double pan = 0.0;
 		Panner panner = Panner::None;
-		SurroundPan surround = {}; // its surround panner settings, when panner is Panner::Surround
+		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
+		SpeakerStates speakers = {}; // that panner's speaker states
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

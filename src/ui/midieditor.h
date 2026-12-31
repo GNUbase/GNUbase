@@ -137,7 +137,7 @@ namespace gnubase::ui
 		// Puts the rows into the Visibility tab: in place while it shows the same tracks with the same names, so that
 		// a double click whose first click changed the view still reaches the row it started on.
 		static void showVisibility(Rml::Element& list, const std::vector<VisibilityRow>& rows);
-		std::string chordName() const;
+		std::string chordText() const;
 		void voice(const std::string& key, const std::string& value);
 		std::string globalTracksRml() const;
 		void fillMenus();

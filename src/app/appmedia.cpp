@@ -62,6 +62,9 @@ namespace gnubase::app
 				};
 				actions.editAttributes = [this](const std::vector<ui::MediaItem>& items)
 				{ editMediaAttributes(items); };
+				// Show in File Explorer (reference manual p. 779) is the start screen's reveal.
+				actions.reveal = [this](const std::string& file) { m_files.reveal(std::filesystem::u8path(file)); };
+				actions.deleteFiles = [this](const std::vector<ui::MediaItem>& items) { deleteMediaFiles(items); };
 				actions.later = [this](std::function<void()> task) { m_shell.post(std::move(task)); };
 				auto rack = std::make_shared<ui::MediaRack>(m_binding, m_strings, element, std::move(actions));
 				m_mediaRack = rack;
@@ -312,5 +315,23 @@ namespace gnubase::app
 			open->Close(); // it is about other files
 		ui::Window* window = m_docking.windowOf("media");
 		openOnce(window != nullptr ? *window : m_main, "media-attributes.rml", m_mediaAttributes, attributes);
+	}
+
+	void AppUi::deleteMediaFiles(const std::vector<ui::MediaItem>& items)
+	{
+		// The question before files go from the disk for good (resources/ui/media-delete.rml, p. 779): the files, one
+		// path per line, and what it asks.
+		std::string files;
+		for (const ui::MediaItem& item : items)
+			if (item.kind == Kind::File)
+				files += (files.empty() ? "" : "\n") + item.id;
+		if (files.empty())
+			return;
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaDelete.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it is about other files
+		ui::Window* window = m_docking.windowOf("media");
+		openOnce(window != nullptr ? *window : m_main, "media-delete.rml", m_mediaDelete,
+			{{"files", files}, {"message", m_strings.text("mediaRack.deleteMessage")}});
 	}
 }

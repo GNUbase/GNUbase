@@ -7,6 +7,7 @@
 #include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
+#include "ui/controlroompanel.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
@@ -247,7 +248,7 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
 			{"channel", "panel.channel", "channel"},
 			{"inspector", "panel.inspector", "left"},
 			{"visibility", "panel.visibility", "left"},
@@ -255,6 +256,7 @@ namespace gnubase::app
 			{"editor", "panel.editor", "lower"},
 			{"meter", "panel.meter", "right"},
 			{"automation", "panel.automation", "right"},
+			{"controlRoomPanel", "panel.controlRoom", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -269,8 +271,10 @@ namespace gnubase::app
 		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
-			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
-			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
+			{"zoom.inVertically", "Makes the project window's tracks or the focused audio part editor's lanes taller.",
+				"Shift+H"},
+			{"zoom.outVertically", "Makes the project window's tracks or the focused audio part editor's lanes lower.",
+				"Shift+G"},
 			{"zoom.full",
 				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
 				"part or sample editor.",
@@ -1475,6 +1479,11 @@ namespace gnubase::app
 			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
+		m_keys.add({"window.headTracking",
+			"Opens or closes the Head Tracking window (reference manual pp. 862-863), which sets the tracking device, "
+			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleHeadTracking(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -1648,6 +1657,10 @@ namespace gnubase::app
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, m_strings, element); };
 			else if (added.id == "automation")
 				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
+			// The control room in the right zone (reference manual p. 520, docs/features/control-room.md).
+			else if (added.id == "controlRoomPanel")
+				added.create = [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); };
 			m_docking.add(std::move(added));
 		}
 		addInstruments();
@@ -1690,8 +1703,8 @@ namespace gnubase::app
 						// Import from MIDI Loop (p. 1379): the loop chosen in the window the pads show in.
 						const ui::Window* window = m_docking.windowOf("chordPads");
 						ui::FileDialog dialog;
-						dialog.title = "Import from MIDI Loop";
-						dialog.filters = {{"MIDI files", "mid;midi;smf"}, {"All files", "*"}};
+						dialog.title = m_strings.text("fileDialog.importFromMidiLoop");
+						dialog.filters = {fileFilter("fileDialog.midiFiles", "mid;midi;smf"), allFilesFilter()};
 						dialog.parent = (window != nullptr ? *window : m_main).id();
 						m_shell.showFileDialog(dialog,
 							[import = std::move(import)](const ui::FileDialogResult& result)
@@ -1715,9 +1728,10 @@ namespace gnubase::app
 					{
 						const ui::Window* window = m_docking.windowOf("sampler");
 						ui::FileDialog dialog;
-						dialog.title = "Import Audio File";
-						dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"},
-							{"All files", "*"}};
+						dialog.title = m_strings.text("fileDialog.importAudioFile");
+						dialog.filters = {fileFilter("fileDialog.audioFiles",
+											  "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"),
+							allFilesFilter()};
 						dialog.parent = (window != nullptr ? *window : m_main).id();
 						chooseProjectFile(dialog,
 							[this, track, keepSettings](const std::filesystem::path& file)
@@ -1746,9 +1760,10 @@ namespace gnubase::app
 					{
 						const ui::Window* window = m_docking.windowOf("drumMachine");
 						ui::FileDialog dialog;
-						dialog.title = "Load Sample";
-						dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"},
-							{"All files", "*"}};
+						dialog.title = m_strings.text("fileDialog.loadSample");
+						dialog.filters = {fileFilter("fileDialog.audioFiles",
+											  "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"),
+							allFilesFilter()};
 						dialog.parent = (window != nullptr ? *window : m_main).id();
 						chooseProjectFile(dialog,
 							[this, track, pad](const std::filesystem::path& file)
@@ -1786,17 +1801,20 @@ namespace gnubase::app
 				m_modulators = modulators;
 				return modulators;
 			}});
-		// The MIDI Remote tab (reference manual pp. 1014-1018, docs/features/controller-surfaces.md) in the lower zone.
+		// The MIDI Remote tab (reference manual pp. 1014-1032, docs/features/controller-surfaces.md) in the lower zone.
 		m_docking.add({"midiRemote", "panel.midiRemote", "project", "lower", [this](Rml::Element& element)
 			{
-				return std::make_shared<ui::MidiRemotePanel>(
+				auto panel = std::make_shared<ui::MidiRemotePanel>(
 					m_binding, m_projectReads, m_strings, element, m_keys,
 					[this](const std::string& folder)
 					{
 						if (m_openExternally && !folder.empty())
 							m_openExternally(std::filesystem::u8path(folder), false);
 					},
-					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); });
+					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); },
+					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); });
+				m_midiRemotePanel = panel;
+				return panel;
 			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
@@ -1851,15 +1869,20 @@ namespace gnubase::app
 		m_keys.add({"window.automation", "Shows the automation panel.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("automation"); }});
 		m_keys.bind({"F6", "window.automation"});
+		m_keys.add({"window.controlRoomPanel",
+			"Shows the control room in the project window's right zone: its channels' switches, sources and levels, "
+			"and the speakers of the main mix.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("controlRoomPanel"); }});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});
 		m_keys.bind({"Mod+P", "window.pool"});
 		m_keys.add({"pool.import", "Imports audio files into the pool, without events.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
-				chooseImport(window, "Import Medium",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
-						{"All files", "*"}},
+				chooseImport(window, m_strings.text("fileDialog.importMedium"),
+					{fileFilter("fileDialog.audioFiles",
+						 "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"),
+						allFilesFilter()},
 					true, true);
 			}});
 		const auto insertPoolClips = [this](bool oneTrack)
@@ -2016,13 +2039,35 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_lua.addFunction("ui.midiRemoteAddSurface",
+			[this](const engine::Json&)
+			{
+				openOnce(callingWindow(), "add-midi-controller-surface.rml", m_addMidiSurface);
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.midiRemoteEditSurface",
+			[this](const engine::Json& parameters)
+			{
+				const auto surface = parameters.find("surface");
+				if (!parameters.is_object() || surface == parameters.end() || !surface->is_string())
+					throw std::invalid_argument("ui.midiRemoteEditSurface needs a table with a surface");
+				const std::string id = surface->get<std::string>();
+				m_shell.post([this, id] { showMidiRemoteEditor(id); });
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.midiRemoteImportScript",
+			[this](const engine::Json&)
+			{
+				importMidiRemoteScript();
+				return engine::Json::object();
+			});
 		m_keys.add({"pluginManager.report",
 			"Saves the plug-in report, a text about the system and the known plugins, into a file that the user "
 			"chooses.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
-				exportFile(window, m_strings.text("pluginManager.report"), {"Text files", "txt"}, "Plug-in Report.txt",
-					"plugins.report", "notices.exportPluginReport");
+				exportFile(window, m_strings.text("pluginManager.report"), fileFilter("fileDialog.textFiles", "txt"),
+					"Plug-in Report.txt", "plugins.report", "notices.exportPluginReport");
 			}});
 		m_keys.add({"window.systemComponents",
 			"Opens the System Component Information, which lists the MIDI effects, audio codecs and project formats "
@@ -2034,7 +2079,7 @@ namespace gnubase::app
 			"Exports the system component information into an XML file that the user chooses.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
-				exportFile(window, m_strings.text("systemComponents.title"), {"XML files", "xml"},
+				exportFile(window, m_strings.text("systemComponents.title"), fileFilter("fileDialog.xmlFiles", "xml"),
 					"System Components.xml", "system.exportComponents", "notices.exportSystemComponents");
 			}});
 		m_keys.add({"window.midiDeviceManager",
@@ -2153,9 +2198,10 @@ namespace gnubase::app
 		m_keys.add({"file.importAudio", "Imports audio files into the project window at the project cursor.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
-				chooseImport(window, "Import Audio Files",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
-						{"All files", "*"}},
+				chooseImport(window, m_strings.text("fileDialog.importAudioFiles"),
+					{fileFilter("fileDialog.audioFiles",
+						 "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"),
+						allFilesFilter()},
 					true, false);
 			}});
 		// File > Import > Audio from Video File, and Media > Extract Audio from Video File into the pool only
@@ -2166,8 +2212,8 @@ namespace gnubase::app
 						  : "Imports the audio of video files into the project window at the project cursor.",
 				[this, clipsOnly](ui::Window& window, Rml::Element* /*zone*/)
 				{
-					chooseImport(window, "Import Audio from Video File",
-						{{"Video files", "mp4;m4v;mov;avi"}, {"All files", "*"}}, true, clipsOnly);
+					chooseImport(window, m_strings.text("fileDialog.importAudioFromVideoFile"),
+						{fileFilter("fileDialog.videoFiles", "mp4;m4v;mov;avi"), allFilesFilter()}, true, clipsOnly);
 				}});
 		m_keys.add({"file.importAudioCd", "Opens the Import from Audio CD dialog, which imports tracks of an audio CD.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "import-audio-cd.rml"); }});
@@ -2189,8 +2235,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export MIDI File";
-				dialog.filters = {{"MIDI files", "mid;midi;smf"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.exportMidiFile");
+				dialog.filters = {fileFilter("fileDialog.midiFiles", "mid;midi;smf"), allFilesFilter()};
 				dialog.location = "Export.mid";
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
@@ -2255,8 +2301,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Quick Audio Export";
-				dialog.filters = {{"Wave files", "wav"}};
+				dialog.title = m_strings.text("fileDialog.quickAudioExport");
+				dialog.filters = {fileFilter("fileDialog.waveFiles", "wav")};
 				dialog.location = "Mixdown.wav";
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
@@ -2297,21 +2343,23 @@ namespace gnubase::app
 		// (docs/features/markers.md): their files, chosen in the OS's file dialog.
 		struct TrackFile
 		{
-			const char* name;    // in the dialog's title and the exported file's name
-			const char* command; // the UI commands' suffix
-			const char* engine;  // the engine commands' prefix
-			const char* filter;
+			const char* name;      // in the exported file's name
+			const char* command;   // the UI commands' suffix
+			const char* engine;    // the engine commands' prefix
+			const char* filter;    // the string table's id for the files that the dialog shows
+			const char* type;      // ... and for what they hold, which the dialog's title names
 			const char* extension; // an exported file without one gets it
 			const char* exportDescription;
 			const char* importDescription;
 		};
-		for (const TrackFile& kind : {TrackFile{"Tempo Track", "Tempo", "tempo", "Tempo track files", "xml",
-										  "Exports the tempo track and the time signature events into an XML file.",
-										  "Replaces the tempo track and the time signature events with those of an "
-										  "exported file."},
-				 TrackFile{"Markers", "Markers", "marker", "Marker files", "csv",
-					 "Exports the marker tracks into a CSV file.",
-					 "Adds the marker tracks of a CSV file to the project."}})
+		for (const TrackFile& kind :
+			{TrackFile{"Tempo Track", "Tempo", "tempo", "fileDialog.tempoTrackFiles", "fileDialog.tempoTrack", "xml",
+				 "Exports the tempo track and the time signature events into an XML file.",
+				 "Replaces the tempo track and the time signature events with those of an "
+				 "exported file."},
+				TrackFile{"Markers", "Markers", "marker", "fileDialog.markerFiles", "fileDialog.markers", "csv",
+					"Exports the marker tracks into a CSV file.",
+					"Adds the marker tracks of a CSV file to the project."}})
 		{
 			for (const bool exporting : {true, false})
 			{
@@ -2321,8 +2369,9 @@ namespace gnubase::app
 					{
 						ui::FileDialog dialog;
 						dialog.kind = exporting ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-						dialog.title = std::string(exporting ? "Export " : "Import ") + kind.name;
-						dialog.filters = {{kind.filter, kind.extension}, {"All files", "*"}};
+						dialog.title = m_strings.text(exporting ? "fileDialog.exportKind" : "fileDialog.importKind",
+							{{"type", m_strings.text(kind.type)}});
+						dialog.filters = {fileFilter(kind.filter, kind.extension), allFilesFilter()};
 						if (exporting)
 							dialog.location = std::string(kind.name) + "." + kind.extension;
 						dialog.parent = window.id();
@@ -2559,7 +2608,7 @@ namespace gnubase::app
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
 				dialog.title = m_strings.text("adm.exportFile");
-				dialog.filters = {{"ADM Broadcast Wave files", "wav"}};
+				dialog.filters = {fileFilter("fileDialog.admWaveFiles", "wav")};
 				dialog.location = "ADM.wav";
 				chooseDocumentFile(std::move(dialog), "adm-authoring", "admexportchosen");
 				return engine::Json::object();
@@ -2595,7 +2644,7 @@ namespace gnubase::app
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
-					std::string(command.id) == "edit.snap")
+					ui::AudioPartEditor::zoomVerticalAction(command.id) || std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
@@ -3183,8 +3232,9 @@ namespace gnubase::app
 				{
 					ui::FileDialog dialog;
 					dialog.kind = exporting ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-					dialog.title = exporting ? "Export Key Commands" : "Import Key Commands";
-					dialog.filters = {{"Key commands files", "json"}};
+					dialog.title =
+						m_strings.text(exporting ? "fileDialog.exportKeyCommands" : "fileDialog.importKeyCommands");
+					dialog.filters = {fileFilter("fileDialog.keyCommandFiles", "json")};
 					dialog.parent = window.id();
 					m_shell.showFileDialog(dialog,
 						[this, exporting, id = window.id(), title = dialog.title,
@@ -3216,8 +3266,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Key Command Assignments";
-				dialog.filters = {{"HTML files", "html"}};
+				dialog.title = m_strings.text("fileDialog.exportKeyCommandAssignments");
+				dialog.filters = {fileFilter("fileDialog.htmlFiles", "html")};
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, id = window.id(), title = dialog.title](const ui::FileDialogResult& result)
@@ -4127,7 +4177,7 @@ namespace gnubase::app
 				{
 					ui::FileDialog dialog;
 					dialog.kind = ui::FileDialogKind::Folder;
-					dialog.title = "File Path";
+					dialog.title = m_strings.text("fileDialog.filePath");
 					dialog.parent = m_main.id();
 					m_shell.showFileDialog(dialog,
 						[chosen = std::move(chosen)](const ui::FileDialogResult& result)
@@ -4450,6 +4500,17 @@ namespace gnubase::app
 		m_docking.saveWindows();
 	}
 
+	void AppUi::toggleHeadTracking()
+	{
+		if (m_shell.find(m_headTrackingWindow) != nullptr)
+			m_shell.close(m_headTrackingWindow);
+		else
+			openWindow(m_headTrackingWindow, "headTracking", m_strings.text("headTracking.title"), {320, 240},
+				"head-tracking.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
 	Rml::ElementDocument& AppUi::openWindow(
 		ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document)
 	{
@@ -4468,6 +4529,16 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the window " + file.u8string());
 		}
 		return *loaded;
+	}
+
+	ui::FileFilter AppUi::fileFilter(const char* nameId, std::string extensions) const
+	{
+		return ui::FileFilter{m_strings.text(nameId), std::move(extensions)};
+	}
+
+	ui::FileFilter AppUi::allFilesFilter() const
+	{
+		return fileFilter("fileDialog.allFiles", "*");
 	}
 
 	void AppUi::chooseImport(
@@ -4501,8 +4572,8 @@ namespace gnubase::app
 	void AppUi::chooseMidiImport(ui::Window& window, bool newProject)
 	{
 		ui::FileDialog dialog;
-		dialog.title = "Import MIDI File";
-		dialog.filters = {{"MIDI files", "mid;midi;smf"}, {"All files", "*"}};
+		dialog.title = m_strings.text("fileDialog.importMidiFile");
+		dialog.filters = {fileFilter("fileDialog.midiFiles", "mid;midi;smf"), allFilesFilter()};
 		dialog.parent = window.id();
 		m_shell.showFileDialog(dialog,
 			[this, newProject, id = window.id()](const ui::FileDialogResult& result)
@@ -4578,6 +4649,10 @@ namespace gnubase::app
 						found->showZones(element);
 					return std::shared_ptr<void>();
 				}});
+			// The control room in the window's right zone (reference manual p. 520, docs/features/control-room.md),
+			// which Show/Hide Right Zone shows there.
+			m_docking.add({name + "ControlRoom", "panel.controlRoom", name, "right", [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); }});
 			m_keys.add({number == 1 ? std::string("window.mixer") : "window.mixer" + std::to_string(number),
 				number == 1 ? std::string("Opens or closes the mixer window.")
 							: "Opens or closes mixer window " + std::to_string(number) + ".",
@@ -4655,7 +4730,8 @@ namespace gnubase::app
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
-		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
+		actions.openPanner = [this](const ui::PannerSource& source)
+		{ m_shell.post([this, source] { openPanner(source.channel, source.send, source.cue); }); };
 		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
 		actions.openRemoteControlEditor = [this](uint64_t slot)
 		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
@@ -4697,8 +4773,8 @@ namespace gnubase::app
 		{
 			ui::FileDialog dialog;
 			dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-			dialog.title = save ? "Save Selected Channels" : "Load Selected Channels";
-			dialog.filters = {{"Mixer channel settings", "mcs"}, {"All files", "*"}};
+			dialog.title = m_strings.text(save ? "fileDialog.saveSelectedChannels" : "fileDialog.loadSelectedChannels");
+			dialog.filters = {fileFilter("fileDialog.mixerChannelSettings", "mcs"), allFilesFilter()};
 			for (const ui::Window* window : m_shell.windows())
 				if (&window->context() == from.GetContext())
 					dialog.parent = window->id(); // the mixer's, e.g. on another monitor
@@ -4921,7 +4997,7 @@ namespace gnubase::app
 		return shown->mixer.get();
 	}
 
-	ui::PannerPanel* AppUi::openPanner(uint64_t channel)
+	ui::PannerPanel* AppUi::openPanner(uint64_t channel, int send, int cue)
 	{
 		if (channel == 0)
 			return nullptr;
@@ -4945,13 +5021,13 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the panner window from " + file.u8string());
 			}
 			document->Show();
-			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_strings, m_projectReads, *root);
 		}
 		else if (!m_hidden)
 		{
 			m_shell.raise(m_pannerWindow);
 		}
-		m_pannerPanel->show(channel);
+		m_pannerPanel->show({channel, send, cue});
 		return m_pannerPanel.get();
 	}
 
@@ -5098,8 +5174,8 @@ namespace gnubase::app
 		m_keys.add({"drumMap.load", "Loads a drum map file into the project.", [this](ui::Window& window, Rml::Element*)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Load Drum Map";
-				dialog.filters = {{"Drum maps", "drm"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.loadDrumMap");
+				dialog.filters = {fileFilter("fileDialog.drumMaps", "drm"), allFilesFilter()};
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
@@ -5598,7 +5674,7 @@ namespace gnubase::app
 		ui::WindowSpec spec;
 		spec.title = number == 1 ? m_strings.text("mixer.title")
 								 : m_strings.text("mixer.titleNumbered", {{"number", std::to_string(number)}});
-		spec.size = {1000, 560};
+		spec.size = {1040, 560}; // wide enough for the toolbar's controls, which 1000 dp left no room for (#191)
 		spec.bounds = m_docking.bounds("mixer" + std::to_string(number));
 		spec.hidden = m_hidden;
 		ui::Window& window = m_shell.open(spec);
@@ -5729,8 +5805,8 @@ namespace gnubase::app
 	void AppUi::choosePicture(const Rml::Element& from, uint64_t track)
 	{
 		ui::FileDialog dialog;
-		dialog.title = "Choose Track Picture";
-		dialog.filters = {{"Images", "png;jpg;jpeg;svg"}, {"All files", "*"}};
+		dialog.title = m_strings.text("fileDialog.chooseTrackPicture");
+		dialog.filters = {fileFilter("fileDialog.images", "png;jpg;jpeg;svg"), allFilesFilter()};
 		dialog.parent = m_main.id();
 		for (const ui::Window* window : m_shell.windows())
 			if (&window->context() == from.GetContext())
@@ -5799,8 +5875,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Open;
-				dialog.title = "Import Tracks";
-				dialog.filters = {{"DAWproject files", "dawproject"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.importTracks");
+				dialog.filters = {fileFilter("fileDialog.projectFiles", "dawproject"), allFilesFilter()};
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, selection, id = window.id()](const ui::FileDialogResult& chosen)
@@ -5823,8 +5899,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Selected Tracks";
-				dialog.filters = {{"DAWproject files", "dawproject"}};
+				dialog.title = m_strings.text("fileDialog.exportSelectedTracks");
+				dialog.filters = {fileFilter("fileDialog.projectFiles", "dawproject")};
 				dialog.location = "Tracks.dawproject";
 				dialog.parent = window.id();
 				chooseProjectFile(dialog,
@@ -5889,8 +5965,8 @@ namespace gnubase::app
 				}
 				ui::FileDialog dialog;
 				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-				dialog.title = save ? "Save Pattern Preset" : "Load Pattern Preset";
-				dialog.filters = {{"Pattern presets", "patternpreset"}};
+				dialog.title = m_strings.text(save ? "fileDialog.savePatternPreset" : "fileDialog.loadPatternPreset");
+				dialog.filters = {fileFilter("fileDialog.patternPresets", "patternpreset")};
 				dialog.parent = parent;
 				chooseProjectFile(dialog,
 					[this, save, track](const std::filesystem::path& file)
@@ -5938,8 +6014,8 @@ namespace gnubase::app
 	{
 		ui::FileDialog dialog;
 		dialog.kind = ui::FileDialogKind::Save;
-		dialog.title = "Save Drum Map";
-		dialog.filters = {{"Drum maps", "drm"}};
+		dialog.title = m_strings.text("fileDialog.saveDrumMap");
+		dialog.filters = {fileFilter("fileDialog.drumMaps", "drm")};
 		dialog.parent = parent;
 		chooseProjectFile(dialog,
 			[this, map](std::filesystem::path file)
@@ -6045,8 +6121,8 @@ namespace gnubase::app
 		const ui::Window* window = m_docking.windowOf("inspector");
 		ui::FileDialog dialog;
 		dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-		dialog.title = save ? "Save Input Assignment" : "Load Input Assignment";
-		dialog.filters = {{"Input assignments", "neinput"}};
+		dialog.title = m_strings.text(save ? "fileDialog.saveInputAssignment" : "fileDialog.loadInputAssignment");
+		dialog.filters = {fileFilter("fileDialog.inputAssignments", "neinput")};
 		dialog.parent = window != nullptr ? window->id() : m_main.id();
 		chooseProjectFile(dialog,
 			[this, track, save](std::filesystem::path file)
@@ -6160,7 +6236,8 @@ namespace gnubase::app
 		else
 		{
 			dialog.title = m_strings.text("missingFiles.fileTitle", {{"name", name}});
-			dialog.filters = {{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"}, {"All files", "*"}};
+			dialog.filters = {
+				fileFilter("fileDialog.audioFiles", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3"), allFilesFilter()};
 		}
 		dialog.parent = m_main.id();
 		for (const ui::Window* window : m_shell.windows())
@@ -6276,7 +6353,8 @@ namespace gnubase::app
 				ui::FileDialog dialog;
 				dialog.title = m_strings.text("metronomeSetup.chooseSound");
 				dialog.filters = {
-					{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}};
+					fileFilter("fileDialog.audioFiles", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"),
+					allFilesFilter()};
 				dialog.parent = m_main.id();
 				for (const ui::Window* window : m_shell.windows())
 					if (&window->context() == field->GetContext())
@@ -6314,6 +6392,61 @@ namespace gnubase::app
 		Rml::ElementDocument& opened = openDialog(window, name, attributes);
 		open = opened.GetObserverPtr();
 		return opened;
+	}
+
+	void AppUi::showMidiRemoteEditor(const std::string& surface)
+	{
+		m_docking.open("midiRemote");
+		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
+		{
+			panel->editSurface(surface);
+			return;
+		}
+		m_shell.post(
+			[this, surface]
+			{
+				m_docking.open("midiRemote");
+				if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
+					panel->editSurface(surface);
+			});
+	}
+
+	void AppUi::importMidiRemoteScript()
+	{
+		const auto showError = [this](const std::string& error)
+		{
+			if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+				if (Rml::Element* message = document->GetElementById("add-surface-error"))
+					message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
+		};
+		ui::FileDialog dialog;
+		dialog.title = m_strings.text("addMidiSurface.importScript");
+		dialog.filters = {fileFilter("fileDialog.controllerScripts", "lua"), allFilesFilter()};
+		dialog.parent = callingWindow().id();
+		m_shell.showFileDialog(dialog,
+			[this, showError](const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+				{
+					logging::warning("The file dialog failed: {}", result.error);
+					showError(result.error);
+					return;
+				}
+				if (result.files.empty())
+					return;
+				m_binding.send("controllerSurface.importScript", {{"path", result.files.front().u8string()}},
+					[this, showError](const engine::Result& read)
+					{
+						if (!read.ok())
+						{
+							logging::warning("A controller script can't be imported: {}", read.error);
+							showError(read.error);
+							return;
+						}
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+							document->Close();
+					});
+			});
 	}
 
 	void AppUi::openAutoFades(ui::Window& window, uint64_t track)
@@ -6514,6 +6647,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The vertical zoom commands make the focused audio part editor's lanes taller or lower.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		// The zoom commands zoom the focused sample editor's or audio part editor's time axis.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
@@ -6578,6 +6718,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)

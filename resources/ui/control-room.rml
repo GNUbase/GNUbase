@@ -147,8 +147,8 @@
 				(selected and ' room-selected=""' or "")
 		end
 
-		local function toggle(type, number, field, label, tip, disabled)
-			return '<button type="toggle" class="toggle text"' .. target(type, number, field) ..
+		local function toggle(type, number, field, label, tip, disabled, selected)
+			return '<button type="toggle" class="toggle text"' .. target(type, number, field, selected) ..
 				(disabled and ' disabled=""' or "") .. ' title="' .. text(tip or label) ..
 				'" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
 		end
@@ -228,15 +228,16 @@
 					title("controlRoom.allCuesSelectedChannels") .. "<menu>" .. items(true) .. "</menu></menuitem></menu>"
 		end
 
-		-- The speakers of the main mix bus, which the Channels section's solos follow (reference manual p. 524).
-		local function mainMixSpeakers(project)
+		-- The speakers and the format of the main mix bus, which the Channels section's solos and the Downmix
+		-- Presets section's encoding follow (reference manual pp. 524, 835).
+		local function mainMix(project)
 			for _, bus in ipairs(project.busses or {}) do
-				if bus.mainMix then return bus.speakers or {} end
+				if bus.mainMix then return bus.speakers or {}, bus.format end
 			end
-			return {"L", "R"}
+			return {"L", "R"}, "stereo"
 		end
 
-		local function markup(room, cues, speakers)
+		local function markup(room, cues, speakers, mainFormat)
 			local sources = {option("mix", text("mix"))}
 			for _, cue in ipairs(cues) do
 				sources[#sources + 1] = option("cue" .. cue.slot, escape(cue.name), true)
@@ -309,6 +310,11 @@
 					presets[preset] = option(preset, text("downmixPresetName", {number = tostring(preset)}))
 				end
 				local keep = #chosen.downmixPresets > 1 -- a monitor keeps one preset
+				-- The preset's LFE low-pass and its Lt/Rt encoding with the 90 degree phase shift (p. 835): the
+				-- low-pass needs an LFE channel in the main mix, the encoding a 5.1 main mix that the preset downmixes
+				-- to stereo.
+				local playing = chosen.downmixPresets[chosen.downmixPreset or 1]
+				local encode = mainFormat == "5.1" and (playing.format or chosen.format) == "stereo"
 				rows[#rows + 1] = section("downmix", text("downmixPresets"), false,
 					'<div class="room-row"><span>' .. text("downmixPreset") .. "</span><select" ..
 					target("monitor", 0, "downmixPreset", true) .. ' title="' .. text("downmixPresetTip") ..
@@ -327,7 +333,12 @@
 						true) ..
 					level("monitor", 0, "downmix.sideLevel", "sideLevel", -144, 12, nil, nil, nil, nil, true) ..
 					level("monitor", 0, "downmix.topLevel", "topLevel", -144, 12, nil, nil, nil, nil, true) ..
-					level("monitor", 0, "downmix.gain", "downmixGain", -144, 12, nil, nil, nil, nil, true))
+					level("monitor", 0, "downmix.gain", "downmixGain", -144, 12, nil, nil, nil, nil, true) ..
+					'<div class="room-row">' ..
+					toggle("monitor", 0, "downmix.lfeLowPass", "lfeLowPass", "lfeLowPassTip", not lfe, true) ..
+					toggle("monitor", 0, "downmix.ltRt", "ltRt", "ltRtTip", not encode, true) ..
+					toggle("monitor", 0, "downmix.ltRtPhaseShift", "ltRtPhaseShift", "ltRtPhaseShiftTip", not encode,
+						true) .. "</div>")
 			end
 			if #room.phones > 0 then
 				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
@@ -377,7 +388,8 @@
 			local project = gnubase.project.get()
 			local cues = project.cueMixes
 			document:SetClass("disabled", not room.enabled)
-			local rml, menuRml = markup(room, cues, mainMixSpeakers(project))
+			local speakers, mainFormat = mainMix(project)
+			local rml, menuRml = markup(room, cues, speakers, mainFormat)
 			filling = true
 			if rml ~= shown then
 				document:GetElementById("control-room-sections").inner_rml = rml

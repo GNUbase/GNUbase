@@ -224,6 +224,19 @@ namespace gnubase::engine
 
 	void ProjectModel::requireFileNamesRestorable(CommandContext& context) const
 	{
+		// They stay open for a moment after the transport stopped, and can't be renamed on Windows then either.
+		const auto recordingRuns = [&context]
+		{
+			return context.call("transport.get").at("recording").get<bool>() ||
+				!context.call("recording.get").at("tracks").empty();
+		};
+		// A backup that is to open itself asks the engine for this command, and it would take the project's place and
+		// drop the running take: neither a recording nor its takes change the project's revision, so nothing else
+		// keeps the backup from opening (#3323). A project that a client opens meanwhile still replaces this one: its
+		// take isn't added to the new project, which recording.failed announces.
+		if (context.internal() && recordingRuns())
+			throw CommandError("the project can't close while a recording runs: stop it, or wait until its takes came "
+							   "into the project");
 		if (m_savedFileNames.empty())
 			return;
 		const auto refuse = [](const std::string& what, const std::string& until)
@@ -243,9 +256,7 @@ namespace gnubase::engine
 				 "media.conform", "media.convert", "media.prepareArchive", "project.save", "sampleEditor.process"})
 			if (m_jobs != nullptr && m_jobs->runs(kind))
 				refuse(std::string(kind) + " writes files", "wait for it");
-		// Its open files can't be renamed on Windows. They stay open for a moment after the transport stopped.
-		if (context.call("transport.get").at("recording").get<bool>() ||
-			!context.call("recording.get").at("tracks").empty())
+		if (recordingRuns())
 			refuse("a recording runs", "stop it");
 	}
 

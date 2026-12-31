@@ -542,8 +542,9 @@ namespace gnubase::engine::settings
 				});
 		}
 
-		// zoom.*: one preset of the event display's horizontal zoom presets (ui.zoomPresets) at a time, changed from
-		// the settings file as it is now, so that presets another GNUbase process added meanwhile stay (#526).
+		// zoom.*: one preset of the horizontal zoom presets (ui.zoomPresets) that the event display and the audio part
+		// editor share, at a time, changed from the settings file as it is now, so that presets another GNUbase process
+		// added meanwhile stay (#526).
 		void registerZoomPresetCommands(Engine& engine, Store& store)
 		{
 			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
@@ -565,9 +566,9 @@ namespace gnubase::engine::settings
 			};
 			engine.registerCommand(
 				{"zoom.savePreset", 1,
-					"Saves a horizontal zoom preset of the event display (the user setting ui.zoomPresets), replacing "
-					"one of the same name: name, and seconds, the length of time the view shows. Changes the setting "
-					"from the settings file, so presets another GNUbase process saved stay.",
+					"Saves a horizontal zoom preset of the event display or the audio part editor (the user setting "
+					"ui.zoomPresets), replacing one of the same name: name, and seconds, the length of time the view "
+					"shows. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"seconds", seconds}}},
 						{"required", Json::array({"name", "seconds"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -593,8 +594,10 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.renamePreset", 1,
-					"Renames one of the event display's horizontal zoom presets (the user setting ui.zoomPresets). "
-					"Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Renames one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets). Changes the setting from the settings file, so presets another GNUbase "
+					"process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"newName", name}}},
 						{"required", Json::array({"name", "newName"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -620,10 +623,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.removePreset", 1,
-					"Removes one of the event display's horizontal zoom presets (the user setting ui.zoomPresets), "
-					"also "
-					"one that another GNUbase process removed already: then this one takes the presets of the settings "
-					"file. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Removes one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets), also one that another GNUbase process removed already: then this one "
+					"takes "
+					"the presets of the settings file. Changes the setting from the settings file, so presets another "
+					"GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}}}, {"required", Json::array({"name"})},
 						{"additionalProperties", false}},
 					noResult, false},
@@ -648,10 +653,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.applyPresets", 1,
-					"Organizes the event display's horizontal zoom presets (the user setting ui.zoomPresets): removes "
-					"the presets named in remove and renames those in rename, old name to new name, together and "
-					"all or nothing. A swap or a chain of renames applies at once. Changes the setting from the "
-					"settings file, so presets another GNUbase process saved stay; a refusal changes nothing.",
+					"Organizes the horizontal zoom presets of the event display and the audio part editor (the user "
+					"setting ui.zoomPresets): removes the presets named in remove and renames those in rename, old "
+					"name "
+					"to new name, together and all or nothing. A swap or a chain of renames applies at once. Changes "
+					"the setting from the settings file, so presets another GNUbase process saved stay; a refusal "
+					"changes nothing.",
 					{{"type", "object"},
 						{"properties",
 							{{"remove",
@@ -862,6 +869,12 @@ namespace gnubase::engine::settings
 					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
 					"of the control room channel's monitors.",
 					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPresets",
+					"The user's own control room presets, by name (controlRoom.savePreset): each the monitors, "
+					"phones, external inputs and talkbacks of the control room with their names, formats, device "
+					"ports, input gains, phases and downmix presets, and the state of Exclusive Device Ports for "
+					"Monitor Channels that it brings back (reference manual pp. 40, 521, 528-530).",
+					Json{{"type", "object"}}, Json::object()},
 				{"audio.controlRoomShowVolume",
 					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
 					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
@@ -914,6 +927,11 @@ namespace gnubase::engine::settings
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
+					externalInstrumentsSchema(), Json::object()},
+				{"audio.externalInstrumentFavorites",
+					"The favorites of the external instruments (reference manual pp. 50-51), by the instrument's name: "
+					"settings as in audio.externalInstruments, which externalInstrument.saveFavorite keeps and "
+					"externalInstrument.applyFavorite sets up again.",
 					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
@@ -1981,6 +1999,26 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaColumns",
+					"The columns of the media browser's results (reference manual p. 778), by media type (audio, midi "
+					"and so on), or all for every type: for each, the attributes that show as columns and whether "
+					"each does. The name has a column always, and what a set leaves out has its default: the length "
+					"and the tempo.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
+					Json::object()},
+				{"ui.mediaSettings",
+					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
+					"whether the results show the files' name extensions; allowEditing, whether the user can change "
+					"the attributes of a file there. What it leaves out has its default, which shows them and doesn't "
+					"let the results list edit.",
+					Json{{"type", "object"},
+						{"properties",
+							Json{{"allowEditing", Json{{"type", "boolean"}}},
+								{"showExtensions", Json{{"type", "boolean"}}}}},
+						{"additionalProperties", false}},
+					Json::object()},
 				{"ui.mediaPreview",
 					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
 					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
@@ -2359,8 +2397,9 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "layout"})}}}},
 					Json::array()},
 				{"ui.zoomPresets",
-					"The horizontal zoom presets of the event display, for every project: each a name and the "
-					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
+					"The horizontal zoom presets of the event display and the audio part editor, for every project: "
+					"each "
+					"a name and the seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
 					"zoom.applyPresets).",
 					Json{{"type", "array"},
 						{"items",
@@ -2372,7 +2411,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.zoomToolHorizontalOnly",
 					"Zoom Tool Standard Mode: Horizontal Zooming Only: whether the zoom tool's rectangle zooms the "
-					"event display across only; when off, it zooms the track heights too (docs/features/tools.md).",
+					"event display or the audio part editor across only; when off, it zooms the track heights or the "
+					"lanes' heights too (docs/features/tools.md).",
 					Json{{"type", "boolean"}}, true, true},
 			};
 			// A measurement preset holds only the meter display's thresholds, each as its setting takes it.
