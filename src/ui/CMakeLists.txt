@@ -143,6 +143,8 @@ add_library(gnubase-ui STATIC
 	modulation.h
 	modulationconnections.cpp
 	modulationconnections.h
+	modulatorgraph.cpp
+	modulatorgraph.h
 	modulatorspanel.cpp
 	modulatorspanel.h
 	mixer.cpp

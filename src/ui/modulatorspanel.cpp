@@ -7,6 +7,7 @@
 #include "platform/log.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
+#include "ui/modulatorgraph.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -791,6 +792,11 @@ namespace gnubase::ui
 				encode(m_strings.text("modulators.functionsTip")) + R"(">)" +
 				encode(m_strings.text("modulators.functions")) +
 				R"(</button></div>)"
+				R"(<modulator-graph class="modulator-graph" title=")" +
+				encode(m_strings.text(type == "step" ? "modulators.graphStepTip"
+						: type == "shaper"           ? "modulators.graphShapeTip"
+													 : "modulators.graphTip")) +
+				R"("/>")+
 				R"(<div class="modulator-parameters">)";
 			if (info != nullptr)
 				for (const Json& parameter : info->at("parameters"))
@@ -802,6 +808,17 @@ namespace gnubase::ui
 			rml += R"(</div>)";
 		}
 		return rml + R"(</div>)";
+	}
+
+	bool ModulatorsPanel::graphChanging() const
+	{
+		Rml::ElementList graphs;
+		if (m_slots)
+			m_slots->QuerySelectorAll(graphs, "modulator-graph");
+		for (Rml::Element* element : graphs)
+			if (const auto* graph = dynamic_cast<ModulatorGraph*>(element); graph != nullptr && graph->changing())
+				return true;
+		return false;
 	}
 
 	bool ModulatorsPanel::fieldFocused() const
@@ -853,10 +870,11 @@ namespace gnubase::ui
 		// the focus the values go in place, so that the field keeps it, but a change of what they contain, as an undo
 		// that removes a modulator, a connection or a source, builds them anew.
 		const std::string key = slotsKey(modulators);
-		if (fieldFocused() && key == m_slotsKey)
+		if ((fieldFocused() || graphChanging()) && key == m_slotsKey)
 		{
 			updateValues(modulators);
 			fillSelects(modulators);
+			fillGraphs();
 		}
 		else
 		{
@@ -875,6 +893,7 @@ namespace gnubase::ui
 			if (m_slots->GetInnerRML() != rml)
 				m_slots->SetInnerRML(rml);
 			fillSelects(modulators);
+			fillGraphs();
 		}
 		showSources();
 		showValues();
@@ -933,6 +952,35 @@ namespace gnubase::ui
 					widgets::fill(*select, sources, shown);
 				}
 			}
+		}
+	}
+
+	void ModulatorsPanel::fillGraphs()
+	{
+		if (!m_slots)
+			return;
+		Rml::ElementList graphs;
+		m_slots->QuerySelectorAll(graphs, "modulator-graph");
+		for (Rml::Element* element : graphs)
+		{
+			auto* graph = dynamic_cast<ModulatorGraph*>(element);
+			if (graph == nullptr)
+				continue;
+			const uint64_t id = idOf(*element);
+			const Json* modulator = modulatorById(id);
+			if (modulator == nullptr)
+				continue;
+			graph->setModulator(*modulator,
+				[this, id, alive = std::weak_ptr<bool>(m_alive)](const engine::Json& parameters, int gesture)
+				{
+					if (alive.expired())
+						return;
+					// A press and its drag are one undo step, as a value field's are.
+					Json command = parameters;
+					command["modulator"] = id;
+					sendStepped(gesture, m_steps + "modulator " + std::to_string(id) + " graph",
+						"undo.changeModulatorParameter", "modulator.set", std::move(command));
+				});
 		}
 	}
 

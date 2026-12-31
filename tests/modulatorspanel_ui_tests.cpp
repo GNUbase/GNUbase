@@ -14,16 +14,20 @@
 #include "ui/mixer.h"
 #include "ui/tracklist.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 using namespace gnubase;
+using Catch::Approx;
 using engine::Json;
 
 namespace
@@ -827,4 +831,86 @@ TEST_CASE("the Modulators window opens in a window of its own", "[ui]")
 	REQUIRE(window.wait([&] { return window.has("#modulators-window"); }));
 	window.click("#modulators-window");
 	CHECK(window.wait([&] { return window.app.appUi().docking().windowOf("modulators") != nullptr; }));
+}
+TEST_CASE("a modulator's waveform display shows what it plays and edits steps and a shaper's envelope", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.select(track);
+	window.openModulators();
+	// A Step Modulator shows its steps, a quarter of the width each for four of them (p. 1053).
+	REQUIRE(window.wait([&] { return window.has("#modulators-slots .modulator-tile[data-type=step]"); }));
+	window.click("#modulators-slots .modulator-tile[data-type=step]");
+	REQUIRE(window.wait([&] { return window.modulators(track).size() == 1; }));
+	const uint64_t step = window.modulators(track).at(0).at("id").get<uint64_t>();
+	const auto level = [&](const char* key)
+	{ return window.modulators(track).at(0).at("parameters").at(key).get<double>(); };
+	window.call("modulator.set", {{"modulator", step}, {"parameters", {{"numberOfSteps", 4}}}});
+	const std::string graph = "#modulators-slots .modulator-graph";
+	REQUIRE(window.wait(
+		[&]
+		{
+			return window.has(graph) && window.elements(graph + " .modulator-node").size() == 4 &&
+				window.modulators(track).at(0).at("waveform").size() == 64;
+		}));
+	const Json box = window.elements(graph).at(0).at("box");
+	const double width = box.at("width").get<double>();
+	const double height = box.at("height").get<double>();
+	// Where a step's level is: its middle across, and the level up.
+	const auto at = [&](double across, double up)
+	{
+		return ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (across * width))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + ((1.0 - up) * height)))};
+	};
+	const double perPixel = 1.0 / height;
+	const auto press = [&](ui::Point point, int count, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().click(std::nullopt, {"", 0, point}, ui::MouseButton::Left, count, modifiers);
+		window.step();
+	};
+	const auto drag = [&](ui::Point from, ui::Point to, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().drag(std::nullopt, {"", 0, from}, {"", 0, to}, modifiers);
+		window.step();
+	};
+
+	// A click sets a step's level, and a drag changes it, each one undo step.
+	const auto settings = [&] { return window.modulators(track).at(0).at("parameters"); };
+	const auto is = [&](const Json& parameters, const char* key, double value)
+	{ return std::abs(parameters.at(key).get<double>() - value) < (3.0 * perPixel); };
+	const auto settles = [&](const std::function<bool(const Json&)>& settled)
+	{ return window.wait([&] { return settled(settings()); }); };
+	const auto position = [&] { return window.call("history.get").at("position").get<int>(); };
+	int before = position();
+	press(at(0.125, 0.75), 1);
+	REQUIRE(settles([&](const Json& p) { return is(p, "step1", 0.75); }));
+	REQUIRE(window.wait([&] { return position() == before + 1; }));
+	// Ctrl-click resets a step, and with Shift all of them (p. 1054).
+	press(at(0.125, 0.75), 1, {"ctrl"});
+	REQUIRE(settles([&](const Json& p) { return p.at("step1") == 0.0; }));
+	press(at(0.625, 0.5), 1);
+	REQUIRE(settles([&](const Json& p) { return is(p, "step3", 0.5); }));
+	press(at(0.625, 0.5), 1, {"ctrl", "shift"});
+	REQUIRE(settles([&](const Json& p)
+		{ return p.at("step1") == 0.0 && p.at("step2") == 0.0 && p.at("step3") == 0.0 && p.at("step4") == 0.0; }));
+
+	// A Shaper shows a node at each end of its envelope and two in between (p. 1056).
+	window.call("modulator.remove", {{"modulator", step}});
+	window.call("modulator.add",
+		{{"track", track}, {"type", "shaper"},
+			{"nodes",
+				Json::array({{{"position", 0.0}, {"value", 0.0}}, {{"position", 0.3}, {"value", 1.0}},
+					{{"position", 0.6}, {"value", 0.5}}, {{"position", 1.0}, {"value", 0.0}}})}});
+	REQUIRE(window.wait([&] { return window.elements(graph + " .modulator-node").size() == 4; }));
+	const auto nodes = [&] { return window.modulators(track).at(0).at("nodes"); };
+	// Ctrl-click on a node makes the segment after it straight again.
+	window.call("modulator.set",
+		{{"modulator", window.modulators(track).at(0).at("id")},
+			{"nodes",
+				Json::array({{{"position", 0.0}, {"value", 0.0}, {"curve", 0.5}},
+					{{"position", 0.5}, {"value", 1.0}, {"curve", 0.5}},
+					{{"position", 1.0}, {"value", 0.0}, {"curve", 0.0}}})}});
+	REQUIRE(window.wait([&] { return window.elements(graph + " .modulator-node").size() == 3; }));
+	press(at(0.5, 0.98), 1, {"ctrl"});
+	CHECK(window.wait([&] { return nodes().at(1).at("curve") == 0.0 && nodes().at(0).at("curve") == 0.5; }));
 }

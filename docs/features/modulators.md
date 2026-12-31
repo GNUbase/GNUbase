@@ -148,7 +148,17 @@ inspector has them, Bypass All Modulators of Track and Remove All Modulators of 
 `history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
 shows the types as tiles.
 
-A slot shows its modulator's bypass, name, parameters and connections. Its Functions menu has Remove, Replace by
+A slot shows its modulator's bypass, name, waveform display, parameters and connections. The waveform display (pp.
+1053-1056) draws what the modulator plays over one cycle of its speed, the `waveform` that `modulator.list` gives, with a
+node for each step of a Step Modulator and for each of a Shaper's envelope nodes, and it is the graphical editor of those
+two: the values it changes go in one `modulator.set`, each press and its drag one undo step. A Step Modulator's steps are
+a click away from a level and a drag away from another, Ctrl-click resets a step to 0, Shift-Ctrl-click resets all of
+them, Shift-drag moves all of them by as much, and Alt-drag draws a ramp over the steps it crosses (p. 1054). A Shaper's
+nodes are dragged, a double click adds one or, on a node, deletes it, a drag between two nodes bends their segment,
+Ctrl-click on a node makes its segment straight again, Shift makes a drag finer, Ctrl keeps it to the time axis and Alt to
+the level axis, and the first and the last node keep the ends of the cycle with their levels linked (pp. 1055-1056).
+
+Its Functions menu has Remove, Replace by
 (removes it with its settings and connections and adds one of the type in its place, one undo step), Duplicate, Move to
 another slot, Copy and Paste Setting between modulators of a type (`modulator.set` with the parameters and nodes that
 `modulator.list` gave), the presets, Switch to A Setting/Switch to B Setting, Apply Current Settings to A and B
@@ -198,8 +208,11 @@ chosen or learned.
 
 - Automation of the modulators' own parameters.
 
-- The waveform displays, and what the modulation adds and its possible range around a connection's value (p. 1067): the
-  engine doesn't announce what the modulators play.
+- What the modulation adds and its possible range around a connection's value (p. 1067), which needs what a modulator
+  plays while it plays; the waveform display has what it plays over a cycle, not a chosen time frame.
+
+- A Step Modulator's Snap to Grid, Reverse and Shift Left and Shift Right buttons (pp. 1053-1054), and a Shaper's curve
+  type buttons and its snap to grid (p. 1055).
 
 - Dragging a modulator to another slot or out of the panel (pp. 1072, 1077), and the modulator slots of the inspector and
   the mixer (p. 1068).
@@ -210,7 +223,8 @@ chosen or learned.
 
 ## Checks
 
-`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the sample and hold waveforms
+`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the `waveform` that
+`modulator.list` gives for each of them, the sample and hold waveforms
 holding a random value per cycle, the same in every render, the envelope follower's attack, release, threshold, gain and
 side-chain input, what it hears of its own track (a clip, an instrument, not an input the track doesn't monitor), the
 side-chained sample & hold, the project sync from any position, hold, retrigger and notes, also around a cycle jump,
@@ -225,7 +239,8 @@ moves it, and loads presets, turns its knob, switches its A/B settings and crash
 of every type, with side-chain sources, while they play. A bypassed modulator's side-chain source still counts in the
 routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset commands, the project sync of both,
 and a render of an envelope follower side-chained from another track are in `tests/modulators_tests.cpp` too;
-`tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls and learn mode on the channel
+`tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab and its A/B controls, the waveform display that sets a
+Step Modulator's levels and resets them, and adds, deletes and straightens a Shaper's nodes, and learn mode on the channel
 strip's sections, and `tests/modulation_ui_tests.cpp` the parameters' context menus, the modulators' control panels and
 the connections on control panels, including choosing another destination from the list or by learning it, and a list
 that follows inserts added or removed while it is open. `tests/pluginpresets_tests.cpp` checks that presets, copied
