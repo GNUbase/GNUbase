@@ -213,12 +213,13 @@ at the walls); lighting the restriction button while its modifier key is held (p
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
 819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
-panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836). In Ambisonics:
-field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
-(pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
-convolution would solve, the Head Tracking window's UI and tracking devices other than the OSC server, head-locked
-signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote control of a 360-degree
-video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude it).
+panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836). In Ambisonics: field size and distance in the panner (p. 857), binaural
+decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more
+than one core with MSVC and Clang and which partitioned convolution would solve, tracking devices other than the OSC
+server and the Head Tracking window's Rescan Connected Devices, Keep Inactive Devices Initialized and Enable Head
+Tracking, head-locked signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote
+control of a 360-degree video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude
+it).
 
 ## Checks
 
