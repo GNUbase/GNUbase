@@ -1196,14 +1196,17 @@ namespace gnubase::ui
 	void MidiRemotePanel::renderPropertiesMarkup(Rml::Element* fields, const Json& control)
 	{
 		const std::string type = control.value("type", std::string());
+		m_edit.propertyValues.clear();
 		const auto label = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto row = [&label](const char* labelId, const std::string& element)
 		{
 			return R"(<div class="midi-prop-row"><label class="midi-prop-label">)" + label(labelId) + "</label>" +
 				element + "</div>";
 		};
-		const auto textInput = [&row](const char* labelId, const char* id, const char* field, const std::string& value)
+		const auto textInput = [this, &row](
+								   const char* labelId, const char* id, const char* field, const std::string& value)
 		{
+			m_edit.propertyValues[field] = value;
 			return row(labelId,
 				R"(<input type="text" class="text midi-prop-input" id=")" + std::string(id) + R"(" data-field=")" +
 					field + R"(" value=")" + encode(value) + R"("/>)");
@@ -1365,12 +1368,12 @@ namespace gnubase::ui
 		m_binding.send("controllerSurface.learn", {{"surface", m_selected}});
 	}
 
-	bool MidiRemotePanel::sendPropertyChange()
+	void MidiRemotePanel::sendPropertyChange()
 	{
 		const Json* shown = surface();
 		const Json* control = selectedControl();
 		if (shown == nullptr || control == nullptr)
-			return true;
+			return;
 		const std::string type = control->value("type", std::string());
 		const auto value = [this](const char* selector, const std::string& fallback) -> std::string
 		{
@@ -1479,14 +1482,10 @@ namespace gnubase::ui
 			}
 		}
 		if (!different)
-		{
-			m_edit.propertiesKey.clear();
-			return false;
-		}
+			return;
 		m_edit.placed = false;
 		m_binding.send("controllerSurface.updateControl",
 			{{"surface", m_selected}, {"control", m_edit.selected}, {"changes", changes}});
-		return true;
 	}
 
 	void MidiRemotePanel::markTouched(const std::string& surfaceId, const std::string& control)
@@ -1928,9 +1927,19 @@ namespace gnubase::ui
 				}
 			if (property)
 			{
-				const bool changed = sendPropertyChange();
-				if (textField(target) && !changed)
-					renderEditor();
+				sendPropertyChange();
+				if (textField(target))
+				{
+					const std::string field = target->GetAttribute<Rml::String>("data-field", "");
+					const auto found = m_edit.propertyValues.find(field);
+					if (found != m_edit.propertyValues.end() &&
+						target->GetAttribute<Rml::String>("value", "") != found->second)
+					{
+						m_showing = true;
+						target->SetAttribute("value", found->second);
+						m_showing = false;
+					}
+				}
 			}
 			return;
 		}

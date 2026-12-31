@@ -70,6 +70,7 @@ namespace gnubase::ui
 			double cursorHeight = 1.0;
 			std::string selected;
 			std::string propertiesKey;
+			std::map<std::string, std::string> propertyValues;
 			int gridColumns = 8;
 			int gridRows = 4;
 			bool placed = false;
@@ -120,7 +121,7 @@ namespace gnubase::ui
 		void learnPlacementControl();
 		bool isLearning() const;
 		void cancelLearn();
-		bool sendPropertyChange();
+		void sendPropertyChange();
 		void stepController(int step);
 		void stepPage(int step);
 		void setPage(const std::string& page);

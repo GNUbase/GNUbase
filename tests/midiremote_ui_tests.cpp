@@ -1164,6 +1164,76 @@ TEST_CASE(
 		}));
 }
 
+TEST_CASE("the MIDI Controller Surface Editor keeps the focus when a property field is left without a change", "[ui]")
+{
+	Window window;
+	window.open();
+	window.call("controllerSurface.create", {{"vendor", "Acme"}, {"model", "Focus"}});
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Focus"; }));
+	window.click(".midi-remote-info-line [action=editSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-controller-editor"); }));
+	window.step();
+	window.click(".midi-controller-editor-types button[type=fader]");
+	window.clickCell(0, 0);
+	window.click(".midi-controller-editor-actions [action=addControl]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".midi-controller-editor-control").size() == 1; }));
+	window.step();
+	window.click(".midi-controller-editor-control[control=\"Fader 1\"]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.hasClass(".midi-controller-editor-control[control=\"Fader 1\"]", "selected"); }));
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#midi-prop-x").size() == 1; }));
+	const auto control = [&]
+	{ return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").at(0); };
+	const auto field = [&](const char* id)
+	{
+		const Json found = window.elements(id);
+		return found.size() == 1 ? found.at(0).at("value").get<std::string>() : std::string();
+	};
+
+	// A click from one unchanged text field into the next gives the next field the focus, and typing reaches it.
+	window.click("#midi-prop-x");
+	window.click("#midi-prop-y");
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "3");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	REQUIRE(window.app.waitUntil([&] { return control().at("y") == 3.0; }));
+	REQUIRE(window.app.waitUntil([&] { return field("#midi-prop-y") == "3"; }));
+	CHECK(field("#midi-prop-x") == "0");
+	window.step();
+
+	// The same with Tab.
+	window.click("#midi-prop-x");
+	window.app.ui().key(std::nullopt, "Tab");
+	window.step();
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "4");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	REQUIRE(window.app.waitUntil([&] { return control().at("y") == 4.0; }));
+	REQUIRE(window.app.waitUntil([&] { return field("#midi-prop-y") == "4"; }));
+	CHECK(field("#midi-prop-x") == "0");
+	window.step();
+
+	// MIDI Monitor starts learning on the first click after a text field.
+	window.click("#midi-prop-x");
+	window.click("#midi-prop-learn");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("learn") == "Fader 1"; }));
+	window.step();
+	window.click("#midi-prop-learn");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("learn").is_null(); }));
+	window.step();
+
+	// Transmit toggles on the first click after a text field.
+	window.click("#midi-prop-x");
+	window.click("#midi-prop-transmit");
+	REQUIRE(window.app.waitUntil([&] { return control().at("transmit") == false; }));
+}
+
 TEST_CASE("MIDI Learn ends when the editor closes, another control or surface is chosen, the overview opens or the "
 		  "button is clicked again",
 	"[ui]")

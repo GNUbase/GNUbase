@@ -182,12 +182,12 @@ The engine refuses to change the controls of a surface that a script defined wit
   one. Clicking a control enters Edit Mode: the arrow keys move it, Shift+arrows resize it, and the properties change
   its place, its message with channel (shown from 1 to 16), number, resolution and value mode, its range, Transmit to
   Hardware, its shape (lamps and blind panels) and its key range (piano keys). A text field applies its value on Enter
-  or when it loses the focus, and only if it changed; the fields stay as they are while they are typed into, and one
-  edit is one undo step. Choosing a 14-bit message sets the range to its full width. The grid is a repeating background
-  in the theme, without an element per cell, and a click's cell comes from the mouse position, so a control at a place
-  of 1000 by 1000 costs no more elements than one at the start. MIDI Monitor learns the selected control's message.
-  Remove from Surface removes it. Escape or Go to MIDI Controller Surface closes the editor, and Undo and Redo on the
-  info line step through the edits.
+  or when it loses the focus, and only if it changed; a field left without a change shows its real value again and the
+  other fields stay as they are, so the focus moves on to the next one. One edit is one undo step. Choosing a 14-bit
+  message sets the range to its full width. The grid is a repeating background in the theme, without an element per
+  cell, and a click's cell comes from the mouse position, so a control at a place of 1000 by 1000 costs no more elements
+  than one at the start. MIDI Monitor learns the selected control's message. Remove from Surface removes it. Escape or
+  Go to MIDI Controller Surface closes the editor, and Undo and Redo on the info line step through the edits.
 - **Removing a surface and managing scripts.** `controllerSurface.remove` removes a disconnected surface with its saved
   settings; the script of a surface made by the editor goes too (Remove Controller Surface, pp. 1032, 1043).
   `controllerSurface.importScript` copies a `.lua` script into the controllers folder and announces
@@ -234,8 +234,8 @@ The engine refuses to change the controls of a surface that a script defined wit
   parameter and asks for the parameter names again when a hosted instrument reports them, what the tab takes up after
   being hidden, the surface following the lower zone's splitter, the scripting tools, opening it in a separate window,
   the surface editor (placement and edit mode, arrow keys that keep their places until the list answers, properties
-  typed one character at a time and one undo step, shape, 14-bit range and channel from 1, MIDI Learn and its
-  cancelling, two-control types in one undo step, a grid without cell elements at 1000 by 1000, and undo), the Add MIDI
-  Controller Surface dialog with its import errors and closing on success, and that they have no untranslated text in
-  pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader drag with the MIDI Remote tab open reads the project at
-  most once.
+  typed one character at a time and one undo step, the focus moving from one property field to the next, shape, 14-bit
+  range and channel from 1, MIDI Learn and its cancelling, two-control types in one undo step, a grid without cell
+  elements at 1000 by 1000, and undo), the Add MIDI Controller Surface dialog with its import errors and closing on
+  success, and that they have no untranslated text in pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader
+  drag with the MIDI Remote tab open reads the project at most once.
