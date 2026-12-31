@@ -155,6 +155,7 @@
 	"externalEffect.notSetUp": "Dieser externe Effekt ist auf diesem Computer nicht eingerichtet. Verbinde ihn in den Audioverbindungen.",
 	"externalEffect.returnGain": "Return-Pegel",
 	"externalEffect.sendGain": "Send-Pegel",
+	"fileDialog.controllerScripts": "Controller-Skripte",
 	"files.audioInputLost": "Der Computer kam beim Aufnehmen nicht nach: In der Aufnahme fehlen {seconds} s des Audioeingangs.",
 	"files.categoryMastering": "Mastering",
 	"files.categoryMore": "Weitere",

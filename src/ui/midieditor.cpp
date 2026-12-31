@@ -202,11 +202,14 @@ namespace gnubase::ui
 			std::string chords;
 			for (const engine::midi::ChordType& type : engine::midi::chordTypes())
 			{
+				// A type that the table doesn't name yet keeps its button, with the engine's name and suffix where the
+				// symbol and the tooltip go, so that the missing text shows instead of the button quietly going.
 				const ChordText* found = chordTypeText(type.name);
-				if (found == nullptr)
-					continue; // a type the table doesn't name yet
+				const std::string suffix = type.suffix;
+				const std::string engine = type.name + (suffix.empty() ? std::string() : " (" + suffix + ")");
 				chords += std::string(R"(<button class="editor-chord" chord=")") + type.name + R"(" title=")" +
-					text(found->tipId) + R"(">)" + text(found->symbolId) + "</button>";
+					(found != nullptr ? text(found->tipId) : encode(engine)) + R"(">)" +
+					(found != nullptr ? text(found->symbolId) : encode(engine)) + "</button>";
 			}
 			std::string voicings;
 			for (const auto& [voicing, labelId] : g_voicings)

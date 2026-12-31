@@ -491,9 +491,10 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		}));
 
 	// The toolbar's multiple part controls (reference manual p. 1260): Part Editing Mode and Activate Part for
-	// Editing, for the editor whose toolbar they are in.
+	// Editing, for the editor whose toolbar they are in. The part's name has an ampersand, which the button shows as
+	// it is, encoded once.
 	const uint64_t later =
-		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "More"}})
+		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "A & B"}})
 			.at("part")
 			.at("id")
 			.get<uint64_t>();
@@ -512,7 +513,7 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		[&]
 		{
 			const Json found = f.elements(f.editor() + " .in-place-active-part");
-			return !found.empty() && found.at(0).value("text", std::string()) == "More";
+			return !found.empty() && found.at(0).value("text", std::string()) == "A & B";
 		}));
 	CHECK(viewOf(stringsView).at("activePart") == stringsPart);
 

@@ -6420,7 +6420,7 @@ namespace gnubase::app
 		};
 		ui::FileDialog dialog;
 		dialog.title = m_strings.text("addMidiSurface.importScript");
-		dialog.filters = {{"Controller scripts", "lua"}, {"All files", "*"}};
+		dialog.filters = {fileFilter("fileDialog.controllerScripts", "lua"), allFilesFilter()};
 		dialog.parent = callingWindow().id();
 		m_shell.showFileDialog(dialog,
 			[this, showError](const ui::FileDialogResult& result)

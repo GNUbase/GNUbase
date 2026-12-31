@@ -1061,6 +1061,7 @@
 	"fileDialog.audioFiles": "Audio files",
 	"fileDialog.backUpProject": "Back up Project",
 	"fileDialog.chooseTrackPicture": "Choose Track Picture",
+	"fileDialog.controllerScripts": "Controller scripts",
 	"fileDialog.destinationFolder": "Destination Folder",
 	"fileDialog.drumMaps": "Drum maps",
 	"fileDialog.exchangeFiles": "{kind} files",

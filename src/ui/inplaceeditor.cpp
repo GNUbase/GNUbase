@@ -246,11 +246,11 @@ namespace gnubase::ui
 			for (const Json& part : project.at("midiParts"))
 				if (part.at("id") == id)
 				{
-					const std::string name = Rml::StringUtilities::EncodeRml(part.at("name").get<std::string>());
+					const std::string name = part.at("name").get<std::string>();
 					if (id == view.at("activePart"))
 						active = name;
 					parts += R"(<menuitem type="toggle" data-i18n-user="" active-part=")" + id.dump() + '"' +
-						checked(id == view.at("activePart")) + ">" + name + "</menuitem>";
+						checked(id == view.at("activePart")) + ">" + encode(name) + "</menuitem>";
 				}
 		setInner(element->QuerySelector(".in-place-active-part"),
 			active.empty() ? encode(m_strings.text("midiEditor.noPart")) : userText(active));

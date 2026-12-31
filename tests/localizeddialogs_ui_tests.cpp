@@ -2868,6 +2868,12 @@ TEST_CASE("the file and folder dialogs take their titles and filter names from t
 	run(app, "pool.extractAudio");
 	checkFileDialog(app, ui::pseudoLocalize("Import Audio from Video File"),
 		{ui::pseudoLocalize("Video files"), ui::pseudoLocalize("All files")});
+	// File > Import > MIDI File asks first whether to create a new project; No asks for the file into the open one.
+	run(app, "file.importMidi");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "import-midi"); }));
+	click(app, shownDocument(app, "import-midi").first, "#import-midi-current");
+	checkFileDialog(app, ui::pseudoLocalize("Import MIDI File"),
+		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});
 	run(app, "file.exportMidi");
 	checkFileDialog(app, ui::pseudoLocalize("Export MIDI File"),
 		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});

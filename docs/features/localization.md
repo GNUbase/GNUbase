@@ -300,18 +300,20 @@ shows. The rest of the UI follows in later slices of #52.
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
   dialog, the AAF and OMF export and import options dialogs with the question before the import, Repeat Events, Import MIDI
   File and both preset name dialogs in pseudo mode.
-- **The OS's file and folder dialogs.** The titles and the filter names of the dialogs that the OS shows come from the
-  table too (`fileDialog.*`), both in `app::AppUi` (`src/app/appui.cpp`, `appexchange.cpp`, `appmidifunctions.cpp` and
-  `appscripts.cpp`) and in `ui::ProjectFiles`: Open Project, Save Project As, Back up Project, Select Project Folder,
-  Save and Load Selected Channels, the imports and exports of MIDI files, of audio files and of the audio of video
-  files, of tracks and track archives, of exchange files, articulation maps, SysEx, remote and MIDI device setups, key
-  commands and their assignments, drum maps, pattern presets, input assignments, a track's picture, the File Path of
-  the render dialogs and the folders that the export dialogs ask for, with the All files, Audio files, MIDI files,
-  Wave files, Video files, DAWproject files and other entries beside them. A title that names an exchange format
-  builds its own message, `fileDialog.importExchangeFile`, with the format's name as an argument, and the tempo
-  track's and the markers' titles and filters have a message each. `AppUi::fileFilter` and `AppUi::allFilesFilter`
-  look a filter's name up where the dialog is built. File names, folders, the extension patterns and the OS's own
-  buttons stay as they are.
+- **The OS's file and folder dialogs.** The titles and the filter names of the dialogs that the OS shows come from
+  the table too (`fileDialog.*`), both in `app::AppUi` (`src/app/appui.cpp`, `appexchange.cpp`, `appmidifunctions.cpp`
+  and `appscripts.cpp`) and in `ui::ProjectFiles`: Open Project, Save Project As, Back up Project, Select Project
+  Folder, Save and Load Selected Channels, the imports and exports of MIDI files, of audio files and of the audio of
+  video files, of tracks and track archives, of exchange files, articulation maps, SysEx, remote and MIDI device
+  setups, key commands and their assignments, drum maps, pattern presets, input assignments, a track's picture, the
+  controller script that Add MIDI Controller Surface imports, the File Path of the render dialogs and the folders that
+  the export dialogs ask for, with the All files, Audio files, MIDI files, Wave files, Video files, DAWproject files
+  and other entries beside them. A title that names an exchange format builds its own message,
+  `fileDialog.importExchangeFile`, with the format's name as an argument; the tempo track's and the markers' titles
+  are `fileDialog.exportKind` and `fileDialog.importKind` with the type as an argument, and only their filters have a
+  message of their own (`fileDialog.tempoTrackFiles`, `fileDialog.markerFiles`). `AppUi::fileFilter` and
+  `AppUi::allFilesFilter` look a filter's name up where the dialog is built. File names, folders, the extension
+  patterns and the OS's own buttons stay as they are.
 - **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
   dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
   `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.
