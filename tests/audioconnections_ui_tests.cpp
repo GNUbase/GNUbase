@@ -1012,3 +1012,135 @@ TEST_CASE("Audio Connections shows an external effect the project misses and con
 	app.call("plugin.remove", {{"slot", app.call("plugin.list", {{"channel", channel}}).at("slots")[0].at("id")}});
 	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").empty(); }));
 }
+
+TEST_CASE("Audio Connections sets up, edits, connects and removes external instruments", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external-instruments");
+	settle(app);
+	// The controls of the other pages are gone.
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-add-external")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-favorites")[0].at("visible") == false);
+	const auto instruments = [&app] { return app.call("externalInstrument.list").at("instruments"); };
+
+	click(app, "#connections-add-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.instrument").size() == 1; }));
+	CHECK(elements(app, "#add-bus-title")[0].at("text") == "Add External Instrument");
+	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
+	REQUIRE(document.size() == 1);
+	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware instrument") != std::string::npos);
+	// An instrument has returns only, so there is no send to configure.
+	CHECK(elements(app, "#bus-format")[0].at("visible") == false);
+	click(app, "#bus-create"); // it needs a name
+	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
+	type(app, "#bus-name", "Lead & <brass>");
+	choose(app, "#bus-return-format", "mono");
+	choose(app, "#bus-midi-device", "Rack");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return instruments().size() == 1; }));
+	CHECK(instruments()[0].at("name") == "Lead & <brass>");
+	CHECK(instruments()[0].at("returnPorts") == Json::array({""}));
+	CHECK(instruments()[0].at("delay") == 0.0);
+	CHECK(instruments()[0].at("midiDevice") == "Rack");
+
+	const std::string row = ".connection-instrument[value=instrument1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	settle(app);
+	CHECK(elements(app, row + " .instrument-name")[0].at("text") == "Lead & <brass>");
+	// Returns come in on the device's inputs.
+	choose(app, row + " .bus-port[side=returnPorts][speaker='1']", "Input 3");
+	REQUIRE(app.waitUntil([&] { return instruments()[0].at("returnPorts") == Json::array({"Input 3"}); }));
+	settle(app);
+
+	// The value fields, also when another client changes them.
+	const auto field = [&row](const char* name) { return row + " valuefield[field=" + name + "]"; };
+	app.ui().click(std::nullopt, {field("delay"), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "2.5");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return instruments()[0].at("delay") == 2.5; }));
+	const auto shows = [&](const char* name, const std::string& text)
+	{ return elements(app, field(name) + " .valuefield-text")[0].at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("delay", "2.50 ms"); }));
+	CHECK(elements(app, "#connections-message")[0].value("text", "").empty()); // nothing was refused
+	app.call("externalInstrument.set", {{"name", "Lead & <brass>"}, {"returnGain", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "-6.00 dB"); }));
+	settle(app);
+
+	// A drag sends its last value once, as each command writes the settings file, and neither it nor another
+	// client's change reads the project.
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		projectReads, settingReads = 0, 0
+		local projectGet = gnubase.project.get
+		gnubase.project.get = function(...)
+			projectReads = projectReads + 1
+			return projectGet(...)
+		end
+		local settingsGet = gnubase.settings.get
+		gnubase.settings.get = function(parameters, ...)
+			if parameters == nil or parameters.key ~= "midi.devices" then settingReads = settingReads + 1 end
+			return settingsGet(parameters, ...)
+		end
+	)lua",
+				"count the page's reads")
+			.has_value());
+	app.ui().drag(
+		std::nullopt, {field("returnGain"), 0, std::nullopt}, {"#connections-external-instruments", 0, std::nullopt});
+	const std::string dragged =
+		elements(app, field("returnGain") + " .valuefield-text")[0].at("text").get<std::string>();
+	REQUIRE(app.waitUntil(
+		[&] { return std::abs(instruments()[0].at("returnGain").get<double>() - std::stod(dragged)) < 0.01; }));
+	settle(app);
+	CHECK(shows("returnGain", dragged));
+	CHECK(!app.lua().run("assert(projectReads == 0, projectReads)", "no project reads").has_value());
+	CHECK(!app.lua().run("assert(settingReads == 0, settingReads)", "no settings reads").has_value());
+	app.call("externalInstrument.set", {{"name", "Lead & <brass>"}, {"returnGain", 0.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "0.00 dB"); }));
+
+	// Backspace in a value field leaves the instrument alone, on its row it removes it.
+	click(app, field("delay"));
+	app.ui().key(std::nullopt, "Backspace");
+	settle(app);
+	CHECK(instruments().size() == 1);
+	click(app, row + " .instrument-name");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
+	CHECK(instruments().empty());
+}
+
+TEST_CASE("Audio Connections shows an external instrument the project misses and connects it", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external-instruments");
+	settle(app);
+	app.call("externalInstrument.add", {{"name", "Lead"}});
+	const Json channel = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "externalInstrument:Lead"}});
+	app.call("externalInstrument.remove", {{"name", "Lead"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument.missing").size() == 1; }));
+	settle(app);
+	CHECK(elements(app, ".missing .instrument-name")[0].at("text") == "Lead (Missing)");
+	app.ui().click(std::nullopt, {".missing .instrument-name", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#connections-connect-instrument");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.instrument").size() == 1; }));
+	CHECK(elements(app, "#bus-name")[0].at("value") == "Lead");
+	CHECK(elements(app, "#bus-name")[0].at("attributes").contains("disabled"));
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument:not(.missing)").size() == 1; }));
+	CHECK(elements(app, ".connection-instrument.missing").empty());
+	CHECK(app.call("externalInstrument.list").at("missing").empty());
+
+	// A missing one goes with the last track that plays it.
+	app.call("externalInstrument.remove", {{"name", "Lead"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument.missing").size() == 1; }));
+	app.call("channel.set", {{"channel", channel}, {"instrument", ""}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-instrument").empty(); }));
+}

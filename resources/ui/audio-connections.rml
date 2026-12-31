@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Input and output connections (#108, reference manual pp. 35-44, 52-53) and cue mixes (#1865, pp. 40, 522),
-     and external effects (#1867, pp. 46-51). Edits use the bus, track, channel, cue and externalEffect commands. -->
+     and external effects and instruments (#1867, pp. 46-51). Edits use the bus, track, channel, cue,
+     externalEffect and externalInstrument commands. -->
 <rml>
 <head>
 	<title>Audio Connections</title>
@@ -12,6 +13,7 @@
 		dialog.collapsed = {}
 		dialog.preset = ""
 		dialog.externalChanges = {} -- by effect name, the values that wait for the next refresh
+		dialog.instrumentChanges = {} -- the same, by instrument name
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
 			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
 			"channel.changed", "cue.added", "cue.changed", "cue.removed", "controlRoom.changed",
@@ -331,6 +333,95 @@
 			showFavorites()
 		end
 
+		-- The External Instruments page (pp. 48-50). Rows name an instrument by its number in
+		-- externalInstrument.list's lists, as the External Effects page does.
+		local function instrumentValues()
+			return {
+				{"delay", gnubase.ui.translate{id="externalInstrument.delay"}, 'min="-1000" max="1000" step="0.1" unit="ms"'},
+				{"returnGain", gnubase.ui.translate{id="externalInstrument.returnGain"},
+					'min="-144" max="24" step="0.5" unit="dB"'},
+			}
+		end
+
+		local function instrumentRow(number, instrument)
+			local collapsed = dialog.collapsed["instrument:" .. instrument.name]
+			local fields = {}
+			for _, value in ipairs(instrumentValues()) do
+				fields[#fields + 1] = '<span>' .. escape(value[2]) .. '</span><valuefield data-i18n-user="" field="' ..
+					value[1] .. '" default="0" decimals="2" ' .. value[3] .. ' title="' .. escape(value[2]) ..
+					'" onchange="AudioConnections.instrumentValue(' .. number .. ", '" .. value[1] .. "', event)\"/>"
+			end
+			local speakers = {}
+			for index, port in ipairs(instrument.returnPorts) do
+				speakers[#speakers + 1] = '<div class="bus-speaker"><span>' ..
+					escape(gnubase.ui.translate{id="audioConnections.returnChannel", arguments={index=tostring(index)}}) ..
+					'</span><select class="bus-port" side="returnPorts" speaker="' .. index ..
+					'" onchange="AudioConnections.instrumentPort(' .. number .. ', ' .. index .. ', element)">' ..
+					portOptions(port, dialog.inputs) .. '</select></div>'
+			end
+			return '<listitem class="connection-bus connection-instrument' .. (collapsed and ' collapsed' or '') ..
+				'" instrument="' .. escape(instrument.name) .. '" value="instrument' .. number ..
+				'"><div class="bus-heading"><button onclick="AudioConnections.toggleInstrument(' .. number .. ')">' ..
+				(collapsed and '+' or '-') .. '</button><span class="instrument-name spacer" data-i18n-user="">' ..
+				escape(instrument.name) .. '</span><button class="bus-remove" ' ..
+				'onclick="AudioConnections.removeInstrument(' .. number .. ')">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="external-values">' ..
+				table.concat(fields) .. '</div><div class="external-values"><span>' ..
+				escape(gnubase.ui.translate{id="audioConnections.midiDevice"}) ..
+				'</span><select class="external-midi-device" onchange="AudioConnections.instrumentDevice(' .. number ..
+				', element)">' .. midiDeviceOptions(instrument.midiDevice or "", dialog.devices) ..
+				'</select></div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+		end
+
+		-- An instrument that the project plays but that isn't set up here; its context menu connects it (p. 51).
+		local function missingInstrumentRow(number, name)
+			return '<listitem class="connection-bus connection-instrument missing" instrument="' .. escape(name) ..
+				'" value="missingInstrument' .. number .. '" contextmenu="connections-missing-instrument-menu" ' ..
+				'onmousedown="AudioConnections.missingInstrument = ' .. number .. '"><div class="bus-heading">' ..
+				'<span class="instrument-name" data-i18n-user="">' ..
+				escape(gnubase.ui.translate{id="audioConnections.missingPort", arguments={name=name}}) ..
+				'</span></div></listitem>'
+		end
+
+		local function instrumentRows()
+			local rows, names = {}, {}
+			for number, instrument in ipairs(dialog.instruments.instruments) do
+				rows[#rows + 1] = instrumentRow(number, instrument)
+				names[#names + 1] = instrument.name
+			end
+			for number, name in ipairs(dialog.instruments.missing) do
+				rows[#rows + 1] = missingInstrumentRow(number, name)
+			end
+			-- The numbers of the selected rows belong to the instruments there were.
+			names = table.concat(names, "\n")
+			if names ~= dialog.instrumentNames then
+				dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
+				dialog.instrumentNames = names
+			end
+			return rows
+		end
+
+		local function showInstrumentValues()
+			for number, instrument in ipairs(dialog.instruments.instruments) do
+				for _, value in ipairs(instrumentValues()) do
+					dialog.document:QuerySelector('[value=instrument' .. number .. '] valuefield[field=' .. value[1] .. ']')
+						:SetAttribute("value", tostring(instrument[value[1]]))
+				end
+			end
+		end
+
+		-- The External Instruments page's own part, without reading the project: the instruments and their values.
+		local function showInstruments()
+			dialog.instruments = gnubase.externalInstrument.list()
+			if not dialog.devices then loadDevices() end
+			local html = table.concat(instrumentRows())
+			if html ~= dialog.instrumentHtml then
+				dialog.document:GetElementById("connection-busses").inner_rml = html
+				dialog.instrumentHtml = html
+			end
+			showInstrumentValues()
+		end
+
 		-- Where a channel plays, as ui.connectionOutputs' values: "id", or "id:input" for another side-chain input of a
 		-- plugin than its first (#74).
 		local function outputChoice(channel)
@@ -338,9 +429,12 @@
 			return tostring(channel.output) .. (input and ":" .. tostring(input) or "")
 		end
 
+		-- What a channel plays and from where, so that a refresh happens for it. The instrument counts too: the
+		-- External Instruments page marks the ones the project plays that aren't set up.
 		local function routeKey(channel)
 			local links = {channel.input, outputChoice(channel), channel.format,
-				tostring(channel.instrumentSideChainEnabled), tostring(channel.instrumentSideChain ~= nil)}
+				tostring(channel.instrumentSideChainEnabled), tostring(channel.instrumentSideChain ~= nil),
+				channel.instrument or ""}
 			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
 			return table.concat(links, ",")
 		end
@@ -455,7 +549,7 @@
 				if dialog.room.enabled then enable:SetAttribute("checked", "") else enable:RemoveAttribute("checked") end
 				local add = dialog.document:GetElementById("connections-add-cue")
 				if #project.cueMixes < 8 then add:RemoveAttribute("disabled") else add:SetAttribute("disabled", "") end
-			elseif dialog.direction ~= "external" then
+			elseif dialog.direction ~= "external" and dialog.direction ~= "instruments" then
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == dialog.direction and bus.parent == 0 then
 						rows[#rows + 1] = busRow(bus, device)
@@ -469,13 +563,15 @@
 			dialog.document:GetElementById("audio-connections"):SetClass("groups", dialog.direction == "groups")
 			dialog.document:GetElementById("audio-connections"):SetClass("cues", dialog.direction == "cues")
 			dialog.document:GetElementById("audio-connections"):SetClass("external", dialog.direction == "external")
+			dialog.document:GetElementById("audio-connections"):SetClass("instruments",
+				dialog.direction == "instruments")
 			local view = dialog.document:GetElementById("connection-busses")
+			dialog.externalHtml, dialog.instrumentHtml = nil, nil
 			if dialog.direction == "external" then showExternal()
-			else
-				view.inner_rml = table.concat(rows)
-				dialog.externalHtml = nil
-			end
-			if io or dialog.direction == "external" then view:SetAttribute("contextmenu", "connections-bus-menu")
+			elseif dialog.direction == "instruments" then showInstruments()
+			else view.inner_rml = table.concat(rows) end
+			if io or dialog.direction == "external" or dialog.direction == "instruments" then
+				view:SetAttribute("contextmenu", "connections-bus-menu")
 			else view:RemoveAttribute("contextmenu") end
 			dialog.document:GetElementById("connections-inputs"):SetClass("selected", dialog.direction == "input")
 			dialog.document:GetElementById("connections-outputs"):SetClass("selected", dialog.direction == "output")
@@ -487,10 +583,15 @@
 		end
 
 		local function call(command, parameters)
-			dialog.sendExternalValues() -- first, so that the command finds them, e.g. for a favorite
+			dialog.sendChanges() -- first, so that the command finds them, e.g. for a favorite
 			local ok, result = pcall(command, parameters)
 			dialog.document:GetElementById("connections-message").inner_rml = ok and "" or escape(result)
 			return ok, result
+		end
+
+		function dialog.sendChanges()
+			dialog.sendExternalValues()
+			dialog.sendInstrumentValues()
 		end
 
 		function dialog.sendExternalValues()
@@ -502,11 +603,23 @@
 			end
 		end
 
+		-- An instrument's values are its own, as an effect's are: each set writes the settings file, so the steps of
+		-- a drag wait for the refresh, which sends the newest.
+		function dialog.sendInstrumentValues()
+			local changes = dialog.instrumentChanges
+			dialog.instrumentChanges = {}
+			for name, values in pairs(changes) do
+				values.name = name
+				call(gnubase.externalInstrument.set, values)
+			end
+		end
+
 		-- Refresh after the input handler returns, keeping its text field or select alive until then. Several
 		-- events from one command need only one refresh, and the app's posted work keeps it with this document.
-		-- With externalOnly the External Effects page is shown again without reading the project.
-		function dialog.queueRefresh(externalOnly)
-			dialog.refreshAll = dialog.refreshAll or not externalOnly
+		-- With hardwareOnly the External Effects or External Instruments page is shown again without reading the
+		-- project.
+		function dialog.queueRefresh(hardwareOnly)
+			dialog.refreshAll = dialog.refreshAll or not hardwareOnly
 			if not dialog.pending then
 				dialog.pending = true
 				gnubase.ui.refreshConnections()
@@ -516,18 +629,18 @@
 		function dialog.flush()
 			dialog.pending = false
 			if not dialog.document then return end
-			dialog.sendExternalValues()
+			dialog.sendChanges()
 			local all = dialog.refreshAll
 			dialog.refreshAll = false
 			if all then return dialog.refresh() end
 			dialog.updating = true
-			showExternal()
+			if dialog.direction == "instruments" then showInstruments() else showExternal() end
 			dialog.updating = false
 		end
 
 		function dialog.show(direction)
 			dialog.direction = direction
-			if direction == "external" then dialog.devices = nil end
+			if direction == "external" or direction == "instruments" then dialog.devices = nil end
 			dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
 			dialog.preset = ""
 			dialog.queueRefresh()
@@ -548,6 +661,11 @@
 			if dialog.external then
 				for _, effect in ipairs(dialog.external.effects) do
 					dialog.collapsed["external:" .. effect.name] = not expand
+				end
+			end
+			if dialog.instruments then
+				for _, instrument in ipairs(dialog.instruments.instruments) do
+					dialog.collapsed["instrument:" .. instrument.name] = not expand
 				end
 			end
 			dialog.queueRefresh()
@@ -582,6 +700,12 @@
 		function dialog.removeSelected()
 			if dialog.direction == "external" then
 				for _, name in ipairs(dialog.selectedEffects()) do call(gnubase.externalEffect.remove, {name = name}) end
+				return
+			end
+			if dialog.direction == "instruments" then
+				for _, name in ipairs(dialog.selectedInstruments()) do
+					call(gnubase.externalInstrument.remove, {name = name})
+				end
 				return
 			end
 			local ids, selected, commands = dialog.selected(), {}, {}
@@ -741,6 +865,56 @@
 			gnubase.ui.addExternalEffect{name = dialog.external.missing[dialog.missingEffect]}
 		end
 
+		function dialog.selectedInstruments()
+			local names = {}
+			for number in value("connection-busses"):gmatch("instrument(%d+)") do
+				names[#names + 1] = dialog.instruments.instruments[tonumber(number)].name
+			end
+			return names
+		end
+
+		function dialog.toggleInstrument(number)
+			dialog.toggle("instrument:" .. dialog.instruments.instruments[number].name)
+		end
+
+		function dialog.removeInstrument(number)
+			call(gnubase.externalInstrument.remove, {name = dialog.instruments.instruments[number].name})
+		end
+
+		function dialog.connectMissingInstrument()
+			gnubase.ui.addExternalInstrument{name = dialog.instruments.missing[dialog.missingInstrument]}
+		end
+
+		function dialog.instrumentValue(number, field, event)
+			if event.target_element.tag_name ~= "valuefield" then return end -- the field's text while it is typed
+			local name = dialog.instruments.instruments[number].name
+			dialog.instrumentChanges[name] = dialog.instrumentChanges[name] or {}
+			dialog.instrumentChanges[name][field] = event.parameters.value
+			dialog.queueRefresh(true)
+		end
+
+		function dialog.instrumentPort(number, channel, element)
+			if dialog.updating then return end
+			local instrument, ports = dialog.instruments.instruments[number], {}
+			for index, port in ipairs(instrument.returnPorts) do ports[index] = port end
+			local port = tostring(element:GetAttribute("value") or "")
+			if ports[channel] == port then return end
+			ports[channel] = port
+			if call(gnubase.externalInstrument.set, {name = instrument.name, returnPorts = ports}) then
+				instrument.returnPorts = ports
+			end
+		end
+
+		function dialog.instrumentDevice(number, element)
+			if dialog.updating then return end
+			local instrument = dialog.instruments.instruments[number]
+			local device = tostring(element:GetAttribute("value") or "")
+			if (instrument.midiDevice or "") == device then return end
+			if call(gnubase.externalInstrument.set, {name = instrument.name, midiDevice = device}) then
+				instrument.midiDevice = device
+			end
+		end
+
 		-- Each set writes the settings file, so the steps of a drag wait for the refresh, which sends the newest.
 		function dialog.externalValue(number, field, event)
 			if event.target_element.tag_name ~= "valuefield" then return end -- the field's text while it is typed
@@ -893,6 +1067,7 @@
 		function dialog.load(document)
 			dialog.document = document
 			dialog.externalHtml, dialog.favoritesHtml, dialog.measuring, dialog.devices = nil, nil, nil, nil
+			dialog.instrumentHtml, dialog.instrumentNames = nil, nil
 			for _, command in ipairs(gnubase.engine.commands().commands) do
 				if command.name == "controlRoom.addChannel" then
 					dialog.formats = command.parameters.properties.format.enum
@@ -929,6 +1104,9 @@
 						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
 							values["audio.externalEffectFavorites"] ~= nil or devices ~= nil) then
 							dialog.queueRefresh(true)
+						elseif dialog.direction == "instruments" and (values["audio.externalInstruments"] ~= nil or
+							devices ~= nil) then
+							dialog.queueRefresh(true)
 						end
 						return
 					end
@@ -940,7 +1118,7 @@
 
 		function dialog.close()
 			for _, name in ipairs(events) do gnubase.off(name, dialog.follow) end
-			dialog.sendExternalValues()
+			dialog.sendChanges()
 			dialog.document = nil
 		end
 	</script>
@@ -959,6 +1137,8 @@
 				data-i18n="audioConnections.controlRoom"/>
 			<button id="connections-external" onclick="AudioConnections.show('external')"
 				data-i18n="audioConnections.externalEffects"/>
+			<button id="connections-external-instruments" onclick="AudioConnections.show('instruments')"
+				data-i18n="audioConnections.externalInstruments"/>
 			<div class="spacer"/>
 			<button onclick="gnubase.ui.command{command = 'window.studioSetup'}"
 				data-i18n="audioConnections.audioSettings"/>
@@ -982,6 +1162,8 @@
 				data-i18n="audioConnections.addExternalEffect"/>
 			<button class="external-only" id="connections-favorites" menu="connections-favorites-menu"
 				data-i18n="audioConnections.favorites"/>
+			<button class="instrument-only" id="connections-add-instrument"
+				onclick="gnubase.ui.addExternalInstrument{}" data-i18n="audioConnections.addExternalInstrument"/>
 			<select class="io-only" id="bus-preset" onchange="AudioConnections.applyPreset()"/>
 			<button class="io-only" id="bus-preset-apply"
 				onclick="AudioConnections.applyPreset(true)" data-i18n="audioConnections.applyPreset"/>
@@ -1020,6 +1202,11 @@
 		<menu id="connections-missing-menu">
 			<menuitem id="connections-connect-external"
 				onclick="AudioConnections.connectMissing()" data-i18n="audioConnections.connectExternalEffect"/>
+		</menu>
+		<menu id="connections-missing-instrument-menu">
+			<menuitem id="connections-connect-instrument"
+				onclick="AudioConnections.connectMissingInstrument()"
+				data-i18n="audioConnections.connectExternalInstrument"/>
 		</menu>
 		<menu id="connections-bus-menu">
 			<menuitem id="connections-remove-menu"
