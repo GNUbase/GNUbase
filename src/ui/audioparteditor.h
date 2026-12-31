@@ -102,7 +102,9 @@ namespace gnubase::ui
 		std::map<uint64_t, std::pair<int64_t, int64_t>> rangedSelection() const;
 		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
 		static std::optional<std::string> nudgeAction(const std::string& command);
-		bool canNudge() const; // an editable event is selected
+		// Whether a nudge has something to act on: the range, or an editable event selected (the top and bottom
+		// nudges act on the range only).
+		bool canNudge(const std::string& action = {}) const;
 		void nudge(const std::string& action);
 		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
 		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.

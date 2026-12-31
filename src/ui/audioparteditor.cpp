@@ -1425,20 +1425,51 @@ namespace gnubase::ui
 	}
 
 	// The info line (p. 698): the first selected event's start, end and length in the ruler's format and volume in dB;
-	// .multiple with several events selected.
+	// .multiple with several events selected. A selection range shows its Range Start, Range End and Range Length
+	// instead (p. 286), which reading them changes (pp. 287-288); the volume is unavailable then.
 	void AudioPartEditor::renderInfo()
 	{
 		Rml::Element* line = m_root.get()->QuerySelector(".ape-info");
 		if (line == nullptr)
 			return;
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const TimeFormat format = rulerFormat();
+		const auto label = [this, line](const char* field, const char* id)
+		{
+			if (Rml::Element* shown = line->QuerySelector(std::string("[info-field=") + field + "] .info-label"))
+			{
+				const std::string text = Rml::StringUtilities::EncodeRml(m_strings.text(id));
+				if (shown->GetInnerRML() != text)
+					shown->SetInnerRML(text);
+			}
+		};
+		if (m_range)
+		{
+			setClass(line, "empty", false);
+			setClass(line, "multiple", false);
+			const std::map<std::string, std::string> texts = {{"start", formatTime(format, m_range->start, time)},
+				{"end", formatTime(format, m_range->end, time)},
+				{"length", formatLength(format, m_range->start, m_range->end, time)}};
+			for (const auto& [field, text] : texts)
+				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
+					display != nullptr && attribute(*display, "value") != text)
+					display->SetAttribute("value", text);
+			label("start", "infoLine.rangeStart");
+			label("end", "infoLine.rangeEnd");
+			label("length", "infoLine.rangeLength");
+			setClass(line->QuerySelector("[info-field=volume]"), "unavailable", true);
+			return;
+		}
+		label("start", "infoLine.start");
+		label("end", "infoLine.end");
+		label("length", "infoLine.length");
+		setClass(line->QuerySelector("[info-field=volume]"), "unavailable", false);
 		const std::vector<const Event*> events = selectedEvents();
 		setClass(line, "empty", events.empty());
 		setClass(line, "multiple", events.size() > 1);
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		const TimeFormat format = rulerFormat();
 		const std::map<std::string, std::string> texts = {{"start", formatTime(format, first.start, time)},
 			{"end", formatTime(format, first.end, time)},
 			{"length", formatLength(format, first.start, first.end, time)},
@@ -1545,19 +1576,22 @@ namespace gnubase::ui
 	void AudioPartEditor::renderRange()
 	{
 		Rml::Element* range = m_root ? m_root->QuerySelector(".ape-range") : nullptr;
-		if (range == nullptr)
-			return;
-		const bool shown = m_range.has_value() && !m_parts.empty();
-		setClass(range, "shown", shown);
-		if (!shown)
-			return;
-		const Range& r = *m_range;
-		const double top = r.topLane * laneHeight();
-		const double bottom = (r.bottomLane + 1) * laneHeight();
-		range->SetProperty(Rml::PropertyId::Left, percent((r.start - m_zoom.from()) / m_zoom.length() * 100.0));
-		range->SetProperty(Rml::PropertyId::Width, percent((r.end - r.start) / m_zoom.length() * 100.0));
-		range->SetProperty(Rml::PropertyId::Top, dp(top));
-		range->SetProperty(Rml::PropertyId::Height, dp(bottom - top));
+		if (range != nullptr)
+		{
+			const bool shown = m_range.has_value() && !m_parts.empty();
+			setClass(range, "shown", shown);
+			if (shown)
+			{
+				const Range& r = *m_range;
+				const double top = r.topLane * laneHeight();
+				const double bottom = (r.bottomLane + 1) * laneHeight();
+				range->SetProperty(Rml::PropertyId::Left, percent((r.start - m_zoom.from()) / m_zoom.length() * 100.0));
+				range->SetProperty(Rml::PropertyId::Width, percent((r.end - r.start) / m_zoom.length() * 100.0));
+				range->SetProperty(Rml::PropertyId::Top, dp(top));
+				range->SetProperty(Rml::PropertyId::Height, dp(bottom - top));
+			}
+		}
+		renderInfo();
 	}
 
 	std::pair<double, double> AudioPartEditor::displayPoint(Rml::Vector2f mouse) const
@@ -2990,18 +3024,25 @@ namespace gnubase::ui
 		}
 	}
 
-	bool AudioPartEditor::canNudge() const
+	bool AudioPartEditor::canNudge(const std::string& action) const
 	{
+		if (m_range)
+			return true;
+		if (action == "topUp" || action == "topDown" || action == "bottomUp" || action == "bottomDown")
+			return false;
 		const std::vector<const Event*> events = selectedEvents();
 		return std::any_of(events.begin(), events.end(), [](const Event* each) { return each->editable; });
 	}
 
 	std::optional<std::string> AudioPartEditor::nudgeAction(const std::string& command)
 	{
-		// The Nudge category's key commands (p. 1567), each with the toolbar button of the same name.
-		static constexpr std::array<std::pair<const char*, const char*>, 6> commands = {
+		// The Nudge category's key commands (p. 1567), each with the toolbar button of the same name. The top and
+		// bottom nudges of the selection range (p. 289) have no button.
+		static constexpr std::array<std::pair<const char*, const char*>, 10> commands = {
 			{{"edit.nudgeStartLeft", "startLeft"}, {"edit.nudgeStartRight", "startRight"}, {"edit.nudgeLeft", "left"},
-				{"edit.nudgeRight", "right"}, {"edit.nudgeEndLeft", "endLeft"}, {"edit.nudgeEndRight", "endRight"}}};
+				{"edit.nudgeRight", "right"}, {"edit.nudgeEndLeft", "endLeft"}, {"edit.nudgeEndRight", "endRight"},
+				{"edit.nudgeTopUp", "topUp"}, {"edit.nudgeTopDown", "topDown"}, {"edit.nudgeBottomUp", "bottomUp"},
+				{"edit.nudgeBottomDown", "bottomDown"}}};
 		for (const auto& [id, action] : commands)
 			if (command == id)
 				return action;
@@ -3095,13 +3136,6 @@ namespace gnubase::ui
 	{
 		if (!m_nudge || !m_nudgeSnap)
 			return;
-		const std::vector<const Event*> events = selectedEvents();
-		Json ids = Json::array();
-		for (const Event* each : events)
-			if (each->editable)
-				ids.push_back(each->id);
-		if (ids.empty())
-			return;
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		engine::SnapGrid grid;
 		grid.tempo = time.tempo;
@@ -3114,6 +3148,67 @@ namespace gnubase::ui
 		const engine::GridType type = m_nudge->source == engine::NudgeGridSource::SnapGrid
 			? m_nudgeSnap->grid()
 			: m_nudge->grids.at(static_cast<size_t>(nudgeFormat()));
+		// With the Range Selection tool's range, the nudges move it and its edges, and the top and bottom nudges
+		// take a lane in or out, without its contents (reference manual pp. 288-290); the range adds no undo step.
+		if (m_range)
+		{
+			Range range = *m_range;
+			if (action == "topUp" || action == "topDown" || action == "bottomUp" || action == "bottomDown")
+			{
+				const int most = std::max(0, lanes() - 1);
+				if (action == "topUp")
+					range.topLane = std::max(0, range.topLane - 1);
+				else if (action == "topDown")
+					range.topLane = std::min(range.bottomLane, range.topLane + 1);
+				else if (action == "bottomUp")
+					range.bottomLane = std::max(range.topLane, range.bottomLane - 1);
+				else
+					range.bottomLane = std::min(most, range.bottomLane + 1);
+			}
+			else
+			{
+				const bool left = action == "left" || action == "startLeft" || action == "endLeft";
+				const bool move = action == "left" || action == "right";
+				const bool end = action == "endLeft" || action == "endRight";
+				const time::Position step = engine::gridStep(type, grid, samples(end ? range.end : range.start));
+				if (step.value != 0)
+				{
+					const auto moved = [&](double at)
+					{
+						if (step.base == time::TimeBase::Musical)
+							return time.tempo.toSeconds(
+								std::max<int64_t>(0, time.tempo.toTicks(at) + (left ? -step.value : step.value)));
+						return static_cast<double>(
+								   std::max<int64_t>(0, samples(at) + (left ? -step.value : step.value))) /
+							time.sampleRate;
+					};
+					if (move)
+					{
+						const double length = range.end - range.start;
+						range.start = moved(range.start);
+						range.end = range.start + length;
+					}
+					else if (end)
+						range.end = std::max(moved(range.end), range.start);
+					else
+						range.start = std::min(moved(range.start), range.end);
+				}
+			}
+			m_range = range;
+			renderRange();
+			renderInfo();
+			return;
+		}
+		if (action == "left" || action == "right")
+			if (nudgeCurvePoints(grid, type, action == "left" ? -1 : 1))
+				return;
+		const std::vector<const Event*> events = selectedEvents();
+		Json ids = Json::array();
+		for (const Event* each : events)
+			if (each->editable)
+				ids.push_back(each->id);
+		if (ids.empty())
+			return;
 		time::Position step = engine::gridStep(type, grid, samples(events.front()->start));
 		const bool left = action == "left" || action == "startLeft" || action == "endLeft";
 		const bool move = action == "left" || action == "right";
@@ -3389,15 +3484,48 @@ namespace gnubase::ui
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
 	}
 
-	// Edits on the info line go to every selected event, by as much as the first one's value changes.
+	// Edits on the info line go to every selected event, by as much as the first one's value changes. With a range,
+	// they change its start, end or length instead (reference manual pp. 287-288), as the project window's info line
+	// does; a start past the end or an end before the start is refused and the range stays as it was.
 	void AudioPartEditor::editInfo(const std::string& field, const std::string& text)
 	{
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const TimeFormat format = rulerFormat();
+		if (m_range)
+		{
+			if (field != "start" && field != "end" && field != "length")
+				return;
+			Range range = *m_range;
+			if (field == "length")
+			{
+				const std::optional<double> length = parseLength(format, text, range.start, time);
+				if (!length)
+					return;
+				range.end = range.start + std::max(0.0, *length);
+			}
+			else
+			{
+				const std::optional<double> seconds = parseTime(format, text, time);
+				if (!seconds)
+				{
+					renderRange();
+					return;
+				}
+				if (field == "start" ? *seconds < 0.0 || *seconds > range.end : *seconds < range.start)
+				{
+					renderRange();
+					return;
+				}
+				(field == "start" ? range.start : range.end) = *seconds;
+			}
+			m_range = range;
+			renderRange();
+			return;
+		}
 		const std::vector<const Event*> events = selectedEvents();
 		if (events.empty())
 			return;
 		const Event& first = *events.front();
-		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
-		const TimeFormat format = rulerFormat();
 		Json ids = Json::array();
 		for (const Event* each : events)
 			ids.push_back(each->id);

@@ -5277,7 +5277,7 @@ TEST_CASE("the audio part editor's range selection tool selects events and combi
 				std::abs(now.at("width").get<double>() - band.at("width").get<double>()) <= 1.5;
 		}));
 
-	// Nudge commands while the range shows change no event (reference manual pp. 288-290: they act on the range).
+	// Nudge commands while the range shows move the range, not the events (reference manual pp. 288-290).
 	ui::Window* window = f.app.shell().find(f.window);
 	REQUIRE(window != nullptr);
 	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
@@ -5295,8 +5295,17 @@ TEST_CASE("the audio part editor's range selection tool selects events and combi
 	CHECK(f.event(f.second).at("position") == secondPosition);
 	CHECK(f.event(f.second).at("length") == secondLength);
 	CHECK(f.steps() == steps);
-
-	// Another tool selects the events in the range and ends the range (p. 286).
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ape-range").at("x").get<double>() - band.at("x").get<double>()) > 1.5; }));
+	// The range moved onwards; another range over the first event selects it when the tool changes.
+	f.drag(f.at(0.25, 0), f.at(0.75, 0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.box(".ape-range");
+			return std::abs(now.at("x").get<double>() - band.at("x").get<double>()) <= 1.5 &&
+				std::abs(now.at("width").get<double>() - band.at("width").get<double>()) <= 1.5;
+		}));
 	f.tool("objectSelection");
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
 	f.selects({f.first});

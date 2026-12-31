@@ -68,7 +68,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-link-cursors         Link Project and Lower Zone Editor Cursors; .checked while on (lower zone only)
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
-                                    without, .multiple with several selected
+                                    without, .multiple with several selected; with a range its Range Start, Range End
+                                    and Range Length in the same fields, the volume unavailable
   .editor-parts                     an .editor-part-row[track] per track, its .editor-part[part] at their time
   .ape-timeline
     ruler.ape-ruler[format][start][end]  the display's range in seconds, labelled in the chosen time format
@@ -218,8 +219,10 @@ engine has answered it, which may be older than it, leaves that selection as it 
   ends the drag without its effect. Over the markers the wheel and a right click do what they do on the ruler.
 - **Info line** (p. 698): start, end and length in the ruler's time format, and the volume in dB. A start typed moves
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
-  theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
-  status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
+  theirs by as much. With a selection range it shows Range Start, Range End and Range Length instead and edits them
+  (p. 286; see Selection tools). Show/Hide Info on the toolbar hides or shows the line without changing the
+  selection. Its on/off status is independent in the editor window and the lower zone, and hidden fields still follow
+  the selection.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): a right click on the toolbar or the info line opens its setup
   pane (`#ape-toolbar-setup-window` and `#ape-info-setup-window`, or `-lower` in the lower zone), which shows, hides and
   orders the sections, with presets, Show All and Reset All. The toolbar's (the set `audioPartEditorToolbar`) are Solo
