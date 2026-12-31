@@ -125,7 +125,8 @@ on the other pages and MIDI 2.0 output groups, and track presets.
   after an effect track into the project's FX folder, and double-clicks in the track list and the
   event display with a selected audio track, a selected MIDI track (its MIDI input, in one undo step) and none.
 - `tests/addtrack_tests.cpp` also lists and adds a scanned third-party instrument from the active collection, leaves
-  an effect out, and follows hiding and the active collection.
+  an effect out, and follows hiding and the active collection; and it lists the external instruments that are set up,
+  tagged External, adds a track that plays one, and drops the one that isn't set up any more.
 - `tests/sampler_ui_tests.cpp` and `tests/drummachine_ui_tests.cpp` add a sampler and a drum track on their pages, Event
   Type starting at MIDI Part and set to Pattern Event.
 - `tests/channelsettings_tests.cpp` adds an effect track to a send below the track whose send it is.
