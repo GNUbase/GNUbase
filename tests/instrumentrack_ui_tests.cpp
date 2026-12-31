@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +37,7 @@
 #endif
 
 using namespace gnubase;
+using Catch::Matchers::ContainsSubstring;
 using engine::Json;
 
 namespace
@@ -1412,6 +1414,144 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 					created = channel.at("instrument") == "test:synth";
 	CHECK(created);
 	REQUIRE(app.waitUntil([&] { return elements(app, ".instrument-entry[kind=rack]").size() == 2; }));
+}
+
+TEST_CASE("the instrument rack's selector offers the external instruments that are set up", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	app.call("externalInstrument.add", {{"name", "Pad"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"instrument", "testSynth"}});
+	open(app);
+	const std::string menu = "#instrument-selector-menu";
+	const auto item = [&](const std::string& id) { return menu + R"( menuitem[instrument=")" + id + R"("])"; };
+	const auto shown = [&](const std::string& id)
+	{
+		const Json found = elements(app, item(id));
+		if (found.empty())
+			return false;
+		const Json classes = found[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "hidden") == classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, row(rack) + " .instrument-selector").empty(); }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+	// They follow the collection's instruments, tagged External (reference manual p. 49).
+	std::vector<std::string> order;
+	for (const Json& choice : elements(app, menu + " menuitem.instrument-choice"))
+		order.push_back(choice.at("attributes").value("instrument", ""));
+	const auto brass = std::find(order.begin(), order.end(), "externalInstrument:Brass");
+	REQUIRE(brass != order.end());
+	CHECK(std::none_of(
+		order.begin(), brass, [](const std::string& id) { return id.rfind("externalInstrument:", 0) == 0; }));
+	CHECK_THAT(elements(app, item("externalInstrument:Brass"))[0].at("text").get<std::string>(),
+		ContainsSubstring("External"));
+
+	// The search finds one by its name, in any case.
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "brass");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && !shown("externalInstrument:Pad"); }));
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+
+	// The Default collection sorts its instruments by category under headers, and the external ones stay after them,
+	// where the search still finds them.
+	const std::string options = menu + " menuitem[submenu=collections]";
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return !elements(app, options).empty(); }));
+	app.ui().move(std::nullopt, {options, 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + " .instrument-sort-category")[0].at("visible") == true; }));
+	click(app, menu + " .instrument-sort-category");
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, menu + " .instrument-group").empty() && shown("externalInstrument:Pad"); }));
+	click(app, menu + " input.insert-search");
+	app.ui().text(std::nullopt, "pad");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Pad") && !shown("externalInstrument:Brass"); }));
+	for (int i = 0; i < 3; ++i)
+		app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return shown("externalInstrument:Brass") && shown("externalInstrument:Pad"); }));
+
+	// Choosing one makes the rack entry play it, named without the prefix of its id.
+	click(app, item("externalInstrument:Brass"));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass"; }));
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Brass")).size() == 1; }));
+	CHECK(elements(app, item("externalInstrument:Brass"))[0].at("attributes").contains("checked"));
+
+	// Its panel names it too, without the prefix (pp. 49, 984).
+	app.ui().key(std::nullopt, "Escape"); // the selector's menu, so that the press reaches the row's Edit
+	app.shell().step(std::chrono::milliseconds(0));
+	const ui::WindowId panelWindow = edit(app, rack);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = elements(app, "#instrument-title", panelWindow);
+			return !title.empty() && title[0].at("text").get<std::string>().find("Brass") != std::string::npos;
+		}));
+	const std::string title = elements(app, "#instrument-title", panelWindow)[0].at("text").get<std::string>();
+	CHECK(title.find("externalInstrument:") == std::string::npos);
+	app.ui().close(panelWindow, false);
+
+	// An instrument that isn't set up any more leaves the open selector, and the entry that plays it keeps its name.
+	click(app, row(rack) + " .instrument-selector");
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Pad")).size() == 1; }));
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Pad")).empty(); }));
+	app.call("externalInstrument.remove", {{"name", "Brass"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("externalInstrument:Brass")).empty(); }));
+	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == "Brass");
+}
+
+TEST_CASE("Add Rack Instrument creates an external instrument's rack and opens its panel", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.call("externalInstrument.add", {{"name", "Brass"}});
+	open(app);
+	click(app, "#instrument-add-rack");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").size() == 1; }));
+	// Tagged External, as in the rack's own selector (reference manual p. 49).
+	const Json choices = test::selectOptions(app, "#rack-instrument");
+	const auto brass = std::find_if(choices.begin(), choices.end(),
+		[](const Json& choice) { return choice.at("value") == "externalInstrument:Brass"; });
+	REQUIRE(brass != choices.end());
+	CHECK_THAT(brass->at("text").get<std::string>(), ContainsSubstring("External"));
+	choose(app, "#rack-instrument", "externalInstrument:Brass");
+	click(app, "#rack-name");
+	app.ui().text(std::nullopt, "Hardware");
+	click(app, "#rack-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog").empty(); }));
+	const Json project = app.call("project.get");
+	Json channel;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "rackInstrument" && track.at("name") == "Hardware")
+			channel = track.at("channel");
+	REQUIRE(channel.is_number());
+	for (const Json& each : project.at("channels"))
+		if (each.at("id") == channel)
+			CHECK(each.at("instrument") == "externalInstrument:Brass");
+
+	// It opens the new rack's panel, whose title names the instrument without the prefix of its id.
+	ui::WindowId panelWindow{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, channel);
+			if (!found.has_value())
+				return false;
+			panelWindow = *found;
+			return true;
+		}));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = elements(app, "#instrument-title", panelWindow);
+			return !title.empty() && title[0].at("text").get<std::string>().find("Brass") != std::string::npos;
+		}));
+	const std::string title = elements(app, "#instrument-title", panelWindow)[0].at("text").get<std::string>();
+	CHECK_THAT(title, ContainsSubstring("Hardware"));
+	CHECK(title.find("externalInstrument:") == std::string::npos);
 }
 
 TEST_CASE("the save preset dialog's attribute inspector saves the preset's attributes", "[ui]")

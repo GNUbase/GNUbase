@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/performance.h"
 #include "engine/automationstamp.h"
 #include "engine/graph/processor.h"
 #include "platform/rt/mpmcqueue.h"
@@ -245,6 +246,10 @@ namespace gnubase::engine::plugins
 		void setProcessMode(plugin::ProcessMode mode) noexcept { m_mode.store(mode, std::memory_order_relaxed); }
 
 		void process(const graph::ProcessContext& context) noexcept override;
+		// [any] What processing the plugin costs, from the time the thread that processes its blocks spends on them.
+		const PluginLoad& processingLoad() const noexcept { return m_load; }
+		// [any] Starts the load's peak over.
+		void resetPeakLoad() noexcept { m_load.reset(); }
 		uint32_t latency() const override;
 		// Changes as the plugin loads a state or a preset, gets values of setParameters, changes a parameter itself
 		// that events gave a value, reports other values when it is asked again, or has another host instance.
@@ -432,6 +437,7 @@ namespace gnubase::engine::plugins
 		Notes m_sounding;
 		Notes m_keptNoteOffs;
 		int64_t m_steadyTime = 0;
+		PluginLoad m_load;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
 		std::vector<float> m_dry;
 		size_t m_dryLength = 0; // latency + maxFrames

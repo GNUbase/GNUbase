@@ -390,6 +390,7 @@ add_library(gnubase-engine STATIC
 	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
+	document/performancecommands.cpp document/performancecommands.h
 	document/pitchsegments.cpp document/pitchsegments.h
 	document/pool.cpp
 	document/poolfiles.cpp
@@ -455,6 +456,7 @@ add_library(gnubase-engine STATIC
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
 	midi/controllersurfaces.cpp midi/controllersurfaces.h
+	midi/devicebitmaps.cpp midi/devicebitmaps.h
 	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h

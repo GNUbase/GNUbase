@@ -359,8 +359,8 @@ namespace gnubase::app
 			[this](const Json& /*parameters*/)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Articulation Map";
-				dialog.filters = {{"Articulation maps", "articulationmap"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.importArticulationMap");
+				dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap"), allFilesFilter()};
 				dialog.parent = callingWindow().id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
@@ -382,8 +382,8 @@ namespace gnubase::app
 				const uint64_t map = parameters.value("map", uint64_t{0});
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Articulation Map";
-				dialog.filters = {{"Articulation maps", "articulationmap"}};
+				dialog.title = m_strings.text("fileDialog.exportArticulationMap");
+				dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap")};
 				dialog.location = std::filesystem::u8path(
 					engine::safeFileName(parameters.value("name", std::string("Map"))) + ".articulationmap");
 				dialog.parent = callingWindow().id();
@@ -406,12 +406,12 @@ namespace gnubase::app
 				const bool save = parameters.is_object() && parameters.value("save", false);
 				ui::FileDialog dialog;
 				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-				dialog.title = save ? "Export SysEx" : "Import SysEx";
-				dialog.filters = {{"MIDI SysEx files", "syx"}};
+				dialog.title = m_strings.text(save ? "fileDialog.exportSysex" : "fileDialog.importSysex");
+				dialog.filters = {fileFilter("fileDialog.sysexFiles", "syx")};
 				if (save)
 					dialog.location = "SysEx.syx";
 				else
-					dialog.filters.push_back({"All files", "*"});
+					dialog.filters.push_back(allFilesFilter());
 				chooseDocumentFile(std::move(dialog), "sysex-editor", save ? "sysexsave" : "sysexopen");
 				return Json::object();
 			});
@@ -423,12 +423,12 @@ namespace gnubase::app
 				const bool save = parameters.is_object() && parameters.value("save", false);
 				ui::FileDialog dialog;
 				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
-				dialog.title = save ? "Export Remote Setup" : "Import Remote Setup";
-				dialog.filters = {{"Remote setups", "xml"}};
+				dialog.title = m_strings.text(save ? "fileDialog.exportRemoteSetup" : "fileDialog.importRemoteSetup");
+				dialog.filters = {fileFilter("fileDialog.remoteSetups", "xml")};
 				if (save)
 					dialog.location = "Generic Remote.xml";
 				else
-					dialog.filters.push_back({"All files", "*"});
+					dialog.filters.push_back(allFilesFilter());
 				chooseDocumentFile(
 					std::move(dialog), "studio-setup-document", save ? "remotesetupsave" : "remotesetupopen");
 				return Json::object();
@@ -441,8 +441,8 @@ namespace gnubase::app
 			{
 				ui::FileDialog dialog;
 				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = "Export Setup";
-				dialog.filters = {{"MIDI device setups", "xml"}};
+				dialog.title = m_strings.text("fileDialog.exportSetup");
+				dialog.filters = {fileFilter("fileDialog.midiDeviceSetups", "xml")};
 				dialog.location = "MIDI Devices.xml";
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
@@ -478,8 +478,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				ui::FileDialog dialog;
-				dialog.title = "Import Setup";
-				dialog.filters = {{"MIDI device setups", "xml"}, {"All files", "*"}};
+				dialog.title = m_strings.text("fileDialog.importSetup");
+				dialog.filters = {fileFilter("fileDialog.midiDeviceSetups", "xml"), allFilesFilter()};
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, id = window.id()](const ui::FileDialogResult& result)
@@ -507,6 +507,19 @@ namespace gnubase::app
 				return Json::object();
 			});
 		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
+		// The Edit Panel window's Import Bitmap (MIDI Devices p. 12, docs/features/midi-devices.md): the OS's file
+		// dialog for a picture, then the window's document (resources/ui/midi-panel-editor.rml, whose body is
+		// midi-panel-editor-document) gets it in its attribute file and the event bitmapchosen, imports it with
+		// midiDevice.importBitmap and shows it as the panel's background.
+		m_lua.addFunction("ui.choosePanelBitmap",
+			[this](const Json& /*parameters*/)
+			{
+				ui::FileDialog dialog;
+				dialog.title = m_strings.text("panelEditor.importBitmap");
+				dialog.filters = {{"Pictures", "png;bmp"}, {"All files", "*"}};
+				chooseDocumentFile(std::move(dialog), "midi-panel-editor-document", "bitmapchosen");
+				return Json::object();
+			});
 		m_lua.addFunction("ui.openPanelEditor",
 			[this](const Json& parameters)
 			{

@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Engine performance data (#24, #45): processing load, peaks, overloads, per-thread load, the disk streams' load,
-// the block size and the overloads the device reports.
+// Engine performance data (#24, #45, #3335): processing load, peaks, overloads, per-thread load, period jitter, the
+// load over time and of each plugin, the disk streams' load, the block size and the overloads the device reports.
 #include "engine/audio/performance.h"
 #include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "platform/audio/dummydevice.h"
 #include "platform/rt/workerpool.h"
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -12,9 +16,15 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -49,6 +59,127 @@ TEST_CASE("the performance meter averages the load and keeps peaks and overloads
 	meter.cycle(0.001, block, threads, 1);
 	CHECK(meter.data().peak == Approx(0.2));
 	CHECK(meter.data().threads == 1);
+}
+
+TEST_CASE("the performance meter measures the average load and the period jitter until reset", "[unit]")
+{
+	PerformanceMeter meter;
+	const double threads[] = {0.0};
+	CHECK(meter.data().average() == 0.0); // nothing measured
+	// Blocks of 5 ms that start on time, and one that starts 2 ms late, after which the next is on time again.
+	CHECK(meter.started(100.0, 0.005) == 0.0); // the first one has none before it
+	meter.cycle(0.001, 0.005, threads, 1);
+	CHECK(meter.started(100.007, 0.005) == Approx(0.002));
+	meter.cycle(0.004, 0.005, threads, 1);
+	CHECK(meter.started(100.012, 0.005) == Approx(0.0).margin(1e-9));
+	CHECK(meter.data().average() == Approx(0.5));
+	CHECK(meter.data().maxJitter == Approx(0.002));
+	CHECK(meter.data().jitter > 0.0);
+	CHECK(meter.data().jitter < 0.002);
+	// An early block is off by as much as a late one.
+	CHECK(meter.started(100.014, 0.005) == Approx(0.003));
+
+	// The time a stopped device doesn't play is no jitter.
+	meter.stopped();
+	CHECK(meter.started(200.0, 0.005) == 0.0);
+	CHECK(meter.data().maxJitter == Approx(0.003));
+
+	const PerformanceData earlier = meter.data();
+	meter.reset();
+	CHECK(meter.data().average() == 0.0);
+	CHECK(meter.data().maxJitter == 0.0);
+	meter.resume(earlier);
+	CHECK(meter.data().average() == Approx(0.5));
+	CHECK(meter.data().maxJitter == Approx(0.003));
+}
+
+TEST_CASE("the performance history keeps the last minute in slices with their peaks and dropouts", "[unit]")
+{
+	PerformanceHistory history;
+	CHECK(history.end() == 0);
+	CHECK(history.since(0, history.end()).empty());
+
+	// Five blocks of 10 ms make a slice.
+	for (int i = 0; i < 4; ++i)
+		history.add(0.001, 0.01, 0.0, 0);
+	CHECK(history.end() == 0);
+	history.add(0.011, 0.01, 0.002, 2);
+	REQUIRE(history.end() == 1);
+	const std::vector<PerformanceSlice> first = history.since(0, history.end());
+	REQUIRE(first.size() == 1);
+	CHECK(first[0].seconds == Approx(0.05));
+	CHECK(first[0].load == Approx(0.3));
+	CHECK(first[0].peak == Approx(1.1));
+	CHECK(first[0].jitter == Approx(0.002));
+	CHECK(first[0].overloads == 2);
+
+	// A longer block is a slice of its own, and nothing of the slice before is left in it.
+	history.add(0.02, 0.1, 0.0, 0);
+	REQUIRE(history.end() == 2);
+	const std::vector<PerformanceSlice> second = history.since(1, history.end());
+	REQUIRE(second.size() == 1);
+	CHECK(second[0].seconds == Approx(0.1));
+	CHECK(second[0].load == Approx(0.2));
+	CHECK(second[0].overloads == 0);
+	CHECK(history.since(2, history.end()).empty());
+	CHECK(history.since(7, history.end()).empty()); // beyond the newest
+
+	// Only the last ones stay; a reader that comes back later gets those it still can.
+	for (size_t i = 0; i < 2 * PerformanceHistory::g_capacity; ++i)
+		history.add(static_cast<double>(i) * 1e-5, 0.1, 0.0, 0);
+	const uint64_t end = history.end();
+	CHECK(end == 2 + (2 * PerformanceHistory::g_capacity));
+	const std::vector<PerformanceSlice> last = history.since(1, end);
+	REQUIRE(last.size() == PerformanceHistory::g_capacity - 1);
+	CHECK(last.back().load == Approx(static_cast<double>((2 * PerformanceHistory::g_capacity) - 1) * 1e-4));
+	CHECK(last.front().load == Approx(static_cast<double>(PerformanceHistory::g_capacity + 1) * 1e-4));
+}
+
+TEST_CASE("a reader of the performance history gets no slice that is being written over", "[unit]")
+{
+	// The writer goes round the ring while the reader reads: every slice it gets has values that belong together.
+	PerformanceHistory history;
+	std::atomic<bool> done{false};
+	std::thread writer(
+		[&]
+		{
+			for (uint32_t i = 0; i < 50 * PerformanceHistory::g_capacity; ++i)
+				history.add(i, 1.0, i, i);
+			done = true;
+		});
+	bool torn = false;
+	bool gap = false;
+	while (!done)
+	{
+		const uint64_t end = history.end();
+		const std::vector<PerformanceSlice> slices = history.since(0, end);
+		for (size_t s = 0; s < slices.size(); ++s)
+		{
+			const auto number = static_cast<double>(end - slices.size() + s);
+			torn = torn || slices[s].load != number || slices[s].peak != number || slices[s].jitter != number;
+			gap = gap || slices[s].overloads != static_cast<uint32_t>(end - slices.size() + s);
+		}
+	}
+	writer.join();
+	CHECK(!torn);
+	CHECK(!gap);
+}
+
+TEST_CASE("a plugin's load is averaged and its peak kept until reset", "[unit]")
+{
+	PluginLoad load;
+	CHECK(load.load() == 0.0);
+	CHECK(load.peak() == 0.0);
+	for (int i = 0; i < 1000; ++i)
+		load.add(0.001, 0.005);
+	load.add(0.004, 0.005);
+	CHECK(load.load() == Approx(0.2).epsilon(0.1));
+	CHECK(load.peak() == Approx(0.8));
+	load.reset();
+	CHECK(load.peak() == 0.0);
+	load.add(0.001, 0.005);
+	CHECK(load.peak() == Approx(0.2));
+	CHECK(load.load() > 0.15); // the average goes on
 }
 
 TEST_CASE("the performance meter ignores threads beyond its maximum and empty blocks", "[unit]")
@@ -188,6 +319,264 @@ TEST_CASE("audio.resetPerformance starts a new measurement and tells every clien
 	CHECK(fresh.at("load").get<double>() > 0.0); // the average goes on
 	run(client, "audio.render", {{"frames", 640}});
 	CHECK(run(client, "audio.performance").at("cycles") == 10);
+}
+
+TEST_CASE("audio.performance reports the average load, the deadline and the jitter", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json idle = run(client, "audio.performance");
+	CHECK(idle.at("average") == 0.0);
+	CHECK(idle.at("deadline") == 0.0); // no device
+	CHECK(idle.at("jitter") == 0.0);
+	CHECK(idle.at("maxJitter") == 0.0);
+
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 480}, {"captureSeconds", 1}});
+	CHECK(run(client, "audio.performance").at("deadline").get<double>() == Approx(0.01));
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json measured = run(client, "audio.performance");
+	CHECK(measured.at("average").get<double>() > 0.0);
+	CHECK(measured.at("average").get<double>() <= measured.at("peak").get<double>());
+	// An offline render's blocks don't start when a device would ask for them.
+	CHECK(measured.at("maxJitter").get<double>() > 0.0);
+	CHECK(measured.at("jitter").get<double>() <= measured.at("maxJitter").get<double>());
+
+	run(client, "audio.resetPerformance");
+	const Json fresh = run(client, "audio.performance");
+	CHECK(fresh.at("average") == 0.0);
+	CHECK(fresh.at("maxJitter") == 0.0);
+}
+
+TEST_CASE("audio.performanceHistory gives the load over time and the dropouts in it", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json none = run(client, "audio.performanceHistory");
+	CHECK(none.at("next") == 0);
+	CHECK(none.at("slices").empty());
+
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 480}, {"captureSeconds", 10}});
+	run(client, "audio.render", {{"frames", 48000}}); // a second: 20 slices of five blocks
+	const Json first = run(client, "audio.performanceHistory");
+	CHECK(first.at("next") == 20);
+	REQUIRE(first.at("slices").size() == 20);
+	for (const Json& slice : first.at("slices"))
+	{
+		CHECK(slice.at("seconds").get<double>() == Approx(0.05));
+		CHECK(slice.at("load").get<double>() > 0.0);
+		CHECK(slice.at("peak").get<double>() >= slice.at("load").get<double>());
+	}
+
+	// Later only what is new, with the dropouts the driver reports, counted on across resets and devices.
+	run(client, "audio.simulateOverload");
+	run(client, "audio.resetPerformance");
+	run(client, "audio.render", {{"frames", 2400}});
+	const Json second = run(client, "audio.performanceHistory", {{"since", 20}});
+	CHECK(second.at("next") == 21);
+	REQUIRE(second.at("slices").size() == 1);
+	CHECK(second.at("slices").at(0).at("overloads").get<int>() >= 1);
+	CHECK(run(client, "audio.performanceHistory", {{"since", 21}}).at("slices").empty());
+
+	// A dropout that the driver reports before it asks for a reset is in the first slice after it.
+	run(client, "audio.simulateOverload");
+	run(client, "audio.reset");
+	run(client, "audio.render", {{"frames", 2400}});
+	const Json reset = run(client, "audio.performanceHistory", {{"since", 21}});
+	REQUIRE(reset.at("slices").size() == 1);
+	CHECK(reset.at("slices").at(0).at("overloads").get<int>() >= 1);
+
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 4800}, {"captureSeconds", 1}});
+	run(client, "audio.render", {{"frames", 9600}});
+	const Json device = run(client, "audio.performanceHistory", {{"since", 22}});
+	CHECK(device.at("next") == 24); // a slice for each of the longer blocks
+	CHECK(device.at("slices").size() == 2);
+}
+
+namespace
+{
+	// A plugin whose blocks take a millisecond at least, with a latency.
+	class BusyPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Latency
+	{
+	public:
+		explicit BusyPlugin(std::string id) { m_descriptor.id = std::move(id); }
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+			while (std::chrono::steady_clock::now() < end)
+			{
+			}
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Latency>(this, id);
+		}
+		uint32_t latency() const override { return 64; }
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor;
+	};
+}
+
+TEST_CASE("plugin.performance reports the load of each plugin with its track", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	const auto know = [&engine](const char* id, const char* name, const char* feature)
+	{
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "test";
+		descriptor.name = name;
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {feature};
+		engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	};
+	know("test:busyeffect", "Busy Effect", "audio-effect");
+	know("test:busyinstrument", "Busy Instrument", "instrument");
+	CHECK(run(client, "plugin.performance").at("plugins").empty());
+
+	const Json effectTrack = run(client, "track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	const Json instrumentTrack = run(client, "track.add", {{"type", "instrument"}, {"name", "Keys"}});
+	const Json channel = effectTrack.at("channel").at("id");
+	const Json keys = instrumentTrack.at("channel").at("id");
+	const Json project = run(client, "project.get");
+	const Json* mainBus = nullptr;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+			mainBus = &bus;
+	REQUIRE(mainBus != nullptr);
+	run(client, "channel.set", {{"channel", keys}, {"instrument", "test:busyinstrument"}});
+	const auto insert = [&client](const Json& owner)
+	{
+		return run(client, "plugin.insert", {{"channel", owner}, {"plugin", "test:busyeffect"}})
+			.at("slot")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t slot = insert(channel);
+	const uint64_t busSlot = insert(mainBus->at("id"));
+	CHECK(run(client, "plugin.performance").at("plugins").empty()); // without a device none processes
+
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 480}, {"captureSeconds", 1}});
+	gnubase::test::waitForPlugin(client, slot);
+	gnubase::test::waitForPlugin(client, busSlot);
+	gnubase::test::waitForInstrument(client, keys);
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto entry = [&client](uint64_t of)
+	{
+		const Json plugins = run(client, "plugin.performance").at("plugins");
+		CHECK(plugins.size() == 3);
+		for (const Json& plugin : plugins)
+			if (plugin.at("slot") == of)
+				return plugin;
+		return Json();
+	};
+	const Json effect = entry(slot);
+	REQUIRE(effect.is_object());
+	CHECK(effect.at("channel") == channel);
+	CHECK(effect.at("track") == effectTrack.at("track").at("id"));
+	CHECK(effect.at("trackName") == "Guitar");
+	CHECK(effect.at("plugin") == "test:busyeffect");
+	CHECK(effect.at("name") == "Busy Effect");
+	CHECK(effect.at("instrument") == false);
+	CHECK(effect.at("peak").get<double>() >= 0.1); // a millisecond of a block's ten
+	CHECK(effect.at("load").get<double>() > 0.0);
+	CHECK(effect.at("load").get<double>() <= effect.at("peak").get<double>());
+	const Json instrument = entry(keys.get<uint64_t>());
+	REQUIRE(instrument.is_object());
+	CHECK(instrument.at("channel") == keys);
+	CHECK(instrument.at("trackName") == "Keys");
+	CHECK(instrument.at("name") == "Busy Instrument");
+	CHECK(instrument.at("instrument") == true);
+	CHECK(instrument.at("peak").get<double>() >= 0.1);
+	const Json bus = entry(busSlot);
+	REQUIRE(bus.is_object());
+	CHECK(bus.at("channel") == mainBus->at("id"));
+	CHECK(bus.at("track") == 0);
+	CHECK(bus.at("trackName") == mainBus->at("name"));
+
+	run(client, "audio.resetPerformance");
+	CHECK(entry(slot).at("peak") == 0.0);
+	CHECK(entry(slot).at("load").get<double>() > 0.0); // the average goes on
+}
+
+TEST_CASE("plugin.performance leaves out plugins that don't process, and a reset reaches them too", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:busyeffect";
+	descriptor.format = "test";
+	descriptor.name = "Busy Effect";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	const auto setDevice = [&client](int blockSize)
+	{ run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", blockSize}, {"captureSeconds", 1}}); };
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", descriptor.id}}).at("slot").at("id");
+	setDevice(480);
+	gnubase::test::waitForPlugin(client, slot);
+	const auto plugins = [&client] { return run(client, "plugin.performance").at("plugins"); };
+	const auto render = [&client] { run(client, "audio.render", {{"frames", 4800}}); };
+	render();
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
+
+	// Deactivated during a reset, it comes back without its old peak.
+	run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	gnubase::test::waitForPlugin(client, slot, "inactive");
+	CHECK(plugins().empty());
+	run(client, "audio.resetPerformance");
+	run(client, "plugin.set", {{"slot", slot}, {"active", true}});
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == 0.0);
+
+	// Latency constraining takes it out of the channel, where it costs nothing.
+	render();
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK(plugins().empty());
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	CHECK(plugins().size() == 1);
+
+	// The driver's reset goes on with the measurement, so the plugin that a dropout came from still shows.
+	render();
+	const Json before = plugins();
+	REQUIRE(before.size() == 1);
+	CHECK(before.at(0).at("peak").get<double>() >= 0.1);
+	run(client, "audio.reset");
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == before.at(0).at("peak"));
+
+	// New processing threads and a new device start everything over.
+	run(client, "audio.setProcessing", {{"threads", 1}});
+	CHECK(plugins().at(0).at("peak") == 0.0);
+	render();
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
+	setDevice(960);
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == 0.0);
 }
 
 TEST_CASE("audio.performance starts over with a new device or new processing threads", "[integration]")

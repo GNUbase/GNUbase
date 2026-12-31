@@ -4,6 +4,7 @@
 // the active part, the part editing mode, the Visibility tab, the global tracks and Keep Editor Contents.
 // tests/editors_tests.cpp checks the engine's editor views.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/midieditor.h"
@@ -702,4 +703,84 @@ TEST_CASE("the MIDI menu opens the selected MIDI parts in the editor window's ke
 		CHECK(parts(view(app, "window")) == std::vector<uint64_t>{f.keys1, f.bass1});
 		CHECK(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 	}
+}
+
+TEST_CASE("the editors' toolbar, their part editing menus, chord editing and global tracks have no untranslated text "
+		  "in pseudo mode",
+	"[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	Fixture f(app);
+	const uint64_t folder =
+		app.call("track.add", {{"type", "folder"}, {"name", "Folder"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t pads = app.call("track.add", {{"type", "midi"}, {"name", "Pads"}, {"parent", folder}})
+							  .at("track")
+							  .at("id")
+							  .get<uint64_t>();
+	const uint64_t pads1 = addPart(app, pads, 0, "Pads A");
+	REQUIRE(app.waitUntil([&] { return f.display.project().at("midiParts").size() == 4; }));
+	app.call("editor.open", {{"editor", "window"}, {"parts", {f.keys1, pads1}}});
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const Window window = app.appUi().editorWindowId();
+	const uint64_t markers = app.call("marker.add", Json::object()).at("marker").at("track").get<uint64_t>();
+	app.appUi().docking().open("editorInspector");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".editor-visibility-track").empty(); }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".editor-global-toggle").empty(); }));
+	// A click on a note of the part shows a chord in the Chord Editing section.
+	const Json notes = app.call("note.add",
+		{{"part", f.keys1},
+			{"notes",
+				{{{"position", 0}, {"length", 240}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", 240}, {"length", 240}, {"pitch", 64}, {"velocity", 0.5}},
+					{{"position", 480}, {"length", 240}, {"pitch", 67}, {"velocity", 0.5}}}}});
+	REQUIRE(notes.at("notes").size() == 3);
+	app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
+	Json selection = Json::array();
+	for (const Json& note : notes.at("notes"))
+		selection.push_back({{"part", f.keys1}, {"note", note.at("id")}});
+	app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
+	REQUIRE(app.waitUntil(
+		[&] { return !elements(app, window, ".editor-chord-type").at(0).at("text").get<std::string>().empty(); }));
+
+	// Hidden elements still have their text and tooltips audited.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(".midi-editor-toolbar");
+	audit("#editor-editing-mode-menu");
+	audit("#editor-active-part-menu");
+	audit(".editor-visibility");
+	audit(".editor-chord-editing");
+	audit(".editor-global-tracks-section");
+	// The global track's name is the track list's, so the audit above skipped it and the events below show it too.
+	app.call("editor.set", {{"editor", "window"}, {"globalTracks", {markers}}});
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".editor-global-track").empty(); }));
+	audit(".editor-global-tracks");
+	// The parts' and tracks' names stay as the user wrote them, so the menus show them untranslated on purpose.
+	CHECK(elements(app, window, "#editor-active-part-menu menuitem[data-i18n-user]").size() == 4);
+	CHECK(elements(app, window, "#editor-active-part-menu .editor-part-search")
+			.at(0)
+			.at("attributes")
+			.contains("placeholder"));
+	CHECK(test::translated(elements(app, window, "#editor-active-part-menu .editor-part-search")
+			.at(0)
+			.at("attributes")
+			.at("placeholder")
+			.get<std::string>()));
 }

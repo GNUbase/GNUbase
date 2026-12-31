@@ -143,6 +143,12 @@ sends `editor.*` commands.
   holds locked events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
   While the view isn't open, such as the project window's Visibility tab before the lower zone's editor opens, the tab
   is `.closed` and its checks are disabled, as `editor.set` couldn't change the parts.
+- **Text from the string table** (#52). The toolbar's buttons and their tooltips, the Part Editing Mode menu's options,
+  the Activate Part for Editing menu and its search field's placeholder, the Chord Editing section with the names of its
+  chord types and voicings, the Global Tracks section and the in-place editor's multiple part controls take their text
+  from the table (`midiEditor.*`, `inPlaceEditor.*` and `help.midiEditor.*`). Parts' and tracks' names, which the active
+  part's button, both menus, the global tracks and the Visibility tab show, stay as the user wrote them: they sit in
+  `data-i18n-user` spans or on elements marked so, which an audit of the text skips.
 - **Windows and zones** (`app::AppUi`). The editor window (`resources/ui/editor.rml`, docking window `editorWindow`)
   opens and closes as the view `window` does, whichever client opens it; its left zone has the Visibility tab
   (`editorVisibility`) and the Inspector with the Global Tracks section (`editorInspector`). The view `lower` shows the
@@ -246,4 +252,6 @@ Editor), and saving the global track setup with the project.
   it stays empty until there is one; behind the Mixer it stays closed; Open in Lower Zone keeps the editor window's
   parts; a new project leaves it empty (#625). Return and a double click on a part open it in the lower zone's editor,
   which takes the keyboard focus, Return an audio part too, and in the editor window with Double-click opens Editor in a
-  Window, which leaves the focus in the main zone.
+  Window, which leaves the focus in the main zone. A pseudo-mode audit of the toolbar, both menus with the search
+  field's placeholder, the chord editing section with a recognized chord, the Global Tracks section and the Visibility
+  tab's rows finds no untranslated text, and the parts' and tracks' names stay user data in the menus.
