@@ -845,7 +845,7 @@ TEST_CASE("the click pattern questions and the plus signs take their text from t
 	REQUIRE(app.waitUntil([&plusSigns] { return plusSigns().size() == 3; }));
 	for (const Rml::Element* plus : plusSigns())
 	{
-		const Rml::String title = plus->GetAttribute<Rml::String>("title", "");
+		const auto title = plus->GetAttribute<Rml::String>("title", "");
 		INFO(title);
 		CHECK(test::translated(title));
 	}

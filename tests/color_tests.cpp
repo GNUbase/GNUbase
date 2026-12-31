@@ -710,7 +710,7 @@ TEST_CASE("the color menu's reset item takes its text from the string table", "[
 		for (const Json& item : window.elements("#color-menu menuitem"))
 			if (item.value("attributes", Json::object()).value("color", "#ffffff").empty())
 				return item;
-		return Json();
+		return {};
 	};
 
 	// With tracks selected and no events: the reset item resets the tracks.

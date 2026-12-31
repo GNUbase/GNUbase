@@ -2281,6 +2281,7 @@ namespace gnubase::ui
 			{
 				openDialog(
 					window, g_errorDialog,
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
 					[title, message, markup](Rml::ElementDocument* dialog)
 					{
 						if (dialog == nullptr)
