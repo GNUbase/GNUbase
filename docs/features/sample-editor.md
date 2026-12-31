@@ -379,6 +379,8 @@ within its visible range instead of repeating cached block peaks.
   the display and the ruler, within the clip; H, G and Shift+F zooming only the window they are pressed in.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
+- `tests/sampleeditor_ui_tests.cpp` audits the toolbar, the info line, the inspector's sections, a region's row and the
+  process, level, zoom, beats, pitch snap and grid type menus in pseudo mode (docs/features/localization.md).
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades
   ([audition.md](audition.md)).
 - `tests/eventediting_tests.cpp`: a double click on an audio event opens it in the sample editor.

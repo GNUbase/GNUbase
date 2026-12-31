@@ -211,26 +211,27 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
 - **Opening it.** Media > Open Pool Window and Ctrl+P (Cmd+P on macOS; the reference's key, p. 1567) run the UI command
   `window.pool`, which shows the panel Pool in the project window's lower zone; like every panel it can open in a
   window of its own ([docking.md](docking.md)), which the command then brings to the front with the focus.
-- **What it shows.** A toolbar, the message line, the info line (Audio Files, Used, Total Size, External Files,
-  Missing) and a tree (`<listview id="pool">`, [widgets.md](widgets.md)) with the Audio folder, its folders and their
-  clips, folders first and each by name, ASCII letters in either case alike (alpha before Bass), and the Trash folder
-  with its clips (rows `f0`, `f<id>`, `c<id>` and `t0`), in the columns Media,
-  Used (empty when unused), Status (Missing or External), Key (a drop-down list of the root key of the clip's audio
-  events, `select[field=rootKey]`, which sets it with `clip.set`; #1555, p. 417), Info (sample rate, channels,
-  length) and Path. The toolbar's View/Attributes (`#pool-attributes`, a pop-up menu `#pool-attributes-menu` as in
-  the reference, pp. 417, 741) shows and hides every column but Media with its items Used, Status, Root Key, Info and
-  Path; as in the reference, the Key column shows only once Root Key turns it on. Which columns show is the user
-  setting `ui.poolColumns` (one boolean per column, those it leaves out at their defaults), so it stays when GNUbase
-  starts again, and its changes from MCP or Lua show at once; a hidden column has the state class `.hide-key` (and so
-  on) on `.pool`, which the shared style sheet hides. The Key list is empty when the events' root keys differ, where "-"
-  clears them, and disabled for a clip that no audio event plays; it holds only the key it shows until it gets the
-  focus, when it gets all 13, so that a pool of thousands of clips doesn't hold 13 options for each (#1644). Rows have
-  the state classes `.folder` or `.clip`, and clips `.missing` and `.unused`. It follows `history.changed` and
-  `project.saved`, so changes from MCP, Lua or undo show, but not a step that changed only channels' levels and sends,
-  such as a fader drag's (#1881): other channel-only steps, such as a drum pad's Reset Pad, change which clips the
-  sampler tracks and drum pads play, which the Used column counts (`LevelSteps`). It reads the pool only while it shows
-  (`Docking::showing`, [docking.md](docking.md)): behind another tab or in a hidden zone it notes that the pool
-  changed, and `AppUi`'s step reads it once the panel shows again.
+- **What it shows.** A toolbar, the message line, the info line (Audio Files, Used, Total Size, External Files, Missing)
+  and a tree (`<listview id="pool">`, [widgets.md](widgets.md)) with the Audio folder, its folders and their clips,
+  folders first and each by name, ASCII letters in either case alike (alpha before Bass), and the Trash folder with its
+  clips (rows `f0`, `f<id>`, `c<id>` and `t0`), in the columns Media, Used (empty when unused), Status (Missing or
+  External), Key (a drop-down list of the root key of the clip's audio events, `select[field=rootKey]`, which sets it
+  with `clip.set`; #1555, p. 417), Info (sample rate, channels, length) and Path. The toolbar's View/Attributes
+  (`#pool-attributes`, a pop-up menu `#pool-attributes-menu` as in the reference, pp. 417, 741) shows and hides every
+  column but Media with its items Used, Status, Root Key, Info and Path; as in the reference, the Key column shows only
+  once Root Key turns it on. Every text of the panel is the string table's (#52): the toolbar's buttons, the message
+  line's sentences, the columns' headers, a clip's status and info with counted nouns and sizes, and the Audio and Trash
+  folders' names. Which columns show is the user setting `ui.poolColumns` (one boolean per column, those it leaves out
+  at their defaults), so it stays when GNUbase starts again, and its changes from MCP or Lua show at once; a hidden
+  column has the state class `.hide-key` (and so on) on `.pool`, which the shared style sheet hides. The Key list is
+  empty when the events' root keys differ, where "-" clears them, and disabled for a clip that no audio event plays; it
+  holds only the key it shows until it gets the focus, when it gets all 13, so that a pool of thousands of clips doesn't
+  hold 13 options for each (#1644). Rows have the state classes `.folder` or `.clip`, and clips `.missing` and
+  `.unused`. It follows `history.changed` and `project.saved`, so changes from MCP, Lua or undo show, but not a step
+  that changed only channels' levels and sends, such as a fader drag's (#1881): other channel-only steps, such as a drum
+  pad's Reset Pad, change which clips the sampler tracks and drum pads play, which the Used column counts
+  (`LevelSteps`). It reads the pool only while it shows (`Docking::showing`, [docking.md](docking.md)): behind another
+  tab or in a hidden zone it notes that the pool changed, and `AppUi`'s step reads it once the panel shows again.
 - **Auditioning** (pp. 743, 753, #2764). The toolbar's Audition button (`#pool-audition`, `.checked` while an audition
   plays from `audition.changed`) plays the first selected audio clip from its start to its end with its fades
   (`audition.start` with `clip`, `position` 0 and `end` at the clip's length) and stops it with `audition.stop`;
@@ -381,59 +382,58 @@ resulting project folders.
 the same commands in its floating window. It analyzes a whole unused clip independently of the selected project event,
 without changing the document. See [audio-functions.md](audio-functions.md).
 
-`tests/pool_tests.cpp` checks the engine: `pool.get`'s use counts, missing and external files and totals; folders
-and `clip.set` as undo steps, their checks, and kept through saving and loading; `poolFolderOutside` on its own, and
-a project whose folders point nowhere, loop or sit inside a loop loading with each loop broken once;
-`pool.removeUnused` and `media.removeMissing` as single undo steps, also with a crossfade from a missing file's event,
-which goes and comes back with undo; `media.cleanup` listing a numbered file of the project's media folder and of a
-track preset's, keeping a removed media file's file while an undo step and then the project file have it, and removing
-only the listed files of those given, with their peak files; keeping the files of media added by a path relative to the
-working folder, a frozen track's freeze file also while only an undo step has the track, and a track preset's file
-that a template refers to; and refusing, with every file kept, while the project file can't be read; `media.conform`
-scaling events and fades to the new sample frames, crossfades between files at different rates in the frames each end
-is counted in, snap points and event fades, and a media file
-given twice conformed once; and `audioFile.import` with `clipsOnly`. The acceptance test relinks missing files: a
-saved project's files are moved into another folder while it is closed, the loaded project shows them missing,
-`media.locate` finds one in a subfolder under another letter case and skips one whose channel count doesn't fit, the
-event plays the same section, the saved project keeps the new path, and undo brings back the old one. Another test
-has `media.locate` skip a same-named file of another length but take one within a millisecond of a length that another
-application's project.xml rounded, give the media file the found file's length, which undo takes back, trim the event of
-a file a few frames shorter than the rounded length to the new end, where `audioEvent.set` still changes it and undo
-gives back both lengths, prefer the closest length over the same spelling and the same spelling over another case among
-equally close ones, match ASCII letters in any case but not Ö for ö, and look for a media file given twice once. Both
-run as jobs, which the tests wait for: `transport.locate` is answered while `media.locate` on a folder of
+`tests/pool_tests.cpp` checks the engine: `pool.get`'s use counts, missing and external files and totals; folders and
+`clip.set` as undo steps, their checks, and kept through saving and loading; `poolFolderOutside` on its own, and a
+project whose folders point nowhere, loop or sit inside a loop loading with each loop broken once; `pool.removeUnused`
+and `media.removeMissing` as single undo steps, also with a crossfade from a missing file's event, which goes and comes
+back with undo; `media.cleanup` listing a numbered file of the project's media folder and of a track preset's, keeping a
+removed media file's file while an undo step and then the project file have it, and removing only the listed files of
+those given, with their peak files; keeping the files of media added by a path relative to the working folder, a frozen
+track's freeze file also while only an undo step has the track, and a track preset's file that a template refers to; and
+refusing, with every file kept, while the project file can't be read; `media.conform` scaling events and fades to the
+new sample frames, crossfades between files at different rates in the frames each end is counted in, snap points and
+event fades, and a media file given twice conformed once; and `audioFile.import` with `clipsOnly`. The acceptance test
+relinks missing files: a saved project's files are moved into another folder while it is closed, the loaded project
+shows them missing, `media.locate` finds one in a subfolder under another letter case and skips one whose channel count
+doesn't fit, the event plays the same section, the saved project keeps the new path, and undo brings back the old one.
+Another test has `media.locate` skip a same-named file of another length but take one within a millisecond of a length
+that another application's project.xml rounded, give the media file the found file's length, which undo takes back, trim
+the event of a file a few frames shorter than the rounded length to the new end, where `audioEvent.set` still changes it
+and undo gives back both lengths, prefer the closest length over the same spelling and the same spelling over another
+case among equally close ones, match ASCII letters in any case but not Ö for ö, and look for a media file given twice
+once. Both run as jobs, which the tests wait for: `transport.locate` is answered while `media.locate` on a folder of
 2500 files runs, whose progress names the folder; `job.cancel` stops `media.locate` and `media.conform` with nothing
 changed and no file left in the media folder; a missing file removed while `media.locate` looks for it, a media file
 relinked by hand while `media.conform` converts it, and a new project sample rate set meanwhile keep the edit, and the
-conformed file is removed;
-`media.locate` relinks a file it found although another one it found no longer fits by the time of the relink (undo took
-its media file back to another sample rate while the job looked), which it reports as `changed`; `media.relinkResampled`
-refuses unknown media files, files of another channel count, missing or empty files and a media file given twice, and
-skips entries whose `from`, `fromSampleRate` or `projectSampleRate` or `project` no longer fit, and a media file given
-twice even when an entry wouldn't apply; `media.conform` refuses a given media file that is missing and can't be part of
-a transaction, and with a merge key joins the last step only if that one has the key; `media.relink` skips entries with
-`length` whose file went, has another length or doesn't fit, relinking the others, and every entry for another project;
-and a project opened while `media.locate`, `media.conform` or `media.prepareArchive` runs (another version of the song,
-same media ids and paths) is left as it was and unmodified, the job's files removed. Only WAV files count as files in
-the media folder, not the peak files the peak worker writes next to conformed files whenever it gets to them. The
-commands that must run while a job works, `job.cancel` among them, run while `test::HeldJob`
-(`tests/testutils/heldjob.h`) holds the job at its first `job.progress`, so that the job can't get further first,
-however the threads are scheduled (#1154): `test::whileHeld` starts the job, runs them while it is held, checks that the
-job still runs and that its hold didn't lapse, and waits for it to end. It holds only the job's thread, through
-`Engine::setJobProgressHook`, which runs on the job's thread outside every lock: events and commands, also those that
-send events, go on meanwhile. `tests/poolpanel_tests.cpp` drives the panel in the app's UI with `ui::Automation`:
-Media > Open Pool Window and its key, the rows and columns, renaming by typing, dragging a clip onto a folder, New
-Folder and Remove Unused Media with its message, undo from another client, the View/Attributes menu hiding and showing
-columns, the Key column only once Root Key turns it on, and `ui.poolColumns` set from another client, Import Medium
-through the Import Options dialog; names sorted in any case, a clip let go outside the panel not moved by a click on a
-folder's name or a drag from outside, a name typed away kept, no reading while another tab shows; Conform Files from the
-Media menu on a project that was never saved opening the pool with the error, and on a saved one showing the job's
-result once it is done, its progress, and Stop, which cancels it without moving the list; a failed job's message;
-Media > Clean Up Media Folders saying that nothing is unused in an unsaved project, its dialog's text, file list and
-sizes, Cancel keeping the file, Remove deleting it and saying so, and a refused `media.cleanup` (a project file it can't
-read) named as failed with `.error`; and, with a panel and binding of its own, a job that ended before its command's
-result came (the `job.get` path), and the files Clean Up Media Folders couldn't remove (`failed`) named with `.error`.
-`tests/docking_tests.cpp` checks `Docking::showing`, `tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
+conformed file is removed; `media.locate` relinks a file it found although another one it found no longer fits by the
+time of the relink (undo took its media file back to another sample rate while the job looked), which it reports as
+`changed`; `media.relinkResampled` refuses unknown media files, files of another channel count, missing or empty files
+and a media file given twice, and skips entries whose `from`, `fromSampleRate` or `projectSampleRate` or `project` no
+longer fit, and a media file given twice even when an entry wouldn't apply; `media.conform` refuses a given media file
+that is missing and can't be part of a transaction, and with a merge key joins the last step only if that one has the
+key; `media.relink` skips entries with `length` whose file went, has another length or doesn't fit, relinking the
+others, and every entry for another project; and a project opened while `media.locate`, `media.conform` or
+`media.prepareArchive` runs (another version of the song, same media ids and paths) is left as it was and unmodified,
+the job's files removed. Only WAV files count as files in the media folder, not the peak files the peak worker writes
+next to conformed files whenever it gets to them. The commands that must run while a job works, `job.cancel` among them,
+run while `test::HeldJob` (`tests/testutils/heldjob.h`) holds the job at its first `job.progress`, so that the job can't
+get further first, however the threads are scheduled (#1154): `test::whileHeld` starts the job, runs them while it is
+held, checks that the job still runs and that its hold didn't lapse, and waits for it to end. It holds only the job's
+thread, through `Engine::setJobProgressHook`, which runs on the job's thread outside every lock: events and commands,
+also those that send events, go on meanwhile. `tests/poolpanel_tests.cpp` drives the panel in the app's UI with
+`ui::Automation` and audits its texts in pseudo mode: Media > Open Pool Window and its key, the rows and columns,
+renaming by typing, dragging a clip onto a folder, New Folder and Remove Unused Media with its message, undo from
+another client, the View/Attributes menu hiding and showing columns, the Key column only once Root Key turns it on, and
+`ui.poolColumns` set from another client, Import Medium through the Import Options dialog; names sorted in any case, a
+clip let go outside the panel not moved by a click on a folder's name or a drag from outside, a name typed away kept, no
+reading while another tab shows; Conform Files from the Media menu on a project that was never saved opening the pool
+with the error, and on a saved one showing the job's result once it is done, its progress, and Stop, which cancels it
+without moving the list; a failed job's message; Media > Clean Up Media Folders saying that nothing is unused in an
+unsaved project, its dialog's text, file list and sizes, Cancel keeping the file, Remove deleting it and saying so, and
+a refused `media.cleanup` (a project file it can't read) named as failed with `.error`; and, with a panel and binding of
+its own, a job that ended before its command's result came (the `job.get` path), and the files Clean Up Media Folders
+couldn't remove (`failed`) named with `.error`. `tests/docking_tests.cpp` checks `Docking::showing`,
+`tests/enginebinding_tests.cpp` `EngineBinding::onResult`.
 
 `tests/poolpanel_tests.cpp` checks that `window.pool` and the results of `pool.removeUnused`, `media.removeMissing` and
 `media.conform` bring the pool's window to the front when it is in one of its own. It also inserts selected clips

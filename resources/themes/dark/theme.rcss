@@ -153,6 +153,10 @@
 	{
 		background-color: #38565c;
 	}
+	.remote-cell.drop-target
+	{
+		background-color: #2e4246;
+	}
 	.search-match
 	{
 		background-color: #344f55;
@@ -2204,6 +2208,15 @@
 	.midi-control.hovered
 	{
 		border-color: #7896bd;
+	}
+	.midi-control.shape-circular
+	{
+		border-radius: 999dp;
+	}
+	.midi-controller-editor-grid
+	{
+		background-color: #151617;
+		decorator: repeating-linear-gradient(to right, #484c50 0, #484c50 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #484c50 0, #484c50 1px, transparent 1px, transparent 36dp);
 	}
 	.midi-overview-item
 	{

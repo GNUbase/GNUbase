@@ -5,11 +5,12 @@ exposes it to RML, Lua and C++; the script console, the tempo, signature and bar
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
 dialog, the preferences and key commands dialogs, the mixer's strips, snapshot controls and channel settings window, the
-Audio Connections dialog, the track controls settings dialog, the track list, the inspector, the chord pads, the sampler
-and drum machine panels, the pattern editor, the history panel, the meter display and the project window's File, Edit,
-Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips'
-titles, the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu
-and the Tap Tempo message. The rest of the UI follows in later slices of #52.
+Audio Connections dialog, the track controls settings dialog, the track list, the inspector, the info line, the list
+editor, the sample and audio part editors, the controller lanes, the chord pads, the sampler and drum machine panels,
+the pattern editor, the history panel, the pool panel, the meter display and the project window's File, Edit, Media,
+Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
+the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the
+Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -385,11 +386,10 @@ and the Tap Tempo message. The rest of the UI follows in later slices of #52.
   from a progress handler can take the job's end event, which its outer update would then overwrite. The windows' native
   titles come from the table (`markers.title`, `onscreenKeyboard.title`, `tempoEditor.title`, `arrangerEditor.title`,
   `channelSettings.title`, `sampleEditor.title`, `editor.window`, `mixer.title` and `mixer.titleNumbered`), and the undo
-  step names the UI gives its `history.transaction`s come from `undo.*`, as described below. The list, sample and audio
-  part editors' C++-built toolbar and menu text, the shared editor toolbar and menus, the controller lanes and engine
-  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
-  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
-  Silence analysis.
+  step names the UI gives its `history.transaction`s come from `undo.*`, as described below. The controller lanes' text
+  and engine errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and
+  dialogs in pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message
+  and a Detect Silence analysis.
 - **Key and drum editors.** The key, drum and in-place editors take their toolbar sections, tool and setting tooltips,
   info line labels, menus, ruler time format menu and drum sound list titles from the table (`keyEditor.*`,
   `keyEditorMenu.*`, `editor.setup`, `undo.field.*`, `trackLoop.*`, `toolbar.*`, `lineMode.*`, `autoScroll.*`,
@@ -399,6 +399,45 @@ and the Tap Tempo message. The rest of the UI follows in later slices of #52.
   data marked option by option or in spans, so that the fixed Quantize Link, Drum-Map Link, No Drum Map, drum map menu
   items and output choices stay audited. `tests/keyeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp` audit the
   key and drum editors' toolbars, info lines, rulers, drum sound fields and every menu in pseudo mode.
+- **Sample editor.** The sample editor's C++-built toolbar and its inspector take their text from the table
+  (`sampleEditor.*` and `editor.audition`, with the shared `toolbar.*`, `playMode.*`, `menu.edit.*`, `audioProcess.*`,
+  `infoLine.*`, `common.*` and `note.*` entries): the tools, the Window Layout's parts, the Preview controls, snap, grid
+  and zoom, the Range, Process, Hitpoints, Warp and Pitch sections with the options of Convert Hitpoints to MIDI Notes,
+  the regions toolbar, the info line's labels and the process, level, zoom, beats and pitch snap menus. The markup
+  carries the ids in `data-i18n` and `data-i18n-title` attributes and `ui::localize` translates it once it is in place;
+  the text that the loops build is looked up as it is built, and the grid type and its menu come from
+  `gridTypeMessageId`. The pitch and hitpoint detection messages name their error as an argument, in a `data-i18n-user`
+  span, and the info line's readouts, the level axis and a region's name are user data. A note value in the Beats menu
+  has no id, since it reads the same in every language. `tests/sampleeditor_ui_tests.cpp` audits the toolbar, the info
+  line, the inspector's sections, a region's row and every menu in pseudo mode.
+- **Audio part editor.** `ui::AudioPartEditor` takes its toolbar and info line, the section labels that its setup panes
+  show and the menus it builds from the table (`audioPartEditor.*`, `editor.audition*`, `nudgeStep.*` and `undo.*`, with
+  the shared `toolbar.*`, `keyEditor.*`, `objectSelection.*`, `nudge.*`, `timeFormat.*`, `gridType.*`,
+  `infoLine.*` and `menu.edit.*` entries): the tools with their titles and short labels, the nudge buttons, the snap,
+  grid type, nudge settings, sizing, solo mode, warp mode, ruler format and auto-scroll menus, and the undo steps that
+  the Comp and Time Warp tools name. The setup panes are translated when they are added, since they come after the
+  document's own pass. `tests/audioparteditor_ui_tests.cpp` audits the toolbar, the info line, both setup panes and
+  those menus in pseudo mode.
+- **Info line.** `ui::InfoLine` (`src/ui/infoline.cpp`), the strip `#info-line` that the project window and the
+  floating windows show ([inspector.md](inspector.md)), takes its fields' labels, tooltips, button texts and its setup
+  pane's section names from the table (`infoLine.*`): the line's own event, marker, arranger event, note, automation
+  point, time signature and selection range fields, each with the label its state gives it, such as Description and
+  Position for a marker, Sign. and Bar for a signature and Range Start, Range End and Range Length for a range, and
+  the Global Transpose button's Independent and Follow. The fields' readouts are engine data marked `data-i18n-user`,
+  as are the track names of Top Track and Bottom Track, the pitch names of Root Key and the installed extensions'
+  names in Extension, so that the fixed No Extension entry beside them stays audited.
+  `tests/infoline_ui_tests.cpp` audits the line and its setup pane in pseudo mode with nothing selected, a part, a
+  marker, a time signature event and a range.
+- **List editor.** `ui::ListEditor` (`src/ui/listeditor.cpp`, [list-editor.md](list-editor.md)) takes its toolbar's
+  tool buttons and tooltips, its status line's fields, the event list's columns, the filters bar, the tools, its menus
+  and the buttons that show their choices from the table (`listEditor.*`), sharing the entries that the project
+  window's toolbar, its snap type and ruler format menus and the key editor's shared controls have (`toolbar.*`,
+  `snapType.*`, `timeFormat.*`, `keyEditor.soloEditor`, `keyEditor.soloEditorMode`, `keyEditor.soloAllParts`,
+  `keyEditor.soloFollowsMode`, `keyEditor.lengthQuantize`, `keyEditor.quantizeLink` and `editor.setup`). A filter
+  button's tooltip names its event type through a named argument (`listEditor.hideType`), and a user focus preset's
+  name is user data marked on the toolbar button that shows it, as are the controllers' names and numbers that the rows
+  show and their tooltips and the status line's values. `tests/listeditor_ui_tests.cpp` audits the toolbar, the filters
+  bar, the status line, the columns and every menu in pseudo mode.
 - **Undo step names.** The undo steps the UI names itself come from the table: every `history.transaction` the UI sends
   and every step `EngineBinding::sendStep` carries takes its description from a `undo.*` message, looked up where the
   edit happens, such as `m_strings.text("undo.changeNotes")`. Ones built from parts take named arguments, such as
@@ -560,4 +599,13 @@ and the Tap Tempo message. The rest of the UI follows in later slices of #52.
   message's English and pseudo lookups. `tests/mixerwindow_tests.cpp` audits the mixer window's toolbar, strips, menus
   and Visibility, Zones, History and Snapshots tabs in pseudo mode, `tests/channelsettings_tests.cpp` audits the channel
   settings window, its layout pane and Functions menu, and `tests/tracklist_tests.cpp` audits the track list's rows,
-  controls, menus, automation rows and undo step names in pseudo mode.
+  controls, menus, automation rows and undo step names in pseudo mode. `tests/infoline_ui_tests.cpp` audits the project
+  window's info line and its Set up pane with nothing selected, a part, a marker, a time signature event and a selection
+  range, and `tests/listeditor_ui_tests.cpp` audits the list editor's toolbar, filters bar, status line, columns and
+  every menu in pseudo mode, checking the buttons that show the chosen event type, length, snap type and colors, and
+  `tests/sampleeditor_ui_tests.cpp` and `tests/audioparteditor_ui_tests.cpp` audit the sample editor's and the audio
+  part editor's toolbars, info lines, sections, setup panes and menus in pseudo mode, and
+  `tests/controllerlanes_ui_tests.cpp` audits the controller lanes' names, their headers' controls, the footer's buttons
+  and every lane menu there, with a lane of a controller whose name stays the user's and an articulation lane's names.
+  `tests/poolpanel_tests.cpp` audits the pool panel's toolbar, its message line, its column headers and rows and its
+  View/Attributes menu in pseudo mode, with a missing clip and an external one.
