@@ -6288,15 +6288,19 @@ namespace gnubase::app
 					{{"parent", std::to_string(parameters.at("parent").get<uint64_t>())}});
 				return engine::Json::object();
 			});
+		// Add External Effect and Add External Instrument share the dialog: the direction tells it which device.
+		const auto addExternal = [this](const std::string& direction, const engine::Json& parameters)
+		{
+			std::vector<std::pair<std::string, std::string>> attributes = {{"direction", direction}};
+			if (const auto name = parameters.find("name"); name != parameters.end())
+				attributes.emplace_back("name", name->get<std::string>());
+			openOnce(callingWindow(), "add-bus.rml", m_addBus, attributes);
+			return engine::Json::object();
+		};
 		m_lua.addFunction("ui.addExternalEffect",
-			[this](const engine::Json& parameters)
-			{
-				std::vector<std::pair<std::string, std::string>> attributes = {{"direction", "external"}};
-				if (const auto name = parameters.find("name"); name != parameters.end())
-					attributes.emplace_back("name", name->get<std::string>());
-				openOnce(callingWindow(), "add-bus.rml", m_addBus, attributes);
-				return engine::Json::object();
-			});
+			[addExternal](const engine::Json& parameters) { return addExternal("external", parameters); });
+		m_lua.addFunction("ui.addExternalInstrument",
+			[addExternal](const engine::Json& parameters) { return addExternal("instrument", parameters); });
 		m_lua.addFunction("ui.connectionOutputs",
 			[this](const engine::Json& project)
 			{

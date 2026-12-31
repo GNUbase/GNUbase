@@ -712,6 +712,20 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	audit(app, "audio-connections", "#audio-connections");
 	click(app, window, "#connections-add-external");
 	auditAndCancel(app, "add-bus", "#add-bus");
+	// External Instruments: one that is set up and one that a track plays without it, and the add dialog.
+	app.call("externalInstrument.add", {{"name", "Lead"}, {"midiDevice", "Rack"}});
+	const Json instrumentTrack = app.call("track.add", {{"type", "instrument"}}).at("channel").at("id");
+	app.call("externalInstrument.add", {{"name", "Pad"}, {"returnPorts", {"Absent", "Input 4"}}});
+	app.call("channel.set", {{"channel", instrumentTrack}, {"instrument", "externalInstrument:Pad"}});
+	click(app, window, "#connections-external-instruments");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-instrument", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	REQUIRE(app.waitUntil(
+		[&] { return !app.ui().dom(window, ".connection-instrument.missing", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-add-instrument");
+	auditAndCancel(app, "add-bus", "#add-bus");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
 	click(app, window, "#bus-preset-save");
