@@ -1663,6 +1663,19 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 		{{"channel", window.channel(audio).at("id")}, {"strip", {{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, control("strip.limiter.on"), "checked"); }));
 	CHECK(attribute(window.app, control("strip.limiter.threshold"), "value") == "-3");
+	// The controls of the tool that plays, and the header's strip preset menu (#3370).
+	CHECK(!hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	CHECK(hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"));
+	window.call("channel.set",
+		{{"channel", window.channel(audio).at("id")}, {"strip", {{"tools", {{"type", "envelopeShaper"}}}}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return !hasClass(window.app, control("strip.envelopeShaper.attack"), "unavailable"); }));
+	CHECK(hasClass(window.app, control("strip.deEsser.threshold"), "unavailable"));
+	window.type(control("strip.envelopeShaper.attack"), "6");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.channel(audio).at("strip").at("envelopeShaper").at("attack") == 6.0; }));
+	CHECK(attribute(window.app, section("strip") + " .section-header", "strip-channel") ==
+		window.channel(audio).at("id").dump());
 	collapse("strip");
 
 	// Another client's changes and undo show, including the choices.
