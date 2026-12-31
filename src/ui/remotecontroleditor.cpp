@@ -851,8 +851,9 @@ namespace gnubase::ui
 				return;
 			const Rml::Vector2f offset = target->GetAbsoluteOffset(Rml::BoxArea::Border);
 			const Rml::Vector2f size = target->GetBox().GetSize(Rml::BoxArea::Border);
-			if (m_mouseX >= offset.x && m_mouseX < offset.x + size.x && m_mouseY >= offset.y &&
-				m_mouseY < offset.y + size.y)
+			const auto x = static_cast<float>(m_mouseX);
+			const auto y = static_cast<float>(m_mouseY);
+			if (x >= offset.x && x < offset.x + size.x && y >= offset.y && y < offset.y + size.y)
 				return; // the mouse was in the button already: the layout moved the button under it
 			m_dropTarget = -1;
 			turnPage(target->GetId() == "remote-page-next" ? 1 : -1);
