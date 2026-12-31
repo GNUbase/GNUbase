@@ -132,6 +132,7 @@
 	"docking.float": "In eigenem Fenster",
 	"docking.gripTip": "Nach oben oder unten ziehen",
 	"docking.openInWindow": "In eigenem Fenster öffnen",
+	"editor.listWindow": "Listen-Editor",
 	"editor.window": "Editor",
 	"exportVideo.title": "Video exportieren",
 	"exportVideo.replaceAudio": "Audio in Video ersetzen",

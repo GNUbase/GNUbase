@@ -254,16 +254,19 @@ namespace gnubase::app
 				target.events.push_back(m_sampleEditor.editor->event());
 			return target;
 		}
-		// From an editor: its window, or the lower zone while the zone shows the Editor tab.
+		// From an editor: its window, the list editor's own window of its own (#719), or the lower zone while the zone
+		// shows the Editor tab.
 		if (m_editor.window != 0 && window.id() == m_editor.window)
 			return ofEditor("window", false);
+		if (m_listEditor.window != 0 && window.id() == m_listEditor.window)
+			return ofEditor("listWindow", false);
 		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "lower" &&
 			m_docking.showing("editor"))
 			return ofEditor("lower", false);
 		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first, the lower zone's only
 		// while its tab shows.
 		if (zone == nullptr)
-			for (const char* editor : {"window", "lower"})
+			for (const char* editor : {"window", "listWindow", "lower"})
 			{
 				if (std::string(editor) == "lower" && !m_docking.showing("editor"))
 					continue;

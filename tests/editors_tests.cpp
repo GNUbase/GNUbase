@@ -271,6 +271,57 @@ TEST_CASE("an editor whose parts are all removed still takes settings that don't
 		ContainsSubstring("at least one track"));
 }
 
+TEST_CASE("the list editor's window shows the list editor, beside the editor window", "[unit]")
+{
+	Fixture f;
+	const uint64_t keys = f.track("midi");
+	const uint64_t synth = f.track("instrument");
+	const uint64_t keysPart = f.part(keys, 0);
+	const uint64_t synthPart = f.part(synth, 0);
+
+	// Closed, it shows the list editor too: it is that editor's window (pp. 1243-1258).
+	Json view = f.view("listWindow");
+	CHECK(view.at("open") == false);
+	CHECK(view.at("content") == "list");
+
+	view = f.call("editor.open", {{"editor", "listWindow"}, {"parts", {keysPart}}});
+	CHECK(view.at("open") == true);
+	CHECK(view.at("content") == "list");
+	CHECK(view.at("editor") == "listWindow");
+	// The editor window is another editor's: it stays closed, and the key editor opens beside this one.
+	CHECK(f.view("window").at("open") == false);
+	f.call("editor.set", {{"editor", "window"}, {"content", "key"}});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {synthPart}}});
+	CHECK(f.view("window").at("content") == "key");
+	CHECK(ids(f.view("window").at("parts")) == std::vector<uint64_t>{synthPart});
+	CHECK(ids(f.view("listWindow").at("parts")) == std::vector<uint64_t>{keysPart});
+
+	// It shows the list editor only (p. 1243), also when opening it.
+	f.call("editor.open", {{"editor", "listWindow"}, {"parts", {synthPart}}});
+	CHECK(f.view("listWindow").at("content") == "list");
+	CHECK_THAT(f.fails("editor.open", {{"editor", "listWindow"}, {"parts", {keysPart}}, {"content", "key"}}),
+		ContainsSubstring("shows the list editor"));
+	CHECK_THAT(f.fails("editor.set", {{"editor", "listWindow"}, {"content", "drum"}}),
+		ContainsSubstring("shows the list editor"));
+	// It keeps what it has when it refuses.
+	CHECK(ids(f.view("listWindow").at("parts")) == std::vector<uint64_t>{synthPart});
+
+	// Closing it leaves the editor window as it is, and the list editor's settings stay.
+	f.call("editor.set", {{"editor", "listWindow"}, {"showStatusLine", true}, {"timeFormat", "samples"}});
+	const Json closedView = f.call("editor.close", {{"editor", "listWindow"}});
+	CHECK(closedView.at("open") == false);
+	CHECK(closedView.at("parts").empty());
+	CHECK(closedView.at("content") == "list");
+	CHECK(closedView.at("timeFormat") == "samples");
+	CHECK(f.view("window").at("open") == true);
+	CHECK(ids(f.view("window").at("parts")) == std::vector<uint64_t>{synthPart});
+
+	// A new project closes it, as it closes the other editors.
+	f.call("project.new");
+	CHECK(f.view("listWindow").at("open") == false);
+	CHECK(f.view("listWindow").at("content") == "list");
+}
+
 TEST_CASE("the editor window shows global tracks, and a new project closes the editors", "[unit]")
 {
 	Fixture f;

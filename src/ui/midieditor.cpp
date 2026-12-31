@@ -99,7 +99,8 @@ namespace gnubase::ui
 		{
 			// The toolbar (reference manual pp. 1142-1153, 1194-1196). Its menus go into the body, so that no zone
 			// clips them.
-			const bool window = m_name == "window";
+			// A window beside the lower zone: the editor window or the list editor's window of its own (#719).
+			const bool window = m_name == "window" || m_name == "listWindow";
 			root.SetInnerRML(R"(<div class="midi-editor" editor=")" + m_name +
 				R"("><div class="toolbar midi-editor-toolbar" data-i18n-help="help.midiEditor.toolbar">)"
 				R"x(<button id="editor-keep-contents" title="Keep Editor Contents (Don't follow Project window event )x"
@@ -111,7 +112,7 @@ namespace gnubase::ui
 				R"(<div class="spacer"/>)" +
 				(window ? R"(<button id="editor-move" title="Open in Lower Zone">Open in Lower Zone</button>)"
 						: R"(<button id="editor-move" title="Open in Separate Window">Open in Separate Window</button>)") +
-				R"(</div>)" + (window ? R"(<div class="editor-global-tracks"/>)" : "") + R"(</div>)");
+				R"(</div>)" + (m_name == "window" ? R"(<div class="editor-global-tracks"/>)" : "") + R"(</div>)");
 			localize(root, m_strings); // the toolbar's help text (#1869)
 			showContent();
 			Rml::ElementDocument* document = root.GetOwnerDocument();
@@ -909,9 +910,13 @@ namespace gnubase::ui
 			// Open in Separate Window and Open in Lower Zone (p. 1196): the other editor takes the parts.
 			if (m_view.at("parts").empty())
 				return;
+			// The list editor goes to its window of its own (#719), the other editors to the editor window.
+			const std::string other =
+				m_name == "lower" && m_view.value("content", std::string("key")) == "list" ? "listWindow" : "";
 			m_binding.send("editor.open",
-				{{"editor", m_name == "window" ? "lower" : "window"}, {"parts", m_view.at("parts")},
-					{"activePart", m_view.at("activePart")}, {"content", m_view.value("content", "key")}});
+				{{"editor", other.empty() ? (m_name == "lower" ? "window" : "lower") : other},
+					{"parts", m_view.at("parts")}, {"activePart", m_view.at("activePart")},
+					{"content", m_view.value("content", "key")}});
 			m_binding.send("editor.close", {{"editor", m_name}});
 			if (m_moved)
 				m_moved();

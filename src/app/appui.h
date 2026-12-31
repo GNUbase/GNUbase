@@ -281,6 +281,15 @@ namespace gnubase::app
 			return m_shell.find(m_editor.window) != nullptr ? m_editor.editor.get() : nullptr;
 		}
 		ui::WindowId editorWindowId() const { return m_editor.window; }
+		// The list editor's window of its own (#719, resources/ui/list-editor.rml), which shows beside the editor
+		// window: it opens and closes as the engine's editor view listWindow does. Null while it doesn't show.
+		ui::MidiEditor* listEditorWindow()
+		{
+			return m_shell.find(m_listEditor.window) != nullptr ? m_listEditor.editor.get() : nullptr;
+		}
+		ui::WindowId listEditorWindowId() const { return m_listEditor.window; }
+		// The MIDI editors that show: the editor window's, the list editor's window of its own and the lower zone's.
+		std::vector<ui::MidiEditor*> midiEditors() { return {editorWindow(), listEditorWindow(), lowerZoneEditor()}; }
 		ui::MidiEditor* lowerZoneEditor() { return m_lowerEditor.lock().get(); }
 		// The project window's in-place editors (#131, docs/features/in-place-editor.md), null without the window.
 		ui::InPlaceEditors* inPlaceEditors() { return m_inPlace.get(); }
@@ -487,6 +496,12 @@ namespace gnubase::app
 		std::string doubleClickEditor();
 		// Closes the editor (window or lower) that the user closed, Keep Editor Contents with it (p. 1153).
 		void closeEditor(const std::string& editor);
+		// The state of an editor window, by the view it shows: window, the editor window, or listWindow, the list
+		// editor's window of its own (#719).
+		struct EditorWindow;
+		EditorWindow& editorWindowState(const std::string& editor);
+		// Opens the window of an editor view that opened, and closes it when the view closed.
+		void followEditorWindow(const std::string& editor, const engine::Json& view);
 		// The selected MIDI parts, or else audio parts, open in the editors that follow the project window's
 		// selection (p. 1153).
 		void followSelection();
@@ -1058,6 +1073,7 @@ namespace gnubase::app
 			std::unique_ptr<ui::MidiEditor> editor;
 		};
 		EditorWindow m_editor;
+		EditorWindow m_listEditor; // the list editor's window of its own (#719)
 		struct SampleEditorWindow
 		{
 			ui::WindowId window = 0;

@@ -30,7 +30,12 @@ message as `data` into one (p. 1258).
 ## In the UI
 
 `ui::ListEditor` (`src/ui/listeditor.h`) fills the editor of a `ui::MidiEditor` while its view's content is `list`;
-`MidiEditor` swaps it with the key editor when the content changes. It shows the project and the editor view as
+`MidiEditor` swaps it with the key editor when the content changes. Since #719 the list editor has a window of its
+own (`resources/ui/list-editor.rml`, view `listWindow`), which shows beside the editor window: Open in Separate
+Window sends a list editor of the lower zone to it, and its own Open in Lower Zone puts it back, so that the key
+editor and the list editor show at once (pp. 1243, 1196). MIDI > Open List Editor still lists the selected parts in
+the editor window, which is open then, and whether the list editor always gets a window of its own is a later
+change. It shows the project and the editor view as
 `MidiEditor` hands them on and sends `note.*`, `controller.*` and `editor.set`; the edits of several parts go in one
 `history.transaction`.
 
@@ -282,10 +287,16 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which the project window and the other editors have
-([docking.md](docking.md)); windows of their own for the key and list editors, which share the editor window.
+([docking.md](docking.md)); windows of their own for the drum, pattern and audio part editors, which share the editor
+window (the list editor has one, below).
 
 ## Checks
 
+- `tests/editors_tests.cpp`: the list editor's window of its own, the view `listWindow`, which closed and open reports
+  the list editor as its content, opens and closes beside the editor window, takes no other content when it opens or
+  with `editor.set`, and keeps its settings when it closes; `tests/listeditor_ui_tests.cpp`: the list editor of the
+  lower zone opening in that window with Open in Separate Window, beside the editor window's key editor, with its rows,
+  and its Open in Lower Zone putting its parts back into the lower zone.
 - `tests/listeditor_tests.cpp`: the ruler time format as view state of each editor, `project` at first, set by
   `editor.set` to each format and refused when unknown, kept on closing, no undo step; an editor's content, given to
   `editor.open` and `editor.set`, kept when an open editor opens other parts, back to the key editor once closed, also

@@ -40,6 +40,9 @@ namespace gnubase::engine
 	{
 		// The in-place editors' names (#131): inPlace:<track>, one per MIDI or instrument track.
 		constexpr const char* g_inPlace = "inPlace:";
+		// The list editor's window (#719): a window of its own, beside the editor window, so that the key editor and
+		// the list editor can show at once. It always shows the list editor.
+		constexpr const char* g_listWindow = "listWindow";
 		// The part editing modes (p. 1143): what selecting and editing reach.
 		constexpr std::array<const char*, 3> g_editingModes = {"allParts", "activePart", "activeTrack"};
 		// What an editor shows its parts in: MIDI parts the key editor (#127), the list editor (#130), the drum
@@ -320,12 +323,12 @@ namespace gnubase::engine
 			return g_inPlace + std::to_string(track);
 		}
 
-		// lower, window, or inPlace: and a MIDI or instrument track's id: digits of a 64-bit number, so up to 20 since
-		// track ids come from the project file (#1159), and without leading zeros, so that a track's editor has one
-		// name.
+		// lower, window, listWindow, or inPlace: and a MIDI or instrument track's id: digits of a 64-bit number, so up
+		// to 20 since track ids come from the project file (#1159), and without leading zeros, so that a track's editor
+		// has one name.
 		void requireEditor(const Project& project, const std::string& editor)
 		{
-			if (editor == "lower" || editor == "window")
+			if (editor == "lower" || editor == "window" || editor == g_listWindow)
 				return;
 			const std::string prefix = g_inPlace;
 			const char* digits = editor.data() + std::min(editor.size(), prefix.size());
@@ -334,7 +337,7 @@ namespace gnubase::engine
 			const std::from_chars_result parsed = std::from_chars(digits, end, track);
 			require(editor.rfind(prefix, 0) == 0 && digits != end && parsed.ec == std::errc() && parsed.ptr == end &&
 					editor == inPlaceName(track),
-				"editor must be lower, window or inPlace:<track>, not " + editor);
+				"editor must be lower, window, listWindow or inPlace:<track>, not " + editor);
 			requireNoteTrack(project, track);
 		}
 
@@ -357,6 +360,8 @@ namespace gnubase::engine
 			if (view.project != model.openedRevision())
 				view = EditorView();
 			const Project& project = model.project();
+			if (editor == g_listWindow)
+				view.content = "list"; // the list editor's window shows the list editor (p. 1243)
 			if (const ObjectId track = inPlaceTrack(editor); track != 0 && view.open)
 			{
 				if (isNoteTrack(project, track))
@@ -521,6 +526,8 @@ namespace gnubase::engine
 		Json viewJson(
 			const Project& project, const std::string& editor, const EditorView& view, CommandContext& context)
 		{
+			// The list editor's window always shows the list editor, also closed (p. 1243).
+			const std::string content = editor == g_listWindow ? "list" : view.content;
 			const ObjectId activeTrack = trackOf(project, view.activePart);
 			const std::vector<ObjectId> editable = editableParts(project, view);
 			Json selection = Json::array();
@@ -549,7 +556,7 @@ namespace gnubase::engine
 				{"stepPosition", view.stepPosition}, {"moveInsert", view.moveInsert}, {"recordPitch", view.recordPitch},
 				{"recordVelocity", view.recordVelocity}, {"recordReleaseVelocity", view.recordReleaseVelocity},
 				{"keepNotes", view.keepNotes}, {"insertVelocity", view.insertVelocity},
-				{"lengthQuantize", view.lengthQuantize}, {"content", view.content},
+				{"lengthQuantize", view.lengthQuantize}, {"content", content},
 				{"pitchVisibility", view.pitchVisibility}, {"reverseSounds", view.reverseSounds},
 				{"visibleSounds", view.visibleSounds}, {"soundsInUse", soundsInUse(project, activeTrack)},
 				{"soundNames", soundNames(project, activeTrack, context)}, {"soloInstrument", view.soloInstrument},
@@ -931,10 +938,11 @@ namespace gnubase::engine
 					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
 			});
-		// The names, so that MCP clients and Lua see them: lower, window or inPlace:<track> (#131). At most inPlace:
-		// and the 20 digits of a 64-bit track id, so that the pattern never has to match a long string (#1059, #1159).
+		// The names, so that MCP clients and Lua see them: lower, window, listWindow or inPlace:<track> (#131). At most
+		// inPlace: and the 20 digits of a 64-bit track id, so that the pattern never has to match a long string (#1059,
+		// #1159).
 		const Json editorSchema = {
-			{"type", "string"}, {"pattern", "^(lower|window|inPlace:[0-9]+)$"}, {"maxLength", 28}};
+			{"type", "string"}, {"pattern", "^(lower|window|listWindow|inPlace:[0-9]+)$"}, {"maxLength", 28}};
 		const Json modeSchema = {
 			{"type", "string"}, {"enum", std::vector<std::string>(g_editingModes.begin(), g_editingModes.end())}};
 		const Json idsSchema = {{"type", "array"}, {"items", {{"type", "integer"}}}};
@@ -1023,7 +1031,8 @@ namespace gnubase::engine
 		viewSchema["properties"]["soundNames"] = {
 			{"type", {"array", "null"}}, {"items", {{"type", "string"}}}, {"minItems", 128}, {"maxItems", 128}};
 		const std::string viewText =
-			"editor: lower (the editor in the project window's lower zone), window (the editor window) or "
+			"editor: lower (the editor in the project window's lower zone), window (the editor window), listWindow "
+			"(the list editor's window of its own, which always shows the list editor, pp. 1243-1258) or "
 			"inPlace:<track>, the in-place editor of a MIDI or instrument track (editor.inPlace), which shows every "
 			"MIDI part of its track in the key editor. The view: "
 			"open; parts, the MIDI parts or audio parts it shows, in the track list's order and by position; "
@@ -1195,7 +1204,15 @@ namespace gnubase::engine
 					"the active part " + std::to_string(view.activePart) + " isn't one of the parts");
 				const bool opens = !view.open;
 				view.open = true;
-				if (parameters.contains("content"))
+				if (editor == g_listWindow)
+				{
+					// The list editor's window shows the list editor (p. 1243).
+					require(!parameters.contains("content") || parameters.at("content").get<std::string>() == "list",
+						"the list editor's window shows the list editor, not content " +
+							parameters.value("content", std::string()));
+					view.content = "list";
+				}
+				else if (parameters.contains("content"))
 					view.content = parameters.at("content").get<std::string>();
 				else if (project.audioParts.count(view.parts.front()) != 0)
 					view.content = "audioPart";
@@ -1266,6 +1283,8 @@ namespace gnubase::engine
 					"the in-place editor shows its track's parts");
 				require(inPlaceTrack(editor) == 0 || parameters.value("content", std::string("key")) == "key",
 					"the in-place editor shows the key editor");
+				require(editor != g_listWindow || parameters.value("content", std::string("list")) == "list",
+					"the list editor's window shows the list editor");
 				// It shows one track, so its Part Editing Mode menu has All Parts and Active Part (p. 1260).
 				require(inPlaceTrack(editor) == 0 || parameters.value("editingMode", std::string()) != "activeTrack",
 					"the in-place editor shows one track: its editingMode is allParts or activePart");

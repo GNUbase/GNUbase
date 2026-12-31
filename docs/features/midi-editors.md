@@ -9,8 +9,10 @@ editor ([list-editor.md](list-editor.md), #130) are the editors' contents for MI
 
 ## In the engine
 
-`src/engine/document/editors.cpp` keeps a view per editor: `lower`, the lower zone's, and `window`, the editor
-window's, and the in-place editors' `inPlace:<track>` ([in-place-editor.md](in-place-editor.md), #131). Views are view state like the event display's selection: they are no undo steps, don't make the project
+`src/engine/document/editors.cpp` keeps a view per editor: `lower`, the lower zone's, `window`, the editor
+window's, `listWindow`, the list editor's window of its own ([list-editor.md](list-editor.md), #719), which always
+shows the list editor, and the in-place editors' `inPlace:<track>` ([in-place-editor.md](in-place-editor.md),
+#131). Views are view state like the event display's selection: they are no undo steps, don't make the project
 modified and aren't saved, and a new or loaded project closes the editors.
 
 | Command | What it does | Reference |
@@ -81,7 +83,11 @@ selected audio event, or a new or loaded project (#625), for clients that follow
 ## In the UI
 
 `ui::MidiEditor` (`src/ui/midieditor.h`) fills an element with a part of an editor, as one more client of the engine:
-the editor itself, its Visibility tab or its Global Tracks section. Each follows `editor.changed` and the project, and
+the editor itself, its Visibility tab or its Global Tracks section. `app::AppUi` opens a window per window view: the
+editor window (`resources/ui/editor.rml`, view `window`) and the list editor's window of its own
+(`resources/ui/list-editor.rml`, view `listWindow`, #719), which has no left zone, the list editor showing neither
+the Visibility tab nor global tracks (pp. 1144, 1243). The list editor's Open in Separate Window moves it to that
+window, so that it shows beside the editor window's key editor, and its Open in Lower Zone puts it back (p. 1196). Each follows `editor.changed` and the project, and
 sends `editor.*` commands.
 
 ```

@@ -1630,9 +1630,16 @@ namespace gnubase::app
 					Rml::Element& page = editor || !m_trackVisibility ? element : m_trackVisibility->showPanel(element);
 					auto shown = std::make_shared<ui::MidiEditor>(m_binding, m_strings, m_projectReads, page, "lower",
 						editor ? ui::EditorPart::Editor : ui::EditorPart::Visibility,
-						// Open in Separate Window: an editor window that is open takes the parts and comes to the
-						// front.
-						[this] { m_shell.raise(m_editor.window); });
+						// Open in Separate Window: the window of the editor that took the parts, an editor window
+						// that is open comes to the front, and the list editor's own window when it shows the list
+						// editor (#719).
+						[this]
+						{
+							const bool list =
+								m_editorViews.value("lower", engine::Json::object()).value("content", std::string()) ==
+								"list";
+							m_shell.raise(list ? m_listEditor.window : m_editor.window);
+						});
 					shown->setSampleEditorOpener([this](uint64_t event) { openSampleEditor(event); });
 					shown->setDrumMapSetup([this] { m_shell.post([this] { openDrumMaps(m_main); }); });
 					shown->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
@@ -2752,8 +2759,8 @@ namespace gnubase::app
 		m_keys.keepDefaultKeysOut("track.removeSelected",
 			[this](const ui::Window& window, const Rml::Element* focus)
 			{
-				for (const ui::WindowId own :
-					{m_editor.window, m_sampleEditor.window, m_tempoWindow, m_arrangerWindow, m_settingsWindow})
+				for (const ui::WindowId own : {m_editor.window, m_listEditor.window, m_sampleEditor.window,
+						 m_tempoWindow, m_arrangerWindow, m_settingsWindow})
 					if (window.id() == own)
 						return true;
 				for (const Rml::Element* element = focus; element != nullptr; element = element->GetParentNode())
@@ -2947,7 +2954,7 @@ namespace gnubase::app
 			[this](ui::Window& window)
 			{
 				bool changed = false;
-				for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+				for (ui::MidiEditor* editor : midiEditors())
 					if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr)
 						changed = keys->fitLines(window.context()) || changed;
 				if (m_inPlace)
@@ -5234,6 +5241,8 @@ namespace gnubase::app
 	{
 		if (window.id() == m_editor.window)
 			return editorWindow();
+		if (m_listEditor.window != 0 && window.id() == m_listEditor.window)
+			return listEditorWindow(); // its parts are the editor's: Activate Part, Repeat Loop, Edit > Delete (#719)
 		ui::MidiEditor* lower = lowerZoneEditor();
 		if (lower == nullptr)
 			return nullptr;
@@ -5292,7 +5301,8 @@ namespace gnubase::app
 		m_binding.send("editor.open", parameters);
 		if (editor != "lower")
 		{
-			m_shell.raise(m_editor.window); // one that isn't open yet opens in front (followEditor)
+			// One that isn't open yet opens in front (followEditor), the list editor's window of its own too (#719).
+			m_shell.raise(editorWindowState(editor).window);
 			return;
 		}
 		// Opening it explicitly brings the Editor tab forward, even from behind the Mixer, and the lower zone's editor
@@ -5445,81 +5455,98 @@ namespace gnubase::app
 	void AppUi::followEditor(const engine::Json& view)
 	{
 		const std::string editor = view.at("editor").get<std::string>();
-		if (editor != "lower" && editor != "window")
+		if (editor != "lower" && editor != "window" && editor != "listWindow")
 			return; // an in-place editor (ui/inplaceeditor.h)
 		const bool open = view.at("open").get<bool>();
 		if (open && m_closing.count(editor) != 0)
 			return; // on its way from before the user closed it, which the editor.close sent closes
 		const bool wasOpen = m_editorViews.value(editor, engine::Json::object()).value("open", false);
 		m_editorViews[editor] = view;
-		if (editor == "lower")
+		if (editor != "lower")
 		{
-			// Only opening the view brings the Editor tab to the front: while it's open behind another tab, such as
-			// the Mixer, it follows the selection there.
-			if (open && !wasOpen && !m_docking.showing("editor"))
-				m_docking.open("editor");
-			if (!open && wasOpen)
-				m_emptyEditorTab = false; // so that the tab shows the selection again, even if it opened in between
-			if (m_linkCursors && !linksCursors(view))
-				setLinkCursors(false);
+			followEditorWindow(editor, view);
 			return;
 		}
-		const bool shown = m_editor.window != 0 && m_shell.find(m_editor.window) != nullptr;
-		if (open && m_editor.window != 0 && !shown)
+		// Only opening the view brings the Editor tab to the front: while it's open behind another tab, such as the
+		// Mixer, it follows the selection there.
+		if (open && !wasOpen && !m_docking.showing("editor"))
+			m_docking.open("editor");
+		if (!open && wasOpen)
+			m_emptyEditorTab = false; // so that the tab shows the selection again, even if it opened in between
+		if (m_linkCursors && !linksCursors(view))
+			setLinkCursors(false);
+	}
+
+	AppUi::EditorWindow& AppUi::editorWindowState(const std::string& editor)
+	{
+		return editor == "listWindow" ? m_listEditor : m_editor;
+	}
+
+	// The editor window and the list editor's window of its own (#719) open and close as their views do: window and
+	// listWindow.
+	void AppUi::followEditorWindow(const std::string& editor, const engine::Json& view)
+	{
+		const bool list = editor == "listWindow";
+		const char* const docking = list ? "listEditorWindow" : "editorWindow";
+		EditorWindow& state = editorWindowState(editor);
+		const bool open = view.at("open").get<bool>();
+		const bool shown = state.window != 0 && m_shell.find(state.window) != nullptr;
+		if (open && state.window != 0 && !shown)
 		{
 			closeEditor(editor); // the user closed the window before followSelection saw it
 			return;
 		}
 		if (open == shown)
 			return;
-		m_editor.editor.reset();
+		state.editor.reset();
 		if (shown)
 		{
-			m_shell.close(m_editor.window);
-			m_editor.window = 0;
+			m_shell.close(state.window);
+			state.window = 0;
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = m_strings.text("editor.window");
-		spec.size = {1000, 600};
-		spec.bounds = m_docking.bounds("editor");
+		spec.title = m_strings.text(list ? "editor.listWindow" : "editor.window");
+		spec.size = {list ? 900 : 1000, 600};
+		spec.bounds = m_docking.bounds(docking);
 		spec.hidden = m_hidden;
 		ui::Window& window = m_shell.open(spec);
-		m_editor.window = window.id();
-		const std::filesystem::path file = m_resources / "ui" / "editor.rml";
+		state.window = window.id();
+		const std::filesystem::path file = m_resources / "ui" / (list ? "list-editor.rml" : "editor.rml");
 		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
 		const Rml::Element* root = document != nullptr ? document->GetElementById("midi-editor") : nullptr;
 		if (root == nullptr)
 		{
-			m_shell.close(m_editor.window);
-			m_editor.window = 0;
-			logging::error("Cannot load the editor window from {}", file.u8string());
+			m_shell.close(state.window);
+			state.window = 0;
+			logging::error("Cannot load the {} window from {}", list ? "list editor" : "editor", file.u8string());
 			return;
 		}
 		document->Show();
-		const auto fill = [this](Rml::ElementDocument& loaded)
+		const auto fill = [this, editor](Rml::ElementDocument& loaded)
 		{
 			Rml::Element* sections = loaded.GetElementById("midi-editor");
 			if (sections == nullptr)
 				throw std::runtime_error("the editor window has no #midi-editor");
+			EditorWindow& state = editorWindowState(editor);
 			// Open in Lower Zone opens the Editor tab in the lower zone (reference manual, p. 1198).
-			m_editor.editor = std::make_unique<ui::MidiEditor>(m_binding, m_strings, m_projectReads, *sections,
-				"window", ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
-			m_editor.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
-			m_editor.editor->setCommandRunner(
-				[this](const std::string& command, Rml::Element* zone)
+			state.editor = std::make_unique<ui::MidiEditor>(m_binding, m_strings, m_projectReads, *sections, editor,
+				ui::EditorPart::Editor, [this] { m_docking.open("editor"); });
+			state.editor->setPlaybackPosition([this] { return m_engine.playbackPosition(); });
+			state.editor->setCommandRunner(
+				[this, editor](const std::string& command, Rml::Element* zone)
 				{
-					ui::Window* window = m_shell.find(m_editor.window);
+					ui::Window* window = m_shell.find(editorWindowState(editor).window);
 					m_keys.run(command, engine::Json::object(), window != nullptr ? *window : m_main, zone);
 				});
-			m_editor.editor->setSampleEditorOpener([this](uint64_t event) { openSampleEditor(event); });
-			m_editor.editor->setDrumMapSetup(
-				[this]
+			state.editor->setSampleEditorOpener([this](uint64_t event) { openSampleEditor(event); });
+			state.editor->setDrumMapSetup(
+				[this, editor]
 				{
 					m_shell.post(
-						[this]
+						[this, editor]
 						{
-							ui::Window* window = m_shell.find(m_editor.window);
+							ui::Window* window = m_shell.find(editorWindowState(editor).window);
 							openDrumMaps(window != nullptr ? *window : m_main);
 						});
 				});
@@ -5528,28 +5555,30 @@ namespace gnubase::app
 		// Live reload loads the document again: the editor and the menu are made again in the new one.
 		ui::ReloadHook& hook = hookReload(
 			*document,
-			[this, fill](Rml::ElementDocument& loaded)
+			[this, editor, fill](Rml::ElementDocument& loaded)
 			{
-				m_editor.editor.reset();
-				m_windowMenus.erase(m_editor.window);
+				EditorWindow& state = editorWindowState(editor);
+				state.editor.reset();
+				m_windowMenus.erase(state.window);
 				fill(loaded);
 			},
-			[this](Rml::ElementDocument& loaded)
+			[this, editor](Rml::ElementDocument& loaded)
 			{
-				if (ui::Window* found = m_shell.find(m_editor.window))
+				if (ui::Window* found = m_shell.find(editorWindowState(editor).window))
 					m_windowMenus[found->id()] = std::make_unique<ui::MainMenu>(m_keys, *found, loaded);
 			});
-		m_docking.attach("editorWindow", *document);
+		m_docking.attach(docking, *document);
 		hook.afterAttach();
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, window, *document);
 	}
 
 	void AppUi::closeEditor(const std::string& editor)
 	{
-		if (editor == "window")
+		if (editor == "window" || editor == "listWindow")
 		{
-			m_editor.editor.reset();
-			m_editor.window = 0;
+			EditorWindow& state = editorWindowState(editor);
+			state.editor.reset();
+			state.window = 0;
 		}
 		else
 		{
@@ -5595,6 +5624,8 @@ namespace gnubase::app
 		// 1153).
 		if (m_editor.window != 0 && m_shell.find(m_editor.window) == nullptr)
 			closeEditor("window");
+		if (m_listEditor.window != 0 && m_shell.find(m_listEditor.window) == nullptr)
+			closeEditor("listWindow");
 		if (m_sampleEditor.window != 0 && m_shell.find(m_sampleEditor.window) == nullptr)
 		{
 			m_sampleEditor.quantize.reset();

@@ -964,6 +964,7 @@
 	"editor.audition": "Audition",
 	"editor.auditionLoop": "Audition Loop",
 	"editor.auditionVolume": "Audition Volume",
+	"editor.listWindow": "List Editor",
 	"editor.window": "Editor",
 	"eqDisplay.kilo": "{value}k",
 	"eventDisplay.dragEnd": "End: {position}",

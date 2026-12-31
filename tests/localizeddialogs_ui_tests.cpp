@@ -2622,7 +2622,7 @@ TEST_CASE("the editor window's menus have no untranslated text in pseudo mode", 
 			return !found.empty() && found[0].at("visible") == true;
 		}));
 	for (const auto& [menu, submenus] :
-		{std::pair{"file-menu", 0}, std::pair{"edit-menu", 1}, std::pair{"window-menu", 0}}) // Edit > Select
+		{std::pair{"file-menu", 0}, std::pair{"edit-menu", 2}, std::pair{"window-menu", 0}}) // Edit > Select, Zoom
 	{
 		INFO(menu);
 		CHECK(auditMenu(app, menu, window) == submenus);

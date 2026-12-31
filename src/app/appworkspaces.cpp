@@ -94,6 +94,7 @@ namespace gnubase::app
 		m_docking.addWindow("channelSettings", [this] { return m_channelSettings.window; });
 		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
+		m_docking.addWindow("listEditor", [this] { return m_listEditor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
 		m_docking.addWindow("remoteControlEditor", [this] { return m_remoteControlEditorWindow; });
 

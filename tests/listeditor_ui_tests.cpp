@@ -758,6 +758,58 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(f.steps() == before + 1);
 }
 
+TEST_CASE("the list editor of the lower zone opens in a window of its own, beside the editor window (#719)", "[ui]")
+{
+	test::UiApp app({1400, 800});
+	auto& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("note.add",
+		{{"part", part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 64.0 / 127.0}}})}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+
+	// The key editor in the editor window, and the list editor in the lower zone, whose Open in Separate Window moves
+	// it to the list editor's window of its own (p. 1196): both show at once (#719).
+	app.call("editor.open", {{"editor", "window"}, {"parts", {part}}});
+	app.call("editor.open", {{"editor", "lower"}, {"parts", {part}}, {"content", "list"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* lower = app.appUi().lowerZoneEditor();
+			return app.appUi().editorWindow() != nullptr && lower != nullptr && lower->listEditor() != nullptr;
+		}));
+	REQUIRE(app.waitUntil(
+		[&] { return app.ui().dom(std::nullopt, "#lower-zone #editor-move", 0).at("elements").size() == 1; }));
+	app.ui().click(std::nullopt, {"#lower-zone #editor-move", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.appUi().listEditorWindow() != nullptr; }));
+	// Its window shows the list editor, which is what the view shows (p. 1243).
+	const Json listView = app.call("editor.get", {{"editor", "listWindow"}});
+	CHECK(listView.at("open") == true);
+	CHECK(listView.at("content") == "list");
+	CHECK(app.appUi().listEditorWindow()->listEditor() != nullptr);
+	// The editor window keeps the key editor, and the lower zone's editor closed with the move.
+	CHECK(app.call("editor.get", {{"editor", "window"}}).at("content") == "key");
+	CHECK(app.appUi().editorWindow() != nullptr);
+	CHECK(app.appUi().editorWindow()->keyEditor() != nullptr);
+	CHECK(app.call("editor.get", {{"editor", "lower"}}).at("open") == false);
+	const ui::WindowId list = app.appUi().listEditorWindowId();
+	REQUIRE(
+		app.waitUntil([&] { return app.ui().dom(list, ".list-editor-rows .list-row", 0).at("elements").size() == 1; }));
+	// Open in Lower Zone puts it back and closes its window (p. 1198), the editor window's key editor staying.
+	app.ui().click(list, {"#editor-move", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.appUi().listEditorWindow() == nullptr; }));
+	CHECK(app.call("editor.get", {{"editor", "lower"}}).at("content") == "list");
+	CHECK(app.call("editor.get", {{"editor", "lower"}}).at("open") == true);
+	CHECK(app.call("editor.get", {{"editor", "window"}}).at("content") == "key");
+}
+
 TEST_CASE("a new project closes the MIDI SysEx Editor of the old project's SysEx event", "[ui]")
 {
 	Fixture f;

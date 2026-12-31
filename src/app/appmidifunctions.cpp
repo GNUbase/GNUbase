@@ -135,10 +135,12 @@ namespace gnubase::app
 		if (project.is_object())
 			for (const Json& each : project.value("tracks", Json::array()))
 				types[each.at("id").get<uint64_t>()] = each.value("type", std::string());
-		// From the editor window (#2899) for the track it edits, not one selected in the project window.
-		if (track == 0 && window.id() == m_editor.window)
+		// From the editor window (#2899) for the track it edits, not one selected in the project window, and from the
+		// list editor's window of its own (#719) for its active track.
+		const bool list = m_listEditor.window != 0 && window.id() == m_listEditor.window;
+		if (track == 0 && (window.id() == m_editor.window || list))
 		{
-			const auto view = m_editorViews.find("window");
+			const auto view = m_editorViews.find(list ? "listWindow" : "window");
 			const uint64_t active = view != m_editorViews.end() ? view->value("activeTrack", uint64_t{0}) : 0;
 			if (types[active] == "midi" || types[active] == "instrument")
 				track = active;
@@ -776,7 +778,7 @@ namespace gnubase::app
 
 	void AppUi::stopEditorSounds()
 	{
-		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		for (ui::MidiEditor* editor : midiEditors())
 		{
 			if (editor != nullptr && editor->keyEditor() != nullptr)
 				editor->keyEditor()->stopSound();
@@ -886,7 +888,7 @@ namespace gnubase::app
 
 	ui::ListEditor* AppUi::listEditorOf(const Rml::Element* zone)
 	{
-		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		for (ui::MidiEditor* editor : midiEditors())
 			if (ui::ListEditor* list = editor != nullptr ? editor->listEditor() : nullptr;
 				list != nullptr && zone != nullptr && list->zone() == zone)
 				return list;
@@ -898,7 +900,7 @@ namespace gnubase::app
 	// on the editor the keys were pressed in (#679, #2342).
 	ui::KeyEditor* AppUi::keyEditorOf(Rml::Element* zone)
 	{
-		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		for (ui::MidiEditor* editor : midiEditors())
 			if (ui::KeyEditor* keys = editor != nullptr ? editor->keyEditor() : nullptr;
 				keys != nullptr && keys->hasZone(zone))
 				return keys;
@@ -913,7 +915,7 @@ namespace gnubase::app
 	// commands, p. 1567).
 	ui::AudioPartEditor* AppUi::audioPartEditorOf(Rml::Element* zone)
 	{
-		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		for (ui::MidiEditor* editor : midiEditors())
 			if (ui::AudioPartEditor* audio = editor != nullptr ? editor->audioPartEditor() : nullptr;
 				audio != nullptr && zone != nullptr && audio->zone() == zone)
 				return audio;
