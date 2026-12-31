@@ -1513,8 +1513,8 @@ namespace gnubase::engine
 		{
 			Json& points = json["expressions"] = Json::array();
 			for (const ExpressionPoint& point : note.expressions)
-				points.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(point.type))},
-					{"position", point.position}, {"value", point.value}});
+				points.push_back(
+					{{"type", expressionTypeName(point.type)}, {"position", point.position}, {"value", point.value}});
 		}
 		if (note.releaseLength > 0)
 			json["releaseLength"] = note.releaseLength;
@@ -3104,17 +3104,18 @@ namespace gnubase::engine
 		{
 			const Json& item = json.at(i);
 			const std::string where = name + "[" + std::to_string(i) + "]";
-			const auto type = item.at("type").get<std::string>();
-			// An index, not an iterator: it is a pointer in some standard libraries.
-			const auto index =
-				static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), type) -
-					g_pointExpressionNames.begin());
-			if (index == g_pointExpressionNames.size() && loading)
+			const auto typeName = item.at("type").get<std::string>();
+			const std::optional<uint32_t> type = expressionFromName(typeName);
+			if (!type && loading)
 				continue;
-			if (index == g_pointExpressionNames.size())
-				throw std::invalid_argument(where + ".type: there is no expression " += type);
+			if (!type)
+			{
+				std::string message = where + ".type: there is no expression ";
+				message += typeName;
+				throw std::invalid_argument(message);
+			}
 			ExpressionPoint point;
-			point.type = static_cast<plugin::NoteExpression>(index);
+			point.type = *type;
 			point.position = item.at("position").get<time::Ticks>();
 			if (point.position < 0 && loading)
 				point.position = 0;
@@ -3123,14 +3124,38 @@ namespace gnubase::engine
 			if (point.position > longest && !loading)
 				throw std::invalid_argument(
 					where + ".position must be at most " + std::to_string(longest) + ", the longest project");
-			const auto [minimum, maximum] = expressionRange(point.type);
-			point.value = loading ? std::clamp(item.at("value").get<double>(), minimum, maximum)
-								  : checkedNumber(item.at("value"), minimum, maximum, where + ".value");
+			if (isKnownExpression(*type))
+			{
+				const auto [minimum, maximum] = expressionRange(*type);
+				point.value = loading ? std::clamp(item.at("value").get<double>(), minimum, maximum)
+									  : checkedNumber(item.at("value"), minimum, maximum, where + ".value");
+			}
+			else
+			{
+				// Only the plugin knows its own expressions' ranges.
+				const double value = item.at("value").get<double>();
+				if (!std::isfinite(value))
+				{
+					if (loading)
+						continue;
+					throw std::invalid_argument(where + ".value must be a finite number");
+				}
+				point.value = value;
+			}
 			points.push_back(point);
 		}
 		std::stable_sort(points.begin(), points.end(),
 			[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
 		return points;
+	}
+
+	Json expressionTypeSchema()
+	{
+		return {{"type", "string"}, {"maxLength", 64},
+			{"description",
+				"A common expression (volume, pan, tuning, vibrato, expression, brightness, pressure), a MIDI kind "
+				"(pitchBend, aftertouch, polyPressure, cc0 to cc127), or plugin<id> for a plugin's own expression "
+				"from 65536 on. MIDI expression values are 0-1; pitchBend is centered at 0.5."}};
 	}
 
 	Json expressionsSchema()
@@ -3139,12 +3164,51 @@ namespace gnubase::engine
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"type", "position", "value"}},
 					{"properties",
-						{{"type",
-							 {{"type", "string"}, {"enum", g_pointExpressionNames},
-								 {"description",
-									 "A common expression or cc0-cc127, pitchBend, aftertouch or polyPressure. "
-									 "MIDI expression values are 0-1; pitchBend is centered at 0.5."}}},
-							{"position", {{"type", "integer"}}}, {"value", {{"type", "number"}}}}}}}};
+						{{"type", expressionTypeSchema()}, {"position", {{"type", "integer"}}},
+							{"value", {{"type", "number"}}}}}}}};
+	}
+
+	Json noteExpressionJson(const plugin::NoteExpressionInfo& info)
+	{
+		return {{"id", info.id}, {"type", expressionTypeName(info.id)}, {"name", info.name},
+			{"shortName", info.shortName}, {"unit", info.unit}, {"minimum", info.minValue}, {"maximum", info.maxValue},
+			{"default", info.defaultValue}, {"stepCount", info.stepCount},
+			{"bipolar", (info.flags & plugin::NoteExpressionInfo::Bipolar) != 0},
+			{"oneShot", (info.flags & plugin::NoteExpressionInfo::OneShot) != 0},
+			{"absolute", (info.flags & plugin::NoteExpressionInfo::Absolute) != 0}};
+	}
+
+	plugin::NoteExpressionInfo noteExpressionFromJson(const Json& json)
+	{
+		plugin::NoteExpressionInfo info;
+		info.id = json.at("id").get<uint32_t>();
+		info.name = json.at("name").get<std::string>();
+		info.shortName = json.at("shortName").get<std::string>();
+		info.unit = json.at("unit").get<std::string>();
+		info.minValue = json.at("minimum").get<double>();
+		info.maxValue = json.at("maximum").get<double>();
+		info.defaultValue = json.at("default").get<double>();
+		info.stepCount = json.at("stepCount").get<uint32_t>();
+		info.flags = (json.value("bipolar", false) ? uint32_t{plugin::NoteExpressionInfo::Bipolar} : 0U) |
+			(json.value("oneShot", false) ? uint32_t{plugin::NoteExpressionInfo::OneShot} : 0U) |
+			(json.value("absolute", false) ? uint32_t{plugin::NoteExpressionInfo::Absolute} : 0U);
+		return info;
+	}
+
+	Json noteExpressionSchema()
+	{
+		const Json number = {{"type", "number"}};
+		const Json boolean = {{"type", "boolean"}};
+		return {{"type", "object"}, {"additionalProperties", false},
+			{"required",
+				{"id", "type", "name", "shortName", "unit", "minimum", "maximum", "default", "stepCount", "bipolar",
+					"oneShot", "absolute"}},
+			{"properties",
+				{{"id", {{"type", "integer"}, {"minimum", 0}}}, {"type", expressionTypeSchema()},
+					{"name", {{"type", "string"}}}, {"shortName", {{"type", "string"}}}, {"unit", {{"type", "string"}}},
+					{"minimum", number}, {"maximum", number}, {"default", number},
+					{"stepCount", {{"type", "integer"}, {"minimum", 0}}}, {"bipolar", boolean}, {"oneShot", boolean},
+					{"absolute", boolean}}}};
 	}
 
 	Json toJson(const NoteExpressionSetup& setup)

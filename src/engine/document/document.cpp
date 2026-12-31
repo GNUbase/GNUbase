@@ -7,10 +7,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace gnubase::engine
@@ -943,18 +947,46 @@ namespace gnubase::engine
 			{ return entry.second.splitLeft == channel || entry.second.splitRight == channel; });
 	}
 
+	std::string expressionTypeName(uint32_t type)
+	{
+		if (isKnownExpression(type))
+			return g_pointExpressionNames.at(type);
+		return "plugin" + std::to_string(type);
+	}
+
+	std::optional<uint32_t> expressionFromName(std::string_view name)
+	{
+		const auto index =
+			static_cast<size_t>(std::find(g_pointExpressionNames.begin(), g_pointExpressionNames.end(), name) -
+				g_pointExpressionNames.begin());
+		if (index < g_pointExpressionNames.size())
+			return static_cast<uint32_t>(index);
+		constexpr std::string_view prefix = "plugin";
+		if (name.rfind(prefix, 0) != 0 || name.size() == prefix.size())
+			return std::nullopt;
+		uint64_t value = 0;
+		const auto [end, error] = std::from_chars(name.data() + prefix.size(), name.data() + name.size(), value);
+		if (error != std::errc() || end != name.data() + name.size() || value < plugin::g_firstPluginExpression ||
+			value > UINT32_MAX)
+			return std::nullopt;
+		const auto type = static_cast<uint32_t>(value);
+		if (expressionTypeName(type) != name)
+			return std::nullopt;
+		return type;
+	}
+
 	std::vector<ExpressionPoint> expressionsFrom(const std::vector<ExpressionPoint>& points, time::Ticks from)
 	{
 		const time::Ticks at = std::max<time::Ticks>(from, 0);
 		std::vector<ExpressionPoint> moved;
-		for (size_t type = 0; type < g_pointExpressionNames.size(); ++type)
-		{
-			// The last of the type's points up to at: they are sorted by position.
-			const auto last = std::find_if(points.rbegin(), points.rend(), [&](const ExpressionPoint& point)
-				{ return static_cast<size_t>(point.type) == type && point.position <= at; });
-			if (last != points.rend())
-				moved.push_back({last->type, 0, last->value});
-		}
+		moved.reserve(points.size() * 2);
+		// The last of each type's points up to at: they are sorted by position.
+		std::map<uint32_t, double> lastAt;
+		for (const ExpressionPoint& point : points)
+			if (point.position <= at)
+				lastAt[point.type] = point.value;
+		for (const auto& [type, value] : lastAt)
+			moved.push_back({type, 0, value});
 		for (const ExpressionPoint& point : points)
 			if (point.position > at)
 				moved.push_back({point.type, point.position - from, point.value});

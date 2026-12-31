@@ -11129,14 +11129,17 @@ namespace gnubase::engine
 				{"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}},
 				{"noteNames",
 					arraySchema(objectSchema(
-						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))}},
+						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))},
+				{"noteExpressions", arraySchema(noteExpressionSchema())}},
 			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
 				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
-				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names changed; it is "
+				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names or the note "
+				"expressions it lists changed. Its noteExpressions are the instrument's own, with their names and "
+				"ranges (#1516), read when its note names are read. It is "
 				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
@@ -11191,6 +11194,25 @@ namespace gnubase::engine
 						{
 							project.instrumentNoteNames[id] = std::move(read);
 							++project.noteNamesRevision;
+							changed = true;
+						}
+					}
+					if (const auto expressions = slot.find("noteExpressions");
+						instrumentSlot && expressions != slot.end())
+					{
+						InstrumentNoteExpressions read{hosted->instrument, {}};
+						for (const Json& each : *expressions)
+							read.expressions.push_back(noteExpressionFromJson(each));
+						const auto old = project.instrumentNoteExpressions.find(id);
+						const auto same = [](const std::vector<plugin::NoteExpressionInfo>& a,
+											  const std::vector<plugin::NoteExpressionInfo>& b)
+						{ return std::equal(a.begin(), a.end(), b.begin(), b.end(), sameNoteExpression); };
+						if (old == project.instrumentNoteExpressions.end()
+								? !read.expressions.empty()
+								: old->second.plugin != read.plugin || !same(old->second.expressions, read.expressions))
+						{
+							project.instrumentNoteExpressions[id] = std::move(read);
+							++project.noteExpressionsRevision;
 							changed = true;
 						}
 					}
