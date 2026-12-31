@@ -286,7 +286,7 @@ namespace gnubase::engine
 					warnings->emplace_back(where + " " + key + " was reset: it is no string");
 				return fallback;
 			}
-			const std::string text = value.get<std::string>();
+			std::string text = value.get<std::string>();
 			for (const char* choice : choices)
 				if (text == choice)
 					return text;
