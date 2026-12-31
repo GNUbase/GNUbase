@@ -993,6 +993,81 @@ TEST_CASE("the independent track loop's start and end show in the key and drum e
 		}));
 }
 
+TEST_CASE("the key editor's ruler and status line give way to the parts' rows of several tracks", "[ui]")
+{
+	// #719: the parts below the info line take a row per track (KeyEditor::partsRml), and the ruler and the status
+	// line count the rows that are there (fitRuler, fitStatusLine): in a lower zone with room for one row and not for
+	// five, both give way, so that the note display keeps its row of notes and the lanes' footer stays inside the
+	// editor.
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content, false, {1024, 684});
+	// A part at the start of each of five tracks.
+	Json parts = Json::array({f.part});
+	for (int track = 0; track < 4; ++track)
+	{
+		const uint64_t id = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+		parts.push_back(f.app.call("midiPart.add", {{"track", id}, {"position", 0}, {"length", 2 * g_bar}})
+				.at("part")
+				.at("id")
+				.get<uint64_t>());
+	}
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.appUi().docking().setSize("project", "lower", 400.0);
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", parts}, {"content", content}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .editor-part-row").size() == 5; }));
+	const auto height = [&](const std::string& selector) { return f.number(selector, "height"); };
+	const auto bottom = [&](const std::string& selector)
+	{ return f.number(selector, "y") + f.number(selector, "height"); };
+	const auto shown = [&](const std::string& selector)
+	{ return !f.elements(selector).empty() && f.elements(selector).at(0).at("visible").get<bool>(); };
+	// Where the rows below the toolbar end, in the editor: what the ruler and the line judge, the room below them
+	// being a row of notes and the lanes' footer, and the ruler's or the line's 20 dp with it.
+	const auto rowsEnd = [&]
+	{
+		return bottom("#lower-zone .key-editor-toolbar") + height("#lower-zone .key-editor-info") +
+			height("#lower-zone .editor-parts") - f.number("#lower-zone .key-editor", "y");
+	};
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor-body") > 0.0; }));
+	const double row = height("#lower-zone .editor-part-row");
+	REQUIRE(row >= 18.0 - 0.5);
+	// The editor at a height where the five rows leave the room below them 44 dp: a row of notes and the footer,
+	// and 10 more, which is short of the ruler's and the line's 20 dp. One row leaves 116 dp there, which they both
+	// fit in. The editor follows the zone's size one to one, so the zone moves by as much as it has to.
+	const double target = rowsEnd() + 44.0;
+	f.app.appUi().docking().setSize("project", "lower", 400.0 + target - height("#lower-zone .key-editor"));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(height("#lower-zone .key-editor") - target) <= 1.5; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#lower-zone .key-editor-ruler", "off"); }));
+	CHECK(!shown("#lower-zone .key-editor-ruler"));
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor-body") >= 12.0 - 0.5; }));
+	CHECK(bottom("#lower-zone .key-editor-body") <= bottom("#lower-zone .key-editor") + 0.5);
+	CHECK(bottom("#lower-zone .controller-lanes-footer") <= bottom("#lower-zone .key-editor") + 0.5);
+
+	// The status line judges the same rows: with the loop on it gives way here too, and leaves the note display its
+	// row of notes.
+	f.app.call("editor.set",
+		{{"editor", "lower"}, {"trackLoopStart", 2 * g_quarter}, {"trackLoopEnd", 6 * g_quarter}, {"trackLoop", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("#lower-zone .key-editor-status", "shown"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#lower-zone .key-editor-status", "off"); }));
+	CHECK(!shown("#lower-zone .key-editor-status"));
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor-body") >= 12.0 - 0.5; }));
+	CHECK(bottom("#lower-zone .controller-lanes-footer") <= bottom("#lower-zone .key-editor") + 0.5);
+
+	// One track's parts leave the room that both need at that height: the ruler comes back, and the line with it.
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}, {"content", content}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .editor-part-row").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#lower-zone .key-editor-ruler", "off"); }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !f.has("#lower-zone .key-editor-status", "off") && shown("#lower-zone .key-editor-status"); }));
+	CHECK(shown("#lower-zone .key-editor-ruler"));
+	REQUIRE(f.app.waitUntil([&] { return height("#lower-zone .key-editor-body") >= 12.0 - 0.5; }));
+	CHECK(bottom("#lower-zone .key-editor-body") <= bottom("#lower-zone .key-editor") + 0.5);
+	CHECK(bottom("#lower-zone .controller-lanes-footer") <= bottom("#lower-zone .key-editor") + 0.5);
+}
+
 TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
 {
 	const std::string content = GENERATE(as<std::string>(), "key", "drum");

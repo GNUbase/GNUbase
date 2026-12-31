@@ -26,17 +26,32 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
-		// dp: the info line's 26, the parts' 18, the ruler's 20, a row of notes and the lanes' footer's 22, below the
-		// status line: what a lower editor needs below the toolbar, so that the ruler gives way where those don't fit
-		constexpr float g_minRulerRoom = 98.0F;
-		// And the status line's 20 on top of them: what it needs above the ruler, which it keeps from the ruler's room
-		constexpr float g_minStatusLineRoom = 98.0F;
+		// dp: the ruler's 20, a row of notes' 12 and the lanes' footer's 22, below the info line and the parts' rows
+		// (rowsBelowToolbar): what a lower editor needs there, so that the ruler gives way where those don't fit
+		constexpr float g_minRulerRoom = 54.0F;
+		// And the status line's own 20 in the ruler's place, below the same rows: what it needs there, which it keeps
+		// from the ruler's room
+		constexpr float g_minStatusLineRoom = 54.0F;
 		// dp: the status line's height, its own before the info line (keyeditor.rcss)
 		constexpr float g_statusLineHeight = 20.0F;
 
 		Rml::Property percent(double share)
 		{
 			return {static_cast<float>(share * 100.0), Rml::Unit::PERCENT};
+		}
+
+		// px: how far the rows below the toolbar reach into the editor, from its top: the toolbar's bottom and the
+		// info line's and the parts' heights. The parts take a row of 18 dp per track (KeyEditor::partsRml), and
+		// neither they nor the info line give way, so the room they leave is what the ruler and the status line judge.
+		float rowsBelowToolbar(Rml::Element& root, Rml::Element& toolbar)
+		{
+			float height = toolbar.GetAbsoluteOffset(Rml::BoxArea::Margin).y +
+				toolbar.GetBox().GetSize(Rml::BoxArea::Margin).y - root.GetAbsoluteOffset(Rml::BoxArea::Content).y;
+			const char* const rows[] = {".key-editor-info", ".editor-parts"};
+			for (const char* row : rows)
+				if (Rml::Element* element = root.QuerySelector(row))
+					height += element->GetBox().GetSize(Rml::BoxArea::Border).y;
+			return height;
 		}
 
 		void setClass(Rml::Element* element, const char* name, bool set)
@@ -212,11 +227,11 @@ namespace gnubase::ui
 		if (height <= 0.0F)
 			return false; // not laid out
 		const float ratio = context->GetDensityIndependentPixelRatio();
-		// From the toolbar's bottom, which stays where it is, the status line showing or not: its 20 dp, where it
-		// shows, come off the room that the ruler judges, so that the two don't both take the note display's row of
-		// notes when the zone grows and both would come back (fitStatusLine runs first, on the same rows).
-		float above = toolbar->GetAbsoluteOffset(Rml::BoxArea::Margin).y +
-			toolbar->GetBox().GetSize(Rml::BoxArea::Margin).y - root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		// From the rows below the toolbar, which stay where they are, the status line showing or not: its 20 dp,
+		// where it shows, come off the room that the ruler judges, so that the two don't both take the note
+		// display's row of notes when the zone grows and both would come back (fitStatusLine runs first, on the same
+		// rows).
+		float above = rowsBelowToolbar(*root, *toolbar);
 		if (line != nullptr && line->IsClassSet("shown") && !line->IsClassSet("off"))
 			above += g_statusLineHeight * ratio;
 		const bool hidden = row->IsClassSet("off");
@@ -236,10 +251,9 @@ namespace gnubase::ui
 		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
 		if (height <= 0.0F)
 			return false; // not laid out
-		// Below the line's top, which is the toolbar's bottom whether the line shows or not: the line and the note
-		// display share that room, so that it stays as much while the line comes and goes.
-		const float above = toolbar->GetAbsoluteOffset(Rml::BoxArea::Margin).y +
-			toolbar->GetBox().GetSize(Rml::BoxArea::Margin).y - root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		// Below the rows below the toolbar, which stay where they are whether the line shows or not: the line and the
+		// note display share that room, so that it stays as much while the line comes and goes.
+		const float above = rowsBelowToolbar(*root, *toolbar);
 		const bool hidden = line->IsClassSet("off");
 		const bool low = height - above < g_minStatusLineRoom * context->GetDensityIndependentPixelRatio();
 		setClass(line, "off", low);
