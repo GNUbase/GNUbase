@@ -181,9 +181,10 @@ namespace gnubase::engine::dsp
 		uint32_t m_window = 1;    // L + 1
 		uint32_t m_position = 0;  // where the delay lines are read and written next
 
-		std::vector<float> m_delay;    // g_maxChannels lines of L samples
-		std::vector<double> m_average; // the last L + 1 released gains, at frame % (L + 1)
-		double m_sum = 0.0;            // their sum
+		std::vector<float> m_delay;        // g_maxChannels lines of L samples, without the input gain
+		std::vector<float> m_delayedInput; // the input gain of each of their frames
+		std::vector<double> m_average;     // the last L + 1 released gains, at frame % (L + 1)
+		double m_sum = 0.0;                // their sum
 		// The sliding minimum of the required gains over L + 1 samples: a ring of candidates, increasing from front
 		// to back, each with the sample index it leaves the window at. Expired candidates leave before a new one
 		// comes in, so the ring never holds more than L + 1.

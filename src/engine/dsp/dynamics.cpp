@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace gnubase::engine::dsp
 {
@@ -214,6 +215,7 @@ namespace gnubase::engine::dsp
 		m_lookahead = static_cast<uint32_t>(std::max(1L, std::lround(g_lookaheadSeconds * sampleRate)));
 		m_window = m_lookahead + 1;
 		m_delay.assign(static_cast<size_t>(g_maxChannels) * m_lookahead, 0.0f);
+		m_delayedInput.assign(m_lookahead, 1.0f);
 		m_average.assign(m_window, 1.0);
 		m_minValues.assign(m_window, 1.0);
 		m_minExpiry.assign(m_window, 0);
@@ -325,11 +327,13 @@ namespace gnubase::engine::dsp
 			if (i >= measureFrom)
 				m_lowestGain = std::min(m_lowestGain, m_gain);
 
+			// The gain that the leaving frame came in with: the input gain may have moved since.
+			const float delayedInput = std::exchange(m_delayedInput[m_position], input);
 			for (int c = 0; c < count; ++c)
 			{
 				float& delayed = m_delay[(static_cast<size_t>(c) * m_lookahead) + m_position];
-				const float dry = delayed / input;
-				float out = delayed * gain;
+				const float dry = delayed;
+				float out = dry * delayedInput * gain;
 				if (soft != 0.0)
 				{
 					const double x = out / m_ceiling;
@@ -338,7 +342,7 @@ namespace gnubase::engine::dsp
 				out = std::clamp(flushDenormal(out), -ceiling, ceiling);
 				if (mix != 1.0)
 					out = flushDenormal(static_cast<float>(dry + (mix * (out - dry))));
-				delayed = audio[c][i] * input;
+				delayed = audio[c][i];
 				audio[c][i] = m_bypass ? flushDenormal(dry) : out;
 			}
 			m_position = m_position + 1 == m_lookahead ? 0 : m_position + 1;

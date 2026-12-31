@@ -50,7 +50,8 @@ namespace
 	class Modules
 	{
 	public:
-		Modules() { m_sections.prepare(g_rate, g_block); }
+		// With a lane of the limiter's switch, a limiter that is off runs bypassed.
+		explicit Modules(bool switchLane = false) : m_switchLane(switchLane) { m_sections.prepare(g_rate, g_block); }
 
 		// Changes channel.set's strip from the next block on.
 		void set(const Json& strip) { m_settings = sectionsFromJson({{"strip", strip}}, m_settings); }
@@ -70,7 +71,7 @@ namespace
 				}
 				float* const channels[1] = {audio.data() + at};
 				const auto frames = static_cast<uint32_t>(std::min<size_t>(g_block, audio.size() - at));
-				m_sections.processPost(events, m_settings.limiter.on, channels, 1, frames);
+				m_sections.processPost(events, m_settings.limiter.on || m_switchLane, channels, 1, frames);
 			}
 			return audio;
 		}
@@ -80,6 +81,7 @@ namespace
 	private:
 		StripSections m_sections;
 		ChannelSections m_settings;
+		bool m_switchLane;
 	};
 
 	Samples play(const Json& strip, const Samples& audio)
@@ -299,6 +301,30 @@ TEST_CASE("the strip's maximizer raises the level up to its output", "[unit]")
 	CHECK(peak(play(maximizer({{"optimize", 24.0}, {"softClip", true}, {"output", -3.0}}), tone), 0, tone.size()) <=
 		-3.0 + 1e-4);
 	CHECK_THAT(level(play(maximizer({{"softClip", true}}), sine(1000.0, -50.0))), WithinAbs(-50.0, 0.01));
+}
+
+TEST_CASE("a change of the maximizer's Optimize leaves the input's share alone", "[unit]")
+{
+	// The input alone, 1 ms late: mixed in at 100 %, or past a limiter that a lane of its switch holds off.
+	const bool bypassed = GENERATE(false, true);
+	CAPTURE(bypassed);
+	const Samples tone = sine(1000.0, -12.0, 9600);
+	Json strip = maximizer({{"optimize", 0.0}, {"mix", bypassed ? 100.0 : 0.0}});
+	strip["limiter"]["on"] = !bypassed;
+	Modules modules(true);
+	modules.set(strip);
+	Samples played = modules.play(tone);
+	for (const double optimize : {24.0, 0.0})
+	{
+		modules.set({{"maximizer", {{"optimize", optimize}}}});
+		const Samples next = modules.play(tone); // whole periods, so it goes on where the last one ended
+		played.insert(played.end(), next.begin(), next.end());
+	}
+	Samples expected(48, 0.0F);
+	for (int i = 0; i < 3; ++i)
+		expected.insert(expected.end(), tone.begin(), tone.end());
+	expected.resize(played.size());
+	CHECK((played == expected)); // bit for bit; in brackets, so that a failure does not list every sample
 }
 
 TEST_CASE("the strip's modules fade in and out, and a tool gives way to the other", "[unit]")
@@ -555,6 +581,22 @@ TEST_CASE("strip presets keep a channel's strip and give it to others", "[integr
 	refused("channel.loadStripPreset", {{"channel", source}, {"name", "Absent"}}, "there is no strip preset Absent");
 	refused("channel.saveStripPreset", {{"channel", midi}, {"name", "Midi"}}, "has no audio");
 	CHECK(!client.call("channel.saveStripPreset", {{"channel", source}, {"name", "a/b"}}).ok());
+
+	// On a channel in a link group with dynamics, the others follow by as much as it moved, in the same undo step.
+	run(client, "channel.set", {{"channel", channel}, {"strip", {{"saturation", {{"drive", 1.0}}}}}});
+	run(client, "linkGroup.add", {{"channels", {source, channel}}, {"dynamics", true}});
+	const Json unlinked = run(client, "project.get");
+	run(client, "channel.loadStripPreset", {{"channel", source}, {"name", "Vocal"}});
+	const Json linked = run(client, "project.get").at("channels");
+	CHECK(linked.at(0).at("strip") == strip);
+	const Json& follower = linked.at(1).at("strip");
+	CHECK(follower.at("tools") == strip.at("tools"));
+	CHECK(follower.at("limiter").at("type") == "maximizer");
+	CHECK(follower.at("saturation").at("type") == "tube");
+	CHECK(follower.at("saturation").at("drive") ==
+		1.0 + strip.at("saturation").at("drive").get<double>() - expected.at("saturation").at("drive").get<double>());
+	run(client, "history.undo");
+	CHECK(run(client, "project.get") == unlinked);
 
 	run(client, "channel.removeStripPreset", {{"name", "Vocal"}});
 	CHECK(!std::filesystem::exists(file));
