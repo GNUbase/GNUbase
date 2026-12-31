@@ -3,6 +3,8 @@
 
 #include "ui/enginebinding.h"
 
+#include <RmlUi/Core/ObserverPtr.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -71,8 +73,8 @@ namespace gnubase::ui
 		};
 
 		// Asks for the slices that came since the last time, and with numbers also for the measurement and the
-		// plugins, unless the last answers are still out.
-		void ask(bool numbers);
+		// plugins, unless the last answers are still out. Returns whether it asked.
+		bool ask(bool numbers);
 		void askDevice();
 		// Sends a query whose result apply shows; apply returns whether something changed, which draws the window.
 		void query(
@@ -91,7 +93,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
-		Rml::ElementDocument& m_document;
+		Rml::ObserverPtr<Rml::Element> m_document; // answers may come after its window closed
 		Curve* m_load = nullptr;
 		Curve* m_peak = nullptr;
 		EventLanes* m_dropouts = nullptr;
@@ -116,8 +118,7 @@ namespace gnubase::ui
 		double m_end = 0.0;         // where the newest ends
 		uint64_t m_next = 0;        // audio.performanceHistory's next
 		double m_scale = 1.0;
-		int64_t m_diskDropouts = 0; // those before the last reset, which audio.performance keeps counting
-		size_t m_asked = 0;         // queries of ask that aren't answered yet
+		size_t m_asked = 0; // queries of ask that aren't answered yet
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_watch;                          // the clock
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // callbacks check it: the window may close first

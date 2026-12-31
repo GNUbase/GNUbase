@@ -30,7 +30,7 @@ namespace gnubase::ui
 
 	PerformanceMonitor::PerformanceMonitor(
 		EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document)
-		: m_binding(binding), m_strings(strings), m_document(document)
+		: m_binding(binding), m_strings(strings), m_document(document.GetObserverPtr())
 	{
 		m_load = dynamic_cast<Curve*>(document.GetElementById("performance-graph-load"));
 		m_peak = dynamic_cast<Curve*>(document.GetElementById("performance-graph-peak"));
@@ -56,12 +56,7 @@ namespace gnubase::ui
 				curve->setVirginTerritory(true);
 
 		m_subscriptions.push_back(m_binding.on("audio.changed", [this](const engine::Event&) { askDevice(); }));
-		m_subscriptions.push_back(m_binding.on("audio.performanceReset",
-			[this](const engine::Event& event)
-			{
-				m_diskDropouts = event.data.at("diskDropouts").get<int64_t>();
-				ask(true);
-			}));
+		m_subscriptions.push_back(m_binding.on("audio.performanceReset", [this](const engine::Event&) { ask(true); }));
 		m_watch = m_binding.watch<int64_t>(
 			nullptr,
 			[]
@@ -72,8 +67,8 @@ namespace gnubase::ui
 			[this, last = std::optional<int64_t>()](int64_t tick) mutable
 			{
 				const int64_t numbers = tick / g_numbersEvery;
-				ask(last != numbers);
-				last = numbers;
+				if (ask(last != numbers))
+					last = numbers;
 			});
 		drawGraph();
 		askDevice();
@@ -84,15 +79,16 @@ namespace gnubase::ui
 		*m_alive = false;
 	}
 
-	void PerformanceMonitor::ask(bool numbers)
+	bool PerformanceMonitor::ask(bool numbers)
 	{
 		if (m_asked > 0)
-			return; // a busy engine gets no more to do
+			return false; // a busy engine gets no more to do
 		query("audio.performanceHistory", engine::Json{{"since", m_next}}, &PerformanceMonitor::showHistory);
 		if (!numbers)
-			return;
+			return true;
 		query("audio.performance", engine::Json::object(), &PerformanceMonitor::showMeasurement);
 		query("plugin.performance", engine::Json::object(), &PerformanceMonitor::showPlugins);
+		return true;
 	}
 
 	void PerformanceMonitor::askDevice()
@@ -107,12 +103,12 @@ namespace gnubase::ui
 		m_binding.sendQuietly(command, std::move(parameters),
 			[this, apply, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (alive.expired())
+				if (alive.expired() || !m_document)
 					return;
 				--m_asked;
 				if (!result.ok() || !(this->*apply)(result.value))
 					return;
-				if (Rml::Context* context = m_document.GetContext())
+				if (Rml::Context* context = m_document->GetContext())
 					context->RequestNextUpdate(0);
 			});
 	}
@@ -192,9 +188,7 @@ namespace gnubase::ui
 			changed = true;
 		};
 		light(m_overloadsText, overloads > 0);
-		const auto diskDropouts = performance.at("diskDropouts").get<int64_t>();
-		m_diskDropouts = std::min(m_diskDropouts, diskDropouts); // a new device counts from 0
-		light(m_diskText, diskDropouts > m_diskDropouts);
+		light(m_diskText, performance.at("diskDropouts").get<uint64_t>() > 0);
 		return changed;
 	}
 
@@ -257,7 +251,7 @@ namespace gnubase::ui
 				m_plugins.push_back({{row->GetChild(0), std::nullopt}, {row->GetChild(1), std::nullopt},
 					{row->GetChild(2), std::nullopt}, {row->GetChild(3), std::nullopt}});
 			}
-			if (Rml::Element* none = m_document.GetElementById("performance-no-plugins"))
+			if (Rml::Element* none = m_document->GetElementById("performance-no-plugins"))
 				none->SetClass("hidden", !plugins.empty());
 			changed = true;
 		}
@@ -275,7 +269,7 @@ namespace gnubase::ui
 
 	PerformanceMonitor::Text PerformanceMonitor::text(const char* id) const
 	{
-		return {m_document.GetElementById(id), std::nullopt};
+		return {m_document->GetElementById(id), std::nullopt};
 	}
 
 	bool PerformanceMonitor::show(Text& text, const std::string& value)

@@ -4533,6 +4533,12 @@ namespace gnubase::app
 			Rml::ElementDocument& document = openWindow(m_performanceMonitorWindow, "performanceMonitor",
 				m_strings.text("performanceMonitor.title"), {460, 560}, "performance-monitor.rml");
 			m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, document);
+			hookReload(document,
+				[this](Rml::ElementDocument& loaded)
+				{
+					m_performanceMonitor.reset();
+					m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, loaded);
+				});
 			document.Show();
 		}
 		m_docking.saveWindows();

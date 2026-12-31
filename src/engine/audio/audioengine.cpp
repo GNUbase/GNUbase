@@ -4918,8 +4918,8 @@ namespace gnubase::engine
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
-		if (m_slots && !keepMeasurement)
-			m_slots->resetPeakLoads();
+		if (!keepMeasurement)
+			resetSideMeasurements();
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
@@ -4987,8 +4987,7 @@ namespace gnubase::engine
 		{
 			// E.g. unplugged: the engine goes on without it, or on the fallback, and tries again until it returns.
 			closeDevice();
-			if (m_slots)
-				m_slots->resetPeakLoads(); // the measurement ends with the device
+			resetSideMeasurements(); // the measurement ends with the device
 			if (!lost)
 			{
 				logging::warning(
@@ -5454,8 +5453,7 @@ namespace gnubase::engine
 		m_multiProcessing = multiProcessing;
 		m_threads = static_cast<size_t>(threads);
 		clearPerformance(); // threads that are dropped and added again would resume their old averages
-		if (m_slots)
-			m_slots->resetPeakLoads();
+		resetSideMeasurements();
 		m_workers.reset(); // a new try at real-time priority
 		if (!m_device)
 			return;
@@ -5611,6 +5609,13 @@ namespace gnubase::engine
 		publishPerformance(PerformanceData{});
 	}
 
+	void AudioEngine::resetSideMeasurements()
+	{
+		m_diskDropoutsBefore = m_playback.dropouts();
+		if (m_slots)
+			m_slots->resetPeakLoads();
+	}
+
 	Json AudioEngine::resetPerformance()
 	{
 		// Read once, so that a dropout reported meanwhile counts in the measurement that ends or in the new one.
@@ -5618,8 +5623,7 @@ namespace gnubase::engine
 		Json ended = performance(deviceOverloads);
 		m_deviceOverloadsBefore = deviceOverloads;
 		m_deviceOverloadsKept = 0;
-		if (m_slots)
-			m_slots->resetPeakLoads();
+		resetSideMeasurements();
 		if (m_device && m_device->running())
 		{
 			m_resetPerformance.store(true, std::memory_order_release); // the audio thread owns the meter
@@ -5651,8 +5655,8 @@ namespace gnubase::engine
 		return {{"load", data.load}, {"average", data.average()}, {"peak", data.peak},
 			{"overloads", data.overloads + dropouts}, {"deviceOverloads", dropouts}, {"cycles", data.cycles},
 			{"threads", threads}, {"jitter", data.jitter}, {"maxJitter", data.maxJitter},
-			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
-			{"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
+			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts() - m_diskDropoutsBefore},
+			{"blockSize", blockSize}, {"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
 	}
 
 	Json AudioEngine::performanceHistory(const Json& parameters) const
@@ -5949,9 +5953,9 @@ namespace gnubase::engine
 				"counts nothing); cycles: blocks measured; "
 				"threads: the load of each processing thread, the audio thread first; jitter: how far the time "
 				"between two blocks' starts is off the block's duration, in seconds, averaged over about 0.3 s, and "
-				"maxJitter: the most. Average, peak, overloads, cycles and maxJitter count since the last "
-				"audio.resetPerformance, also across audio.reset; everything starts over with "
-				"a new device or new processing threads. "
+				"maxJitter: the most. Average, peak, overloads, cycles, maxJitter and diskDropouts count since the "
+				"last audio.resetPerformance, also across audio.reset; everything starts over with a new device or new "
+				"processing threads. "
 				"diskLoad: how far the disk stream furthest behind has run empty, 0 to 1; diskDropouts: frames of "
 				"audio track playback that were silent because a disk stream was late. blockSize: the device's "
 				"block size in frames and deadline: how long it plays, in seconds, which processing it may take; 0 "

@@ -637,6 +637,46 @@ TEST_CASE("audio.performance reports how far the disk streams have run empty", "
 	CHECK(performance.at("diskDropouts") == 0);
 }
 
+TEST_CASE("audio.performance counts the disk's dropouts since the last reset", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "short.wav").u8string();
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(48000, 0.1f);
+	gnubase::test::writeWav(path, audio);
+
+	// 32 events in a block, twice as many as a track has streams for: those without one are silent.
+	Engine engine;
+	Client client(engine);
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = run(client, "media.add", {{"path", path}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	for (int i = 0; i < 32; ++i)
+		run(client, "audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", i * 256}, {"length", 256}, {"offset", i * 1024}});
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 8192}, {"captureSeconds", 1}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	const auto missed = run(client, "audio.performance").at("diskDropouts").get<int64_t>();
+	CHECK(missed > 0);
+
+	// The result has the measurement that ended. What a session has lost altogether stays in audio.get.
+	CHECK(run(client, "audio.resetPerformance").at("diskDropouts") == missed);
+	CHECK(run(client, "audio.performance").at("diskDropouts") == 0);
+	CHECK(run(client, "audio.get").at("playbackDropouts") == missed);
+
+	// A new device starts over too, and audio.reset doesn't.
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "audio.render", {{"frames", 8192}});
+	const auto again = run(client, "audio.performance").at("diskDropouts").get<int64_t>();
+	CHECK(again > 0);
+	run(client, "audio.reset");
+	CHECK(run(client, "audio.performance").at("diskDropouts") == again);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 512}, {"captureSeconds", 1}});
+	CHECK(run(client, "audio.performance").at("diskDropouts") == 0);
+}
+
 TEST_CASE("a device counts the overloads its driver reports from when it opens", "[unit]")
 {
 	gnubase::audio::DummyDevice device(gnubase::audio::DeviceFormat{}, 0);

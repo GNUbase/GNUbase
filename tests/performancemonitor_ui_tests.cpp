@@ -9,6 +9,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
+#include "ui/livereload.h"
 #include "uiapp.h"
 
 #include <catch2/catch_approx.hpp>
@@ -20,6 +21,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -178,8 +180,9 @@ TEST_CASE("Studio > Audio Performance Monitor shows the load over time, the drop
 	REQUIRE(app.waitUntil([&] { return load.points().size() == 21; }));
 	REQUIRE(dropouts.lanes().at(0).events.size() == before + 1);
 	CHECK(dropouts.lanes().at(0).events.back().end() == Approx(1.05));
-	REQUIRE(app.waitUntil([&] { return overloaded(app, "overloads"); }));
-	CHECK(text(app, "overloads") == app.call("audio.performance").at("overloads").dump());
+	REQUIRE(
+		app.waitUntil([&] { return text(app, "overloads") == app.call("audio.performance").at("overloads").dump(); }));
+	CHECK(overloaded(app, "overloads"));
 	app.ui().click(app.appUi().performanceMonitorWindow(), {"#performance-overloads", 0, std::nullopt},
 		ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return !overloaded(app, "overloads"); }));
@@ -236,6 +239,73 @@ TEST_CASE("the audio performance monitor lists the plugins by their load", "[ui]
 	CHECK(std::stod(column(0, "peak")) >= 9.0); // nine milliseconds of a hundred
 	CHECK(std::stod(column(0, "load")) > std::stod(column(1, "load")));
 	CHECK(element(app, "#performance-no-plugins").at("visible") == false);
+}
+
+TEST_CASE("the audio performance monitor shows the disk's dropouts since the last reset", "[ui]")
+{
+	const test::TempDir dir;
+	const std::string path = (dir.path() / "short.wav").u8string();
+	test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(48000, 0.1f);
+	test::writeWav(path, audio);
+
+	test::UiApp app({1000, 640});
+	app.appUi().showProject();
+	// More events in a block than a track has streams for: those without one count as dropouts.
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = app.call("media.add", {{"path", path}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	for (int i = 0; i < 32; ++i)
+		app.call("audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", i * 256}, {"length", 256}, {"offset", i * 1024}});
+	app.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 8192}, {"captureSeconds", 1}});
+	open(app);
+	app.call("transport.play");
+	app.call("audio.render", {{"frames", 8192}});
+	REQUIRE(app.waitUntil([&] { return overloaded(app, "disk"); }));
+	app.call("audio.resetPerformance");
+	REQUIRE(app.waitUntil([&] { return !overloaded(app, "disk"); }));
+
+	// It stays out when the window opens again.
+	toggle(app);
+	open(app);
+	REQUIRE(app.waitUntil([&] { return !text(app, "disk").empty(); }));
+	CHECK(!overloaded(app, "disk"));
+}
+
+TEST_CASE("the audio performance monitor's window can close while the engine answers", "[ui]")
+{
+	test::UiApp app({1000, 640});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 480}, {"captureSeconds", 1}});
+	open(app);
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting("audio.performanceHistory") > 0; }));
+	app.shell().requestClose(app.appUi().performanceMonitorWindow());
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting("audio.performanceHistory") == 0; }));
+	CHECK(app.appUi().performanceMonitor() == nullptr);
+	open(app);
+	CHECK(app.waitUntil([&] { return graph<ui::Curve>(app, "load").points().size() == 2; }));
+}
+
+TEST_CASE("live reload keeps the audio performance monitor running", "[ui]")
+{
+	const test::TempDir resources;
+	std::filesystem::copy(GNUBASE_RESOURCES_DIR, resources.path(), std::filesystem::copy_options::recursive);
+	test::UiApp app({1000, 640}, resources.path());
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 480}, {"captureSeconds", 1}});
+	open(app);
+	app.call("audio.render", {{"frames", 4800}});
+	REQUIRE(app.waitUntil([&] { return graph<ui::Curve>(app, "load").points().size() == 2; }));
+
+	const std::filesystem::path file = resources.path() / "ui" / "performance-monitor.rml";
+	std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(3));
+	REQUIRE(ui::reloadChangedDocuments(app.appUi().rmlui().files(), app.shell()) >= 1);
+	app.call("audio.render", {{"frames", 4800}});
+	CHECK(app.waitUntil([&] { return graph<ui::Curve>(app, "load").points().size() == 4; }));
+	CHECK(app.waitUntil([&] { return text(app, "block-size") == "480 samples"; }));
 }
 
 TEST_CASE("the audio performance monitor has no untranslated text in pseudo mode", "[ui]")
