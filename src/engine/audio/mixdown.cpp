@@ -2035,6 +2035,10 @@ namespace gnubase::engine
 																					  : plugin::ProcessMode::Offline);
 		renderer.setDevice(
 			{{"blockSize", start.blockSize}, {"sampleRate", sampleRate}, {"captureSeconds", 0}, {"inputChannels", 0}});
+		// While it plays through the hardware, the render clocks and timecodes the project's synchronization
+		// destinations itself, as the hardware that follows the clock would otherwise not hear the render (#3334).
+		if (hardware)
+			renderer.syncSetup().applyForRender(settings.value("sync.setup"));
 		// Wait on the plugin job queue, then publish their ready processors in this render's graph.
 		start.hosts->run([] {}).get();
 		job.checkCancelled();
