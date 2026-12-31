@@ -105,8 +105,9 @@ its track's.
   the color `ui.eventColors` gives whether the note matches the chord event playing at its start, its scale, both or
   neither (4 colors), as the Scale Assistant's Use Chord Track takes the current chord and scale (pp. 1205-1207). There
   is no item for the style sheets' colors, as in the reference. Notes without such a color, selected notes and those of
-  parts that aren't editable keep the style sheets' look. A colored note has the color as `background-color` and in its
-  attribute `color`. The menu's Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog,
+  parts that aren't editable keep the style sheets' look; a selected note's is the text's color, which no default color
+  of the velocities comes near (#3365). A colored note has the color as `background-color` and in its attribute `color`.
+  The menu's Setup (disabled for Part and Sound Slot, p. 1134) opens the scheme's setup dialog,
   `resources/ui/event-colors.rml` (Velocity, Pitch, Channel, Grid, Voice or Chord and Scale Colors Setup, pp.
   1134-1136): a row per color with its swatch and what it is for, and the color picker for the selected one; OK sets
   `ui.eventColors`, which the editors follow at once, and Cancel drops the changes. Its fixed text, including the scheme

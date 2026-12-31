@@ -1234,15 +1234,18 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Show Part Borders grays out the other parts' notes (reference manual p. 1143), but not the selected ones
         (".key-note.other-part", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                   "border-color": c["textMuted"]}),
-        (".key-note.selected", {"background-color": c["accent2"], "border-color": c["text"]}),
+        # A selected note loses its color for the text's, which none of the default velocity colors comes near, so its
+        # lyric and its expressions' lines take the surface's
+        (".key-note.selected", {"background-color": c["text"], "border-color": c["accent2"]}),
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),
         (".key-note.drawing", {"background-color": c["accent"] + "66"}),
         # Muted notes are dimmed (reference manual p. 1139).
         (".key-note.muted", {"background-color": mix(c["surfaceRaised"], c["textMuted"], .55),
                              "border-color": c["textMuted"]}),
-        (".key-note.muted.selected", {"background-color": mix(c["accent2"], c["textMuted"], .65)}),
+        (".key-note.muted.selected", {"background-color": mix(c["text"], c["textMuted"], .65)}),
         (".key-note-lyric", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
+        (".key-note.selected .key-note-lyric", {"color": c["surface"]}),
         (".key-editor-velocity", {"color": c["text"], "font-size": f"{sizes['micro']}dp"}),
         (".key-editor-grid .tool-rectangle", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
                                               "background-color": c["accent"] + "1a"}),
@@ -1277,6 +1280,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
         (".key-expression-step", {"height": f"{widths['hairline']}px", "background-color": c["text"]}),
+        (".key-note.selected .key-expression-step", {"background-color": c["surface"]}),
         (".key-expression-type", {"font-size": f"{sizes['tiny']}dp"}),
         (".key-expression-editor", {"background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
