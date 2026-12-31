@@ -3331,6 +3331,9 @@ namespace gnubase::engine
 						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					if (item.contains("converter"))
+						send.converter =
+							formatConverterFromJson(item.at("converter"), send.converter, "cue send converter");
 				}
 				catch (const std::invalid_argument& error)
 				{
@@ -3635,6 +3638,9 @@ namespace gnubase::engine
 					}
 					if (item.contains("speakerStates"))
 						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+					// The converter stands in for the panner, so it goes with the pan, as the panner's settings do.
+					if (item.contains("converter"))
+						send.converter = now.converter;
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
@@ -9822,7 +9828,22 @@ namespace gnubase::engine
 				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
 				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
 				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
-				"docs/features/surround.md). Wider channels are converted. Automation of "
+				"docs/features/surround.md). A channel wider than its destination has the format converter in place "
+				"of its panner (reference manual pp. 831, 834-835), and converter changes its settings, each only "
+				"where it is given: centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel (dB, -144 to 12, "
+				"default 0), the levels of the channels a downmix folds into others; gain (dB, -144 to 12, default "
+				"0), the global gain on every output channel; inputs and outputs ({solo: [...], mute: [...]}, speaker "
+				"names, empty by default), the converter's own input and output channels' solo and mute, where a "
+				"muted channel doesn't play and only the soloed ones play while any is; soloFront, soloSurround, "
+				"soloSide, soloTop and soloLfe (default false), which solo the channels of their kind at the input "
+				"and the output, the front ones being L, R and C; listenToCenter and listenSurroundFront (default "
+				"false), which play only the soloed channels through the C, or in equal parts through L and R where "
+				"the destination has none, and the surround and side ones through the front speaker of their side at "
+				"-6.02 dB; and lfeLowPass, ltRt and ltRtPhaseShift (default false), the low-pass on the LFE channel, "
+				"the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, switching which on "
+				"sets surroundLevel to -1.2 dB unless the change gives one. The settings play only where the channel "
+				"is wider than its destination, and stay for the next destination that needs them; a cue send of a "
+				"channel wider than its cue mix has a converter of its own in cueSends. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "

@@ -2367,11 +2367,13 @@ namespace gnubase::engine
 				if (bus < 0)
 					continue;
 				const CueSend& send = sourceChannel.cueSends[slot];
+				// A cue send converts its own audio where the channel is wider than its cue mix (p. 831): pannerFor
+				// gives it the converter, and a decoder it has no Ambisonics for.
+				const Panner panner = pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format);
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
-					send.preFader, send.pan,
-					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format), send.surround,
-					send.speakers});
+					send.preFader, send.pan, panner == Panner::Decoder ? Panner::None : panner, send.surround,
+					send.speakers, send.converter});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.

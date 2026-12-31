@@ -176,9 +176,9 @@ namespace gnubase::engine
 	};
 
 	Panner pannerFor(ChannelFormat channel, ChannelFormat destination);
-	// A send's or cue send's panner: as pannerFor, but None instead of Decoder and Converter, as their audio is
-	// converted where it sums into the destination. Mono and stereo sends into a wider destination have the surround
-	// panner.
+	// A send's panner: as pannerFor, but None instead of Decoder and Converter, as a send's audio is converted where
+	// it sums into the destination. Mono and stereo sends into a wider destination have the surround panner. A cue
+	// send takes the converter of its own where the channel is wider than its cue mix (p. 831), as pannerFor gives it.
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination);
 	// What a channel with the panner outputs if it is wider than the channel: stereo for Mono, the destination's format
 	// for Surround, Decoder and Converter, else None.

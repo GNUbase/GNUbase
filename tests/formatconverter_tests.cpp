@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/downmix.h"
+#include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/formatconverter.h"
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -12,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,8 +49,9 @@ namespace
 	// The project's channel with that id, as project.get shows it.
 	Json channelOf(Client& client, ObjectId channel)
 	{
+		const Json project = run(client, "project.get"); // the channels of a temporary would be gone before the loop
 		Json found;
-		for (const Json& shown : run(client, "project.get").at("channels"))
+		for (const Json& shown : project.at("channels"))
 			if (shown.at("id").get<ObjectId>() == channel)
 				found = shown;
 		REQUIRE(!found.is_null());
@@ -131,8 +136,9 @@ TEST_CASE("the converter's levels, solo and mute states and its listens shape it
 			formatConverterGains(ChannelFormat::Surround51, ChannelFormat::Stereo, settings, g_minus3);
 		CHECK(gain(quieter, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::L, Speaker::Ls) ==
 			Approx(0.25 * 0.5).epsilon(1e-5));
-		CHECK(gain(quieter, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::L, Speaker::Lfe) ==
-			Approx(0.0f).margin(1e-9));
+		// -144 dB, the bottom of the level's range, leaves a factor of 6.3e-8: the LFE channel is off.
+		CHECK(std::abs(gain(quieter, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::L, Speaker::Lfe)) <
+			1e-6f);
 	}
 	// Muting an input channel silences it everywhere; soloing one plays it alone.
 	settings = FormatConverter{};
@@ -177,15 +183,44 @@ TEST_CASE("the converter's levels, solo and mute states and its listens shape it
 			Approx(1.0f).epsilon(1e-6));
 	}
 	// Listen to Surround Channels on Front Channels plays the surround and side channels alone, through the front
-	// speakers.
+	// speakers, each one on the front speaker of its side at -6.02 dB, as the Control Room's listen folds them.
 	settings = FormatConverter{};
 	settings.listenSurroundFront = true;
 	{
 		const std::vector<float> gains =
 			formatConverterGains(ChannelFormat::Surround71, ChannelFormat::Stereo, settings, g_minus3);
 		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::L, Speaker::L) == 0.0f);
-		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::L, Speaker::Ls) != 0.0f);
-		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::L, Speaker::Sl) != 0.0f);
+		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::L, Speaker::Ls) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::L, Speaker::Sl) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::R, Speaker::Rs) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::R, Speaker::Sr) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(gains, ChannelFormat::Surround71, ChannelFormat::Stereo, Speaker::R, Speaker::Ls) == 0.0f);
+		// Into 5.1 the surround speakers carry nothing either: their channels reach the fronts of their sides.
+		const std::vector<float> to50Plus =
+			formatConverterGains(ChannelFormat::Surround71, ChannelFormat::Surround51, settings, g_minus3);
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::L, Speaker::Ls) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::L, Speaker::Sl) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::R, Speaker::Rs) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::R, Speaker::Sr) ==
+			Approx(0.5).epsilon(1e-6));
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::Ls, Speaker::Ls) == 0.0f);
+		CHECK(gain(to50Plus, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::L, Speaker::C) == 0.0f);
+		// The surround level scales them, as it does the fold into the front speakers on the busses.
+		settings.surroundLevel = -6.0206;
+		settings.sideLevel = -6.0206;
+		const std::vector<float> quieter =
+			formatConverterGains(ChannelFormat::Surround71, ChannelFormat::Surround51, settings, g_minus3);
+		CHECK(gain(quieter, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::L, Speaker::Ls) ==
+			Approx(0.25).epsilon(1e-5));
+		CHECK(gain(quieter, ChannelFormat::Surround71, ChannelFormat::Surround51, Speaker::R, Speaker::Sr) ==
+			Approx(0.25).epsilon(1e-5));
 	}
 	// The solo buttons of the center section solo the channels of their kind.
 	settings = FormatConverter{};
@@ -371,4 +406,250 @@ TEST_CASE("the format converter's settings are saved with the channel", "[integr
 	// The settings stay where the channel has no converter, for the next destination that needs one.
 	run(client, "channel.set", {{"channel", channel}, {"output", surround.at("bus").at("id").get<ObjectId>()}});
 	CHECK(channelOf(client, channel).at("converter").at("centerLevel").get<double>() == Approx(-6.0));
+}
+
+namespace
+{
+	namespace fs = std::filesystem;
+
+	// A project whose tracks play clips of a constant level per channel, through a stereo main mix.
+	class ConstantProject
+	{
+	public:
+		explicit ConstantProject(int outputChannels = 2)
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"captureSeconds", 1}, {"inputChannels", 0}, {"outputChannels", outputChannels}});
+		}
+
+		// A track of the format, whose clip carries the level of each of its channels, in the format's order.
+		ObjectId addTrack(const std::string& format, const std::vector<float>& levels, int64_t length = 4000)
+		{
+			const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
+			REQUIRE(arrangement != ChannelFormat::None);
+			const int channels = channelCount(arrangement);
+			REQUIRE(levels.size() == static_cast<size_t>(channels));
+			gnubase::test::Audio audio;
+			audio.channels = channels;
+			for (int64_t frame = 0; frame < length; ++frame)
+				for (int c = 0; c < channels; ++c)
+					audio.samples.push_back(levels[static_cast<size_t>(c)]);
+			const fs::path file = media.path() / (format + ".wav");
+			gnubase::test::writeWav(file, audio);
+			const Json added = run(client, "media.add", {{"path", file.u8string()}});
+			const Json clip = run(client, "clip.add", {{"media", added.at("media").at("id")}});
+			const Json track =
+				run(client, "track.add", {{"type", "audio"}, {"format", format}, {"timeBase", "linear"}});
+			run(client, "audioEvent.add",
+				{{"track", track.at("track").at("id")}, {"clip", clip.at("clip").at("id")}, {"position", 0},
+					{"offset", 0}, {"length", length}});
+			return track.at("channel").at("id").get<ObjectId>();
+		}
+
+		// Plays frames of the project from its start and gives them per output channel, as the device captured them.
+		std::vector<std::vector<float>> playing(int64_t frames, int channels)
+		{
+			run(client, "transport.locate", {{"position", 0}});
+			run(client, "transport.play");
+			run(client, "audio.render", {{"frames", frames}});
+			run(client, "transport.stop");
+			std::vector<std::vector<float>> captured;
+			for (int c = 0; c < channels; ++c)
+				captured.push_back(run(client, "audio.capture", {{"channel", c}, {"start", 0}, {"frames", frames}})
+						.at("samples")
+						.get<std::vector<float>>());
+			return captured;
+		}
+
+		// The one file an export of these parameters writes.
+		std::string exported(Json parameters)
+		{
+			parameters["folder"] = folder.path().u8string();
+			parameters["name"] = "mix";
+			const Json started = run(client, "mixdown.export", std::move(parameters));
+			const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const Json files = job.at("result").at("files");
+			REQUIRE(files.size() == 1);
+			return files.at(0).at("path").get<std::string>();
+		}
+
+		gnubase::test::TempDir media;
+		gnubase::test::TempDir folder;
+		Engine engine;
+		Client client{engine};
+	};
+
+	// A file's channels and its samples, interleaved.
+	struct ReadFile
+	{
+		AudioFileInfo info;
+		std::vector<float> samples;
+	};
+
+	ReadFile readFile(const std::string& path)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		REQUIRE(reader != nullptr);
+		ReadFile result{reader->info(), {}};
+		result.samples.resize(static_cast<size_t>(result.info.frames) * result.info.channels);
+		REQUIRE(reader->read(result.samples.data(), static_cast<size_t>(result.info.frames)) ==
+			static_cast<size_t>(result.info.frames));
+		return result;
+	}
+}
+
+TEST_CASE("a channel's output is as wide as its destination, so it exports that wide", "[integration]")
+{
+	// A 5.1 track on a stereo main mix exports as stereo from its output (p. 835), which the graph's conversion at the
+	// destination made six channels of before the converter stood in for the panner.
+	ConstantProject project;
+	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
+	const ReadFile stereo = readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}}));
+	CHECK(stereo.info.channels == 2);
+	// The table's fold: L, C and LFE into the left side, R, C and LFE into the right one, and Ls and Rs at -6.02 dB.
+	const double center = std::sqrt(0.5);
+	const float left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
+	const float right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
+	CHECK(stereo.samples[1000 * 2] == Approx(left).margin(1e-5));
+	CHECK(stereo.samples[(1000 * 2) + 1] == Approx(right).margin(1e-5));
+	// From before the converter the channel keeps its own six channels.
+	const ReadFile own =
+		readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}, {"point", "fader"}}));
+	CHECK(own.info.channels == 6);
+	// A stereo channel puts its audio out as it is, two channels wide.
+	const ObjectId stereoChannel = project.addTrack("stereo", {0.25f, -0.25f});
+	CHECK(readFile(project.exported({{"channels", {stereoChannel}}, {"start", 0}, {"end", 1000}})).info.channels == 2);
+}
+
+TEST_CASE("an export at the panner point leaves the fader and the mute out", "[integration]")
+{
+	// The panner point is the panner alone, without the gain and the mute (automation.h, p. 835): the converter puts
+	// the ungained sum there, as the decoder does.
+	ConstantProject project;
+	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
+	const ReadFile loud =
+		readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}, {"point", "panner"}}));
+	run(project.client, "channel.set", {{"channel", channel}, {"volume", -6.0205999}});
+	const ReadFile quiet =
+		readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}, {"point", "panner"}}));
+	// The fader at -6 dB leaves the panner point as it is, and takes the output down by half.
+	const ReadFile output = readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}}));
+	REQUIRE(loud.info.channels == 2);
+	REQUIRE(quiet.info.channels == 2);
+	REQUIRE(output.info.channels == 2);
+	size_t different = 0;
+	size_t notHalf = 0;
+	for (size_t frame = 64; frame < 1000; ++frame) // the first block takes the fader's glide
+		for (size_t c = 0; c < 2; ++c)
+		{
+			const size_t at = (frame * 2) + c;
+			if (std::abs(quiet.samples[at] - loud.samples[at]) > 1e-6f)
+				++different;
+			if (std::abs(output.samples[at] - (loud.samples[at] * 0.5f)) > 1e-6f)
+				++notHalf;
+		}
+	CHECK(different == 0);
+	CHECK(notHalf == 0);
+}
+
+TEST_CASE("a cue send of a wide channel converts its own audio into its cue mix", "[integration]")
+{
+	// A cue send of a channel wider than its cue mix has the converter of its own (p. 831), so its settings shape the
+	// cue mix: with the center channel muted, only L, R, LFE, Ls and Rs reach it.
+	ConstantProject project(4);
+	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
+	run(project.client, "cue.add", {{"format", "stereo"}, {"ports", {"Output 3", "Output 4"}}});
+	run(project.client, "channel.set",
+		{{"channel", channel},
+			{"cueSends",
+				Json::array({{{"cue", 1}, {"on", true}, {"level", 0.0},
+					{"converter", {{"inputs", {{"mute", Json::array({"C"})}}}}}}})}});
+	// The cue send's converter is the cue send's, not the channel's, and it is saved with it.
+	const Json shown = channelOf(project.client, channel);
+	REQUIRE(shown.contains("cueSends"));
+	REQUIRE(shown.at("cueSends").size() >= 1);
+	CHECK(shown.at("cueSends").at(0).at("converter").at("inputs").at("mute").at(0).get<std::string>() == "C");
+	CHECK(shown.at("converter").at("inputs").at("mute").empty());
+	const std::vector<std::vector<float>> captured = project.playing(1000, 4);
+	const double center = std::sqrt(0.5);
+	const float left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
+	const float right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
+	for (size_t frame = 64; frame < 1000; ++frame)
+	{
+		CHECK(captured[2][frame] == Approx(left).margin(1e-5));
+		CHECK(captured[3][frame] == Approx(right).margin(1e-5));
+	}
+}
+
+TEST_CASE("an ADM bed keeps its own speakers where the converter takes the panner's place", "[integration]")
+{
+	// A 7.1.2 bed on a stereo main mix keeps its ten channels in the file (p. 843): the bed plays from before its
+	// converter, which would leave it as narrow as the mix.
+	gnubase::test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
+	const Json mix = run(client, "bus.add", {{"direction", "output"}, {"name", "Mix"}, {"format", "stereo"}});
+	const Json bed = run(client, "track.add", {{"type", "group"}, {"name", "Bed"}, {"format", "7.1.2"}});
+	const ObjectId channelId = bed.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channelId}, {"output", mix.at("bus").at("id").get<ObjectId>()}});
+	const fs::path path = dir.path() / "bed.wav";
+	const Json started =
+		run(client, "adm.export", {{"bed", channelId}, {"path", path.u8string()}, {"start", 0}, {"end", 1000}});
+	const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result").at("channels") == 10);
+	CHECK(readFile(path.u8string()).info.channels == 10);
+}
+
+TEST_CASE("switching the Lt/Rt encoding on sets the surround level", "[integration]")
+{
+	// Switching the encoding on sets the surround level to -1.2 dB, which is its a, unless the change gives one
+	// (p. 835), as the Control Room's presets do.
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Stereo"}, {"format", "stereo"}});
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"format", "5.1"}});
+	const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"output", bus.at("bus").at("id").get<ObjectId>()}});
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
+	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-1.2));
+	// The change that gives a level keeps it, and turning the encoding off leaves the level where it is.
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", false}, {"surroundLevel", -3.0}}}});
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
+	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-3.0));
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"surroundLevel", 0.0}, {"ltRt", false}}}});
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}, {"surroundLevel", -6.0}}}});
+	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-6.0));
+}
+
+TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge", "[integration]")
+{
+	// A level that changes builds a graph with other gains, which glide from the last block's over g_faderSmoothing
+	// (p. 834), as the Control Room's monitors glide theirs: the samples are between the two levels, not at the new
+	// one at once.
+	ConstantProject project;
+	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.0f, 0.3f, 0.0f, 0.0f, 0.0f}, 8000);
+	run(project.client, "transport.locate", {{"position", 0}});
+	run(project.client, "transport.play");
+	run(project.client, "audio.render", {{"frames", 1000}});
+	run(project.client, "channel.set", {{"channel", channel}, {"converter", {{"centerLevel", -144.0}}}});
+	run(project.client, "audio.render", {{"frames", 1000}});
+	run(project.client, "transport.stop");
+	const std::vector<float> left =
+		run(project.client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 2000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	const float before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
+	const float after = 0.1f;
+	CHECK(left[900] == Approx(before).margin(1e-5));
+	CHECK(left[1500] == Approx(after).margin(1e-5));
+	// 5 ms at 48 kHz: the change starts between the two levels and arrives at the new one 240 frames later.
+	CHECK(std::abs(left[1000] - before) < std::abs(left[1000] - after));
+	CHECK(left[1080] > after + 1e-5f);
+	CHECK(left[1260] == Approx(after).margin(1e-5));
 }

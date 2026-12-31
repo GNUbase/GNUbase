@@ -30,7 +30,7 @@ namespace gnubase::engine
 		SpeakerStates inputs;
 		SpeakerStates outputs;
 		// Soloing all front, surround, side or top channels, or the LFE channel, in one step (p. 834): they solo the
-		// channels of that kind at the input and at the output.
+		// channels of that kind at the input and at the output. The front ones are L, R and the center channel.
 		bool soloFront = false;
 		bool soloSurround = false;
 		bool soloSide = false;
@@ -63,11 +63,16 @@ namespace gnubase::engine
 	};
 	ConverterKind converterKind(Speaker speaker) noexcept;
 
+	// Whether the Lt/Rt matrix encoding applies to a conversion (p. 835): a 5.1 mix into stereo, the pair of the
+	// encoding, so that the phase shift it may add turns those channels and no other ones. The settings' ltRt and
+	// ltRtPhaseShift decide whether it plays.
+	bool ltRtConversion(ChannelFormat from, ChannelFormat to) noexcept;
+
 	// The gain of each source channel in each destination channel, gains[(to * channelCount(from)) + from], of a
 	// conversion from the format from into the format to with the settings: the plain conversion (conversionGains)
 	// scaled by the levels, without the inputs and outputs that are muted or, while one of them is soloed, not soloed,
-	// and with the Lt/Rt encoding, the listens and the solo buttons as they are set. Off the audio thread. Real-time
-	// safe; the defaults give conversionGains for the pair.
+	// and with the Lt/Rt encoding, the listens and the solo buttons as they are set. Off the audio thread, so it may
+	// allocate; the defaults give conversionGains for the pair.
 	std::vector<float> formatConverterGains(
 		ChannelFormat from, ChannelFormat to, const FormatConverter& settings, double centerGain);
 

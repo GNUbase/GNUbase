@@ -300,8 +300,8 @@ add_library(gnubase-engine STATIC
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
 	audio/controlroom.cpp audio/controlroom.h
-	audio/downmix.cpp audio/downmix.h
 	audio/cuedchase.cpp audio/cuedchase.h
+	audio/downmix.cpp audio/downmix.h
 	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
@@ -368,8 +368,8 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.h
 	document/extensions.cpp document/extensions.h
 	document/fadeedits.cpp
-	document/formatconverter.cpp document/formatconverter.h
 	document/folderparts.cpp document/folderparts.h
+	document/formatconverter.cpp document/formatconverter.h
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h

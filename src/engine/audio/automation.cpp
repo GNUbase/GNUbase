@@ -124,22 +124,37 @@ namespace gnubase::engine
 		// Applies the channel's format converter to frames begin to end (#188, reference manual pp. 834-835): the
 		// channel's channels, filtered by its LFE low-pass and its phase shift, become its downmix's output channels,
 		// which start at the node's first one. The gains are the converter's, so it adds nothing up; whatever the
-		// channel's own channels are beyond the downmix's output stay silent.
+		// channel's own channels are beyond the downmix's output stay silent. pannedAudio, if any, gets the downmix
+		// without the gain and the mute, which go on the node's own channels alone.
 		void applyConverter(const graph::ProcessContext& context, const Panning& panning, uint32_t begin, uint32_t end,
-			double gain, PreFaderTap* unpanned) noexcept
+			double gain, float* const* pannedAudio, int pannedChannels) noexcept
 		{
 			const ConverterMatrix& converter = *panning.converter;
+			ConverterGains& glide = *panning.converterGains;
 			const downmix::Filters& filters = converter.filters;
 			downmix::FilterStates& states = *panning.converterState;
 			const size_t inputs = std::min(converter.inputs, static_cast<size_t>(std::max(context.channels, 0)));
 			const size_t outputs = std::min(converter.outputs, static_cast<size_t>(g_maxFormatSpeakers));
-			if (inputs == 0 || outputs == 0)
+			const size_t cells = std::min(converter.gains.size(), g_maxFormatSpeakers * g_maxFormatSpeakers);
+			if (inputs == 0 || outputs == 0 || cells == 0)
 				return;
 			const auto factor = static_cast<float>(gain);
 			states.settle(converter.from, converter.sampleRate, filters);
-			// The tap without the panner gets the channel's own channels; the fader scales it by its gain afterwards.
-			for (int c = 0; c < std::min(context.channels, unpanned != nullptr ? unpanned->channels() : 0); ++c)
-				std::memcpy(unpanned->channel(c) + begin, context.audio[c] + begin, (end - begin) * sizeof(float));
+			// The gains of the graph the channel played before glide to this one's over g_faderSmoothing, so that a
+			// level, a solo or a mute doesn't jump at a block's edge: the channel's state keeps the last block's, and
+			// prepareConverterGains sized it with the graph, so nothing here allocates.
+			const bool glides = glide.played.size() == cells && glide.to.size() == cells;
+			if (glides && !std::equal(glide.to.begin(), glide.to.end(), converter.gains.begin()))
+			{
+				const auto smoothing = static_cast<uint32_t>(std::llround(converter.sampleRate * g_faderSmoothing));
+				std::copy(converter.gains.begin(), converter.gains.begin() + static_cast<std::ptrdiff_t>(cells),
+					glide.to.begin());
+				glide.length = smoothing;
+				glide.done = 0;
+				if (smoothing == 0)
+					glide.played = glide.to;
+			}
+			std::array<float, g_maxFormatSpeakers * g_maxFormatSpeakers> ramping{};
 			std::array<float, g_maxFormatSpeakers> source{};
 			for (uint32_t frame = begin; frame < end; ++frame)
 			{
@@ -148,22 +163,41 @@ namespace gnubase::engine
 					const float sample = context.audio[c][frame];
 					source[c] = filters.active() ? states.filter(filters, c, sample) : sample;
 				}
+				const float* gains = converter.gains.data();
+				if (glide.length > 0)
+				{
+					glide.done = std::min(glide.done + 1, glide.length);
+					const float done = static_cast<float>(glide.done) / static_cast<float>(glide.length);
+					for (size_t g = 0; g < cells; ++g)
+						ramping[g] = glide.played[g] + ((glide.to[g] - glide.played[g]) * done);
+					gains = ramping.data();
+					if (glide.done == glide.length)
+					{
+						glide.played = glide.to;
+						glide.length = 0;
+					}
+				}
 				for (size_t t = 0; t < outputs; ++t)
 				{
 					float sum = 0.0f;
-					const float* row = converter.gains.data() + (t * converter.inputs);
+					const float* row = gains + (t * converter.inputs);
 					for (size_t c = 0; c < inputs; ++c)
 					{
 						const float tap = row[c];
 						if (tap != 0.0f)
 							sum += source[c] * tap;
 					}
+					if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
+						pannedAudio[t][frame] = sum;
 					context.audio[t][frame] = sum * factor;
 				}
 				for (int c = static_cast<int>(outputs); c < context.channels; ++c)
 					context.audio[c][frame] = 0.0f;
 			}
-			states.flush();
+			// A glide that a block's end cut short goes on from where it is, so that a second change of the settings
+			// glides from there instead of jumping back to where the first one started.
+			if (glide.length > 0 && end > begin)
+				std::copy_n(ramping.begin(), cells, glide.played.begin());
 		}
 
 		bool pannerRampsGliding(const PannerRamps& ramps) noexcept
@@ -1932,13 +1966,7 @@ namespace gnubase::engine
 						static_cast<float>(shown.*g_surroundFields[field].member));
 			}
 			if (converter)
-			{
-				applyConverter(context, panning, i, until, volume * audible, unpanned);
-				if (pannedChannels > 0)
-					for (size_t c = 0; c < std::min(static_cast<size_t>(pannedChannels), panning.converter->outputs);
-						++c)
-						std::memcpy(pannedAudio[c] + i, context.audio[c] + i, (until - i) * sizeof(float));
-			}
+				applyConverter(context, panning, i, until, volume * audible, pannedAudio.data(), pannedChannels);
 			else if (decoder)
 			{
 				const size_t from = decodeFrom;
@@ -2078,6 +2106,9 @@ namespace gnubase::engine
 			}
 			i = until;
 		}
+		// The converter's filters' states are kept from sliding into denormals once a block, not once a frame.
+		if (converter)
+			panning.converterState->flush();
 	}
 
 	AutoMonitoring autoMonitoringFromName(const std::string& name)
@@ -2109,6 +2140,17 @@ namespace gnubase::engine
 			return !playing || recording;
 		}
 		return false;
+	}
+
+	void prepareConverterGains(ConverterGains& gains, const std::vector<float>& matrix)
+	{
+		const size_t cells = std::min(matrix.size(), g_maxFormatSpeakers * g_maxFormatSpeakers);
+		if (gains.played.size() == cells && gains.to.size() == cells)
+			return; // what it played stays, so that the change of the settings glides
+		gains.played.assign(matrix.begin(), matrix.begin() + static_cast<std::ptrdiff_t>(cells));
+		gains.to.assign(gains.played.begin(), gains.played.end());
+		gains.length = 0;
+		gains.done = 0;
 	}
 
 	void ChannelStrip::glide(const graph::ProcessContext& context, int channels, float& gain, float target) noexcept
@@ -2393,11 +2435,15 @@ namespace gnubase::engine
 
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
-		ChannelFormat output, SpeakerStates speakers)
+		ChannelFormat output, SpeakerStates speakers, std::shared_ptr<const ConverterMatrix> converter)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
 		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers}, m_pan(pan),
-		  m_surround(surround)
+		  m_surround(surround), m_converter(std::move(converter)),
+		  m_converterState(m_converter != nullptr ? m_state->cueSends[m_slot].converter : nullptr)
 	{
+		m_panning.converter = m_converter;
+		m_panning.converterState = m_converterState;
+		m_panning.converterGains = &m_state->cueSends[m_slot].converterGains;
 	}
 
 	void CueSendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
@@ -2421,6 +2467,14 @@ namespace gnubase::engine
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
 		ChannelStrip::glide(context, outputChannels, gain, m_gain);
 		stored.store(gain, std::memory_order_relaxed);
+		if (m_converter != nullptr && m_converterState != nullptr)
+		{
+			// The format converter takes the panner's place (#188, p. 831): the gain went on above, so the downmix
+			// comes out of the node's first channels as the cue mix's format.
+			applyConverter(context, m_panning, 0, context.frames, 1.0, nullptr, 0);
+			m_converterState->flush();
+			return;
+		}
 		if (m_panning.panner == Panner::None)
 			return;
 		for (uint32_t frame = 0; frame < context.frames;)
