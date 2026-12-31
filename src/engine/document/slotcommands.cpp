@@ -1103,6 +1103,10 @@ namespace gnubase::engine
 
 	std::string ProjectModel::instrumentName(const std::string& plugin) const
 	{
+		// An external instrument is no plugin the manager knows: it is named by the part of its id after the prefix,
+		// also while it isn't set up any more (#1867).
+		if (const std::optional<std::string> external = externalInstrumentName(plugin))
+			return *external;
 		if (std::string name = m_pluginName ? m_pluginName(plugin) : std::string(); !name.empty())
 			return name;
 		const auto saved = m_project.instrumentNames.find(plugin);
@@ -1287,16 +1291,9 @@ namespace gnubase::engine
 					each["track"] = track;
 					each["trackName"] = trackName;
 					if (instrument)
-					{
-						if (const std::optional<std::string> external = externalInstrumentName(plugin))
-							each["name"] = *external;
-						else
-							each["name"] = instrumentName(plugin);
-					}
+						each["name"] = instrumentName(plugin);
 					else
-					{
 						each["name"] = slot->second.name.empty() ? plugin : slot->second.name;
-					}
 					each["instrument"] = instrument;
 					known.push_back(std::move(each));
 				}

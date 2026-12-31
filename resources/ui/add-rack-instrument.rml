@@ -28,10 +28,16 @@
 				end
 			end
 			table.sort(instruments, function(a, b) return a.name < b.name end)
+			-- The hardware instruments this computer has set up (reference manual p. 49).
+			for _, external in ipairs(gnubase.externalInstrument.list().instruments) do
+				instruments[#instruments + 1] = {id = "externalInstrument:" .. external.name, name = external.name,
+					external = true}
+			end
 			local options = {}
 			for _, processor in ipairs(instruments) do
 				-- With its format as a tag; processor.list's instruments have none, they are built in.
-				local format = processor.format and processor.format:upper() or gnubase.ui.translate{id="plugin.builtIn"}
+				local format = processor.external and gnubase.ui.translate{id="plugin.external"} or
+					(processor.format and processor.format:upper() or gnubase.ui.translate{id="plugin.builtIn"})
 				options[#options + 1] = '<option value="' .. escape(processor.id) .. '" data-i18n-user="">' ..
 				escape(processor.name) .. ' <span class="name-tag">' .. escape(format) .. '</span></option>'
 			end
