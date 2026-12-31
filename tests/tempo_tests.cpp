@@ -1325,6 +1325,14 @@ TEST_CASE("an export that fails leaves the earlier file as it was", "[integratio
 	run(client, "tempo.add", point(4, 90.0));
 	CHECK_THAT(reject(client, "tempo.export", {{"path", file}}), ContainsSubstring("tempo.xml"));
 	CHECK(read() == earlier);
+#ifdef __linux__
+	// A file that takes all writes but can't be flushed to the disk (#3287).
+	std::filesystem::remove(std::filesystem::u8path(file + ".saving"));
+	std::filesystem::create_symlink("/dev/null", std::filesystem::u8path(file + ".saving"));
+	CHECK_THAT(reject(client, "tempo.export", {{"path", file}}), ContainsSubstring("tempo.xml"));
+	CHECK(!std::filesystem::is_symlink(std::filesystem::u8path(file)));
+	CHECK(read() == earlier);
+#endif
 }
 
 TEST_CASE("importing a file that isn't a tempo track file changes nothing", "[integration]")

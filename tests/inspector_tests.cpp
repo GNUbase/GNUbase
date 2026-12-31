@@ -2001,6 +2001,18 @@ TEST_CASE(
 		[&] { return listed()[0].at("split") == Json{{"left", rightChannel}, {"right", leftChannel}}; }));
 	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, leftSelect) == "Right"; }));
 
+	// A choice keeps the other side as the engine has it, also while that side's list still shows an older one: the
+	// engine changes the right side, and the choice for the left comes before the window has heard of it.
+	window.call("plugin.set", {{"slot", slot}, {"split", {{"right", rightChannel}}}});
+	Rml::Context& context = window.app.main().context();
+	for (int i = 0; i < context.GetNumDocuments(); ++i)
+		if (auto* select =
+				dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(leftSelect)))
+			select->SetValue(leftChannel.dump());
+	REQUIRE(window.app.waitUntil([&] { return listed()[0].at("split").at("left") == leftChannel; }));
+	CHECK(listed()[0].at("split") == Json{{"left", leftChannel}, {"right", rightChannel}});
+	REQUIRE(window.app.waitUntil([&] { return test::selectedOption(window.app, rightSelect) == "Right"; }));
+
 	// Turning the split off sends split null: the slot's own stereo output plays on its channel again.
 	window.click(toggle);
 	REQUIRE(window.app.waitUntil([&] { return !listed()[0].contains("split"); }));
@@ -5473,6 +5485,22 @@ TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[u
 	app.shell().step(std::chrono::milliseconds(0));
 	audit(".inspector");
 
+	// The Chords section (pp. 1338-1340) shows for the audio track too, while the project has a chord track, with the
+	// two modes an audio track may follow in: Off and Single Voice (#3300). The live input is a MIDI track's.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		CHECK(!hasClass(app, chords, "unavailable"));
+		CHECK(element(app, chords).at("visible") == true);
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		const Json options = follow[0].value("options", Json::array());
+		REQUIRE(options.size() == 2);
+		CHECK(options[0].value("text", std::string()) == app.appUi().strings().text("common.off"));
+		CHECK(options[1].value("text", std::string()) == app.appUi().strings().text("inspector.singleVoice"));
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == false);
+	}
+
 	// The sends' pop-up menu.
 	app.ui().click(
 		std::nullopt, {".inspector [section=sends] .audio-send", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
@@ -5488,6 +5516,16 @@ TEST_CASE("the inspector's text comes from the string table in pseudo mode", "[u
 	showSections();
 	app.shell().step(std::chrono::milliseconds(0));
 	audit(".inspector");
+
+	// The MIDI track follows the chord track in any mode: the whole list, and the live input's row too.
+	{
+		const std::string chords = ".inspector [section=chords]";
+		const Json follow = elements(app, chords + " select[control=followChords]");
+		REQUIRE(follow.size() == 1);
+		INFO(follow[0].dump());
+		CHECK(follow[0].value("options", Json::array()).size() == 7);
+		CHECK(element(app, chords + " [row=liveInput]").at("visible") == true);
+	}
 	app.ui().click(
 		std::nullopt, {".inspector .inspector-expression-functions", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return hasClass(app, "#inspector-expression-menu", "open"); }));

@@ -103,7 +103,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label" data-i18n="trackControls.control.volume"/>)"
-			R"(<valuefield control="volume" data-i18n-user="" data-i18n-help="help.trackControl.volume" scale="volume")
+			R"(<valuefield control="volume" data-i18n-user="" data-i18n-help="help.trackControl.volume" scale="volume")"
 			R"( min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label" data-i18n="trackControls.control.pan"/>)"
 			R"(<valuefield control="pan" data-i18n-help="help.trackControl.pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
@@ -115,7 +115,7 @@ namespace gnubase::ui
 			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
 			R"( data-i18n-title="trackControls.control.midiPan"/></div>)"
 			R"(<div class="inspector-row" row="delay"><span class="inspector-label" data-i18n="inspector.delay"/>)"
-			R"(<valuefield control="delay" data-i18n-user="" min="-2000" max="2000" default="0" step="1" decimals="2")
+			R"(<valuefield control="delay" data-i18n-user="" min="-2000" max="2000" default="0" step="1" decimals="2")"
 			R"( unit="ms"/>)"
 			R"(</div>)"
 			// An audio track's extension (pp. 706-707, #185).
@@ -2920,10 +2920,10 @@ namespace gnubase::ui
 		}
 		const auto control = [this](const std::string& name)
 		{ return m_root->QuerySelector("[section=noteExpression] [control=noteExpression-" + name + "]"); };
-		for (const auto& [name, on] : {std::make_pair("bypass", setup.at("bypass") == true),
-				 std::make_pair("learn", m_learning), std::make_pair("recordMidi", setup.at("recordMidi") == true),
-				 std::make_pair("overdub", setup.at("overdub") == true),
-				 std::make_pair("latchBuffer", setup.at("latchBuffer") == true)})
+		for (const auto& [name, on] : {std::pair{"bypass", setup.at("bypass") == true}, std::pair{"learn", m_learning},
+				 std::pair{"recordMidi", setup.at("recordMidi") == true},
+				 std::pair{"overdub", setup.at("overdub") == true},
+				 std::pair{"latchBuffer", setup.at("latchBuffer") == true}})
 			if (Rml::Element* button = control(name))
 			{
 				if (on)
@@ -3230,8 +3230,21 @@ namespace gnubase::ui
 		}
 		m_quickRenaming = renaming;
 		if (!renaming.empty())
-			if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("preset.renameDialogTitle")));
+		{
+			const std::string title = m_strings.text("preset.renameDialogTitle");
+			dialog->SetTitle(title);
+			if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
+				bar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
+			const auto setHelp = [this, dialog](const char* id, const char* key)
+			{
+				if (Rml::Element* element = dialog->GetElementById(id))
+					element->SetAttribute("help", m_strings.text(key));
+			};
+			dialog->SetAttribute("help", m_strings.text("help.dialog.renamePreset"));
+			setHelp("quick-control-preset-name", "help.dialog.renamePreset.name");
+			setHelp("quick-control-preset-cancel", "help.dialog.renamePreset.cancel");
+			setHelp("quick-control-preset-ok", "help.dialog.renamePreset.ok");
+		}
 		if (auto* field =
 				dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("quick-control-preset-name")))
 		{
@@ -3880,8 +3893,8 @@ namespace gnubase::ui
 				const Rml::Element* row = stepRow(*target);
 				m_touchedStep = row != nullptr ? row->GetAttribute<int>("step", -1) : -1;
 				if (Rml::Element* menu = m_stepMenu.get())
-					for (const auto& [item, off] : {std::make_pair(".arranger-remove-touched", m_touchedStep < 0),
-							 std::make_pair(".arranger-remove-selected", m_selectedSteps.empty())})
+					for (const auto& [item, off] : {std::pair{".arranger-remove-touched", m_touchedStep < 0},
+							 std::pair{".arranger-remove-selected", m_selectedSteps.empty()}})
 						if (Rml::Element* found = menu->QuerySelector(item))
 						{
 							if (off)

@@ -285,17 +285,26 @@ namespace gnubase::app
 		}
 		// The values that all the files share, and the names of those that differ. The prefix keeps them apart from the
 		// dialog's own attributes: a style would change how it looks.
+		const auto text = [](const Json& value) -> std::string
+		{
+			if (value.is_string())
+				return value.get<std::string>();
+			if (value.is_boolean())
+				return value.get<bool>() ? "yes" : "no";
+			return ui::widgets::format(value.get<float>());
+		};
 		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
+		// One name per line, as the files come: a name may have commas, and the dialog's names have no line breaks
+		// (mediaLibrary.addUserAttribute takes none).
 		std::string different;
 		for (const std::string& name : names)
 		{
 			const Json first = items.front().attributes.value(name, Json());
 			if (std::any_of(items.begin(), items.end(),
 					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
-				different += (different.empty() ? "" : ",") + name;
+				different += (different.empty() ? "" : "\n") + name;
 			else
-				attributes.emplace_back("value-" + name,
-					first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
+				attributes.emplace_back("value-" + name, text(first));
 		}
 		attributes.emplace_back("different", different);
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaAttributes.get());

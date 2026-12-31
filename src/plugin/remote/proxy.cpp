@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1310,9 +1311,13 @@ namespace gnubase::plugin::remote
 	ipc::WaitResult RemotePlugin::waitForAnswer(
 		ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
 	{
+		// One deadline for all of it, however many late answers come first.
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto remaining = [deadline]
+		{ return std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()); };
 		while (m_late)
 		{
-			const ipc::WaitResult wait = audio.waitForBlock(timeout);
+			const ipc::WaitResult wait = audio.waitForBlock(remaining());
 			if (wait != ipc::WaitResult::Ready)
 				return wait;
 			ipc::AudioBlock answer;
@@ -1326,11 +1331,15 @@ namespace gnubase::plugin::remote
 			}
 			audio.releaseBlock();
 		}
-		return audio.waitForAnswer(sequence, timeout);
+		return audio.waitForAnswer(sequence, remaining());
 	}
 
 	bool RemotePlugin::keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept
 	{
+		// At most the two blocks before are unanswered when a block goes out: a host with more late answers than its
+		// ring holds makes them up, and could go on for ever.
+		if (++m_lateAnswers > audio.config().blockSlots)
+			return false;
 		// Its audio and notes belong to a block that was silence. But the plugin's own parameter changes and gestures
 		// still hold: without a gesture's end, touch automation would go on recording. A value that changed since that
 		// block went out is newer than the plugin's then, and stays.
@@ -1426,6 +1435,7 @@ namespace gnubase::plugin::remote
 		}
 		if (std::exchange(binding.reloaded, false))
 			dropCrashed();
+		m_lateAnswers = 0;
 		const auto sentAt = std::chrono::steady_clock::now();
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
@@ -2356,7 +2366,7 @@ namespace gnubase::plugin::remote
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
-		text = reader.string();
+		text = reader.text();
 		if (!reader.ok())
 			return false;
 		const std::scoped_lock lock(m_textMutex);
@@ -2381,7 +2391,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			KeySwitch each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.key = static_cast<int16_t>(reader.u16());
 			list.push_back(std::move(each));
 		}
@@ -2406,9 +2416,9 @@ namespace gnubase::plugin::remote
 		{
 			NoteExpressionInfo each;
 			each.id = reader.u32();
-			each.name = reader.string();
-			each.shortName = reader.string();
-			each.unit = reader.string();
+			each.name = reader.text();
+			each.shortName = reader.text();
+			each.unit = reader.text();
 			each.minValue = reader.f64();
 			each.maxValue = reader.f64();
 			each.defaultValue = reader.f64();
@@ -2437,7 +2447,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			NoteName each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.port = static_cast<int16_t>(reader.u16());
 			each.channel = static_cast<int16_t>(reader.u16());
 			each.key = static_cast<int16_t>(reader.u16());
@@ -2557,8 +2567,14 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			PresetInfo preset;
-			if (read(reader, preset))
+			if (!read(reader, preset))
+				break;
+			// The engine names a preset to the plugin by these, and it can't keep them if they aren't UTF-8.
+			if (text::isUtf8(preset.location) && text::isUtf8(preset.key))
 				list.push_back(std::move(preset));
+			else
+				logging::warning(
+					"The preset {} of {} is left out: its location or key isn't valid UTF-8", preset.name, m_id);
 		}
 		if (!reader.ok())
 			list.clear();

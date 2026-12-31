@@ -35,8 +35,8 @@
 		<div class="dialog-titlebar" data-i18n="plugin.failedTitle">Plugin Failed</div>
 		<div class="row" id="plugin-failed-message"></div>
 		<div class="row buttons">
-			<button id="plugin-failed-dismiss" result="dismiss" data-i18n="common.close">Close</button>
-			<button id="plugin-failed-reload" class="primary" data-i18n="plugin.failedReload">Reload</button>
+			<button id="plugin-failed-dismiss" result="dismiss" data-i18n="common.close" data-i18n-help="help.dialog.pluginFailed.close">Close</button>
+			<button id="plugin-failed-reload" class="primary" data-i18n="plugin.failedReload" data-i18n-help="help.dialog.pluginFailed.reload">Reload</button>
 		</div>
 	</dialog>
 </body>

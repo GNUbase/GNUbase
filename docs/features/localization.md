@@ -259,9 +259,11 @@ Tap Tempo message. The rest of the UI follows in later slices of #52.
   (`trackControls.control.*` and `trackControls.*Short`), and the channel strip's Pre, Equalizer and Strip sections
   reuse the mixer's entries, with a band's own titles naming its number (`inspector.eqBandOn` and the siblings).
   Messages with a number, such as a quick control's slot, a layer's channel or an equalizer band, come from the table
-  with the number as an argument. A value field's readout is a number with its unit as the engine gives the unit, so
-  the sections' value fields are user data (`data-i18n-user`), as are a panner view's speaker buttons, which name the
-  speakers of the destination's format. The choices a section's drop-down lists offer come from the table too, with
+  with the number as an argument. A value field's readout is a number with its unit: the channel strip's take their
+  units from the table (`preferences.unitDb`, `mixer.unitHz` and `preferences.unitMs`), as the mixer's do, so that their
+  tooltips are audited, while the fields that have no tooltip (the volume, the delay and the sends' levels) are user
+  data (`data-i18n-user`), as are a panner view's speaker buttons, which name the speakers of the destination's
+  format. The choices a section's drop-down lists offer come from the table too, with
   buses', channels', devices', patches', articulation maps', effects' and color set entries' names marked as user data
   option by option, so that the fixed entries such as 'No Bus', 'Not Connected', 'No Map', 'No Parameter' and 'Track
   Output' stay audited; the inspector's calls to `channelstrip::choices`, `outputChoices`, `inputChoices` and
@@ -269,7 +271,8 @@ Tap Tempo message. The rest of the UI follows in later slices of #52.
   entries, and the panning and layer steps are named `undo.panInSurround` and `undo.changeLayerFilter`.
   The lists the inspector builds again as the project changes — the arranger's events and chain, the signature
   events, the layers, and the quick controls' Presets and targets menus — take their text from the table in C++ when
-  they are built, since they come after the document's own localize pass.
+  they are built, since they come after the document's own localize pass; their rows mark only the names the user or
+  the engine gives (an event's name, a layer's track name) as user data, so that their buttons' tooltips are audited.
   `tests/inspector_tests.cpp` audits the sections of a track of every kind in pseudo mode, with every section shown
   and expanded and with the send, expression, retrospective and quick controls menus open, and checks those rebuilt
   lists' tooltips and menu items for text from the table.

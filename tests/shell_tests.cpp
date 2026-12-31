@@ -990,6 +990,116 @@ TEST_CASE("the shell doesn't step inside one of its steps, e.g. for a script tha
 	ui.shell.step(milliseconds(0)); // steps as before once the step ended
 }
 
+TEST_CASE("the shell works and draws while the window system waits in an event loop of the OS's own (#3099)", "[unit]")
+{
+	// As while a menu of the macOS menu bar is open, or the user moves or resizes a window on Windows.
+	Ui ui{{primary()}};
+	const ui::Window& window = ui.shell.open(at({100, 100, 800, 600}));
+	const ui::Window& other = ui.shell.open(at({200, 200, 400, 300}));
+	ui.shell.step(milliseconds(0));
+	const uint64_t frames = window.frames();
+	const uint64_t otherFrames = other.frames();
+	int posted = 0;
+	int stepTasks = 0;
+	int periodic = 0;
+	bool refused = false;
+	ui.shell.eachStep(
+		[&]
+		{
+			++stepTasks;
+			return false;
+		});
+	ui.shell.every(milliseconds(0), [&] { ++periodic; });
+	bool looped = false;
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			REQUIRE(frame);
+			frame();
+			CHECK(stepTasks == 1);
+			CHECK(periodic == 1);
+			CHECK(window.frames() == frames); // nothing changed
+
+			ui.shell.post([&] { ++posted; });
+			CHECK(posted == 0);
+			frame();
+			CHECK(posted == 1);
+			CHECK(stepTasks == 2);
+			CHECK(window.frames() == frames + 1);
+			CHECK(other.frames() == otherFrames + 1);
+
+			// The window's new size shows before its Resized event, which waits for the loop's end.
+			ui.windows.drag(window.id(), {100, 100, 1000, 700});
+			frame();
+			CHECK(window.pixelSize() == ui::Size{1000, 700});
+			CHECK(window.context().GetDimensions() == Rml::Vector2i(1000, 700));
+			CHECK(window.frames() == frames + 2);
+			CHECK(other.frames() == otherFrames + 1);
+
+			// Work still can't step: the shell is inside its step.
+			ui.shell.post(
+				[&]
+				{
+					try
+					{
+						ui.shell.step(milliseconds(0));
+					}
+					catch (const std::logic_error&)
+					{
+						refused = true;
+					}
+				});
+			frame();
+			CHECK(refused);
+			looped = true;
+		});
+	ui.shell.step(milliseconds(0));
+	CHECK(looped);
+	CHECK(posted == 1); // once
+	ui.shell.step(milliseconds(0));
+}
+
+TEST_CASE(
+	"work that fails in an event loop of the OS's own fails the shell's step, not the OS's loop (#3099)", "[unit]")
+{
+	Ui ui{{primary()}};
+	ui.shell.open(at({100, 100, 800, 600}));
+	int stepTasks = 0;
+	ui.shell.eachStep(
+		[&]
+		{
+			++stepTasks;
+			return false;
+		});
+	ui.shell.post([] { throw std::runtime_error("failed"); });
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			CHECK_NOTHROW(frame());
+			CHECK_NOTHROW(frame()); // which does nothing any more
+		});
+	CHECK_THROWS_AS(ui.shell.step(milliseconds(0)), std::runtime_error);
+	CHECK(stepTasks == 0);
+	ui.shell.step(milliseconds(0)); // steps as before
+	CHECK(stepTasks == 1);
+}
+
+TEST_CASE("work can quit the shell in an event loop of the OS's own (#3099)", "[unit]")
+{
+	Ui ui{{primary()}};
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.post([&] { ui.shell.quit(); });
+	ui.windows.loopInside(
+		[&](const std::function<void()>& frame)
+		{
+			frame();
+			CHECK(ui.windows.windowCount() == 0);
+			frame();
+		});
+	CHECK(ui.shell.run() == 0);
+	CHECK(!ui.shell.running());
+}
+
 TEST_CASE("the theme applies in every window, also in windows opened later, without loading documents again", "[unit]")
 {
 	Ui ui{{primary()}};
