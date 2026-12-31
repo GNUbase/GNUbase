@@ -494,6 +494,11 @@ namespace gnubase::engine
 		return pitch + (snap == "relative" ? std::round(semitones) : semitones);
 	}
 
+	double playedPitch(const ClipPitchSegment& segment, double frame)
+	{
+		return segment.pitch + deviation(segment, frame) + segment.shift + curveOffset(segment, frame);
+	}
+
 	std::vector<dsp::PitchPoint> withPitchEdits(
 		const Clip& clip, const std::vector<dsp::WarpPoint>& map, const std::vector<dsp::PitchPoint>& pitch)
 	{
