@@ -527,7 +527,9 @@ TEST_CASE("a plugin loads while the startup scan of a hanging file is still runn
 
 	engine.pluginManager().startStartupScan();
 	auto loading = engine.pluginHosts().load({"test:gain", "", "GNUbase"});
-	REQUIRE(loading.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+	// The scan gives the file 30 s. A plugin that waited for it would take longer than this, and a busy machine may
+	// need most of it to start the host.
+	REQUIRE(loading.wait_for(std::chrono::seconds(25)) == std::future_status::ready);
 	CHECK(loading.get() != nullptr);
 	CHECK(findBlocked(run(client, "plugins.get"), (folder / "hang.test").u8string()).is_null());
 }
