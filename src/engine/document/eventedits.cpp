@@ -313,11 +313,15 @@ namespace gnubase::engine
 		int64_t videoFrames(const Project& project, const VideoEvent& event, time::Samples distance)
 		{
 			const auto found = project.media.find(event.media);
-			if (found == project.media.end() || !found->second.video.has_value() ||
-				found->second.video.value().framesPerSecond <= 0.0)
+			if (found == project.media.end())
 				return 0;
-			return static_cast<int64_t>(std::llround(
-				static_cast<double>(distance) * found->second.video.value().framesPerSecond / project.sampleRate));
+			if (!found->second.video.has_value())
+				return 0;
+			const VideoStream& video = found->second.video.value();
+			if (video.framesPerSecond <= 0.0)
+				return 0;
+			return static_cast<int64_t>(
+				std::llround(static_cast<double>(distance) * video.framesPerSecond / project.sampleRate));
 		}
 
 		// A distance on the timeline: ticks are exact for events on musical tracks, samples for linear ones.
@@ -629,13 +633,22 @@ namespace gnubase::engine
 				}
 				// Normal sizing hides the frames it cuts and reveals those before the start, as far as the video goes.
 				const auto media = project.media.find(event.media);
-				if (media == project.media.end() || !media->second.video.has_value() ||
-					media->second.video->framesPerSecond <= 0.0)
+				if (media == project.media.end())
+				{
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
+				if (!media->second.video.has_value())
 				{
 					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
 					return;
 				}
 				const VideoStream& video = media->second.video.value();
+				if (video.framesPerSecond <= 0.0)
+				{
+					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
+					return;
+				}
 				const int64_t wanted = videoFrames(project, event, newStart - oldStart);
 				const int64_t frames =
 					std::clamp<int64_t>(wanted, -event.offset, std::max<int64_t>(0, video.frames - 1 - event.offset));
@@ -858,11 +871,14 @@ namespace gnubase::engine
 			{
 				VideoEvent& event = *item.video;
 				const auto media = project.media.find(event.media);
-				if (media == project.media.end() || !media->second.video.has_value())
+				if (media == project.media.end())
 					return;
+				if (!media->second.video.has_value())
+					return;
+				const VideoStream& video = media->second.video.value();
 				const time::Samples from = samples(project, event.position);
 				const time::Samples to = samples(project, shifted(project, event.position, shift, false));
-				const int64_t last = std::max<int64_t>(0, media->second.video.value().frames - 1);
+				const int64_t last = std::max<int64_t>(0, video.frames - 1);
 				event.offset = std::clamp<int64_t>(event.offset + videoFrames(project, event, to - from), 0, last);
 				return;
 			}
