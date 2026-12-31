@@ -3189,9 +3189,13 @@ namespace gnubase::ui
 						range.end = range.start + length;
 					}
 					else if (end)
+					{
 						range.end = std::max(moved(range.end), range.start);
+					}
 					else
+					{
 						range.start = std::min(moved(range.start), range.end);
+					}
 				}
 			}
 			m_range = range;
@@ -3609,7 +3613,9 @@ namespace gnubase::ui
 				}
 			}
 			else if (m_tool == AudioPartTool::Draw && m_gesture == Gesture::None)
+			{
 				showBendHandle({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+			}
 			break;
 		case Rml::EventId::Mouseout:
 			if (rectangleGesture() && target == m_document.get())

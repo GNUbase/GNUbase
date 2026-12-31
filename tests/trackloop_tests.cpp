@@ -538,6 +538,8 @@ TEST_CASE("Repeat Loop leaves pattern events as they are, and says so", "[unit]"
 
 namespace
 {
+	constexpr int64_t g_audioSecond = 48000;
+
 	// An audio part on a linear audio track, with its events and a project lasting four seconds.
 	struct AudioFixture
 	{
@@ -545,11 +547,11 @@ namespace
 		{
 			call("project.set", {{"length", 4.0}});
 			track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
-			const Json media = call(
-				"media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 10 * 48000}})
+			const Json media = call("media.add",
+				{{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 10 * g_audioSecond}})
 								   .at("media");
 			clip = call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
-			part = call("audioPart.add", {{"track", track}, {"position", 0}, {"length", 2 * 48000}})
+			part = call("audioPart.add", {{"track", track}, {"position", 0}, {"length", 2 * g_audioSecond}})
 					   .at("part")
 					   .at("id")
 					   .get<uint64_t>();
@@ -620,31 +622,31 @@ TEST_CASE("a track loop repeats an audio part's events up to the project's lengt
 	AudioFixture f;
 	const uint64_t inLoop = f.addEvent(0, 0, 24000);
 	const uint64_t after = f.addEvent(48000, 96000, 12000);
-	const uint64_t inside = f.addEvent(3 * 48000, 48000, 12000, false);
+	const uint64_t inside = f.addEvent(3 * g_audioSecond, 48000, 12000, false);
 	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
-	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * 48000, 48000}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
 	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
 	std::vector<std::pair<int64_t, int64_t>> expected;
-	for (int64_t start = 0; start < 4 * 48000; start += 24000)
+	for (int64_t start = 0; start < 4 * g_audioSecond; start += 24000)
 		expected.emplace_back(start, 0);
-	expected.emplace_back(3 * 48000, 48000);
+	expected.emplace_back(3 * g_audioSecond, 48000);
 	std::sort(expected.begin(), expected.end());
 	CHECK(f.played() == expected);
 	// The project keeps the events as they are, and the repeats don't make it longer.
 	const Json project = f.call("project.get");
 	CHECK(project.at("audioEvents").size() == 3);
-	CHECK(f.call("transport.locate", {{"target", "projectEnd"}}).at("position") == 4 * 48000);
+	CHECK(f.call("transport.locate", {{"target", "projectEnd"}}).at("position") == 4 * g_audioSecond);
 	// The repeats are the event's audio, each the event's own length.
 	for (const engine::RenderAudioEvent& event : f.engine.renderSnapshots().acquire().channels.at(0).audioEvents)
 		if (event.offset == 0)
 			CHECK(event.length == 24000);
 	// Turning the loop off and closing the editor put back what plays.
 	f.set({{"trackLoop", false}});
-	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * 48000, 48000}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
 	f.set({{"trackLoop", true}});
 	CHECK(f.played() == expected);
 	f.call("editor.close", {{"editor", "window"}});
-	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * 48000, 48000}});
+	CHECK(f.played() == std::vector<std::pair<int64_t, int64_t>>{{0, 0}, {48000, 96000}, {3 * g_audioSecond, 48000}});
 	CHECK(inLoop != 0);
 	CHECK(after != 0);
 	CHECK(inside != 0);

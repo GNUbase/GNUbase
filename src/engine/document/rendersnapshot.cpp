@@ -704,14 +704,13 @@ namespace gnubase::engine
 			const time::Samples loopStart = toSamples(project, loop.start);
 			const time::Samples loopEnd = toSamples(project, loop.end);
 			const time::Samples period = loopEnd - loopStart;
-			const time::Samples span =
-				static_cast<time::Samples>(std::llround(static_cast<double>(source.length) * ratio));
+			const auto span = static_cast<time::Samples>(std::llround(static_cast<double>(source.length) * ratio));
 			if (!(period > 0) || span <= 0)
 			{
 				out.push_back(source);
 				return;
 			}
-			time::Samples until = static_cast<time::Samples>(std::llround(project.setup.length * project.sampleRate));
+			auto until = static_cast<time::Samples>(std::llround(project.setup.length * project.sampleRate));
 			std::optional<std::pair<time::Samples, time::Samples>> cycle;
 			if (project.cycle && project.cycle->first < project.cycle->second)
 			{
@@ -786,6 +785,28 @@ namespace gnubase::engine
 			{
 				repeat(loopStart, until);
 			}
+		}
+
+		// Puts an audio event where it plays: cut to its part (inPart) and, in the Independent Track Loop of an editor
+		// that shows its part, repeated (loopAudio); otherwise as it is.
+		void playAudio(const Project& project, const AudioEvent& event, const Clip& clip, RenderAudioEvent& render,
+			ObjectId& nextId, std::vector<RenderAudioEvent>& out)
+		{
+			const double ratio = project.sampleRate / project.media.at(clip.media).sampleRate;
+			const auto part = project.audioParts.find(event.part);
+			if (part != project.audioParts.end() && !inPart(project, part->second, ratio, render))
+				return;
+			const TrackLoop* loop = nullptr;
+			for (const TrackLoop& each : project.trackLoops)
+				if (std::find(each.parts.begin(), each.parts.end(), event.part) != each.parts.end())
+				{
+					loop = &each;
+					break;
+				}
+			if (loop != nullptr && part != project.audioParts.end())
+				loopAudio(project, part->second, *loop, ratio, render, nextId, out);
+			else
+				out.push_back(std::move(render));
 		}
 
 		// Whether anything can shift an audio event's pitch: its own Transpose, or, while it follows global
@@ -2563,22 +2584,8 @@ namespace gnubase::engine
 			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
-			const double ratio = project.sampleRate / project.media.at(clip.media).sampleRate;
-			const auto part = project.audioParts.find(event.part);
-			if (part != project.audioParts.end() && !inPart(project, part->second, ratio, render))
-				continue;
-			const TrackLoop* loop = nullptr;
-			for (const TrackLoop& each : project.trackLoops)
-				if (std::find(each.parts.begin(), each.parts.end(), event.part) != each.parts.end())
-				{
-					loop = &each;
-					break;
-				}
-			if (loop != nullptr && part != project.audioParts.end())
-				loopAudio(project, part->second, *loop, ratio, render, nextLoopId,
-					snapshot->channels[trackChannel.at(event.track)].audioEvents);
-			else
-				snapshot->channels[trackChannel.at(event.track)].audioEvents.push_back(std::move(render));
+			playAudio(
+				project, event, clip, render, nextLoopId, snapshot->channels[trackChannel.at(event.track)].audioEvents);
 		}
 		// MIDI sends before the modifiers (p. 1106) get the parts' notes without them, where the modifiers play.
 		const auto preNotes = [](const RenderChannel& channel)
