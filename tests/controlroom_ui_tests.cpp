@@ -262,6 +262,11 @@ TEST_CASE("the Control Room window sets the speaker solos and the monitor's down
 	choose(app, window, field("monitor", 1, "downmix.format"), 1); // the next configuration after stereo
 	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("format") == "LRC"; }));
 	CHECK(room(app).at("monitors")[0].at("format") == "stereo");
+	// The LFE low-pass and the Lt/Rt encoding need a main mix they act on: a stereo one has no LFE channel, and no
+	// surround channels to encode (p. 835).
+	CHECK(isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
+	CHECK(isDisabled(field("monitor", 1, "downmix.ltRt")));
+	CHECK(isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")));
 
 	// Another client's change shows.
 	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -6.0}}}});
@@ -378,6 +383,30 @@ TEST_CASE("the Control Room window enables the solo switches the main mix has sp
 	click(app, window, field("room", 0, "soloLfe"));
 	REQUIRE(app.waitUntil([&] { return room(app).at("soloLfe") == true; }));
 	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "soloLfe")); }));
+
+	// The Downmix Presets section's switches, which this 5.1 main mix and the monitor's stereo preset allow (p. 835).
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.ltRt")));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")));
+	click(app, window, field("monitor", 1, "downmix.lfeLowPass"));
+	REQUIRE(
+		app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("lfeLowPass") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("monitor", 1, "downmix.lfeLowPass")); }));
+	click(app, window, field("monitor", 1, "downmix.ltRt"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("ltRt") == true; }));
+	// The encoding sets the surround level, and the phase shift is a switch of its own.
+	CHECK(
+		app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == -1.2; }));
+	click(app, window, field("monitor", 1, "downmix.ltRtPhaseShift"));
+	REQUIRE(app.waitUntil(
+		[&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("ltRtPhaseShift") == true; }));
+	// A preset whose output configuration keeps the surround channels turns the encoding's switches off.
+	choose(app, window, field("monitor", 1, "downmix.format"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("format") == "LRC"; }));
+	CHECK(app.waitUntil([&] { return isDisabled(field("monitor", 1, "downmix.ltRt")); }));
+	CHECK(app.waitUntil([&] { return isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")); }));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
 }
 
 TEST_CASE("the Control Room window keeps a source that isn't there and changes nothing by itself", "[ui]")
@@ -774,4 +803,185 @@ TEST_CASE("the mixer's Functions menu switches the control room's cue channels",
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickPan") == 0.5; }));
 	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
 	CHECK(!room(app).at("cues").at("1").contains("pan")); // a cue channel has no pan of its own
+}
+
+TEST_CASE(
+	"the Control Room panel in the right zone sets the control room's channels and the main mix's speakers", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const auto main = std::nullopt;
+	const auto isDisabled = [&](const std::string& selector)
+	{
+		const Json found = elements(app, main, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("disabled");
+	};
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, main, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	// The panel is a tab of the project window's right zone, which the key command shows (p. 520).
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !elements(app, main, "#control-room-panel").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json zone = elements(app, main, "#right-zone");
+			return zone.size() == 1 && zone[0].at("visible") == true;
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue1]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=speakers]").size() == 1; }));
+
+	// The project's main mix is stereo, so its speakers show and the switches for the speakers it lacks are disabled
+	// (p. 524).
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=speakers] [speaker=\"L\"]").size() == 1; }));
+	CHECK(elements(app, main, "[room=speakers] [speaker=\"R\"]").size() == 1);
+	CHECK(elements(app, main, "[room=speakers] [speaker=\"C\"]").empty());
+	CHECK(isDisabled(field("room", 0, "soloSurround")));
+	CHECK(isDisabled(field("room", 0, "soloLfe")));
+	CHECK(!isDisabled(field("room", 0, "soloLeftRight")));
+	// A 5.1 main mix shows its speakers and enables every switch.
+	const Json bus = app.call("bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}}).at("bus");
+	app.call("bus.set", {{"bus", bus.at("id")}, {"mainMix", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=speakers] [speaker=\"LFE\"]").size() == 1; }));
+	CHECK(elements(app, main, "[room=speakers] [speaker=\"Ls\"]").size() == 1);
+	CHECK(elements(app, main, "[room=speakers] [speaker=\"Rs\"]").size() == 1);
+	CHECK(!isDisabled(field("room", 0, "soloSurround")));
+	CHECK(!isDisabled(field("room", 0, "soloLfe")));
+	click(app, main, field("room", 0, "soloFront"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("soloFront") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "soloFront")); }));
+
+	// The control room channel's switches, its source, its level and its monitor.
+	const bool on = room(app).at("on").get<bool>();
+	click(app, main, field("room", 0, "on"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("on") == !on; }));
+	click(app, main, field("room", 0, "dim"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("dim") == true; }));
+	click(app, main, field("room", 0, "click"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("click") == true; }));
+	choose(app, main, field("room", 0, "source"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("source") == "cue1"; }));
+	enter(app, app.main().id(), field("room", 0, "level"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -6.0; }));
+	// Letting go of a level field saves it (p. 527).
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json saved = app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value");
+			return saved.at("level") == -6.0;
+		}));
+
+	// The phones and the cue channel have their switches, their sources and their levels too (pp. 526-528).
+	const bool phonesOn = room(app).at("phones")[0].at("on").get<bool>();
+	click(app, main, field("phones", 1, "on"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("phones")[0].at("on") == !phonesOn; }));
+	enter(app, app.main().id(), field("cue", 1, "level"), "-9");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("level") == -9.0; }));
+	REQUIRE(app.waitUntil([&] { return shows(field("cue", 1, "level"), -9.0); }));
+	// A cue channel takes the talkback and the metronome's click (p. 524).
+	const bool talkback = room(app).at("cues").at("1").at("talkback").get<bool>();
+	click(app, main, field("cue", 1, "talkback"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkback") == !talkback; }));
+	const bool clickOn = room(app).at("cues").at("1").at("click").get<bool>();
+	click(app, main, field("cue", 1, "click"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("click") == !clickOn; }));
+
+	// Another client's change shows, and a cue mix that goes takes its section with it.
+	app.call("controlRoom.set", {{"listen", true}});
+	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "listen")); }));
+	app.call("cue.remove", {{"slot", 1}});
+	CHECK(app.waitUntil([&] { return elements(app, main, "[room=cue1]").empty(); }));
+
+	// Disabled, the panel offers to enable the control room, which its button does.
+	app.call("controlRoom.set", {{"enabled", false}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json off = elements(app, main, "#room-panel-off");
+			return off.size() == 1 && off[0].at("visible") == true;
+		}));
+	click(app, main, "#room-panel-enable");
+	REQUIRE(app.waitUntil([&] { return room(app).at("enabled") == true; }));
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json off = elements(app, main, "#room-panel-off");
+			return off.size() == 1 && off[0].at("visible") == false;
+		}));
+}
+
+TEST_CASE("the Control Room panel reads the project only as its cue mixes and main mix change", "[ui]")
+{
+	// Every step of a level drag and every setting that changes arrive with the control room itself, in
+	// controlRoom.changed's data, so the panel reads no project for them (#191).
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const auto main = std::nullopt;
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue1]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=speakers] [speaker=\"L\"]").size() == 1; }));
+
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("project.get") == 0; }));
+	size_t reads = 0;
+	const ui::Subscription counted = binding.onResult("project.get", [&](const engine::Result&) { ++reads; });
+	for (const char* level : {"-3", "-6", "-9"})
+	{
+		enter(app, app.main().id(), field("room", 0, "level"), level);
+		REQUIRE(app.waitUntil([&] { return room(app).at("level") == std::stod(level); }));
+	}
+	app.call("controlRoom.set", {{"dim", true}});
+	REQUIRE(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "dim")); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(reads == 0);
+
+	// A cue mix that comes changes the panel's sections: the panel reads the project then, as the views share reads.
+	app.call("cue.add", {{"name", "Second"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=cue2]").size() == 1; }));
+	CHECK(reads >= 1);
+}
+
+TEST_CASE("opening the Control Room panel sends nothing to the control room", "[ui]")
+{
+	// A list reports its value once more in the next update, which nobody chose: the panel sends no change for it and
+	// saves no setting, as the Control Room window guards against (control-room.rml, #191).
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"outputChannels", 8}});
+	app.appUi().showProject();
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"format", "stereo"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.addChannel", {{"type", "external"}, {"name", "Tape"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("cue.add", {{"name", "Drummer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const Json saved = app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value");
+	ui::EngineBinding& binding = app.appUi().binding();
+	REQUIRE(app.waitUntil([&] { return binding.waiting("controlRoom.get") == 0; }));
+	size_t sent = 0;
+	const ui::Subscription set = binding.onResult("controlRoom.set", [&](const engine::Result&) { ++sent; });
+	const ui::Subscription channel = binding.onResult("controlRoom.setChannel", [&](const engine::Result&) { ++sent; });
+	app.keys().run("window.controlRoomPanel", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "[room=cue2]").size() == 1; }));
+	for (int step = 0; step < 3; ++step)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(sent == 0);
+
+	// A section rebuilt, as a cue mix that comes rebuilds it, sends nothing either.
+	app.call("cue.add", {{"name", "Third"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "[room=cue3]").size() == 1; }));
+	for (int step = 0; step < 3; ++step)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(sent == 0);
+	CHECK(app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value") == saved);
 }

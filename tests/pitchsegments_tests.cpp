@@ -843,6 +843,10 @@ TEST_CASE("pitch segments warp in time through the clip's warp markers and reset
 	CHECK(warpMarkers[0] == Json{{"position", secondStart}, {"target", secondStart}});
 	CHECK(warpMarkers[1] == Json{{"position", secondEnd}, {"target", secondEnd + 4800}});
 	CHECK(warpMarkers[2] == Json{{"position", thirdEnd}, {"target", thirdEnd}});
+	// Resetting a segment whose end is the anchor left at the third note's end leaves the markers as they are.
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {thirdStart}}, {"what", "warp"}});
+	CHECK(markers() == warpMarkers);
+	CHECK(markers()[2] == Json{{"position", thirdEnd}, {"target", thirdEnd}});
 	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {secondStart}}, {"what", "warp"}});
 	CHECK(markers().empty());
 

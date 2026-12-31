@@ -3295,7 +3295,7 @@ namespace gnubase::engine
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
 				const bool panEdit = item.contains("pan") || item.contains("panLeft") || item.contains("panRight") ||
-					item.contains("panner") || item.contains("surround");
+					item.contains("panner") || item.contains("surround") || item.contains("speakerStates");
 				require(!item.value("linkPan", send.linkPan) || !panEdit,
 					"a linked send panner cannot be edited; unlink it first");
 				Json settings = toJson(send);
@@ -3325,15 +3325,17 @@ namespace gnubase::engine
 					require(send.pan >= -1.0 && send.pan <= 1.0, "pan must be from -1 to 1");
 				}
 				send.preFader = item.value("preFader", send.preFader);
-				if (item.contains("surround"))
-					try
-					{
+				try
+				{
+					if (item.contains("surround"))
 						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
-					}
-					catch (const std::invalid_argument& error)
-					{
-						throw CommandError(error.what());
-					}
+					if (item.contains("speakerStates"))
+						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(error.what());
+				}
 			}
 		}
 
@@ -3488,7 +3490,11 @@ namespace gnubase::engine
 				if (item.contains("surround") && !followsPan)
 					settings["surround"] =
 						absolute ? pannerSurroundToJson(after.sends[index].surround) : item.at("surround");
+				if (item.contains("speakerStates") && !followsPan)
+					settings["speakerStates"] = item.at("speakerStates");
 				readSendPanning(send, settings);
+				if (absolute && item.contains("speakerStates") && !followsPan)
+					send.speakers = after.sends[index].speakers;
 			}
 		}
 
@@ -3627,6 +3633,8 @@ namespace gnubase::engine
 							settings[key] = value;
 						readPannerSurround(settings, send.surround, "cue send surround");
 					}
+					if (item.contains("speakerStates"))
+						readSpeakerStates(item.at("speakerStates"), send.speakers, "cue send speakerStates");
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
@@ -9264,7 +9272,7 @@ namespace gnubase::engine
 							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
 							 {"pan", numberSchema}, {"panLeft", numberSchema}, {"panRight", numberSchema},
 							 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
-							 {"surround", pannerSurroundSchema}},
+							 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
 				{"send"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
@@ -9909,18 +9917,18 @@ namespace gnubase::engine
 				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
 				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround; project.get "
 				"leaves "
-				"surround out while they are the defaults). Linked panners follow the channel's pan values, mode, "
-				"surround settings and bypass; setting pan, panLeft, panRight, panner or surround while linked fails: "
-				"unlink first. "
+				"surround out while they are the defaults), and speakerStates, its destination's speaker states as "
+				"channel.set's (project.get leaves them out while there are none). Linked panners follow the "
+				"channel's pan values, mode, surround settings, speaker states and bypass; setting pan, panLeft, "
+				"panRight, panner, surround or speakerStates while linked fails: unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
 				"to 8) "
 				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1), preFader (before "
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader) and, for a surround "
-				"cue mix, its own surround panner settings in surround (as a send's; project.get leaves surround out "
-				"while "
-				"they are the defaults). A cue send starts "
+				"cue mix, its own surround panner settings in surround and speaker states in speakerStates (as a "
+				"send's; project.get leaves them out while they are the defaults). A cue send starts "
 				"off, "
 				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
 				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
@@ -10021,7 +10029,7 @@ namespace gnubase::engine
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema},
-												 {"surround", pannerSurroundSchema}},
+												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
@@ -10049,10 +10057,16 @@ namespace gnubase::engine
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrument(engine, manager, hosts, instrument);
 				const ObjectId channel = context.parameters().at("channel").get<ObjectId>();
-				std::optional<Channel> before; // for the automation it writes
-				if (const auto found = project.channels.find(channel);
-					found != project.channels.end() && writesAutomation(project))
-					before = found->second;
+				std::optional<Channel> before;                 // for the automation it writes
+				std::optional<ChannelSections> sectionsBefore; // for automation.touched
+				if (const auto found = project.channels.find(channel); found != project.channels.end())
+				{
+					if (writesAutomation(project))
+						before = found->second;
+					const Json& given = context.parameters();
+					if (given.contains("pre") || given.contains("eq") || given.contains("strip"))
+						sectionsBefore = found->second.sections;
+				}
 				// The Record Enable button decides: the track no longer follows the selection (#2887), nor do those
 				// that a link group, a VCA fader or quickLink passes the button on to.
 				std::set<ObjectId> decided;
@@ -10107,6 +10121,20 @@ namespace gnubase::engine
 								project, channel, {{"type", "directRoute"}, {"number", route.at("slot")}});
 							touched = true;
 						}
+				if (sectionsBefore)
+				{
+					const auto changed = project.channels.find(channel);
+					if (changed != project.channels.end())
+						for (const processors::ParameterInfo& info : stripParameters())
+						{
+							if (info.id >= StripParameter::SurroundFront)
+								continue; // pre, eq and dynamics
+							if (stripValue(*sectionsBefore, info.id) == stripValue(changed->second.sections, info.id))
+								continue;
+							recordTouchedParameter(project, channel, {{"type", "strip"}, {"parameter", info.id}});
+							touched = true;
+						}
+				}
 				if (touched)
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
@@ -11109,14 +11137,17 @@ namespace gnubase::engine
 				{"parameters", arraySchema(pluginParameter)}, {"rescan", {{"type", "boolean"}}},
 				{"noteNames",
 					arraySchema(objectSchema(
-						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))}},
+						{{"key", {{"type", "integer"}}}, {"name", {{"type", "string"}}}}, {"key", "name"}))},
+				{"noteExpressions", arraySchema(noteExpressionSchema())}},
 			{"slot", "parameters"});
 		addEdit(engine,
 			{"plugin.parameters", 1,
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
 				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
-				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names changed; it is "
+				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names or the note "
+				"expressions it lists changed. Its noteExpressions are the instrument's own, with their names and "
+				"ranges (#1516), read when its note names are read. It is "
 				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
@@ -11171,6 +11202,25 @@ namespace gnubase::engine
 						{
 							project.instrumentNoteNames[id] = std::move(read);
 							++project.noteNamesRevision;
+							changed = true;
+						}
+					}
+					if (const auto expressions = slot.find("noteExpressions");
+						instrumentSlot && expressions != slot.end())
+					{
+						InstrumentNoteExpressions read{hosted->instrument, {}};
+						for (const Json& each : *expressions)
+							read.expressions.push_back(noteExpressionFromJson(each));
+						const auto old = project.instrumentNoteExpressions.find(id);
+						const auto same = [](const std::vector<plugin::NoteExpressionInfo>& a,
+											  const std::vector<plugin::NoteExpressionInfo>& b)
+						{ return std::equal(a.begin(), a.end(), b.begin(), b.end(), sameNoteExpression); };
+						if (old == project.instrumentNoteExpressions.end()
+								? !read.expressions.empty()
+								: old->second.plugin != read.plugin || !same(old->second.expressions, read.expressions))
+						{
+							project.instrumentNoteExpressions[id] = std::move(read);
+							++project.noteExpressionsRevision;
 							changed = true;
 						}
 					}
@@ -11651,7 +11701,8 @@ namespace gnubase::engine
 				"a "
 				"clip, and that no clip uses any more, are always left out. currentVersionsOnly and skipVideo have "
 				"no effect until clips have versions and projects have video. activate opens the backup once it is "
-				"done, unless the project changed meanwhile. The backup runs as a job: this returns at once, "
+				"done, unless the project changed meanwhile, a recording runs or its takes are still on their way, "
+				"whose take the backup would drop. The backup runs as a job: this returns at once, "
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
 				"folder that a running job writes into can't be used. The job's result is {file, files, missing, "
 				"outdatedPlugins, activated, activationError}: missing lists the media files ({media, path}) and "

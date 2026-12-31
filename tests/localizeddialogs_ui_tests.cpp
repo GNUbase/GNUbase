@@ -673,6 +673,7 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	for (const char* channel : {"monitor", "phones", "external", "talkback"})
 		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
 	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	app.call("controlRoom.savePreset", {{"name", "My Monitors"}});
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");
@@ -2289,6 +2290,13 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	auditIn(app, window, "#control-room-menus");
 	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
 	auditAndCancel(app, "cue-value");
+
+	// The Control Room panel in the project window's right zone, which its key command shows there (p. 520), shows no
+	// untranslated text either.
+	run(app, "window.controlRoomPanel");
+	waitForElement(app, std::nullopt, "[room=cue1]");
+	waitForElement(app, std::nullopt, "[room=speakers] [speaker=\"L\"]");
+	auditIn(app, std::nullopt, "#control-room-panel");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")

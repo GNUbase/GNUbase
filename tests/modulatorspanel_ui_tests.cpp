@@ -480,6 +480,15 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	CHECK(window.wait([&] { return connections(0).at(0).at("target") == Json{{"type", "pan"}}; }));
 	CHECK(window.wait([&] { return !window.hasClass(target, "checked"); }));
 
+	// Learn mode notices the channel strip's sections too (p. 1067).
+	window.click(target);
+	REQUIRE(window.wait([&] { return window.has("#modulator-destinations-menu.open"); }));
+	window.click("#modulator-destinations-menu menuitem[action=learnDestination]");
+	REQUIRE(window.wait([&] { return window.hasClass(target, "checked"); }));
+	window.call("channel.set", {{"channel", channel}, {"pre", {{"gain", 4.0}}}});
+	CHECK(window.wait([&] { return connections(0).at(0).at("target") == Json{{"type", "strip"}, {"parameter", 0}}; }));
+	CHECK(window.wait([&] { return !window.hasClass(target, "checked"); }));
+
 	// Add Connection has learn mode on at once, and another click cancels it (p. 1066).
 	const std::string add =
 		"#modulators-slots .modulator[data-id=\"" + std::to_string(macro) + "\"] .modulator-add-connection";

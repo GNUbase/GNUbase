@@ -75,7 +75,13 @@ namespace
 					 Json::array({(plugins / "gnubase-test-ara.clap").u8string(),
 						 (plugins / "gnubase-test-gain.clap").u8string()})},
 					{"timeout", 60000}});
-			REQUIRE(app.waitUntil([&] { return elements("#extensions-menu menuitem[extension]").size() == 1; }));
+			// The menu and the event's context menu ask the engine for the plugins on their own.
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					return elements("#extensions-menu menuitem[extension]").size() == 1 &&
+						elements("#event-extensions-menu menuitem[extension]").size() == 1;
+				}));
 			const Json item = elements("#extensions-menu menuitem[extension]").at(0);
 			plugin = item.at("attributes").at("extension").get<std::string>();
 		}
@@ -218,10 +224,9 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 	const auto processesOf = [&](uint64_t event) { return window.processesOf(event).size(); };
 	const auto choose = [&](const std::string& item) { window.choose(item); };
 
-	// The menu lists the plugins with ARA once a scan found them.
+	// The menu and the event's context menu list the plugins with ARA once a scan found them.
 	CHECK(window.elements("#extensions-menu menuitem[extension]").empty());
 	window.scan();
-	CHECK(window.elements("#event-extensions-menu menuitem[extension]").size() == 1); // the event's context menu too
 
 	const size_t before = steps();
 	window.display.select({events[0]});

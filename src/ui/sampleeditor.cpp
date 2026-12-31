@@ -5,12 +5,14 @@
 #include "engine/document/pitchsegments.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/dsp/warp.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/settings/usersettings.h"
 #include "engine/time/tempomap.h"
 #include "ui/canvas.h"
 #include "ui/cursors.h"
+#include "ui/localization.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
@@ -47,56 +49,58 @@ namespace gnubase::ui
 			{SampleTool::Play, "play"},
 			{SampleTool::Scrub, "scrub"},
 		}};
-		constexpr std::array<const char*, 5> g_toolTitles = {"Range Selection", "Draw", "Zoom", "Play", "Scrub"};
+		constexpr std::array<const char*, 5> g_toolTitleIds = {
+			"toolbar.rangeSelection", "toolbar.draw", "toolbar.zoom", "playMode.play", "playMode.scrub"};
 		constexpr std::array<const char*, 5> g_toolIcons = {
 			"tool-range", "tool-draw", "tool-zoom", "tool-audition", ""};
 
 		// Set up Window Layout's parts (p. 614): the class the root gets while one is hidden.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_layout = {{
-			{"info", "Info Line"},
-			{"overview", "Overview"},
-			{"regions", "Regions"},
+			{"info", "sampleEditor.partInfo"},
+			{"overview", "sampleEditor.partOverview"},
+			{"regions", "sampleEditor.partRegions"},
 		}};
 
 		// The Range section's Select menu (p. 618), as sampleEditor.set's select names them.
 		constexpr std::array<std::pair<const char*, const char*>, 4> g_selects = {{
-			{"all", "Select All"},
-			{"none", "Select None"},
-			{"loop", "Select in Loop"},
-			{"event", "Select Event"},
+			{"all", "sampleEditor.selectAll"},
+			{"none", "sampleEditor.selectNone"},
+			{"loop", "sampleEditor.selectInLoop"},
+			{"event", "sampleEditor.selectEvent"},
 		}};
 
-		// The Beats filter's beat values (p. 638, #753), with the labels the pop-up shows.
+		// The Beats filter's beat values (p. 638, #753), with the table ids of the labels the pop-up shows; a note
+		// value has no id, since it reads the same in every language.
 		constexpr std::array<std::pair<const char*, const char*>, 10> g_beats = {{
-			{"off", "Off"},
-			{"1/1", "1/1"},
-			{"1/2", "1/2"},
-			{"1/4", "1/4"},
-			{"1/8", "1/8"},
-			{"1/16", "1/16"},
-			{"1/32", "1/32"},
-			{"1/4T", "1/4 Triplet"},
-			{"1/8T", "1/8 Triplet"},
-			{"1/16T", "1/16 Triplet"},
+			{"off", "common.off"},
+			{"1/1", ""},
+			{"1/2", ""},
+			{"1/4", ""},
+			{"1/8", ""},
+			{"1/16", ""},
+			{"1/32", ""},
+			{"1/4T", "note.quarterTriplet"},
+			{"1/8T", "note.eighthTriplet"},
+			{"1/16T", "note.sixteenthTriplet"},
 		}};
 
-		std::string beatLabel(const std::string& beats)
+		std::string beatLabel(const StringTable& strings, const std::string& beats)
 		{
-			for (const auto& [value, label] : g_beats)
+			for (const auto& [value, id] : g_beats)
 				if (beats == value)
-					return label;
+					return *id == '\0' ? beats : strings.text(id);
 			return beats;
 		}
 
 		// The Hitpoints section's Create section (p. 638), as event.fromHitpoints names them.
 		constexpr std::array<std::pair<const char*, const char*>, 7> g_creates = {{
-			{"slices", "Slices"},
-			{"groove", "Groove"},
-			{"markers", "Markers"},
-			{"regions", "Regions"},
-			{"events", "Events"},
-			{"warpMarkers", "Warp Markers"},
-			{"midiNotes", "MIDI Notes"},
+			{"slices", "sampleEditor.createSlices"},
+			{"groove", "sampleEditor.createGroove"},
+			{"markers", "sampleEditor.createMarkers"},
+			{"regions", "sampleEditor.createRegions"},
+			{"events", "sampleEditor.createEvents"},
+			{"warpMarkers", "sampleEditor.createWarpMarkers"},
+			{"midiNotes", "sampleEditor.createMidiNotes"},
 		}};
 
 		// What the editor listens to in its root element, and in its document: drags that leave the root, and the
@@ -118,21 +122,116 @@ namespace gnubase::ui
 		constexpr double g_minGridWidth = 12.0;       // dp: adapt to zoom's finest note value is at least this wide
 		constexpr size_t g_maxGridLines = 4096;
 		constexpr std::array<std::pair<const char*, const char*>, 5> g_processes = {{
-			{"cut", "Cut"},
-			{"copy", "Copy"},
-			{"paste", "Paste"},
-			{"delete", "Delete"},
-			{"insertSilence", "Insert Silence"},
+			{"cut", "menu.edit.cut"},
+			{"copy", "menu.edit.copy"},
+			{"paste", "menu.edit.paste"},
+			{"delete", "menu.edit.delete"},
+			{"insertSilence", "menu.edit.insertSilence"},
 		}};
 
 		// The Pitch section's Pitch Snap Mode (p. 674), as clip.movePitchSegments names its modes.
 		constexpr std::array<std::pair<const char*, const char*>, 3> g_pitchSnaps = {{
-			{"absolute", "Absolute"},
-			{"relative", "Relative"},
-			{"off", "Off"},
+			{"absolute", "sampleEditor.pitchAbsolute"},
+			{"relative", "sampleEditor.pitchRelative"},
+			{"off", "common.off"},
+		}};
+		// The Pitch section's Reset menu (Functions Menu, reference manual p. 686), as clip.resetPitchSegments names
+		// what.
+		constexpr std::array<std::pair<const char*, const char*>, 4> g_pitchResets = {{
+			{"pitch", "sampleEditor.resetPitch"},
+			{"curve", "sampleEditor.resetPitchCurve"},
+			{"warp", "sampleEditor.resetWarp"},
+			{"all", "sampleEditor.resetAll"},
 		}};
 		constexpr double g_leastPitchRange = 24.0;     // semitones that the display covers at least
 		constexpr double g_leastPitchNameWidth = 40.0; // dp of a segment whose name always shows
+
+		// The clip's free warp markers as the map clip.warpPitchSegments reads, from its start to its end.
+		std::vector<engine::dsp::WarpPoint> pitchWarpMap(const Json& warp, int64_t length)
+		{
+			std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}};
+			for (const Json& marker : warp.value("markers", Json::array()))
+			{
+				const double position = marker.at("position").get<double>();
+				const double target = marker.at("target").get<double>();
+				if (position < static_cast<double>(length) && target < static_cast<double>(length))
+					map.push_back({position, target});
+			}
+			map.push_back({static_cast<double>(length), static_cast<double>(length)});
+			std::sort(map.begin(), map.end(),
+				[](const engine::dsp::WarpPoint& a, const engine::dsp::WarpPoint& b) { return a.source < b.source; });
+			return map;
+		}
+
+		// How far a warp of a segment's edge may go, as clip.warpPitchSegments takes it: within the clip and the
+		// stretch preset's real-time range between the markers around the edge. An edge at the clip's end is left to
+		// the engine, so that the editor can say why it was refused.
+		double limitWarpFrames(const std::vector<engine::ClipPitchSegment>& segments, size_t index, const Json& warp,
+			int64_t length, const std::string& edge, double frames)
+		{
+			const engine::ClipPitchSegment& segment = segments[index];
+			const int64_t position = edge == "start" ? segment.start : segment.end;
+			if (position <= 0 || position >= length)
+				return frames;
+			const std::vector<engine::dsp::WarpPoint> map = pitchWarpMap(warp, length);
+			const auto targetAt = [&map](int64_t at)
+			{ return std::llround(engine::dsp::warpTarget(map, static_cast<double>(at))); };
+			const int64_t base = targetAt(position);
+			std::vector<std::pair<int64_t, int64_t>> others;
+			for (const Json& marker : warp.value("markers", Json::array()))
+			{
+				const int64_t at = marker.at("position").get<int64_t>();
+				if (at != position)
+					others.emplace_back(at, marker.at("target").get<int64_t>());
+			}
+			const auto addAnchor = [&](int64_t at)
+			{
+				if (at <= 0 || at >= length ||
+					std::any_of(others.begin(), others.end(),
+						[at](const std::pair<int64_t, int64_t>& marker) { return marker.first == at; }))
+					return;
+				const int64_t target = targetAt(at);
+				if (target > 0 && target < length)
+					others.emplace_back(at, target);
+			};
+			if (edge == "start")
+			{
+				if (index > 0)
+					addAnchor(segments[index - 1].start);
+				addAnchor(segment.end);
+			}
+			else
+			{
+				addAnchor(segment.start);
+				if (index + 1 < segments.size())
+					addAnchor(segments[index + 1].end);
+			}
+			std::pair<int64_t, int64_t> lower{0, 0};
+			std::pair<int64_t, int64_t> upper{length, length};
+			for (const auto& marker : others)
+			{
+				if (marker.first < position && marker.first > lower.first)
+					lower = marker;
+				else if (marker.first > position && marker.first < upper.first)
+					upper = marker;
+			}
+			const engine::dsp::StretchLimits limits = engine::dsp::stretchLimits(
+				engine::dsp::stretchPresetFromString(warp.value("preset", std::string("quality")))
+					.value_or(engine::dsp::StretchPreset::Quality),
+				engine::dsp::StretchMode::RealTime);
+			const double stretch = warp.value("stretch", 1.0);
+			const auto before = static_cast<double>(position - lower.first);
+			const auto after = static_cast<double>(upper.first - position);
+			const double least = std::max({1.0, static_cast<double>(lower.second + 1),
+				static_cast<double>(lower.second) + (limits.minRatio * before / stretch),
+				static_cast<double>(upper.second) - (limits.maxRatio * after / stretch)});
+			const double most = std::min({static_cast<double>(length - 1), static_cast<double>(upper.second - 1),
+				static_cast<double>(lower.second) + (limits.maxRatio * before / stretch),
+				static_cast<double>(upper.second) - (limits.minRatio * after / stretch)});
+			const double low = std::ceil(least) - static_cast<double>(base);
+			const double high = std::floor(most) - static_cast<double>(base);
+			return low <= high ? std::clamp(frames, low, high) : 0.0;
+		}
 
 		std::string attribute(const Rml::Element& element, const char* name)
 		{
@@ -205,13 +304,14 @@ namespace gnubase::ui
 			return value;
 		}
 
-		std::string channelsName(int channels)
+		// The clip's channels, as the info line's Format field says them.
+		std::string channelsName(const StringTable& strings, int channels)
 		{
 			if (channels == 1)
-				return "Mono";
+				return strings.text("sampleEditor.mono");
 			if (channels == 2)
-				return "Stereo";
-			return std::to_string(channels) + " Channels";
+				return strings.text("sampleEditor.stereo");
+			return strings.plural("sampleEditor.channels", static_cast<uint64_t>(std::max(channels, 0)));
 		}
 	}
 
@@ -227,123 +327,173 @@ namespace gnubase::ui
 		  m_root(root.GetObserverPtr()), m_playbackPosition(std::move(playbackPosition)),
 		  m_closeEvent(g_dialogCloseEvent)
 	{
+		// The toolbar's, the info line's and the menus' text comes from the string table: what is built here is looked
+		// up as it is built, and the markup below carries the ids of its own text in data-i18n and data-i18n-title
+		// attributes, which ui::localize translates once it is in place.
+		const auto text = [this](const char* id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
 		std::string tools;
 		for (size_t i = 0; i < g_tools.size(); ++i)
 			tools += std::string(R"(<button class="se-tool" se-tool=")") + g_tools[i].second + R"(">)" +
-				g_toolTitles[i] + "</button>";
+				text(g_toolTitleIds[i]) + "</button>";
 		std::string layout;
-		for (const auto& [part, title] : g_layout)
+		for (const auto& [part, id] : g_layout)
 			layout +=
-				std::string(R"(<button class="se-layout checked" layout=")") + part + R"(">)" + title + "</button>";
+				std::string(R"(<button class="se-layout checked" layout=")") + part + R"(">)" + text(id) + "</button>";
 		std::string info;
-		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{{"format", "Format"},
-				 {"length", "Length"}, {"selectionStart", "Selection Start"}, {"selectionEnd", "Selection End"},
-				 {"selectionLength", "Selection Length"}, {"zoom", "Zoom"}})
-			info += std::string(R"(<div class="info-field"><span class="info-label">)") + label +
-				R"(</span><span class="display" field=")" + field + R"("/></div>)";
+		for (const auto& [field, label] :
+			std::vector<std::pair<const char*, const char*>>{{"format", "sampleEditor.fieldFormat"},
+				{"length", "sampleEditor.fieldLength"}, {"selectionStart", "sampleEditor.fieldSelectionStart"},
+				{"selectionEnd", "sampleEditor.fieldSelectionEnd"},
+				{"selectionLength", "sampleEditor.fieldSelectionLength"}, {"zoom", "sampleEditor.fieldZoom"}})
+			info += std::string(R"(<div class="info-field"><span class="info-label">)") + text(label) +
+				R"(</span><span class="display" field=")" + field + R"(" data-i18n-user=""/></div>)";
 		std::string selects;
-		for (const auto& [select, title] : g_selects)
-			selects += std::string(R"(<button class="se-select" select=")") + select + R"(">)" + title + "</button>";
+		for (const auto& [select, id] : g_selects)
+			selects += std::string(R"(<button class="se-select" select=")") + select + R"(">)" + text(id) + "</button>";
 		std::string creates;
 		std::string processes;
-		for (const auto& [operation, title] : g_processes)
-			processes += std::string(R"(<menuitem process=")") + operation + R"(">)" + title + "</menuitem>";
-		for (const auto& [create, title] : g_creates)
-			creates += std::string(R"(<button class="se-create" create=")") + create + R"(">)" + title + "</button>";
-		const auto filter = [](const char* id, const char* label, const char* range)
+		for (const auto& [operation, id] : g_processes)
+			processes += std::string(R"(<menuitem process=")") + operation + R"(">)" + text(id) + "</menuitem>";
+		for (const auto& [create, id] : g_creates)
+			creates += std::string(R"(<button class="se-create" create=")") + create + R"(">)" + text(id) + "</button>";
+		const auto filter = [&text](const char* id, const char* label, const char* range)
 		{
-			return std::string(R"(<div class="se-filter"><span class="se-filter-label">)") + label +
+			return std::string(R"(<div class="se-filter"><span class="se-filter-label">)") + text(label) +
 				R"(</span><slider id=")" + id + R"(" )" + range + "/></div>";
 		};
 		std::string beatsMenu;
-		for (const auto& [value, label] : g_beats)
+		for (const auto& [value, id] : g_beats)
 			beatsMenu += std::string(R"(<menuitem type="toggle" beats=")") + value + '"' +
-				(std::string(value) == "off" ? " checked" : "") + ">" + label + "</menuitem>";
+				(std::string(value) == "off" ? " checked" : "") + ">" +
+				Rml::StringUtilities::EncodeRml(*id == '\0' ? std::string(value) : m_strings.text(id)) + "</menuitem>";
 		// The Hitpoints section (pp. 637-647), with the options of Convert Hitpoints to MIDI Notes (pp. 646-647).
-		const std::string hitpoints = R"(<div class="section-header">Hitpoints</div>)"
-									  R"(<button id="se-edit-hitpoints">Edit Hitpoints</button>)" +
-			filter("se-threshold", "Threshold", R"(min="-60" max="0" default="-60" step="0.5")") +
-			filter("se-intensity", "Intensity", R"(min="0" max="1" default="0" step="0.01")") +
-			filter("se-minimum-length", "Minimum Length", R"(min="0" max="1000" default="0" step="1")") +
-			R"(<div class="se-filter"><span class="se-filter-label">Beats</span>)" +
-			R"(<button id="se-beats" menu="se-beats-menu">Off</button></div>)" +
-			R"(<div class="se-filter off" id="se-beats-tolerance-row"><span class="se-filter-label">Tolerance</span>)" +
+		const std::string hitpoints =
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionHitpoints">Hitpoints</div>)"
+			R"(<button id="se-edit-hitpoints" data-i18n="sampleEditor.editHitpoints">Edit Hitpoints</button>)" +
+			filter("se-threshold", "sampleEditor.threshold", R"(min="-60" max="0" default="-60" step="0.5")") +
+			filter("se-intensity", "sampleEditor.intensity", R"(min="0" max="1" default="0" step="0.01")") +
+			filter("se-minimum-length", "sampleEditor.minimumLength", R"(min="0" max="1000" default="0" step="1")") +
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.beats">Beats</span>)" +
+			R"(<button id="se-beats" menu="se-beats-menu">)" + text("common.off") + R"(</button></div>)" +
+			R"(<div class="se-filter off" id="se-beats-tolerance-row">)"
+			R"(<span class="se-filter-label" data-i18n="sampleEditor.tolerance">Tolerance</span>)" +
 			R"(<slider id="se-beats-tolerance" min="1" max="50" default="25" step="1"/></div>)" +
-			R"(<button id="se-remove-hitpoints">Remove All</button><div class="section-header">Create</div>)" +
-			creates +
-			R"(<div class="se-midi-options off"><div class="section-header">Convert Hitpoints to MIDI Notes</div>)"
-			R"(<button class="se-velocity-mode checked" velocity-mode="dynamic">Dynamic Velocity</button>)"
-			R"(<button class="se-velocity-mode" velocity-mode="fixed">Fixed Velocity</button>)"
-			R"(<div class="se-filter"><span class="se-filter-label">Velocity</span><valuefield id="se-midi-velocity" )"
-			R"(min="1" max="127" default="100" value="100" step="1" decimals="0"/></div>)"
-			R"(<div class="se-filter"><span class="se-filter-label">Pitch</span><valuefield id="se-midi-pitch" )"
-			R"(min="0" max="127" default="36" value="36" step="1" decimals="0"/></div>)"
-			R"(<div class="se-filter"><span class="se-filter-label">Length</span><valuefield id="se-midi-length" )"
-			R"(min="1" max="64" default="1" value="1" step="1" decimals="0" unit="/16"/></div>)"
-			R"(<button class="se-destination" destination="track">First Selected Track</button>)"
-			R"(<button class="se-destination checked" destination="new">New MIDI Track</button>)"
-			R"(<button class="se-destination" destination="clipboard">Project Clipboard</button>)"
-			R"(<button id="se-midi-ok">OK</button><button id="se-midi-cancel">Cancel</button></div>)";
+			R"(<button id="se-remove-hitpoints" data-i18n="sampleEditor.removeAll">Remove All</button>)" +
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionCreate">Create</div>)" + creates +
+			R"(<div class="se-midi-options off">)"
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionMidiNotes">Convert Hitpoints to MIDI Notes</div>)"
+			R"(<button class="se-velocity-mode checked" velocity-mode="dynamic" )"
+			R"(data-i18n="sampleEditor.dynamicVelocity">Dynamic Velocity</button>)" +
+			R"(<button class="se-velocity-mode" velocity-mode="fixed" )"
+			R"(data-i18n="sampleEditor.fixedVelocity">Fixed Velocity</button>)" +
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.fieldVelocity">Velocity</span>)"
+			R"(<valuefield id="se-midi-velocity" min="1" max="127" default="100" value="100" step="1" decimals="0"/>)"
+			R"(</div>)" +
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.fieldPitch">Pitch</span>)"
+			R"(<valuefield id="se-midi-pitch" min="0" max="127" default="36" value="36" step="1" decimals="0"/></div>)" +
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.fieldLength">Length</span>)"
+			R"(<valuefield id="se-midi-length" min="1" max="64" default="1" value="1" step="1" decimals="0" unit="/16"/>)"
+			R"(</div>)" +
+			R"(<button class="se-destination" destination="track" )"
+			R"(data-i18n="sampleEditor.destinationTrack">First Selected Track</button>)" +
+			R"(<button class="se-destination checked" destination="new" )"
+			R"(data-i18n="sampleEditor.destinationNewTrack">New MIDI Track</button>)" +
+			R"(<button class="se-destination" destination="clipboard" )"
+			R"(data-i18n="sampleEditor.destinationClipboard">Project Clipboard</button>)" +
+			R"(<button id="se-midi-ok" data-i18n="common.ok">OK</button>)" +
+			R"(<button id="se-midi-cancel" data-i18n="common.cancel">Cancel</button></div>)";
 		// The Warp section and the Definition's Auto Adjust and audio tempo (pp. 616, 648-656).
 		const std::string warpSection =
-			R"(<div class="section-header">Warp</div><button id="se-musical">Musical Mode</button>)" +
-			std::string(R"(<div class="se-filter"><span class="se-filter-label">Audio Tempo</span>)") +
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionWarp">)"
+			R"(Warp</div><button id="se-musical" data-i18n="sampleEditor.musicalMode">Musical Mode</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.audioTempo">)"
+			R"(Audio Tempo</span>)"
 			R"(<valuefield id="se-audio-tempo" min="1" max="999" default="120" value="120" step="0.01" decimals="2"/>)"
-			R"(</div><button id="se-auto-adjust">Auto Adjust</button><button id="se-free-warp">Free Warp</button>)"
-			R"(<button id="se-warp-reset">Reset</button>)";
+			R"(</div><button id="se-auto-adjust" data-i18n="sampleEditor.autoAdjust">Auto Adjust</button>)"
+			R"(<button id="se-free-warp" data-i18n="warpMode.freeWarp">Free Warp</button>)"
+			R"(<button id="se-warp-reset" data-i18n="sampleEditor.reset">Reset</button>)";
 		// The Pitch section (pp. 659-689).
 		const std::string pitchSection =
-			R"(<div class="section-header">Pitch</div><button id="se-edit-pitch">Edit Pitch</button>)"
-			R"(<div class="se-filter"><span class="se-filter-label">Snap Mode</span>)"
-			R"(<button id="se-pitch-snap" menu="se-pitch-snap-menu">Absolute</button></div>)"
-			R"(<button id="se-pitch-quantize">Correct Pitch</button>)"
-			R"(<div class="se-filter"><span class="se-filter-label">Straighten Curve</span><valuefield )"
-			R"(id="se-pitch-straighten" min="0" max="100" default="0" value="0" step="1" decimals="0" unit="%"/></div>)"
-			R"(<button id="se-pitch-reset">Reset</button><button id="se-pitch-analyze">Reanalyze Audio</button>)";
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionPitch">)"
+			R"(Pitch</div><button id="se-edit-pitch" data-i18n="sampleEditor.editPitch">Edit Pitch</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.snapMode">)"
+			R"(Snap Mode</span><button id="se-pitch-snap" menu="se-pitch-snap-menu">)" +
+			text("sampleEditor.pitchAbsolute") +
+			R"(</button></div><button id="se-pitch-quantize" data-i18n="sampleEditor.correctPitch">)"
+			R"(Correct Pitch</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.straightenCurve">)"
+			R"(Straighten Curve</span>)"
+			R"(<valuefield id="se-pitch-straighten" min="0" max="100" default="0" value="0" step="1" )"
+			R"(decimals="0" unit="%"/></div>)"
+			R"(<button id="se-pitch-reset" menu="se-pitch-reset-menu" data-i18n="sampleEditor.reset">Reset</button>)"
+			R"(<button id="se-pitch-analyze" data-i18n="sampleEditor.reanalyze">Reanalyze Audio</button>)";
 		std::string pitchSnaps;
-		for (const auto& [value, label] : g_pitchSnaps)
+		for (const auto& [value, id] : g_pitchSnaps)
 			pitchSnaps += std::string(R"(<menuitem type="toggle" pitch-snap=")") + value + '"' +
-				(m_pitchSnap == value ? " checked" : "") + ">" + label + "</menuitem>";
+				(m_pitchSnap == value ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(m_strings.text(id)) +
+				"</menuitem>";
+		std::string pitchResets;
+		for (const auto& [value, id] : g_pitchResets)
+			pitchResets += std::string(R"(<menuitem pitch-reset=")") + value + R"(">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text(id)) + "</menuitem>";
 		// Auto-Scroll and the Preview section (p. 629).
 		const std::string preview =
-			R"(<button id="se-auto-scroll" title="Auto-Scroll">Auto-Scroll</button>)"
-			R"(<button id="se-audition" class="icon-only" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
-			R"(<button id="se-audition-loop" class="icon-only" title="Audition Loop">)"
-			R"(<svg class="icon" src="../icons/transport-loop.svg"/></button>)"
-			R"(<slider id="se-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)";
+			R"(<button id="se-auto-scroll" title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" )"
+			R"(data-i18n="toolbar.autoScroll">Auto-Scroll</button>)"
+			R"(<button id="se-audition" class="icon-only" title="Audition" data-i18n-title="editor.audition">)"
+			R"(<svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+			R"(<button id="se-audition-loop" class="icon-only" title="Audition Loop" )"
+			R"(data-i18n-title="editor.auditionLoop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
+			R"(<slider id="se-audition-volume" title="Audition Volume" data-i18n-title="editor.auditionVolume" )"
+			R"(min="-40" max="0" default="0" step="0.5" value="0"/>)";
 		root.SetInnerRML(R"(<div class="sample-editor empty"><div class="toolbar sample-editor-toolbar">)" + preview +
 			tools +
-			R"(<button id="se-zero-crossing">Snap to Zero Crossing</button>)"
-			R"(<button id="se-snap" command="edit.snap" title="Snap On/Off">Snap</button>)"
-			R"(<button id="se-show-grid" title="Show/Hide Grid">Grid</button>)"
-			R"(<button id="se-grid-type" menu="se-grid-type-menu" title="Grid Type">Bar</button>)"
-			R"(<button id="se-zoom-menu" menu="se-zoom-actions">Zoom</button>)"
+			R"(<button id="se-zero-crossing" data-i18n="toolbar.snapZeroCrossing">Snap to Zero Crossing</button>)"
+			R"(<button id="se-snap" command="edit.snap" title="Snap On/Off" data-i18n-title="toolbar.snap" )"
+			R"(data-i18n="toolbar.section.snap">Snap</button>)"
+			R"(<button id="se-show-grid" title="Show/Hide Grid" )"
+			R"(data-i18n-title="sampleEditor.showGridTip" data-i18n="snapType.grid">Grid</button>)"
+			R"(<button id="se-grid-type" menu="se-grid-type-menu" title="Grid Type" )"
+			R"(data-i18n-title="toolbar.gridType">)" +
+			text("gridType.bar") +
+			R"(</button>)"
+			R"(<button id="se-zoom-menu" menu="se-zoom-actions" data-i18n="menu.edit.zoom">Zoom</button>)"
 			R"(<div id="toolbar-quantize" class="toolbar-quantize"/><div class="spacer"/>)" +
 			layout + R"(</div><div class="info-line se-info">)" + info +
 			R"(</div><div class="se-overview"><waveform class="se-overview-wave"/><div class="se-overview-event"/>)"
 			R"(<div class="se-overview-selection"/><div class="se-overview-snap"/><div class="se-overview-view"/>)"
 			R"(<div class="se-overview-cursor off"/>)"
-			R"(</div><div class="se-body"><div class="se-inspector"><div class="section-header">Range</div>)" +
+			R"(</div><div class="se-body"><div class="se-inspector">)"
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionRange">Range</div>)" +
 			selects +
-			R"(<button id="se-set-locators">Set Locators to Selection Range</button>)"
-			R"(<button id="se-locate">Locate Selection</button><button id="se-loop">Loop Selection</button>)"
-			R"(<button id="se-create-sampler">Create Sampler Track</button>)"
-			R"(<div class="section-header">Process</div>)"
-			R"(<button id="se-basic-commands" menu="se-process-menu">Basic Commands</button>)"
-			R"(<button id="se-processes" menu="se-processes-menu">Processes</button>)"
+			R"(<button id="se-set-locators" data-i18n="sampleEditor.setLocators">Set Locators to Selection Range</button>)"
+			R"(<button id="se-locate" data-i18n="sampleEditor.locateSelection">Locate Selection</button>)"
+			R"(<button id="se-loop" data-i18n="sampleEditor.loopSelection">Loop Selection</button>)"
+			R"(<button id="se-create-sampler" data-i18n="sampleEditor.createSamplerTrack">Create Sampler Track</button>)"
+			R"(<div class="section-header" data-i18n="sampleEditor.sectionProcess">Process</div>)"
+			R"(<button id="se-basic-commands" menu="se-process-menu" )"
+			R"(data-i18n="sampleEditor.basicCommands">Basic Commands</button>)"
+			R"(<button id="se-processes" menu="se-processes-menu" )"
+			R"(data-i18n="sampleEditor.processes">Processes</button>)"
 			R"(<button audio-function="audio.detectSilence")"
-			R"( onclick="gnubase.ui.command{command='audio.detectSilence'}">Detect Silence</button>)"
+			R"( onclick="gnubase.ui.command{command='audio.detectSilence'}" )"
+			R"(data-i18n="sampleEditor.detectSilence">Detect Silence</button>)"
 			R"(<button audio-function="audio.spectrumAnalyzer")"
-			R"( onclick="gnubase.ui.command{command='audio.spectrumAnalyzer'}">Spectrum Analyzer</button>)"
+			R"( onclick="gnubase.ui.command{command='audio.spectrumAnalyzer'}" )"
+			R"(data-i18n="sampleEditor.spectrumAnalyzer">Spectrum Analyzer</button>)"
 			R"(<button audio-function="audio.statistics")"
-			R"( onclick="gnubase.ui.command{command='audio.statistics'}">Statistics</button>)"
+			R"( onclick="gnubase.ui.command{command='audio.statistics'}" )"
+			R"(data-i18n="sampleEditor.statistics">Statistics</button>)"
 			R"(<div id="se-process-message"/>)"
-			R"(<button id="se-range-region">Event or Range as Region</button><button id="se-flatten">Flatten</button>)" +
-			hitpoints + warpSection + pitchSection +
+			R"(<button id="se-range-region" data-i18n="sampleEditor.rangeAsRegion">)"
+			R"(Event or Range as Region</button>)" +
+			R"(<button id="se-flatten" data-i18n="sampleEditor.flatten">Flatten</button>)" + hitpoints + warpSection +
+			pitchSection +
 			R"(</div><div class="se-main"><div class="se-canvas"><div class="se-timeline">)"
-			R"(<button id="se-level-menu" menu="se-level-units">Level</button><ruler class="se-ruler"/>)"
+			R"(<button id="se-level-menu" menu="se-level-units" data-i18n="sampleEditor.level">Level</button>)"
+			R"(<ruler class="se-ruler"/>)"
 			R"(<div class="se-zoom-spacer"/></div>)"
-			R"(<div class="se-wave-area"><div class="se-level"/><div class="se-display">)"
+			R"(<div class="se-wave-area"><div class="se-level" data-i18n-user=""/><div class="se-display">)"
 			R"(<div class="se-grid"/><waveform class="se-wave"/>)"
 			R"(<div class="se-outside se-before"/><div class="se-outside se-after"/><div class="se-region-shown"/>)"
 			R"(<div class="se-selection"/><div class="se-hitpoints"/><div class="se-warp-markers"/>)"
@@ -354,47 +504,68 @@ namespace gnubase::ui
 			R"(<div class="se-scroll-controls"><slider id="se-scroll" min="0" max="1" default="0" step="0.01"/>)"
 			R"(<slider id="se-horizontal-zoom" min="0" max="1" default="0" step="0.01"/></div></div>)"
 			R"(<div class="se-regions"><div class="toolbar se-regions-toolbar">)"
-			R"(<button id="se-add-region">Add Region</button><button id="se-remove-region">Remove Region</button>)"
-			R"(<button id="se-select-region">Select Region</button><button id="se-play-region">Play Region</button>)"
+			R"(<button id="se-add-region" data-i18n="sampleEditor.addRegion">Add Region</button>)"
+			R"(<button id="se-remove-region" data-i18n="sampleEditor.removeRegion">Remove Region</button>)"
+			R"(<button id="se-select-region" data-i18n="sampleEditor.selectRegion">Select Region</button>)"
+			R"(<button id="se-play-region" data-i18n="sampleEditor.playRegion">Play Region</button>)"
 			R"(</div><div class="se-region-list"/></div>)"
 			R"(</div></div><menu id="se-process-menu">)" +
 			processes +
 			R"(</menu><menu id="se-processes-menu">)"
-			R"(<menuitem command="audio.processFadeIn">Fade In</menuitem>)"
-			R"(<menuitem command="audio.processFadeOut">Fade Out</menuitem>)"
-			R"(<menuitem command="audio.processGain">Gain</menuitem>)"
-			R"(<menuitem command="audio.processInvertPhase">Invert Phase</menuitem>)"
-			R"(<menuitem command="audio.processNormalize">Normalize</menuitem>)"
-			R"(<menuitem command="audio.processPitchShift">Pitch Shift</menuitem>)"
-			R"(<menuitem command="audio.processRemoveDcOffset">Remove DC Offset</menuitem>)"
-			R"(<menuitem command="audio.processResample">Resample</menuitem>)"
-			R"(<menuitem command="audio.processReverse">Reverse</menuitem>)"
-			R"(<menuitem command="audio.processSilence">Silence</menuitem>)"
-			R"(<menuitem command="audio.processStereoFlip">Stereo Flip</menuitem>)"
-			R"(<menuitem command="audio.processTimeStretch">Time Stretch</menuitem><menuseparator/>)"
-			R"(<menuitem command="window.offlineProcessing">Offline Processing...</menuitem>)"
-			R"(<menuitem command="audio.removeProcessing">Remove Processing</menuitem>)"
-			R"(<menuitem command="audio.makeProcessingPermanent">Make Processing Permanent</menuitem></menu>)"
-			R"(<menu id="se-level-units"><menuitem level-unit="percent">Percent</menuitem>)"
-			R"(<menuitem level-unit="db">dB</menuitem><menuitem id="se-half-axis">Show Half Level Axis</menuitem></menu>)"
+			R"(<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>)"
+			R"(<menuitem command="audio.processFadeOut" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>)"
+			R"(<menuitem command="audio.processGain" data-i18n="audioProcess.gain">Gain</menuitem>)"
+			R"(<menuitem command="audio.processInvertPhase" data-i18n="audioProcess.invertPhase">)"
+			R"(Invert Phase</menuitem>)"
+			R"(<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>)"
+			R"(<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">)"
+			R"(Pitch Shift</menuitem>)"
+			R"(<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">)"
+			R"(Remove DC Offset</menuitem>)"
+			R"(<menuitem command="audio.processResample" data-i18n="audioProcess.resample">Resample</menuitem>)"
+			R"(<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>)"
+			R"(<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>)"
+			R"(<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">)"
+			R"(Stereo Flip</menuitem>)"
+			R"(<menuitem command="audio.processTimeStretch" data-i18n="audioProcess.timeStretch">)"
+			R"(Time Stretch</menuitem><menuseparator/>)"
+			R"(<menuitem command="window.offlineProcessing" data-i18n="menu.audio.offlineProcessing">)"
+			R"(Offline Processing...</menuitem>)"
+			R"(<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">)"
+			R"(Remove Processing</menuitem>)"
+			R"(<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">)"
+			R"(Make Processing Permanent</menuitem></menu>)"
+			R"(<menu id="se-level-units">)"
+			R"(<menuitem level-unit="percent" data-i18n="sampleEditor.percent">Percent</menuitem>)"
+			R"(<menuitem level-unit="db" data-i18n="sampleEditor.decibels">dB</menuitem>)"
+			R"(<menuitem id="se-half-axis" data-i18n="sampleEditor.halfLevelAxis">Show Half Level Axis</menuitem></menu>)"
 			R"(<menu id="se-grid-type-menu"></menu>)"
-			R"(<menu id="se-zoom-actions"><menuitem zoom="in">Zoom In</menuitem>)"
-			R"(<menuitem zoom="out">Zoom Out</menuitem><menuitem zoom="full">Zoom Full</menuitem>)"
-			R"(<menuitem zoom="selection">Zoom to Selection</menuitem>)"
-			R"(<menuitem zoom="selectionHorizontal">Zoom to Selection (Horiz.)</menuitem>)"
-			R"(<menuitem zoom="event">Zoom to Event</menuitem>)"
-			R"(<menuitem zoom="inVertical">Zoom In Vertically</menuitem>)"
-			R"(<menuitem zoom="outVertical">Zoom Out Vertically</menuitem>)"
-			R"(<menuitem zoom="inWaveform">Zoom In On Waveform Vertically</menuitem>)"
-			R"(<menuitem zoom="outWaveform">Zoom Out Of Waveform Vertically</menuitem>)"
-			R"(<menuitem zoom="undo">Undo Zoom</menuitem><menuitem zoom="redo">Redo Zoom</menuitem></menu>)" +
+			R"(<menu id="se-zoom-actions">)"
+			R"(<menuitem zoom="in" data-i18n="menu.edit.zoomIn">Zoom In</menuitem>)"
+			R"(<menuitem zoom="out" data-i18n="menu.edit.zoomOut">Zoom Out</menuitem>)"
+			R"(<menuitem zoom="full" data-i18n="menu.edit.zoomFull">Zoom Full</menuitem>)"
+			R"(<menuitem zoom="selection" data-i18n="menu.edit.zoomToSelection">Zoom to Selection</menuitem>)"
+			R"(<menuitem zoom="selectionHorizontal" data-i18n="menu.edit.zoomToSelectionHorizontally">)"
+			R"(Zoom to Selection (Horiz.)</menuitem>)"
+			R"(<menuitem zoom="event" data-i18n="sampleEditor.zoomToEvent">Zoom to Event</menuitem>)"
+			R"(<menuitem zoom="inVertical" data-i18n="menu.edit.zoomInVertically">Zoom In Vertically</menuitem>)"
+			R"(<menuitem zoom="outVertical" data-i18n="menu.edit.zoomOutVertically">Zoom Out Vertically</menuitem>)"
+			R"(<menuitem zoom="inWaveform" data-i18n="sampleEditor.zoomInWaveform">)"
+			R"(Zoom In On Waveform Vertically</menuitem>)"
+			R"(<menuitem zoom="outWaveform" data-i18n="sampleEditor.zoomOutWaveform">)"
+			R"(Zoom Out Of Waveform Vertically</menuitem>)"
+			R"(<menuitem zoom="undo" data-i18n="menu.edit.undoZoom">Undo Zoom</menuitem>)"
+			R"(<menuitem zoom="redo" data-i18n="menu.edit.redoZoom">Redo Zoom</menuitem></menu>)" +
 			R"(<menu id="se-beats-menu">)" + beatsMenu + R"(</menu><menu id="se-pitch-snap-menu">)" + pitchSnaps +
-			R"(</menu></div>)");
+			R"(</menu><menu id="se-pitch-reset-menu">)" + pitchResets + R"(</menu></div>)");
+		// The markup's own text is in data-i18n and data-i18n-title attributes, which translate now that it is in
+		// place.
+		localize(root, m_strings);
 		std::vector<ToolboxItem> toolboxItems;
 		toolboxItems.reserve(g_tools.size());
 		for (size_t i = 0; i < g_tools.size(); ++i)
-			toolboxItems.push_back({g_tools[i].second, g_toolTitles[i], g_toolIcons[i],
-				std::string(g_toolIcons[i]).empty() ? std::string(g_toolTitles[i]) : std::string()});
+			toolboxItems.push_back({g_tools[i].second, m_strings.text(g_toolTitleIds[i]), g_toolIcons[i],
+				std::string(g_toolIcons[i]).empty() ? m_strings.text(g_toolTitleIds[i]) : std::string()});
 		if (Rml::Element* display = root.QuerySelector(".se-display"))
 			m_toolbox = std::make_unique<Toolbox>(m_binding, *display, "se-toolbox", "se-tool", toolboxItems,
 				[this](const std::string& name)
@@ -445,13 +616,12 @@ namespace gnubase::ui
 						return;
 					if (job.at("state") == "failed" && job.at("kind") == "clip.detectPitch")
 						setInner(message,
-							Rml::StringUtilities::EncodeRml(
-								"Pitch detection failed: " + job.at("error").get<std::string>()));
+							localizedRml(m_strings, "sampleEditor.pitchDetectionFailed",
+								{{"error", job.at("error").get<std::string>()}}));
 					else if (job.at("state") == "failed")
 						setInner(message,
-							Rml::StringUtilities::EncodeRml(
-								"Hitpoint detection failed: " + job.at("error").get<std::string>() +
-								". Remove All, then Edit Hitpoints, detects the hitpoints again."));
+							localizedRml(m_strings, "sampleEditor.hitpointDetectionFailed",
+								{{"error", job.at("error").get<std::string>()}}));
 					else if (job.at("state") == "done")
 						setInner(message, "");
 					return;
@@ -708,7 +878,11 @@ namespace gnubase::ui
 		{
 			m_sliceEnd = 0;
 			m_pitchSelection.clear();
+			m_pitchHandle.clear();
 			m_pitchEdge.clear();
+			m_pitchHandlePressX = 0.0;
+			m_pitchHandleValue = 0.0;
+			m_pitchHandleActive = false;
 			m_pitchSplitAt.reset();
 			m_pitchGlue.clear();
 			m_pitchControl = false;
@@ -1092,7 +1266,7 @@ namespace gnubase::ui
 			setValue(root->QuerySelector("#se-minimum-length"),
 				std::round(filter.at("minimumLength").get<double>() * 1000.0 / sampleRate()));
 			const std::string beats = filter.value("beats", "off");
-			setInner(root->QuerySelector("#se-beats"), Rml::StringUtilities::EncodeRml(beatLabel(beats)));
+			setInner(root->QuerySelector("#se-beats"), Rml::StringUtilities::EncodeRml(beatLabel(m_strings, beats)));
 			setClass(root->QuerySelector("#se-beats-tolerance-row"), "off", beats == "off");
 			setValue(root->QuerySelector("#se-beats-tolerance"), filter.value("beatsTolerance", 25.0));
 			Rml::ElementList beatItems;
@@ -1114,7 +1288,7 @@ namespace gnubase::ui
 		for (const Json& media : m_project.value("media", Json::array()))
 			if (media.at("id") == m_media && hasEvent())
 				format = std::to_string(std::lround(media.at("sampleRate").get<double>())) + " Hz, " +
-					channelsName(media.at("channels").get<int>());
+					channelsName(m_strings, media.at("channels").get<int>());
 		field("format", format);
 		field("length", hasEvent() ? std::to_string(m_length) : "");
 		const bool selection = m_selectionStart < m_selectionEnd;
@@ -1122,7 +1296,10 @@ namespace gnubase::ui
 		field("selectionEnd", selection ? std::to_string(m_selectionEnd) : "");
 		field("selectionLength", selection ? std::to_string(m_selectionEnd - m_selectionStart) : "");
 		const double samplesPerPixel = m_scale / dpRatio();
-		field("zoom", hasEvent() && m_scale > 0.0 ? Rml::CreateString("%.2f samples/pixel", samplesPerPixel) : "");
+		field("zoom",
+			hasEvent() && m_scale > 0.0 ? Rml::StringUtilities::EncodeRml(m_strings.text("sampleEditor.zoomValue",
+											  {{"value", Rml::CreateString("%.2f", samplesPerPixel)}}))
+										: std::string());
 		if (!hasEvent() || !(m_scale > 0.0))
 		{
 			renderGrid();
@@ -1273,7 +1450,7 @@ namespace gnubase::ui
 			std::string items;
 			for (const engine::GridType type : engine::gridTypes(snap.format))
 				items += std::string(R"(<menuitem grid-type=")") + engine::gridTypeName(type) + R"(">)" +
-					gridTypeText(type) + "</menuitem>";
+					Rml::StringUtilities::EncodeRml(m_strings.text(gridTypeMessageId(type))) + "</menuitem>";
 			menu->SetInnerRML(items);
 			m_gridMenuFormat = snap.format;
 		}
@@ -1286,7 +1463,8 @@ namespace gnubase::ui
 			else if (checked && !item->HasAttribute("checked"))
 				item->SetAttribute("checked", "");
 		}
-		setInner(root->QuerySelector("#se-grid-type"), gridTypeText(snap.grid()));
+		setInner(root->QuerySelector("#se-grid-type"),
+			Rml::StringUtilities::EncodeRml(m_strings.text(gridTypeMessageId(snap.grid()))));
 	}
 
 	// The grid in the waveform display (p. 630): a line at each grid line of the project's grid type that lies in
@@ -1510,13 +1688,17 @@ namespace gnubase::ui
 		render();
 	}
 
-	std::vector<engine::ClipPitchSegment> SampleEditor::pitchSegments() const
+	std::vector<engine::ClipPitchSegment> SampleEditor::clipPitchSegments() const
 	{
 		const Json* item = hasEvent() ? clip() : nullptr;
 		if (item == nullptr || !item->contains("pitchSegments"))
 			return {};
-		std::vector<engine::ClipPitchSegment> segments =
-			engine::pitchSegmentsFromJson(item->at("pitchSegments"), m_length);
+		return engine::pitchSegmentsFromJson(item->at("pitchSegments"), m_length);
+	}
+
+	std::vector<engine::ClipPitchSegment> SampleEditor::pitchSegments() const
+	{
+		std::vector<engine::ClipPitchSegment> segments = clipPitchSegments();
 		segments.erase(std::remove_if(segments.begin(), segments.end(), [this](const engine::ClipPitchSegment& segment)
 						   { return segment.end <= m_offset || segment.start >= m_offset + m_eventLength; }),
 			segments.end());
@@ -1566,6 +1748,10 @@ namespace gnubase::ui
 		{
 			m_pitchSnap = attribute(*item, "pitch-snap");
 		}
+		else if (const Rml::Element* resetItem = withAttribute(&target, "pitch-reset", m_root.get()))
+		{
+			sendPitch("clip.resetPitchSegments", {{"what", attribute(*resetItem, "pitch-reset")}});
+		}
 		else if (hasEvent() && id == "se-edit-pitch")
 		{
 			m_editPitch = !m_editPitch;
@@ -1581,10 +1767,6 @@ namespace gnubase::ui
 		else if (id == "se-pitch-quantize")
 		{
 			sendPitch("clip.quantizePitchSegments");
-		}
-		else if (id == "se-pitch-reset")
-		{
-			sendPitch("clip.resetPitchSegments");
 		}
 		else
 		{
@@ -1619,13 +1801,21 @@ namespace gnubase::ui
 		const Rml::Element* glue = withClass(&target, "se-pitch-glue", root);
 		const Rml::Element* split = withClass(&target, "se-pitch-split", root);
 		const Rml::Element* resize = withClass(&target, "se-pitch-resize", root);
+		const Rml::Element* tilt = withClass(&target, "se-pitch-tilt", root);
+		const Rml::Element* range = withClass(&target, "se-pitch-range", root);
+		const Rml::Element* anchor = withClass(&target, "se-pitch-anchor", root);
 		m_pitchSplitAt.reset();
 		m_pitchGlue.clear();
 		m_pitchControl = false;
 		m_pitchPendingStart.reset();
+		m_pitchHandle.clear();
+		m_pitchHandleActive = false;
+		m_pitchHandleValue = 0.0;
 		if (alt && resize != nullptr)
 		{
 			selectPitch(start);
+			m_pitchHandle = "resize";
+			m_pitchHandleActive = true;
 			m_pitchEdge = attribute(*resize, "edge");
 			m_pitchEdgeSegment = start;
 			for (const engine::ClipPitchSegment& each : pitchSegments())
@@ -1634,6 +1824,48 @@ namespace gnubase::ui
 			m_drag = Drag::Pitch;
 			renderPitch();
 			return true;
+		}
+		if (alt && anchor != nullptr && plain)
+		{
+			selectPitch(start);
+			sendPitch("clip.setPitchSegmentAnchor", {{"anchor", 0.5}});
+			renderPitch();
+			return true;
+		}
+		if (plain && (tilt != nullptr || (!alt && (resize != nullptr || range != nullptr || anchor != nullptr))))
+		{
+			m_pitchEdgeSegment = start;
+			m_pitchHandleActive = false;
+			m_pitchHandleStart = 0.0;
+			m_pitchHandlePressX = event.GetParameter<float>("mouse_x", 0.0F);
+			m_pitchHandleValue = 0.0;
+			if (resize != nullptr)
+			{
+				m_pitchHandle = "warp";
+				m_pitchEdge = attribute(*resize, "edge");
+				m_pitchHandleStart = frameAt(event);
+			}
+			else if (tilt != nullptr)
+			{
+				m_pitchHandle = alt ? "rotate" : "tilt";
+				m_pitchEdge = attribute(*tilt, "edge");
+				m_pitchHandleStart = event.GetParameter<float>("mouse_y", 0.0F);
+			}
+			else if (range != nullptr)
+			{
+				m_pitchHandle = "range";
+				m_pitchEdge = attribute(*range, "edge");
+				for (const engine::ClipPitchSegment& each : pitchSegments())
+					if (each.start == start)
+						m_pitchHandleValue = m_pitchEdge == "start" ? each.straightenFrom : each.straightenTo;
+			}
+			else
+			{
+				m_pitchHandle = "anchor";
+				for (const engine::ClipPitchSegment& each : pitchSegments())
+					if (each.start == start)
+						m_pitchHandleValue = each.anchor;
+			}
 		}
 		std::set<int64_t> clicked = {start};
 		if (modifier(event, "shift_key"))
@@ -1656,7 +1888,7 @@ namespace gnubase::ui
 			else
 				m_pitchGlue = attribute(*glue, "direction");
 		}
-		else if (plain && alt)
+		else if (plain && alt && m_pitchHandle.empty())
 		{
 			m_pitchSplitAt = std::llround(frameAt(event));
 		}
@@ -1734,12 +1966,65 @@ namespace gnubase::ui
 			m_binding.send("clip.deletePitchSegments", {{"clip", m_view.at("clip")}, {"segments", starts}});
 	}
 
+	// The segment's smart controls (pp. 667-668): tilt or rotate a corner, the anchor and straighten range along the
+	// upper edge, and warp or resize an end.
+	void SampleEditor::movePitchHandle(const Rml::Event& event)
+	{
+		Rml::Element* display = m_root->QuerySelector(".se-display");
+		if (display == nullptr || !(display->GetClientHeight() > 0.0F))
+			return;
+		if (m_pitchHandle == "resize")
+		{
+			resizePitch(event);
+			return;
+		}
+		const std::vector<engine::ClipPitchSegment> segments =
+			m_pitchHandle == "warp" ? clipPitchSegments() : pitchSegments();
+		const auto found = std::find_if(segments.begin(), segments.end(),
+			[this](const engine::ClipPitchSegment& segment) { return segment.start == m_pitchEdgeSegment; });
+		if (m_pitchHandle == "warp")
+		{
+			const double frames = std::round(frameAt(event) - m_pitchHandleStart);
+			const Json* item = clip();
+			m_pitchHandleValue = found != segments.end() && item != nullptr
+				? limitWarpFrames(segments, static_cast<size_t>(found - segments.begin()),
+					  item->value("warp", Json::object()), m_length, m_pitchEdge, frames)
+				: frames;
+		}
+		else if (m_pitchHandle == "tilt" || m_pitchHandle == "rotate")
+		{
+			const double up = m_pitchHandleStart - event.GetParameter<float>("mouse_y", 0.0F);
+			m_pitchHandleValue = up / display->GetClientHeight() * (m_pitchHigh - m_pitchLow);
+		}
+		else if (found != segments.end())
+		{
+			const auto span = static_cast<double>(found->end - found->start);
+			m_pitchHandleValue =
+				span > 0.0 ? std::clamp((frameAt(event) - static_cast<double>(found->start)) / span, 0.0, 1.0) : 0.0;
+		}
+		renderPitch();
+	}
+
 	// The modifier keys change the snap mode of the drag (p. 674).
 	void SampleEditor::movePitch(const Rml::Event& event)
 	{
-		if (!m_pitchEdge.empty())
+		if (!m_pitchHandle.empty())
 		{
-			resizePitch(event);
+			if (!m_pitchHandleActive)
+			{
+				const bool vertical = m_pitchHandle == "tilt" || m_pitchHandle == "rotate";
+				const double moved = vertical
+					? std::abs(event.GetParameter<float>("mouse_y", 0.0F) - m_pitchHandleStart) / dpRatio()
+					: std::abs(event.GetParameter<float>("mouse_x", 0.0F) - m_pitchHandlePressX) / dpRatio();
+				if (moved < g_dragThreshold)
+					return;
+				m_pitchHandleActive = true;
+				m_pitchClick.reset();
+				m_pitchSplitAt.reset();
+				m_pitchGlue.clear();
+				m_pitchControl = false;
+			}
+			movePitchHandle(event);
 			return;
 		}
 		Rml::Element* display = m_root->QuerySelector(".se-display");
@@ -1856,8 +2141,10 @@ namespace gnubase::ui
 				selected.insert(segment.start);
 			if (pending && segment.start == pending->second)
 				pendingFound = true;
-			lowest = std::min({lowest, segment.pitch, segment.pitch + segment.shift});
-			highest = std::max({highest, segment.pitch, segment.pitch + segment.shift});
+			const double playedStart = engine::playedPitch(segment, static_cast<double>(segment.start));
+			const double playedEnd = engine::playedPitch(segment, static_cast<double>(segment.end));
+			lowest = std::min({lowest, segment.pitch, segment.pitch + segment.shift, playedStart, playedEnd});
+			highest = std::max({highest, segment.pitch, segment.pitch + segment.shift, playedStart, playedEnd});
 		}
 		if (pendingFound)
 			m_pitchPendingStart.reset();
@@ -1893,7 +2180,10 @@ namespace gnubase::ui
 				R"("><span class="se-pitch-name text-small"/>)"
 				R"(<div class="se-pitch-resize" edge="start"/><div class="se-pitch-resize" edge="end"/>)"
 				R"(<div class="se-pitch-split"/>)"
-				R"(<div class="se-pitch-glue" direction="previous"/><div class="se-pitch-glue" direction="next"/></div>)";
+				R"(<div class="se-pitch-glue" direction="previous"/><div class="se-pitch-glue" direction="next"/>)"
+				R"(<div class="se-pitch-tilt" edge="start"/><div class="se-pitch-tilt" edge="end"/>)"
+				R"(<div class="se-pitch-range" edge="start"/><div class="se-pitch-range" edge="end"/>)"
+				R"(<div class="se-pitch-anchor"/></div>)";
 		if (rml != m_pitchRows)
 		{
 			shown->SetInnerRML(rml);
@@ -1906,26 +2196,79 @@ namespace gnubase::ui
 			const engine::ClipPitchSegment& segment = segments[i];
 			Rml::Element* element = shown->GetChild(static_cast<int>(i) + 1);
 			const bool chosen = selectedNow(segment);
+			engine::ClipPitchSegment preview = segment;
 			auto start = static_cast<double>(segment.start);
 			auto end = static_cast<double>(segment.end);
-			const bool resized = m_drag == Drag::Pitch && !m_pitchEdge.empty() && segment.start == m_pitchEdgeSegment;
+			const bool handleDrag = chosen && m_drag == Drag::Pitch && !m_pitchHandle.empty();
+			const bool resized = handleDrag && (m_pitchHandle == "resize" || m_pitchHandle == "warp") &&
+				segment.start == m_pitchEdgeSegment;
 			if (resized)
 			{
-				if (m_pitchEdge == "start")
-					start = m_dragged;
+				if (m_pitchHandle == "resize")
+				{
+					if (m_pitchEdge == "start")
+						start = m_dragged;
+					else
+						end = m_dragged;
+				}
+				else if (m_pitchEdge == "start")
+				{
+					start = std::clamp(start + m_pitchHandleValue, 0.0, end - 1.0);
+				}
 				else
-					end = m_dragged;
+				{
+					end = std::clamp(end + m_pitchHandleValue, start + 1.0, static_cast<double>(m_length));
+				}
+				preview.start = std::llround(start);
+				preview.end = std::llround(end);
+			}
+			if (handleDrag && m_pitchHandle == "tilt")
+			{
+				if (m_pitchEdge == "start")
+					preview.tiltStart = std::clamp(preview.tiltStart + m_pitchHandleValue, -24.0, 24.0);
+				else
+					preview.tiltEnd = std::clamp(preview.tiltEnd + m_pitchHandleValue, -24.0, 24.0);
+			}
+			else if (handleDrag && m_pitchHandle == "rotate")
+			{
+				const double anchor = std::clamp(preview.anchor, 0.0, 1.0);
+				if (m_pitchEdge == "start" && anchor > 1e-9)
+				{
+					preview.tiltStart = std::clamp(preview.tiltStart + m_pitchHandleValue, -24.0, 24.0);
+					preview.tiltEnd =
+						std::clamp(preview.tiltEnd - (m_pitchHandleValue * (1.0 - anchor) / anchor), -24.0, 24.0);
+				}
+				else if (m_pitchEdge == "end" && anchor < 1.0 - 1e-9)
+				{
+					preview.tiltEnd = std::clamp(preview.tiltEnd + m_pitchHandleValue, -24.0, 24.0);
+					preview.tiltStart =
+						std::clamp(preview.tiltStart - (m_pitchHandleValue * anchor / (1.0 - anchor)), -24.0, 24.0);
+				}
+			}
+			else if (handleDrag && m_pitchHandle == "anchor")
+			{
+				preview.anchor = m_pitchHandleValue;
+			}
+			else if (handleDrag && m_pitchHandle == "range")
+			{
+				if (m_pitchEdge == "start")
+					preview.straightenFrom = std::clamp(m_pitchHandleValue, 0.0, preview.straightenTo);
+				else
+					preview.straightenTo = std::clamp(m_pitchHandleValue, preview.straightenFrom, 1.0);
 			}
 			const bool dragged = chosen && m_drag == Drag::Pitch && m_pitchMoved != 0.0;
+			const bool previewed =
+				handleDrag && m_pitchHandle != "resize" && m_pitchHandle != "warp" && m_pitchHandleValue != 0.0;
 			double pitch = segment.pitch + segment.shift;
 			if (dragged)
 				pitch = engine::movedPitch(pitch, m_pitchMoved, m_pitchDragSnap);
+			const double pitchDelta = pitch - (segment.pitch + segment.shift);
 			setClass(element, "selected", chosen);
 			setClass(element, "dragged",
-				dragged ||
+				dragged || previewed ||
 					(resized &&
 						(start != static_cast<double>(segment.start) || end != static_cast<double>(segment.end))));
-			setClass(element, "edited", engine::edited(segment));
+			setClass(element, "edited", engine::edited(preview));
 			const double width = (end - start) / m_scale;
 			setClass(element, "narrow", width < g_leastPitchNameWidth);
 			element->SetProperty(Rml::PropertyId::Left, dp((start - m_start) / m_scale));
@@ -1936,12 +2279,20 @@ namespace gnubase::ui
 			const auto cents = std::lround((pitch - note) * 100.0);
 			setInner(element->GetFirstChild(),
 				engine::midi::pitchName(note) + (cents != 0 ? Rml::CreateString(" %+ld", cents) : ""));
+			const auto place = [element](const char* selector, double fraction)
+			{
+				if (Rml::Element* handle = element->QuerySelector(selector))
+					handle->SetProperty(Rml::PropertyId::Left, percent(std::clamp(fraction, 0.0, 1.0) * 100.0));
+			};
+			place(".se-pitch-range[edge=start]", preview.straightenFrom);
+			place(".se-pitch-range[edge=end]", preview.straightenTo);
+			place(".se-pitch-anchor", preview.anchor);
 			const auto count = static_cast<double>(std::max<size_t>(1, segment.curve.size() - 1));
 			for (size_t c = 0; c < segment.curve.size(); ++c)
 			{
 				CurvePoint point;
 				point.position = start + ((end - start) * static_cast<double>(c) / count);
-				const double played = pitch + (segment.curve[c] * (1.0 - segment.straighten) / 100.0);
+				const double played = engine::playedPitch(preview, point.position) + pitchDelta;
 				point.value = std::clamp((played - m_pitchLow) / range, 0.0, 1.0);
 				point.terminator = c + 1 == segment.curve.size();
 				points.push_back(point);
@@ -2013,7 +2364,7 @@ namespace gnubase::ui
 					const auto& [id, name, start, end] = rows.back();
 					rml.append(R"(<div class="se-region" region=")")
 						.append(id)
-						.append(R"("><span class="se-region-name" field="name">)")
+						.append(R"("><span class="se-region-name" field="name" data-i18n-user="">)")
 						.append(name)
 						.append(R"(</span><span class="se-region-start" field="start">)")
 						.append(start)
@@ -2533,7 +2884,8 @@ namespace gnubase::ui
 				const uint64_t track = firstSelectedMidiTrack();
 				if (track == 0)
 				{
-					setInner(root->QuerySelector("#se-process-message"), "Select a MIDI or instrument track first.");
+					setInner(root->QuerySelector("#se-process-message"),
+						Rml::StringUtilities::EncodeRml(m_strings.text("sampleEditor.selectMidiTrackFirst")));
 					return true;
 				}
 				parameters["track"] = track;
@@ -3061,36 +3413,106 @@ namespace gnubase::ui
 			return;
 		if (drag == Drag::Pitch)
 		{
-			if (!m_pitchEdge.empty())
+			if (!m_pitchHandle.empty() && std::exchange(m_pitchHandleActive, false))
 			{
+				const std::string handle = std::exchange(m_pitchHandle, std::string());
 				const std::string edge = std::exchange(m_pitchEdge, std::string());
 				const int64_t start = std::exchange(m_pitchEdgeSegment, int64_t{0});
-				const auto to = std::llround(std::exchange(m_dragged, 0.0));
-				for (const engine::ClipPitchSegment& segment : pitchSegments())
-					if (segment.start == start && to != (edge == "start" ? segment.start : segment.end))
-					{
-						if (edge == "start")
+				const double value = std::exchange(m_pitchHandleValue, 0.0);
+				if (handle == "resize")
+				{
+					const auto to = std::llround(std::exchange(m_dragged, 0.0));
+					for (const engine::ClipPitchSegment& segment : pitchSegments())
+						if (segment.start == start && to != (edge == "start" ? segment.start : segment.end))
 						{
-							if (m_pitchSelection.erase(start) != 0)
-								m_pitchSelection.insert(to);
-							m_pitchPendingStart = std::pair<int64_t, int64_t>{start, to};
-						}
-						m_binding.send("clip.resizePitchSegments",
-							{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {edge, to}},
-							[this, alive = std::weak_ptr<bool>(m_alive), to](const engine::Result& result)
+							if (edge == "start")
 							{
-								if (alive.expired() || result.ok() || !m_pitchPendingStart ||
-									m_pitchPendingStart->second != to)
-									return;
-								m_pitchSelection.erase(to);
-								m_pitchPendingStart.reset();
-								renderPitch();
+								if (m_pitchSelection.erase(start) != 0)
+									m_pitchSelection.insert(to);
+								m_pitchPendingStart = std::pair<int64_t, int64_t>{start, to};
+							}
+							m_binding.send("clip.resizePitchSegments",
+								{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {edge, to}},
+								[this, alive = std::weak_ptr<bool>(m_alive), to](const engine::Result& result)
+								{
+									if (alive.expired() || result.ok() || !m_pitchPendingStart ||
+										m_pitchPendingStart->second != to)
+										return;
+									m_pitchSelection.erase(to);
+									m_pitchPendingStart.reset();
+									renderPitch();
+								});
+							break;
+						}
+				}
+				else if (handle == "warp")
+				{
+					if (const auto frames = std::llround(value); frames != 0)
+					{
+						setInner(m_root->QuerySelector("#se-process-message"), "");
+						m_binding.send("clip.warpPitchSegments",
+							{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {"edge", edge},
+								{"frames", frames}},
+							[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+							{
+								if (!alive.expired() && !result.ok() && m_root)
+									setInner(m_root->QuerySelector("#se-process-message"),
+										Rml::StringUtilities::EncodeRml(result.error));
 							});
-						break;
 					}
+				}
+				else if (handle == "tilt")
+				{
+					if (value != 0.0)
+						sendPitch("clip.tiltPitchSegments", {{"edge", edge}, {"semitones", value}});
+				}
+				else if (handle == "rotate")
+				{
+					if (value != 0.0)
+						sendPitch("clip.rotatePitchSegments", {{"edge", edge}, {"semitones", value}});
+				}
+				else if (handle == "anchor")
+				{
+					const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+					const bool changes = std::any_of(segments.begin(), segments.end(),
+						[&](const engine::ClipPitchSegment& segment)
+						{
+							return (m_pitchSelection.empty() || m_pitchSelection.count(segment.start) != 0) &&
+								segment.anchor != value;
+						});
+					if (changes)
+						sendPitch("clip.setPitchSegmentAnchor", {{"anchor", value}});
+				}
+				else if (handle == "range")
+				{
+					Json commands = Json::array();
+					for (const engine::ClipPitchSegment& segment : pitchSegments())
+					{
+						if (!m_pitchSelection.empty() && m_pitchSelection.count(segment.start) == 0)
+							continue;
+						const double from =
+							edge == "start" ? std::clamp(value, 0.0, segment.straightenTo) : segment.straightenFrom;
+						const double to =
+							edge == "end" ? std::clamp(value, segment.straightenFrom, 1.0) : segment.straightenTo;
+						if (from == segment.straightenFrom && to == segment.straightenTo)
+							continue;
+						commands.push_back({{"command", "clip.straightenPitchSegments"},
+							{"parameters",
+								{{"clip", m_view.at("clip")}, {"segments", Json::array({segment.start})},
+									{"amount", segment.straighten * 100.0}, {"from", from}, {"to", to}}}});
+					}
+					if (!commands.empty())
+						m_binding.sendStep(
+							0, "straighten pitch", m_strings.text("undo.straightenPitch"), std::move(commands));
+				}
 				renderPitch();
 				return;
 			}
+			m_pitchHandle.clear();
+			m_pitchEdge.clear();
+			m_pitchHandlePressX = 0.0;
+			m_pitchHandleValue = 0.0;
+			m_pitchHandleStart = 0.0;
 			std::optional<std::set<int64_t>> clicked = std::exchange(m_pitchClick, std::nullopt);
 			const std::optional<int64_t> splitAt = std::exchange(m_pitchSplitAt, std::nullopt);
 			const std::string glue = std::exchange(m_pitchGlue, std::string());

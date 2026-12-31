@@ -2,7 +2,8 @@
 /* The Remote Control Editor window (resources/ui/remote-control-editor.rml, ui/remotecontroleditor.h,
    docs/features/remote-control-editor.md): the cells of a layout's page, each with its long label over the name of the
    parameter that its knob assigns, and the inspector's sections that edit the selected cell. Code puts .selected on
-   the cell that the inspector shows, which the themes color as a list item's. */
+   the cell that the inspector shows, which the themes color as a list item's, .dragging on the cell that a drag takes
+   and .drop-target on the cell that the drag would drop it on. */
 .remote-cell
 {
 	display: flex;
@@ -13,6 +14,11 @@
 	padding: 4dp;
 	border-width: 1dp;
 	overflow: hidden;
+}
+
+.remote-cell.dragging
+{
+	opacity: 0.4;
 }
 
 .remote-cell-label

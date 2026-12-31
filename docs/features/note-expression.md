@@ -42,6 +42,22 @@ can't overflow together (#1906); past the note's end is fine, as a note shortene
 there. A project whose file has points out of range loads with them clamped, as the notes' other values, their positions
 cut at the longest project's end, and without points of expressions it doesn't know.
 
+**A plugin's own expressions** (#1516). `plugin.noteExpressions` reports the note expressions a slot's plugin lists for
+a note input port and MIDI channel (port 0 and channel 0 by default), with their ids, names, short names, units,
+ranges, defaults, steps and flags (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)); entries with a broken
+id, range or default are left out, as the proxy leaves them out. A note's point may carry a plugin's own expression as
+its `type`, `plugin<id>` from `plugin::g_firstPluginExpression` (65536) on, such as `plugin65536`: `note.add`,
+`note.set`, `note.replaceExpression`, `project.get` and the project file take it, with its value in the plugin's unit,
+which only the plugin knows, so the engine doesn't clamp it. Playback sends it to the plugin as a note expression with
+that id, and a jump into a note chases it like the common expressions; the engine's MIDI output and MPE have no message
+for it. A note split, resized at its start or glued keeps it like the common expressions; at a glue join where the
+other note has no point of it, it gets no default, as vibrato and expression, because the plugin decides. GNUbase's
+entry of a DAWproject file keeps it; `project.xml` has no type for it and leaves it out. The key editor's expression
+lanes take it: its Parameter Selection lists the own expressions of the view's instruments with the plugin's names,
+and its overlay and expression editor use the plugin's range. `plugin.parameters` carries an instrument's own
+expressions to the document: the engine reads them when it reads the instrument's note names and announces them when
+they changed, so `audio.updatePlugins` never asks a plugin for them. The editor view lists them in `noteExpressions`.
+
 **In DAWproject files** (#1516). GNUbase's entry (`gnubase.json`) has every note's `expressions` as they are, and
 GNUbase's own files load from it. `project.xml` has them too, inside the `Note` elements, for other applications and
 for a file that another one changed, which loads from `project.xml` alone as for every other data
@@ -431,6 +447,12 @@ interpolation as written, a note without any and what is left out; loading with 
 change by another application; units, time units with a tempo change, ramps, points before the note's start, odd and
 missing values, hidden notes, a linear track, and the limit of what ramps add with its warning.
 
+`tests/noteexpression_tests.cpp` also checks `plugin.noteExpressions` with the test synth's common and own
+expressions, a note carrying a plugin's own expression through `note.add`, `note.replaceExpression`, the project
+file, a split and an unclamped load, and that a wrong plugin id or name is refused; `tests/keyeditor_ui_tests.cpp`
+checks the expression editor's overlay, Parameter Selection, label and draw range for a plugin instrument's own
+expression, `tests/expressionchase_tests.cpp` that a plugin's own expression plays and is chased by its id, and
+`tests/plugin_api_tests.cpp` the test synth's `NoteExpressions` extension.
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
@@ -461,10 +483,8 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 - The toolbar switch that records expression for a selected note from MIDI input (pp. 1303, 1308), the dialog that sets
   which MIDI messages record as expression (pp. 1314-1315), and a release phase for the notes recorded while the sustain
   pedal is held (p. 1305).
-- A plugin's own expressions in the engine and the UI: the wrapper lists them with their names and ranges
-  (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
-  `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
-  hosted plugins send, which their slot drops (#1516).
+- Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that hosted plugins send, which their
+  slot drops (#1516).
 - After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
   a MIDI expression of a note against a later event of the same message on another track that plays to its
   instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's

@@ -973,6 +973,8 @@ namespace gnubase::engine
 				require(knownAttribute(library, filter.at("attribute").get<std::string>()),
 					"there is no attribute " + filter.at("attribute").get<std::string>());
 			const LogicalFilter logical(library, parameters.value("logical", Json::array()));
+			// The Rating Filter (reference manual p. 781): the fewest stars a file has, 0 for any.
+			const int rating = parameters.value("rating", 0);
 			std::optional<Inside> inside;
 			if (const auto folder = parameters.find("folder"); folder != parameters.end())
 				inside.emplace(folderPath(folder->get<std::string>()));
@@ -994,6 +996,12 @@ namespace gnubase::engine
 				Json found = media(item.key(), type.c_str(), &item.value());
 				if (!text.matches(searchable(found)) || !logical.matches(found))
 					continue;
+				if (rating > 0)
+				{
+					const Json stars = attributeOf(found, "rating");
+					if (!stars.is_number() || stars.get<double>() < static_cast<double>(rating))
+						continue;
+				}
 				// An attribute's column shows what the other columns leave (p. 794), so that further values of its
 				// own can be chosen.
 				for (auto& [name, values] : counted)
@@ -1353,6 +1361,8 @@ namespace gnubase::engine
 		// An attribute's name, which a search can name and a filter column counts by: one of the library's or one the
 		// user defined (reference manual pp. 793-800), which mediaLibrary.get lists.
 		const Json attributeName = {{"type", "string"}, {"minLength", 1}, {"maxLength", 100}};
+		// The Rating Filter's stars (reference manual p. 781).
+		const Json ratingSchema = {{"type", "integer"}, {"minimum", 1}, {"maximum", 5}};
 		const Json favorite = object({{"name", text}, {"folder", text}}, {"name", "folder"});
 		const Json jobResult = object({{"job", Jobs::schema()}}, {"job"});
 
@@ -1451,6 +1461,99 @@ namespace gnubase::engine
 			});
 
 		engine.registerCommand(
+			{"mediaLibrary.deleteFiles", 1,
+				"Deletes media files from the disk for good, as Delete in the results list does (reference manual p. "
+				"779), and takes them out of the library with the attributes they were given. A file that the library "
+				"doesn't know goes too, and one that isn't there any more counts as deleted. Only the regular files of "
+				"the types that the library lists go: a folder stays, as does a file that the open project uses, which "
+				"would lose the project its audio. Emits mediaLibrary.changed whenever a file was deleted. Returns "
+				"deleted, the files that are gone, failed, those that couldn't be removed, and used, those among them "
+				"that the open project uses; both keep what the library has of them.",
+				object({{"files", {{"type", "array"}, {"items", path}, {"minItems", 1}}}}, {"files"}),
+				object({{"deleted", listOf(text)}, {"failed", listOf(text)}, {"used", listOf(text)}},
+					{"deleted", "failed", "used"}),
+				false},
+			[library, &project](CommandContext& context)
+			{
+				Json deleted = Json::array();
+				Json failed = Json::array();
+				Json used = Json::array();
+				const Paths paths(library->files());
+				// The files that the open project uses stay: the engine opens audio files so that they can be deleted
+				// while they play, so removing one takes the project's audio away for good. media.emptyTrash keeps
+				// them as well.
+				std::set<files::FileIdentity> inUse;
+				for (const std::string& path : project.usedFilePaths())
+					if (const auto identity = files::fileIdentity(fs::u8path(path)))
+						inUse.insert(*identity);
+				for (const Json& given : context.parameters().at("files"))
+				{
+					const std::string file = given.get<std::string>();
+					const fs::path path = fs::u8path(file);
+					std::error_code error;
+					if (!fs::exists(path, error))
+					{
+						if (error)
+						{
+							failed.push_back(file); // can't be looked at, e.g. in a folder without access
+							continue;
+						}
+						deleted.push_back(file); // gone already, as another program deleted it
+						continue;
+					}
+					const auto identity = files::fileIdentity(path);
+					if (!identity)
+					{
+						failed.push_back(file); // a folder, or one that can't be opened to see what it is
+						continue;
+					}
+					if (inUse.count(*identity) != 0)
+					{
+						failed.push_back(file);
+						used.push_back(file);
+						continue;
+					}
+					if (typeOf(path) == nullptr || !fs::is_regular_file(path, error))
+					{
+						failed.push_back(file); // not a media file of the types that the library lists
+						continue;
+					}
+					if (!fs::remove(path, error))
+					{
+						failed.push_back(file);
+						continue;
+					}
+					deleted.push_back(file);
+				}
+				std::set<std::string> gone;
+				for (const Json& file : deleted)
+				{
+					const std::string name = file.get<std::string>();
+					// The library's spelling of the path, which may differ in case (Windows).
+					for (const std::string& spelled : {paths.find(name), name})
+						if (library->files().contains(spelled))
+							gone.insert(spelled);
+				}
+				if (!gone.empty())
+				{
+					library->modify(g_files,
+						[&gone](const Json& before)
+						{
+							Json after = Json::object();
+							for (const auto& item : before.items())
+								if (gone.count(item.key()) == 0)
+									after[item.key()] = item.value();
+							return after;
+						});
+				}
+				// A file that the library didn't know leaves the results of a folder that it doesn't scan too, as the
+				// File Browser shows those files.
+				if (!deleted.empty())
+					context.emit(g_changed);
+				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}, {"used", std::move(used)}};
+			});
+
+		engine.registerCommand(
 			{"mediaLibrary.addFavorite", 1,
 				"Adds a favorite folder (Add Favorite, reference manual pp. 770-771), named name or else as the "
 				"folder, "
@@ -1544,7 +1647,8 @@ namespace gnubase::engine
 				"each of filters, one of the values of the attribute, which is one that mediaLibrary.get lists. "
 				"count names such attributes to count the values of (the Attribute Filter, pp. 793-794): counts has, "
 				"for each, the values found and how many files have them, regardless of a filter by the same "
-				"attribute. length is in seconds. A filter line of logical names the attributes it looks at, or the "
+				"attribute. rating is the Rating Filter (p. 781): files with at least as many stars, and files without "
+				"one fit none. length is in seconds. A filter line of logical names the attributes it looks at, or the "
 				"file's name and attributes without any, and an operator: contains and omits a text or a number, in "
 				"any case; matchesWords the words of it; equals the whole value, with the file's extension for its "
 				"name; "
@@ -1554,7 +1658,7 @@ namespace gnubase::engine
 				object({{"text", {{"type", "string"}, {"maxLength", 1000}}}, {"folder", path},
 					{"types", listOf(mediaTypesSchema())}, {"filters", listOf(filter)},
 					{"logical", {{"type", "array"}, {"items", condition}, {"maxItems", 7}}},
-					{"count", listOf(attributeName)}, {"limit", limit}}),
+					{"count", listOf(attributeName)}, {"rating", ratingSchema}, {"limit", limit}}),
 				object({{"files", listOf(mediaSchema())}, {"total", integer},
 						   {"counts", {{"type", "object"}, {"additionalProperties", listOf(countSchema)}}}},
 					{"files", "total", "counts"}),

@@ -45,19 +45,15 @@ namespace gnubase::engine
 	namespace
 	{
 		// An expression's bit in RenderNote::startsWith: tuning, pressure and brightness have MPE initial values.
-		uint8_t initialBit(plugin::NoteExpression type)
+		uint8_t initialBit(uint32_t type)
 		{
-			switch (type)
-			{
-			case plugin::NoteExpression::Tuning:
+			if (type == plugin::expressionId(plugin::NoteExpression::Tuning))
 				return 1;
-			case plugin::NoteExpression::Pressure:
+			if (type == plugin::expressionId(plugin::NoteExpression::Pressure))
 				return 2;
-			case plugin::NoteExpression::Brightness:
+			if (type == plugin::expressionId(plugin::NoteExpression::Brightness))
 				return 4;
-			default:
-				return 0;
-			}
+			return 0;
 		}
 
 		time::Samples toSamples(const Project& project, time::Position position)
@@ -659,8 +655,9 @@ namespace gnubase::engine
 				for (size_t i = 0; i < initial.size(); ++i)
 					if (!note.keySwitch && note.end > note.start &&
 						(expressed.at(note.channel % 16) & ~note.startsWith & (1U << i)) != 0)
-						expressions.push_back({note.start, note.pitch, note.channel, initial.at(i),
-							defaultExpression(initial.at(i)).value_or(0.0), note.output});
+						expressions.push_back(
+							{note.start, note.pitch, note.channel, plugin::expressionId(initial.at(i)),
+								defaultExpression(initial.at(i)).value_or(0.0), note.output});
 		}
 
 		// An audio part's event plays only within the part (#471): cut at its edges, where its fades play on up to the
@@ -2338,6 +2335,9 @@ namespace gnubase::engine
 			}
 			const Channel& sourceChannel = project.channels.at(render.id);
 			const std::array<Send, g_maxSends>& sends = sourceChannel.sends;
+			// A linked send's surround panner has its channel's speaker states, as it has its settings.
+			const SpeakerStates channelSpeakers =
+				render.panner == Panner::Surround ? sourceChannel.sections.speakers : SpeakerStates{};
 			for (size_t s = 0; s < sends.size() && render.format != ChannelFormat::None; ++s)
 			{
 				const auto bus = busIndex.find(sends[s].destination);
@@ -2355,7 +2355,7 @@ namespace gnubase::engine
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
 					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0, sends[s].surround,
-					sends[s].sideChainInput});
+					sends[s].linkPan ? channelSpeakers : sends[s].speakers, sends[s].sideChainInput});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -2368,7 +2368,8 @@ namespace gnubase::engine
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
 					send.preFader, send.pan,
-					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format), send.surround});
+					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format), send.surround,
+					send.speakers});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.

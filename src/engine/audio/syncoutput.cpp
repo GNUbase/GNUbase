@@ -243,6 +243,12 @@ namespace gnubase::engine
 		m_stopPhase = 0.0;
 	}
 
+	void SyncGenerator::silenceStop() noexcept
+	{
+		silence();
+		add(m_clock, 0, 0xFC); // Stop
+	}
+
 	void SyncGenerator::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 		double sampleRate, time::FrameRate rate, double startTime, const SyncOptions& options) noexcept
 	{
@@ -569,15 +575,7 @@ namespace gnubase::engine
 		const auto tracksBefore = m_settings.at("machineControl").at("tracks").get<size_t>();
 		m_settings = std::move(settings);
 		Config& config = m_config.writeBuffer();
-		config = Config{};
-		for (const Json& port : m_settings.at("midiClock").at("ports"))
-			config.clockSlots.at(config.clockCount++) = m_midi->outputSlot(port.get<std::string>());
-		for (const Json& port : m_settings.at("mtc").at("ports"))
-			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
-		config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
-		config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
-		config.options.clockFollowsPosition = m_settings.at("midiClock").at("followsProjectPosition").get<bool>();
-		config.options.mtcFollowsTime = m_settings.at("mtc").at("followsProjectTime").get<bool>();
+		readDestinations(m_settings, config);
 		const Json& sources = m_settings.at("sources");
 		if (sources.at("externalSync").get<bool>() && sources.at("timecode") != "internal")
 			config.follow = sources.at("timecode") == "mtc" ? Source::Mtc : Source::Ltc;
@@ -626,6 +624,47 @@ namespace gnubase::engine
 		}
 	}
 
+	void SyncOutput::readDestinations(const Json& settings, Config& config)
+	{
+		config = Config{};
+		for (const Json& port : settings.at("midiClock").at("ports"))
+			config.clockSlots.at(config.clockCount++) = m_midi->outputSlot(port.get<std::string>());
+		for (const Json& port : settings.at("mtc").at("ports"))
+			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
+		config.options.alwaysSendStart = settings.at("midiClock").at("alwaysSendStart").get<bool>();
+		config.options.clockInStop = settings.at("midiClock").at("sendInStop").get<bool>();
+		config.options.clockFollowsPosition = settings.at("midiClock").at("followsProjectPosition").get<bool>();
+		config.options.mtcFollowsTime = settings.at("mtc").at("followsProjectTime").get<bool>();
+	}
+
+	std::vector<std::string> SyncOutput::destinations() const
+	{
+		std::vector<std::string> ports;
+		for (const Json& port : m_settings.at("midiClock").at("ports"))
+			ports.push_back(port.get<std::string>());
+		for (const Json& port : m_settings.at("mtc").at("ports"))
+			ports.push_back(port.get<std::string>());
+		return ports;
+	}
+
+	void SyncOutput::applyForRender(const Json& setup)
+	{
+		std::string problem = validate(setup, settingsSchema());
+		if (problem.empty())
+			problem = portListedTwice(setup);
+		if (!problem.empty())
+		{
+			logging::warning("The render plays without the synchronization destinations: {}", problem);
+			return;
+		}
+		Json settings = changedBy(defaultSettings(), setup);
+		if (settings == m_settings)
+			return;
+		m_settings = std::move(settings);
+		readDestinations(m_settings, m_config.writeBuffer());
+		m_config.publish();
+	}
+
 	void SyncOutput::setAudioInputs(std::vector<std::string> names)
 	{
 		m_audioInputs = std::move(names);
@@ -661,6 +700,42 @@ namespace gnubase::engine
 			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		for (size_t i = 0; i < config.mtcCount; ++i)
 			midi.send(config.mtcSlots.at(i), m_generator.mtc(), time, deviceRate);
+	}
+
+	void SyncOutput::handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept
+	{
+		if (m_rendering)
+			return; // it keeps the ports that it took over until its Stop
+		m_rendering = true;
+		// No block of the live engine takes new settings over while the render plays, and none may have done since
+		// they came: take them over here, at the render's first block, as process does (#3334).
+		const Config previous = m_config.readBuffer();
+		m_config.update();
+		// A clock that ran until now stops on the ports it ran on: the render's Song Position Pointer positions a
+		// receiver only while it stands.
+		if (m_generator.clockRunning() && previous.clockCount != 0)
+		{
+			m_generator.silenceStop();
+			for (size_t i = 0; i < previous.clockCount; ++i)
+				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
+		}
+		m_generator.silence();
+		// The render drives the ports that the settings have now.
+		const Config& config = m_config.readBuffer();
+		m_renderClockCount = config.clockCount;
+		for (size_t i = 0; i < config.clockCount; ++i)
+			m_renderClock.at(i) = config.clockSlots.at(i);
+	}
+
+	void SyncOutput::stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept
+	{
+		if (!m_rendering)
+			return; // no render drove them
+		m_generator.silenceStop();
+		for (size_t i = 0; i < m_renderClockCount; ++i)
+			midi.send(m_renderClock.at(i), m_generator.clock(), time, deviceRate);
+		m_renderClockCount = 0;
+		m_rendering = false;
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels,

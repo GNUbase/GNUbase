@@ -375,6 +375,29 @@ TEST_CASE("searching the library by text, folder, type and attributes", "[integr
 		library.client.call("mediaLibrary.setAttributes", {{"files", {drums}}, {"attributes", {{"rating", 6}}}}).ok());
 }
 
+TEST_CASE("the rating filter leaves the files rated at least as many stars", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	const std::string drums = library.path("Drums 01.wav");
+	const std::string snare = library.path("Snare-Rim.wav");
+	const std::string bass = library.path(fs::path("deep") / "Bass.wav");
+	library.tag({drums, snare}, {{"rating", 4}});
+	library.tag({bass}, {{"rating", 2}});
+
+	// Bass.wav, Drums 01.wav, Groove.mid and Snare-Rim.wav; the MIDI file has no rating.
+	CHECK(library.names() == Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 1}}) == Names{"Bass.wav", "Drums 01.wav", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 3}}) == Names{"Drums 01.wav", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 5}}).empty());
+	// The other filters and the counts leave what it leaves, as the attribute filters do.
+	const Json found = run(library.client, "mediaLibrary.search", {{"rating", 2}, {"count", {"rating"}}});
+	CHECK(found.at("total") == 3);
+	CHECK(found.at("counts").at("rating") == Json::array({{{"value", 2}, {"count", 1}}, {{"value", 4}, {"count", 2}}}));
+	CHECK(library.names({{"rating", 2}, {"text", "drum"}}) == Names{"Drums 01.wav"});
+	CHECK(!library.client.call("mediaLibrary.search", {{"rating", 0}}).ok());
+}
+
 TEST_CASE("the logical filter compares attributes with its operators, and a file must fit every line", "[integration]")
 {
 	Library library;
@@ -726,3 +749,71 @@ TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, pre
 	CHECK(browsedType("Clip.mov") == "video");
 	CHECK(browsed.at("total") == 11); // notes.txt isn't one
 }
+
+TEST_CASE("the library deletes the files it is asked to, from the disk and from itself", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	library.tag({library.path("Drums 01.wav")}, {{"category", "Drums"}});
+	const std::string drums = library.path("Drums 01.wav");
+	// A file that another program deleted meanwhile, and a folder: the first is gone as it was asked, the folder can't
+	// be removed empty, so it stays and says so.
+	const std::string elsewhere = library.path("Elsewhere.wav");
+	const std::string folder = library.path("deep");
+	const Json deleted =
+		run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({drums, elsewhere, folder})}});
+	CHECK(deleted.at("deleted") == Json::array({drums, elsewhere}));
+	CHECK(deleted.at("failed") == Json::array({folder}));
+	CHECK(!fs::exists(fs::u8path(drums)));
+	CHECK(!fs::exists(fs::u8path(elsewhere)));
+	// The folder and what it holds stay, as does the rest of the library, without the file's attributes.
+	CHECK(fs::exists(library.loops / "deep" / "Bass.wav"));
+	CHECK(library.names() == Names{"Bass.wav", "Groove.mid", "Snare-Rim.wav"});
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 3);
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 0);
+	// A folder stays, empty or not, and so does a file of a type that the library doesn't list: the command deletes
+	// media files only, and says which ones it left.
+	const fs::path empty = library.loops / "empty";
+	fs::create_directories(empty);
+	const std::string notes = library.path("notes.txt");
+	const Json kept =
+		run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({empty.u8string(), notes})}});
+	CHECK(kept.at("deleted").empty());
+	CHECK(kept.at("failed") == Json::array({empty.u8string(), notes}));
+	CHECK(kept.at("used").empty());
+	CHECK(fs::is_directory(empty));
+	CHECK(fs::exists(fs::u8path(notes)));
+	// The command takes media files only, at least one of them.
+	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles").ok());
+	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles", {{"files", Json::array()}}).ok());
+}
+
+#ifndef _WIN32
+TEST_CASE("the media library keeps a file that it can't look at, with its attributes", "[integration]")
+{
+	// A folder without access hides the files in it from the check that says whether they are there: they are still
+	// there, so they don't count as deleted and keep what the library has of them.
+	Library library;
+	library.scan(library.loops);
+	const fs::path locked = library.loops / "locked";
+	writeAudio(locked / "Take.wav", 4800);
+	CHECK(library.scan(library.loops).at("added") == 1);
+	const std::string take = (locked / "Take.wav").u8string();
+	library.tag({take}, {{"category", "Takes"}});
+	fs::permissions(locked, fs::perms::none);
+	std::error_code error;
+	if (fs::exists(fs::u8path(take), error) || !error)
+	{
+		fs::permissions(locked, fs::perms::owner_all);
+		SKIP("the folder can be searched here anyway, e.g. by root");
+	}
+	const Json kept = run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({take})}});
+	fs::permissions(locked, fs::perms::owner_all); // before a check can end the test, so that the folder can go
+	CHECK(kept.at("deleted").empty());
+	CHECK(kept.at("failed") == Json::array({take}));
+	CHECK(kept.at("used").empty());
+	CHECK(fs::exists(fs::u8path(take)));
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 5);
+	CHECK(library.names({{"filters", {{{"attribute", "category"}, {"values", {"Takes"}}}}}}) == Names{"Take.wav"});
+}
+#endif
