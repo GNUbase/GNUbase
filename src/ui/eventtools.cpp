@@ -189,8 +189,11 @@ namespace gnubase::ui
 
 	void EventDisplay::colorClick(const std::vector<uint64_t>& events)
 	{
-		const uint64_t event = events.front();
-		const bool selected = std::includes(m_selection.begin(), m_selection.end(), events.begin(), events.end());
+		const std::vector<uint64_t> usable = withoutVideo(events);
+		if (usable.empty())
+			return;
+		const uint64_t event = usable.front();
+		const bool selected = std::includes(m_selection.begin(), m_selection.end(), usable.begin(), usable.end());
 		if (m_pressed == "alt" && m_project.is_object())
 		{
 			// The event's own color, or else its track's; a track with the default color has none to take.
@@ -213,14 +216,14 @@ namespace gnubase::ui
 		else if (m_pressed == "ctrl")
 		{
 			if (!selected)
-				select(events);
+				select(usable);
 			if (m_chooseColor)
 				m_chooseColor(m_lanes->GetAbsoluteLeft() + static_cast<float>(m_pressX * dpRatio()),
 					m_lanes->GetAbsoluteTop() + static_cast<float>(m_pressY * dpRatio()));
 		}
 		else if (const std::string color = toolColor(); !color.empty() && m_pressed.empty())
 		{
-			edit("event.set", {{"events", selected ? m_selection : events}, {"color", color}});
+			edit("event.set", {{"events", selected ? withoutVideo(m_selection) : usable}, {"color", color}});
 		}
 	}
 
@@ -544,7 +547,7 @@ namespace gnubase::ui
 					remember();
 					zoomAround(m_pressed == "alt" ? 2.0 : 0.5, pressTime, m_pressX);
 				}
-				else if (m_pressTool == Tool::Mute && onEvent)
+				else if (m_pressTool == Tool::Mute && onEvent && !pressed->video)
 				{
 					edit("event.set", {{"events", {pressed->id}}, {"mute", !pressed->mute}});
 				}
@@ -581,6 +584,7 @@ namespace gnubase::ui
 					touched.insert(touched.end(), part.events.begin(), part.events.end());
 			if (m_pressTool == Tool::Mute)
 			{
+				touched = withoutVideo(std::move(touched));
 				std::sort(touched.begin(), touched.end());
 				touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
 				if (!touched.empty())
@@ -775,8 +779,9 @@ namespace gnubase::ui
 			}
 			else if (m_pressTool == Tool::Glue)
 			{
-				// To the next event, or with Glue All Following Events to all that follow (reference manual p. 269).
-				if (later.empty())
+				// To the next event, or with Glue All Following Events to all that follow (reference manual p. 269);
+				// video events can't be glued (#198).
+				if (event.video || later.empty())
 					break;
 				std::vector<uint64_t> events = {event.id};
 				const size_t count = modifiers("glue.glueAllFollowing") ? later.size() : 1;

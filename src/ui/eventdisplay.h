@@ -794,6 +794,7 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
+			bool video = false;  // a video event (#198)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -987,6 +988,8 @@ namespace gnubase::ui
 		// tracks that a folded folder hides (m_hiddenEvents).
 		std::vector<const Shown*> selectable() const;
 		std::vector<const Shown*> selectedEvents() const; // those of them that are selected
+		// Those of the events that aren't video events, which can't be muted, colored, glued or grouped (#198).
+		std::vector<uint64_t> withoutVideo(std::vector<uint64_t> events) const;
 		// Folder parts (folderparts.cpp): the one at a point (dp in the event lanes); as an event of its start and end;
 		// a press of the object selection tool on one, whether there was one; what the click of another tool on the
 		// pressed one does; a double click, which opens the editors for its contents.

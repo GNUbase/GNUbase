@@ -1001,9 +1001,29 @@ namespace gnubase::ui
 			sideToCursor("edit.leftSelectionSideToCursor", true),
 			sideToCursor("edit.rightSelectionSideToCursor", false),
 			{"edit.mute",
-				splitsRangeOr(onRange("range.set", {{"mute", true}}), onSelection("event.set", {{"mute", true}}))},
+				[this, onRange]
+				{
+					if (m_rangeSplits && m_range && m_range->end > m_range->start)
+					{
+						onRange("range.set", {{"mute", true}})();
+						return;
+					}
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (!events.empty())
+						edit("event.set", {{"events", events}, {"mute", true}});
+				}},
 			{"edit.unmute",
-				splitsRangeOr(onRange("range.set", {{"mute", false}}), onSelection("event.set", {{"mute", false}}))},
+				[this, onRange]
+				{
+					if (m_rangeSplits && m_range && m_range->end > m_range->start)
+					{
+						onRange("range.set", {{"mute", false}})();
+						return;
+					}
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (!events.empty())
+						edit("event.set", {{"events", events}, {"mute", false}});
+				}},
 			// Invert Phase On/Off (reference manual pp. 276-277, #2178): one toggle, under the same preference as Mute,
 			// which takes the phase of the first audio event it reaches, as the info line shows it, and gives every
 			// event it reaches the other one.
@@ -1045,7 +1065,13 @@ namespace gnubase::ui
 			{"edit.unlock", onSelection("event.set", {{"lock", false}})},
 			{"edit.splitAtCursor", [this, split] { split(Json::array({m_cursorSample})); }},
 			{"edit.splitLoop", [this, split] { split(Json::array({m_left, m_right})); }},
-			{"edit.glue", onSelection("event.glue", Json::object())},
+			{"edit.glue",
+				[this]
+				{
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (events.size() > 1)
+						edit("event.glue", {{"events", events}});
+				}},
 			// With a selection range its contents, copied to its end, where the range goes (reference manual p. 291).
 			{"edit.duplicate",
 				[this]
@@ -1081,8 +1107,20 @@ namespace gnubase::ui
 				}},
 			{"edit.toRealCopy", onSelection("event.toRealCopy", Json::object())},
 			// Group and Ungroup (reference manual p. 274).
-			{"edit.group", onSelection("event.group", Json::object())},
-			{"edit.ungroup", onSelection("event.ungroup", Json::object())},
+			{"edit.group",
+				[this]
+				{
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (events.size() > 1)
+						edit("event.group", {{"events", events}});
+				}},
+			{"edit.ungroup",
+				[this]
+				{
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (!events.empty())
+						edit("event.ungroup", {{"events", events}});
+				}},
 			// Audio parts (reference manual p. 250): the selected audio events into a part, the selected audio parts
 			// back into events.
 			{"audio.eventsToPart",
@@ -1136,8 +1174,20 @@ namespace gnubase::ui
 			{"edit.moveEndToCursor", splitsRangeOr(rangeToCursor(true), selectionToCursor(true))},
 			{"edit.toSelectedTrack", toSelectedTrack()},
 			// Events to Front and Events to Back (reference manual p. 260).
-			{"edit.toFront", onSelection("event.toFront", Json::object())},
-			{"edit.toBack", onSelection("event.toBack", Json::object())},
+			{"edit.toFront",
+				[this]
+				{
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (!events.empty())
+						edit("event.toFront", {{"events", events}});
+				}},
+			{"edit.toBack",
+				[this]
+				{
+					const std::vector<uint64_t> events = withoutVideo(m_selection);
+					if (!events.empty())
+						edit("event.toBack", {{"events", events}});
+				}},
 			{"edit.nudgeContentsLeft", nudgeContents(-1)},
 			{"edit.nudgeContentsRight", nudgeContents(1)},
 			// The select submenu (reference manual pp. 254-255).
@@ -1209,7 +1259,7 @@ namespace gnubase::ui
 		std::set<uint64_t> tracks;
 		size_t found = 0;
 		if (m_project.is_object())
-			for (const char* kind : {"audioEvents", "audioParts", "midiParts"})
+			for (const char* kind : {"audioEvents", "audioParts", "midiParts", "videoEvents"})
 				for (const Json& item : m_project.at(kind))
 					if (std::binary_search(m_selection.begin(), m_selection.end(), item.at("id").get<uint64_t>()))
 					{
@@ -1280,7 +1330,7 @@ namespace gnubase::ui
 		if (action == "edit.cut" || action == "edit.copy")
 			return m_range ? m_range->end > m_range->start : !m_selection.empty() && projectHasFocus();
 		if (action == "edit.group")
-			return m_selection.size() > 1;
+			return withoutVideo(m_selection).size() > 1;
 		if (action == "edit.ungroup")
 			return std::any_of(
 				m_selection.begin(), m_selection.end(), [this](uint64_t id) { return m_grouped.count(id) != 0; });
@@ -1809,7 +1859,11 @@ namespace gnubase::ui
 			if (target < 0 || target >= static_cast<int64_t>(m_laneTracks.size()))
 				return 0;
 			const std::string& to = m_laneTypes[static_cast<size_t>(target)];
-			if (m_laneTypes[shown.lane] == "audio" ? to != "audio" : (to != "midi" && to != "instrument"))
+			const std::string& from = m_laneTypes[shown.lane];
+			const bool fits = from == "video" ? to == "video"
+				: from == "audio"             ? to == "audio"
+											  : (to == "midi" || to == "instrument");
+			if (!fits)
 				return 0;
 		}
 		return lanes;
@@ -2032,8 +2086,10 @@ namespace gnubase::ui
 				moveSelection({{"delta", 0}}, lanes, copy, shared);
 			return;
 		}
-		// Shuffle (reference manual p. 106): the selection trades places with the events it is dragged among.
-		if (m_snap.on && m_snap.type == engine::SnapType::Shuffle && !copy && lanes == 0)
+		// Shuffle (reference manual p. 106): the selection trades places with the events it is dragged among. Video
+		// events don't shuffle (#198).
+		if (m_snap.on && m_snap.type == engine::SnapType::Shuffle && !copy && lanes == 0 &&
+			withoutVideo(m_selection).size() == m_selection.size())
 		{
 			double start = 1e300;
 			for (const Shown* shown : selectedEvents())

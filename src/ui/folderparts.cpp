@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,19 @@ namespace gnubase::ui
 		std::vector<const Shown*> events = selectable();
 		events.erase(std::remove_if(events.begin(), events.end(), [this](const Shown* shown)
 						 { return !std::binary_search(m_selection.begin(), m_selection.end(), shown->id); }),
+			events.end());
+		return events;
+	}
+
+	std::vector<uint64_t> EventDisplay::withoutVideo(std::vector<uint64_t> events) const
+	{
+		std::set<uint64_t> videos;
+		for (const std::vector<Shown>* list : {&m_events, &m_hiddenEvents})
+			for (const Shown& shown : *list)
+				if (shown.video)
+					videos.insert(shown.id);
+		events.erase(
+			std::remove_if(events.begin(), events.end(), [&videos](uint64_t id) { return videos.count(id) != 0; }),
 			events.end());
 		return events;
 	}
@@ -136,11 +150,14 @@ namespace gnubase::ui
 			return;
 		if (m_pressTool == Tool::Mute)
 		{
-			// Unmutes a part whose events are all muted.
+			// Unmutes a part whose events are all muted. Video events can't be muted (#198).
+			const std::vector<uint64_t> muteable = withoutVideo(events);
+			if (muteable.empty())
+				return;
 			bool muted = true;
 			for (const Shown* shown : selectable())
-				muted = muted && (shown->mute || !std::binary_search(events.begin(), events.end(), shown->id));
-			edit("event.set", {{"events", events}, {"mute", !muted}});
+				muted = muted && (shown->mute || !std::binary_search(muteable.begin(), muteable.end(), shown->id));
+			edit("event.set", {{"events", muteable}, {"mute", !muted}});
 		}
 		else if (m_pressTool == Tool::Color)
 		{

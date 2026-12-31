@@ -5388,7 +5388,8 @@ namespace gnubase::engine
 			" With wholeGroups, the other events of their groups (event.group) too, as the project window edits them.";
 		addEdit(engine,
 			{"event.move", 1,
-				"Moves audio events and MIDI parts (events, by id) by delta project samples or by ticks, which are "
+				"Moves audio events, MIDI parts and video events (events, by id) by delta project samples or by "
+				"ticks, which are "
 				"exact on musical tracks, keeping their positions relative to each other, and onto track if given, or "
 				"each onto its own of tracks, which must be of their type. Locked events don't move." +
 					wholeGroups + " Those stay on their tracks. Returns the events.",
@@ -5400,7 +5401,8 @@ namespace gnubase::engine
 		copyParameters["shared"] = boolean();
 		addEdit(engine,
 			{"event.copy", 1,
-				"Copies audio events and MIDI parts, moved by delta project samples or by ticks and onto track as "
+				"Copies audio events, MIDI parts and video events, moved by delta project samples or by ticks and onto "
+				"track as "
 				"event.move moves them. Copies of audio events play the same clip; shared copies of MIDI parts share "
 				"their notes and controllers with the original, those of audio parts their events, so that editing "
 				"one edits all. Copies of several events of a group form a group of their own." +
@@ -5410,7 +5412,8 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.duplicate", 1,
-				"Duplicates audio events and MIDI parts count times (default 1, at most 1000; Edit > Repeat) "
+				"Duplicates audio events, MIDI parts and video events count times (default 1, at most 1000; Edit > "
+				"Repeat) "
 				"one after the other, from the end of the last one, keeping their positions relative to each other; "
 				"shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
 					wholeGroups + " Returns the copies.",
@@ -5422,7 +5425,8 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.fillLoop", 1,
 				"Fills the range from start to end (project samples, default the locators) with copies of audio "
-				"events and MIDI parts, one after the other on the grid of their length, cutting the last one at "
+				"events, MIDI parts and video events, one after the other on the grid of their length, cutting the "
+				"last one at "
 				"end. shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
 					wholeGroups + " Returns the copies.",
 				schema({{"events", events()}, {"start", integer()}, {"end", integer()}, {"shared", boolean()},
@@ -5439,9 +5443,12 @@ namespace gnubase::engine
 		resizeParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.resize", 1,
-				"Moves the start or the end (edge) of audio events and MIDI parts by delta project samples or by "
-				"ticks, within the clip and at least a sample frame or a tick long. normal sizing (the default) "
-				"reveals or hides content; moveContents moves the content with the edge. A MIDI part's notes and "
+				"Moves the start or the end (edge) of audio events, MIDI parts and video events by delta project "
+				"samples or by ticks, within the clip and at least a sample frame or a tick long. normal sizing (the "
+				"default) "
+				"reveals or hides content; moveContents moves the content with the edge; for a video event, trimming "
+				"the start advances or retreats its offset by whole frames, never before the video's first frame, and "
+				"timeStretch is refused. A MIDI part's notes and "
 				"controllers that end up before its start are hidden (hiddenNotes and hiddenControllers in "
 				"project.get, at negative positions): they don't play and nothing edits them until the part is sized "
 				"so that they start in it again; a pattern event's pattern stays in place "
@@ -5462,12 +5469,13 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.previewResize", 1,
 				"Tells what event.resize with the same parameters would make of the events, without changing them: "
-				"the audio events, audio parts (with their audio events) and MIDI parts as project.get lists them. "
-				"An event whose clip timeStretch would copy names the clip it plays now. The event display shows it "
-				"while an edge is dragged. Fails where event.resize would.",
+				"the audio events, audio parts (with their audio events), MIDI parts and video events as project.get "
+				"lists them. An event whose clip timeStretch would copy names the clip it plays now. The event display "
+				"shows it while an edge is dragged. Fails where event.resize would.",
 				schema(resizeParameters, {"events", "edge"}),
-				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
-					{"audioEvents", "audioParts", "midiParts"}),
+				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects},
+						   {"videoEvents", objects}},
+					{"audioEvents", "audioParts", "midiParts", "videoEvents"}),
 				true},
 			{}, [](Project& project, CommandContext& context) { return preview(project, context, resizeEvents); });
 
@@ -5476,8 +5484,9 @@ namespace gnubase::engine
 		slipParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.slip", 1,
-				"Slip Event Content: moves the content of audio events, audio parts and MIDI parts by delta project "
-				"samples or by ticks, later (above 0) or earlier, while they start and end where they do. An audio "
+				"Slip Event Content: moves the content of audio events, audio parts, MIDI parts and video events by "
+				"delta project samples or by ticks, later (above 0) or earlier, while they start and end where they "
+				"do; a video event's offset moves by whole frames, within the video. An audio "
 				"event's content stops where its clip starts or ends, so one that plays its whole clip doesn't change; "
 				"an audio part's events move, none before the project start; a MIDI part's notes, controllers and note "
 				"expression move, hidden while they lie before its start (event.resize), and a pattern event's "
@@ -5492,15 +5501,18 @@ namespace gnubase::engine
 				"Tells what event.slip with the same parameters would make of the events, without changing them, as "
 				"event.previewResize does for event.resize. Fails where event.slip would.",
 				schema(slipParameters, {"events"}),
-				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
-					{"audioEvents", "audioParts", "midiParts"}),
+				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects},
+						   {"videoEvents", objects}},
+					{"audioEvents", "audioParts", "midiParts", "videoEvents"}),
 				true},
 			{}, [](Project& project, CommandContext& context) { return preview(project, context, slipEvents); });
 
 		addEdit(engine,
 			{"event.split", 1,
-				"Splits audio events and MIDI parts at positions (project samples): events, or without it every "
-				"unlocked one that a position cuts. A MIDI part's notes stay in the part they start in, or with "
+				"Splits audio events, MIDI parts and video events at positions (project samples): events, or without "
+				"it every unlocked one that a position cuts; the piece of a video event after the split starts the "
+				"frames further into the video where the cut lies. A MIDI part's notes stay in the part they start in, "
+				"or with "
 				"splitNotes are cut in two, the rest with the expression from the cut on. With zeroCrossing, audio "
 				"events split at the nearest point within 50 ms "
 				"and inside the event where their audio crosses zero. The pieces of a pattern event continue its "
@@ -5518,7 +5530,8 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.glue", 1,
-				"Glues audio events and parts or MIDI parts of one track together. Audio events that continue each "
+				"Glues audio events and parts or MIDI parts of one track together; video events can't be glued. Audio "
+				"events that continue each "
 				"other in the same clip, as after a split, become one event; other audio events and audio parts "
 				"become one audio part from the first start to the last end, the first of the parts or a new one, "
 				"holding all their events. MIDI parts become the first of them, from the first start to the last "
@@ -5540,7 +5553,9 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.set", 1,
-				"Mutes or unmutes, locks or unlocks, colors and renames (name) audio events and parts. An audio "
+				"Mutes or unmutes, locks or unlocks, colors and renames (name) audio events and parts; video events "
+				"take "
+				"only lock (mute, name, color, lane and invertPhase are refused for them). An audio "
 				"event's name is its own, shown instead of its clip's; an empty one shows its clip's again. Muted "
 				"ones don't play; "
 				"locked ones can't be moved, resized, split, glued or removed by the event commands. color (#rrggbb) "
@@ -5609,14 +5624,17 @@ namespace gnubase::engine
 			"Comp", comp);
 
 		addEdit(engine,
-			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
+			{"event.remove", 1,
+				"Removes audio events, MIDI parts and video events. Locked ones can't be removed." + wholeGroups,
 				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
 			"Delete", removeCommand);
 
 		addEdit(engine,
 			{"event.get", 1,
 				"Tells where audio events and parts are, as the info line shows them: for each its kind (audio, "
-				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
+				"audioPart, midi or video), track, name (an audio event's clip's; a video event's media file's), "
+				"start, "
+				"end and length in project samples, "
 				"start and end "
 
 				"in ticks, mute, lock, lane, its shared copies' group (shared, 0: none), its group "
@@ -5719,12 +5737,12 @@ namespace gnubase::engine
 		Json cutParameters = withTime;
 		cutParameters["events"] = events();
 		const std::string named =
-			" With events (ids) instead of a range it takes those audio events and parts and MIDI "
-			"parts whole, as a range from the first one's start to the last one's end on their "
+			" With events (ids) instead of a range it takes those audio events and parts, MIDI parts and video events "
+			"whole, as a range from the first one's start to the last one's end on their "
 			"tracks would, but without the other events there and without automation.";
 		addEdit(engine,
 			{"range.split", 1,
-				"Splits the audio events and MIDI parts on " + range +
+				"Splits the audio events, MIDI parts and video events on " + range +
 					" at its edges; a range of no length splits at its start. Locked events stay whole; splitNotes "
 					"cuts notes across an edge in two, as event.split does. The piece of a MIDI part after a cut "
 					"starts with the value each controller curve (control change, poly pressure, pitch bend, channel "
@@ -5736,7 +5754,7 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"range.crop", 1,
-				"Crops the audio events and MIDI parts that cross an edge of " + range +
+				"Crops the audio events, MIDI parts and video events that cross an edge of " + range +
 					" to it, removing what lies outside; events entirely inside or outside it stay as they are, and "
 					"so do locked ones. splitNotes as in range.split. Returns the cropped events.",
 				schema(rangeParameters, {}), eventsResult(), false},
@@ -5758,7 +5776,8 @@ namespace gnubase::engine
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
 					"off (p. 1476). Those on locked tracks (track.set lock) stay as they are; a range that reaches "
-					"only such ones is refused. Returns the events it set.",
+					"only such ones is refused. Video events are left as they are and not split, since they can't be "
+					"muted or phase-inverted. Returns the events it set.",
 				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
@@ -5801,7 +5820,8 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"range.delete", 1,
 				"Deletes what lies in " + range +
-					": the audio events and MIDI parts in it, cut at its edges (splitNotes as in range.split), and the "
+					": the audio events, MIDI parts and video events in it, cut at its edges (splitNotes as in "
+					"range.split), and the "
 					"automation in it: its points, and the curve between two points that goes across it. The "
 					"automation outside keeps its curve: the value it arrives at the start with holds up to the end; "
 					"with virgin territory (automation.set) the range becomes a gap instead, the point at its start a "
@@ -5881,7 +5901,8 @@ namespace gnubase::engine
 		addControl(engine,
 			{"range.copy", 1,
 				"Copies " + range +
-					" to the range clipboard for range.paste: the audio events and MIDI parts in it, cut at its edges "
+					" to the range clipboard for range.paste: the audio events, MIDI parts and video events in it, cut "
+					"at its edges "
 					"(splitNotes as in range.split), and the automation in it with the curve's values at the edges. "
 					"Without start, end and tracks it is Global Copy: everything between the locators." +
 					named +
@@ -5982,7 +6003,8 @@ namespace gnubase::engine
 			return name + " (reference manual p. 269): deletes everything " + side +
 				" position (project samples, default the project cursor; for a selection range its " + edge +
 				") on tracks (ids, default every track and bus; a folder track with the tracks inside it, a bus with "
-				"its automation) as range.delete does: the audio events and MIDI parts there, those that cross the "
+				"its automation) as range.delete does: the audio events, MIDI parts and video events there, those that "
+				"cross the "
 				"position cut to what is left (splitNotes as in range.split), the automation, and the markers of the "
 				"marker tracks among the tracks. With events (ids) instead of tracks it takes only those audio events "
 				"and parts and MIDI parts, no automation and no markers. Locked events stay as they are. Returns the "
@@ -6010,7 +6032,8 @@ namespace gnubase::engine
 					"which must take the events moved there; a folded folder (trackLayout.set) counts as one track "
 					"there, and the range's tracks inside one go into the tracks inside the one they land on, in their "
 					"order. Cut at its edges (splitNotes as in range.split), what "
-					"lies in it moves by position minus start, in ticks on musical tracks, where what starts at start "
+					"lies in it moves by position minus start, in ticks on musical tracks (video events on video "
+					"tracks too), where what starts at start "
 					"lands at position exactly (of several, the first in ticks), at positionTicks on that tick, and "
 					"everything on musical tracks moves by the same ticks, keeping its distance from that on every "
 					"track. Give position or positionTicks. What moves keeps its id, but the cuts make new pieces: of "
