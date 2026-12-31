@@ -45,12 +45,10 @@ namespace gnubase::engine
 		struct Publication
 		{
 			int channels = 0;
-			bool afterReset = false;
 			std::array<float, g_maxMeterChannels> peak{};
 			std::array<float, g_maxMeterChannels> rms{};
-			std::array<float, g_maxMeterChannels> peakMax{};
-			std::array<float, g_maxMeterChannels> rmsMax{};
-			std::array<float, g_maxMeterChannels> blockPeak{};
+			std::array<float, g_maxMeterChannels> blockPeak{};   // the block's own peak
+			std::array<float, g_maxMeterChannels> blockRmsMax{}; // its highest RMS level
 		};
 
 		// Audio thread: measures a block of up to g_maxMeterChannels channels at the sample rate. With defer, the
@@ -58,8 +56,10 @@ namespace gnubase::engine
 		// ones, which publish applies when the block plays.
 		void process(const float* const* audio, int channels, uint32_t frames, double sampleRate,
 			MeterPublication* defer = nullptr) noexcept;
-		// Audio thread: publishes a block that was measured ahead, when its frames play.
+		// Audio thread: publishes a block that was measured ahead, when its frames play, keeping the maxima.
 		void publish(const Publication& publication) noexcept;
+		// Audio thread, while nothing measures: the chain restarts, so its windows start over.
+		void restart() noexcept;
 		// Not while the audio thread processes: the meter measures nothing of the next frames, as if they never came.
 		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
 
@@ -101,8 +101,9 @@ namespace gnubase::engine
 		std::array<float, g_maxMeterChannels> m_windowPeak{};
 		std::array<float, g_maxMeterChannels> m_lastPeak{};
 		std::array<float, g_maxMeterChannels> m_lastRms{};
-		std::array<float, g_maxMeterChannels> m_peakMax{};
-		std::array<float, g_maxMeterChannels> m_rmsMax{};
+		std::array<float, g_maxMeterChannels> m_blockRms{}; // the block's highest RMS level while measuring
+		std::array<float, g_maxMeterChannels> m_peakMax{};  // published
+		std::array<float, g_maxMeterChannels> m_rmsMax{};   // published
 		uint32_t m_windowFrames = 0;
 		uint32_t m_windowLength = 4800; // 100 ms
 		uint32_t m_resetsSeen = 0;
@@ -157,6 +158,8 @@ namespace gnubase::engine
 			MeterPublication* defer = nullptr) noexcept;
 		// Audio thread: publishes a block that was measured ahead, when its frames play.
 		void publish(const Publication& publication) noexcept;
+		// Audio thread, while nothing measures: the chain restarts, so its window starts over.
+		void restart() noexcept;
 
 		// Any thread: the strongest reductions of the last 100 ms.
 		ReductionReading read() const noexcept;

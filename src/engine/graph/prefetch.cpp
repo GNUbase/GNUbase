@@ -31,8 +31,8 @@ namespace gnubase::engine::graph
 	{
 	}
 
-	PrefetchChain::PrefetchChain(int channelCount, uint32_t frames, uint32_t meterBlocks)
-		: main(channelCount, frames), events(2 * g_maxEventsPerBlock), meters(meterBlocks)
+	PrefetchChain::PrefetchChain(int channelCount, uint32_t frames)
+		: main(channelCount, frames), events(2 * g_maxEventsPerBlock)
 	{
 	}
 

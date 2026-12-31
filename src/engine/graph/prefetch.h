@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "engine/audio/meters.h"
 #include "engine/graph/events.h"
 #include "engine/graph/processor.h"
 #include "platform/rt/workerpool.h"
@@ -18,6 +17,11 @@
 // Anticipative processing in real time (#1866, docs/features/prefetch.md): threads of their own process the insert
 // chains that no live input reaches ahead of the device, in the device's own blocks, and the graph plays them back from
 // rings. Whatever isn't there in time is processed in the device's block, as without prefetching.
+namespace gnubase::engine
+{
+	struct MeterPublication;
+}
+
 namespace gnubase::engine::graph
 {
 	class CompiledGraph;
@@ -36,12 +40,21 @@ namespace gnubase::engine::graph
 	};
 
 	// The meters of a channel or bus whose chain runs ahead (#3209): what a block measured ahead is published when
-	// the block plays, so meters show what is heard rather than what is rendered.
+	// the block plays, so meters show what is heard rather than what is rendered. The sink owns those measurements,
+	// as the audio engine does; the graph only knows their slots.
 	class MeterSink
 	{
 	public:
 		virtual ~MeterSink() = default;
-		virtual void publishMeters(const MeterPublication& publication) noexcept = 0;
+		// Prefetch thread: the publication that a block starting at frame measures into, in slot.
+		virtual MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept = 0;
+		// Prefetch thread: the slot's publication is complete.
+		virtual void endMeters(uint64_t slot) noexcept = 0;
+		// Audio thread: publishes, in order, what measured ahead whose frames start before end.
+		virtual void publishMeters(uint64_t end) noexcept = 0;
+		// Audio thread, while nothing measures: the chain restarts, so what ran ahead is dropped and the meters'
+		// windows start over.
+		virtual void restartMeters() noexcept = 0;
 	};
 
 	// What one chain has processed ahead: its main output, its events and its state, by stream frame. The engine keeps
@@ -49,7 +62,7 @@ namespace gnubase::engine::graph
 	// restarts it holds claimed meanwhile; the audio thread's side reads the frames below head without it.
 	struct PrefetchChain
 	{
-		PrefetchChain(int channelCount, uint32_t frames, uint32_t meterBlocks = 0);
+		PrefetchChain(int channelCount, uint32_t frames);
 
 		struct Event
 		{
@@ -57,26 +70,15 @@ namespace gnubase::engine::graph
 			ProcessEvent event;
 			bool instrument = false; // from the chain's instrumentMade, not its made
 		};
-		struct MeterEntry
-		{
-			uint64_t frame = 0;
-			MeterPublication publication;
-		};
 
 		PrefetchRing main;
 		std::vector<Event> events; // a ring too
-		// Meter measurements of the blocks processed ahead (#3209), a ring too: the prefetch thread fills an entry and
-		// advances metersHead, and the live side publishes the entries of the frames that play and advances
-		// metersTail.
-		std::vector<MeterEntry> meters;
 		std::atomic<bool> claimed{false};
 		std::atomic<uint64_t> head{0};     // the stream frame after the last one processed
 		std::atomic<uint64_t> epoch{0};    // PrefetchStream::epoch() that its frames are for
 		std::atomic<int64_t> position{-1}; // the project position after the last one, or -1 while playback stood
 		std::atomic<uint64_t> eventsHead{0};
 		std::atomic<uint64_t> eventsTail{0};
-		std::atomic<uint64_t> metersHead{0};
-		std::atomic<uint64_t> metersTail{0};
 	};
 
 	// One of a chain's outputs: a node of the chain and the ring its frames go to, for the live side or a chain that

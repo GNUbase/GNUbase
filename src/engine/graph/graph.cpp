@@ -1850,6 +1850,11 @@ namespace gnubase::engine::graph
 		chain.claimed = false;
 		chain.restarts = false;
 		chain.silent = false;
+		const auto publishMeters = [&]
+		{
+			if (chain.desc.meters != nullptr)
+				chain.desc.meters->publishMeters(next + frames);
+		};
 		const auto ready = [&]
 		{
 			return link.epoch.load(std::memory_order_acquire) == epoch &&
@@ -1858,6 +1863,7 @@ namespace gnubase::engine::graph
 		if (ready())
 		{
 			chain.resetOnRestart = false;
+			publishMeters();
 			return;
 		}
 		// A prefetch thread may be processing these very frames: it is done sooner than this block's side would be if
@@ -1868,6 +1874,7 @@ namespace gnubase::engine::graph
 			if (ready())
 			{
 				chain.resetOnRestart = false;
+				publishMeters();
 				return;
 			}
 			if (m_stream->waitedTooLong(start, frames / m_sampleRate))
@@ -1887,8 +1894,8 @@ namespace gnubase::engine::graph
 			chain.frames = frames;
 			chain.transport = transport;
 			// What ran ahead measured for frames of another timeline, which won't play.
-			if (!link.meters.empty())
-				link.metersTail.store(link.metersHead.load(std::memory_order_acquire), std::memory_order_release);
+			if (chain.desc.meters != nullptr)
+				chain.desc.meters->restartMeters();
 			const uint64_t ahead = head > next ? head - next : 0;
 			const auto longest = static_cast<uint64_t>(m_sampleRate * g_restartFade);
 			chain.fade = static_cast<uint32_t>(std::min({ahead, uint64_t{frames}, longest}));
@@ -1900,11 +1907,15 @@ namespace gnubase::engine::graph
 		}
 		chain.resetOnRestart = false;
 		if (head >= next + frames)
+		{
+			publishMeters();
 			return; // it was done meanwhile
+		}
 		const auto ahead = static_cast<uint32_t>(head - next);
 		chain.ahead = ahead;
 		chain.frames = frames - ahead;
 		chain.transport = ahead > 0 ? m_stream->partOf(transport, ahead, chain.segments) : transport;
+		publishMeters();
 	}
 
 	void CompiledGraph::endChain(Chain& chain, uint32_t frames) const noexcept
@@ -1989,23 +2000,6 @@ namespace gnubase::engine::graph
 			}
 		}
 		link.eventsTail.store(read, std::memory_order_release);
-		if (link.meters.empty())
-			return;
-		// Publish the meters of blocks that ran ahead when their frames play; entries of frames that already went by
-		// are from a block that played silence or went elsewhere.
-		uint64_t meterRead = link.metersTail.load(std::memory_order_relaxed);
-		const uint64_t meterWritten = link.metersHead.load(std::memory_order_acquire);
-		const bool publish = chain.frames == 0 && chain.desc.meters != nullptr;
-		while (meterRead < meterWritten)
-		{
-			const PrefetchChain::MeterEntry& entry = link.meters[static_cast<size_t>(meterRead % link.meters.size())];
-			if (entry.frame > chain.next)
-				break;
-			if (publish && entry.frame == chain.next)
-				chain.desc.meters->publishMeters(entry.publication);
-			++meterRead;
-		}
-		link.metersTail.store(meterRead, std::memory_order_release);
 	}
 
 	void CompiledGraph::pushEvents(const Chain& chain, uint64_t head) noexcept
@@ -2089,17 +2083,11 @@ namespace gnubase::engine::graph
 			if (still)
 			{
 				const uint64_t head = link.head.load(std::memory_order_relaxed);
+				MeterSink* const sink = furthest->desc.meters.get();
 				MeterPublication* meters = nullptr;
-				uint64_t meterWrite = 0;
-				if (!link.meters.empty())
-				{
-					meterWrite = link.metersHead.load(std::memory_order_relaxed);
-					PrefetchChain::MeterEntry& entry =
-						link.meters[static_cast<size_t>(meterWrite % link.meters.size())];
-					entry.frame = head;
-					entry.publication = MeterPublication{};
-					meters = &entry.publication;
-				}
+				uint64_t meterSlot = 0;
+				if (sink != nullptr)
+					meters = sink->beginMeters(head, meterSlot);
 				TransportSegment segment;
 				const TransportBlock transport = m_stream->transportAt(head, frames, segment);
 				for (const int node : furthest->desc.nodes)
@@ -2120,8 +2108,8 @@ namespace gnubase::engine::graph
 				}
 				pushEvents(*furthest, head);
 				link.position.store(positionAfter(transport), std::memory_order_release);
-				if (meters != nullptr)
-					link.metersHead.store(meterWrite + 1, std::memory_order_release);
+				if (sink != nullptr)
+					sink->endMeters(meterSlot);
 				link.head.store(head + frames, std::memory_order_release);
 			}
 			link.claimed.store(false, std::memory_order_release);
