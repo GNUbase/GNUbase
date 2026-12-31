@@ -133,7 +133,8 @@ namespace gnubase::ui
 		m_ruler = std::make_unique<EditorRuler>(m_binding, *row, "key-ruler-format-menu" + m_menuSuffix,
 			EditorRuler::Handlers{[this](double ticks) { return snapToProject(ticks); },
 				[this](double ticks, double fraction, double length) { showRange(ticks, fraction, length); },
-				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); }});
+				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); },
+				[this](bool start, int64_t ticks) { setView({{start ? "trackLoopStart" : "trackLoopEnd", ticks}}); }});
 		localize(*row, m_strings);
 		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
 		flags->SetClassNames("part-border-flags");
@@ -146,6 +147,8 @@ namespace gnubase::ui
 		if (!m_ruler)
 			return;
 		m_ruler->show(editorTimeFormat(m_view, m_project), m_time);
+		m_ruler->showTrackLoop(m_view.value("trackLoop", false), m_view.value("trackLoopStart", int64_t{0}),
+			m_view.value("trackLoopEnd", int64_t{0}));
 		showRulerMenu();
 	}
 

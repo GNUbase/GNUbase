@@ -166,6 +166,13 @@
 	pointer-events: none;
 }
 
+/* The independent track loop takes the ruler's upper half where the locators lie: it hides them and shows its own bar
+   there (p. 1142, midieditor.rcss). */
+.ruler-locators.track-loop
+{
+	display: none;
+}
+
 .ruler-locator-range, .ruler-locator
 {
 	position: absolute;

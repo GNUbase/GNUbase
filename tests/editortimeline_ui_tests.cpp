@@ -782,6 +782,84 @@ TEST_CASE("a press in the ruler's upper half that moves less than 3 dp is a clic
 	CHECK(f.locatorsAt(2, 4));
 }
 
+TEST_CASE("the independent track loop shows in the key and drum editors' ruler, and its clicks set it", "[ui]")
+{
+	// #719, reference manual pp. 1142, 1230: the loop in a color of its own in the ruler, which hides the project's
+	// locators, Ctrl (Cmd) and a click setting its start and Alt (Opt) and a click its end.
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	using Range = std::pair<int64_t, int64_t>;
+	const auto loop = [&]
+	{
+		const Json view = f.app.call("editor.get", {{"editor", "window"}});
+		return Range{view.at("trackLoopStart").get<int64_t>(), view.at("trackLoopEnd").get<int64_t>()};
+	};
+	const auto shows = [&](const std::string& selector)
+	{ return f.elements(selector).at(0).at("visible").get<bool>(); };
+	// Whether the bar spans the quarters from and to of the part, which starts at the project start, as far as they lie
+	// in the stretch the ruler shows.
+	const auto spans = [&](double from, double to)
+	{
+		const auto [first, last] = f.shown();
+		const double quarter = f.number(".key-editor-grid", "width") * g_quarter / (last - first);
+		const double left = f.number(".key-editor-grid", "x");
+		return f.has(".ruler-track-loop", "shown") &&
+			std::abs(f.number(".ruler-track-loop", "x") - left - ((from - (first / g_quarter)) * quarter)) <= 1.5 &&
+			std::abs(f.number(".ruler-track-loop", "width") - ((to - from) * quarter)) <= 1.5;
+	};
+	const auto transport = [&](const char* side) { return f.transport().at(side).get<int64_t>(); };
+
+	// The loop is off: the ruler has no bar, and its upper half shows the project's locators.
+	f.locators(2 * g_beatSamples, 4 * g_beatSamples);
+	REQUIRE(f.locatorsAt(2, 4));
+	CHECK(f.elements(".ruler-track-loop").size() == 1);
+	CHECK(!f.has(".ruler-track-loop", "shown"));
+	CHECK(shows(".ruler-locator-range"));
+	f.snapOn();
+
+	// Turned on without a range, the loop takes the active part's: the bar spans the stretch shown, and the project's
+	// locators make way for it (p. 1142).
+	f.app.call("editor.set", {{"editor", "window"}, {"trackLoop", true}});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{0, 2 * g_bar}; }));
+	REQUIRE(f.app.waitUntil([&] { return spans(0, 8); }));
+	REQUIRE(f.app.waitUntil([&] { return !shows(".ruler-locator-range") && !shows(".ruler-locator[edge=left]"); }));
+
+	// Ctrl (Cmd) and a click set its start, Alt (Opt) and a click its end, snapped, and the project's locators stay
+	// where they were.
+	f.click(f.ruler(2.04 * g_quarter, 0.25), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{2 * g_quarter, 2 * g_bar}; }));
+	f.click(f.ruler(5.04 * g_quarter, 0.25), {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{2 * g_quarter, 5 * g_quarter}; }));
+	REQUIRE(f.app.waitUntil([&] { return spans(2, 5); }));
+	CHECK(transport("left") == 2 * g_beatSamples);
+	CHECK(transport("right") == 4 * g_beatSamples);
+
+	// A press in the upper half without those keys sets neither the loop nor, its locators hidden, the project's range;
+	// a click in the lower half still locates.
+	f.drag(f.ruler(g_quarter, 0.25), f.ruler(4 * g_quarter, 0.25));
+	CHECK(loop() == Range{2 * g_quarter, 5 * g_quarter});
+	CHECK(transport("left") == 2 * g_beatSamples);
+	CHECK(transport("right") == 4 * g_beatSamples);
+	f.click(f.ruler(3.04 * g_quarter, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return transport("position") == 3 * g_beatSamples; }));
+
+	// Zoomed in, the bar shows what of the loop lies in the stretch shown, and nothing where it lies beyond it.
+	f.zoomIn(0.0);
+	REQUIRE(f.app.waitUntil([&] { return spans(2, 4); }));
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"trackLoopStart", 32 * g_quarter}, {"trackLoopEnd", 36 * g_quarter}});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{32 * g_quarter, 36 * g_quarter}; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ruler-track-loop", "shown"); }));
+
+	// Turned off, the bar goes and the project's locators show again, which Ctrl (Cmd) and a click set as before.
+	f.app.call("editor.set", {{"editor", "window"}, {"trackLoop", false}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ruler-track-loop", "shown"); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(".ruler-locator-range"); }));
+	f.click(f.ruler(1.04 * g_quarter, 0.25), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return transport("left") == g_beatSamples; }));
+}
+
 TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
 {
 	const std::string content = GENERATE(as<std::string>(), "key", "drum");

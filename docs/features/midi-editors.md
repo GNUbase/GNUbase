@@ -185,11 +185,12 @@ sends `editor.*` commands.
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
 - **Independent Track Loop** in the toolbar of the key, drum and list editor (not the in-place editor's; the key and
-  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`).
-  In the list editor's ruler a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click set its start and Alt
-  (Opt) and a click its end, snapped, and its status line has Track Loop Start/End while it is on (p. 1250).
-  MIDI > Repeat Loop (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while
-  that is on.
+  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time
+  and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`). In the ruler of all
+  three editors a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click there set its start and Alt (Opt) and
+  a click its end, snapped, and the key and drum editors hide the project's locators while the loop is on (p. 1142); the
+  list editor's status line has Track Loop Start/End while it is on (p. 1250). MIDI > Repeat Loop
+  (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while that is on.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
   the project window has selected. The audio part editor has no Delete, so the item is disabled there.
@@ -217,7 +218,8 @@ Editor), and saving the global track setup with the project.
 - Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
   part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
   release phases at the loop's end, and Repeat Loop with its undo and Reset Quantize after it;
-  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu.
+  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu, and
+  `tests/editortimeline_ui_tests.cpp` the key and drum editors' ruler with the loop's bar and the clicks that set it.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
   `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.
