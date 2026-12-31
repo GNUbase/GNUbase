@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
@@ -20,6 +21,7 @@
 #include <RmlUi/Core/Input.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -374,6 +376,33 @@ TEST_CASE("live reload tells a document that it was loaded again, and which docu
 	fixture.ui.shell.step(milliseconds(0));
 	REQUIRE(fixture.window.context().GetNumDocuments() == 1);
 	CHECK(fixture.window.context().GetDocument(0) == listener.loaded);
+}
+
+TEST_CASE("a click into the placeholder of an empty text field puts the cursor where typing starts", "[unit]")
+{
+	OneWindow fixture;
+	REQUIRE(ui::RmlUi::loadFont(font("Inter-Regular.ttf")));
+	// Placeholders longer than the empty value's buffer, so that AddressSanitizer sees a read past it (#3320).
+	show(fixture.window, R"(<rml><head><style>
+			body, div, input, textarea { display: block; font-family: Inter; font-size: 20dp; }
+			input, textarea { width: 360dp; }
+			textarea { height: 120dp; }
+		</style></head>
+		<body><input type="text" id="line" placeholder="Search in all of the settings"/>
+			<textarea id="lines" placeholder="The first of the lines&#10;and the second of them"></textarea></body></rml>)");
+	fixture.ui.shell.step(milliseconds(0));
+	const auto [id, y] = GENERATE(std::pair{"line", 10}, std::pair{"lines", 30}); // 30: in the second line
+	auto* field = rmlui_dynamic_cast<Rml::ElementFormControl*>(&find(fixture.window, id));
+	REQUIRE(field != nullptr);
+	Rml::Context& context = fixture.window.context();
+	const Rml::Vector2f start = field->GetAbsoluteOffset(Rml::BoxArea::Content);
+	context.ProcessMouseMove(static_cast<int>(start.x) + 150, static_cast<int>(start.y) + y, 0);
+	REQUIRE(context.GetHoverElement() == field);
+	context.ProcessMouseButtonDown(0, 0);
+	context.ProcessMouseButtonUp(0, 0);
+	CHECK(field->GetValue().empty());
+	context.ProcessTextInput("ab");
+	CHECK(field->GetValue() == "ab");
 }
 
 TEST_CASE("the shell runs periodic tasks between its waits for events", "[unit]")
