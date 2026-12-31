@@ -768,7 +768,7 @@ namespace gnubase::engine
 			if (!follows && clip.pitchSegments.empty() && !warped(clip) && !mayShift(project, event))
 				return;
 			std::vector<dsp::WarpPoint> map = playedMap(project, event);
-			Clip pitched;
+			Clip pitched = clip;
 			if (follows)
 				pitched.pitchSegments = playedSegments(project, event, follower, map);
 			const Clip& played = pitched.pitchSegments.empty() ? clip : pitched;
