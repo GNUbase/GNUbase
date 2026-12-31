@@ -915,6 +915,11 @@ namespace gnubase::engine::settings
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
 					externalInstrumentsSchema(), Json::object()},
+				{"audio.externalInstrumentFavorites",
+					"The favorites of the external instruments (reference manual pp. 50-51), by the instrument's name: "
+					"settings as in audio.externalInstruments, which externalInstrument.saveFavorite keeps and "
+					"externalInstrument.applyFavorite sets up again.",
+					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "

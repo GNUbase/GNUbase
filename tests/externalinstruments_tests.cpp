@@ -245,7 +245,7 @@ namespace
 		}
 
 		// An export of the frames [start, end) of the project into the rig's folder.
-		Json exportRequest(const std::string& name, int64_t end, int64_t start = 0)
+		Json exportRequest(const std::string& name, int64_t end, int64_t start = 0) const
 		{
 			return {{"folder", (dir.path() / "out").u8string()}, {"name", name}, {"start", start}, {"end", end},
 				{"sampleFormat", "float32"}};
@@ -708,7 +708,7 @@ TEST_CASE("an export through an external instrument plays from half a minute bef
 // A render through the external hardware plays the range, the 48256 frames that the effect's latency (its round trip
 // of 256) and the render's buffer (a second) add, and a second of buffer that the device plays after it, so that what
 // the render sent last is through: 147456 frames.
-constexpr int64_t g_renderFrames = 36 * 4096;
+constexpr int64_t g_renderFrames = int64_t{36} * 4096;
 
 TEST_CASE("an export through external hardware clocks and timecodes the sync destinations it drives", "[integration]")
 {
@@ -844,4 +844,46 @@ TEST_CASE("a cancelled export through external hardware stops the clock", "[inte
 			return Rig::count(rig.taken(), 0xFC) != 0;
 		}));
 	CHECK(Rig::count(rig.taken(), 0xFC) == 1);
+}
+
+TEST_CASE("an external instrument's settings are kept as a favorite and set up again from it", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	const Json unit = {{"name", "Synth"}};
+	CHECK_THAT(
+		reject(client, "externalInstrument.saveFavorite", unit), ContainsSubstring("no external instrument Synth"));
+	CHECK_THAT(
+		reject(client, "externalInstrument.applyFavorite", unit), ContainsSubstring("no external instrument favorite"));
+	CHECK_THAT(reject(client, "externalInstrument.removeFavorite", unit),
+		ContainsSubstring("no external instrument favorite"));
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	run(client, "externalInstrument.set", {{"name", "Synth"}, {"delay", 3.0}, {"returnGain", -6.0}});
+	const Json kept = run(client, "externalInstrument.saveFavorite", unit).at("instrument");
+	CHECK(kept.at("delay") == 3.0);
+	CHECK(kept.at("midiDevice") == "Rack");
+	CHECK(run(client, "externalInstrument.list").at("favorites") == Json::array({kept}));
+
+	// Neither a change of the instrument nor its removal touches the favorite, which replaces the settings or sets the
+	// instrument up again.
+	run(client, "externalInstrument.set", {{"name", "Synth"}, {"returnPorts", {""}}, {"delay", 0.0}});
+	CHECK(run(client, "externalInstrument.applyFavorite", unit).at("instrument") == kept);
+	const auto instrument = [&client]
+	{ return client.call("settings.get", {{"key", "audio.externalInstruments"}}).value; };
+	CHECK(instrument().at("value").at("Synth").at("returnPorts") == kept.at("returnPorts"));
+	CHECK(instrument().at("value").at("Synth").at("delay") == 3.0);
+	run(client, "externalInstrument.remove", unit);
+	CHECK(instrument().at("value").empty());
+	run(client, "externalInstrument.applyFavorite", unit);
+	CHECK(instrument().at("value").at("Synth").at("returnGain") == -6.0);
+	CHECK(run(client, "externalInstrument.list").at("instruments").at(0).at("midiDevice") == "Rack");
+
+	// Another engine on the same settings has it, until it is removed.
+	Engine second(
+		gnubase::audio::makeBackends(), rig.dir.path(), std::vector<std::unique_ptr<gnubase::midi::Backend>>{});
+	Client other(second);
+	CHECK(run(other, "externalInstrument.list").at("favorites") == Json::array({kept}));
+	run(client, "externalInstrument.removeFavorite", unit);
+	CHECK(run(client, "externalInstrument.list").at("favorites").empty());
+	CHECK(run(client, "externalInstrument.list").at("instruments").size() == 1);
 }

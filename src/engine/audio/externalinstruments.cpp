@@ -18,6 +18,7 @@ namespace gnubase::engine
 	{
 		constexpr std::string_view g_prefix = "externalInstrument:";
 		constexpr const char* g_setting = "audio.externalInstruments";
+		constexpr const char* g_favorites = "audio.externalInstrumentFavorites";
 
 		void require(bool condition, const std::string& message)
 		{
@@ -257,7 +258,10 @@ namespace gnubase::engine
 			listed["missingPorts"] = missing(instrument.at("returnPorts"));
 			instruments.push_back(std::move(listed));
 		}
-		return {{"instruments", std::move(instruments)}, {"missing", used}};
+		Json favorites = Json::array();
+		for (const auto& [name, instrument] : m_settings.value(g_favorites).items())
+			favorites.push_back(named(name, withMidiDevice(instrument)));
+		return {{"instruments", std::move(instruments)}, {"missing", used}, {"favorites", std::move(favorites)}};
 	}
 
 	void AudioEngine::registerExternalInstrumentCommands(Engine& engine)
@@ -307,25 +311,68 @@ namespace gnubase::engine
 					settings + "Emits settings.changed. Returns the instrument.",
 				parameters, result, false},
 			[change](CommandContext& context) { return change(context, false); });
+		const auto remove = [&engine](CommandContext& context, const char* setting, const std::string& missing)
+		{
+			const auto name = context.parameters().at("name").get<std::string>();
+			engine.modifySetting(context, setting,
+				[&](const Json& value)
+				{
+					require(value.contains(name), missing + name);
+					Json instruments = value;
+					instruments.erase(name);
+					return instruments;
+				});
+			return Json::object();
+		};
 		engine.registerCommand(
 			{"externalInstrument.remove", 1,
 				"Removes an external instrument from the user setting audio.externalInstruments. Tracks that play it "
 				"stay in their projects: their instrument is unavailable and silent until one of that name is set up "
 				"again. Emits settings.changed.",
 				parametersSchema(false), {{"type", "object"}}, false},
-			[&engine](CommandContext& context)
-			{
-				const auto name = context.parameters().at("name").get<std::string>();
-				engine.modifySetting(context, g_setting,
-					[&](const Json& value)
-					{
-						require(value.contains(name), "there is no external instrument " + name);
-						Json instruments = value;
-						instruments.erase(name);
-						return instruments;
-					});
-				return Json::object();
-			});
+			[remove](CommandContext& context)
+			{ return remove(context, g_setting, "there is no external instrument "); });
+		// Copies the named instrument from one of the two settings into the other, over one of the same name there.
+		const auto copy = [&engine](
+							  CommandContext& context, const char* from, const char* to, const std::string& missing)
+		{
+			const auto name = context.parameters().at("name").get<std::string>();
+			const Json instruments = engine.setting(from);
+			require(instruments.contains(name), missing + name);
+			const Json copiedInstrument = withMidiDevice(instruments.at(name));
+			engine.modifySetting(context, to,
+				[&](const Json& value)
+				{
+					Json copied = value;
+					copied[name] = copiedInstrument;
+					return copied;
+				});
+			return Json{{"instrument", named(name, copiedInstrument)}};
+		};
+		engine.registerCommand(
+			{"externalInstrument.saveFavorite", 1,
+				"Add Selected Instrument to Favorites (reference manual pp. 50-51): keeps an external instrument's "
+				"settings as the favorite of its name, over the one there was, in the user setting "
+				"audio.externalInstrumentFavorites. Changing or removing the instrument leaves the favorite as it is. "
+				"Emits settings.changed. Returns what was kept.",
+				parametersSchema(false), result, false},
+			[copy](CommandContext& context)
+			{ return copy(context, g_setting, g_favorites, "there is no external instrument "); });
+		engine.registerCommand(
+			{"externalInstrument.applyFavorite", 1,
+				"Recalls a favorite (externalInstrument.saveFavorite, reference manual p. 51): sets the external "
+				"instrument of its name up with the favorite's settings, a new one or in place of what it has. Emits "
+				"settings.changed. Returns the instrument.",
+				parametersSchema(false), result, false},
+			[copy](CommandContext& context)
+			{ return copy(context, g_favorites, g_setting, "there is no external instrument favorite "); });
+		engine.registerCommand(
+			{"externalInstrument.removeFavorite", 1,
+				"Removes a favorite (externalInstrument.saveFavorite); the external instrument of its name stays. "
+				"Emits settings.changed.",
+				parametersSchema(false), {{"type", "object"}}, false},
+			[remove](CommandContext& context)
+			{ return remove(context, g_favorites, "there is no external instrument favorite "); });
 		Json listed = parameters;
 		listed["properties"]["used"] = {{"type", "boolean"}};
 		listed["properties"]["missingPorts"] = {{"type", "array"}, {"items", {{"type", "string"}}}};
@@ -336,13 +383,15 @@ namespace gnubase::engine
 				"used (whether the instrument of a track of the project is it) and missingPorts (the names of its "
 				"return ports that the open audio device doesn't have, which stay silent). missing names the external "
 				"instruments that tracks of the project play but that aren't set up on this computer: "
-				"externalInstrument.add with the name connects them again.",
+				"externalInstrument.add with the name connects them again. favorites are the settings kept with "
+				"externalInstrument.saveFavorite, by name.",
 				{{"type", "object"}, {"additionalProperties", false}},
 				{{"type", "object"},
 					{"properties",
 						{{"instruments", {{"type", "array"}, {"items", listed}}},
-							{"missing", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
-					{"required", {"instruments", "missing"}}},
+							{"missing", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+							{"favorites", {{"type", "array"}, {"items", parameters}}}}},
+					{"required", {"instruments", "missing", "favorites"}}},
 				true},
 			[this](CommandContext&) { return externalInstruments(); });
 	}
