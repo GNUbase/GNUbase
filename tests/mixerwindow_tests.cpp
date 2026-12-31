@@ -1980,8 +1980,8 @@ TEST_CASE("a strip on a surround output has the surround panner's knobs and sect
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	const Window window = openMixer(app, 1);
@@ -2024,8 +2024,8 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 {
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	const Json added = app.call("track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}});
@@ -2072,8 +2072,8 @@ TEST_CASE("the panner's miniature in a strip and the panner's window", "[ui]")
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	const Window window = openMixer(app, 1);
@@ -2178,8 +2178,8 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	app.appUi().showProject();
 	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Synth"}, {"format", "stereo"}});
 	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("channel.set", {{"channel", channel}, {"output", room}});
@@ -2291,8 +2291,8 @@ TEST_CASE("the panner's Object Mode shows speaker zones, Speaker Snap and Object
 	const Json added = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"channels", 1}});
 	const uint64_t track = added.at("track").at("id").get<uint64_t>();
 	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("channel.set", {{"channel", channel}, {"output", room}});
@@ -2490,8 +2490,8 @@ TEST_CASE("the panner's drags apply the restrictions, the jump and the middle bu
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("channel.set", {{"channel", guitar.channel}, {"output", room}});
@@ -2950,8 +2950,8 @@ TEST_CASE("a middle-button drag in a strip's panner miniature leaves the mixer u
 	test::UiApp app({1200, 900});
 	app.appUi().showProject();
 	const Added lead = addTrack(app, "audio", "Lead");
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("channel.set", {{"channel", lead.channel}, {"output", room}});
@@ -7458,12 +7458,13 @@ TEST_CASE("a channel wider than its destination has no panner controls until its
 								.at("channel")
 								.at("id")
 								.get<uint64_t>();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("cue.add", {{"format", "stereo"}});
-	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", stereo}, {"on", true}}}}});
+	app.call("channel.set",
+		{{"channel", channel}, {"sends", {{{"send", 1}, {"destination", stereo}, {"on", true}, {"linkPan", false}}}}});
 	const Window window = openMixer(app, 1);
 	const auto noPanner = [&] { return has(element(app, window, strip(channel)), "no-panner"); };
 	const auto disabled = [&](const char* param)
@@ -7501,8 +7502,8 @@ TEST_CASE("a send into a surround channel has the surround panner's miniature an
 							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	const Window window = openMixer(app, 1);

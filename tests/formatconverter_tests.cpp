@@ -340,14 +340,16 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 	size_t uneven = 0;
 	size_t notMuted = 0;
 	size_t louderOrEqual = 0;
-	for (size_t i = 1; i < 1000; ++i) // the sine starts at 0, where both sides are
+	// The sine starts at 0, where both sides are, and the first frames glide from the gains of the graph before the
+	// channel set its converter, as a change while playing does (#188).
+	for (size_t i = 256; i < 1000; ++i)
 	{
 		peak = std::max(peak, std::abs(plain[0][i]));
 		if (plain[0][i] != plain[1][i])
 			++uneven;
 		// The center's level is the only difference: the same sine folds with a lower center, so the left side stays
-		// below the one the plain tables give, frame by frame.
-		if (std::abs(centerDown[0][i]) >= std::abs(plain[0][i]))
+		// below the one the plain tables give, frame by frame. Nothing compares before the sine starts.
+		if (plain[0][i] != 0.0f && std::abs(centerDown[0][i]) >= std::abs(plain[0][i]))
 			++louderOrEqual;
 		if (rightMuted[1][i] != 0.0f)
 			++notMuted;
