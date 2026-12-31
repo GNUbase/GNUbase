@@ -105,6 +105,21 @@
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
+	.page-title
+	{
+		font-size: 15dp;
+		font-weight: 600;
+	}
+	.page .section
+	{
+		font-weight: 600;
+		color: #35b8c9;
+	}
+	.page .field
+	{
+		border-bottom-width: 1px;
+		border-bottom-color: #2b2d31;
+	}
 	.menu, menu, select selectbox
 	{
 		decorator: svg-ninepatch(menu.svg, 6 6 6 6);
@@ -1454,9 +1469,10 @@
 	}
 	.key-note
 	{
-		background-color: #30808b;
+		background-color: #3295a2;
 		border-width: 1px;
-		border-color: #35b8c9;
+		border-color: #141517;
+		border-radius: 2dp;
 	}
 	.key-note.other-part
 	{
@@ -1665,7 +1681,11 @@
 	}
 	.controller-bar, .controller-step, .controller-ramp
 	{
-		background-color: #30808b;
+		background-color: #3295a2;
+	}
+	.controller-bar
+	{
+		border-radius: 2dp 2dp 0 0;
 	}
 	.controller-bar.selected, .controller-step.selected, .controller-ramp.selected
 	{
@@ -1893,6 +1913,15 @@
 	.se-overview, .se-display
 	{
 		background-color: #1b1c1f;
+		border-radius: 4dp;
+	}
+	.se-inspector, .se-regions
+	{
+		decorator: svg-ninepatch(panel.svg, 9 9 9 9);
+	}
+	.se-inspector .section-header
+	{
+		font-weight: 600;
 	}
 	.se-overview-event
 	{
@@ -3119,6 +3148,15 @@
 	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 		color: #a0a5ab;
+	}
+	.channel-settings .mixer-section, .channel-settings .mixer-fader
+	{
+		background-color: #26282c;
+		border-radius: 5dp;
+	}
+	.channel-settings .mixer-channel, .channel-settings .mixer-channel.selected
+	{
+		decorator: none;
 	}
 	.info-line .info-field textdisplay
 	{

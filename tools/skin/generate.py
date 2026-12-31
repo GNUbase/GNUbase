@@ -615,6 +615,10 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")},
          skin("button-pressed")),
         (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}),
+        # The channel settings window's sections as plates side by side (#3365)
+        (".channel-settings .mixer-section, .channel-settings .mixer-fader",
+         {"background-color": mix(c["surface"], c["surfaceRaised"], .8), "border-radius": f"{r['control']}dp"}),
+        (".channel-settings .mixer-channel, .channel-settings .mixer-channel.selected", {"decorator": "none"}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
@@ -709,6 +713,12 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".display, valuefield", {"decorator": skin("display"), "font-family": fonts["counter"], "color": c["text"]}),
         (".tooltip, tooltip", {"decorator": skin("tooltip"), "font-size": f"{sizes['small']}dp"}),
         (".focus-ring", {"decorator": skin("focus-ring")}),
+        # Dialogs' pages (#3365): the page's title in the titles' size, its sections' names bold, a quiet line between its
+        # rows
+        (".page-title", {"font-size": f"{sizes['title']}dp", "font-weight": "600"}),
+        (".page .section", {"font-weight": "600", "color": c["accent"]}),
+        (".page .field", {"border-bottom-width": f"{widths['hairline']}px",
+                          "border-bottom-color": mix(c["surface"], c["border"], .45)}),
         # Menus and lists, the drop-down list's too
         (".menu, menu, select selectbox", {"decorator": skin("menu")}),
         (".menu-item:hover, menuitem:hover, menuitem:focus-visible, select selectbox option:hover",
@@ -1216,8 +1226,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-row", {"border-bottom-width": f"{widths['hairline']}px",
                              "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".key-editor-row.black", {"background-color": mix(c["background"], c["surface"], .5)}),
-        (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
-                       "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
+        # Notes are blocks in their color with a quiet edge (#3365)
+        (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .75),
+                       "border-width": f"{widths['hairline']}px", "border-color": c["keyLine"],
+                       "border-radius": "2dp"}),
         # Show Part Borders grays out the other parts' notes (reference manual p. 1143), but not the selected ones
         (".key-note.other-part", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                   "border-color": c["textMuted"]}),
@@ -1288,7 +1300,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".controller-lane-area", {"background-color": c["surface"], "border-bottom-width": f"{widths['hairline']}px",
                                    "border-bottom-color": c["border"]}),
         (".controller-bar, .controller-step, .controller-ramp",
-         {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
+         {"background-color": mix(c["surfaceRaised"], c["accent"], .75)}),
+        (".controller-bar", {"border-radius": "2dp 2dp 0 0"}),
         (".controller-bar.selected, .controller-step.selected, .controller-ramp.selected",
          {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
@@ -1381,7 +1394,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The sample editor (docs/features/sample-editor.md): the overview with the event, the selection and what
         # the display shows, the display's audio outside the event shaded, the selection range, the region selected in
         # the list, the snap point, and the selected region's row
-        (".se-overview, .se-display", {"background-color": c["surface"]}),
+        (".se-overview, .se-display", {"background-color": c["surface"], "border-radius": f"{RADII['small']}dp"}),
+        # The inspector and the regions list are panels beside the waveform, the sections' names bold (#3365)
+        (".se-inspector, .se-regions", {"decorator": skin("panel")}),
+        (".se-inspector .section-header", {"font-weight": "600"}),
         (".se-overview-event", {"background-color": c["text"] + "1a"}),
         (".se-overview-selection, .se-selection, .sampler-selection", {"background-color": c["text"] + "33"}),
         (".se-overview-view", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"]}),

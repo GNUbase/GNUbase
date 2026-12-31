@@ -1867,7 +1867,7 @@ namespace gnubase::engine::settings
 					"Colors are #rrggbb.",
 					eventColorsSchema(),
 					Json{{"velocity",
-							 {"#3050c0", "#3080d0", "#30b0b0", "#40c050", "#a0c830", "#e0c030", "#e08030", "#e03030"}},
+							 {"#22c3e6", "#38a5f5", "#5b8cff", "#7f6bff", "#a45cff", "#c84cf5", "#e63fd6", "#ff3fa4"}},
 						{"pitch",
 							{"#e03838", "#e08c38", "#e0e038", "#8ce038", "#38e038", "#38e08c", "#38e0e0", "#388ce0",
 								"#3838e0", "#8c38e0", "#e038e0", "#e0388c"}},
