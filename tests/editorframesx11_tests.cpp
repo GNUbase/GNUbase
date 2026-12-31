@@ -447,6 +447,7 @@ TEST_CASE("an embedded editor opens in an X11 frame window of its host process",
 	// The window manager keeps it in front of GNUbase's window and doesn't give it the focus when it shows.
 	CHECK(f.x.transientFor(frame) == f.engineWindow);
 	CHECK(f.x.values(frame, "_NET_WM_USER_TIME") == std::vector<unsigned long>{0});
+	CHECK(f.x.values(frame, "_NET_WM_STATE") == std::vector<unsigned long>{f.x.atom("_NET_WM_STATE_SKIP_TASKBAR")});
 	CHECK(f.x.values(frame, "WM_PROTOCOLS") == std::vector<unsigned long>{f.x.atom("WM_DELETE_WINDOW")});
 	// Tests' frames don't show on a monitor, whatever a window manager would do with them.
 	const auto state = f.x.state(frame);

@@ -469,6 +469,8 @@ it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it
 plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows
 shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
 ([plugin-editor-windows.md](plugin-editor-windows.md)).
+`plugin.setEditorOwner` names the window of Kuhbeat's that the editors stay in front of on native Wayland, for all
+slots, which the UI keeps up to date ([plugin-editor-windows.md](plugin-editor-windows.md#wayland)).
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and

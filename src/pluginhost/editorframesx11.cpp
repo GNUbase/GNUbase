@@ -151,6 +151,8 @@ namespace gnubase::pluginhost
 			Atom name = None;
 			Atom process = None;
 			Atom protocols = None;
+			Atom skipTaskbar = None;
+			Atom state = None;
 			Atom userTime = None;
 			Atom utf8 = None;
 		};
@@ -277,6 +279,10 @@ namespace gnubase::pluginhost
 				// Without taking the keyboard focus from GNUbase.
 				const unsigned long never = 0;
 				setProperty(g_atoms.userTime, XA_CARDINAL, 32, &never, 1);
+				// It comes and goes with GNUbase's window; without one the user may need the taskbar to find it. The
+				// window manager takes the state away when the window hides.
+				if (g_owner != None)
+					setProperty(g_atoms.state, XA_ATOM, 32, &g_atoms.skipTaskbar, 1);
 				g_x.mapRaised(g_display, m_window);
 				g_x.sync(g_display, False);
 				m_shown = true;
@@ -748,6 +754,8 @@ namespace gnubase::pluginhost
 			g_atoms.name = atom("_NET_WM_NAME");
 			g_atoms.process = atom("_NET_WM_PID");
 			g_atoms.protocols = atom("WM_PROTOCOLS");
+			g_atoms.skipTaskbar = atom("_NET_WM_STATE_SKIP_TASKBAR");
+			g_atoms.state = atom("_NET_WM_STATE");
 			g_atoms.userTime = atom("_NET_WM_USER_TIME");
 			g_atoms.utf8 = atom("UTF8_STRING");
 			int event = 0;

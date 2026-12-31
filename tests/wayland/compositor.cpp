@@ -232,7 +232,7 @@ namespace gnubase::test
 			{
 				if (of(offer).drag.offer == offer)
 					wl_data_source_send_send(of(offer).drag.source, type, file);
-				close(file);
+				::close(file);
 			};
 			requests.destroy = destroy;
 			requests.finish = [](wl_client* /*client*/, wl_resource* offer)
@@ -459,17 +459,15 @@ namespace gnubase::test
 
 		Surface& viewOf(wl_resource* subsurface)
 		{
-			static Surface gone;
 			const auto found = surfaces.find(views[subsurface]);
-			return found != surfaces.end() ? found->second : gone;
+			return found != surfaces.end() ? found->second : nobody;
 		}
 
 		Surface& windowOf(wl_resource* toplevel)
 		{
-			static Surface gone;
 			const auto found = std::find_if(surfaces.begin(), surfaces.end(),
 				[toplevel](const auto& each) { return each.second.toplevel == toplevel; });
-			return found != surfaces.end() ? found->second : gone;
+			return found != surfaces.end() ? found->second : nobody;
 		}
 
 		static void bindDecorations(wl_client* client, void* data, uint32_t version, uint32_t id)
@@ -717,6 +715,7 @@ namespace gnubase::test
 
 		// The compositor's thread's.
 		std::map<wl_resource*, Surface> surfaces;
+		Surface nobody; // takes what clients say about surfaces that are gone
 		std::vector<wl_resource*> pointers;
 		std::vector<wl_resource*> devices;
 		std::map<wl_resource*, std::vector<std::string>> types; // of the data sources
@@ -822,10 +821,10 @@ namespace gnubase::test
 			[&]
 			{
 				State& state = *m_state;
-				wl_resource* const surface = state.titled(title);
-				if (surface == nullptr || state.surfaces[surface].size == Size())
+				const auto shown = state.surfaces.find(state.titled(title));
+				if (shown == state.surfaces.end() || shown->second.size == Size())
 					return;
-				const Surface& window = state.surfaces[surface];
+				const Surface& window = shown->second;
 				result.emplace();
 				std::tie(result->width, result->height) = window.size;
 				if (const auto owner = state.exported.find(window.owner); owner != state.exported.end())
@@ -838,7 +837,7 @@ namespace gnubase::test
 				result->least = window.limited;
 				result->most = window.limit;
 				for (const auto& [each, view] : state.surfaces)
-					if (view.parent == surface && view.placed && view.size != Size())
+					if (view.parent == shown->first && view.placed && view.size != Size())
 						result->views.push_back(view.size);
 			});
 		return result;
