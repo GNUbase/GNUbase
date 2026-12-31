@@ -76,6 +76,16 @@ namespace
 		FAIL("no media file " << media);
 	}
 
+	// A video event as videoEvent.list lists it.
+	Json eventOf(Client& client, ObjectId event)
+	{
+		const Json listed = run(client, "videoEvent.list");
+		for (const Json& item : listed.at("events"))
+			if (item.at("id") == event)
+				return item;
+		FAIL("no video event " << event);
+	}
+
 	// A track as project.get lists it (the list is flat, in track order; a track's folder is its parent).
 	Json trackJsonOf(Client& client, ObjectId track)
 	{
@@ -675,6 +685,311 @@ TEST_CASE("transport.toggle and transport.set switch Video Follows Editing", "[u
 	run(client, "transport.set", {{"videoFollowsEditing", false}});
 	CHECK(run(client, "transport.get").at("videoFollowsEditing") == false);
 	CHECK_THAT(reject(client, "transport.toggle", {{"setting", "video"}}), ContainsSubstring("setting"));
+}
+
+TEST_CASE("event commands move, copy, trim, split and remove video events", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 100 frames at 25 fps: 1920 samples a frame
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	const ObjectId event =
+		idOf(run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 48000}, {"end", 144000}})
+				.at("event"));
+
+	// Moving keeps the length; copying makes an unlocked copy at the new place.
+	run(client, "event.move", {{"events", {event}}, {"delta", 24000}});
+	Json events = run(client, "videoEvent.list").at("events");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("position") == 72000);
+	CHECK(events.at(0).at("end") == 168000);
+	const Json copied = run(client, "event.copy", {{"events", {event}}, {"delta", 96000}});
+	const ObjectId copy = copied.at("events").at(0).get<ObjectId>();
+	CHECK(copy != event);
+	events = run(client, "videoEvent.list").at("events");
+	REQUIRE(events.size() == 2);
+	const Json copyJson = eventOf(client, copy);
+	CHECK(copyJson.at("position") == 168000);
+	CHECK(copyJson.at("end") == 264000);
+	CHECK(copyJson.at("offset") == 0);
+	CHECK(copyJson.at("media") == media);
+	CHECK(copyJson.at("lock") == false);
+
+	// Trimming the start hides the frames it cuts: 0.4 s is 10 frames at 25 fps.
+	run(client, "event.resize", {{"events", {event}}, {"edge", "start"}, {"delta", 19200}});
+	Json found = eventOf(client, event);
+	CHECK(found.at("position") == 91200);
+	CHECK(found.at("end") == 168000);
+	CHECK(found.at("offset") == 10);
+	run(client, "event.resize", {{"events", {event}}, {"edge", "start"}, {"delta", -19200}});
+	found = eventOf(client, event);
+	CHECK(found.at("position") == 72000);
+	CHECK(found.at("offset") == 0);
+	// Trimming the end only moves the end.
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", -48000}});
+	found = eventOf(client, event);
+	CHECK(found.at("position") == 72000);
+	CHECK(found.at("end") == 120000);
+	// Sizing the start earlier than the video's first frame stops there: the offset stays 0.
+	run(client, "event.resize", {{"events", {event}}, {"edge", "start"}, {"delta", -48000}});
+	found = eventOf(client, event);
+	CHECK(found.at("position") == 72000);
+	CHECK(found.at("offset") == 0);
+	CHECK(found.at("end") == 120000);
+
+	// Splitting 0.4 s into the event gives the right piece the frame 10.
+	const Json split = run(client, "event.split", {{"events", {event}}, {"positions", {91200}}});
+	const ObjectId rightId = split.at("events").at(0).get<ObjectId>();
+	found = eventOf(client, event);
+	CHECK(found.at("position") == 72000);
+	CHECK(found.at("end") == 91200);
+	CHECK(found.at("offset") == 0);
+	const Json right = eventOf(client, rightId);
+	CHECK(right.at("position") == 91200);
+	CHECK(right.at("end") == 120000);
+	CHECK(right.at("offset") == 10);
+	CHECK(right.at("media") == media);
+	const Json info = run(client, "event.get", {{"events", {rightId}}}).at("events").at(0);
+	CHECK(info.at("kind") == "video");
+	CHECK(info.at("start") == 91200);
+	CHECK(info.at("end") == 120000);
+
+	// A locked video event refuses edits; event.set locks and unlocks it; video events can't be muted or glued.
+	run(client, "event.set", {{"events", {rightId}}, {"lock", true}});
+	CHECK_THAT(reject(client, "event.move", {{"events", {rightId}}, {"delta", 1920}}), ContainsSubstring("locked"));
+	CHECK_THAT(reject(client, "event.resize", {{"events", {rightId}}, {"edge", "end"}, {"delta", -1920}}),
+		ContainsSubstring("locked"));
+	CHECK_THAT(
+		reject(client, "event.split", {{"events", {rightId}}, {"positions", {100000}}}), ContainsSubstring("locked"));
+	CHECK_THAT(reject(client, "event.remove", {{"events", {rightId}}}), ContainsSubstring("locked"));
+	CHECK_THAT(
+		reject(client, "event.set", {{"events", {rightId}}, {"mute", true}}), ContainsSubstring("can't be muted"));
+	run(client, "event.set", {{"events", {rightId}}, {"lock", false}});
+	CHECK_THAT(reject(client, "event.glue", {{"events", {event, rightId}}}), ContainsSubstring("can't be glued"));
+	run(client, "event.remove", {{"events", {rightId}}});
+	CHECK(run(client, "videoEvent.list").at("events").size() == 2);
+	run(client, "history.undo");
+	CHECK(run(client, "videoEvent.list").at("events").size() == 3);
+}
+
+TEST_CASE("range commands split, delete and Delete Time video events", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId videoTrack = addVideoTrack(client);
+	const ObjectId audioTrack = idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track"));
+	const Json audioMedia =
+		run(client, "media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = run(client, "clip.add", {{"media", audioMedia.at("id")}}).at("clip");
+	run(client, "audioEvent.add",
+		{{"track", audioTrack}, {"clip", clip.at("id")}, {"position", 96000}, {"length", 48000}});
+	const ObjectId video = idOf(
+		run(client, "videoEvent.add", {{"media", media}, {"track", videoTrack}, {"position", 96000}, {"end", 192000}})
+			.at("event"));
+	const std::vector<ObjectId> tracks = {audioTrack, videoTrack};
+
+	SECTION("range.split cuts video events at its edges")
+	{
+		const Json added = run(client, "range.split", {{"start", 144000}, {"end", 144000}, {"tracks", tracks}});
+		// The audio event ends at 144000, so only the video event splits.
+		REQUIRE(added.at("events").size() == 1);
+		const ObjectId rightId = added.at("events").at(0).get<ObjectId>();
+		const Json left = eventOf(client, video);
+		CHECK(left.at("position") == 96000);
+		CHECK(left.at("end") == 144000);
+		CHECK(left.at("offset") == 0);
+		const Json right = eventOf(client, rightId);
+		CHECK(right.at("position") == 144000);
+		CHECK(right.at("end") == 192000);
+		CHECK(right.at("offset") == 25); // one second at 25 fps
+	}
+	SECTION("range.delete cuts and removes video events, and Delete Time moves them back")
+	{
+		// Delete 2.4 to 3.0 s, keeping the gap: the video event is cut at both edges and the piece in between goes.
+		run(client, "range.delete", {{"start", 115200}, {"end", 144000}, {"tracks", tracks}});
+		Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 2);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 115200);
+		CHECK(events.at(0).at("offset") == 0);
+		CHECK(events.at(1).at("position") == 144000);
+		CHECK(events.at(1).at("end") == 192000);
+		CHECK(events.at(1).at("offset") == 25);
+		run(client, "history.undo");
+		// Delete Time closes the gap: what lies after 3.0 s moves back by the range's 0.6 s.
+		run(client, "range.delete", {{"start", 115200}, {"end", 144000}, {"tracks", tracks}, {"time", true}});
+		events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 2);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 115200);
+		CHECK(events.at(1).at("position") == 115200);
+		CHECK(events.at(1).at("end") == 163200);
+		CHECK(events.at(1).at("offset") == 25);
+	}
+	SECTION("a locked video event stays whole through a range edit")
+	{
+		run(client, "videoEvent.set", {{"event", video}, {"lock", true}});
+		run(client, "range.delete", {{"start", 115200}, {"end", 144000}, {"tracks", {videoTrack}}});
+		const Json found = eventOf(client, video);
+		CHECK(found.at("position") == 96000);
+		CHECK(found.at("end") == 192000);
+		CHECK(found.at("offset") == 0);
+	}
+	SECTION("range.set mute leaves video events as they are")
+	{
+		run(client, "range.set", {{"start", 115200}, {"end", 144000}, {"tracks", {videoTrack}}, {"mute", true}});
+		const Json found = eventOf(client, video);
+		CHECK(found.at("position") == 96000);
+		CHECK(found.at("end") == 192000);
+		CHECK(found.at("offset") == 0);
+	}
+}
+
+TEST_CASE("range.insertSilence and range.move take video events along", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId videoTrack = addVideoTrack(client);
+	const ObjectId video = idOf(
+		run(client, "videoEvent.add", {{"media", media}, {"track", videoTrack}, {"position", 96000}, {"end", 192000}})
+			.at("event"));
+
+	SECTION("Insert Silence splits a video event at its start and moves the rest later")
+	{
+		run(client, "range.insertSilence", {{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}});
+		const Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 2);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 144000);
+		CHECK(events.at(0).at("offset") == 0);
+		CHECK(events.at(1).at("position") == 192000);
+		CHECK(events.at(1).at("end") == 240000);
+		CHECK(events.at(1).at("offset") == 25);
+	}
+	SECTION("range.move moves the video event's piece in the range")
+	{
+		run(client, "range.move", {{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}, {"position", 288000}});
+		Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 2);
+		CHECK(events.at(0).at("id") == video);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 144000);
+		CHECK(events.at(0).at("offset") == 0);
+		CHECK(events.at(1).at("position") == 288000);
+		CHECK(events.at(1).at("end") == 336000);
+		CHECK(events.at(1).at("offset") == 25);
+	}
+	SECTION("range.move with copy leaves the video event and pastes a copy")
+	{
+		run(client, "range.move",
+			{{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}, {"position", 288000}, {"copy", true}});
+		const Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 2);
+		CHECK(events.at(0).at("id") == video);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 192000);
+		CHECK(events.at(0).at("offset") == 0);
+		CHECK(events.at(1).at("position") == 288000);
+		CHECK(events.at(1).at("end") == 336000);
+		CHECK(events.at(1).at("offset") == 25);
+	}
+}
+
+TEST_CASE("range.copy, range.cut and range.paste include video events", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId videoTrack = addVideoTrack(client);
+	const ObjectId video = idOf(
+		run(client, "videoEvent.add", {{"media", media}, {"track", videoTrack}, {"position", 96000}, {"end", 192000}})
+			.at("event"));
+
+	SECTION("range.copy keeps the project and range.paste adds the video event")
+	{
+		const Json copied = run(client, "range.copy", {{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}});
+		CHECK(copied.at("events") == 1);
+		const Json found = eventOf(client, video);
+		CHECK(found.at("position") == 96000);
+		CHECK(found.at("end") == 192000);
+		CHECK(found.at("offset") == 0);
+		const Json pasted = run(client, "range.paste", {{"position", 240000}});
+		REQUIRE(pasted.at("events").size() == 1);
+		const ObjectId pastedId = pasted.at("events").at(0).get<ObjectId>();
+		const Json piece = eventOf(client, pastedId);
+		CHECK(piece.at("position") == 240000);
+		CHECK(piece.at("end") == 288000);
+		CHECK(piece.at("offset") == 25);
+		CHECK(piece.at("media") == media);
+		CHECK(piece.at("track") == videoTrack);
+		CHECK(run(client, "videoEvent.list").at("events").size() == 2);
+	}
+	SECTION("range.cut removes the piece and range.paste puts a copy back")
+	{
+		run(client, "range.cut", {{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}});
+		Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 1);
+		CHECK(events.at(0).at("id") == video);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 144000);
+		CHECK(events.at(0).at("offset") == 0);
+		const Json pasted = run(client, "range.paste", {{"position", 240000}});
+		REQUIRE(pasted.at("events").size() == 1);
+		const Json piece = eventOf(client, pasted.at("events").at(0).get<ObjectId>());
+		CHECK(piece.at("position") == 240000);
+		CHECK(piece.at("end") == 288000);
+		CHECK(piece.at("offset") == 25);
+	}
+	SECTION("Cut Time closes the gap for video events")
+	{
+		// An event at the range's end moves back by the range's length.
+		const ObjectId later = idOf(run(
+			client, "videoEvent.add", {{"media", media}, {"track", videoTrack}, {"position", 144000}, {"end", 240000}})
+				.at("event"));
+		run(client, "range.cut", {{"start", 96000}, {"end", 144000}, {"tracks", {videoTrack}}, {"time", true}});
+		const Json moved = eventOf(client, later);
+		CHECK(moved.at("position") == 96000);
+		CHECK(moved.at("end") == 192000);
+		CHECK(moved.at("offset") == 0);
+	}
+	SECTION("Paste Time moves the video events at the paste position later")
+	{
+		const ObjectId later = idOf(run(client, "videoEvent.add",
+			{{"media", media}, {"track", videoTrack}, {"position", 240000}, {"end", 288000}, {"offset", 10}})
+				.at("event"));
+		run(client, "range.copy", {{"start", 144000}, {"end", 192000}, {"tracks", {videoTrack}}});
+		run(client, "range.paste", {{"position", 144000}, {"time", true}});
+		const Json events = run(client, "videoEvent.list").at("events");
+		REQUIRE(events.size() == 4);
+		CHECK(events.at(0).at("position") == 96000);
+		CHECK(events.at(0).at("end") == 144000);
+		CHECK(events.at(0).at("offset") == 0);
+		CHECK(events.at(1).at("position") == 144000);
+		CHECK(events.at(1).at("end") == 192000);
+		CHECK(events.at(1).at("offset") == 25);
+		CHECK(events.at(2).at("position") == 192000);
+		CHECK(events.at(2).at("end") == 240000);
+		CHECK(events.at(2).at("offset") == 25);
+		const Json movedLater = eventOf(client, later);
+		CHECK(movedLater.at("position") == 288000);
+		CHECK(movedLater.at("end") == 336000);
+		CHECK(movedLater.at("offset") == 10);
+	}
 }
 
 TEST_CASE("a project with video tracks, events and media video saves and loads", "[integration]")
