@@ -1697,6 +1697,17 @@ namespace gnubase::engine::plugins
 			~BlockEnd() { ended.fetch_add(1, std::memory_order_release); }
 		};
 		const BlockEnd blockEnd{m_blocksEnded};
+		struct Timed
+		{
+			PluginLoad& load;
+			double blockSeconds;
+			std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+			~Timed()
+			{
+				load.add(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), blockSeconds);
+			}
+		};
+		const Timed timed{m_load, context.frames / m_activeRate.load(std::memory_order_relaxed)};
 		adoptTable(); // the block uses this one throughout, whatever the main thread publishes meanwhile
 		if (!m_started)
 			m_started = m_plugin->startProcessing();

@@ -931,6 +931,13 @@ namespace gnubase::engine::plugins
 		return found->second->processor;
 	}
 
+	void SlotInstances::resetPeakLoads()
+	{
+		for (const auto& [slot, instance] : m_instances)
+			if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor())
+				processor->resetPeakLoad();
+	}
+
 	std::vector<PluginParameter> SlotInstances::pluginParameters(uint64_t slot) const
 	{
 		const auto found = m_instances.find(slot);
