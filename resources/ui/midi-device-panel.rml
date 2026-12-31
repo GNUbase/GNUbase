@@ -117,6 +117,38 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
+		-- The pictures that the panels have as their background (MIDI Devices p. 12), by the name each has in the
+		-- folder they are kept in, with the path that shows it; nil until they are read.
+		local pictures = nil
+		local function loadPictures()
+			pictures = {}
+			local ok, listed = pcall(gnubase.midiDevice.bitmaps, {})
+			if not ok then
+				return
+			end
+			for _, each in ipairs(listed.bitmaps or {}) do
+				pictures[each.file] = (listed.folder ~= "" and listed.folder .. "/" or "") .. each.file
+			end
+		end
+
+		-- The picture that a panel has as its background, behind its objects and across the whole panel. A picture
+		-- that the folder no longer has is left out, so that the panel shows an empty background.
+		local function bitmapRml(panel)
+			local file = panel ~= nil and panel.bitmap or nil
+			if file == nil or file == "" then
+				return ""
+			end
+			-- Read them again for a name that the last read didn't have: a picture comes into the folder with an
+			-- Import Bitmap in the Edit Panel window, which this window follows when the panel takes it.
+			if pictures == nil or pictures[file] == nil then
+				loadPictures()
+			end
+			if pictures[file] == nil then
+				return ""
+			end
+			return '<img class="device-panel-bitmap" src="' .. escape(pictures[file]) .. '"/>'
+		end
+
 		local function report(document, message, user)
 			local element = document:GetElementById("device-panel-message")
 			if message == nil or message == "" then
@@ -410,7 +442,7 @@
 					panel.height)
 			end
 			filling = true
-			body.inner_rml = area ..
+			body.inner_rml = area .. bitmapRml(panel) ..
 				(panel ~= nil and objectsRml(document, device, panel, {[panel.name] = true}, 0, 0, nodePath) or
 					"") .. close
 			-- A background's color is user data (tests/stylerules_tests.cpp).
@@ -715,6 +747,8 @@
 
 		function DevicePanel.follow(event)
 			if DevicePanel.document ~= nil and event.data.values["midi.devices"] ~= nil then
+				-- The panels' pictures as they are now: an Import Bitmap in the Edit Panel window came in with them.
+				pictures = nil
 				DevicePanel.load(DevicePanel.document)
 			end
 		end

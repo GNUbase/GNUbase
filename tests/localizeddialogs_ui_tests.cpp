@@ -135,6 +135,29 @@ namespace
 		REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
 	}
 
+	// Checks the OS's file dialog that the last command opened: its title and the names of its filters are the text
+	// given, which the test builds from the table as the user sees it. With plainText nothing in them is left
+	// untranslated; a title that names a file format keeps that name, as a user reads it. Cancels the dialog after
+	// that, as a user would.
+	void checkFileDialog(
+		test::UiApp& app, const std::string& title, const std::vector<std::string>& filters, bool plainText = true)
+	{
+		INFO(title);
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		const auto dialogs = app.shell().fileDialogs();
+		const ui::FileDialog& dialog = dialogs.begin()->second;
+		INFO(dialog.title);
+		CHECK((!plainText || test::translated(dialog.title)));
+		CHECK(dialog.title == title);
+		std::vector<std::string> names;
+		names.reserve(dialog.filters.size());
+		for (const ui::FileFilter& filter : dialog.filters)
+			names.push_back(filter.name);
+		CHECK(names == filters);
+		REQUIRE(app.shell().answerFileDialog(dialogs.begin()->first, {}));
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().empty(); }));
+	}
+
 	// Selects the track in the track list, and the events or parts in the project window.
 	void select(test::UiApp& app, ui::EventDisplay& display, uint64_t track, const std::vector<uint64_t>& events)
 	{
@@ -673,6 +696,7 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	for (const char* channel : {"monitor", "phones", "external", "talkback"})
 		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
 	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	app.call("controlRoom.savePreset", {{"name", "My Monitors"}});
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");
@@ -2813,4 +2837,88 @@ TEST_CASE("the Export Video dialog has no untranslated text in pseudo mode", "[u
 	app.appUi().showProject();
 	run(app, "file.exportVideo");
 	audit(app, "export-video");
+}
+
+// The OS's own file and folder dialogs that the UI opens take their titles and their filters' names from the string
+// table (#52): those are UI text, not part of the files or the formats they name.
+TEST_CASE("the file and folder dialogs take their titles and filter names from the string table", "[ui]")
+{
+	test::UiApp app({1280, 700}, true);
+	app.appUi().showProject();
+	// The text the table has for the exchange formats' messages, whose format name is an argument.
+	const auto exchange = [&app](const char* id, const char* kind)
+	{ return app.appUi().strings().text(id, {{"kind", kind}}); };
+
+	// The project files' dialogs.
+	run(app, "file.open");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Open Project"), {ui::pseudoLocalize("DAWproject"), ui::pseudoLocalize("All files")});
+	run(app, "file.saveAs");
+	checkFileDialog(app, ui::pseudoLocalize("Save Project As"),
+		{ui::pseudoLocalize("DAWproject"), ui::pseudoLocalize("All files")});
+	run(app, "file.backup");
+	checkFileDialog(app, ui::pseudoLocalize("Back up Project"), {});
+
+	// The files that File > Import, Media > Import Medium and File > Export bring in and write out.
+	run(app, "pool.import");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Import Medium"), {ui::pseudoLocalize("Audio files"), ui::pseudoLocalize("All files")});
+	run(app, "file.importAudio");
+	checkFileDialog(app, ui::pseudoLocalize("Import Audio Files"),
+		{ui::pseudoLocalize("Audio files"), ui::pseudoLocalize("All files")});
+	run(app, "pool.extractAudio");
+	checkFileDialog(app, ui::pseudoLocalize("Import Audio from Video File"),
+		{ui::pseudoLocalize("Video files"), ui::pseudoLocalize("All files")});
+	// File > Import > MIDI File asks first whether to create a new project; No asks for the file into the open one.
+	run(app, "file.importMidi");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "import-midi"); }));
+	click(app, shownDocument(app, "import-midi").first, "#import-midi-current");
+	checkFileDialog(app, ui::pseudoLocalize("Import MIDI File"),
+		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});
+	run(app, "file.exportMidi");
+	checkFileDialog(app, ui::pseudoLocalize("Export MIDI File"),
+		{ui::pseudoLocalize("MIDI files"), ui::pseudoLocalize("All files")});
+	run(app, "file.quickExport");
+	checkFileDialog(app, ui::pseudoLocalize("Quick Audio Export"), {ui::pseudoLocalize("Wave files")});
+	run(app, "file.importTracks");
+	checkFileDialog(app, ui::pseudoLocalize("Import Tracks"),
+		{ui::pseudoLocalize("DAWproject files"), ui::pseudoLocalize("All files")});
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, track);
+	run(app, "file.exportTracks");
+	checkFileDialog(app, ui::pseudoLocalize("Export Selected Tracks"), {ui::pseudoLocalize("DAWproject files")});
+
+	// The exchange formats, whose title names the format that the file is in.
+	run(app, "file.importAaf");
+	checkFileDialog(app, exchange("fileDialog.importExchangeFile", "AAF"),
+		{exchange("fileDialog.exchangeFiles", "AAF"), ui::pseudoLocalize("All files")}, false);
+	run(app, "file.importOmf");
+	checkFileDialog(app, exchange("fileDialog.importExchangeFile", "OMF"),
+		{exchange("fileDialog.exchangeFiles", "OMF"), ui::pseudoLocalize("All files")}, false);
+
+	// The key commands, the MIDI devices' setup file and a drum map.
+	run(app, "keyCommands.importFile");
+	checkFileDialog(app, ui::pseudoLocalize("Import Key Commands"), {ui::pseudoLocalize("Key commands files")});
+	run(app, "keyCommands.exportFile");
+	checkFileDialog(app, ui::pseudoLocalize("Export Key Commands"), {ui::pseudoLocalize("Key commands files")});
+	run(app, "keyCommands.exportAssignments");
+	checkFileDialog(app, ui::pseudoLocalize("Export Key Command Assignments"), {ui::pseudoLocalize("HTML files")});
+	run(app, "midiDevice.importSetup");
+	checkFileDialog(app, ui::pseudoLocalize("Import Setup"),
+		{ui::pseudoLocalize("MIDI device setups"), ui::pseudoLocalize("All files")});
+	run(app, "midiDevice.exportSetup");
+	checkFileDialog(app, ui::pseudoLocalize("Export Setup"), {ui::pseudoLocalize("MIDI device setups")});
+	run(app, "drumMap.load");
+	checkFileDialog(
+		app, ui::pseudoLocalize("Load Drum Map"), {ui::pseudoLocalize("Drum maps"), ui::pseudoLocalize("All files")});
+
+	// The folders that the export dialogs ask for.
+	run(app, "file.exportMixdown");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "export-mixdown"); }));
+	click(app, shownDocument(app, "export-mixdown").first, "#mixdown-browse-folder");
+	checkFileDialog(app, ui::pseudoLocalize("Mixdown Folder"), {});
+	run(app, "file.exportVideo");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "export-video"); }));
+	click(app, shownDocument(app, "export-video").first, "#export-video-browse");
+	checkFileDialog(app, ui::pseudoLocalize("Destination Folder"), {});
 }

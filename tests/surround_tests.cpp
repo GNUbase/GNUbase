@@ -1068,6 +1068,42 @@ TEST_CASE("a surround panner change while playing glides", "[integration]")
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
+TEST_CASE("a channel's speaker buttons glide the panner's gains", "[integration]")
+{
+	// A mute, a solo or a disabled speaker changes the panner's gains, which the destination keeps in its graph: they
+	// glide over 5 ms, as the other panner settings do (reference manual p. 829).
+	const auto checkGlided = [](const std::vector<float>& samples)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		CHECK(peak > 0.1);
+		CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	};
+	Room room("5.1");
+	room.set({{"pan", 0.0}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 4800}});
+	checkLevels(room.levels(6, 1000, g_frames), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0}); // C alone
+	// Muting C takes its gain from 1 to 0.
+	room.set({{"speakerStates", {{"C", {{"mute", true}}}}}});
+	run(room.client, "audio.render", {{"frames", 4800}});
+	checkGlided(room.output(4, 4700, 3000));
+	checkLevels(room.levels(6, 7000, g_frames), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	// Disabling C spreads its share over L and R, which glides too.
+	room.set({{"speakerStates", {{"C", {{"mute", false}, {"disabled", true}}}}}});
+	run(room.client, "audio.render", {{"frames", 4800}});
+	for (const int channel : {2, 3})
+		checkGlided(room.output(channel, 9500, 3000));
+	checkLevels(room.levels(6, 12000, g_frames), {g_minus3, g_minus3, 0.0, 0.0, 0.0, 0.0});
+}
+
 TEST_CASE("the surround panner's glide ends where it goes while the volume glides on", "[integration]")
 {
 	Room room("5.1");

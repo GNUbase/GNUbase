@@ -415,6 +415,11 @@ namespace gnubase::app
 		// with clipsOnly into the pool only (Media > Import Medium).
 		void chooseImport(
 			ui::Window& window, std::string title, std::vector<ui::FileFilter> filters, bool many, bool clipsOnly);
+		// A filter of the OS's file dialog, which names the files it shows from the string table (#52):
+		// fileFilter("fileDialog.audioFiles", "wav;aif").
+		ui::FileFilter fileFilter(const char* nameId, std::string extensions) const;
+		// The All files filter that most of those dialogs offer after their own.
+		ui::FileFilter allFilesFilter() const;
 		// File > Import > MIDI File, once asked whether to create a new project (import-midi.rml): the OS's file dialog
 		// for the window, then the event display imports the file, with newProject into a new project once the user
 		// agreed to drop the open one's unsaved changes.
@@ -563,6 +568,9 @@ namespace gnubase::app
 		// selected: the files, the values they share and the names of those they don't. The dialog reads the
 		// user's own attributes, with their types, from the library itself.
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
+		// manual p. 779), for those it selected.
+		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -1035,6 +1043,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::MediaRack> m_mediaRack;             // so too
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
+		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

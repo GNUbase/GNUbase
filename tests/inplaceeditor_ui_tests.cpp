@@ -4,6 +4,7 @@
 // the notes on the project window's timeline, editing notes there without the event display taking the presses, and
 // closing. tests/inplaceeditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/docking.h"
@@ -39,7 +40,9 @@ namespace
 	// E3 on its second, each a quarter long, and an audio track below it, in the project window at a dp ratio of 1.
 	struct Fixture
 	{
-		Fixture() : display(app.appUi().showProject())
+		// pseudoLocalized: the app startup pseudo-language option, for the audit of the text (#52).
+		explicit Fixture(bool pseudoLocalized = false)
+			: app(ui::Size{1200, 800}, pseudoLocalized), display(app.appUi().showProject())
 		{
 			app.setDpRatio(1.0F);
 			app.call("snap.set", {{"on", true}}); // the in-place editors' Snap (p. 1261)
@@ -183,7 +186,7 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
-		test::UiApp app{ui::Size{1200, 800}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		uint64_t track = 0;
 		uint64_t audio = 0;
@@ -488,9 +491,10 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		}));
 
 	// The toolbar's multiple part controls (reference manual p. 1260): Part Editing Mode and Activate Part for
-	// Editing, for the editor whose toolbar they are in.
+	// Editing, for the editor whose toolbar they are in. The part's name has an ampersand, which the button shows as
+	// it is, encoded once.
 	const uint64_t later =
-		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "More"}})
+		f.app.call("midiPart.add", {{"track", f.track}, {"position", 3 * g_bar}, {"length", g_bar}, {"name", "A & B"}})
 			.at("part")
 			.at("id")
 			.get<uint64_t>();
@@ -509,7 +513,7 @@ TEST_CASE("two in-place editors and the lower zone's key editor have menus and s
 		[&]
 		{
 			const Json found = f.elements(f.editor() + " .in-place-active-part");
-			return !found.empty() && found.at(0).value("text", std::string()) == "More";
+			return !found.empty() && found.at(0).value("text", std::string()) == "A & B";
 		}));
 	CHECK(viewOf(stringsView).at("activePart") == stringsPart);
 
@@ -1730,4 +1734,37 @@ TEST_CASE("the in-place editor's lane values in the track's row follow the playb
 	f.app.call("audio.render", {{"frames", 30000}}); // a quarter is 24000 frames
 	REQUIRE(f.app.waitUntil([&] { return value() == "0"; }));
 	f.app.call("transport.stop");
+}
+
+TEST_CASE("the in-place editor's part controls and their menus have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	f.app.call("editor.inPlace", {{"tracks", {f.track}}, {"open", true}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(f.editor() + " .in-place-active-part").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("menu[id^=\"in-place-editing-mode-menu\"]").empty(); }));
+	// Hidden elements still have their text and tooltips audited.
+	const auto reveal = [](Json& node, auto&& self) -> void
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				self(child, self);
+	};
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 16).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown, reveal);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
+	};
+	audit(f.editor() + " .toolbar-section[section=\"parts\"]");
+	audit("menu[id^=\"in-place-editing-mode-menu\"]");
+	audit("menu[id^=\"in-place-active-part-menu\"]");
+	// The parts' names stay as the user wrote them, so the menu shows them untranslated on purpose.
+	CHECK(!f.elements("menu[id^=\"in-place-active-part-menu\"] menuitem[data-i18n-user]").empty());
 }

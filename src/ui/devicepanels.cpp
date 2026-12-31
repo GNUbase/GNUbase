@@ -164,6 +164,7 @@ namespace gnubase::ui
 				if (changed && m_sending == 0)
 					fillAll(device);
 			}));
+		readPictures();
 		// The settings as they are now; a change that came before the answer wins.
 		for (const char* key : {"midi.devices", "ui.devicePanels"})
 			m_binding.send("settings.get", {{"key", key}},
@@ -193,6 +194,7 @@ namespace gnubase::ui
 		{
 			m_devices = *devices;
 			m_devicesKnown = true;
+			readPictures();                    // a panel that came in or went may have a picture, or leave one unused
 			for (const auto& entry : m_values) // a panel's controls and their ranges may have changed
 				for (const auto& view : entry.second)
 					readValues(entry.first, view.first);
@@ -225,6 +227,33 @@ namespace gnubase::ui
 				m_values[device][node] = result.value.at("panels");
 				fillAll(device);
 			});
+	}
+
+	void DevicePanels::readPictures()
+	{
+		m_binding.send("midiDevice.bitmaps", engine::Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				const auto folder = result.value.value("folder", std::string());
+				m_pictures.clear();
+				for (const engine::Json& each : result.value.value("bitmaps", engine::Json::array()))
+					m_pictures[each.at("file").get<std::string>()] =
+						folder.empty() ? std::string() : folder + "/" + each.at("file").get<std::string>();
+				fillAll();
+			});
+	}
+
+	std::string DevicePanels::bitmapRml(const Json& panel) const
+	{
+		const auto bitmap = panel.find("bitmap");
+		if (bitmap == panel.end())
+			return {};
+		const auto picture = m_pictures.find(bitmap->get<std::string>());
+		if (picture == m_pictures.end() || picture->second.empty())
+			return {};
+		return R"(<img class="device-panel-bitmap" src=")" + encode(picture->second) + R"("/>)";
 	}
 
 	const Json& DevicePanels::panels(const std::string& device) const
@@ -380,6 +409,7 @@ namespace gnubase::ui
 			if (panel.is_object())
 			{
 				section.panels.push_back(resolved.front());
+				rml += bitmapRml(panel);
 				std::vector<std::string> path{panel.at("name").get<std::string>()};
 				rml += objectsRml(m_devices.at(section.device), section.panels.front(), section, path, 0, 0);
 			}

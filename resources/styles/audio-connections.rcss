@@ -34,6 +34,16 @@
 	width: 200dp;
 }
 
+#audio-connections #room-preset
+{
+	width: 200dp;
+}
+
+#audio-connections #room-preset-name
+{
+	width: 220dp;
+}
+
 #audio-connections #bus-preset-name
 {
 	width: 220dp;
@@ -135,6 +145,17 @@
 #audio-connections.external .external-only, #add-bus.external span.external-only
 {
 	display: block;
+}
+
+/* A row of the Control Room page's presets stays a row: its controls side by side. */
+#audio-connections .connections-row.cue-only
+{
+	display: none;
+}
+
+#audio-connections.cues .connections-row.cue-only
+{
+	display: flex;
 }
 
 #add-bus.external .connections-row.external-only
