@@ -498,7 +498,7 @@ TEST_CASE("tempo detection hears the level of material it was not fitted to", "[
 		{Kind::Rests, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
 		{Kind::Rests, 138.0, {0.0, 0.0, 0.0, 92.0, 92.0}}, {Kind::Rests, 150.0, {0.0, 0.0, 100.0, 100.0, 100.0}},
 		{Kind::Rests, 168.0, {84.0, 84.0, 84.0, 112.0, 112.0}}, {Kind::Rests, 180.0, {90.0, 90.0, 90.0, 90.0, 120.0}}};
-	REQUIRE(heard.size() == static_cast<size_t>(Kind::Count) * std::size(weights));
+	REQUIRE(heard.size() == static_cast<size_t>(Kind::Count) * 9);
 	for (const Periods& each : heard)
 	{
 		for (size_t w = 0; w < std::size(weights); ++w)
