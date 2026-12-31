@@ -58,6 +58,12 @@ and its overlay and expression editor use the plugin's range. `plugin.parameters
 expressions to the document: the engine reads them when it reads the instrument's note names and announces them when
 they changed, so `audio.updatePlugins` never asks a plugin for them. The editor view lists them in `noteExpressions`.
 
+**Trimming and removing** (#1516, p. 1314). `noteExpression.trim` removes each named note's expression points at or
+after its end, and after its release phase ends, where they never play; `noteExpression.remove` removes all expression
+points of the notes it names. Both work on a part's notes, or those named in `notes`, and return the parts they changed.
+The MIDI menu's Note Expression submenu offers both as Trim Note Expression to Note Length and Remove Note Expression
+(`midi.trimNoteExpression`, `midi.removeNoteExpression`), on the edited notes or the selected notes or parts.
+
 **In DAWproject files** (#1516). GNUbase's entry (`gnubase.json`) has every note's `expressions` as they are, and
 GNUbase's own files load from it. `project.xml` has them too, inside the `Note` elements, for other applications and
 for a file that another one changed, which loads from `project.xml` alone as for every other data
@@ -406,6 +412,17 @@ track's inspector visibility and Parameter Color settings apply as for the commo
   The `.key-expression-step` lines, in the editor and over the notes, take no mouse events: a client of the UI tools
   that clicks one reaches its note or `.key-expression-area`.
 
+**Selection and edits** (pp. 1309-1313). With the object selection tool a rectangle selects points of the edited
+expression on the selected notes; pressing a point selects it and dragging moves the selected points in time and value,
+Ctrl (Cmd) restricting the drag to one direction. Horizontal Snap (`expressionHorizontalSnap`) makes horizontal edits
+stick to the grid, and One-Shot Mode (`expressionOneShot`, always on for a plugin expression marked one-shot only) makes
+a click with the draw tool set one fixed value at each reached note's start, replacing its points. Edit > Delete and
+Cut remove the selected points; Copy keeps them on the expression clipboard and Paste puts them on the selected notes,
+repeated in order across them, into the current expression with its range clamping the values (pp. 1311-1312). The
+smart controls on the editor's borders tilt and compress the corners' halves, scale and move the curve vertically on the
+upper border, scale it around the range's or its own center on the right border and stretch it on the lower border
+(p. 1310).
+
 The UI tests (`tests/keyeditor_ui_tests.cpp`) check the overlay's lines at their positions and values, volume's range
 and tuning beyond 48 semitones at the edge, the steps narrower than a pixel joined, opening the editor with a double
 click, Parameter Selection, drawing a point and a drag of points with their values, undo, the erase tool deleting only
@@ -417,22 +434,27 @@ the editor centered on its note while the pitches zoom; on the top row the edito
 its button, and a draw released outside the window; on a short note right of the note display's middle the editor
 starting at the note; a dense note's lines a pixel each after the window's layout and a resize, a resize by less than a
 quarter keeping them, and lines that first show after the window narrowed by less than a quarter, also on the box of the
-layout before, built for the narrower width. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the
-editor in an in-place editor, an erase over nothing in two parts of its track leaving the project unmodified after a
-draw (the in-place editor hands its key editor the read it shows, #1831), and a dense note's lines a pixel each after
-its layout, kept as the project window zooms by a tenth once the window has laid them out (the app's update task fits
-the in-place editors' lines, #1782) and built again as it zooms in a step, `tests/drumeditor_ui_tests.cpp` that the drum
-editor has neither the buttons, the overlay nor the editor, and `tests/keyeditor_tests.cpp` the three settings as view
-state. `tests/noteexpression_ui_tests.cpp` makes four edits on notes of two parts before the UI hands on any answer of
-the engine, an erase of a point, two draws and an erase of the last point drawn, and checks that the engine keeps all of
-them, as four undo steps of one name, and that an erase where there is nothing to erase then leaves the project
-unmodified; that an erase made after a draw was answered, while the editor still shows the project read before it,
-deletes the point drawn (#1795); and that an erase that changed nothing, answered after the read shown, doesn't keep the
-editor behind (#1831). `tests/noteexpression_tests.cpp` checks `note.replaceExpression`: the span with both ends, the
-other expressions and the points outside it kept, the order, edits made from the same state all kept, a note named
-twice, one undo step, a change of nothing leaving the project unmodified, its refusals changing nothing and the shared
-copies following it; and the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and
-loading cutting them there.
+layout before, built for the narrower width. They also check selecting points with a rectangle, deleting them with
+Delete, copying and pasting them onto another note and into another expression, moving selected points with Ctrl
+constraining the direction and Horizontal Snap, One-Shot Mode setting a fixed value at the note's start, all nine
+smart controls on the editor's borders, and Trim Note Expression to Note Length and Remove Note Expression in the MIDI
+menu. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the editor in an in-place editor, an erase
+over nothing in two parts of its track leaving the project unmodified after a draw (the in-place editor hands its key
+editor the read it shows, #1831), and a dense note's lines a pixel each after its layout, kept as the project window
+zooms by a tenth once the window has laid them out (the app's update task fits the in-place editors' lines, #1782) and
+built again as it zooms in a step, `tests/drumeditor_ui_tests.cpp` that the drum editor has neither the buttons, the
+overlay nor the editor, and `tests/keyeditor_tests.cpp` the settings as view state. `tests/noteexpression_ui_tests.cpp`
+makes four edits on notes of two parts before the UI hands on any answer of the engine, an erase of a point, two draws
+and an erase of the last point drawn, and checks that the engine keeps all of them, as four undo steps of one name, and
+that an erase where there is nothing to erase then leaves the project unmodified; that an erase made after a draw was
+answered, while the editor still shows the project read before it, deletes the point drawn (#1795); and that an erase
+that changed nothing, answered after the read shown, doesn't keep the editor behind (#1831).
+`tests/noteexpression_tests.cpp` checks `note.replaceExpression`: the span with both ends, the other expressions and
+the points outside it kept, the order, edits made from the same state all kept, a note named twice, one undo step, a
+change of nothing leaving the project unmodified, its refusals changing nothing and the shared copies following it; and
+the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and loading cutting them there. It
+also checks `noteExpression.trim` and `noteExpression.remove` with a note's release phase, a part's notes and a note
+selection, and that they record undo steps only when they change points.
 
 `tests/expressionchase_tests.cpp` checks the expression a jump into notes sends, for several block sizes: its values and
 order, a point at the position, an earlier note of the same pitch, no note chasing, the MIDI expressions with another
@@ -466,14 +488,13 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 
 ## Not yet
 
-- In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): One-Shot Mode, the Horizontal
-  Snap button, Change Editor Size, the value at the mouse (Parameter Range), the smart controls on its borders (tilt,
-  compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting
-  (also to other notes and to another expression) and repeating them, choosing the expression by a click on its curve,
-  which needs the other expressions' curves in the editor and a hit test by position (p. 1311), the Left and Right
-  Arrow and Tab keys to step through the notes, setting the release phase (Change Release Length) and a key command for
-  Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and Acoustic Feedback (p.
-  1303), and Trim Note Expression to Note Length and Remove Note Expression in the MIDI menu (p. 1314).
+- In the expression editor (pp. 1309-1313, #1655 until they get tickets of their own): Change Editor Size, the value
+  at the mouse (Parameter Range), the Line tool, repeating selected points (Alt-drag), choosing the expression by a
+  click on its curve, which needs the other expressions' curves in the editor and a hit test by position (p. 1311),
+  the Left and Right Arrow and Tab keys to step through the notes, setting the release phase (Change Release Length)
+  and a key command for Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and
+  Acoustic Feedback (p. 1303). The shared themes don't style selected expression steps (`.key-expression-step.selected`)
+  or the smart controls' cursors yet; the selection state and border hit zones are there.
 - What the inspector's Note Expression section doesn't have yet: [note-expression-setup.md](note-expression-setup.md).
 - The Note Expression Assignment's Preferred and Alternative rules (Expression Name Contains, Note Expression Number, As
   Recommended by Instrument, p. 1299), and renewing the assignments when the instrument or its preset changes (p. 1298,

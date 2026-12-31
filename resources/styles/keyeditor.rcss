@@ -684,6 +684,15 @@
 	display: none;
 }
 
+/* The editor's top row: Parameter Selection, One-Shot Mode and Horizontal Snap (p. 1309). */
+.key-expression-controls
+{
+	display: flex;
+	flex-direction: row;
+	flex-shrink: 0;
+	align-items: flex-start;
+}
+
 .key-expression-type
 {
 	flex-shrink: 0;

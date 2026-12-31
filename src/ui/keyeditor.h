@@ -21,6 +21,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -258,6 +259,9 @@ namespace gnubase::ui
 			ZoomScroll,       // the press on the keyboard's left part (p. 1261)
 			HorizontalScroll, // the press on the note display's horizontal scrollbar
 			Expression,       // the draw or erase tool in the expression editor (pp. 1310-1311)
+			ExpressionSelect, // selecting expression points with a rectangle
+			ExpressionMove,   // moving the selected expression points
+			ExpressionSmart,  // a smart control on the expression editor's border (p. 1310)
 			Select,           // the object selection tool's rectangle, from a press off the notes
 			Trim,             // the trim tool's click on a note or drag across several (p. 1215)
 			Line,             // the line tool's drag (p. 1213)
@@ -502,8 +506,10 @@ namespace gnubase::ui
 		// Per-note expression (#1512, pp. 1303-1313): the steps of a note's points of the type, as lines at their
 		// values in percent of a span of ticks that starts offset ticks before the note. Steps narrower than minimum
 		// ticks join the next ones. A color ("#rrggbb") is the expression's Parameter Color, empty for the theme's.
+		// The positions in selected, if any, are the expression editor's selected points, marked .selected.
 		std::string stepsRml(const engine::Json& points, const std::string& type, int64_t offset, int64_t span,
-			int64_t length, int64_t minimum, const std::string& color) const;
+			int64_t length, int64_t minimum, const std::string& color,
+			const std::set<int64_t>* selected = nullptr) const;
 		// The label of an expression type: the known expressions' localized names, or a plugin instrument's own
 		// name (#1516).
 		std::string expressionLabel(const std::string& type) const;
@@ -528,6 +534,65 @@ namespace gnubase::ui
 		// The points the gesture drew on a note, {position, value} each from the note's start: one where the value
 		// changes, not one per mouse position (#1655).
 		engine::Json drawn(const Note& note) const;
+		// The expression editor's selected points: its current expression's points of the selected notes, identified
+		// by part, note and position from the note's start.
+		using ExpressionPointKey = std::tuple<uint64_t, uint64_t, int64_t>;
+		struct ExpressionBox
+		{
+			float x = 0.0F; // the area's corner in the window, in pixels
+			float y = 0.0F;
+			float width = 0.0F;
+			float height = 0.0F;
+			float ratio = 1.0F; // dp per pixel
+			int64_t from = 0;   // the expression editor's span, project ticks
+			int64_t to = 1;
+		};
+		// The points the expression editor's clipboard holds, by source note, in the order their notes appear.
+		struct ExpressionClipPoint
+		{
+			int64_t position = 0;
+			double value = 0.0;
+		};
+		enum class ExpressionSmart : uint8_t
+		{
+			None,
+			TiltLeft,
+			CompressLeft,
+			ScaleVertically,
+			MoveVertically,
+			CompressRight,
+			TiltRight,
+			ScaleAroundRelative,
+			ScaleAroundAbsolute,
+			Stretch,
+		};
+		ExpressionBox expressionBox() const;
+		bool expressionPointSelected(uint64_t part, uint64_t id, int64_t position) const;
+		std::optional<ExpressionPointKey> expressionPointAt(float mouseX, float mouseY) const;
+		// The smart control on the editor's border at a point of its area, or None inside it (p. 1310).
+		ExpressionSmart expressionSmartAt(float x, float y, bool alt) const;
+		// One-Shot Mode is on, or the edited expression is one-shot only in its plugin (#1516, p. 1309).
+		bool oneShotOnly() const;
+		bool oneShotActive() const;
+		bool horizontalSnap() const { return m_view.value("expressionHorizontalSnap", false); }
+		bool hasExpressionSelection() const { return m_expressionOpen && !m_expressionSelected.empty(); }
+		bool hasExpressionClipboard() const;
+		// Selection, deletion, copying and pasting of the expression editor's points.
+		void expressionDragRect(const Rml::Event& event);
+		void expressionSelectRect(const Rml::Event& event);
+		void expressionMoveDrag(const Rml::Event& event);
+		void expressionSmartDrag(const Rml::Event& event);
+		void endExpressionSelection(const Rml::Event& event);
+		void copyExpressionSelection();
+		void deleteExpressionSelection();
+		void pasteExpressionSelection();
+		std::vector<ExpressionClipPoint> selectedExpressionPoints(const Note& note) const;
+		// A note's points as a gesture other than the draw or erase tool in the expression editor changes them.
+		engine::Json transformed(const Note& note) const;
+		// How far a move of the selected expression points takes them: ticks in time and the change in value.
+		std::pair<int64_t, double> expressionMoveDelta() const;
+		// Sends one expression editor edit, counting it so that expressionBehind knows when the project lacks it.
+		void sendExpressionEdit(const std::string& description, engine::Json commands);
 		void scrollToNotes(); // the first scroll, to the middle of the notes, until one succeeds (m_scrolled)
 		// The drum editor's: the active track's drum map, the rows' order from it, and the sound list and Map menu.
 		const engine::Json* activeMap() const;
@@ -697,6 +762,7 @@ namespace gnubase::ui
 			std::string shortName;
 			double minimum = 0.0;
 			double maximum = 1.0;
+			bool oneShot = false; // taken once for a note, so One-Shot Mode is always on for it
 		};
 		std::vector<PluginExpression> m_pluginExpressions;              // the view's noteExpressions
 		std::string m_expressionRml;                                    // the expression editor's lines as last set
@@ -762,6 +828,11 @@ namespace gnubase::ui
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks
 		int64_t m_paintFrom = 0;             // the range it swept, project ticks
 		int64_t m_paintTo = -1;
+		std::set<ExpressionPointKey> m_expressionSelected;                   // the expression editor's selected points
+		std::vector<std::vector<ExpressionClipPoint>> m_expressionClipboard; // copied points, by source note
+		ExpressionSmart m_expressionSmart = ExpressionSmart::None;           // the smart control being dragged
+		int64_t m_expressionAnchor = 0;     // the absolute tick of the point pressed, for Horizontal Snap
+		bool m_expressionConstrain = false; // Ctrl/Cmd held while moving or smart-editing: one direction only
 		uint64_t m_read = 0;                // show()'s read
 		uint64_t m_expressionEdits = 0;     // the expression editor's edits sent
 		uint64_t m_expressionAnswered = 0;  // and answered
