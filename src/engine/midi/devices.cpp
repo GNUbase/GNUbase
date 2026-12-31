@@ -103,11 +103,13 @@ namespace gnubase::engine::midi
 		// z-order, the first at the back. Each control a name, a kind (knob, the
 		// default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, width and height
 		// in dp, at the kind's own size when the size is left out; a control without a place is laid out in the
-		// panel's flow of controls) and, unless it is a label or a background, the MIDI
+		// panel's flow of controls) and, unless it is a label, a background or a subpanel, the MIDI
 		// controller it sends, with a range from min (0) to max (127) and the default value it starts at (min). A
 		// switch sends only min and max, a label is only its name, and a background is its name and its color
 		// (#rrggbb, the theme's when left out). Instead of a controller and a range of its own, a control can have a
-		// parameter of the device (its name, and node, the path of the node that has it).
+		// parameter of the device (its name, and node, the path of the node that has it). A control of the kind
+		// subpanel embeds the panel it names (panel), of a node below its own panel's, at its place, and has nothing
+		// of its own but that: no controller, range, parameter or size.
 		Json panelsSchema()
 		{
 			const Json value = {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}};
@@ -117,10 +119,10 @@ namespace gnubase::engine::midi
 					{{"name", {{"type", "string"}}},
 						{"kind",
 							{{"type", "string"},
-								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background"}}}},
-						{"controller", value}, {"min", value}, {"max", value}, {"default", value},
-						{"parameter", {{"type", "string"}}}, {"node", {{"type", "string"}}}, {"x", place}, {"y", place},
-						{"width", place}, {"height", place},
+								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background", "subpanel"}}}},
+						{"panel", {{"type", "string"}, {"minLength", 1}}}, {"controller", value}, {"min", value},
+						{"max", value}, {"default", value}, {"parameter", {{"type", "string"}}},
+						{"node", {{"type", "string"}}}, {"x", place}, {"y", place}, {"width", place}, {"height", place},
 						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
@@ -134,10 +136,19 @@ namespace gnubase::engine::midi
 			return {{"type", "array"}, {"items", panel}};
 		}
 
+		// Whether a node path lies below another one: not the same node, and every node below the device's own.
+		bool isBelow(const std::string& path, const std::string& parent)
+		{
+			if (path.empty())
+				return false;
+			return parent.empty() || path.rfind(parent + "/", 0) == 0;
+		}
+
 		// What the schema can't say: panels and the controls of a panel have names of their own, by which
-		// midiDevice.sendControl finds them, every control but a label and a background has a controller or a
-		// parameter of the device, whose range it takes, a control's default lies within its range, and a switch's
-		// default is its min or its max, the only values it sends.
+		// midiDevice.sendControl finds them, every control but a label, a background and a subpanel has a controller
+		// or a parameter of the device, whose range it takes, a control's default lies within its range, and a
+		// switch's default is its min or its max, the only values it sends. A subpanel embeds a panel of a node
+		// below its own panel's, which assembles a panel of the panels of nodes and never lets one embed itself.
 		void checkPanels(const Json& panels, const std::string& device)
 		{
 			std::set<std::string> names;
@@ -159,7 +170,32 @@ namespace gnubase::engine::midi
 								.append(controlName));
 					const auto kind = control.value("kind", std::string("knob"));
 					const bool graphic = kind == "label" || kind == "background";
+					const bool embedded = kind == "subpanel";
 					const bool assigned = control.contains("parameter");
+					if (embedded)
+					{
+						const std::string title = std::string("the subpanel ")
+													  .append(controlName)
+													  .append(" of the panel ")
+													  .append(name)
+													  .append(" of ")
+													  .append(device);
+						if (control.contains("controller") || control.contains("min") || control.contains("max") ||
+							control.contains("default") || assigned || control.contains("color") ||
+							control.contains("width") || control.contains("height"))
+							throw CommandError(title + " is only the panel it embeds and its place");
+						if (!control.contains("panel"))
+							throw CommandError(title + " needs the panel that it embeds");
+						continue; // the panel it embeds, once all of them are known
+					}
+					if (control.contains("panel"))
+						throw CommandError(std::string("the control ")
+								.append(controlName)
+								.append(" of the panel ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" names a panel, which only a subpanel embeds"));
 					if (assigned &&
 						(graphic || control.contains("controller") || control.contains("min") ||
 							control.contains("max") || control.contains("default")))
@@ -201,12 +237,62 @@ namespace gnubase::engine::midi
 								.append(" needs its min or its max as its default"));
 				}
 			}
+			// The panel of each subpanel is one of them, of a node below its own panel's.
+			const auto byName = [&panels](const std::string& wanted) -> const Json*
+			{
+				const auto found = std::find_if(
+					panels.begin(), panels.end(), [&wanted](const Json& panel) { return panel.at("name") == wanted; });
+				return found == panels.end() ? nullptr : &*found;
+			};
+			for (const Json& panel : panels)
+			{
+				const auto node = panel.value("node", std::string());
+				for (const Json& control : panel.at("controls"))
+				{
+					if (control.value("kind", std::string("knob")) != "subpanel")
+						continue;
+					const auto embedded = control.at("panel").get<std::string>();
+					const std::string title = std::string("the subpanel ")
+												  .append(control.at("name").get<std::string>())
+												  .append(" of the panel ")
+												  .append(panel.at("name").get<std::string>())
+												  .append(" of ")
+												  .append(device);
+					const Json* target = byName(embedded);
+					if (target == nullptr)
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ")
+							.append(embedded)
+							.append(", which ")
+							.append(device)
+							.append(" doesn't have");
+						throw CommandError(problem);
+					}
+					const auto targetNode = target->value("node", std::string());
+					if (!isBelow(targetNode, node))
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ").append(embedded);
+						if (targetNode.empty())
+							problem.append(" of the device itself");
+						else
+							problem.append(" of node ").append(targetNode);
+						problem.append(", which is not below the panel's node ");
+						if (node.empty())
+							problem.append("of the device itself");
+						else
+							problem.append(node);
+						throw CommandError(problem);
+					}
+				}
+			}
 		}
 
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
 		// <Folder name>s, its <BankAssignment channel bank>s, its <Panel name node channel width height>s with their
-		// <Control name kind controller min max default parameter node x y width height color>s, and its
+		// <Control name kind panel controller min max default parameter node x y width height color>s, and its
 		// <ControllerName kind number name>s. Programs and banks count from 0, as in midi.devices; the panel's size and
 		// the controls' places count in dp from the panel's top left corner. Its structure (deviceparameters.h) is its
 		// <Node path channel sameAs>s with their <Variable name value>s and <Parameter name controller sysex min max
@@ -506,7 +592,7 @@ namespace gnubase::engine::midi
 					for (const pugi::xml_node controlNode : panelNode.children("Control"))
 					{
 						Json control = {{"name", controlNode.attribute("name").value()}};
-						readStrings(control, controlNode, {"kind", "color", "parameter", "node"});
+						readStrings(control, controlNode, {"kind", "color", "panel", "parameter", "node"});
 						readNumbers(control, controlNode,
 							{"controller", "min", "max", "default", "x", "y", "width", "height"},
 							" of control " + control.at("name").get<std::string>() + of);
@@ -615,12 +701,17 @@ namespace gnubase::engine::midi
 				"the MIDI channel it sends on (1 to 16, 1 if left out), its size in dp (width and height, 352 by 352 "
 				"when left out), the node it belongs to (node, the path of a node of the device; empty for the "
 				"device itself) and its controls in their z-order, the first at the back; each a unique name, a kind "
-				"(knob, the default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, "
+				"(knob, the default, fader, dataEntry, switch, label, background or subpanel), where it is on the "
+				"panel (x, y, "
 				"width and height in dp from its top left corner, at the kind's own size when the size is left out; "
 				"a control without a place is laid out in the panel's flow of controls), the "
-				"MIDI controller it sends (0 to 127) unless it is a label or a background, a range from min (0) to "
+				"MIDI controller it sends (0 to 127) unless it is a label, a background or a subpanel, a range from "
+				"min (0) to "
 				"max (127) and a default (min) within it, a switch's its min or its max; a label is only its name, "
 				"and a background is its name and its color (#rrggbb, the theme's when left out). "
+				"A subpanel is the panel it embeds (panel), at its place and that panel's size, and has no "
+				"controller, range, parameter or size of its own: it embeds a panel of a node below its own "
+				"panel's, which assembles a panel of the panels of nodes. "
 				"Instead of a controller and a range, a control can have a parameter of the device: its name, and "
 				"node, "
 				"the path of its node; controls with the same one move together. "

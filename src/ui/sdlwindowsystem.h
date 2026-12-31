@@ -5,10 +5,12 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct SDL_Cursor;
@@ -71,8 +73,11 @@ namespace gnubase::ui
 		void setSystemMenuBar(const SystemMenuBar& menuBar) override;
 		WindowId focusedWindow() const override;
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const override;
+		void onWaiting(std::function<void()> handler) override { m_onWaiting = std::move(handler); }
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
+		// For the timers that run in the OS's own event loops: runs onWaiting's handler if nextEvent waits.
+		void waitInside();
 
 		// The SDL window, for the renderer; null if there is none.
 		static SDL_Window* sdlWindow(WindowId window);
@@ -131,5 +136,9 @@ namespace gnubase::ui
 		std::function<bool(WindowId, const std::string&)> m_startDrag;
 		std::shared_ptr<void> m_systemMenuBar; // the OS's menu bar with GNUbase's menus while it is held (macOS)
 		WindowId m_dragSource = 0;             // the window beginDrag's drag started in, until it ends
+		std::function<void()> m_onWaiting;
+		bool m_waitingForEvent = false;        // SDL waits for an event now, for nextEvent
+		bool m_waitedInside = false;           // m_onWaiting ran since nextEvent last returned
+		std::shared_ptr<void> m_trackingTimer; // calls waitInside while AppKit tracks a menu or a window (macOS)
 	};
 }

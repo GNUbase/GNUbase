@@ -242,6 +242,8 @@ namespace gnubase::engine
 						channel.input = destination(original.input, false);
 					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
+					channel.directRouting.sideChainInputs[0] =
+						isSideChainDestination(m_to, channel.output) ? original.directRouting.sideChainInputs[0] : 0;
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
 					for (Send& send : channel.sends)
@@ -252,6 +254,8 @@ namespace gnubase::engine
 						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
 						if (channel.output == 0 && original.output != 0)
 							channel.output = mainMix(m_to);
+						if (!isSideChainDestination(m_to, channel.output))
+							channel.directRouting.sideChainInputs[0] = 0;
 						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
 							channel.directRouting.destinations[repeat->slot - 2] = 0;
 						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
@@ -374,6 +378,7 @@ namespace gnubase::engine
 				channel.input = original.input;
 				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
+				channel.directRouting.sideChainInputs[0] = original.directRouting.sideChainInputs[0];
 				channel.id = m_to.newId();
 				channel.track = track;
 				channel.sample = clip(original.sample, samplerPoolFolder); // a sampler's (#180), with the instrument
@@ -1202,11 +1207,14 @@ namespace gnubase::engine
 		// Gives a track the sound of a preset's track (reference manual pp. 238-240): its channel's sections, fader
 		// and pan, inserts, MIDI settings and instrument, and for MIDI and instrument tracks its color. Not its name,
 		// routing, sends, buttons or notes.
-		void applyPreset(const ProjectModel& model, Project& project, ObjectId id, const Project& preset,
+		bool applyPreset(const ProjectModel& model, Project& project, ObjectId id, const Project& preset,
 			ObjectId source, TrackCopier& copier, CommandContext& context)
 		{
 			Track& track = project.trackById.at(id);
 			const Track& original = preset.trackById.at(source);
+			const bool hadModulators = std::any_of(project.modulators.begin(), project.modulators.end(),
+				[id](const Modulator& modulator) { return modulator.track == id; });
+			keepIf(project.modulators, [id](const Modulator& modulator) { return modulator.track != id; });
 			if (track.type == TrackType::Midi || track.type == TrackType::Instrument)
 				track.color = original.color;
 			Channel& channel = project.channels.at(track.channel);
@@ -1288,6 +1296,7 @@ namespace gnubase::engine
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
 			for (const ObjectId slot : channel.slots)
 				context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
+			return hadModulators;
 		}
 		const Channel& instrumentChannel(const Project& project, const Json& parameters)
 		{
@@ -1857,9 +1866,12 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"track.loadPreset", 1,
 				"Gives tracks the sound of a track preset (Load Track Preset, reference manual pp. 239-243), in one "
-				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons, nor modulators: "
-				"theirs stay, but for the connections to the inserts they had. Their inserts are "
-				"replaced by copies of the preset's, the automation of the plugins they had goes with them. The "
+				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons. Their inserts are "
+				"replaced by copies of the preset's, the automation of the plugins they had goes with them, and their "
+				"modulators are replaced by copies of the preset's, with connections to the track's inserts and "
+				"parameters, a trigger track and side-chain sources that the preset has among its tracks remapped to "
+				"the tracks' copies; a side-chain source that would make a routing loop with the tracks' routing or "
+				"the preset's other side-chain sources is left out. The "
 				"tracks must be as many as the preset's, and of the same types in the same order: the first of tracks "
 				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "
 				"return that plays another instrument's output (instrument.setOutputActive). Faders above the "
@@ -1868,9 +1880,9 @@ namespace gnubase::engine
 				"a drum machine's pads with their names and samples come along, their "
 				"clips into the pool unless it has the same ones, their files shared with the project's that have the "
 				"same audio, and the lanes of a drum track's patterns take the "
-				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, media.added, "
-				"poolFolder.added (a drum pad's clips go into the pool folder Drum Machine), clip.added and "
-				"pattern.changed.",
+				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, modulators.changed, "
+				"media.added, poolFolder.added (a drum pad's clips go into the pool folder Drum Machine), clip.added "
+				"and pattern.changed.",
 				objectSchema({{"tracks", idsSchema}, {"name", stringSchema}}, {"tracks", "name"}), tracksResult, false},
 			"Load track preset",
 			[&model, &engine](Project& project, CommandContext& context)
@@ -1902,8 +1914,40 @@ namespace gnubase::engine
 				// The clips the preset's sampler and drum pads play come into the pool, unless the project has them.
 				const ObjectId firstNew = project.nextId;
 				TrackCopier copier(preset, project, {}, 0, nullptr);
+				bool removedModulators = false;
 				for (size_t i = 0; i < tracks.size(); ++i)
-					applyPreset(model, project, tracks[i], preset, sources[i], copier, context);
+					removedModulators = applyPreset(model, project, tracks[i], preset, sources[i], copier, context) ||
+						removedModulators;
+				std::map<ObjectId, ObjectId> trackCopies;
+				std::map<ObjectId, ObjectId> slotCopies;
+				for (size_t i = 0; i < tracks.size(); ++i)
+				{
+					trackCopies[sources[i]] = tracks[i];
+					const Track& fromTrack = preset.trackById.at(sources[i]);
+					const Track& toTrack = project.trackById.at(tracks[i]);
+					if (fromTrack.channel == 0 || toTrack.channel == 0)
+						continue;
+					const Channel& fromChannel = preset.channels.at(fromTrack.channel);
+					const Channel& toChannel = project.channels.at(toTrack.channel);
+					if (fromChannel.slots.size() != toChannel.slots.size())
+						continue;
+					for (size_t slot = 0; slot < fromChannel.slots.size(); ++slot)
+						slotCopies[fromChannel.slots[slot]] = toChannel.slots[slot];
+				}
+				const bool copiedModulators = copyModulators(
+					preset, project,
+					[&trackCopies](ObjectId id) -> ObjectId
+					{
+						const auto found = trackCopies.find(id);
+						return found == trackCopies.end() ? ObjectId{0} : found->second;
+					},
+					[&slotCopies](ObjectId id) -> ObjectId
+					{
+						const auto found = slotCopies.find(id);
+						return found == slotCopies.end() ? ObjectId{0} : found->second;
+					});
+				if (removedModulators || copiedModulators)
+					context.emit("modulators.changed", {{"modulators", modulatorsJson(project)}});
 				for (const ObjectId media : copier.addedMedia())
 					context.emit("media.added", {{"media", toJson(project.media.at(media))}});
 				for (auto folder = project.poolFolders.lower_bound(firstNew); folder != project.poolFolders.end();

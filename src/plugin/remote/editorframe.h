@@ -55,6 +55,8 @@ namespace gnubase::plugin::remote
 		// What its content shows, also where no monitor shows it: the editor paints it now. False while it is hidden
 		// or if the system can't.
 		virtual bool capture(EditorImage& image) = 0;
+		// Whether it was shown, but the system hasn't put it on the screen yet: capture() may succeed soon.
+		virtual bool appears() const { return false; }
 		// Puts it over an area of the desktop, without a title bar or borders, or with null makes it a window of its
 		// own again; it stays hidden or shown. width and height become the content's size. False if the system can't:
 		// only Windows' frames do so far.
@@ -89,6 +91,9 @@ namespace gnubase::plugin::remote
 		virtual void created() = 0;
 		virtual void beforeShow() = 0;
 		virtual void shown() = 0;
+		// The window of GNUbase's that it is to stay in front of, where the window system takes that from another
+		// process; no handle if there is none.
+		virtual WindowHandle owner() const { return {}; }
 	};
 
 	// Makes a hidden frame with a title for an editor of a window API; null if the host has none for it.

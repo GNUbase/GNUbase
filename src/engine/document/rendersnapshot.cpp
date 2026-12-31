@@ -45,19 +45,15 @@ namespace gnubase::engine
 	namespace
 	{
 		// An expression's bit in RenderNote::startsWith: tuning, pressure and brightness have MPE initial values.
-		uint8_t initialBit(plugin::NoteExpression type)
+		uint8_t initialBit(uint32_t type)
 		{
-			switch (type)
-			{
-			case plugin::NoteExpression::Tuning:
+			if (type == plugin::expressionId(plugin::NoteExpression::Tuning))
 				return 1;
-			case plugin::NoteExpression::Pressure:
+			if (type == plugin::expressionId(plugin::NoteExpression::Pressure))
 				return 2;
-			case plugin::NoteExpression::Brightness:
+			if (type == plugin::expressionId(plugin::NoteExpression::Brightness))
 				return 4;
-			default:
-				return 0;
-			}
+			return 0;
 		}
 
 		time::Samples toSamples(const Project& project, time::Position position)
@@ -659,8 +655,9 @@ namespace gnubase::engine
 				for (size_t i = 0; i < initial.size(); ++i)
 					if (!note.keySwitch && note.end > note.start &&
 						(expressed.at(note.channel % 16) & ~note.startsWith & (1U << i)) != 0)
-						expressions.push_back({note.start, note.pitch, note.channel, initial.at(i),
-							defaultExpression(initial.at(i)).value_or(0.0), note.output});
+						expressions.push_back(
+							{note.start, note.pitch, note.channel, plugin::expressionId(initial.at(i)),
+								defaultExpression(initial.at(i)).value_or(0.0), note.output});
 		}
 
 		// An audio part's event plays only within the part (#471): cut at its edges, where its fades play on up to the
@@ -2242,7 +2239,7 @@ namespace gnubase::engine
 			{
 				render.inputMix = {RenderTarget::Kind::Channel, source->second};
 			}
-			const auto resolve = [&](ObjectId destination) -> RenderTarget
+			const auto resolve = [&](ObjectId destination, uint32_t sideChainInput) -> RenderTarget
 			{
 				if (const auto bus = busIndex.find(destination); bus != busIndex.end())
 				{
@@ -2256,7 +2253,7 @@ namespace gnubase::engine
 				if (target == channelIndex.end())
 					return {};
 				if (sideChain)
-					return {RenderTarget::Kind::SideChain, target->second, destination};
+					return {RenderTarget::Kind::SideChain, target->second, destination, sideChainInput};
 				return {RenderTarget::Kind::Channel, target->second};
 			};
 			const auto formatOf = [&snapshot](const RenderTarget& target) -> ChannelFormat
@@ -2284,11 +2281,12 @@ namespace gnubase::engine
 					for (const SideChainSource& source : modulator.sideChain)
 						if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
 							feeds[static_cast<size_t>(found->second)].push_back(self);
-			render.output = resolve(channel.output);
+			render.output = resolve(channel.output, channel.directRouting.sideChainInputs[0]);
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 			{
 				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
-				const RenderTarget target = slot == 0 ? render.output : resolve(destination);
+				const RenderTarget target =
+					slot == 0 ? render.output : resolve(destination, channel.directRouting.sideChainInputs[slot]);
 				if (target.kind == RenderTarget::Kind::None)
 					continue;
 				follow(target);
@@ -2353,8 +2351,8 @@ namespace gnubase::engine
 					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
-					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0,
-					sends[s].surround});
+					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0, sends[s].surround,
+					sends[s].sideChainInput});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}

@@ -6,8 +6,10 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/keycommands.h"
+#include "ui/pseudolocale.h"
 #include "ui/shell.h"
 #include "uiapp.h"
 
@@ -40,10 +42,26 @@ namespace
 		return {selector, 0, std::nullopt};
 	}
 
+	// Shows a subtree of the automation's DOM as a user sees it: menus are in the document while they are closed too,
+	// and the keys that key commands show beside a menu item stay as they are.
+	void reveal(Json& node)
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		const Json classes = node.value("classes", Json::array());
+		if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+			node["attributes"]["data-i18n-user"] = "";
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				reveal(child);
+	}
+
 	// An instrument track with a one-bar part at the project start, open in the editor window.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudoLocalized = false) : app({1200, 800}, pseudoLocalized)
 		{
 			track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 			part = app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
@@ -59,6 +77,8 @@ namespace
 		}
 
 		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
+
+		std::string text(const std::string& selector) { return elements(selector).at(0).value("text", ""); }
 
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
 
@@ -274,7 +294,20 @@ namespace
 
 		std::vector<Json> lanes() { return view().at("lanes").get<std::vector<Json>>(); }
 
-		test::UiApp app{{1200, 800}};
+		// The element and everything below it come from the string table (#52): no plain English words and no unknown
+		// ids, in visible text, tooltips and drop-down options, except what is marked data-i18n-user. The keys that key
+		// commands show beside a menu item stay as they are.
+		void audit(const std::string& selector)
+		{
+			const Json found = app.ui().dom(window, selector, 32).at("elements");
+			REQUIRE(found.size() == 1);
+			Json shown = found.at(0);
+			reveal(shown);
+			INFO(selector << ": " << shown.dump());
+			CHECK(test::translatedTree(shown));
+		}
+
+		test::UiApp app;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
 		uint64_t part = 0;
@@ -961,6 +994,7 @@ TEST_CASE("controller lane presets save the lanes shown and bring them back", "[
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").size() == 3; }));
 	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-action=addPreset]");
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#lane-preset-name").empty(); }));
+	CHECK(f.elements("#lane-preset-name").at(0).at("attributes").value("title", "") == "Name");
 	f.app.ui().text(f.window, "Expressive");
 	f.app.ui().key(f.window, "Enter");
 	const auto presets = [&] { return f.app.call("settings.get", {{"key", "ui.controllerLanePresets"}}).at("value"); };
@@ -3698,4 +3732,73 @@ TEST_CASE("the SysEx lane shows a part's messages, adds them and opens the MIDI 
 	f.click(f.at(1, 4.0, 0.3));
 	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
 	CHECK(f.controllers()[0].at("data") == Json({0xF0, 0xF7}));
+}
+
+TEST_CASE("the controller lanes take their names, controls and menus from the string table", "[ui]")
+{
+	Fixture f(true);
+	const auto pseudo = [](const char* text) { return ui::pseudoLocalize(text); };
+	// The whole set of lanes at once: the named types, the ones of a pitch and of a controller, and the lane whose
+	// names are the track's articulation map, which stays as the user typed it.
+	const Json map = f.app.call("articulationMap.add",
+		{{"name", "Strings"}, {"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}}}},
+			{"slots", {{{"name", "Arco"}}}}});
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map.at("map").at("id")}});
+	f.app.call("editor.set",
+		{{"editor", "window"},
+			{"lanes",
+				{{{"type", "velocity"}}, {{"type", "pitchBend"}}, {{"type", "dynamics"}},
+					{{"type", "polyPressure"}, {"number", 64}}, {{"type", "controller"}, {"number", 11}},
+					{{"type", "articulations"}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").size() == 6; }));
+
+	// The footer's buttons, each lane's name beside its value and its own controls, and the articulation's names.
+	f.audit(".controller-lanes-footer");
+	f.audit(".controller-lane-list");
+	CHECK(f.elements("#controller-lane-create").at(0).at("attributes").value("title", "") ==
+		pseudo("Create Controller Lane"));
+	CHECK(f.elements("#controller-lane-setup").at(0).at("attributes").value("title", "") ==
+		pseudo("Controller Lane Setup"));
+	CHECK(f.text(".controller-lane[lane-kind=dynamics] .controller-lane-type") == pseudo("Dynamics"));
+	CHECK(f.text(".controller-lane[lane-kind=pitchBend] .controller-lane-type") == pseudo("Pitchbend"));
+	// A poly pressure lane's name takes the pitch that the lane shows, which stays as it is.
+	std::string named = pseudo("Poly Pressure {pitch}");
+	REQUIRE(named.find("{pitch}") != std::string::npos);
+	CHECK(f.text(".controller-lane[lane-kind=polyPressure] .controller-lane-type") ==
+		named.replace(named.find("{pitch}"), 7, engine::midi::pitchName(64)));
+	CHECK(f.text(".pitchbend-control[lane-action=snapPitchbend]") == pseudo("Snap"));
+	CHECK(f.elements(".pitchbend-control[lane-action=snapPitchbend]").at(0).at("attributes").value("title", "") ==
+		pseudo("Snap Pitchbend Events"));
+	CHECK(f.text(".pitchbend-control[lane-action=setupGrid]") == pseudo("Grid"));
+	CHECK(f.elements(".pitchbend-control[lane-action=setupGrid]").at(0).at("attributes").value("title", "") ==
+		pseudo("Set up Grid"));
+	CHECK(f.text(".pitchbend-control[lane-action=mapDynamics]") == pseudo("Map"));
+	CHECK(f.elements(".pitchbend-control[lane-action=mapDynamics]").at(0).at("attributes").value("title", "") ==
+		pseudo("Dynamics Mapping"));
+	CHECK(f.text(".pitchbend-control[lane-action=setupDynamics]") == pseudo("Set"));
+	CHECK(f.elements(".pitchbend-control[lane-action=setupDynamics]").at(0).at("attributes").value("title", "") ==
+		pseudo("Set up Dynamic Mapping"));
+	CHECK(f.elements(".articulation-control[lane-action=collapseGroups]").at(0).at("attributes").value("title", "") ==
+		pseudo("Collapse All Groups"));
+	// The lanes' own menus: the lane's type menu with the named controllers, the one that creates a lane, the lane's
+	// context menu, the setup with its presets and the type of new events, a pitch and the dynamics symbols.
+	for (const char* menu :
+		{"#controller-lane-menu", "#controller-create-menu", "#controller-lane-context-menu", "#controller-setup-menu",
+			"#controller-pitch-menu", "#controller-dynamics-menu", "#controller-articulation-menu"})
+	{
+		INFO(menu);
+		f.audit(menu);
+	}
+	CHECK(f.text("#controller-lane-menu menuitem[lane-type=velocity]") == pseudo("Velocity"));
+	CHECK(f.text("#controller-lane-menu menuitem[lane-type=program]") == pseudo("Program Change"));
+	CHECK(f.text("#controller-lane-menu menuitem[lane-action=selectAll]") == pseudo("Select All Events on Lane"));
+	CHECK(f.text("#controller-lane-context-menu menuitem[lane-action=cut]") == pseudo("Cut"));
+	CHECK(f.text("#controller-lane-context-menu menuitem[lane-action=pasteAtOrigin]") == pseudo("Paste at Origin"));
+	CHECK(f.text("#controller-create-menu menuitem[lane-action=velocityOnly]") == pseudo("Show Velocity Lane Only"));
+	CHECK(f.text("#controller-create-menu menuitem[lane-action=toggle]") == pseudo("Show/Hide Controller Lanes"));
+	CHECK(f.text("#controller-setup-menu menuitem[lane-action=addPreset]") == pseudo("Add Preset..."));
+	CHECK(f.text("#controller-setup-menu menuitem[lane-curve=\"step\"]") == pseudo("Step"));
+	CHECK(f.text("#controller-setup-menu menuitem[lane-curve=\"ramp\"]") == pseudo("Ramp"));
+	CHECK(f.text("#controller-setup-menu #controller-available") == pseudo("Set up Available Controllers..."));
+	CHECK(f.text("#controller-setup-menu menuitem[lane-action=setupDynamics]") == pseudo("Set up Dynamic Mapping..."));
 }

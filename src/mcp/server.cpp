@@ -118,7 +118,7 @@ namespace gnubase::mcp
 		addTool({"plugin_editorScreenshot",
 			"Takes a picture of a slot's plugin editor and returns it as a PNG image, the plugin's own part of the "
 			"window in its pixels. The editor must be open and shown (plugin_openEditor) in a frame window of its "
-			"plugin host process, which GNUbase has on Windows; it may lie under other windows or, without GNUbase's "
+			"plugin host process, not floating; it may lie under other windows or, without GNUbase's "
 			"own windows, on no monitor. slot is an insert slot, or a hosted instrument's channel. "
 			"plugin_saveEditorScreenshot writes the same picture to a file.",
 			Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {

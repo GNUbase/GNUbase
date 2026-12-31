@@ -97,7 +97,7 @@ namespace gnubase::engine
 							value != node.end())
 							values[controlName] = *value;
 					}
-					else if (control.contains("controller")) // else a label or a background
+					else if (control.contains("controller")) // else a label, a background or a subpanel
 					{
 						values[controlName] = valueOf(control, kept, canSend);
 					}
@@ -178,7 +178,7 @@ namespace gnubase::engine
 		const Json control = named(panel.at("controls"), controlName, "control", "the panel");
 		const bool assigned = control.contains("parameter");
 		if (!assigned && !control.contains("controller"))
-			throw CommandError("a label or a background sends nothing");
+			throw CommandError("a label, a background or a subpanel sends nothing");
 		const int value = parameters.at("value").get<int>();
 		if (!canSend(control, value))
 			throw CommandError(control.value("kind", std::string()) == "switch"

@@ -162,6 +162,8 @@ add_library(gnubase-ui STATIC
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp
+	presetdialog.cpp
+	presetdialog.h
 	projectfiles.cpp
 	projectfiles.h
 	pseudolocale.cpp

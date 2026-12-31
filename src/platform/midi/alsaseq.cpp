@@ -182,7 +182,7 @@ namespace gnubase::midi
 
 			std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
 			{
-				const std::scoped_lock lock(m_mutex);
+				std::unique_lock lock(m_mutex);
 				start();
 				const Listed source = find(id, true);
 				const int port = createPort("GNUbase in", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE);
@@ -192,6 +192,7 @@ namespace gnubase::midi
 				}
 				if (const int error = snd_seq_connect_from(m_seq, port, source.client, source.port); error < 0)
 				{
+					lock.unlock(); // closeInput locks it
 					closeInput(port);
 					throw failure("cannot connect the MIDI input " + id, error);
 				}

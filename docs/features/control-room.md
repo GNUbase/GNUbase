@@ -249,11 +249,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): the insert slots of its channels (pp. 528–530), which a preset saves once they exist,
-recording an external input or the talkback as a track's input (p. 522), and cue send automation. Of the Control Room
-panel (pp. 520, 524–528), the window does more of: Use Reference Level, the monitor's downmix preset selection,
-Talkback with its dim level and Dim Cues, the click's and the talkback's levels and pans, Listen mode (AFL or PFL)
-with the listen level and dim, and a section per external input, with its Input Gain and Phase.
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
+external input or the talkback as a track's input (p. 522), and cue send automation. Of the Control Room panel
+(pp. 520, 524–528), the window does more of: Use Reference Level, the monitor's downmix preset selection, Talkback
+with its dim level and Dim Cues, the click's and the talkback's levels and pans, Listen mode (AFL or PFL) with the
+listen level and dim, and a section per external input, with its Input Gain and Phase.
 
 ## Checks
 

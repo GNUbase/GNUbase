@@ -41,9 +41,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -227,13 +229,28 @@ namespace
 		Inbox inbox;
 		CHECK_THROWS_AS(backend.openInput("no such port", inbox.receiver()), std::runtime_error);
 		CHECK_THROWS_AS(backend.openOutput("no such port"), std::runtime_error);
+		Inbox others; // what other programs send meanwhile
 		for (const PortInfo& port : ports)
 		{
+			// The loopbacks of the other tests running now, one of which is held exclusively.
+			if (port.name.rfind("GNUbase test", 0) == 0 && port.name != sendTo && port.name != receiveFrom)
+				continue;
 			INFO("port " << port.id);
-			if (port.input)
-				CHECK(backend.openInput(port.id, inbox.receiver()) != nullptr);
-			else
-				CHECK(backend.openOutput(port.id) != nullptr);
+			try
+			{
+				const bool opened = port.input ? backend.openInput(port.id, others.receiver()) != nullptr
+											   : backend.openOutput(port.id) != nullptr;
+				CHECK(opened);
+			}
+			catch (const std::runtime_error& error)
+			{
+				// Ports of other programs, such as the other tests running now, may go once they are listed: only a
+				// port that is still there must open.
+				INFO(error.what());
+				const std::vector<PortInfo> now = backend.ports();
+				CHECK(std::none_of(now.begin(), now.end(), [&port](const PortInfo& each)
+					{ return each.id == port.id && each.input == port.input && each.device == port.device; }));
+			}
 		}
 		if (sendTo.empty())
 			return;
@@ -828,7 +845,9 @@ TEST_CASE("every hardware MIDI backend keeps the port contract", "[.hardware]")
 	const size_t arrow = loopback.find('>');
 	const std::string sendTo = loopback.substr(0, arrow);
 	const std::string receiveFrom = arrow == std::string::npos ? loopback : loopback.substr(arrow + 1);
-	for (const std::unique_ptr<Backend>& backend : makeBackends())
+	int checked = 0;
+	// The system's backends too, which the test program leaves out otherwise (GNUBASE_NO_SYSTEM_MIDI).
+	for (const std::unique_ptr<Backend>& backend : makeBackends([](const char*) { return std::nullopt; }))
 	{
 		if (backend->name() == "dummy")
 			continue;
@@ -845,7 +864,9 @@ TEST_CASE("every hardware MIDI backend keeps the port contract", "[.hardware]")
 			}
 		}
 		checkContract(*backend, sendTo, receiveFrom);
+		++checked;
 	}
+	CHECK(checked > 0);
 }
 
 #ifdef _WIN32
@@ -1352,6 +1373,42 @@ TEST_CASE("the ALSA sequencer backend sends messages due at the same time in the
 	CHECK(received.back().second >= far - g_ms);
 }
 
+// A port may go between the listing and the connection, and another client may hold it for itself.
+TEST_CASE("the ALSA sequencer backend goes on after an input that can't be connected", "[integration]")
+{
+	needSequencer();
+	const std::unique_ptr<Backend> backend = makeAlsaSeqBackend();
+	const std::string name = "GNUbase test exclusive";
+	const std::string id = name + ":" + name;
+	const SeqLoopback loopback(name.c_str());
+	REQUIRE(eventually([&] { return hasPort(*backend, name); }));
+
+	snd_seq_t* seq = nullptr;
+	REQUIRE(snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, 0) >= 0);
+	const std::unique_ptr<snd_seq_t, decltype(&snd_seq_close)> owner(seq, &snd_seq_close);
+	const int port = snd_seq_create_simple_port(
+		seq, "holder", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_NO_EXPORT, SND_SEQ_PORT_TYPE_APPLICATION);
+	REQUIRE(port >= 0);
+	const snd_seq_addr_t source = loopback.address();
+	const snd_seq_addr_t holder{static_cast<unsigned char>(snd_seq_client_id(seq)), static_cast<unsigned char>(port)};
+	snd_seq_port_subscribe_t* held = nullptr;
+	snd_seq_port_subscribe_alloca(&held);
+	snd_seq_port_subscribe_set_sender(held, &source);
+	snd_seq_port_subscribe_set_dest(held, &holder);
+	snd_seq_port_subscribe_set_exclusive(held, 1);
+	// Refused while another program has the port open: some, as GNUbase itself, open every input that appears.
+	if (!eventually([&] { return snd_seq_subscribe_port(seq, held) >= 0; }))
+		SKIP("another program keeps the loopback's port open");
+
+	Inbox inbox;
+	CHECK_THROWS_AS(backend->openInput(id, inbox.receiver()), std::runtime_error);
+	REQUIRE(snd_seq_unsubscribe_port(seq, held) >= 0);
+	const auto input = backend->openInput(id, inbox.receiver());
+	const auto output = backend->openOutput(id);
+	output->send(noteOn(60), hostTime());
+	CHECK(inbox.waitFor(1));
+}
+
 // Sequencer clients send 14-bit controllers and RPN and NRPN changes as single events, which stand for two or four
 // control changes (#403).
 TEST_CASE("the ALSA sequencer backend receives 14-bit controllers and RPN and NRPN changes as control changes",
@@ -1582,7 +1639,16 @@ TEST_CASE("MIDI status bytes tell how long their message is", "[unit]")
 
 TEST_CASE("the MIDI backends of this build come with the dummy backend last", "[unit]")
 {
-	const std::vector<std::unique_ptr<Backend>> backends = makeBackends();
+	const auto environment = [](bool isolated)
+	{
+		return [isolated](const char* name) -> std::optional<std::filesystem::path>
+		{
+			if (isolated && std::string_view(name) == gnubase::midi::g_noSystemMidiVariable)
+				return "1";
+			return std::nullopt;
+		};
+	};
+	const std::vector<std::unique_ptr<Backend>> backends = makeBackends(environment(false));
 	REQUIRE(!backends.empty());
 	CHECK(backends.back()->name() == "dummy");
 #ifdef __linux__
@@ -1590,6 +1656,13 @@ TEST_CASE("the MIDI backends of this build come with the dummy backend last", "[
 	CHECK(backends[0]->name() == "alsa");
 	CHECK(backends[1]->name() == "jack");
 #endif
+
+	// Without the system's, as the engines of the tests run.
+	for (const auto& isolated : {makeBackends(environment(true)), makeBackends()})
+	{
+		REQUIRE(isolated.size() == 1);
+		CHECK(isolated[0]->name() == "dummy");
+	}
 }
 
 TEST_CASE("only inputs that belong to all MIDI inputs reach them", "[unit]")

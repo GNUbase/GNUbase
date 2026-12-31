@@ -364,6 +364,36 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// The first of the external effects and instruments that a render of one of objects from point holds, or null.
+		// external: the slots of those that play. One is left out where no render would hold it. For each object that
+		// is one on another path, or one on the rendered channel itself after the point; an external instrument is the
+		// channel's source, so any render of the channel or of what it plays into holds it.
+		const RenderSlot* hardwareSlot(const RenderSnapshot& snapshot, const std::set<ObjectId>& external,
+			const std::vector<ObjectId>& objects, const std::string& point)
+		{
+			const RenderSlot* found = nullptr;
+			if (external.empty())
+				return found;
+			for (const ObjectId object : objects)
+			{
+				const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
+				forEachSlot(snapshot,
+					[&](ObjectId owner, const RenderSlot& slot)
+					{
+						const bool afterPoint =
+							owner == object && point != "output" && (point == "source" || !slot.preFader);
+						if (found == nullptr && !slot.bypass && external.count(slot.id) != 0 &&
+							upstream.count(owner) != 0 && !afterPoint)
+							found = &slot;
+					});
+				for (const RenderChannel& channel : snapshot.channels)
+					if (found == nullptr && channel.instrumentSlot && external.count(channel.instrumentSlot->id) != 0 &&
+						upstream.count(channel.id) != 0)
+						found = &*channel.instrumentSlot;
+			}
+			return found;
+		}
+
 		// A bus or channel being exported.
 		struct Target
 		{
@@ -1361,8 +1391,8 @@ namespace gnubase::engine
 				const auto offline = [this, &format](bool on)
 				{
 					if (m_slots)
-						m_slots->setProcessMode(
-							on && !format.realTime ? plugin::ProcessMode::Offline : plugin::ProcessMode::Realtime);
+						m_slots->setProcessMode(on && !format.realTime && !m_hardware ? plugin::ProcessMode::Offline
+																					  : plugin::ProcessMode::Realtime);
 				};
 				// The strips of channels rendered from a point leave their audio in the targets' taps.
 				const auto tap = [this, &targets, point](bool on)
@@ -1455,8 +1485,8 @@ namespace gnubase::engine
 						}
 						else
 						{
-							const int node = graph.find(target.object);
-							latency = node >= 0 ? graph.pathLatency(node) : 0;
+							// The node the file is taken from: behind the post-fader slots, whose latency counts too.
+							latency = target.node >= 0 ? graph.pathLatency(target.node) : 0;
 						}
 						target.skip = lead + latency;
 						target.remaining = static_cast<uint64_t>(end - start + tail);
@@ -1527,8 +1557,8 @@ namespace gnubase::engine
 							startBefore(done + m_device->format().blockSize);
 							// Real time: a block is ready when its last frame would have played, so the export takes
 							// as long as playback does; the clock starts where the paced part does. Cancelling stops
-							// the wait.
-							if (format.realTime)
+							// the wait. Through external hardware the device sets the pace instead.
+							if (format.realTime && !m_hardware)
 							{
 								const double seconds = realTimeDue(done, lead, projectRate);
 								if (seconds == 0.0)
@@ -1762,50 +1792,50 @@ namespace gnubase::engine
 			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
 			// back either reaches. An arranger chain plays its steps, not the timeline before the range.
 			const bool fromZero = parameters.value("leadIn", false) && !snapshot.arranger->plays();
-			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
+			// Through external hardware all of it takes its time, so it starts at most as far ahead as a real-time
+			// export is paced, as playback does there: what sounds from further back is left out.
+			time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
+			if (m_hardware)
+				begin = std::max(begin,
+					start - static_cast<time::Samples>(std::llround(g_realTimeLeadSeconds * snapshot.sampleRate)));
 			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
 		}
 	}
-	void AudioEngine::requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
-		const std::vector<ObjectId>& objects, const std::string& point) const
+	std::set<ObjectId> AudioEngine::externalHardware(const RenderSnapshot& snapshot) const
 	{
-		std::vector<std::pair<ObjectId, const RenderSlot*>> external; // with the channel or bus it is on
+		std::set<ObjectId> external;
+		if (!m_slots)
+			return external;
+		const auto plays = [this](ObjectId slot)
+		{ return m_slots->status(slot) == "active" || m_slots->status(slot) == "loading"; };
 		forEachSlot(snapshot,
-			[&](ObjectId owner, const RenderSlot& slot)
+			[&](ObjectId /*owner*/, const RenderSlot& slot)
 			{
-				if (m_slots && slot.active && !slot.bypass && externalEffectName(slot.plugin) &&
-					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
-					external.emplace_back(owner, &slot);
+				if (slot.active && externalEffectName(slot.plugin) && plays(slot.id))
+					external.insert(slot.id);
 			});
-		std::vector<std::pair<ObjectId, const RenderSlot*>> instruments; // external instruments the tracks play
-		if (m_slots)
-			for (const RenderChannel& channel : snapshot.channels)
-				if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin) &&
-					(m_slots->status(channel.id) == "active" || m_slots->status(channel.id) == "loading"))
-					instruments.emplace_back(channel.id, &*channel.instrumentSlot);
-		if (external.empty() && instruments.empty())
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin) && plays(channel.id))
+				external.insert(channel.instrumentSlot->id);
+		return external;
+	}
+
+	void AudioEngine::requireHardware(const RenderSnapshot& snapshot, const Json& project,
+		const std::vector<ObjectId>& objects, const std::string& point, bool preview) const
+	{
+		if (!preview && playsHardware())
 			return;
-		// One may only be left out where no render would hold it. For each object that is one on another path, or one
-		// on the rendered channel itself after the point; an external instrument is the channel's source, so any
-		// render of the channel or of what it plays into holds it.
-		for (const ObjectId object : objects)
-		{
-			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
-			for (const auto& [owner, slot] : external)
-			{
-				const bool afterPoint = owner == object && point != "output" && (point == "source" || !slot->preFader);
-				require(upstream.count(owner) == 0 || afterPoint,
-					slotName(project, slot->id) +
-						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
-			}
-			for (const auto& [owner, slot] : instruments)
-				require(upstream.count(owner) == 0,
-					slotName(project, slot->id) +
-						" is an external instrument, which can't be rendered yet: deactivate it, or record what it "
-						"returns");
-		}
+		const RenderSlot* slot = hardwareSlot(snapshot, externalHardware(snapshot), objects, point);
+		if (slot == nullptr)
+			return;
+		const bool instrument = externalInstrumentName(slot->plugin).has_value();
+		throw CommandError(slotName(project, slot->id) +
+			(instrument ? " is an external instrument, which " : " is an external effect, which ") +
+			(preview ? std::string("a preview can't play: ") + (instrument ? "deactivate" : "bypass") +
+						" it, or render its track in place"
+					 : "renders in real time through the audio device: start the device"));
 	}
 
 	// What an export's renders take from the live engine, once, when it starts: they play the project as it is then,
@@ -1815,8 +1845,10 @@ namespace gnubase::engine
 		Json project; // of project.get's, what nameOf and slotName read
 		Json settings;
 		// The slots of the plugins that play live, and of those still loading, which will (#725): the renders need
-		// them.
+		// them. And which of them are external hardware, which only the renders that hold it play, in real time.
 		std::set<ObjectId> activeSlots;
+		std::set<ObjectId> external;
+		std::optional<HardwareRender::Setup> hardware; // if there are any
 		// The renders' plugins are new instances, which get what the live ones hold now (#2937).
 		plugins::SlotInstances::PendingStates states;
 		plugins::HostManager* hosts = nullptr;
@@ -1832,6 +1864,7 @@ namespace gnubase::engine
 		MidiChase chase;
 		uint32_t blockSize = 0;
 		AudioEngine* live = nullptr; // whose meters show the render, if any
+		AudioEngine* engine = nullptr;
 		uint64_t opened = 0;
 	};
 
@@ -1933,8 +1966,10 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 			if (channel.instrumentSlot)
 				add(channel.instrumentSlot->id, true);
-		forEachSlot(snapshot, [&add](ObjectId /*owner*/, const RenderSlot& slot)
-			{ add(slot.id, slot.active && !externalEffectName(slot.plugin)); });
+		forEachSlot(snapshot, [&add](ObjectId /*owner*/, const RenderSlot& slot) { add(slot.id, slot.active); });
+		start->external = externalHardware(snapshot);
+		if (!start->external.empty())
+			start->hardware = hardwareSetup(snapshot);
 		start->states = saveSlotStates(hosted);
 		start->hosts = &m_engine->pluginHosts();
 		start->samples = &m_sampleLoader;
@@ -1944,12 +1979,13 @@ namespace gnubase::engine
 		start->openFile = m_openFile;
 		start->warpStretch = m_warps.stretch();
 		start->factory = m_renderPluginFactory;
-		start->remote = remoteFactory(request.value("realTime", false));
+		start->remote = remoteFactory(request.value("realTime", false) || start->hardware.has_value());
 		start->chase = m_chase;
 		start->blockSize = m_device->format().blockSize;
 		// Real Time Export always updates the meters (p. 1486).
 		if (request.value("updateDisplay", false) || request.value("realTime", false))
 			start->live = this;
+		start->engine = this;
 		start->opened = m_opened;
 		return start;
 	}
@@ -1966,6 +2002,11 @@ namespace gnubase::engine
 			if (channel.instrumentSlot)
 				needed.insert(channel.instrumentSlot->id);
 		forEachSlot(snapshot, [&needed](ObjectId /*owner*/, const RenderSlot& slot) { needed.insert(slot.id); });
+		const std::shared_ptr<HardwareRender> hardware = start.hardware &&
+				hardwareSlot(snapshot, start.external, request.at("channels").get<std::vector<ObjectId>>(),
+					request.value("point", std::string("output"))) != nullptr
+			? std::make_shared<HardwareRender>(*start.hardware)
+			: nullptr;
 		const double sampleRate = snapshot.sampleRate;
 		const bool main = std::any_of(
 			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });
@@ -1974,7 +2015,10 @@ namespace gnubase::engine
 		settings.set(start.settings);
 		std::vector<std::unique_ptr<audio::Backend>> backends;
 		backends.push_back(std::make_unique<audio::DummyBackend>());
-		AudioEngine renderer(snapshots, settings, std::move(backends), {});
+		AudioEngine renderer(snapshots, settings, std::move(backends),
+			hardware ? hardware->midiBackends() : std::vector<std::unique_ptr<gnubase::midi::Backend>>());
+		renderer.m_hardware = hardware;
+		renderer.m_hardwareEngine = start.engine;
 		renderer.m_renderSamples = start.samples;
 		renderer.m_renderJob = &job;
 		renderer.setOfflineSampleWait(start.sampleWait);
@@ -1986,9 +2030,9 @@ namespace gnubase::engine
 		renderer.m_threads = 1;
 		renderer.m_slots = std::make_unique<plugins::SlotInstances>(
 			*start.hosts, [] {}, [](uint64_t) { return true; }, start.factory, start.remote);
-		// Before they are made and activated; a real-time export keeps them real-time.
-		renderer.m_slots->setProcessMode(
-			request.value("realTime", false) ? plugin::ProcessMode::Realtime : plugin::ProcessMode::Offline);
+		// Before they are made and activated; a real-time export keeps them real-time, also through external hardware.
+		renderer.m_slots->setProcessMode(request.value("realTime", false) || hardware ? plugin::ProcessMode::Realtime
+																					  : plugin::ProcessMode::Offline);
 		renderer.setDevice(
 			{{"blockSize", start.blockSize}, {"sampleRate", sampleRate}, {"captureSeconds", 0}, {"inputChannels", 0}});
 		// Wait on the plugin job queue, then publish their ready processors in this render's graph.
@@ -1999,7 +2043,8 @@ namespace gnubase::engine
 		renderer.rebuild(false);
 		renderer.findMissingFiles();
 		for (const ObjectId slot : start.activeSlots)
-			require(needed.count(slot) == 0 || renderer.m_slots->status(slot) == "active",
+			require(needed.count(slot) == 0 || renderer.m_slots->status(slot) == "active" ||
+					(!hardware && start.external.count(slot) != 0),
 				"the plugin " + slotName(start.project, slot) + " couldn't be made for the render");
 		if (start.live == nullptr)
 			return renderer.mixdown(request, start.project, &job, batch);
@@ -2018,7 +2063,7 @@ namespace gnubase::engine
 		auto snapshot = std::make_shared<const RenderSnapshot>(compileProject || request.contains("renderEvents")
 				? requestedSnapshot(projectFromJson(project), request, live.revision)
 				: requestedSnapshot(live, request));
-		requireNoExternalEffects(*snapshot, project, request.at("channels").get<std::vector<ObjectId>>(),
+		requireHardware(*snapshot, project, request.at("channels").get<std::vector<ObjectId>>(),
 			request.value("point", std::string("output")));
 		const auto start = mixdownStart(*snapshot, request, project);
 		return [start, request, snapshot = std::move(snapshot), batch = std::move(batch)](JobContext& job)
@@ -2160,30 +2205,24 @@ namespace gnubase::engine
 		const RenderSnapshot& live = m_snapshots.latest();
 		for (MixdownRender& render : renders)
 			render.request = mixdownRequest(render.request, project);
-		bool external = false;
-		forEachSlot(live, [&external](ObjectId /*owner*/, const RenderSlot& slot)
-			{ external = external || externalEffectName(slot.plugin).has_value(); });
-		for (const RenderChannel& channel : live.channels)
-			if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin))
-				external = true;
 		std::shared_ptr<const RenderSnapshot> played; // by the renders without a complete signal path, of any range
 		if (renders.front().alone == 0)
 		{
 			const Json& request = renders.front().request;
 			const auto channels = request.at("channels").get<std::vector<ObjectId>>();
 			played = std::make_shared<const RenderSnapshot>(renderSnapshot(live, channels));
-			requireNoExternalEffects(*played, project, channels, request.value("point", std::string("output")));
+			requireHardware(*played, project, channels, request.value("point", std::string("output")));
 		}
-		else if (external)
+		else if (!playsHardware() && !externalHardware(live).empty())
 		{
 			// ponytail: compiles each channel's signal path here, once whatever the ranges, but only for projects with
-			// external hardware; a walk of the routing alone could tell which of them the paths have.
+			// external hardware that can't play now; a walk of the routing alone could tell which of them the paths
+			// have.
 			std::set<ObjectId> checked;
 			for (const MixdownRender& render : renders)
 				if (checked.insert(render.alone).second)
-					requireNoExternalEffects(
-						requestedSnapshot(completeSignalPath(*document, render.alone, render.masterFx), render.request,
-							live.revision),
+					requireHardware(requestedSnapshot(completeSignalPath(*document, render.alone, render.masterFx),
+										render.request, live.revision),
 						project, render.request.at("channels").get<std::vector<ObjectId>>(), "output");
 		}
 		const auto start = mixdownStart(played ? *played : live, renders.front().request, project);
@@ -2507,7 +2546,14 @@ namespace gnubase::engine
 				"files by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
 				"realTime (default false) renders as slowly as playback would take, from up to 30 s before start, "
 				"with the plugins in real-time mode instead of offline mode, for plugins that need time to settle "
-				"(reference manual p. 1485). updateDisplay (p. 1486) shows the "
+				"(reference manual p. 1485). An export through external effects or instruments (externalEffect.add, "
+				"externalInstrument.add) always renders in real time, through the audio device, and what they return "
+				"is in "
+				"the files: the device must run, the project's external hardware is silent meanwhile, and the job "
+				"fails if "
+				"the device stops or drops out or the computer can't keep up. The files lack the notes of MIDI tracks "
+				"that play into an external instrument's MIDI device themselves instead of into its track. "
+				"updateDisplay (p. 1486) shows the "
 				"levels of the export on the meters while it renders, and their maxima until meter.reset (see "
 				"meter.get); realTime always does. afterExport (p. 1485) takes the files once they are written: "
 				"insertToPool adds clips of them to the pool, in poolFolder (a pool folder's id) if given; "

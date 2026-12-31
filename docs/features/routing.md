@@ -41,7 +41,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
 - **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
-  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id. With
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id, and
+  `sideChainInput` (`outputSideChainInput` for the output) chooses one of several inputs, the first by default. With
   its output there, a channel plays completely through the plugin and isn't heard dry
   ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
@@ -259,9 +260,10 @@ the same engine commands and open Add Effect Track to Send in the floating windo
 add no project undo steps. See [docking.md](docking.md).
 
 The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
-Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with a side-chain source
-or a route already, as in the reference, where side-chaining is activated on the plugin first (p. 559). Those on
-channels whose audio would come back are left out.
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with Side-Chaining
+switched on, and those with a side-chain source or a route already, as in the reference, where side-chaining is
+activated on the plugin first (p. 559). A loaded plugin with several side-chain inputs has an entry for each, "Track /
+Plugin Side-Chain: Input". Those on channels whose audio would come back are left out.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
@@ -331,9 +333,11 @@ The Group/Effect page (pp. 36–37, 44) lists group and effect tracks with their
 Group and Add Effect open the existing Add Track dialog on their respective pages. Return commits a name with
 `track.set`; Remove uses `track.remove`. The output lists reuse the mixer's routing helpers, offering output busses,
 group, effect and folder channels, and leaving out every destination that would close a loop, including through sends
-that are off or an audio track recording an output bus. Track and routing events update the page. A cached routing
-signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
-faders cause no whole-project reads here.
+that are off or an audio track recording an output bus. They also offer the plugins with side-chaining on, with an
+entry for each side-chain input of a loaded plugin, and follow `plugin.changed`, `plugin.sideChainInputsChanged` and
+the side-chain switch of a hosted instrument. Track and routing events update the page. A cached routing signature
+ignores changes confined to levels, pan and processing, so channel faders, send levels and bus faders cause no
+whole-project reads here.
 
 Add Child Bus on a surround input/output bus or group/effect channel opens Add Bus with that parent (pp. 43, 811–813).
 Configuration offers smaller formats; each child channel chooses a parent channel, starting with the parent's first
@@ -489,8 +493,9 @@ release and belong to milestone M19.
   applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
   out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
   errors and following presets saved by another client. The Group/Effect page's Add Track dialogs, names, removal and
-  loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
-  bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
+  loop-safe output lists, including off sends and recording from output busses, and each side-chain input of a loaded
+  plugin, its switch and another client's change; no project reads for channel, send or bus levels; mapped child
+  creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
   its five pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine

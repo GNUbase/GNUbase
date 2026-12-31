@@ -76,12 +76,12 @@
 		<div class="dialog-titlebar" data-i18n="tempo.insertTitle"/>
 		<div class="row">
 			<label for="insert-tempo-value" data-i18n="tempo.bpm"/>
-			<input type="text" id="insert-tempo-value" value="120" autofocus="autofocus"/>
+			<input type="text" id="insert-tempo-value" value="120" autofocus="autofocus" data-i18n-title="tempo.bpm" data-i18n-help="help.dialog.insertTempo.bpm"/>
 		</div>
 		<div class="row buttons">
 			<div id="insert-tempo-message"/>
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="insert-tempo-ok" class="primary" onclick="InsertTempo.ok(document)" data-i18n="common.ok"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.insertTempo.cancel"/>
+			<button id="insert-tempo-ok" class="primary" onclick="InsertTempo.ok(document)" data-i18n="common.ok" data-i18n-help="help.dialog.insertTempo.ok"/>
 		</div>
 	</dialog>
 </body>

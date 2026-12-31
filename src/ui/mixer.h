@@ -92,14 +92,23 @@ namespace gnubase::ui
 	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel, const StringTable& strings);
+	// outputChoices' value for where a send or direct route (project.get's JSON) goes, the destination's id or for
+	// another side-chain input of a plugin than its first "id:input" (#74), and such a value as channel.set's
+	// destination and sideChainInput.
+	std::string routeChoice(const engine::Json& route);
+	engine::Json routeFields(const std::string& choice);
+	// The same for a channel's output, and as the parameters of channel.set that route it there.
+	std::string outputChoice(const engine::Json& channel);
+	engine::Json outputRoute(const std::string& choice);
 	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
 	// bus "id:channel", and such a value as channel.set's input and inputChannel.
 	std::string inputChoice(const engine::Json& channel);
 	engine::Json inputRoute(const std::string& choice);
 
 	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
-	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
-	// or a route already, on channels whose audio doesn't come back to it.
+	// 997), as routeChoice values of their slot's id or their hosted instrument's channel's: those with side-chaining
+	// switched on, or with a source or a route already, on channels whose audio doesn't come back to it. A loaded
+	// plugin with several side-chain inputs has an entry for each.
 	void addSideChainChoices(widgets::Options& choices, const engine::Json& project, uint64_t channel);
 	void addSideChainChoices(
 		widgets::Options& choices, const engine::Json& project, uint64_t channel, const StringTable& strings);
