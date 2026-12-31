@@ -455,6 +455,7 @@ add_library(gnubase-engine STATIC
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
 	midi/controllersurfaces.cpp midi/controllersurfaces.h
+	midi/devicebitmaps.cpp midi/devicebitmaps.h
 	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
