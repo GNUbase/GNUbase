@@ -1290,7 +1290,7 @@ namespace gnubase::ui
 		if (Rml::Element* button = root.QuerySelector("button[field=terminator]"))
 		{
 			setFlag(*button, "checked", first.terminator);
-			setText(button, m_strings.text(first.terminator ? "infoLine.yes" : "infoLine.no").c_str());
+			setMessage(button, m_strings, first.terminator ? "infoLine.yes" : "infoLine.no");
 		}
 		Rml::ElementList fields;
 		root.QuerySelectorAll(fields, "[info-field]");
