@@ -296,25 +296,30 @@ namespace
 
 	// Pulses of 31 seconds of material whose beats are at bpm: a sound on every beat, and one between each two of them
 	// at the offbeat's weight, such as piano eighths in a slow song, unless something is left out: a stretch of seconds
-	// with nothing in it, or every sixth and eighth beat, with its sound between them (#1863's hard cases for the level
-	// of the beats).
+	// with nothing in it, every sixth and eighth beat, or a share of them by chance, with its sound between them
+	// (#1863's hard cases for the level of the beats).
 	struct LevelCase
 	{
 		double bpm = 120.0;
 		double offbeat = 0.0;        // the weight of a sound between each two beats, 0 for none
 		double leaveOut = 0.0;       // seconds without a sound, from the twelfth
 		std::vector<uint32_t> rests; // beats left out, with their between sound, whose index is a multiple of these
+		double chance = 0.0;         // the share of the other beats that rest, by the series of seed, 0 for none
+		uint32_t seed = 0;
 	};
 
 	std::vector<engine::analysis::Pulse> pulsesOf(const LevelCase& each, double seconds = 31.0)
 	{
 		std::vector<engine::analysis::Pulse> pulses;
 		const double beat = g_secondsPerMinute / each.bpm;
+		Random random(each.seed);
 		for (size_t i = 0;; ++i)
 		{
 			const double at = 0.5 + (static_cast<double>(i) * beat);
 			if (at > 0.5 + seconds)
 				break;
+			if (each.chance > 0.0 && random.next() < (2.0 * each.chance) - 1.0)
+				continue;
 			if (each.leaveOut > 0.0 && at >= 12.0 && at < 12.0 + each.leaveOut)
 				continue;
 			if (std::any_of(each.rests.begin(), each.rests.end(), [i](uint32_t n) { return i % n == 0; }))
@@ -466,8 +471,9 @@ TEST_CASE("tempo detection hears the level of material it was not fitted to", "[
 	// in eighths) and at 120 to 180 BPM, of which some have a break of five seconds and some rests on every sixth and
 	// eighth beat, with the eighths at 0.5 to 0.9 of the beats' weight. Each must give the tempo the material is at,
 	// or keep the level the periods fit before the rule, where they hear the eighths as the beats of their own:
-	// plain eighths as loud as the beats are not the rule's to move. The table gives that level, 0 where it is the
-	// material's own tempo.
+	// plain eighths as loud as the beats are not the rule's to move, and neither is a rested quarter, which leaves
+	// the stronger beats two beats from the beats without a sound where a phrase's eighths leave their weaker
+	// offbeats. The table gives that level, 0 where it is the material's own tempo.
 	enum class Kind : uint8_t
 	{
 		Plain,
@@ -493,9 +499,11 @@ TEST_CASE("tempo detection hears the level of material it was not fitted to", "[
 		{Kind::Broken, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Broken, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
 		{Kind::Broken, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Broken, 150.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
 		{Kind::Broken, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}},
-		{Kind::Broken, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}}, {Kind::Rests, 60.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{Kind::Rests, 72.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Rests, 84.0, {168.0, 168.0, 168.0, 168.0, 168.0}},
-		{Kind::Rests, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Broken, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}},
+		{Kind::Rests, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}},
+		{Kind::Rests, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}},
+		{Kind::Rests, 84.0, {168.0, 168.0, 168.0, 168.0, 168.0}},
+		{Kind::Rests, 90.0, {0.0, 180.0, 180.0, 180.0, 180.0}}, {Kind::Rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
 		{Kind::Rests, 138.0, {0.0, 0.0, 0.0, 92.0, 92.0}}, {Kind::Rests, 150.0, {0.0, 0.0, 100.0, 100.0, 100.0}},
 		{Kind::Rests, 168.0, {84.0, 84.0, 84.0, 112.0, 112.0}}, {Kind::Rests, 180.0, {90.0, 90.0, 90.0, 90.0, 120.0}}};
 	REQUIRE(heard.size() == static_cast<size_t>(Kind::Count) * 9);
@@ -542,5 +550,32 @@ TEST_CASE("the eighths between the beats of a piece are heard as eighths", "[uni
 		const double found = tempoOf(pulsesOf({150.0, 0.4, 5.0, {}}));
 		UNSCOPED_INFO("eighths at 0.4 with a break at 150 BPM: " << found);
 		CHECK(std::abs((found / 150.0) - 1.0) < 0.03);
+	}
+}
+
+TEST_CASE("quarters that rest now and then are heard at their own tempo", "[unit][slow]")
+{
+	// The second review of #1863: quarters of one weight with nothing between them, a kick on every beat that leaves
+	// a gap every two bars, are heard at their own tempo and not at half of it, however their rests lie: on every
+	// sixth beat, on every eighth, or at random at about 15 %, at 124, 138 and 150 BPM. The beats without a sound of
+	// a phrase's eighths have the weaker sounds of the offbeats around them, and these have sounds of their own
+	// weight one beat and two beats around them.
+	struct Kind
+	{
+		const char* name;
+		LevelCase material;
+	};
+	for (const double bpm : {124.0, 138.0, 150.0})
+	{
+		const Kind kinds[] = {{"without rests", {bpm, 0.0, 0.0, {}}},
+			{"resting on every sixth beat", {bpm, 0.0, 0.0, {6}}},
+			{"resting on every eighth beat", {bpm, 0.0, 0.0, {8}}},
+			{"resting at random at 15 per cent", {bpm, 0.0, 0.0, {}, 0.15, 7U}}};
+		for (const Kind& each : kinds)
+		{
+			const double found = tempoOf(pulsesOf(each.material));
+			UNSCOPED_INFO("quarters " << each.name << " at " << bpm << " BPM: " << found);
+			CHECK(std::abs((found / bpm) - 1.0) < 0.03);
+		}
 	}
 }

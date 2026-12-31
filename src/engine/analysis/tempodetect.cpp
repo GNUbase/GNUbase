@@ -53,6 +53,8 @@ namespace gnubase::engine::analysis
 		constexpr double g_levelEqual = 0.95;   // up to which they only make it: as strong, the level is either
 		constexpr double g_levelSwung = 0.25;   // share of the faster beats a sound two thirds between them is under
 		constexpr double g_levelPlain = 0.25;   // of the beats' weight: up to which nothing sounds between them
+		constexpr double g_levelWeaker = 0.85;  // of the weight a beat from it: how much weaker the sounds two beats
+												// from a beat without one are, as the offbeats of a phrase's eighths
 		constexpr size_t g_levelStretch = 2;    // beats without a sound in a row up to which they are scattered
 		constexpr int g_levelSteps = 2;         // how often the level of the beats may be corrected
 
@@ -248,8 +250,10 @@ namespace gnubase::engine::analysis
 
 		// How well a level of beats fits the sounds (#1863): the share of its beats a sound is under, how strongly the
 		// sounds between them stand out next to those on them, the share of the faster beats with a sound two thirds of
-		// the way between them (the swung eighths of fast swing), and how the beats without a sound lie: in how many
-		// stretches, the longest of them in beats.
+		// the way between them (the swung eighths of fast swing), how the beats without a sound lie: in how many
+		// stretches, the longest of them in beats, and how the sounds around them weigh: those two beats from such a
+		// beat against those one beat from it, which are the offbeats of a phrase heard at its eighths and its beats'
+		// own weight for quarters that rest now and then.
 		struct Level
 		{
 			double covered = 0.0;
@@ -257,6 +261,7 @@ namespace gnubase::engine::analysis
 			double twothirds = 0.0;
 			size_t stretches = 0;
 			size_t longest = 0;
+			double around = 1.0;
 		};
 
 		Level levelOf(const std::vector<double>& beats, const std::vector<Pulse>& pulses)
@@ -264,15 +269,23 @@ namespace gnubase::engine::analysis
 			Level level;
 			if (beats.size() < 2)
 				return level;
+			std::vector<double> weights;
+			weights.reserve(beats.size());
+			for (const double beat : beats)
+				weights.push_back(weightNear(pulses, beat));
 			size_t covered = 0;
 			size_t thirds = 0;
 			size_t swung = 0;
 			size_t missing = 0;
 			double on = 0.0;
 			double between = 0.0;
+			double oneAway = 0.0; // the weight of the sounds one beat from a beat without a sound
+			double oneCount = 0.0;
+			double twoAway = 0.0; // the same of those two beats from it
+			double twoCount = 0.0;
 			for (size_t i = 0; i < beats.size(); ++i)
 			{
-				const double weight = weightNear(pulses, beats[i]);
+				const double weight = weights[i];
 				covered += weight > 0.0 ? 1 : 0;
 				on += weight;
 				if (weight <= 0.0)
@@ -280,6 +293,23 @@ namespace gnubase::engine::analysis
 					if (missing == 0)
 						++level.stretches;
 					level.longest = std::max(level.longest, ++missing);
+					for (const int64_t offset : {-2, -1, 1, 2})
+					{
+						const auto at = static_cast<int64_t>(i) + offset;
+						if (at < 0 || at >= static_cast<int64_t>(weights.size()) ||
+							weights[static_cast<size_t>(at)] <= 0.0)
+							continue;
+						if (std::abs(offset) == 2)
+						{
+							twoAway += weights[static_cast<size_t>(at)];
+							twoCount += 1.0;
+						}
+						else
+						{
+							oneAway += weights[static_cast<size_t>(at)];
+							oneCount += 1.0;
+						}
+					}
 				}
 				else
 				{
@@ -301,6 +331,7 @@ namespace gnubase::engine::analysis
 			const auto count = static_cast<double>(beats.size());
 			level.between = on > 0.0 ? (between / (count - 1.0)) / (on / count) : 0.0;
 			level.twothirds = thirds > 0 ? static_cast<double>(swung) / static_cast<double>(thirds) : 0.0;
+			level.around = oneAway > 0.0 && twoAway > 0.0 ? (twoAway / twoCount) / (oneAway / oneCount) : 1.0;
 			return level;
 		}
 
@@ -310,7 +341,10 @@ namespace gnubase::engine::analysis
 		// only a tempo up to g_heardFastest allows. Half as fast when nearly every beat has a sound under it but not
 		// all, those without scattered rather than a stretch of them without any (a break), with the sounds on the
 		// level and none elsewhere, so that a level where every one has a sound is heard instead (a slow phrase at its
-		// beats rather than at its eighths). Either keeps the level within the tempos beats are heard at.
+		// beats rather than at its eighths), and with the sounds two beats from them weaker than those one beat from
+		// them, as the offbeats of a phrase heard at its eighths are: quarters that rest now and then have sounds of
+		// their own weight around the beats without one and are heard at their tempo. Either keeps the level within the
+		// tempos beats are heard at.
 		double heardLevel(const std::vector<double>& beats, const std::vector<Pulse>& pulses)
 		{
 			if (beats.size() < 4)
@@ -325,7 +359,7 @@ namespace gnubase::engine::analysis
 				return 2.0;
 			if (0.5 * bpm >= g_heardSlowest && level.covered >= g_levelNearly && level.covered < g_levelFilled &&
 				level.between <= g_levelPlain && pulses.size() <= beats.size() && level.stretches > 1 &&
-				level.longest <= g_levelStretch)
+				level.longest <= g_levelStretch && level.around <= g_levelWeaker)
 				return 0.5;
 			return 1.0;
 		}
