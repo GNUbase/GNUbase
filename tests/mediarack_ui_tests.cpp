@@ -656,11 +656,23 @@ TEST_CASE("a change in the library keeps the rows of the pages that don't list i
 	f.page("instruments");
 	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
 	const std::string first = f.rows().front();
+	// The rack asks the library for its attributes when the library changes, which a file's new attributes do: the
+	// test counts the rack's own questions, since only the answer to one of them shows the change to the page.
+	const auto asks = std::make_shared<std::atomic<int>>(0);
+	f.app.engine().setCommandRanHook(
+		[asks](const std::string& command)
+		{
+			if (command == "mediaLibrary.get")
+				++*asks;
+		});
 	// The mouse goes down on a row, as it does for a drag or a double click, and another client changes the library
 	// meanwhile, as the end of a scan does.
 	f.app.ui().press(std::nullopt, {f.row(first), 0, std::nullopt}, ui::MouseButton::Left);
 	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"comment", "note"}}}});
-	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 4; }));
+	REQUIRE(f.app.waitUntil([&asks] { return asks->load() > 0; }));
+	// Its answer comes in a step of its own, and the page has seen the change only once it is in.
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.engine().setCommandRanHook({});
 	// The rows are the ones the press went down on: they keep what is under way, which the row under the mouse shows.
 	const auto pressed = [&f]
 	{
