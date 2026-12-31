@@ -2575,7 +2575,9 @@ namespace gnubase::engine
 			meters->midiActivity = active;
 		}
 		else
+		{
 			state.midiActivity.store(active, std::memory_order_relaxed);
+		}
 	}
 
 	void ChannelStrip::meterMidi(const graph::ProcessContext& context) noexcept

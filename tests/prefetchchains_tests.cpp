@@ -342,7 +342,7 @@ TEST_CASE("a chain publishes its meters when its frames play, not when it runs a
 	// Plays one device block at position, as the audio engine does.
 	const auto play = [&](int64_t position)
 	{
-		TransportSegment segment{0, g_frames, position};
+		const TransportSegment segment{0, g_frames, position};
 		TransportBlock transport;
 		transport.playing = true;
 		transport.position = position;
