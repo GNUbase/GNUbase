@@ -1010,6 +1010,7 @@ namespace gnubase::ui
 					send("mediaLibrary.addFavorite", {{"folder", folder}, {"unknownTypes", unknownTypes}});
 			}
 			else
+			{
 				m_actions.chooseFolder(
 					[this, alive = std::weak_ptr<bool>(m_alive)](const std::string& chosen)
 					{
@@ -1021,6 +1022,7 @@ namespace gnubase::ui
 						else
 							send("mediaLibrary.addFavorite", {{"folder", chosen}, {"unknownTypes", unknown}});
 					});
+			}
 		}
 		else if (id == "media-rescan")
 		{
