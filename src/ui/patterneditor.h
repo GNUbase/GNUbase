@@ -64,8 +64,16 @@ namespace gnubase::ui
 		void drag(Rml::Event& event);
 		void release();
 		void click(Rml::Element& target);
+		void change(Rml::Event& event);
 		void choose(Rml::Element& item);
 		void listen(bool document);
+		// The inspector's generator controls (pp. 905-912) and the command they send.
+		std::string inspectorRml() const;
+		std::string laneGeneratorRml() const;
+		void generate(Rml::Element& target);
+		void sendEuclidean();
+		void sendGenerator(engine::Json parameters);
+		int basePitch() const;
 		// Takes the active part's pattern from the project shown and renders it.
 		void load();
 		void render();
@@ -114,8 +122,23 @@ namespace gnubase::ui
 		uint64_t m_part = 0;
 		std::string m_tool = "draw";
 		std::string m_parameter = "velocity";
-		int m_lane = -1;                                     // the selected lane's pitch
-		std::set<std::pair<int, int>> m_selection;           // the selected steps: pitch and index
+		int m_lane = -1;                           // the selected lane's pitch
+		std::set<std::pair<int, int>> m_selection; // the selected steps: pitch and index
+		bool m_inspector = true;                   // the inspector shown (p. 897)
+		std::set<std::string> m_collapsed;         // the inspector sections closed
+		int m_euclideanPulses = 4;
+		int m_euclideanRotation = 0;
+		int m_drumDensity = 50;
+		std::string m_instrument = "kick";
+		int m_shapeAmount = 8;
+		int m_shapeSpread = 2;
+		int m_ties = 0;
+		int m_tieMin = 1;
+		int m_tieMax = 1;
+		int m_repeats = 0;
+		int m_jumps = 4;
+		double m_variation = 0.5;
+		int m_densityAmount = 0;
 		std::tuple<uint64_t, uint64_t, std::string> m_shown; // the part, pattern and Step Resolution load() showed last
 		Gesture m_gesture = Gesture::None;
 		bool m_changed = false;  // by the gesture going on

@@ -832,6 +832,106 @@ TEST_CASE("the draw tool, and the step selection tool with Alt, show the pencil 
 	CHECK(alt(ui::KeyAction::Up).empty());
 }
 
+TEST_CASE("the inspector's generators fill, nudge and generate steps, with undo", "[ui]")
+{
+	Fixture f;
+	// The inspector (pp. 905-912) is shown; the toolbar button hides it again.
+	CHECK(f.elements(".pattern-inspector .inspector-section[section=laneGenerators]").size() == 1);
+	CHECK(f.has("#pattern-inspector-toggle", "checked"));
+	f.click(of("#pattern-inspector-toggle"));
+	CHECK(f.elements(".pattern-inspector.hidden").size() == 1);
+	CHECK_FALSE(f.has("#pattern-inspector-toggle", "checked"));
+	f.click(of("#pattern-inspector-toggle"));
+	CHECK(f.elements(".pattern-inspector.hidden").empty());
+	CHECK(f.has("#pattern-inspector-toggle", "checked"));
+	// A section header closes and opens its section.
+	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
+	CHECK(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
+	f.click(of(".pattern-inspector [section=laneGenerators] .section-header"));
+	CHECK_FALSE(f.has(".pattern-inspector [section=laneGenerators]", "collapsed"));
+
+	const auto totalSteps = [&]()
+	{
+		size_t count = 0;
+		const Json json = f.patternJson();
+		for (const Json& lane : json.at("lanes"))
+			count += lane.at("steps").size();
+		return count;
+	};
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		f.click(of(selector), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Select lane 38, add every 2nd step, nudge it left and undo.
+	f.click(of(".pattern-lane[pitch=\"38\"] .pattern-lane-name"));
+	REQUIRE(f.has(".pattern-lane[pitch=\"38\"]", "selected"));
+	f.click(of(".pattern-inspector [pattern-generator=every][every=\"2\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 2), "on"); }));
+	f.click(of(".pattern-inspector [pattern-generator=nudge][direction=left]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{1, 3, 5, 7, 9, 11, 13, 15}; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14}; }));
+	f.settle();
+
+	// Euclidean: 4 pulses, then rotation 2 moves them.
+	f.click(of(".pattern-inspector [pattern-generator=euclidean]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 4, 8, 12}; }));
+	f.settle();
+	type(".pattern-inspector valuefield[pattern-setting=rotation]", "2");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2, 6, 10, 14}; }));
+	f.settle();
+
+	// Drum Randomization: density 100 fills lane 42.
+	f.click(of(".pattern-lane[pitch=\"42\"] .pattern-lane-name"));
+	type(".pattern-inspector valuefield[pattern-setting=drumDensity]", "100");
+	f.click(of(".pattern-inspector [pattern-generator=randomize]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42).size() == 16; }));
+	f.settle();
+
+	// Melodic mode: Shapes, Randomization, Voices, Variation and Density.
+	f.click(of(".pattern-mode[pattern-mode=poly]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("mode") == "poly"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-inspector [pattern-generator=shape]").size() == 8; }));
+	type(".pattern-inspector valuefield[pattern-setting=shapeAmount]", "4");
+	f.click(of(".pattern-inspector [pattern-generator=shape][shape=up]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("lanes").size() == 4; }));
+	CHECK(f.lane(60).at("steps").at(0).at("index") == 0);
+	CHECK(f.lane(66).at("steps").at(0).at("index") == 3);
+	f.settle();
+
+	// Randomization with Ties 0 fills the pattern with single steps.
+	f.click(of(".pattern-inspector [pattern-generator=randomize]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+	f.settle();
+	// Voices: Add Voice adds a third above each step, Remove Highest Voice takes it away.
+	f.click(of(".pattern-inspector [pattern-generator=voices][action=add]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 32; }));
+	f.settle();
+	f.click(of(".pattern-inspector [pattern-generator=voices][action=remove]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+	f.settle();
+	// Variation changes pitches; undo restores them.
+	const Json beforeVariation = f.patternJson();
+	f.click(of(".pattern-inspector [pattern-generator=variation]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson() != beforeVariation; }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson() == beforeVariation; }));
+	f.settle();
+	// Density -100 removes all steps; undo restores them.
+	type(".pattern-inspector valuefield[pattern-setting=densityAmount]", "-100");
+	f.click(of(".pattern-inspector [pattern-generator=density]"));
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 0; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return totalSteps() == 16; }));
+}
+
 TEST_CASE("the pattern editor, its menus and its parameter lane have no untranslated text in pseudo mode", "[ui]")
 {
 	Fixture f(true);
@@ -852,7 +952,7 @@ TEST_CASE("the pattern editor, its menus and its parameter lane have no untransl
 		f.click(of(button));
 		f.app.shell().step(std::chrono::milliseconds(0));
 		audit(menu);
-		f.app.ui().key(std::nullopt, "Escape");
+		f.app.ui().key(f.window, "Escape");
 		f.app.shell().step(std::chrono::milliseconds(0));
 	}
 }
