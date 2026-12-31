@@ -624,17 +624,17 @@ namespace gnubase::engine::midi
 		{
 			const bool master = note == NoteFaderTouch + static_cast<int>(g_strips);
 			const size_t strip = static_cast<size_t>(g_strips * index) + static_cast<size_t>(note - NoteFaderTouch);
+			// A touch that the device sends again while the fader is already held selects its channel again, and a
+			// release of a fader that isn't held lets nothing go.
+			bool changed = false;
 			if (master)
 			{
-				if (m_surface.masterTouched == on)
-					return;
+				changed = m_surface.masterTouched != on;
 				m_surface.masterTouched = on;
 			}
 			else
 			{
-				const auto held = m_surface.touched.count(static_cast<int>(strip));
-				if ((held != 0) == on)
-					return;
+				changed = (m_surface.touched.count(static_cast<int>(strip)) != 0) != on;
 				if (on)
 					m_surface.touched.insert(static_cast<int>(strip));
 				else
@@ -646,6 +646,8 @@ namespace gnubase::engine::midi
 					selectAt(static_cast<size_t>(m_surface.bank) + strip);
 				return;
 			}
+			if (!changed)
+				return;
 			// The release: the volume lane's write pass punches out where the cursor is now (touch mode), and a lane
 			// that a jump punched out while the fader was held writes again from the next touch.
 			const ObjectId id = master ? mainMix(m_project)
