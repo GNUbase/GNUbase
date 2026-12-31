@@ -40,6 +40,8 @@ namespace gnubase::engine
 		static constexpr size_t g_monitors = 4;
 		static constexpr size_t g_sources =
 			1 + g_maxCueMixes + g_externals; // the mix, the cue mixes, the external inputs
+		// The sections of the phase shift's branches: the front channels' branch, the longer one.
+		static constexpr size_t g_turnSections = 3;
 
 		// What an output can play: a bus of the graph, or device input ports. Neither: silence.
 		struct Source
@@ -66,9 +68,10 @@ namespace gnubase::engine
 			// From the main mix's format to the monitor's speakers through its downmix preset's format, as plain gains:
 			// the downmix levels scale them while mixing, as they change without a new graph.
 			std::vector<float> gains;
-			// The Lt/Rt encoding of a 5.1 main mix in a stereo preset (p. 835): the same gains with the right surround
-			// channels inverted, empty while the preset does not encode. Only the routing settles it, so a switch of
-			// the encoding builds the graph again, as a change of the preset's format does.
+			// The Lt/Rt encoding of a 5.1 main mix in a stereo preset (p. 835): the same gains, with each surround
+			// channel in both outputs instead of the one on its side, at 1 and b / a and with opposite signs, so that
+			// a decoder finds them again. Empty while the preset does not encode. Only the routing settles it, so a
+			// switch of the encoding builds the graph again, as a change of the preset's format does.
 			std::vector<float> encoded;
 			// The preset's low-pass on the main mix's LFE channel (p. 835), its filter and the LFE channel's place in
 			// the room, the room's size for none, and the phase shift's branches, each room channel's: 0 the front
@@ -78,14 +81,12 @@ namespace gnubase::engine
 			std::vector<uint8_t> branch;
 			std::vector<dsp::Biquad> front;
 			std::vector<dsp::Biquad> surround;
-			// Audio thread: the room through the branches, a block per channel, the LFE channel through the low-pass,
-			// and their states across blocks.
+			// Audio thread: the room through the branches, a block per channel, and the LFE channel through the
+			// low-pass. Their states are the control room's, across the graphs (ControlRoom::MonitorFilters).
 			mutable std::vector<float> filtered;
-			mutable std::vector<dsp::BiquadState> states;
 			mutable std::vector<float> lowPassed;
-			mutable dsp::BiquadState lfeState;
 
-			// The sections that a room channel goes through, and the first of its states in states.
+			// The sections that a room channel goes through.
 			const std::vector<dsp::Biquad>& sectionsOf(size_t channel) const
 			{
 				return branch[channel] != 0 ? surround : front;
@@ -239,6 +240,21 @@ namespace gnubase::engine
 			float audition = 0.0f;      // auditions and previews on the phones channel (phonesPreview)
 		};
 
+		// A monitor's filters (pp. 834-835) and their states across the graphs, which are the control room's: the
+		// routing is new with every graph, and states that started over would cut the low-passed LFE channel and the
+		// phase-shifted channels to zero for a moment, a click in the monitors. They start over only when the filters,
+		// the main mix's format or the sample rate change.
+		struct MonitorFilters
+		{
+			ChannelFormat room = ChannelFormat::None; // the main mix's format they were settled in
+			double sampleRate = 0.0;
+			bool lowPass = false;
+			bool phaseShift = false;
+			dsp::BiquadState lfe; // the low-pass's state
+			// The room channels through the phase shift's branches, by channel and section, in the routing's order.
+			std::array<dsp::BiquadState, g_maxFormatSpeakers * ControlRoomRouting::g_turnSections> states{};
+		};
+
 		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
 			float talking, Playing& playing, const float* soloFrom = nullptr, const float* soloTo = nullptr) noexcept;
@@ -285,6 +301,7 @@ namespace gnubase::engine
 		std::array<Playing, g_maxCueMixes> m_cues;
 		std::array<float, ControlRoomRouting::g_monitors> m_monitors{};
 		std::array<DownmixLevels, ControlRoomRouting::g_monitors> m_monitorDownmix{};
+		std::array<MonitorFilters, ControlRoomRouting::g_monitors> m_monitorFilters{}; // audio thread
 		std::array<float, g_maxFormatSpeakers * g_maxFormatSpeakers> m_soloMatrix{};
 		size_t m_soloChannels = 0;
 		ChannelFormat m_soloFormat = ChannelFormat::None;

@@ -503,11 +503,53 @@ namespace gnubase::engine
 			}
 		}
 
+		// The Lt/Rt encoding of a 5.1 main mix in a stereo preset is a matrix encoding (reference manual p. 835): each
+		// surround channel plays in both outputs, the left one negative in left and positive in right and the right
+		// one the other way around, so that a decoder finds them by what lies in both with opposite signs, while the
+		// front channels stay as the plain fold leaves them:
+		//   left = L + 0.707 C - a Ls - b Rs
+		//   right = R + 0.707 C + b Ls + a Rs
+		// The encoding's own gains are 1 and b / a, which the preset's surround level scales: switching the encoding
+		// on sets that level to -1.2 dB, which is a.
+		void encodeSurround(std::vector<float>& gains, ChannelFormat room, ChannelFormat downmix)
+		{
+			const std::vector<Speaker>& roomSpeakers = speakers(room);
+			const std::vector<Speaker>& downmixSpeakers = speakers(downmix);
+			const auto column = [&roomSpeakers](Speaker speaker)
+			{
+				const auto found = std::find(roomSpeakers.begin(), roomSpeakers.end(), speaker);
+				return found == roomSpeakers.end() ? roomSpeakers.size()
+												   : static_cast<size_t>(found - roomSpeakers.begin());
+			};
+			const auto row = [&downmixSpeakers](Speaker speaker)
+			{
+				const auto found = std::find(downmixSpeakers.begin(), downmixSpeakers.end(), speaker);
+				return found == downmixSpeakers.end() ? downmixSpeakers.size()
+													  : static_cast<size_t>(found - downmixSpeakers.begin());
+			};
+			const size_t left = row(Speaker::L);
+			const size_t right = row(Speaker::R);
+			const size_t leftSurround = column(Speaker::Ls);
+			const size_t rightSurround = column(Speaker::Rs);
+			const auto put = [&gains, sources = roomSpeakers.size(), rows = downmixSpeakers.size()](
+								 size_t to, size_t from, double gain)
+			{
+				if (to < rows && from < sources)
+					gains[(to * sources) + from] = static_cast<float>(gain);
+			};
+			const double a = std::sqrt(19.0 / 25.0); // -1.2 dB
+			const double b = std::sqrt(6.0 / 25.0);
+			put(left, leftSurround, -1.0);
+			put(right, leftSurround, b / a);
+			put(left, rightSurround, -b / a);
+			put(right, rightSurround, 1.0);
+		}
+
 		// The gains of a monitor's conversion from the main mix's format to its downmix preset's format and from that
 		// to the monitor's format, converted twice with conversionGains (reference manual pp. 526, 834-835): speakers
 		// of the same name stay as they are, the others fold as on the busses. The preset's levels scale them while
-		// mixing, as they change without a new graph. encoding: the preset's Lt/Rt encoding turns the right surround
-		// channels around, so that a decoder takes them apart from the left ones again (p. 835).
+		// mixing, as they change without a new graph. encoding: the preset's Lt/Rt encoding replaces the surround
+		// channels' plain fold with the matrix encoding above (p. 835).
 		std::vector<float> monitorGains(
 			ChannelFormat room, ChannelFormat downmix, ChannelFormat monitor, double centerGain, bool encoding = false)
 		{
@@ -519,13 +561,7 @@ namespace gnubase::engine
 				return gains;
 			std::vector<float> toDownmix = conversionGains(room, downmix, centerGain);
 			if (encoding)
-			{
-				const std::vector<Speaker>& roomSpeakers = speakers(room);
-				if (const auto right = std::find(roomSpeakers.begin(), roomSpeakers.end(), Speaker::Rs);
-					right != roomSpeakers.end())
-					for (size_t d = 0; d < folded; ++d)
-						toDownmix[(d * sources) + static_cast<size_t>(right - roomSpeakers.begin())] *= -1.0f;
-			}
+				encodeSurround(toDownmix, room, downmix);
 			const std::vector<float> toMonitor = conversionGains(downmix, monitor, centerGain);
 			for (size_t t = 0; t < targets; ++t)
 				for (size_t d = 0; d < folded; ++d)
@@ -558,6 +594,8 @@ namespace gnubase::engine
 		// stay within ten degrees of 90 from the front ones between 150 Hz and 6 kHz, without adding a delay.
 		constexpr std::array<double, 3> g_frontTurn = {70.0, 950.0, 13000.0};
 		constexpr std::array<double, 2> g_surroundTurn = {260.0, 3400.0};
+		static_assert(g_frontTurn.size() == ControlRoomRouting::g_turnSections);
+		static_assert(g_surroundTurn.size() <= ControlRoomRouting::g_turnSections);
 	}
 
 	Json controlRoomSchema()
@@ -850,7 +888,6 @@ namespace gnubase::engine
 				for (size_t c = 0; c < roomChannels && c < roomSpeakers.size(); ++c)
 					built.branch[c] = isSurround(roomSpeakers[c]) ? 1 : 0;
 				built.filtered.assign(roomChannels * blockSize, 0.0f);
-				built.states.assign(roomChannels * g_frontTurn.size(), dsp::BiquadState{});
 			}
 			taking(built.ports);
 			routing->monitors.push_back(std::move(built));
@@ -1135,14 +1172,26 @@ namespace gnubase::engine
 			const size_t room = routing.roomAudio.size();
 			const uint32_t frames = device.frames;
 			// The preset's low-pass on the LFE channel and the phase shift's branches (pp. 834-835) run on every block,
-			// so that a monitor that comes back finds them settled.
+			// so that a monitor that comes back finds them settled. Their states stay with the control room while the
+			// filters, the main mix's format and the sample rate stay as they are: a graph built during playback
+			// changes none of them, and states that started over would cut those channels to zero, a click.
+			MonitorFilters& filters = m_monitorFilters[m];
+			if (filters.room != routing.mainFormat || filters.sampleRate != block.sampleRate ||
+				filters.lowPass != !monitor.lowPassed.empty() || filters.phaseShift != !monitor.filtered.empty())
+			{
+				filters = MonitorFilters{};
+				filters.room = routing.mainFormat;
+				filters.sampleRate = block.sampleRate;
+				filters.lowPass = !monitor.lowPassed.empty();
+				filters.phaseShift = !monitor.filtered.empty();
+			}
 			if (!monitor.lowPassed.empty())
 			{
 				const float* in = routing.roomAudio[monitor.lfe];
 				float* out = monitor.lowPassed.data();
 				for (uint32_t i = 0; i < frames; ++i)
-					out[i] = static_cast<float>(monitor.lfeState.process(monitor.lfeFilter, in[i]));
-				monitor.lfeState.flush();
+					out[i] = static_cast<float>(filters.lfe.process(monitor.lfeFilter, in[i]));
+				filters.lfe.flush();
 			}
 			if (!monitor.filtered.empty())
 				for (size_t i = 0; i < room; ++i)
@@ -1155,7 +1204,7 @@ namespace gnubase::engine
 					const std::vector<dsp::Biquad>& sections = monitor.sectionsOf(i);
 					for (size_t s = 0; s < sections.size(); ++s)
 					{
-						dsp::BiquadState& state = monitor.states[(i * g_frontTurn.size()) + s];
+						dsp::BiquadState& state = filters.states[(i * ControlRoomRouting::g_turnSections) + s];
 						for (uint32_t f = 0; f < frames; ++f)
 							out[f] = static_cast<float>(state.process(sections[s], out[f]));
 						state.flush();
@@ -1232,8 +1281,22 @@ namespace gnubase::engine
 		const Json& preset = stored.at(name);
 		Json next = m_state;
 		for (const ChannelType& type : g_types)
-			next[type.list] =
+		{
+			// A channel of the preset goes over the one that is there, which keeps every member the preset leaves
+			// out: what a channel plays, its level and its switches are the Main tab's, not a preset's (p. 521).
+			const Json& saved =
 				preset.contains(type.list) && preset.at(type.list).is_array() ? preset.at(type.list) : Json::array();
+			const Json& present = m_state.at(type.list);
+			Json channels = Json::array();
+			for (size_t c = 0; c < saved.size(); ++c)
+			{
+				Json channel = c < present.size() ? present.at(c) : channelDefaults(type);
+				if (saved.at(c).is_object())
+					channel.update(saved.at(c));
+				channels.push_back(std::move(channel));
+			}
+			next[type.list] = std::move(channels);
+		}
 		next = complete(next);
 		// The monitor that plays stays the one selected, as far as the preset has monitors.
 		const auto monitors = next.at("monitors").size();
@@ -1361,10 +1424,12 @@ namespace gnubase::engine
 				"default and while it is not set), which is then converted to the monitor's format as on the busses; "
 				"centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel in dB on those channels of the main "
 				"mix, and gain over all of them; lfeLowPass, which low-passes the LFE channel of the main mix at "
-				"120 Hz on its way into the monitor; ltRt, which encodes the surround channels into left and right, "
-				"the right ones turned around, when a 5.1 main mix is downmixed to stereo, and sets surroundLevel to "
-				"-1.2 dB when it is switched on; and ltRtPhaseShift, which turns the surround channels by 90 degrees "
-				"from the front ones before they are encoded (reference manual p. 835). downmixPreset selects another "
+				"120 Hz on its way into the monitor; ltRt, which encodes the surround channels of a 5.1 main mix "
+				"downmixed to stereo as Lt/Rt, a matrix that puts each of them in both outputs, at 0.872 and 0.490 "
+				"with opposite signs (reference manual p. 835), and sets surroundLevel to -1.2 dB, the level those "
+				"0.872 are, when it is switched on; and ltRtPhaseShift, which turns the surround channels by 90 "
+				"degrees from the front ones before they are encoded (reference manual p. 835). downmixPreset "
+				"selects another "
 				"of the monitor's downmix presets "
 				"(controlRoom.addDownmixPreset). A format with another number of channels clears the ports. save is "
 				"as in controlRoom.set.",

@@ -48,17 +48,24 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   selected preset's `format`, of the preset selected, of the monitor's format while no preset has one, or of the
   switches below, builds the graph again.
 - **The LFE low-pass and the Lt/Rt encoding of a downmix preset** (p. 835). `lfeLowPass`, off by default, low-passes the
-  main mix's LFE channel at 120 Hz on its way into the monitor, a second-order Butterworth section that the routing
-  keeps, so that an LFE channel of a film mix stays in its band. `ltRt`, off by default, encodes the surround channels
-  of a 5.1 main mix into left and right when the preset's output configuration is stereo: the left surround channels
-  fold as they do, the right ones turned around, so that a decoder takes them apart from the left ones again. Switching
-  the encoding on sets the preset's `surroundLevel` to -1.2 dB, as the reference manual describes, and the user changes
-  it afterwards. `ltRtPhaseShift`, off by default, turns the surround channels by 90 degrees from the front ones before
-  they are encoded, which the reference manual asks for with it: two branches of first-order all passes, whose corners
-  interleave from 70 Hz to 13 kHz, keep that turn within ten degrees of 90 between 150 Hz and 6 kHz, with the front
-  channels through one branch and the surround channels through the other, so no latency is added and nothing waits for
-  a delay line. Both switches keep their settings in a main mix of another format and in another output configuration,
-  and act again as soon as the preset downmixes 5.1 to stereo.
+  main mix's LFE channel at 120 Hz on its way into the monitor, a second-order Butterworth section, so that an LFE
+  channel of a film mix stays in its band. `ltRt`, off by default, encodes the surround channels of a 5.1 main mix when
+  the preset's output configuration is stereo as Lt/Rt, a matrix encoding: each surround channel plays in both
+  outputs, the left one negative in the left output and positive in the right one, the right one the other way
+  around, `left = L + 0.707 C - a Ls - b Rs` and `right = R + 0.707 C + b Ls + a Rs`, with a = sqrt(19/25) and
+  b = sqrt(6/25). A decoder finds them again by what lies in both with opposite signs; a surround channel that
+  reached one output alone would come out as a front one. The encoding's own gains are 1 and b / a, the second -5.01
+  dB, and the surround level scales them: switching the encoding on sets the preset's `surroundLevel` to -1.2 dB,
+  which is a, as the reference manual describes, and the user changes it afterwards. `ltRtPhaseShift`, off by default,
+  turns the surround channels by 90 degrees from the front ones before they are encoded, which the reference manual
+  asks for with it: two branches of first-order all passes, whose corners interleave from 70 Hz to 13 kHz, keep that
+  turn within ten degrees of 90 between 150 Hz and 6 kHz, with the front channels through one branch and the surround
+  channels through the other, so no latency is added and nothing waits for a delay line. Both switches keep their
+  settings in a main mix of another format and in another output configuration, and act again as soon as the preset
+  downmixes 5.1 to stereo. The control room keeps the states of a monitor's low-pass and of the phase shift's branches
+  beside its levels, so that a graph that a change builds during playback (a track or an insert added) goes on with
+  them instead of cutting those channels to zero for a moment, a click in the monitors; they start over only when the
+  filters, the main mix's format or the sample rate change.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
@@ -93,9 +100,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   the same name; `controlRoom.applyPreset` puts a preset back, and `controlRoom.removePreset` removes one. A preset is
   the monitors, phones, external inputs and talkbacks with their names, formats, device ports, input gain and phase and
   a monitor's downmix presets, and the state of Exclusive Device Ports for Monitor Channels, which applying it writes
-  back (p. 521). What a channel plays, its level and its switches are not a preset's, as they are the Main tab's, and
-  neither are the cue mixes. As the control room is no part of a project, none of this is an undo step either, and a
-  preset survives a restart; once the channels have insert slots, a preset keeps those too.
+  back (p. 521). Applying one lays each of the preset's channels over the one the control room has in its place, so
+  that what the preset leaves out stays: what a channel plays, its level and its switches, which are the Main tab's,
+  and the cue mixes, which are the project's. A phones channel listening at -30 dB keeps its level, its source and its
+  switch when another studio's preset arrives. As the control room is no part of a project, none of this is an undo
+  step either, and a preset survives a restart; once the channels have insert slots, a preset keeps those too.
 - **Rendering.** `ControlRoom::process` runs on the audio thread after the graph: it reads the main mix's and the cue
   mixes' nodes and the device's inputs and adds what the channels play to the device's outputs, converted between
   formats as busses are ([channel-formats.md](channel-formats.md)). Channels, formats, ports and the downmix formats
@@ -278,12 +287,14 @@ listen level and dim, and a section per external input, with its Input Gain and 
   configuration and selected, the preset selected playing and building the graph only when its configuration differs,
   the last preset kept, and a saved setting whose downmix becomes the first preset; the user's own presets of the
   channels, saved with their names, formats, ports, gains, phases and downmix presets and the Exclusive Device Ports
-  setting, one applied to another studio's room, what the channels play left alone, one of the same name replacing the
-  first, removing one, and the presets surviving a restart; the preset's LFE low-pass turning
-  the LFE channel of a 5.1 main mix down above 120 Hz and leaving the other speakers as they are, its Lt/Rt encoding
-  turning the right surround channels around, setting the surround level to -1.2 dB when it is switched on and only
-  encoding a 5.1 main mix that the preset downmixes to stereo, and its phase shift turning the surround channels by 90
-  degrees from the front ones, and doing nothing without the encoding.
+  setting, one applied to another studio's room, what the channels play, their levels and their switches left alone,
+  one of the same name replacing the first, removing one, and the presets surviving a restart; the preset's LFE
+  low-pass turning the LFE channel of a 5.1 main mix down above 120 Hz and leaving the other speakers as they are, and
+  that channel going on without a jump when a track added during playback builds a graph again; its Lt/Rt encoding
+  carrying one surround channel in both outputs, at 0.872 and 0.490 with opposite signs, and the front speakers as
+  without it, setting the surround level to -1.2 dB when it is switched on and only encoding a 5.1 main mix that the
+  preset downmixes to stereo, and its phase shift turning the surround channels by 90 degrees from the front ones, and
+  doing nothing without the encoding.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
