@@ -226,11 +226,17 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   (p. 1142): Ctrl (Cmd) and a click in the ruler set the loop's start and Alt (Opt) and a click its end, both in the
   lower half too, and a press in the upper half sets neither the loop nor, its locators hidden, the project's range.
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
-  a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
+  a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`). The ruler judges
+  the room below the toolbar, less the status line's 20 dp where that one shows, so that the two of them never both take
+  the note display's row of notes, also after the zone grows again from a size that hid them.
 - **Status line** (#719, pp. 1221, 1230): below the toolbar, `.status-line.key-editor-status` shows the loop's Track
   Loop Start and Track Loop End (`.status-field[status=loopStart|loopEnd]`) while the view's Independent Track Loop is on,
   in the ruler's time format, and hides while it is off (`KeyEditor::showStatusLine`). The in-place editors have none.
-  Mouse Time Position and Mouse Value, and the Set up Window Layout item that shows and hides the line, follow.
+  Like the ruler, it gives way to the note display and the lanes' footer in a lower zone too low for both: it hides
+  where less than a row of notes and those would be left below the toolbar (`KeyEditor::fitStatusLine`), which the
+  drum editor's lower zone reaches sooner, its toolbar taking three rows. Its 20 dp come out of the note display's and
+  the lanes' room, not on top of it. Mouse Time Position and Mouse Value, and the Set up Window Layout item that shows
+  and hides the line, follow.
 - **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes
   at the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
   during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown

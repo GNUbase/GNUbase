@@ -26,11 +26,13 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
-		// dp: the ruler's 20, a row of notes and the lanes' footer's 22; a lower editor hides the ruler
-		constexpr float g_minRulerRoom = 54.0F;
-		// dp: the status line's 20, the info line's 26, the parts, a row of notes and the lanes' footer's 22, below
-		// the line's top; a lower editor hides the status line, as it hides the ruler
+		// dp: the info line's 26, the parts' 18, the ruler's 20, a row of notes and the lanes' footer's 22, below the
+		// status line: what a lower editor needs below the toolbar, so that the ruler gives way where those don't fit
+		constexpr float g_minRulerRoom = 98.0F;
+		// And the status line's 20 on top of them: what it needs above the ruler, which it keeps from the ruler's room
 		constexpr float g_minStatusLineRoom = 98.0F;
+		// dp: the status line's height, its own before the info line (keyeditor.rcss)
+		constexpr float g_statusLineHeight = 20.0F;
 
 		Rml::Property percent(double share)
 		{
@@ -201,18 +203,24 @@ namespace gnubase::ui
 	{
 		Rml::Element* root = m_ruler ? m_root.get() : nullptr;
 		Rml::Element* row = root != nullptr ? root->QuerySelector(".key-editor-ruler") : nullptr;
-		Rml::Element* body = root != nullptr ? root->QuerySelector(".key-editor-body") : nullptr;
+		Rml::Element* toolbar = root != nullptr ? root->QuerySelector(".key-editor-toolbar") : nullptr;
+		Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
 		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
-		if (row == nullptr || body == nullptr || context == nullptr)
+		if (row == nullptr || toolbar == nullptr || context == nullptr)
 			return false;
 		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
 		if (height <= 0.0F)
 			return false; // not laid out
-		// From where the ruler is, or would be: the note display's top while it is hidden.
+		const float ratio = context->GetDensityIndependentPixelRatio();
+		// From the toolbar's bottom, which stays where it is, the status line showing or not: its 20 dp, where it shows,
+		// come off the room that the ruler judges, so that the two don't both take the note display's row of notes when
+		// the zone grows and both would come back (fitStatusLine runs first, on the same rows).
+		float above = toolbar->GetAbsoluteOffset(Rml::BoxArea::Margin).y +
+			toolbar->GetBox().GetSize(Rml::BoxArea::Margin).y - root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		if (line != nullptr && line->IsClassSet("shown") && !line->IsClassSet("off"))
+			above += g_statusLineHeight * ratio;
 		const bool hidden = row->IsClassSet("off");
-		const float above = (hidden ? body : row)->GetAbsoluteOffset(Rml::BoxArea::Margin).y -
-			root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
-		const bool low = height - above < g_minRulerRoom * context->GetDensityIndependentPixelRatio();
+		const bool low = height - above < g_minRulerRoom * ratio;
 		setClass(row, "off", low);
 		return low != hidden;
 	}

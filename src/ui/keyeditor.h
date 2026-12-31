@@ -434,10 +434,12 @@ namespace gnubase::ui
 		void suspendAutoScroll(); // a press in the note display or the lanes while playing (p. 317)
 		void chooseAutoScroll(const std::string& choice);
 		void showAutoScroll();
-		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer; true when it changed.
+		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer below the status line;
+		// true when it changed. Runs after fitStatusLine, whose 20 dp it takes into account where the line shows.
 		bool fitRuler();
 		// Hides the status line in an editor too low for the note display's row of notes beside it, and shows it again
-		// where the loop is on; true when it changed. As the ruler gives way (fitRuler, #719).
+		// where the loop is on; true when it changed. As the ruler gives way (fitRuler, #719), and before it, so that
+		// the line's room is taken before the ruler judges its own.
 		bool fitStatusLine();
 		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
 		// select() does the selection.
