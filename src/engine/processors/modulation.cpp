@@ -50,7 +50,8 @@ namespace gnubase::engine::processors::modulation
 			const double a = (-0.5 * ym1) + (1.5 * y0) - (1.5 * y1) + (0.5 * y2);
 			const double b = ym1 - (2.5 * y0) + (2.0 * y1) - (0.5 * y2);
 			const double c = (-0.5 * ym1) + (0.5 * y1);
-			return static_cast<float>(((a * t + b) * t + c) * t + y0);
+			const double value = (((((a * t) + b) * t) + c) * t) + y0;
+			return static_cast<float>(value);
 		}
 
 		void DelayLine::push(float sample) noexcept
@@ -168,12 +169,10 @@ namespace gnubase::engine::processors::modulation
 			if (!playing)
 			{
 				hadPosition = false;
-				double period = sampleRate;
-				if (sync)
-					period = noteQuarters(note, factor) * 60.0 / std::max(tempo, 1e-6) * sampleRate;
-				else
-					period = sampleRate / std::max(rateHz, 1e-6);
-				period = std::max(period, 1.0);
+				const double period =
+					std::max(sync ? noteQuarters(note, factor) * 60.0 / std::max(tempo, 1e-6) * sampleRate
+								  : sampleRate / std::max(rateHz, 1e-6),
+						1.0);
 				const double current = cycles;
 				cycles += 1.0 / period;
 				started = true;
@@ -530,7 +529,7 @@ namespace gnubase::engine::processors::modulation
 		const int count = std::min(channels, 2);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
-		const double maxFrames = static_cast<double>(m_length - 3);
+		const auto maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			std::array<double, static_cast<size_t>(Stages)> cycles{};
@@ -724,7 +723,7 @@ namespace gnubase::engine::processors::modulation
 		const int count = std::min(channels, 2);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
-		const double maxFrames = static_cast<double>(m_length - 3);
+		const auto maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
@@ -1227,7 +1226,7 @@ namespace gnubase::engine::processors::modulation
 		const int count = std::min(channels, static_cast<int>(m_lines.size()));
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
-		const double maxFrames = static_cast<double>(m_length - 3);
+		const auto maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
