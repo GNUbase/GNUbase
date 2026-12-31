@@ -131,8 +131,8 @@ namespace gnubase::ui
 			R"(<span class="list-cell" field="attributes" data-i18n="listEditor.column.attributes"/>)",
 		}};
 		// Those columns' fields, for the empty row under the events.
-		constexpr std::array<const char*, 8> g_fields = {{"start", "end", "length", "subtype", "value", "secondary",
-			"channel", "attributes"}};
+		constexpr std::array<const char*, 8> g_fields = {
+			{"start", "end", "length", "subtype", "value", "secondary", "channel", "attributes"}};
 
 		// The Event Colors menu's schemes (pp. 1133-1134), as editor.set's eventColors names them.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_eventColors = {{

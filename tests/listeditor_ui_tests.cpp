@@ -2917,11 +2917,11 @@ TEST_CASE("a filter's tooltip names its event type as plain text, so that its am
 	test::UiApp app({1400, 800}, resources);
 	auto& display = app.appUi().showProject();
 	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
-	const uint64_t part = app.call("midiPart.add",
-		{{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
-							  .at("part")
-							  .at("id")
-							  .get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
 	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
 	display.select({part});
 	app.shell().step(std::chrono::milliseconds(0));
