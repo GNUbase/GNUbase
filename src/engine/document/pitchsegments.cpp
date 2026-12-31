@@ -801,356 +801,359 @@ namespace gnubase::engine
 		return segments;
 	}
 
-	// Extract MIDI (reference manual pp. 687-689): makes a MIDI part from an audio event's pitch segments, with
-	// pitch bends or note expression curves and a velocity or volume from the audio. One undo step, or the range
-	// clipboard without one.
-	static Json extractMidi(ProjectModel& model, Project& project, CommandContext& context)
+	namespace
 	{
-		const Json& parameters = context.parameters();
-		const auto id = parameters.at("event").get<ObjectId>();
-		const auto found = project.audioEvents.find(id);
-		require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
-		const AudioEvent event = found->second;
-		const Clip& clip = project.clips.at(event.clip);
-		const std::string clipName = clip.name;
-		require(!clip.pitchSegments.empty(),
-			"clip " + std::to_string(clip.id) + " has no pitch segments: detect them first (clip.detectPitch)");
-		const std::string pitchMode = parameters.value("pitchMode", std::string("notes"));
-		const std::string volumeMode = parameters.value("volumeMode", std::string("fixed"));
-		const double bendRange = parameters.value("pitchBendRange", 2.0);
-		require(bendRange >= 1.0 && bendRange <= 24.0, "pitchBendRange must be from 1 to 24 semitones");
-		const double fixedVelocity = parameters.value("velocity", 100.0 / 127.0);
-		require(fixedVelocity >= 0.0 && fixedVelocity <= 1.0, "velocity must be from 0 to 1");
-		const int controllerNumber = parameters.value("controller", 7);
-		require(controllerNumber >= 0 && controllerNumber <= 127, "controller must be from 0 to 127");
+		// Extract MIDI (reference manual pp. 687-689): makes a MIDI part from an audio event's pitch segments, with
+		// pitch bends or note expression curves and a velocity or volume from the audio. One undo step, or the range
+		// clipboard without one.
+		Json extractMidi(ProjectModel& model, Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const auto id = parameters.at("event").get<ObjectId>();
+			const auto found = project.audioEvents.find(id);
+			require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
+			const AudioEvent event = found->second;
+			const Clip& clip = project.clips.at(event.clip);
+			const std::string clipName = clip.name;
+			require(!clip.pitchSegments.empty(),
+				"clip " + std::to_string(clip.id) + " has no pitch segments: detect them first (clip.detectPitch)");
+			const std::string pitchMode = parameters.value("pitchMode", std::string("notes"));
+			const std::string volumeMode = parameters.value("volumeMode", std::string("fixed"));
+			const double bendRange = parameters.value("pitchBendRange", 2.0);
+			require(bendRange >= 1.0 && bendRange <= 24.0, "pitchBendRange must be from 1 to 24 semitones");
+			const double fixedVelocity = parameters.value("velocity", 100.0 / 127.0);
+			require(fixedVelocity >= 0.0 && fixedVelocity <= 1.0, "velocity must be from 0 to 1");
+			const int controllerNumber = parameters.value("controller", 7);
+			require(controllerNumber >= 0 && controllerNumber <= 127, "controller must be from 0 to 127");
 
-		const time::Samples eventFrom = event.offset;
-		const time::Samples eventTo = event.offset + event.length;
-		const EventSpan span = eventSpan(project, event);
-		const time::Ticks baseTick = ticksOfSample(project, span.start);
-		const time::Ticks partTicks = std::max<time::Ticks>(1, ticksOfSample(project, span.end) - baseTick);
-		const auto frameTick = [&](time::Samples frame)
-		{ return ticksOfSample(project, sampleOfEvent(project, event, frame)) - baseTick; };
+			const time::Samples eventFrom = event.offset;
+			const time::Samples eventTo = event.offset + event.length;
+			const EventSpan span = eventSpan(project, event);
+			const time::Ticks baseTick = ticksOfSample(project, span.start);
+			const time::Ticks partTicks = std::max<time::Ticks>(1, ticksOfSample(project, span.end) - baseTick);
+			const auto frameTick = [&](time::Samples frame)
+			{ return ticksOfSample(project, sampleOfEvent(project, event, frame)) - baseTick; };
 
-		struct Part
-		{
-			const ClipPitchSegment* segment = nullptr;
-			time::Samples from = 0;
-			time::Samples to = 0;
-			time::Ticks start = 0;
-			time::Ticks end = 0;
-			int pitch = 0;
-			double centre = 0.0;
-		};
-		std::vector<Part> parts;
-		for (const ClipPitchSegment& segment : clip.pitchSegments)
-		{
-			const time::Samples from = std::max(segment.start, eventFrom);
-			const time::Samples to = std::min(segment.end, eventTo);
-			if (to <= from)
-				continue;
-			const time::Ticks start = std::clamp<time::Ticks>(frameTick(from), 0, partTicks - 1);
-			const time::Ticks end = std::clamp<time::Ticks>(frameTick(to), start + 1, partTicks);
-			const double centre = segment.pitch + segment.shift;
-			parts.push_back({&segment, from, to, start, end,
-				static_cast<int>(std::clamp<long>(std::lround(centre), 0, 127)), centre});
-		}
-		require(!parts.empty(),
-			"clip " + std::to_string(clip.id) + " has no pitch segments in the event: detect them first");
-
-		const MediaFile& media = project.media.at(clip.media);
-		const double rate = media.sampleRate;
-		const bool needsAudio = volumeMode != "fixed";
-		std::vector<float> mono;
-		if (needsAudio)
-			mono = readMonoFrames(media, std::max<time::Samples>(0, eventFrom), std::min(media.length, eventTo));
-		const auto segmentAt = [&clip](time::Samples frame) -> const ClipPitchSegment*
-		{
-			const auto next = std::upper_bound(clip.pitchSegments.begin(), clip.pitchSegments.end(), frame,
-				[](time::Samples at, const ClipPitchSegment& segment) { return at < segment.start; });
-			if (next == clip.pitchSegments.begin())
-				return nullptr;
-			const ClipPitchSegment& segment = *std::prev(next);
-			return frame < segment.end ? &segment : nullptr;
-		};
-		const auto gainAt = [&](time::Samples frame)
-		{
-			const ClipPitchSegment* segment = segmentAt(frame);
-			return segment != nullptr ? segmentGain(*segment) : 1.0;
-		};
-		const auto rmsAt = [&](time::Samples frame) -> double
-		{
-			if (mono.empty())
-				return 0.0;
-			const auto window = std::max<time::Samples>(1, std::llround(0.01 * rate));
-			const time::Samples center = frame - eventFrom;
-			const auto size = static_cast<time::Samples>(mono.size());
-			const auto begin = static_cast<size_t>(std::clamp<time::Samples>(center - (window / 2), 0, size));
-			const auto end = static_cast<size_t>(std::clamp<time::Samples>(center + (window / 2), 0, size));
-			if (end <= begin)
-				return 0.0;
-			double sum = 0.0;
-			for (size_t i = begin; i < end; ++i)
-				sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
-			return std::sqrt(sum / static_cast<double>(end - begin)) * gainAt(frame);
-		};
-		double loudest = 0.0;
-		if (needsAudio)
-		{
-			const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
-			for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
-				loudest = std::max(loudest, rmsAt(frame));
-		}
-		if (loudest <= 0.0)
-			loudest = 1.0;
-		const auto noteLevel = [&](const Part& part)
-		{
-			if (mono.empty())
-				return 0.0;
-			const auto size = static_cast<time::Samples>(mono.size());
-			const auto begin = static_cast<size_t>(std::clamp<time::Samples>(part.from - eventFrom, 0, size));
-			const auto end = static_cast<size_t>(
-				std::clamp<time::Samples>(part.to - eventFrom, static_cast<time::Samples>(begin), size));
-			if (end <= begin)
-				return 0.0;
-			double sum = 0.0;
-			for (size_t i = begin; i < end; ++i)
-				sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
-			return std::sqrt(sum / static_cast<double>(end - begin)) * segmentGain(*part.segment);
-		};
-		const auto sampleFrames = [&](const Part& part, bool useCurve)
-		{
-			std::vector<time::Samples> frames{part.from};
-			const ClipPitchSegment& segment = *part.segment;
-			const time::Samples spanFrames = segment.end - segment.start;
-			if (useCurve && segment.curve.size() > 1 && spanFrames > 0)
+			struct Part
 			{
-				for (size_t c = 0; c < segment.curve.size(); ++c)
+				const ClipPitchSegment* segment = nullptr;
+				time::Samples from = 0;
+				time::Samples to = 0;
+				time::Ticks start = 0;
+				time::Ticks end = 0;
+				int pitch = 0;
+				double centre = 0.0;
+			};
+			std::vector<Part> parts;
+			for (const ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				const time::Samples from = std::max(segment.start, eventFrom);
+				const time::Samples to = std::min(segment.end, eventTo);
+				if (to <= from)
+					continue;
+				const time::Ticks start = std::clamp<time::Ticks>(frameTick(from), 0, partTicks - 1);
+				const time::Ticks end = std::clamp<time::Ticks>(frameTick(to), start + 1, partTicks);
+				const double centre = segment.pitch + segment.shift;
+				parts.push_back({&segment, from, to, start, end,
+					static_cast<int>(std::clamp<long>(std::lround(centre), 0, 127)), centre});
+			}
+			require(!parts.empty(),
+				"clip " + std::to_string(clip.id) + " has no pitch segments in the event: detect them first");
+
+			const MediaFile& media = project.media.at(clip.media);
+			const double rate = media.sampleRate;
+			const bool needsAudio = volumeMode != "fixed";
+			std::vector<float> mono;
+			if (needsAudio)
+				mono = readMonoFrames(media, std::max<time::Samples>(0, eventFrom), std::min(media.length, eventTo));
+			const auto segmentAt = [&clip](time::Samples frame) -> const ClipPitchSegment*
+			{
+				const auto next = std::upper_bound(clip.pitchSegments.begin(), clip.pitchSegments.end(), frame,
+					[](time::Samples at, const ClipPitchSegment& segment) { return at < segment.start; });
+				if (next == clip.pitchSegments.begin())
+					return nullptr;
+				const ClipPitchSegment& segment = *std::prev(next);
+				return frame < segment.end ? &segment : nullptr;
+			};
+			const auto gainAt = [&](time::Samples frame)
+			{
+				const ClipPitchSegment* segment = segmentAt(frame);
+				return segment != nullptr ? segmentGain(*segment) : 1.0;
+			};
+			const auto rmsAt = [&](time::Samples frame) -> double
+			{
+				if (mono.empty())
+					return 0.0;
+				const auto window = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				const time::Samples center = frame - eventFrom;
+				const auto size = static_cast<time::Samples>(mono.size());
+				const auto begin = static_cast<size_t>(std::clamp<time::Samples>(center - (window / 2), 0, size));
+				const auto end = static_cast<size_t>(std::clamp<time::Samples>(center + (window / 2), 0, size));
+				if (end <= begin)
+					return 0.0;
+				double sum = 0.0;
+				for (size_t i = begin; i < end; ++i)
+					sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
+				return std::sqrt(sum / static_cast<double>(end - begin)) * gainAt(frame);
+			};
+			double loudest = 0.0;
+			if (needsAudio)
+			{
+				const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
+					loudest = std::max(loudest, rmsAt(frame));
+			}
+			if (loudest <= 0.0)
+				loudest = 1.0;
+			const auto noteLevel = [&](const Part& part)
+			{
+				if (mono.empty())
+					return 0.0;
+				const auto size = static_cast<time::Samples>(mono.size());
+				const auto begin = static_cast<size_t>(std::clamp<time::Samples>(part.from - eventFrom, 0, size));
+				const auto end = static_cast<size_t>(
+					std::clamp<time::Samples>(part.to - eventFrom, static_cast<time::Samples>(begin), size));
+				if (end <= begin)
+					return 0.0;
+				double sum = 0.0;
+				for (size_t i = begin; i < end; ++i)
+					sum += static_cast<double>(mono[i]) * static_cast<double>(mono[i]);
+				return std::sqrt(sum / static_cast<double>(end - begin)) * segmentGain(*part.segment);
+			};
+			const auto sampleFrames = [&](const Part& part, bool useCurve)
+			{
+				std::vector<time::Samples> frames{part.from};
+				const ClipPitchSegment& segment = *part.segment;
+				const time::Samples spanFrames = segment.end - segment.start;
+				if (useCurve && segment.curve.size() > 1 && spanFrames > 0)
 				{
-					const time::Samples at = segment.start +
-						static_cast<time::Samples>(std::llround(
-							static_cast<double>(spanFrames * c) / static_cast<double>(segment.curve.size() - 1)));
-					if (at > part.from && at < part.to)
+					for (size_t c = 0; c < segment.curve.size(); ++c)
+					{
+						const time::Samples at = segment.start +
+							static_cast<time::Samples>(std::llround(
+								static_cast<double>(spanFrames * c) / static_cast<double>(segment.curve.size() - 1)));
+						if (at > part.from && at < part.to)
+							frames.push_back(at);
+					}
+				}
+				else
+				{
+					const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+					for (time::Samples at = part.from + step; at < part.to; at += step)
 						frames.push_back(at);
 				}
+				if (part.to > frames.back())
+					frames.push_back(part.to);
+				std::sort(frames.begin(), frames.end());
+				frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+				return frames;
+			};
+			const auto bendValue = [bendRange](double semitones)
+			{ return std::clamp(0.5 + (semitones / (2.0 * bendRange)), 0.0, 1.0); };
+
+			double loudestNote = 0.0;
+			if (volumeMode == "dynamic")
+				for (const Part& part : parts)
+					loudestNote = std::max(loudestNote, noteLevel(part));
+
+			std::vector<Note> notes;
+			std::vector<Controller> controllers;
+			std::map<time::Ticks, double> bendCurve;
+			for (const Part& part : parts)
+			{
+				const ClipPitchSegment& segment = *part.segment;
+				Note note;
+				note.position = part.start;
+				note.length = part.end - part.start;
+				note.pitch = static_cast<uint8_t>(part.pitch);
+				double velocity = fixedVelocity;
+				if (volumeMode == "dynamic")
+				{
+					const double level = noteLevel(part);
+					velocity = loudestNote > 0.0 ? std::clamp(level / loudestNote, 1.0 / 127.0, 1.0) : 1.0 / 127.0;
+				}
+				note.velocity = static_cast<uint16_t>(std::lround(std::clamp(velocity, 0.0, 1.0) * g_maxVelocity));
+				std::map<std::pair<uint32_t, time::Ticks>, double> points;
+				const auto addPoint = [&](const std::string& typeName, time::Ticks position, double value)
+				{
+					const std::optional<uint32_t> type = expressionFromName(typeName);
+					require(type.has_value(), "no expression type " + typeName);
+					const uint32_t expression = type.value_or(0);
+					const auto [minimum, maximum] = expressionRange(expression);
+					points[{expression, std::clamp<time::Ticks>(position, 0, note.length)}] =
+						std::clamp(value, minimum, maximum);
+				};
+				if (pitchMode == "staticPitchBend")
+				{
+					Controller bend;
+					bend.position = part.start;
+					bend.type = ControllerType::PitchBend;
+					bend.value = midi::controllerFromUnit(bendValue(part.centre - part.pitch));
+					bend.curve = ControllerCurve::Ramp;
+					controllers.push_back(std::move(bend));
+				}
+				else if (pitchMode == "continuousPitchBend")
+				{
+					for (const time::Samples frame : sampleFrames(part, true))
+					{
+						const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
+						bendCurve[tick] = bendValue(playedPitch(segment, static_cast<double>(frame)) - part.pitch);
+					}
+				}
+				else if (pitchMode == "noteExpressionPitchBend" || pitchMode == "noteExpressionTuning")
+				{
+					const bool tuning = pitchMode == "noteExpressionTuning";
+					const char* const type = tuning ? "tuning" : "pitchBend";
+					for (const time::Samples frame : sampleFrames(part, true))
+					{
+						const double semitones = playedPitch(segment, static_cast<double>(frame)) - part.pitch;
+						const double value = tuning ? std::clamp(semitones, -120.0, 120.0) : bendValue(semitones);
+						addPoint(type, frameTick(frame) - part.start, value);
+					}
+				}
+				if (volumeMode == "noteExpressionController" || volumeMode == "noteExpressionVolume")
+				{
+					const bool gain = volumeMode == "noteExpressionVolume";
+					const std::string type = gain ? "volume" : "cc" + std::to_string(controllerNumber);
+					for (const time::Samples frame : sampleFrames(part, false))
+						addPoint(type, frameTick(frame) - part.start, rmsAt(frame) / loudest);
+				}
+				for (const auto& [key, value] : points)
+					note.expressions.push_back({key.first, key.second, value});
+				std::stable_sort(note.expressions.begin(), note.expressions.end(),
+					[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
+				notes.push_back(std::move(note));
+			}
+			if (pitchMode == "continuousPitchBend")
+				for (const auto& [tick, value] : bendCurve)
+				{
+					Controller bend;
+					bend.position = tick;
+					bend.type = ControllerType::PitchBend;
+					bend.value = midi::controllerFromUnit(value);
+					bend.curve = ControllerCurve::Ramp;
+					controllers.push_back(std::move(bend));
+				}
+			if (volumeMode == "controller")
+			{
+				std::map<time::Ticks, double> volumeCurve;
+				const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
+				for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
+				{
+					const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
+					volumeCurve[tick] = std::clamp(rmsAt(frame) / loudest, 0.0, 1.0);
+				}
+				for (const auto& [tick, value] : volumeCurve)
+				{
+					Controller control;
+					control.position = tick;
+					control.type = ControllerType::Control;
+					control.number = static_cast<uint16_t>(controllerNumber);
+					control.value = midi::controllerFromUnit(value);
+					control.curve = ControllerCurve::Ramp;
+					controllers.push_back(std::move(control));
+				}
+			}
+			std::stable_sort(controllers.begin(), controllers.end(), [](const Controller& a, const Controller& b)
+				{ return std::tie(a.position, a.type) < std::tie(b.position, b.type); });
+
+			Json notesJson = Json::array();
+			for (const Note& note : notes)
+			{
+				Json item = {{"position", note.position}, {"length", note.length}, {"pitch", note.pitch},
+					{"velocity", note.velocity / g_maxVelocity}, {"channel", note.channel}};
+				if (!note.expressions.empty())
+				{
+					Json expressions = Json::array();
+					for (const ExpressionPoint& point : note.expressions)
+						expressions.push_back({{"type", expressionTypeName(point.type)}, {"position", point.position},
+							{"value", point.value}});
+					item["expressions"] = std::move(expressions);
+				}
+				notesJson.push_back(std::move(item));
+			}
+			Json controllersJson = Json::array();
+			for (const Controller& control : controllers)
+			{
+				Json item = {{"position", control.position}, {"type", controllerTypeName(control.type)},
+					{"channel", control.channel}, {"value", midi::controllerToUnit(control.value)}};
+				if (control.type == ControllerType::Control)
+					item["number"] = control.number;
+				if (control.curve != ControllerCurve::Step)
+					item["curve"] = controllerCurveName(control.curve);
+				controllersJson.push_back(std::move(item));
+			}
+
+			ObjectId track = parameters.value("track", ObjectId{0});
+			if (parameters.value("clipboard", false))
+			{
+				require(track == 0, "give track or clipboard, not both");
+				MidiPart part;
+				part.id = 1;
+				part.name = clipName;
+				part.position = {time::TimeBase::Musical, baseTick};
+				part.length = partTicks;
+				part.fromPitchSegments = true;
+				for (size_t i = 0; i < notes.size(); ++i)
+				{
+					notes[i].id = static_cast<ObjectId>(i) + 1;
+					part.notes[notes[i].id] = notes[i];
+				}
+				for (size_t i = 0; i < controllers.size(); ++i)
+				{
+					controllers[i].id = static_cast<ObjectId>(i) + 1;
+					part.controllers[controllers[i].id] = controllers[i];
+				}
+				RangeClipboard copied;
+				copied.start = span.start;
+				copied.end = span.end;
+				copied.startTicks = baseTick;
+				copied.endTicks = ticksOfSample(project, span.end);
+				copied.sampleRate = project.sampleRate;
+				copied.tracks = {0};
+				copied.events = true;
+				copied.midiParts = {part};
+				copied.lanes = {{0, 0}};
+				model.setRangeClipboard(std::move(copied), context);
+				context.markUnchanged();
+				return Json::object();
+			}
+			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
+			{ return model.runEdit(command, project, commandParameters, context); };
+			if (track != 0)
+			{
+				const auto target = project.trackById.find(track);
+				require(target != project.trackById.end() &&
+						(target->second.type == TrackType::Midi || target->second.type == TrackType::Instrument),
+					"track " + std::to_string(track) + " isn't a MIDI or instrument track");
+				Json earlier = Json::array();
+				for (const auto& [each, part] : project.midiParts)
+					if (part.track == track && part.fromPitchSegments && !part.lock)
+						earlier.push_back(each);
+				if (!earlier.empty())
+					run("event.remove", {{"events", earlier}});
 			}
 			else
 			{
-				const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
-				for (time::Samples at = part.from + step; at < part.to; at += step)
-					frames.push_back(at);
+				track = run("track.add", {{"type", "midi"}, {"name", clipName}}).at("track").at("id").get<ObjectId>();
 			}
-			if (part.to > frames.back())
-				frames.push_back(part.to);
-			std::sort(frames.begin(), frames.end());
-			frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
-			return frames;
-		};
-		const auto bendValue = [bendRange](double semitones)
-		{ return std::clamp(0.5 + (semitones / (2.0 * bendRange)), 0.0, 1.0); };
-
-		double loudestNote = 0.0;
-		if (volumeMode == "dynamic")
-			for (const Part& part : parts)
-				loudestNote = std::max(loudestNote, noteLevel(part));
-
-		std::vector<Note> notes;
-		std::vector<Controller> controllers;
-		std::map<time::Ticks, double> bendCurve;
-		for (const Part& part : parts)
-		{
-			const ClipPitchSegment& segment = *part.segment;
-			Note note;
-			note.position = part.start;
-			note.length = part.end - part.start;
-			note.pitch = static_cast<uint8_t>(part.pitch);
-			double velocity = fixedVelocity;
-			if (volumeMode == "dynamic")
-			{
-				const double level = noteLevel(part);
-				velocity = loudestNote > 0.0 ? std::clamp(level / loudestNote, 1.0 / 127.0, 1.0) : 1.0 / 127.0;
-			}
-			note.velocity = static_cast<uint16_t>(std::lround(std::clamp(velocity, 0.0, 1.0) * g_maxVelocity));
-			std::map<std::pair<uint32_t, time::Ticks>, double> points;
-			const auto addPoint = [&](const std::string& typeName, time::Ticks position, double value)
-			{
-				const std::optional<uint32_t> type = expressionFromName(typeName);
-				require(type.has_value(), "no expression type " + typeName);
-				const uint32_t expression = type.value_or(0);
-				const auto [minimum, maximum] = expressionRange(expression);
-				points[{expression, std::clamp<time::Ticks>(position, 0, note.length)}] =
-					std::clamp(value, minimum, maximum);
-			};
-			if (pitchMode == "staticPitchBend")
-			{
-				Controller bend;
-				bend.position = part.start;
-				bend.type = ControllerType::PitchBend;
-				bend.value = midi::controllerFromUnit(bendValue(part.centre - part.pitch));
-				bend.curve = ControllerCurve::Ramp;
-				controllers.push_back(std::move(bend));
-			}
-			else if (pitchMode == "continuousPitchBend")
-			{
-				for (const time::Samples frame : sampleFrames(part, true))
-				{
-					const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
-					bendCurve[tick] = bendValue(playedPitch(segment, static_cast<double>(frame)) - part.pitch);
-				}
-			}
-			else if (pitchMode == "noteExpressionPitchBend" || pitchMode == "noteExpressionTuning")
-			{
-				const bool tuning = pitchMode == "noteExpressionTuning";
-				const char* const type = tuning ? "tuning" : "pitchBend";
-				for (const time::Samples frame : sampleFrames(part, true))
-				{
-					const double semitones = playedPitch(segment, static_cast<double>(frame)) - part.pitch;
-					const double value = tuning ? std::clamp(semitones, -120.0, 120.0) : bendValue(semitones);
-					addPoint(type, frameTick(frame) - part.start, value);
-				}
-			}
-			if (volumeMode == "noteExpressionController" || volumeMode == "noteExpressionVolume")
-			{
-				const bool gain = volumeMode == "noteExpressionVolume";
-				const std::string type = gain ? "volume" : "cc" + std::to_string(controllerNumber);
-				for (const time::Samples frame : sampleFrames(part, false))
-					addPoint(type, frameTick(frame) - part.start, rmsAt(frame) / loudest);
-			}
-			for (const auto& [key, value] : points)
-				note.expressions.push_back({key.first, key.second, value});
-			std::stable_sort(note.expressions.begin(), note.expressions.end(),
-				[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
-			notes.push_back(std::move(note));
+			const int64_t partStart = inTrackBase(project, track, span.start);
+			const ObjectId partId = run("midiPart.add",
+				{{"track", track}, {"position", partStart},
+					{"length", std::max<int64_t>(1, inTrackBase(project, track, span.end) - partStart)},
+					{"name", clipName}})
+										.at("part")
+										.at("id")
+										.get<ObjectId>();
+			if (!notesJson.empty())
+				run("note.add", {{"part", partId}, {"notes", notesJson}});
+			if (!controllersJson.empty())
+				run("controller.add", {{"part", partId}, {"controllers", controllersJson}});
+			MidiPart& converted = project.midiParts.at(partId);
+			converted.fromPitchSegments = true;
+			context.emit("midiPart.changed", {{"part", toJson(converted)}});
+			return Json{{"track", track}, {"part", partId}};
 		}
-		if (pitchMode == "continuousPitchBend")
-			for (const auto& [tick, value] : bendCurve)
-			{
-				Controller bend;
-				bend.position = tick;
-				bend.type = ControllerType::PitchBend;
-				bend.value = midi::controllerFromUnit(value);
-				bend.curve = ControllerCurve::Ramp;
-				controllers.push_back(std::move(bend));
-			}
-		if (volumeMode == "controller")
-		{
-			std::map<time::Ticks, double> volumeCurve;
-			const auto step = std::max<time::Samples>(1, std::llround(0.01 * rate));
-			for (time::Samples frame = eventFrom; frame < eventTo; frame += step)
-			{
-				const time::Ticks tick = std::clamp<time::Ticks>(frameTick(frame), 0, partTicks - 1);
-				volumeCurve[tick] = std::clamp(rmsAt(frame) / loudest, 0.0, 1.0);
-			}
-			for (const auto& [tick, value] : volumeCurve)
-			{
-				Controller control;
-				control.position = tick;
-				control.type = ControllerType::Control;
-				control.number = static_cast<uint16_t>(controllerNumber);
-				control.value = midi::controllerFromUnit(value);
-				control.curve = ControllerCurve::Ramp;
-				controllers.push_back(std::move(control));
-			}
-		}
-		std::stable_sort(controllers.begin(), controllers.end(), [](const Controller& a, const Controller& b)
-			{ return std::tie(a.position, a.type) < std::tie(b.position, b.type); });
-
-		Json notesJson = Json::array();
-		for (const Note& note : notes)
-		{
-			Json item = {{"position", note.position}, {"length", note.length}, {"pitch", note.pitch},
-				{"velocity", note.velocity / g_maxVelocity}, {"channel", note.channel}};
-			if (!note.expressions.empty())
-			{
-				Json expressions = Json::array();
-				for (const ExpressionPoint& point : note.expressions)
-					expressions.push_back({{"type", expressionTypeName(point.type)}, {"position", point.position},
-						{"value", point.value}});
-				item["expressions"] = std::move(expressions);
-			}
-			notesJson.push_back(std::move(item));
-		}
-		Json controllersJson = Json::array();
-		for (const Controller& control : controllers)
-		{
-			Json item = {{"position", control.position}, {"type", controllerTypeName(control.type)},
-				{"channel", control.channel}, {"value", midi::controllerToUnit(control.value)}};
-			if (control.type == ControllerType::Control)
-				item["number"] = control.number;
-			if (control.curve != ControllerCurve::Step)
-				item["curve"] = controllerCurveName(control.curve);
-			controllersJson.push_back(std::move(item));
-		}
-
-		ObjectId track = parameters.value("track", ObjectId{0});
-		if (parameters.value("clipboard", false))
-		{
-			require(track == 0, "give track or clipboard, not both");
-			MidiPart part;
-			part.id = 1;
-			part.name = clipName;
-			part.position = {time::TimeBase::Musical, baseTick};
-			part.length = partTicks;
-			part.fromPitchSegments = true;
-			for (size_t i = 0; i < notes.size(); ++i)
-			{
-				notes[i].id = static_cast<ObjectId>(i) + 1;
-				part.notes[notes[i].id] = notes[i];
-			}
-			for (size_t i = 0; i < controllers.size(); ++i)
-			{
-				controllers[i].id = static_cast<ObjectId>(i) + 1;
-				part.controllers[controllers[i].id] = controllers[i];
-			}
-			RangeClipboard copied;
-			copied.start = span.start;
-			copied.end = span.end;
-			copied.startTicks = baseTick;
-			copied.endTicks = ticksOfSample(project, span.end);
-			copied.sampleRate = project.sampleRate;
-			copied.tracks = {0};
-			copied.events = true;
-			copied.midiParts = {part};
-			copied.lanes = {{0, 0}};
-			model.setRangeClipboard(std::move(copied), context);
-			context.markUnchanged();
-			return Json::object();
-		}
-		const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
-		{ return model.runEdit(command, project, commandParameters, context); };
-		if (track != 0)
-		{
-			const auto target = project.trackById.find(track);
-			require(target != project.trackById.end() &&
-					(target->second.type == TrackType::Midi || target->second.type == TrackType::Instrument),
-				"track " + std::to_string(track) + " isn't a MIDI or instrument track");
-			Json earlier = Json::array();
-			for (const auto& [each, part] : project.midiParts)
-				if (part.track == track && part.fromPitchSegments && !part.lock)
-					earlier.push_back(each);
-			if (!earlier.empty())
-				run("event.remove", {{"events", earlier}});
-		}
-		else
-		{
-			track = run("track.add", {{"type", "midi"}, {"name", clipName}}).at("track").at("id").get<ObjectId>();
-		}
-		const int64_t partStart = inTrackBase(project, track, span.start);
-		const ObjectId partId = run("midiPart.add",
-			{{"track", track}, {"position", partStart},
-				{"length", std::max<int64_t>(1, inTrackBase(project, track, span.end) - partStart)},
-				{"name", clipName}})
-									.at("part")
-									.at("id")
-									.get<ObjectId>();
-		if (!notesJson.empty())
-			run("note.add", {{"part", partId}, {"notes", notesJson}});
-		if (!controllersJson.empty())
-			run("controller.add", {{"part", partId}, {"controllers", controllersJson}});
-		MidiPart& converted = project.midiParts.at(partId);
-		converted.fromPitchSegments = true;
-		context.emit("midiPart.changed", {{"part", toJson(converted)}});
-		return Json{{"track", track}, {"part", partId}};
 	}
 
 	void registerPitchSegmentCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
