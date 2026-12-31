@@ -493,9 +493,10 @@ of the UI follows in later slices of #52.
   drum machine's panels name their steps too (`undo.changeChordPads`, `undo.changeDrumMachine`,
   `undo.readAutomation`), as do the sampler's envelope edits (`undo.addEnvelopeNode`, `undo.deleteEnvelopeNode`,
   `undo.deleteEnvelopeNodes`, `undo.duplicateEnvelopeNodes`, `undo.pasteEnvelopeNodes`, `undo.replaceEnvelopeNodes`,
-  `undo.invertEnvelopeLevels` and `undo.reverseEnvelopeTimes`). Left English are the pattern editor's panel step
-  names, the steps the engine names itself from a lone command's name, and command descriptions. The History panel
-  shows what `history.get` returns, so it shows the UI's steps translated.
+  `undo.invertEnvelopeLevels`, `undo.reverseEnvelopeTimes`, and a dragged node's `undo.moveEnvelopeNode` with the Time
+  and Level fields' `undo.changeEnvelopeNodeTime` and `undo.changeEnvelopeNodeLevel`). Left English are the pattern
+  editor's panel step names, the steps the engine names itself from a lone command's name, and command descriptions.
+  The History panel shows what `history.get` returns, so it shows the UI's steps translated.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
