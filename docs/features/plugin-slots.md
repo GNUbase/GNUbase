@@ -218,11 +218,15 @@ Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. 
 processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
 instrument outputs, so their main signal can briefly pass through an insert unchanged or be silent on an instrument.
 
-Built-in effects that detect their input have side-chain inputs too: the compressor and the gate each have one, which
-`BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
+Built-in effects that a signal can drive have side-chain inputs too: the compressor, the gate and the delay each have
+one, which `BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
 `sideChainInputs`). The slot feeds it like any plugin's side-chain input and switches the port with
-`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the effect's detection and the
-main signal gets its gain; off, which is the default, the detector follows the main input.
+`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the detection of the
+compressor and the gate, so the main signal gets the gain that gives, and ducks the delay's echoes, which return once
+it is below the threshold (reference manual p. 559); off, which is the default, the detector follows the main input and
+the echoes play. Set up Side-Chain Routing, the switch and the routes work for them as for any plugin, and so does
+routing a channel's output or a send to the port. Built-in instruments have no side-chain input yet, so
+[instrument-rack.md](instrument-rack.md) lists them among the remaining work of #74.
 
 In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
 its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,

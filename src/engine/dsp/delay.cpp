@@ -53,6 +53,8 @@ namespace gnubase::engine::dsp
 		m_delay.setTime(g_glideSeconds, sampleRate);
 		m_feedbackGain.setTime(g_smoothingSeconds, sampleRate);
 		m_wet.setTime(g_smoothingSeconds, sampleRate);
+		m_duckFall = 1.0 - smoothingCoefficient(g_duckFallSeconds, sampleRate);
+		m_duckRise = 1.0 - smoothingCoefficient(g_duckRiseSeconds, sampleRate);
 		update();
 		reset();
 	}
@@ -66,6 +68,7 @@ namespace gnubase::engine::dsp
 		m_delay.finish();
 		m_feedbackGain.finish();
 		m_wet.finish();
+		m_duck = 1.0;
 		m_fresh = true;
 	}
 
@@ -144,20 +147,30 @@ namespace gnubase::engine::dsp
 		return newer + (fraction * (older - newer));
 	}
 
-	void Delay::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Delay::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/,
+		const float* const* sideChain, int sideChainChannels) noexcept
 	{
 		if (m_length == 0) // not prepared
 			return;
 		const int count = std::min(channels, 2);
+		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		float* const left = m_lines[0].data();
 		float* const right = m_lines[1].data();
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
+			// The side-chain's peak decides whether the echoes are heard: above the threshold they are ducked away,
+			// below it they come back over the release.
+			float peak = 0.0f;
+			if (routed)
+				for (int c = 0; c < sideChainChannels; ++c)
+					peak = std::max(peak, std::abs(sideChain[c][i]));
+			const bool duck = routed && peak > g_duckThreshold;
+			m_duck += ((duck ? 0.0 : 1.0) - m_duck) * (duck ? m_duckFall : m_duckRise);
 			const double delay = m_delay.next();
 			const auto feedback = static_cast<float>(m_feedbackGain.next());
 			const double mix = m_wet.next();
-			const auto wet = static_cast<float>(mix);
+			const auto wet = static_cast<float>(mix * m_duck);
 			const auto dry = static_cast<float>(1.0 - mix);
 			if (m_pingPong && count == 2)
 			{

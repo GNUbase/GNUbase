@@ -6,8 +6,9 @@ GNUbase's own processors, which run inside the engine (#114).
 - The **mixing effects** are a parametric EQ (six bands, each a cookbook bell or shelf or a Butterworth low or high cut
   of 6 to 48 dB/oct), a gate, a compressor (soft knee, peak or RMS detection), a look-ahead limiter (1 ms of latency, no
   sample above its ceiling; sample peaks, not true peaks), a delay (time in ms or a note value at the tempo, feedback,
-  ping-pong, a loop that saturates softly above 0 dB), an algorithmic reverb (Schroeder/Freeverb combs and allpasses
-  with the decay as an RT60 time) and dither (TPDF to 8 to 24 bits, optional noise shaping). Their DSP lives in cores in
+  ping-pong, a loop that saturates softly above 0 dB, and a side-chain input that ducks the echoes while a signal
+  arrives on it, reference manual pp. 558-559), an algorithmic reverb (Schroeder/Freeverb combs and allpasses with the
+  decay as an RT60 time) and dither (TPDF to 8 to 24 bits, optional noise shaping). Their DSP lives in cores in
   `src/engine/dsp` that know nothing of graphs or plugins: prepared off the audio thread, then processing in place
   without allocating or locking, flushing tiny values in their feedback paths so nothing decays through subnormal
   numbers, and seeding their randomness, so they process the same way on every run (rule 6). They work sample by sample
@@ -39,9 +40,13 @@ GNUbase's own processors, which run inside the engine (#114).
   with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin,
   inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports,
   which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)). Built-in effects with a side-chain
-  input (the compressor and the gate) report it after their main input as an optional port and switch it with
-  `AudioPortsActivation` between blocks; while it is on, its signal drives their detection, and off (the default) the
-  main input does. `processor.list` and `BuiltinInfo` give each processor's `sideChainInputs` (#74).
+  input (the compressor, the gate and the delay) report it after their main input as an optional port and switch it
+  with `AudioPortsActivation` between blocks; while it is on, its signal drives the detector of the compressor and the
+  gate, and ducks the echoes of the delay, and off (the default) the main input plays as it is. `processor.list` and
+  `BuiltinInfo` give each processor's `sideChainInputs` (#74). `tests/effects_tests.cpp` (`a side-chain input ducks the
+  delay's echoes`) checks the ducking, its threshold, its release and a reset; `tests/plugin_api_tests.cpp` that the
+  delay's port sits after its main input, and `tests/plugincommands_tests.cpp` (`the delay's echoes are ducked by its
+  side-chain signal`) that a source channel keys it through the engine.
 - **Drum machine:** the drum track's instrument (`processors::DrumMachine`, `drummachine.h`), 128 pads that play samples or percussion synths, with a global delay and reverb: [drum-track.md](drum-track.md).
 - **Sampler:** the sampler track's instrument (`processors::Sampler`, `sampler.h`), which plays a pool clip chromatically or in slices: [sampler-track.md](sampler-track.md).
 - **MIDI effects:** an arpeggiator, a chord generator and a transformer-style effect (`processors::MidiEffect`, `midieffects.h`) for the MIDI insert and send slots of MIDI and instrument tracks, listed by `midiEffect.list`: [midi-effects.md](midi-effects.md).

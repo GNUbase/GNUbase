@@ -3,6 +3,7 @@
 // plugin.get, the parameters of the plugins in them, and how they are saved.
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/delay.h"
 #include "engine/dsp/dynamics.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
@@ -1459,6 +1460,37 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 
 		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
 		CHECK(exportedPeak("gate-off") < 1e-4);
+	}
+
+	SECTION("the delay's echoes are ducked by its side-chain signal")
+	{
+		// Reference manual pp. 558-559: a delay that plays only in the gaps of another track.
+		const TestTrack source = addConstant("delay-source", 0.5f); // -6 dB, above the ducking threshold
+		const TestTrack destination = addConstant("delay-destination", 0.1f);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:delay");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Delay::Time, 10.0);
+		setParameter(destination.channel, slot, dsp::Delay::Sync, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Feedback, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Mix, 100.0);
+		setParameter(destination.channel, slot, dsp::Delay::PingPong, 0.0);
+
+		// Without a side-chain the echoes play the sample's level.
+		const float plain = exportedPeak("delay-plain");
+		CHECK(plain > 0.099);
+		CHECK(plain < 0.101);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		CHECK(exportedPeak("delay-ducked") < 1e-4);
+
+		// Switching the side-chain off brings the echoes back.
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		const float restored = exportedPeak("delay-restored");
+		CHECK(restored > 0.099);
+		CHECK(restored < 0.101);
 	}
 }
 
