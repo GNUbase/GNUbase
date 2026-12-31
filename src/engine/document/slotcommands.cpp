@@ -2810,13 +2810,12 @@ namespace gnubase::engine
 		};
 		addControl(engine,
 			{"plugin.setAllowWindowResize", 1,
-				"Allows or disallows resizing the window of a slot's plugin editor by the user, the reference "
-				"manual's Allow Window to be Resized (pp. 565, 988). A plugin-specific setting, kept per plugin id in "
-				"the user setting plugins.allowWindowResize, not in the project. While it is on, the plugin's host "
-				"process runs the editor without per-monitor DPI awareness, so the OS scales its window as a whole, "
-				"also when the editor would take a scale; the setting takes effect the next time the editor opens. "
-				"The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id (#73). "
-				"Emits settings.changed and returns the plugin and allow.",
+				"Runs the window of a slot's plugin editor without per-monitor DPI awareness, so that the OS scales it "
+				"as a whole, also when the editor would take a scale: the reference manual's Allow Window to be "
+				"Resized (pp. 565, 988). A plugin-specific setting, kept per plugin id in the user setting "
+				"plugins.allowWindowResize, not in the project; the setting takes effect the next time the editor "
+				"opens. The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id "
+				"(#73). Emits settings.changed and returns the plugin and allow.",
 				objectSchema({{"slot", idSchema}, {"allow", {{"type", "boolean"}}}}, {"slot", "allow"}),
 				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"allow", {{"type", "boolean"}}}},
 					{"plugin", "allow"}),

@@ -19,7 +19,20 @@ is as wide as it. The host process reports the frame's outer rectangle on the de
 `plugin.editorFrame` follows the user's moves and resizes, which `EditorFrame` reports from the frame window. The header
 hides with the editor (`plugin.editorHidden` and `plugin.editorShown`), closes with it or with Close All Plug-in
 Windows, and has no window of its own for a floating editor or a docked frame. It is a utility window without keyboard
-focus, so clicking it doesn't take the keys from the editor; its buttons are for the mouse, like a panel's.
+focus, so clicking it doesn't take the keys from the editor; its buttons are for the mouse, like a panel's, and Window >
+Windows leaves it out.
+
+The window is 32 dp high, and a menu that opens in it needs more room, which no window of GNUbase's grows for: the
+header's window grows for the room a menu asks for (`g_menuOpenEvent`, as a floating strip's window does, #2443), down
+as far as its monitor's usable area goes and up for the rest, and gets its bounds back once no menu is open in it
+(`AppUi::growPluginEditorHeader`). A click into the editor or another window closes an open menu, as one outside it
+would: the header never has the keyboard focus, so such a click reaches none of its elements (`Shell::onInput`).
+
+The header also stays with its frame, in the layer the host processes keep their frames in (see below): it is topmost
+while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active one's window, and
+it is put away while every window GNUbase shows is minimized, as the hosts put their frames away. Windows tells both
+with `EVENT_SYSTEM_FOREGROUND` and `EVENT_SYSTEM_MINIMIZESTART` and `EVENT_SYSTEM_MINIMIZEEND`
+(`SdlWindowSystem::followLayerWindows`, `WindowSpec::frameLayer`).
 
 The header has the controls of the reference's Effect Control Panel and VST Instrument Control Panel (reference manual
 pp. 563-565, 982-983): Activate (the slot's `active` or the instrument's `instrumentActive`), Bypass for effects, Read
@@ -108,9 +121,10 @@ by the scale of the frame's monitor and gives that to the editor (`guiSetScale`)
 **Allow Window to be Resized** (reference manual pp. 565, 988) is a per-plugin user setting,
 `plugins.allowWindowResize`, which `plugin.setAllowWindowResize` changes and the header's Functions menu toggles. While
 it is on for a plugin, its host process runs the editor without per-monitor DPI awareness even when the editor would
-take a scale: it gives the editor the scale 1.0, and Windows scales the frame as a whole, so an editor that takes a
-scale but doesn't draw at it is at least the right size. The setting takes effect the next time the editor opens. User
-Interface Scaling per editor is not implemented yet.
+take a scale, so an editor that takes one but doesn't draw at it is at least the right size. On Windows it gives the
+editor the scale 1.0, and Windows scales the frame as a whole; on macOS and X11 the OS scales no window, so the editor
+gets no scale at all (0, which the adapters refuse) and keeps the size it asks for. The setting takes effect the next
+time the editor opens. User Interface Scaling per editor is not implemented yet.
 
 Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
 engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`) while there is
@@ -239,6 +253,7 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
 - Frames on Wayland (xdg-foreign), and docked ones on macOS and X11.
-- The editor header on macOS, X11 and Wayland; there, and for docked editors, it shows in GNUbase's own windows instead.
+- The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
+  where the host process tells GNUbase where the frame is; no header shows elsewhere.
 - User Interface Scaling per editor (reference manual p. 565).
 - On macOS, hiding the editors while GNUbase is minimized, and the keys an editor didn't use.
