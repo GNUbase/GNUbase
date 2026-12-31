@@ -1,0 +1,686 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/dsp/dsp.h"
+#include "engine/engine.h"
+#include "engine/graph/events.h"
+#include "engine/graph/processor.h"
+#include "engine/processors/builtin.h"
+#include "engine/processors/builtinplugin.h"
+#include "engine/processors/modulation.h"
+#include "platform/audio/device.h"
+#include "plugin/extensions.h"
+#include "plugin/plugin.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The modulation effects (#3361): chorus, studio chorus, flanger, phaser, tremolo, chopper, vibrato and auto pan.
+using namespace gnubase::engine;
+using namespace gnubase::engine::graph;
+using namespace gnubase::engine::processors;
+using namespace gnubase::engine::processors::modulation;
+
+namespace
+{
+	constexpr double g_rate = 48000.0;
+	constexpr uint32_t g_block = 256;
+
+	using Signal = std::vector<std::vector<float>>;
+	using Values = std::vector<std::pair<uint32_t, double>>;
+
+	struct Change
+	{
+		uint64_t frame = 0;
+		uint32_t parameter = 0;
+		double value = 0.0;
+	};
+
+	ProcessEvent parameter(uint32_t offset, uint32_t id, double value)
+	{
+		ProcessEvent event;
+		event.offset = offset;
+		event.type = ProcessEvent::Type::Parameter;
+		event.parameter = id;
+		event.parameterValue = value;
+		return event;
+	}
+
+	class Runner
+	{
+	public:
+		explicit Runner(
+			Processor& processor, double tempo = 120.0, uint32_t block = g_block, double sampleRate = g_rate)
+			: m_processor(processor), m_block(block)
+		{
+			m_transport.tempo = tempo;
+			processor.prepareFor(sampleRate, block);
+		}
+
+		void set(const Values& values)
+		{
+			m_events.clear();
+			for (size_t i = 0; i < values.size(); ++i)
+			{
+				REQUIRE(m_events.add(parameter(0, values[i].first, values[i].second)));
+				if (m_events.size() == g_maxEventsPerBlock || i + 1 == values.size())
+				{
+					m_out.clear();
+					m_processor.process({nullptr, 0, 0, m_events, m_out, m_transport});
+					m_events.clear();
+				}
+			}
+		}
+
+		void play(int64_t position)
+		{
+			m_transport.playing = true;
+			m_position = position;
+		}
+
+		void sideChain(Signal signal) { m_sideChain = std::move(signal); }
+
+		Signal run(Signal signal, const std::vector<Change>& changes = {})
+		{
+			const size_t channels = signal.size();
+			const size_t length = signal[0].size();
+			std::vector<float*> pointers(channels);
+			std::vector<float*> sidePointers(m_sideChain.size());
+			size_t next = 0;
+			for (size_t start = 0; start < length; start += m_block)
+			{
+				const auto frames = static_cast<uint32_t>(std::min<size_t>(m_block, length - start));
+				for (size_t c = 0; c < channels; ++c)
+					pointers[c] = signal[c].data() + start;
+				for (size_t c = 0; c < m_sideChain.size(); ++c)
+					sidePointers[c] = m_sideChain[c].data() + start;
+				m_events.clear();
+				for (; next < changes.size() && changes[next].frame < start + frames; ++next)
+					REQUIRE(m_events.add(parameter(static_cast<uint32_t>(changes[next].frame - start),
+						changes[next].parameter, changes[next].value)));
+				m_out.clear();
+				m_transport.position = m_transport.playing ? m_position : 0;
+				const AudioBus bus{sidePointers.data(), static_cast<int>(sidePointers.size())};
+				m_processor.process({pointers.data(), static_cast<int>(channels), frames, m_events, m_out, m_transport,
+					m_sideChain.empty() ? nullptr : &bus,
+					m_sideChain.empty() ? 0 : static_cast<int>(sidePointers.size())});
+				m_position += frames;
+			}
+			return signal;
+		}
+
+	private:
+		Processor& m_processor;
+		uint32_t m_block;
+		TransportBlock m_transport;
+		int64_t m_position = 0;
+		EventBuffer m_events{g_maxEventsPerBlock};
+		EventBuffer m_out{g_maxEventsPerBlock};
+		Signal m_sideChain;
+	};
+
+	Signal constant(size_t channels, size_t frames, float level)
+	{
+		return {channels, std::vector<float>(frames, level)};
+	}
+
+	Signal sine(size_t channels, size_t frames, double frequency, double amplitude)
+	{
+		Signal signal = constant(channels, frames, 0.0f);
+		for (std::vector<float>& channel : signal)
+			for (size_t i = 0; i < frames; ++i)
+				channel[i] = static_cast<float>(
+					amplitude * std::sin(2.0 * dsp::g_pi * frequency * static_cast<double>(i) / g_rate));
+		return signal;
+	}
+
+	Signal noise(size_t channels, size_t frames, double level, uint32_t seed = 1)
+	{
+		Signal signal = constant(channels, frames, 0.0f);
+		dsp::Random random(seed);
+		for (std::vector<float>& channel : signal)
+			for (float& sample : channel)
+				sample = static_cast<float>(level * ((2.0 * random.uniform()) - 1.0));
+		return signal;
+	}
+
+	double rms(const std::vector<float>& samples, size_t begin, size_t end)
+	{
+		end = std::min(end, samples.size());
+		double sum = 0.0;
+		for (size_t i = begin; i < end; ++i)
+			sum += static_cast<double>(samples[i]) * samples[i];
+		return std::sqrt(sum / static_cast<double>(end - begin));
+	}
+
+	double maxDifference(const Signal& a, const Signal& b, size_t from = 0)
+	{
+		double result = 0.0;
+		for (size_t c = 0; c < a.size(); ++c)
+			for (size_t i = from; i < a[c].size(); ++i)
+				result = std::max(result, static_cast<double>(std::abs(a[c][i] - b[c][i])));
+		return result;
+	}
+
+	Signal runEffect(
+		const char* id, const Values& values, Signal input, const Signal* sideChain = nullptr, int64_t position = -1)
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin(id);
+		Runner runner(*processor);
+		runner.set(values);
+		if (sideChain != nullptr)
+			runner.sideChain(*sideChain);
+		if (position >= 0)
+			runner.play(position);
+		return runner.run(std::move(input));
+	}
+
+	std::vector<float> zeroCrossingIntervals(const std::vector<float>& samples, size_t begin, size_t end)
+	{
+		std::vector<float> intervals;
+		size_t last = 0;
+		bool seen = false;
+		for (size_t i = std::max<size_t>(begin, 1); i < std::min(end, samples.size()); ++i)
+			if ((samples[i - 1] <= 0.0f && samples[i] > 0.0f) || (samples[i - 1] >= 0.0f && samples[i] < 0.0f))
+			{
+				if (seen)
+					intervals.push_back(static_cast<float>(i - last));
+				last = i;
+				seen = true;
+			}
+		return intervals;
+	}
+
+	uint32_t parameterId(const std::string& id, const std::string& name)
+	{
+		const BuiltinInfo* info = findBuiltin(id);
+		REQUIRE(info != nullptr);
+		for (const ParameterInfo& each : info->parameters)
+			if (each.name == name)
+				return each.id;
+		throw std::runtime_error("no parameter " + name + " in " + id);
+	}
+
+	Values defaultsOf(const std::string& id)
+	{
+		Values values;
+		for (const ParameterInfo& each : findBuiltin(id)->parameters)
+			values.emplace_back(each.id, each.defaultValue);
+		return values;
+	}
+
+	Values withValues(Values values, const Values& changed)
+	{
+		for (const auto& [id, value] : changed)
+		{
+			const auto found =
+				std::find_if(values.begin(), values.end(), [id = id](const auto& each) { return each.first == id; });
+			if (found != values.end())
+				found->second = value;
+			else
+				values.emplace_back(id, value);
+		}
+		return values;
+	}
+
+	const std::array<const char*, 8>& modulationIds()
+	{
+		static const std::array<const char*, 8> ids = {
+			"chorus", "studioChorus", "flanger", "phaser", "tremolo", "chopper", "vibrato", "autoPan"};
+		return ids;
+	}
+
+	const std::array<const char*, 7>& sideChainIds()
+	{
+		static const std::array<const char*, 7> ids = {
+			"chorus", "studioChorus", "flanger", "phaser", "tremolo", "vibrato", "autoPan"};
+		return ids;
+	}
+
+	class NullHost final : public gnubase::plugin::Host
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view /*id*/) override { return nullptr; }
+	};
+
+	// The preset's values, as the plugin wrapper loads them.
+	Values presetValues(const std::string& id, const std::string& name)
+	{
+		NullHost host;
+		const std::unique_ptr<gnubase::plugin::Plugin> plugin = BuiltinFactory(1).create("builtin:" + id, host);
+		REQUIRE(plugin);
+		REQUIRE(plugin->init());
+		auto* presets = gnubase::plugin::extension<gnubase::plugin::Presets>(*plugin);
+		REQUIRE(presets != nullptr);
+		const auto list = presets->presets();
+		const auto preset =
+			std::find_if(list.begin(), list.end(), [&name](const auto& each) { return each.name == name; });
+		REQUIRE(preset != list.end());
+		REQUIRE(presets->loadPreset(*preset));
+		Values values;
+		const auto* parameters = gnubase::plugin::extension<gnubase::plugin::Params>(*plugin);
+		for (const ParameterInfo& each : findBuiltin(id)->parameters)
+		{
+			double value = 0.0;
+			REQUIRE(parameters->paramValue(each.id, value));
+			values.emplace_back(each.id, value);
+		}
+		return values;
+	}
+
+	void checkGolden(const std::string& name, const Signal& signal)
+	{
+		gnubase::test::Audio audio;
+		audio.channels = static_cast<int>(signal.size());
+		audio.sampleRate = 48000;
+		const size_t frames = signal[0].size();
+		audio.samples.resize(frames * signal.size());
+		for (size_t c = 0; c < signal.size(); ++c)
+			for (size_t i = 0; i < frames; ++i)
+				audio.samples[(i * signal.size()) + c] = signal[c][i];
+		const gnubase::test::AudioDiff diff = gnubase::test::compareWithGolden(name, audio, 1e-5f);
+		INFO(name << ": " << diff.report);
+		CHECK(diff.equal);
+	}
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	Json factoryPresets(Client& client, const Json& slot)
+	{
+		Json listed = run(client, "plugin.presets", {{"slot", slot}});
+		while (listed.at("pending").get<bool>())
+		{
+			REQUIRE(gnubase::test::waitForEvent(client, "plugin.presetsChanged").has_value());
+			listed = run(client, "plugin.presets", {{"slot", slot}});
+		}
+		return listed.at("presets");
+	}
+
+	void loadPreset(Client& client, const Json& slot, const Json& preset)
+	{
+		const Json loading = run(client, "plugin.loadPreset",
+			{{"slot", slot}, {"name", preset.at("name")}, {"source", preset.at("source")},
+				{"location", preset.at("location")}, {"key", preset.at("key")}});
+		REQUIRE(gnubase::test::waitForJob(client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	}
+
+	Signal presetSignal(const std::string& id, const Values& extra = {})
+	{
+		const Values values = withValues(presetValues(id, builtinPrograms(id).front().name), extra);
+		const std::shared_ptr<Processor> processor = createBuiltin(id);
+		Runner runner(*processor);
+		runner.set(values);
+		return runner.run(noise(2, 24000, 0.25));
+	}
+}
+
+TEST_CASE("modulation effects with no effect on the signal pass it unchanged", "[unit]")
+{
+	const Signal input = noise(2, 8192, 0.5);
+	for (const char* id : {"chorus", "studioChorus", "flanger", "phaser", "chopper"})
+	{
+		INFO(id);
+		CHECK(runEffect(id, withValues(defaultsOf(id), {{parameterId(id, "Mix"), 0.0}}), input) == input);
+	}
+	CHECK(runEffect("tremolo", withValues(defaultsOf("tremolo"), {{Tremolo::Depth, 0.0}}), input) == input);
+	CHECK(runEffect("autoPan", withValues(defaultsOf("autoPan"), {{AutoPan::Width, 0.0}}), input) == input);
+	const Signal delayed = runEffect("vibrato", withValues(defaultsOf("vibrato"), {{Vibrato::Depth, 0.0}}), input);
+	const auto delay = static_cast<size_t>(std::lround(0.01 * g_rate));
+	for (size_t i = delay; i < input[0].size(); ++i)
+		REQUIRE(delayed[0][i] == input[0][i - delay]);
+	CHECK(delayed[0][0] == 0.0f);
+}
+
+TEST_CASE("every preset of the modulation effects sets parameters in their ranges and to a step", "[unit]")
+{
+	for (const char* id : modulationIds())
+	{
+		const BuiltinInfo* info = findBuiltin(id);
+		REQUIRE(info != nullptr);
+		CHECK(!builtinPrograms(id).empty());
+		for (const ProgramInfo& program : builtinPrograms(id))
+			for (const auto& [parameter, value] : program.values)
+			{
+				INFO(id << ", " << program.name << ", parameter " << parameter);
+				const ParameterInfo* found = findParameter(*info, parameter);
+				REQUIRE(found != nullptr);
+				CHECK(dsp::clampParameter(value, found->minimum, found->maximum, found->stepped) == value);
+			}
+	}
+}
+
+TEST_CASE("every modulation effect changes the sound deterministically", "[unit]")
+{
+	const Signal input = noise(2, 4096, 0.5);
+	for (const char* id : modulationIds())
+	{
+		INFO(id);
+		const Values values = presetValues(id, builtinPrograms(id).front().name);
+		const Signal output = runEffect(id, values, input);
+		CHECK(output != input);
+		CHECK(runEffect(id, values, input) == output);
+		const std::shared_ptr<Processor> processor = createBuiltin(id);
+		Runner runner(*processor);
+		runner.set(values);
+		CHECK(runner.run(input) == output);
+		(*processor).reset();
+		CHECK(runner.run(input) == output);
+	}
+}
+
+TEST_CASE("chorus and studio chorus double the signal with detuned copies, stereo spread and filters", "[unit]")
+{
+	const Signal input = sine(2, 24000, 1000.0, 0.5);
+	const Signal wet = runEffect("chorus",
+		{{Chorus::Mix, 100.0}, {Chorus::Delay, 10.0}, {Chorus::Width, 50.0}, {Chorus::Spatial, 100.0},
+			{Chorus::Rate, 1.0}},
+		input);
+	CHECK(wet[0] != wet[1]);
+	CHECK(wet[0] != input[0]);
+	const Signal mono = runEffect(
+		"chorus", {{Chorus::Mix, 100.0}, {Chorus::Spatial, 0.0}, {Chorus::Rate, 1.0}}, sine(2, 8192, 1000.0, 0.5));
+	CHECK(mono[0] == mono[1]);
+
+	const auto filtered = [](const char* filter, double frequency)
+	{
+		return runEffect("chorus",
+			{{Chorus::Mix, 100.0}, {Chorus::Delay, 5.0}, {Chorus::Width, 0.0},
+				{parameterId("chorus", filter), frequency}},
+			sine(1, 16384, 100.0, 0.5))[0];
+	};
+	CHECK(rms(filtered("Lo filter", 20.0), 8192, 16384) > 2.0 * rms(filtered("Lo filter", 4000.0), 8192, 16384));
+	CHECK(rms(filtered("Hi filter", 20000.0), 8192, 16384) > 1.3 * rms(filtered("Hi filter", 100.0), 8192, 16384));
+
+	const Values single = {{Chorus::Mix, 100.0}, {Chorus::Delay, 10.0}, {Chorus::Width, 50.0}, {Chorus::Spatial, 50.0},
+		{Chorus::Rate, 0.5}};
+	const Values studio = {{StudioChorus::Mix, 100.0}, {StudioChorus::Delay, 10.0}, {StudioChorus::Width, 50.0},
+		{StudioChorus::Spatial, 50.0}, {StudioChorus::Rate, 0.5}};
+	CHECK(runEffect("chorus", single, sine(2, 8192, 440.0, 0.5)) !=
+		runEffect("studioChorus", studio, sine(2, 8192, 440.0, 0.5)));
+}
+
+TEST_CASE("flanger and phaser sweep their comb and notches, with feedback and manual mode", "[unit]")
+{
+	const auto renderFlanger = [](const Values& values) { return runEffect("flanger", values, noise(2, 8192, 0.4)); };
+	const Values flanger = {{Flanger::Mix, 100.0}, {Flanger::Delay, 2.0}, {Flanger::Spatial, 100.0}};
+	const Signal plain = renderFlanger(flanger);
+	const Values flangerFeedback = withValues(flanger, {{Flanger::Feedback, 80.0}});
+	CHECK(plain != renderFlanger(flangerFeedback));
+	CHECK(plain[0] != plain[1]);
+	const Values manual =
+		withValues(flangerFeedback, {{Flanger::Mode, 1.0}, {Flanger::Manual, 30.0}, {Flanger::Rate, 6.0}});
+	const Signal first = renderFlanger(manual);
+	CHECK(renderFlanger(withValues(manual, {{Flanger::Rate, 12.0}})) == first);
+	CHECK(renderFlanger(withValues(manual, {{Flanger::Manual, 80.0}})) != first);
+
+	const auto renderPhaser = [](const Values& values) { return runEffect("phaser", values, noise(2, 8192, 0.4)); };
+	const Values phaser = {{Phaser::Mix, 100.0}, {Phaser::Width, 80.0}, {Phaser::Spatial, 100.0}};
+	const Signal p = renderPhaser(phaser);
+	const Values phaserFeedback = withValues(phaser, {{Phaser::Feedback, 80.0}});
+	CHECK(p != renderPhaser(phaserFeedback));
+	CHECK(p[0] != p[1]);
+	const Values phaserManual =
+		withValues(phaserFeedback, {{Phaser::Mode, 1.0}, {Phaser::Manual, 40.0}, {Phaser::Rate, 6.0}});
+	const Signal pm = renderPhaser(phaserManual);
+	CHECK(renderPhaser(withValues(phaserManual, {{Phaser::Rate, 12.0}})) == pm);
+}
+
+TEST_CASE("tremolo and chopper modulate the level, with spatial and mono modes", "[unit]")
+{
+	const Signal input = constant(2, 48000, 1.0f);
+	const Signal tremolo = runEffect("tremolo",
+		{{Tremolo::Rate, 1.0}, {Tremolo::Depth, 100.0}, {Tremolo::Spatial, 0.0}, {Tremolo::Output, 0.0}}, input);
+	CHECK(rms(tremolo[0], 12000 - 480, 12000) > 0.95);
+	CHECK(rms(tremolo[0], 36000 - 480, 36000) < 0.05);
+	CHECK(tremolo[0] == tremolo[1]);
+	const Signal spatial = runEffect("tremolo",
+		{{Tremolo::Rate, 2.0}, {Tremolo::Depth, 100.0}, {Tremolo::Spatial, 100.0}, {Tremolo::Output, -6.0}},
+		constant(2, 24000, 1.0f));
+	CHECK(spatial[0] != spatial[1]);
+	CHECK(rms(spatial[0], 0, 24000) < dsp::dbToGain(-6.0));
+
+	const auto chopper = [&input](double mono)
+	{
+		return runEffect("chopper",
+			{{Chopper::Waveform, 2.0}, {Chopper::Depth, 100.0}, {Chopper::Speed, 1.0}, {Chopper::Mono, mono},
+				{Chopper::Mix, 100.0}},
+			input);
+	};
+	const Signal one = chopper(1.0);
+	CHECK(rms(one[0], 1000, 11000) > 0.99);
+	CHECK(rms(one[0], 25000, 35000) < 0.01);
+	CHECK(one[0] == one[1]);
+	const Signal alternating = chopper(0.0);
+	CHECK(rms(alternating[0], 1000, 11000) > 0.99);
+	CHECK(rms(alternating[1], 1000, 11000) < 0.01);
+	CHECK(rms(alternating[0], 25000, 35000) < 0.01);
+	CHECK(rms(alternating[1], 25000, 35000) > 0.99);
+}
+
+TEST_CASE("vibrato modulates the pitch by a sweeping delay", "[unit]")
+{
+	const Signal output = runEffect("vibrato", {{Vibrato::Depth, 100.0}, {Vibrato::Rate, 5.0}, {Vibrato::Spatial, 0.0}},
+		sine(2, 48000, 500.0, 0.5));
+	const std::vector<float> intervals = zeroCrossingIntervals(output[0], 24000, 48000);
+	REQUIRE(intervals.size() > 10);
+	const auto [low, high] = std::minmax_element(intervals.begin(), intervals.end());
+	CHECK(*low != *high);
+	CHECK(*high - *low >= 2.0f);
+	CHECK(output[0] == output[1]);
+	const Signal spatial =
+		runEffect("vibrato", {{Vibrato::Depth, 80.0}, {Vibrato::Spatial, 100.0}}, sine(2, 24000, 500.0, 0.5));
+	CHECK(spatial[0] != spatial[1]);
+	const std::shared_ptr<Processor> processor = createBuiltin("vibrato");
+	processor->prepareFor(g_rate, g_block);
+	CHECK(processor->latency() > 0);
+}
+
+TEST_CASE("auto pan moves the sound between the channels and Link chops the volume", "[unit]")
+{
+	const Signal input = constant(2, 48000, 1.0f);
+	const Signal pan = runEffect("autoPan",
+		{{AutoPan::Waveform, 0.0}, {AutoPan::Rate, 1.0}, {AutoPan::Width, 100.0}, {AutoPan::Link, 0.0}}, input);
+	CHECK(rms(pan[1], 12000 - 480, 12000) > 0.9);
+	CHECK(rms(pan[0], 12000 - 480, 12000) < 0.1);
+	CHECK(rms(pan[0], 36000 - 480, 36000) > 0.9);
+	CHECK(rms(pan[1], 36000 - 480, 36000) < 0.1);
+	const Signal linked = runEffect("autoPan",
+		{{AutoPan::Waveform, 0.0}, {AutoPan::Rate, 1.0}, {AutoPan::Width, 100.0}, {AutoPan::Link, 1.0}}, input);
+	CHECK(linked[0] == linked[1]);
+	CHECK(rms(linked[0], 12000 - 480, 12000) > 0.9);
+	CHECK(rms(linked[0], 36000 - 480, 36000) < 0.1);
+
+	const Values base = {{AutoPan::Rate, 20.0}, {AutoPan::Width, 100.0}};
+	CHECK(runEffect("autoPan", base, constant(1, 8192, 1.0f)) == constant(1, 8192, 1.0f));
+	CHECK(runEffect("autoPan", withValues(base, {{AutoPan::Phase, 180.0}}), constant(2, 8192, 1.0f)) !=
+		runEffect("autoPan", base, constant(2, 8192, 1.0f)));
+	const Values square = withValues(base, {{AutoPan::Waveform, 2.0}});
+	CHECK(runEffect("autoPan", withValues(square, {{AutoPan::Smooth, 100.0}}), constant(2, 8192, 1.0f)) !=
+		runEffect("autoPan", square, constant(2, 8192, 1.0f)));
+	const Values random = withValues(base, {{AutoPan::Waveform, 4.0}});
+	CHECK(
+		runEffect("autoPan", random, constant(2, 8192, 1.0f)) == runEffect("autoPan", random, constant(2, 8192, 1.0f)));
+}
+
+TEST_CASE("the modulation sweeps follow the project position when synced to the tempo", "[unit]")
+{
+	const auto tremolo = [](bool sync, double note, double rate, int64_t position, size_t frames)
+	{
+		Values values = {{Tremolo::Depth, 100.0}, {Tremolo::Rate, rate}, {Tremolo::Sync, sync ? 1.0 : 0.0}};
+		if (sync)
+			values.emplace_back(Tremolo::Note, note);
+		return runEffect("tremolo", values, constant(1, frames, 1.0f), nullptr, position)[0];
+	};
+	CHECK(tremolo(true, 10.0, 0.1, -1, 24000) == tremolo(false, 10.0, 2.0, -1, 24000));
+	const std::vector<float> eighths = tremolo(true, 7.0, 0.1, -1, 24000);
+	const std::vector<float> dotted = tremolo(true, 8.0, 0.1, -1, 24000);
+	CHECK(std::abs(eighths[0] - eighths[12000]) < 1e-4f);
+	CHECK(std::abs(dotted[0] - dotted[18000]) < 1e-4f);
+	CHECK(eighths != dotted);
+	const std::vector<float> whole = tremolo(true, 10.0, 0.1, 0, 48000);
+	const std::vector<float> later = tremolo(true, 10.0, 0.1, 12000, 24000);
+	bool samePosition = true;
+	for (size_t i = 0; i < later.size(); ++i)
+		samePosition = samePosition && whole[12000 + i] == later[i];
+	CHECK(samePosition);
+}
+
+TEST_CASE("a side-chain input drives the modulation by its envelope above the threshold", "[unit]")
+{
+	const Signal input = constant(2, 96000, 1.0f);
+	const Signal sideChain = constant(2, 96000, 0.5f);
+	const auto autoPan = [&](double width, bool routed, double threshold)
+	{
+		return runEffect("autoPan",
+			{{AutoPan::Waveform, 0.0}, {AutoPan::Rate, 1.0}, {AutoPan::Width, width}, {AutoPan::Threshold, threshold}},
+			input, routed ? &sideChain : nullptr);
+	};
+	CHECK(maxDifference(autoPan(50.0, false, -40.0), autoPan(100.0, true, -40.0), 48000) < 1e-5);
+	CHECK(maxDifference(autoPan(100.0, true, -3.0), autoPan(100.0, false, -40.0), 48000) < 1e-5);
+
+	const Signal notes = noise(2, 96000, 0.3);
+	for (const char* id : sideChainIds())
+	{
+		if (std::string_view(id) == "autoPan")
+			continue;
+		INFO(id);
+		const auto render = [&](double rate, bool routed)
+		{
+			const Values values = withValues(presetValues(id, builtinPrograms(id).front().name),
+				{{parameterId(id, "Rate"), rate}, {parameterId(id, "Threshold"), -40.0}});
+			return runEffect(id, values, notes, routed ? &sideChain : nullptr);
+		};
+		CHECK(maxDifference(render(0.7, true), render(6.0, true), 86400) < 1e-5);
+		CHECK(maxDifference(render(0.7, false), render(6.0, false), 86400) > 1e-3);
+	}
+
+	const Signal tremolo =
+		runEffect("tremolo", {{Tremolo::Rate, 1.0}, {Tremolo::Depth, 100.0}, {Tremolo::Threshold, -40.0}},
+			constant(2, 48000, 1.0f), &sideChain);
+	CHECK(std::abs(tremolo[0][47999] - 0.5f) < 0.01f);
+}
+
+TEST_CASE("the modulation effects sound as their golden files", "[unit][golden]")
+{
+	for (const char* id : modulationIds())
+		checkGolden(std::string("modulation-") + id, presetSignal(id));
+}
+
+TEST_CASE("the modulation effects synced to the tempo sound as their golden files", "[unit][golden]")
+{
+	for (const char* id : modulationIds())
+		checkGolden(std::string("modulation-") + id + "-sync",
+			presetSignal(id, {{parameterId(id, "Sync"), 1.0}, {parameterId(id, "Note"), 7.0}}));
+}
+
+TEST_CASE("the modulation effects with a side-chain signal sound as their golden files", "[unit][golden]")
+{
+	const Signal sideChain = sine(2, 24000, 2.0, 0.5);
+	for (const char* id : sideChainIds())
+	{
+		const Values values = presetValues(id, builtinPrograms(id).front().name);
+		checkGolden(
+			std::string("modulation-") + id + "-sidechain", runEffect(id, values, noise(2, 24000, 0.25), &sideChain));
+	}
+}
+
+TEST_CASE("the modulation effects render the same with any number of processing threads", "[integration]")
+{
+	const auto render = [](int threads)
+	{
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"captureSeconds", 5},
+				{"input", {{"processor", "noise"}, {"parameters", {{"Level", 0.3}}}}}});
+		run(client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		std::vector<Json> slots;
+		for (const char* id : modulationIds())
+		{
+			const std::string plugin = std::string("builtin:") + id;
+			const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+			run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+			slots.push_back(
+				run(client, "plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id"));
+			gnubase::test::waitForPlugin(client, slots.back());
+		}
+		for (const Json& slot : slots)
+			loadPreset(client, slot, factoryPresets(client, slot).at(0));
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}}).at("samples");
+	};
+	const Json single = render(1);
+	CHECK(single == render(4));
+	CHECK(single.back().get<double>() != 0.0);
+}
+
+TEST_CASE("the modulation effects are inserted, loaded from presets and saved with the project", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+
+	struct Inserted
+	{
+		Json channel;
+		Json slot;
+		uint32_t parameter = 0;
+		double value = 0.0;
+	};
+	std::vector<Inserted> inserted;
+	for (const char* id : modulationIds())
+	{
+		INFO(id);
+		const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+		const Json slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", std::string("builtin:") + id}})
+							  .at("slot")
+							  .at("id");
+		gnubase::test::waitForPlugin(client, slot);
+		const Json presets = factoryPresets(client, slot);
+		REQUIRE(presets.size() == builtinPrograms(id).size());
+		loadPreset(client, slot, presets.at(0));
+		const ParameterInfo& parameter = findBuiltin(id)->parameters.front();
+		const auto target = Json{{"type", "plugin"}, {"slot", slot}, {"parameter", parameter.id}};
+		run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", parameter.maximum}});
+		const double read = run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+								.at("parameter")
+								.at("value")
+								.get<double>();
+		CHECK(read == parameter.maximum);
+		inserted.push_back({channel, slot, parameter.id, parameter.maximum});
+	}
+
+	const std::string file = (dir.path() / "modulation.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	for (const Inserted& each : inserted)
+	{
+		gnubase::test::waitForPlugin(client, each.slot);
+		const auto target = Json{{"type", "plugin"}, {"slot", each.slot}, {"parameter", each.parameter}};
+		CHECK(run(client, "parameter.get", {{"channel", each.channel}, {"target", target}})
+				  .at("parameter")
+				  .at("value")
+				  .get<double>() == each.value);
+	}
+}

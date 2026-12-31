@@ -304,13 +304,22 @@ TEST_CASE("processor.list describes every built-in processor and its parameters"
 	for (const Json& processor : list)
 		ids.push_back(processor.at("id").get<std::string>());
 	CHECK(ids ==
-		std::vector<std::string>{"ambisonicsConverter", "ambisonicsRotator", "compressor", "delay", "dither",
-			"drumChain", "drumMachine", "eq", "gainPan", "gate", "impulse", "limiter", "noise", "noteProbe",
-			"positionProbe", "reverb", "sampler", "sine", "testSynth", "voiceChain"});
+		std::vector<std::string>{"ambisonicsConverter", "ambisonicsRotator", "autoPan", "chopper", "chorus",
+			"compressor", "delay", "dither", "drumChain", "drumMachine", "eq", "flanger", "gainPan", "gate", "impulse",
+			"limiter", "noise", "noteProbe", "phaser", "positionProbe", "reverb", "sampler", "sine", "studioChorus",
+			"testSynth", "tremolo", "vibrato", "voiceChain"});
 
-	const Json& synth = list[18];
+	const auto byId = [&list](const std::string& id) -> const Json&
+	{
+		const auto found =
+			std::find_if(list.begin(), list.end(), [&id](const Json& processor) { return processor.at("id") == id; });
+		REQUIRE(found != list.end());
+		return *found;
+	};
+
+	const Json& synth = byId("testSynth");
 	CHECK(synth.at("instrument") == true);
-	CHECK(list[0].at("instrument") == false);
+	CHECK(byId("ambisonicsConverter").at("instrument") == false);
 	const Json& release = synth.at("parameters")[TestSynth::Release];
 	CHECK(release.at("id") == TestSynth::Release);
 	CHECK(release.at("name") == "Release");
@@ -320,14 +329,14 @@ TEST_CASE("processor.list describes every built-in processor and its parameters"
 	CHECK(release.at("options").empty());
 
 	// Stepped parameters, with names for their values or without.
-	const Json& eq = list[7];
+	const Json& eq = byId("eq");
 	CHECK(eq.at("name") == "Parametric EQ");
 	const Json& type = eq.at("parameters")[2];
 	CHECK(type.at("name") == "Band 1 type");
 	CHECK(type.at("stepped") == true);
 	CHECK(type.at("options") == Json{"Bell", "Low shelf", "High shelf", "Low cut", "High cut"});
 	CHECK(type.at("default") == 3); // a low cut
-	const Json& bits = list[4].at("parameters")[0];
+	const Json& bits = byId("dither").at("parameters")[0];
 	CHECK(bits.at("name") == "Bits");
 	CHECK(bits.at("stepped") == true);
 	CHECK(bits.at("options").empty());
@@ -337,5 +346,5 @@ TEST_CASE("every built-in processor can be created, and unknown ones can't", "[u
 {
 	for (const BuiltinInfo& info : builtins())
 		CHECK(createBuiltin(info.id) != nullptr);
-	CHECK_THROWS_WITH(createBuiltin("chorus"), ContainsSubstring("no built-in processor chorus"));
+	CHECK_THROWS_WITH(createBuiltin("noSuchProcessor"), ContainsSubstring("no built-in processor noSuchProcessor"));
 }

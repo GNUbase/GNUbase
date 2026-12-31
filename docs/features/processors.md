@@ -19,6 +19,22 @@ GNUbase's own processors, which run inside the engine (#114).
   reverb lines by changing their length smoothly and reading between samples. Values set before the first block after a
   reset apply at once. `processors::Effect<Core>` runs a core as a processor, and the channel strip will use the cores
   directly.
+- The **modulation effects** (#3361, reference manual pp. 138-164, `src/engine/processors/modulation.h`): a chorus and
+  a two-stage studio chorus, a flanger, a phaser, a tremolo, a chopper, a vibrato and an auto pan. Chorus and studio
+  chorus double the signal with detuned, swept delays, with a sine or triangle waveform, stereo spread and Lo/Hi
+  filters; the flanger sweeps a comb and the phaser four all-pass stages, both with feedback, an LFO or Manual sweep,
+  Lo/Hi ranges (the flanger) and Lo/Hi filters; tremolo and chopper modulate the level, the chopper alternating between
+  the channels unless Mono is on; vibrato modulates pitch with a swept delay and reports its base delay as latency;
+  auto pan moves the stereo position with sine, triangle, square or random curves, Link making it a volume chop, with
+  Phase, Factor, Smooth and no panning on mono channels. The rate is free in Hz or synced to the tempo with straight,
+  dotted and triplet note values; synced and playing, the phase is the project position's, so a render is the same
+  wherever it starts. All except the chopper have a side-chain input: above the Threshold its envelope replaces the
+  LFO, and for auto pan it moves the Width. Each has factory presets (`builtinPrograms`).
+  `tests/modulationeffects_tests.cpp` checks each effect's behavior, the tempo sync from any project position, the
+  side-chain envelope and threshold, the presets, golden files of every effect (plain, tempo-synced and side-chained),
+  insertion, automation, saving with the project and loading a preset through the engine, and the same render with one
+  and four processing threads; `tests/effects_tests.cpp` runs them in its reset, determinism and block-size checks, and
+  `tests/rtcheck_tests.cpp` checks their real-time behavior.
 - The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
   have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
   drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer
