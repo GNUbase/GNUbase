@@ -821,7 +821,7 @@ namespace gnubase::ui
 		return rows;
 	}
 
-	std::vector<MappingAssistant::FunctionRow> MappingAssistant::found(std::vector<FunctionRow> rows) const
+	std::vector<MappingAssistant::FunctionRow> MappingAssistant::found(const std::vector<FunctionRow>& rows) const
 	{
 		const std::u32string wanted = lowerCase(m_search);
 		const auto matches = [&wanted](const std::string& text)
@@ -864,7 +864,7 @@ namespace gnubase::ui
 			return;
 		m_rows = functionRows();
 		if (!m_search.empty())
-			m_rows = found(std::move(m_rows));
+			m_rows = found(m_rows);
 		std::string rml;
 		for (size_t i = 0; i < m_rows.size(); ++i)
 		{

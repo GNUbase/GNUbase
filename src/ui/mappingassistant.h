@@ -110,7 +110,7 @@ namespace gnubase::ui
 		void addParameters(std::vector<FunctionRow>& rows, uint64_t channel, const engine::Json& position, int level);
 		// The functions with the searched text in their name, their description or a category's name around them, with
 		// their categories.
-		std::vector<FunctionRow> found(std::vector<FunctionRow> rows) const;
+		std::vector<FunctionRow> found(const std::vector<FunctionRow>& rows) const;
 		void zoom(double factor);
 		void message(const std::string& text);
 		bool checked(const char* selector) const;

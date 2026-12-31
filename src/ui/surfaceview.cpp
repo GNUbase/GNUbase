@@ -56,9 +56,13 @@ namespace gnubase::ui
 			const auto columns = std::clamp<size_t>(
 				static_cast<size_t>(std::ceil(std::sqrt(static_cast<double>(controls.size())))), 1, 8);
 			for (size_t i = 0; i < controls.size(); ++i)
+			{
+				const size_t column = i % columns;
+				const size_t row = i / columns;
 				layout.places.push_back(placed
 						? surfacePlace(controls.at(i))
-						: SurfacePlace{static_cast<double>(i % columns), static_cast<double>(i / columns), 1.0, 1.0});
+						: SurfacePlace{static_cast<double>(column), static_cast<double>(row), 1.0, 1.0});
+			}
 			if (layout.places.empty())
 				return layout;
 			layout.minX = layout.minY = std::numeric_limits<double>::max();
