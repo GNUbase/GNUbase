@@ -34,8 +34,8 @@
 		<div class="dialog-titlebar" data-i18n="files.deleteTemplate"/>
 		<div class="row" id="delete-template-message" data-i18n="files.deleteTemplateQuestion"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="delete-template-confirm" class="primary" result="ok" data-i18n="common.delete"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.deleteTemplate.cancel"/>
+			<button id="delete-template-confirm" class="primary" result="ok" data-i18n="common.delete" data-i18n-help="help.dialog.deleteTemplate.delete"/>
 		</div>
 	</dialog>
 </body>

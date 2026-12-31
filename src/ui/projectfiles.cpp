@@ -1096,14 +1096,25 @@ namespace gnubase::ui
 				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
 					caption->SetInnerRML(Rml::StringUtilities::EncodeRml(label));
 				if (Rml::Element* attributes = dialog->GetElementById("template-attributes"))
 					attributes->SetClass("hidden", true); // only Save as Template has them
+				const auto setHelp = [this, dialog](const char* id, const char* key)
+				{
+					if (Rml::Element* element = dialog->GetElementById(id))
+						element->SetAttribute("help", m_strings.text(key));
+				};
+				dialog->SetAttribute("help", m_strings.text("help.dialog.rename"));
+				setHelp("save-template-cancel", "help.dialog.rename.cancel");
+				setHelp("save-template-ok", "help.dialog.rename.ok");
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
+					field->SetAttribute("title", label);
+					field->SetAttribute("help", m_strings.text("help.dialog.rename.name"));
 					field->SetValue(name);
 					field->Focus();
 					field->Select(); // typing replaces the name
@@ -1137,6 +1148,7 @@ namespace gnubase::ui
 				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* text = dialog->GetElementById("delete-template-message"))

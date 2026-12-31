@@ -37,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -344,6 +345,7 @@ namespace gnubase::engine
 		m_deviceRunning = false;
 		stopPrefetching();
 		abortMeasurement();
+		abortHardware();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
 		stopCueing();
@@ -676,6 +678,12 @@ namespace gnubase::engine
 		m_link.restartClock();
 		applyPrefetch(true);
 		startCueing();
+		const auto runs = [this](bool running)
+		{
+			const std::scoped_lock lock(m_hardwareAccess.mutex);
+			m_hardwareAccess.running = running;
+		};
+		runs(true); // before the first block
 		try
 		{
 			m_device->start(*this);
@@ -683,6 +691,7 @@ namespace gnubase::engine
 		}
 		catch (...)
 		{
+			runs(false);
 			stopCueing(); // a later start would start a second cue thread
 			m_prefetchThreads.reset();
 			throw;
@@ -1098,15 +1107,23 @@ namespace gnubase::engine
 		for (auto& entry : m_instruments)
 			if (entry.second.player)
 				entry.second.player->takePlayed(); // likewise for the samples notes played before this render
+		// External hardware plays from here on, as nothing but the disk streams is waited for now.
+		const std::unique_ptr<AudioEngine, void (*)(AudioEngine*)> connection(m_hardware ? this : nullptr,
+			[](AudioEngine* renderer) { renderer->m_hardwareEngine->disconnectHardware(*renderer->m_hardware); });
+		if (m_hardware)
+			m_hardwareEngine->connectHardware(m_hardware, *m_renderJob);
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
+			// With external hardware as far ahead as in real time, so that no block waits for many files to open.
+			const auto window =
+				m_hardware ? static_cast<time::Samples>(g_cueSeconds * format.sampleRate) : time::Samples{block};
 			m_sync.poll(); // as the cue thread does while the device runs: announce a lock or a frame rate change
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
 			if (prefetches && countInStart < 0 && m_transport.rolling())
 				cue(m_transport.position(), true, static_cast<time::Samples>(g_cueSeconds * format.sampleRate), false);
 			else
-				cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
+				cue(countInStart >= 0 ? countInStart : m_transport.position(), false, window, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
 			const auto [chaseTarget, chaseSequence] = m_sync.chase().target();
@@ -1115,13 +1132,23 @@ namespace gnubase::engine
 			m_audition.cue(block, false);
 			waitForStreams(m_playback);
 			waitForStreams(m_audition);
+			// The block takes the voices of that cue only while no prefetch thread is at work. A device plays on with
+			// the old ones, as the cue looks seconds ahead, but these blocks may come faster than a stalled thread gets
+			// on.
+			while (prefetches && m_playback.stale() && !m_prefetch->pause())
+				std::this_thread::sleep_for(std::chrono::microseconds(50));
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
 			if (!m_recorder.waitForChunks(g_offlineWait))
 				logging::warning("The render didn't wait any longer for the recorder: input to record may be lost");
+			if (m_hardware)
+				m_hardware->begin(block, *m_renderJob);
+			else
+				waitForHardware(block);
 			if (m_dummy != nullptr)
 			{
+				const std::scoped_lock lock(m_hardwareAccess.mutex); // render jobs connect between the blocks
 				m_dummy->render(*this, block);
 			}
 			else
@@ -1132,6 +1159,11 @@ namespace gnubase::engine
 				process({buffers.data(), buffers.data() + format.inputChannels, block, position, hostTime(), midiIn,
 					midiOut});
 				position += block;
+			}
+			if (m_hardware)
+			{
+				m_midi.flush(); // so that the block's MIDI is there before its audio
+				m_hardware->end(block);
 			}
 			done += block;
 			postAuditionEnd(); // runs when the render is done
@@ -2503,8 +2535,11 @@ namespace gnubase::engine
 					!m_slots->refusedLowLatency(node.object);
 				// A plugin already in its low-latency mode keeps playing even if that still reports more than the
 				// threshold: the decision below answers Keep for it, so the graph doesn't drop it for good.
-				switch (constrainDecision(
-					slot->latency(), m_constrainThreshold, hasLowLatency, m_slots->lowLatency(node.object)))
+				// A render through external hardware buffers more than the live engine does: that doesn't count.
+				const uint32_t buffered =
+					m_hardware && externalEffectName(slot->plugin().descriptor().id) ? m_hardware->buffered() : 0;
+				switch (constrainDecision(slot->latency() - std::min(slot->latency(), buffered), m_constrainThreshold,
+					hasLowLatency, m_slots->lowLatency(node.object)))
 				{
 				case Constrained::Keep:
 					// One that refused to leave the mode is wanted in it again, so the next release asks it again.
@@ -4000,13 +4035,16 @@ namespace gnubase::engine
 		return result;
 	}
 
-	void AudioEngine::sendToPorts(
-		const Program& program, const graph::TransportBlock& transport, HostTime portTime, double sampleRate) noexcept
+	void AudioEngine::sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+		double sampleRate, const HardwareRender* hardware) noexcept
 	{
+		const auto taken = [hardware](int slot) noexcept { return hardware != nullptr && hardware->plays(slot); };
 		const auto eventsOf = [&program](const PortOutput& port) noexcept -> const graph::EventBuffer&
 		{ return port.sounds ? port.sounds->events : program.graph.eventsOut(port.node); };
 		for (const PortControls& port : program.portControls)
 		{
+			if (taken(port.slot))
+				continue;
 			if (port.mpe->takeSetup())
 			{
 				MidiPorts::HeldNotes none; // the resets are no notes
@@ -4050,7 +4088,7 @@ namespace gnubase::engine
 		// The ports with an MPE zone get all that plays to them at once, as its notes share the zone's channels.
 		for (const PortControls& port : program.portControls)
 		{
-			if (!port.mpe->on())
+			if (!port.mpe->on() || taken(port.slot))
 				continue;
 			std::vector<midi::MpeOutput::Source>& sources = *port.mpeSources;
 			sources.clear(); // room for them all is reserved
@@ -4070,7 +4108,7 @@ namespace gnubase::engine
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
 			const PortOutput& output = program.midiOutputs[i];
-			if (output.mpe->on())
+			if (output.mpe->on() || taken(output.slot))
 				continue;
 			const graph::EventBuffer* events = &eventsOf(output);
 			for (const PortControls& port : program.portControls)
@@ -4100,9 +4138,13 @@ namespace gnubase::engine
 		if (m_programTaken) // a test's (renderAcrossNextGraph)
 			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
-		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
-		const HostTime portTime = block.time +
+		// MIDI output goes out one output latency ahead, to sound with the audio of its frames. The one of a render
+		// through external hardware leaves with the live device's blocks, which add it then.
+		const auto ahead =
 			static_cast<HostTime>(std::llround(m_outputLatency.load(std::memory_order_relaxed) * 1e9 / deviceRate));
+		const HostTime portTime = m_hardware ? m_hardware->timeOf(block.position) : block.time + ahead;
+		// A render has the external hardware: the project's is silent meanwhile.
+		HardwareRender* const hardware = m_hardwareAccess.render.load(std::memory_order_acquire);
 		if (program.generation != m_running)
 		{
 			m_running = program.generation;
@@ -4178,7 +4220,7 @@ namespace gnubase::engine
 		if (reset || stopped)
 		{
 			if (stopped)
-				m_midi.queueReset(portTime);
+				m_midi.queueReset(portTime, hardware != nullptr ? &hardware->midiSlots() : nullptr);
 			// Chains apply the reset when they restart in the device's block and are claimed, as a prefetch thread
 			// may take the flags here on a block that is thrown away (#3209).
 			program.graph.requestMidiReset();
@@ -4212,6 +4254,19 @@ namespace gnubase::engine
 				port.mpe->midiReset();
 			}
 		}
+		if (hardware != nullptr && !hardware->started())
+		{
+			hardware->resetMidi(m_midi, portTime);
+			for (const PortOutput& port : program.midiOutputs)
+				if (hardware->plays(port.slot))
+					m_midi.release(port.slot, *port.held, {}, portTime);
+			for (const PortControls& port : program.portControls)
+				if (hardware->plays(port.slot))
+				{
+					port.reset->clear();
+					port.mpe->midiReset();
+				}
+		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
 		m_tap.deliver(block.position, block.frames, transport.position, program.sequencers);
@@ -4242,10 +4297,14 @@ namespace gnubase::engine
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		transport.generation = program.generation;
+		const float* const* const returns = m_hardware ? m_hardware->inputs() : block.inputs;
+		int returnPorts = m_hardware ? static_cast<int>(m_hardware->setup().inputPorts.size()) : format.inputChannels;
+		if (hardware != nullptr)
+			returnPorts = 0;
 		for (ExternalEffect* effect : program.externalSlots)
-			effect->setInputs(block.inputs, format.inputChannels);
+			effect->setInputs(returns, returnPorts);
 		for (ExternalInstrument* instrument : program.externalInstruments)
-			instrument->setInputs(block.inputs, format.inputChannels);
+			instrument->setInputs(returns, returnPorts);
 		m_prefetch->begin(program.graph, transport, block.frames, program.sampleRate);
 		program.graph.process(block.frames, transport, m_workers.get());
 		// Where external sync or Ableton Link may move playback, nothing runs ahead.
@@ -4253,7 +4312,7 @@ namespace gnubase::engine
 		m_prefetch->end(program.graph, block.frames, transport, m_transport.positionNow(),
 			followed ? 0 : m_transport.steadyFrames(arranger), renew || !news);
 		captureControllerAutomation(block, program, transport);
-		sendToPorts(program, transport, portTime, format.sampleRate);
+		sendToPorts(program, transport, portTime, format.sampleRate, hardware);
 		m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate, program.startTime,
 			m_midi, portTime, format.sampleRate);
 		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
@@ -4273,7 +4332,10 @@ namespace gnubase::engine
 		m_tap.capture(block.position, program.capturedInstruments);
 		m_playback.endBlock(m_prefetch->attached());
 		output(block, program);
-		processExternalSends(block, program);
+		if (hardware != nullptr)
+			processHardware(*hardware, block, portTime);
+		else
+			processExternalSends(block, program);
 		outputMonitoring(block, program);
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
@@ -4556,6 +4618,10 @@ namespace gnubase::engine
 		if (m_device && m_device->workgroup() != nullptr)
 			m_workers.reset(); // the workers are in the device's workgroup, which ends with it
 		m_device.reset();
+		{
+			const std::scoped_lock lock(m_hardwareAccess.mutex);
+			++m_hardwareAccess.device;
+		}
 		clearPerformance(); // the old device's numbers would stay up until the new one processes a block
 		m_dummy = nullptr;
 		m_inputPorts.clear();
@@ -5080,9 +5146,12 @@ namespace gnubase::engine
 		const bool silence = silenceReason != m_silenceReason;
 		m_silenceReason = std::move(silenceReason);
 		// The audio thread takes it at its next block, for the MIDI output.
-		m_inputLatency.store(m_device->latency().input, std::memory_order_relaxed);
+		const uint32_t inputLatency = m_device->latency().input;
+		const bool inputChanged = inputLatency != m_inputLatency.exchange(inputLatency, std::memory_order_relaxed);
 		const uint32_t outputLatency = m_device->latency().output;
 		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
+		if (inputChanged || outputChanged)
+			failHardware("the audio device's latency changed");
 		m_midiLatency.store(
 			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
 			std::memory_order_relaxed);
@@ -6934,7 +7003,7 @@ namespace gnubase::engine
 			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
 				" Hz; set the device to the project's sample rate");
-		requireNoExternalEffects(snapshot, project, {bus->id}, "output");
+		requireHardware(snapshot, project, {bus->id}, "output", true);
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
 		preview.sampleRate = snapshot.sampleRate;

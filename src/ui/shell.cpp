@@ -74,10 +74,12 @@ namespace gnubase::ui
 
 	Shell::Shell(WindowSystem& windows, Renderer& renderer) : m_windows(windows), m_renderer(renderer)
 	{
+		m_windows.onWaiting([this] { frame(); });
 	}
 
 	Shell::~Shell()
 	{
+		m_windows.onWaiting({});
 		quit();
 	}
 
@@ -603,6 +605,32 @@ namespace gnubase::ui
 		return delay ? std::min(window.m_nextUpdate, now + *delay) : window.m_nextUpdate;
 	}
 
+	std::optional<WindowEvent> Shell::nextEvent(std::optional<std::chrono::milliseconds> timeout)
+	{
+		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		if (m_frameFailed)
+			std::rethrow_exception(std::exchange(m_frameFailed, nullptr));
+		return event;
+	}
+
+	void Shell::frame()
+	{
+		if (!m_stepping || !m_running || m_frameFailed)
+			return;
+		try
+		{
+			const Clock::time_point begin = Clock::now();
+			// The events that say so wait until the OS's loop ends.
+			for (auto& [id, window] : m_open)
+				refresh(*window);
+			work(begin);
+		}
+		catch (...) // the OS called this, and can't take an exception
+		{
+			m_frameFailed = std::current_exception();
+		}
+	}
+
 	void Shell::step(std::optional<std::chrono::milliseconds> timeout)
 	{
 		if (m_stepping)
@@ -614,14 +642,18 @@ namespace gnubase::ui
 			~Stepped() { stepping = false; }
 		} stepped{m_stepping};
 
-		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		std::optional<WindowEvent> event = nextEvent(timeout);
 		const Clock::time_point begin = Clock::now();
 		while (event && m_running)
 		{
 			handle(*event);
-			event = m_windows.nextEvent(std::chrono::milliseconds(0));
+			event = nextEvent(std::chrono::milliseconds(0));
 		}
+		work(begin);
+	}
 
+	void Shell::work(Clock::time_point begin)
+	{
 		const Clock::time_point handled = Clock::now();
 
 		std::vector<Posted> posted;

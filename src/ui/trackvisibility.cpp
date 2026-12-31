@@ -343,11 +343,21 @@ namespace gnubase::ui
 		m_renaming = rename;
 		if (rename)
 		{
-			setInner(dialog->GetElementById("visibility-configuration-title"),
-				encode(m_strings.text("trackVisibility.renameTitle")));
+			const std::string title = m_strings.text("trackVisibility.renameTitle");
+			dialog->SetTitle(title);
+			setInner(dialog->GetElementById("visibility-configuration-title"), encode(title));
 			if (auto* field =
 					dynamic_cast<Rml::ElementFormControl*>(dialog->GetElementById("visibility-configuration-name")))
 				field->SetValue(m_visibility.at("configuration").get<std::string>());
+			const auto setHelp = [this, dialog](const char* id, const char* key)
+			{
+				if (Rml::Element* element = dialog->GetElementById(id))
+					element->SetAttribute("help", m_strings.text(key));
+			};
+			dialog->SetAttribute("help", m_strings.text("help.dialog.renameConfiguration"));
+			setHelp("visibility-configuration-name", "help.dialog.renameConfiguration.name");
+			setHelp("visibility-configuration-cancel", "help.dialog.renameConfiguration.cancel");
+			setHelp("visibility-configuration-ok", "help.dialog.renameConfiguration.ok");
 		}
 		m_dialog = dialog->GetObserverPtr();
 		dialog->AddEventListener(g_dialogCloseEvent, this);

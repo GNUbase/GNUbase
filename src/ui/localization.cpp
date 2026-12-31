@@ -5,7 +5,9 @@
 #include "ui/stringtable.h"
 
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Plugin.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
@@ -68,7 +71,11 @@ namespace gnubase::ui
 			{
 				const std::string text = strings.text(element->GetAttribute<std::string>("data-i18n", ""));
 				element->SetInnerRML("");
-				element->AppendChild(root.GetOwnerDocument()->CreateTextNode(text));
+				// Not through the document's CreateTextNode: root may not be in a document yet.
+				Rml::ElementPtr node = Rml::Factory::InstanceElement(nullptr, "#text", "#text", Rml::XMLAttributes());
+				if (auto* content = rmlui_dynamic_cast<Rml::ElementText*>(node.get()))
+					content->SetText(text);
+				element->AppendChild(std::move(node));
 			}
 			if (element->HasAttribute("data-i18n-title"))
 				element->SetAttribute("title", strings.text(element->GetAttribute<std::string>("data-i18n-title", "")));
