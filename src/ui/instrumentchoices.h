@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // An instrument track's instrument and program lists, which the inspector and the track list share
 // (docs/features/instrument-rack.md).
@@ -30,8 +31,9 @@ namespace gnubase::ui
 	std::optional<OfferedInstrument> offeredInstrument(
 		const std::string& id, const engine::Json* plugin, const engine::Json* processor);
 
-	// The instruments and their programs as the engine lists them (processor.list, plugins.get), read again when the
-	// plugins change. Use it on the UI thread; the binding must outlive it.
+	// The instruments and their programs as the engine lists them (processor.list, plugins.get, and the external
+	// instruments the computer has set up), read again when the plugins or the external instruments change. Use it on
+	// the UI thread; the binding must outlive it.
 	class InstrumentChoices
 	{
 	public:
@@ -39,10 +41,11 @@ namespace gnubase::ui
 		InstrumentChoices(EngineBinding& binding, std::function<void()> changed);
 
 		// The choices of an instrument list: none for No Instrument (value ""), the active instrument collection's
-		// offered instruments in its order, and the loaded one if they don't have it.
+		// offered instruments in its order, the external instruments that are set up, and the loaded one if they
+		// don't have it.
 		widgets::Options instruments(const std::string& none, const std::string& loaded) const;
 
-		// The formats of all instruments as tags of those choices (#3165).
+		// The formats of all instruments as tags of those choices (#3165), and "External" for an external instrument.
 		widgets::OptionTags formats(const StringTable& strings) const;
 
 		// The choices of an instrument track's Programs (reference manual p. 194): No Program, then the programs of
@@ -52,15 +55,18 @@ namespace gnubase::ui
 
 	private:
 		void read();
-		void offer(); // fills m_offered
+		void readExternals(); // externalInstrument.list
+		void offer();         // fills m_offered
 
 		EngineBinding& m_binding;
 		std::function<void()> m_changed;
 		std::map<std::string, engine::Json> m_processors; // processor.list's, by id
 		std::map<std::string, engine::Json> m_plugins;    // plugins.get's, by id
+		std::vector<std::string> m_externals;             // externalInstrument.list's, the names that are set up
 		engine::Json m_collections;                       // plugins.get's instrument collections
 		widgets::Options m_offered;
 		Subscription m_pluginsChanged;
+		Subscription m_externalsChanged;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

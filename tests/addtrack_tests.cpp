@@ -748,3 +748,74 @@ TEST_CASE("the add track dialog offers scanned third-party instruments from the 
 	click(app, "#add-track-cancel");
 	REQUIRE(app.waitUntil([&app] { return !open(app); }));
 }
+
+TEST_CASE("the add track dialog offers the external instruments that are set up", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("externalInstrument.add", {{"name", "Lead"}});
+	app.call("externalInstrument.add", {{"name", "Pad"}});
+	const auto options = [&app]
+	{
+		std::vector<std::string> values;
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			values.push_back(option.at("value").get<std::string>());
+		return values;
+	};
+	const auto text = [&app](const std::string& value)
+	{
+		for (const Json& option : test::selectOptions(app, "#track-instrument"))
+			if (option.at("value") == value)
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> listed = options();
+			return std::find(listed.begin(), listed.end(), "externalInstrument:Lead") != listed.end();
+		}));
+	const std::vector<std::string> listed = options();
+	CHECK(std::find(listed.begin(), listed.end(), "externalInstrument:Pad") != listed.end());
+	// The tag beside its name says it is hardware, not a plugin (reference manual p. 49).
+	CHECK_THAT(text("externalInstrument:Lead"), ContainsSubstring("Lead"));
+	CHECK_THAT(text("externalInstrument:Lead"), ContainsSubstring("External"));
+
+	// Choosing one adds an instrument track that plays it.
+	const auto lead = std::find(listed.begin(), listed.end(), "externalInstrument:Lead");
+	click(app, "#track-instrument");
+	for (auto option = listed.begin(); option != lead; ++option)
+		app.ui().key(std::nullopt, "Down");
+	click(app, "#track-instrument");
+	setName(app, "Brass");
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	const Json project = app.call("project.get");
+	bool created = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("type") == "instrument" && track.at("name") == "Brass")
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == track.at("channel"))
+					created = channel.at("instrument") == "externalInstrument:Lead";
+	CHECK(created);
+
+	// An instrument that isn't set up any more isn't offered, and a track that plays it says which it is.
+	app.call("externalInstrument.remove", {{"name", "Pad"}});
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	page(app, "instrument");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> shown = options();
+			return std::find(shown.begin(), shown.end(), "externalInstrument:Pad") == shown.end();
+		}));
+	const std::vector<std::string> remaining = options();
+	CHECK(std::find(remaining.begin(), remaining.end(), "externalInstrument:Lead") != remaining.end());
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+}

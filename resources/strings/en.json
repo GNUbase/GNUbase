@@ -2943,6 +2943,7 @@
 	"onscreenKeyboard.title": "On-Screen Keyboard",
 	"onscreenKeyboard.velocity": "Velocity",
 	"plugin.builtIn": "Built-in",
+	"plugin.external": "External",
 	"plugin.failedBlocked": "The plugin {name} stopped working again because {reason}. It was added to the blocklist and won't be loaded again.",
 	"plugin.failedMessage": "The plugin {name} stopped working because {reason}. Reload it with its last saved state?",
 	"plugin.failedReload": "Reload",

@@ -23,7 +23,9 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   play the same external instrument each get the whole return, so it sounds twice. Its latency is the device's round
   trip plus its delay, so delay compensation lines it up with the other tracks, and the gain glides. A project whose
   instrument isn't set up keeps it: the track's instrument is `unavailable` and silent, `plugin.problems` gives the
-  reason `externalInstrument`, and setting one up with that name connects it again.
+  reason `externalInstrument`, and setting one up with that name connects it again. The instrument selectors offer the
+  ones that are set up after the collection's instruments, tagged External (p. 49): choosing one makes an instrument
+  track or a rack instrument play it, and the Add Track and Add Rack Instrument dialogs list them too.
 - **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51, [routing.md](routing.md))
   sets them up: Add External Effect asks for a name, the send and return configurations and the MIDI device to associate
   (pp. 46, 48), and each effect's row has a Device Port selector per send and return channel, value fields for the delay
@@ -132,8 +134,8 @@ for the render instead, so tests don't depend on how fast either is.
 - MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of any render, neither
   of the instrument track's nor of an export of the whole mix: renders play only what is routed to the instrument track,
   so the files lack those notes.
-- The favorites of external instruments in their page's menu (pp. 50–51), choosing an external instrument in the
-  instrument selectors, and MIDI device patches for an external instrument track.
+- The favorites of external instruments in their page's menu (pp. 50–51) and MIDI device patches for an external
+  instrument track.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
 - Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
   own.
@@ -165,4 +167,5 @@ and an instrument the project misses with Connect External Instrument, which goe
 sample in line with another track, delay, return gain and a new device latency while in use; the settings, the user
 setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
 one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
-refused preview.
+refused preview. `tests/addtrack_tests.cpp`: the Instrument list offering the external instruments that are set up,
+tagged External, adding a track that plays one, and dropping the one that isn't set up any more.

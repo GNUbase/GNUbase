@@ -2,6 +2,7 @@
 #include "ui/instrumentchoices.h"
 
 #include "ui/collectionmenu.h"
+#include "ui/stringtable.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -13,6 +14,14 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr const char* g_builtin = "builtin:";
+		constexpr const char* g_external = "externalInstrument:";
+
+		// The name of an external instrument, as channel.set takes it without the prefix.
+		std::string withoutExternal(const std::string& id)
+		{
+			const std::string prefix = g_external;
+			return id.rfind(prefix, 0) == 0 ? id.substr(prefix.size()) : id;
+		}
 
 		const Json* find(const std::map<std::string, Json>& all, const std::string& id)
 		{
@@ -45,7 +54,14 @@ namespace gnubase::ui
 
 	InstrumentChoices::InstrumentChoices(EngineBinding& binding, std::function<void()> changed)
 		: m_binding(binding), m_changed(std::move(changed)),
-		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { read(); }))
+		  m_pluginsChanged(binding.on("plugins.changed", [this](const engine::Event&) { read(); })),
+		  m_externalsChanged(binding.on("settings.changed",
+			  [this](const engine::Event& event)
+			  {
+				  const Json& values = event.data.at("values");
+				  if (values.find("audio.externalInstruments") != values.end())
+					  readExternals();
+			  }))
 	{
 		read();
 	}
@@ -73,6 +89,21 @@ namespace gnubase::ui
 				m_collections = result.value.at("collections").at("instrument");
 				offer();
 			});
+		readExternals();
+	}
+
+	void InstrumentChoices::readExternals()
+	{
+		m_binding.send("externalInstrument.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_externals.clear();
+				for (const Json& instrument : result.value.at("instruments"))
+					m_externals.push_back(instrument.at("name").get<std::string>());
+				offer();
+			});
 	}
 
 	void InstrumentChoices::offer()
@@ -97,6 +128,11 @@ namespace gnubase::ui
 							for (const Json& id : entry.at("plugins"))
 								add(id.get<std::string>());
 					}
+		// The hardware instruments this computer has set up come after the collection's (reference manual p. 49).
+		for (const std::string& name : m_externals)
+			if (std::none_of(m_offered.begin(), m_offered.end(),
+					[&name](const auto& option) { return option.first == g_external + name; }))
+				m_offered.emplace_back(g_external + name, name);
 		m_changed();
 	}
 
@@ -110,7 +146,8 @@ namespace gnubase::ui
 			const Json* known = find(m_processors, loaded);
 			if (known == nullptr)
 				known = find(m_plugins, loaded);
-			options.emplace_back(loaded, known != nullptr ? known->at("name").get<std::string>() : loaded);
+			options.emplace_back(
+				loaded, known != nullptr ? known->at("name").get<std::string>() : withoutExternal(loaded));
 		}
 		return options;
 	}
@@ -120,6 +157,8 @@ namespace gnubase::ui
 		widgets::OptionTags tags;
 		for (const auto& [id, plugin] : m_plugins)
 			tags[withoutBuiltin(id)] = pluginFormatName(strings, plugin.value("format", std::string()));
+		for (const std::string& name : m_externals)
+			tags[g_external + name] = strings.text("plugin.external");
 		return tags;
 	}
 
