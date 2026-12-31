@@ -408,6 +408,11 @@ namespace gnubase::app
 		// with clipsOnly into the pool only (Media > Import Medium).
 		void chooseImport(
 			ui::Window& window, std::string title, std::vector<ui::FileFilter> filters, bool many, bool clipsOnly);
+		// A filter of the OS's file dialog, which names the files it shows from the string table (#52):
+		// fileFilter("fileDialog.audioFiles", "wav;aif").
+		ui::FileFilter fileFilter(const char* nameId, std::string extensions) const;
+		// The All files filter that most of those dialogs offer after their own.
+		ui::FileFilter allFilesFilter() const;
 		// File > Import > MIDI File, once asked whether to create a new project (import-midi.rml): the OS's file dialog
 		// for the window, then the event display imports the file, with newProject into a new project once the user
 		// agreed to drop the open one's unsaved changes.
