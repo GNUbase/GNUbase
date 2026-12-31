@@ -305,12 +305,15 @@ namespace gnubase::engine
 		bool preFader = false;       // before the fader, so it doesn't follow the fader or the mute button
 		SurroundPan surround = {};   // its surround panner, when its cue mix is wider than stereo
 		SpeakerStates speakers = {}; // that panner's destination speakers' solo, mute and disable (p. 829)
+		// The format converter that takes the place of its panner where the channel is wider than its cue mix
+		// (#188, reference manual p. 831).
+		FormatConverter converter;
 	};
 
 	inline bool operator==(const CueSend& a, const CueSend& b)
 	{
-		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers) ==
-			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers);
+		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers, a.converter) ==
+			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers, b.converter);
 	}
 
 	// A project has at most this many cue mixes (#1865).

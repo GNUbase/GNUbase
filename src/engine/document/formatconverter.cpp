@@ -19,10 +19,36 @@ namespace gnubase::engine
 			return speakers(format);
 		}
 
-		// Whether the speaker is one of the front speakers that the listens and the levels do not single out: L and R.
-		bool isLeftRight(Speaker speaker)
+		// Whether the speaker is on the left or the right of the room: the listens fold it onto the front speaker of
+		// its side (p. 834).
+		bool isLeftSide(Speaker speaker)
 		{
-			return speaker == Speaker::L || speaker == Speaker::R;
+			switch (speaker)
+			{
+			case Speaker::Ls:
+			case Speaker::Sl:
+			case Speaker::Tfl:
+			case Speaker::Tbl:
+			case Speaker::Tsl:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		bool isRightSide(Speaker speaker)
+		{
+			switch (speaker)
+			{
+			case Speaker::Rs:
+			case Speaker::Sr:
+			case Speaker::Tfr:
+			case Speaker::Tbr:
+			case Speaker::Tsr:
+				return true;
+			default:
+				return false;
+			}
 		}
 
 		double levelFactor(ConverterKind kind, const FormatConverter& settings)
@@ -62,6 +88,7 @@ namespace gnubase::engine
 				switch (converterKind(speaker))
 				{
 				case ConverterKind::Front:
+				case ConverterKind::Center:
 					return settings.soloFront;
 				case ConverterKind::Lfe:
 					return settings.soloLfe;
@@ -71,8 +98,6 @@ namespace gnubase::engine
 					return settings.soloSide;
 				case ConverterKind::Top:
 					return settings.soloTop;
-				case ConverterKind::Center:
-					return false;
 				}
 				return false;
 			};
@@ -166,6 +191,11 @@ namespace gnubase::engine
 		}
 	}
 
+	bool ltRtConversion(ChannelFormat from, ChannelFormat to) noexcept
+	{
+		return from == ChannelFormat::Surround51 && to == ChannelFormat::Stereo;
+	}
+
 	ConverterKind converterKind(Speaker speaker) noexcept
 	{
 		switch (speaker)
@@ -247,30 +277,56 @@ namespace gnubase::engine
 				}
 			}
 		}
+		else if (settings.listenSurroundFront)
+		{
+			// Listen to Surround Channels on Front Channels (p. 834): the surround and side channels alone, each one on
+			// the front speaker of its side at -6.02 dB, as the Control Room's listen folds them (soloGains), and the
+			// center surround channel in equal parts to the left and the right one. Where the destination has no front
+			// speaker on its side, the channel goes to the center speaker, and to the first one where it has none.
+			const auto frontOf = [&](bool leftSide)
+			{
+				const size_t side = leftSide ? left : right;
+				return side < targets.size() ? side : (center < targets.size() ? center : 0);
+			};
+			const auto add = [&gains, columns = sources.size()](size_t to, size_t from, double gain)
+			{ gains[(to * columns) + from] += static_cast<float>(gain); };
+			constexpr double minus6 = 0.5;
+			for (size_t c = 0; c < sources.size(); ++c)
+			{
+				if (playedInputs[c] == 0)
+					continue;
+				const Speaker source = sources[c];
+				const ConverterKind kind = converterKind(source);
+				if (kind != ConverterKind::Surround && kind != ConverterKind::Side)
+					continue;
+				const double level = minus6 * levelFactor(kind, settings);
+				if (source == Speaker::Cs && left < targets.size() && right < targets.size())
+				{
+					add(left, c, level * minus3);
+					add(right, c, level * minus3);
+				}
+				else if (isLeftSide(source) || source == Speaker::Cs)
+					add(frontOf(true), c, level);
+				else
+					add(frontOf(false), c, level);
+			}
+			for (size_t t = 0; t < targets.size(); ++t)
+				if (playedOutputs[t] == 0)
+					std::fill_n(gains.begin() + static_cast<std::ptrdiff_t>(t * sources.size()), sources.size(), 0.0f);
+		}
 		else
 		{
 			gains = conversionGains(from, to, centerGain);
-			if (settings.ltRt && from == ChannelFormat::Surround51 && to == ChannelFormat::Stereo)
+			if (settings.ltRt && ltRtConversion(from, to))
 				downmix::encodeLtRt(gains, from, to);
 			for (size_t t = 0; t < targets.size(); ++t)
 			{
-				// Listen to Surround Channels on Front Channels (p. 834): only the surround and side channels play, and
-				// only through the front speakers.
-				const Speaker target = targets[t];
-				const bool frontOnly = isLeftRight(target) || target == Speaker::C;
 				for (size_t c = 0; c < sources.size(); ++c)
 				{
 					float& gain = gains[(t * sources.size()) + c];
 					if (playedInputs[c] == 0 || playedOutputs[t] == 0)
 						gain = 0.0f;
-					else if (settings.listenSurroundFront)
-					{
-						const ConverterKind kind = converterKind(sources[c]);
-						const bool surround = kind == ConverterKind::Surround || kind == ConverterKind::Side;
-						if (!surround || !frontOnly)
-							gain = 0.0f;
-					}
-					if (gain != 0.0f)
+					else if (gain != 0.0f)
 						gain = static_cast<float>(gain * levelFactor(converterKind(sources[c]), settings));
 				}
 			}
@@ -320,6 +376,10 @@ namespace gnubase::engine
 		readFlag(json, "lfeLowPass", converter.lfeLowPass, name);
 		readFlag(json, "ltRt", converter.ltRt, name);
 		readFlag(json, "ltRtPhaseShift", converter.ltRtPhaseShift, name);
+		// Switching the Lt/Rt encoding on sets the surround level, as the reference manual says (p. 835), unless the
+		// same change gives one; a project file that kept the encoding and its level keeps both.
+		if (converter.ltRt && !fallback.ltRt && !json.contains("surroundLevel"))
+			converter.surroundLevel = downmix::g_ltRtSurroundLevel;
 		return converter;
 	}
 }

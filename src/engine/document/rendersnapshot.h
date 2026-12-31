@@ -342,6 +342,8 @@ namespace gnubase::engine
 		Panner panner = Panner::None;
 		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
 		SpeakerStates speakers = {}; // that panner's speaker states
+		// Its format converter, where the channel is wider than its cue mix (#188, p. 831): the cue send's own.
+		FormatConverter converter;
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for

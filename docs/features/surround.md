@@ -74,24 +74,30 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Format converter** (pp. 831-836, `src/engine/document/formatconverter.h`). Where a channel is wider than its
   destination, the converter takes the place of its panner: `pannerFor` gives it `Panner::Converter`, so its node puts
   out the destination's format and the channel's other speakers are silent, and the graph adds it without converting.
-  A stereo channel into a mono destination keeps its panner (p. 831), and sends keep the graph's conversion; cue sends
-  get the converter where the channel is wider than the cue mix (p. 831). `formatConverterGains` folds with
-  `conversionGains` and scales by the settings, so a project that changes none of them renders as before, gain for
-  gain. The settings are the channel's `converter` in `channel.set` (and its `cueSends`') and in the project file;
-  they stay where the channel has no converter, for the next destination that needs one.
+  A stereo channel into a mono destination keeps its panner (p. 831), and sends keep the graph's conversion. A cue
+  send of a channel wider than its cue mix gets the converter of its own (p. 831): it plays after the cue send's gain,
+  from the channel's format into the cue mix's, with its own filters' states. `formatConverterGains` folds with
+  `conversionGains` and scales by the settings, so a project that changes none of them folds as the tables did, gain for
+  gain. What does change is that the channel's output is now as wide as its destination, where the graph converted at
+  the destination's own node before: so a 5.1 track on a stereo bus has a stereo PostPanner meter, gives its post-fader
+  plugins stereo where it gave them 5.1, sends post-fader side-chain sources stereo, and exports as stereo from its
+  `output` (p. 835). The settings are the channel's `converter` in `channel.set` (and its `cueSends`') and in the
+  project file; they stay where the channel has no converter, for the next destination that needs one.
   | Key | Range | Default | |
   |---|---|---|---|
   | `centerLevel`, `lfeLevel`, `surroundLevel`, `sideLevel`, `topLevel` | -144 to 12 dB | 0 | Center Level, LFE Fader Level, Surround Level, Side Level and Top Level: the channels a downmix folds (p. 834) |
   | `gain` | -144 to 12 dB | 0 | Global Gain Level: every output channel |
   | `inputs`, `outputs` | `{solo: [...], mute: [...]}`, by speaker name | empty | the Input and Output sections' solo and mute; muted channels don't play, and while any is soloed, only the soloed ones |
-  | `soloFront`, `soloSurround`, `soloSide`, `soloTop`, `soloLfe` | false, true | false | the center section's Solo Channel buttons: they solo the channels of that kind at the input and the output |
+  | `soloFront`, `soloSurround`, `soloSide`, `soloTop`, `soloLfe` | false, true | false | the center section's Solo Channel buttons: they solo the channels of that kind at the input and the output, the front ones being L, R and C |
   | `listenToCenter` | false, true | false | Listen to Solo Channels on Center Channel: what plays goes to C, or in equal parts to L and R where the destination has no C |
-  | `listenSurroundFront` | false, true | false | Listen to Surround Channels on Front Channels: the surround and side channels alone, through the front speakers |
-  | `lfeLowPass`, `ltRt`, `ltRtPhaseShift` | false, true | false | the low-pass on the LFE channel, the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, from `src/engine/audio/downmix.h`, as the Control Room's downmix presets have them (p. 834) |
+  | `listenSurroundFront` | false, true | false | Listen to Surround Channels on Front Channels: the surround and side channels alone, each on the front speaker of its side at -6.02 dB, as the Control Room's listen folds them |
+  | `lfeLowPass`, `ltRt`, `ltRtPhaseShift` | false, true | false | the low-pass on the LFE channel, the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, which goes with the encoding and only from 5.1 into stereo, from `src/engine/audio/downmix.h`, as the Control Room's downmix presets have them (p. 834); switching `ltRt` on sets `surroundLevel` to -1.2 dB unless the change gives one |
 
-  Soloing and muting happen in the gains, so they cost nothing while the audio plays; the low-pass and the phase shift
-  filter the LFE and the front and surround channels before the downmix, with states that stay while their format and
-  the sample rate stay, and their all-pass branches add no latency, so the delay compensation has none to make up for.
+  Soloing and muting happen in the gains, so they cost nothing while the audio plays; a graph whose gains changed glides
+  from the last ones over 5 ms, which the channel's state keeps, so that dragging a level doesn't crackle. The low-pass
+  and the phase shift filter the LFE and the front and surround channels before the downmix, with states that stay while
+  their format and the sample rate stay, and their all-pass branches add no latency, so the delay compensation has none
+  to make up for.
   The levels and the switches are not automatable yet, and the converter has no insert effect of its own yet: it is
   the panner's stand-in.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
