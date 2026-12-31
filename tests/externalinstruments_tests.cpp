@@ -779,11 +779,8 @@ TEST_CASE("an export through external hardware stops the clock on the ports it d
 	const std::unique_ptr<gnubase::midi::Input> listening = rig.backend->openInput("Second",
 		[&mutex, &named](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
 		{
-			std::vector<int> bytes;
-			for (size_t i = 0; i < message.size; ++i)
-				bytes.push_back(message.bytes[i]);
 			const std::scoped_lock lock(mutex);
-			named.push_back(std::move(bytes));
+			named.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
 		});
 	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
 	// A block takes the settings over before the export, so that it doesn't depend on the render connecting before the
