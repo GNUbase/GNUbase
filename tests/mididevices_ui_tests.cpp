@@ -2364,7 +2364,11 @@ TEST_CASE("device panels belong to nodes, with templates and node renames follow
 	app.setDpRatio(1.0F);
 	app.call("midiDevice.install", {{"name", "Rack"}});
 	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Part 1"}}, {{"path", "Part 2"}}});
-	const Json filter = {{"name", "Filter"}, {"controls", {{{"name", "Cutoff"}, {"controller", 74}}}}};
+	// A panel of the device embeds the panel of a node, which names that node.
+	const Json filter = {{"name", "Filter"},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}},
+				{{"name", "Channel"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Part 1"}}}}};
 	const Json channelPanel = {
 		{"name", "Channel"}, {"node", "Part 1"}, {"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
 	const Json amp = {{"name", "Amp"}, {"node", "Part 2"}, {"controls", Json::array()}};
@@ -2447,7 +2451,8 @@ TEST_CASE("device panels belong to nodes, with templates and node renames follow
 	click(app, "#panel-editor-close", 1, panel);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
 
-	// A node renamed in the Device Structure window takes the panels of its node and of those below along.
+	// A node renamed in the Device Structure window takes the panels of its node and of those below along, and the
+	// node that a subpanel names.
 	click(app, "#edit-device", 1, panel);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-tree listitem", panel).size() == 3; }));
 	click(app, "#device-tree listitem[value=\"2\"]", 1, panel); // Part 1
@@ -2456,6 +2461,7 @@ TEST_CASE("device panels belong to nodes, with templates and node renames follow
 	app.ui().text(panel, "Parts");
 	click(app, "#device-structure-apply", 1, panel);
 	REQUIRE(app.waitUntil([&] { return panels()[1].at("node") == "Parts"; }));
+	CHECK(panels()[0].at("controls")[1].at("node") == "Parts");
 }
 
 TEST_CASE("Ctrl/Cmd-clicking Open Device Panels opens the panel browser", "[ui]")
@@ -3028,4 +3034,424 @@ TEST_CASE("a device panel shows an embedded panel's object at the subpanel's pla
 	REQUIRE(app.waitUntil([&] { return values().at("Kick").at("Level") == 1; }));
 	CHECK(!values().at("Mixer").contains("Level"));
 	CHECK(app.waitUntil([&] { return elements(app, ".device-value[control=\"1\"]", panel)[0].at("text") == "1"; }));
+}
+TEST_CASE("a panel of one identical channel is every channel's, and a parent panel embeds it once per channel", "[ui]")
+{
+	// The separate document MIDI Devices pp. 19-20: a panel made for one of identical channels exists for every one
+	// of them, each with its own values and its own channel, and a panel of the device embeds it once per channel.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}, {"parameters", {{{"name", "Master"}, {"controller", 11}}}}},
+		// The shared channel is the one after the device in the window's node list.
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}},
+		{{"path", "Ch 1"}, {"channel", 1}, {"parameters", {{{"name", "Volume"}, {"controller", 7}, {"max", 127}}}}}});
+	// The Edit Panel window writes the node of the parameter that a control is assigned to: that of the panel for one
+	// of a channel's, and none for one of the device's own.
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}, {"x", 8}, {"y", 8},
+				{"width", 48}, {"height", 64}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"x", 8}, {"y", 8}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"x", 60}, {"y", 8}},
+				{{"name", "Master"}, {"parameter", "Master"}, {"x", 8}, {"y", 140}, {"width", 48}, {"height", 64}}})}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {channel, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto shown = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return app.call("midiDevice.panelValues", parameters).at("panels");
+	};
+	const auto options = [&](const std::string& selector)
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	const auto chosen = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+
+	// The panel of the device embeds Channel, the panel of Ch 1, once for each channel that shares its node's
+	// parameters: each of those objects sends in its own node's view and keeps that view's value.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 3; }));
+	CHECK(elements(app, "#device-controls .device-control-name", panel).size() == 3);
+	click(app, "#device-controls knob[control=\"2\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return shown("Ch 2").at("Channel").at("Volume") == 1; }));
+	CHECK(shown("").at("Channel").at("Volume") == 0); // Ch 1, the panel's own node, keeps its own
+	CHECK(app.waitUntil([&] { return elements(app, ".device-value[control=\"2\"]", panel)[0].at("text") == "1"; }));
+
+	// A control of the panel of the device itself has no node of its own, so it is one of the device's own parameters
+	// and every view of the panel shows it.
+	click(app, "#device-controls knob[control=\"3\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return shown("").at("Mixer").at("Master") == 1; }));
+
+	// The Edit Panel window lists the panel of one channel's node once for each channel that shares it, and writes
+	// the node whose view a subpanel shows.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 3; }));
+	CHECK(options(R"sel(.control-subpanel[control="1"])sel") ==
+		(std::vector<std::string>{"Ch 1 / Channel", "Ch 2 / Channel"}));
+	CHECK(chosen(R"sel(.control-subpanel[control="2"])sel") == "Ch 2 / Channel");
+
+	// Apply writes the node of each subpanel, which the row of the channel that shares the panel names.
+	type("#panel-width", "353");
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("panels")[1].at("width") == 353; }));
+	const Json mixed = devices(app).at("Rack").at("panels")[1];
+	CHECK(!mixed.at("controls")[0].contains("node")); // the panel's own node, which a subpanel needn't name
+	CHECK(mixed.at("controls")[1].at("node") == "Ch 2");
+
+	// Apply writes a channel's panel with the parameter of its control and that node, which the window reads as the
+	// node of the panel that it shows it for.
+	click(app, "#panel-template", 1, panel);
+	app.ui().key(panel, "Up");
+	click(app, "#panel-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Channel"; }));
+	type("#panel-width", "171");
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("panels")[0].at("width") == 171; }));
+	const Json written = devices(app).at("Rack").at("panels")[0];
+	CHECK(written.at("node") == "Ch 1");
+	CHECK(written.at("controls")[0] ==
+		Json{{"name", "Volume"}, {"kind", "knob"}, {"parameter", "Volume"}, {"node", "Ch 1"}, {"x", 8}, {"y", 8},
+			{"width", 48}, {"height", 64}});
+
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+
+	// The node list shows the panel of Ch 1 for Ch 2 as well, in Ch 2's view: its control shows that view's value
+	// and sends on its channel.
+	choose(app, "#device-node-select", 1, panel); // Rack, then Ch 2, the one that shares the channel
+	REQUIRE(app.waitUntil([&] { return chosen("#device-node-select") == "Ch 2"; }));
+	REQUIRE(app.waitUntil([&] { return options("#device-panels") == (std::vector<std::string>{"Channel"}); }));
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#device-controls knob", "value", panel) == "1"; }));
+	click(app, "#device-controls knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return shown("Ch 2").at("Channel").at("Volume") == 2; }));
+	CHECK(shown("").at("Channel").at("Volume") == 0);
+}
+
+TEST_CASE("the Device Panel section shows each embedded panel of a shared node in its own view", "[ui]")
+{
+	// A section shows a panel of the device whose subpanel embeds one channel's panel once per channel (MIDI Devices
+	// pp. 19-20): the range, the value, the send and the event of each object are those of the node whose view it is.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1200, 680}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> received;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			received.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto sent = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return received;
+	};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}},
+		{{"path", "Ch 1"}, {"channel", 1}, {"parameters", {{{"name", "Volume"}, {"controller", 7}, {"max", 127}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}});
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}, {"x", 8}, {"y", 8},
+				{"width", 48}, {"height", 64}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"x", 8}, {"y", 8}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"x", 60},
+					{"y", 8}}})}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"nodes", nodes},
+			{"panels", {channel, mixer}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	const auto unavailable = [&]
+	{
+		const Json classes = elements(app, section)[0].value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "unavailable") != classes.end();
+	};
+	REQUIRE(app.waitUntil([&] { return !unavailable(); }));
+	REQUIRE(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
+	const auto text = [&](int index)
+	{ return elements(app, section + " .device-value[device-value=\"" + std::to_string(index) + "\"]")[0].at("text"); };
+
+	// The section shows the device's panel with both channels' faders at their own values, and the second one, the
+	// one of Ch 2, sends on channel 2.
+	choose(app, section + " select", 2); // Ch 1 / Channel, then Mixer
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-value").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return text(0) == "0" && text(1) == "0"; }));
+	click(app, section + R"sel( .device-control[control="1"] knob)sel");
+	app.ui().key(std::nullopt, "Up");
+	REQUIRE(app.waitUntil([&] { return sent().size() == 1; }));
+	CHECK(sent()[0] == std::vector<int>{0xB1, 7, 1});
+	CHECK(app.waitUntil([&] { return text(1) == "1"; }));
+	CHECK(text(0) == "0");
+
+	// A move of that view elsewhere comes with its node, which the section follows, and leaves the other one.
+	app.call("midiDevice.sendControl",
+		{{"device", "Rack"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"control", "Volume"}, {"value", 5}});
+	CHECK(app.waitUntil([&] { return text(1) == "5"; }));
+	CHECK(text(0) == "0");
+}
+
+TEST_CASE("a device panel keeps a snapshot chosen when the recall gives identical channels their own values", "[ui]")
+{
+	// A shared panel has a view per node and a snapshot gives each of them its own values, so the list shows the
+	// snapshot after the recall although the channels differ (MIDI Devices pp. 19-22).
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}},
+		{{"path", "Ch 1"}, {"channel", 1}, {"parameters", {{{"name", "Volume"}, {"controller", 7}, {"max", 127}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}});
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}, {"x", 8}, {"y", 8},
+				{"width", 48}, {"height", 64}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"x", 8}, {"y", 8}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"x", 60},
+					{"y", 8}}})}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {channel, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto volume = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return app.call("midiDevice.panelValues", parameters).at("panels").at("Channel").at("Volume").get<int>();
+	};
+	const auto move = [&](int value, const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Channel"}, {"control", "Volume"}, {"value", value}};
+		if (!node.empty())
+			parameters["node"] = node;
+		app.call("midiDevice.sendControl", parameters);
+	};
+	const auto chosen = [&]
+	{
+		for (const Json& option : test::selectOptions(app, "#device-snapshots", panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto text = [&](int control)
+	{ return elements(app, ".device-value[control=\"" + std::to_string(control) + "\"]", panel)[0].at("text"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 2; }));
+
+	// The channels at different volumes, which a snapshot stores.
+	move(100, "Ch 2");
+	move(20, "");
+	REQUIRE(app.waitUntil([&] { return volume("") == 20 && volume("Ch 2") == 100; }));
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+	CHECK(text(1) == "20");
+	CHECK(text(2) == "100");
+
+	// Both move, which leaves the snapshot, and the recall brings both values back and the snapshot with them.
+	move(3, "Ch 2");
+	move(4, "");
+	REQUIRE(app.waitUntil([&] { return chosen() == "No Snapshot"; }));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return volume("") == 20 && volume("Ch 2") == 100; }));
+	CHECK(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+	CHECK(app.waitUntil([&] { return text(2) == "100"; }));
+	CHECK(text(1) == "20");
+	// The events that the recall sent, each in the view of its node, keep it chosen.
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(chosen() == "Snapshot 1");
+	CHECK(text(1) == "20");
+	CHECK(text(2) == "100");
+}
+
+TEST_CASE("a device panel keeps a snapshot chosen when the recall moves a panel that the window doesn't show", "[ui]")
+{
+	// The panels of two nodes that share nothing have a view each, which their events name without a node: recalling
+	// a snapshot moves both, and the list keeps it although the window shows only the first panel (MIDI Devices
+	// pp. 19-22).
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const auto node = [](const std::string& path, int channel)
+	{
+		return Json{{"path", path}, {"channel", channel},
+			{"parameters", {{{"name", "Level"}, {"controller", 7}, {"max", 127}}}}};
+	};
+	const Json nodes = Json::array({{{"path", ""}}, node("Kick", 1), node("Snare", 2)});
+	const auto levelPanel = [](const std::string& name, const std::string& own)
+	{
+		return Json{{"name", name}, {"node", own}, {"width", 160}, {"height", 120},
+			{"controls",
+				Json::array({{{"name", "Level"}, {"parameter", "Level"}, {"node", own}, {"x", 8}, {"y", 8},
+					{"width", 48}, {"height", 64}}})}};
+	};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes},
+			{"panels", Json::array({levelPanel("Kick Panel", "Kick"), levelPanel("Snare Panel", "Snare")})}});
+	app.appUi().openDevicePanel("Rack", "Kick Panel");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto value = [&](const std::string& panelName, const std::string& nodeName)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!nodeName.empty())
+			parameters["node"] = nodeName;
+		return app.call("midiDevice.panelValues", parameters).at("panels").at(panelName).at("Level").get<int>();
+	};
+	const auto move = [&](const std::string& panelName, int to)
+	{
+		app.call(
+			"midiDevice.sendControl", {{"device", "Rack"}, {"panel", panelName}, {"control", "Level"}, {"value", to}});
+	};
+	const auto chosen = [&]
+	{
+		for (const Json& option : test::selectOptions(app, "#device-snapshots", panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto text = [&](int control)
+	{ return elements(app, ".device-value[control=\"" + std::to_string(control) + "\"]", panel)[0].at("text"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 1; }));
+
+	// Both panels' controls move, which a snapshot stores.
+	move("Kick Panel", 20);
+	move("Snare Panel", 100);
+	REQUIRE(app.waitUntil([&] { return value("Kick Panel", "") == 20 && value("Snare Panel", "") == 100; }));
+	REQUIRE(app.waitUntil([&] { return text(1) == "20"; }));
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+
+	// Both move, which leaves the snapshot, and the recall brings both values back and the snapshot with them.
+	move("Kick Panel", 4);
+	move("Snare Panel", 3);
+	REQUIRE(app.waitUntil([&] { return chosen() == "No Snapshot"; }));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value("Kick Panel", "") == 20 && value("Snare Panel", "") == 100; }));
+	CHECK(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(chosen() == "Snapshot 1");
+	CHECK(text(1) == "20");
+
+	// The panel of Snare, which the window doesn't show, sends the value that the snapshot has again, as a move of a
+	// control that had it does: its event finds that value, so the list keeps the snapshot.
+	move("Snare Panel", 100);
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(chosen() == "Snapshot 1");
+	CHECK(text(1) == "20");
+}
+
+TEST_CASE("a device panel keeps a snapshot chosen when the recall moves a channel that shares its panel", "[ui]")
+{
+	// A panel of identical channels has a view per channel, which its events name: the window shows one, and the
+	// recall moves the other, whose event keeps the snapshot chosen as well (MIDI Devices pp. 19-22).
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}},
+		{{"path", "Ch 1"}, {"channel", 1}, {"parameters", {{{"name", "Volume"}, {"controller", 7}, {"max", 127}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}});
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}, {"x", 8}, {"y", 8},
+				{"width", 48}, {"height", 64}}})}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", Json::array({channel})}});
+	app.appUi().openDevicePanel("Rack", "Channel");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto volume = [&](const std::string& nodeName)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!nodeName.empty())
+			parameters["node"] = nodeName;
+		return app.call("midiDevice.panelValues", parameters).at("panels").at("Channel").at("Volume").get<int>();
+	};
+	const auto move = [&](int to, const std::string& nodeName)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Channel"}, {"control", "Volume"}, {"value", to}};
+		if (!nodeName.empty())
+			parameters["node"] = nodeName;
+		app.call("midiDevice.sendControl", parameters);
+	};
+	const auto chosen = [&]
+	{
+		for (const Json& option : test::selectOptions(app, "#device-snapshots", panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto text = [&](int control)
+	{ return elements(app, ".device-value[control=\"" + std::to_string(control) + "\"]", panel)[0].at("text"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 1; }));
+
+	// Each channel at its own volume, which a snapshot stores.
+	move(100, "Ch 2");
+	move(20, "");
+	REQUIRE(app.waitUntil([&] { return volume("Ch 1") == 20 && volume("Ch 2") == 100; }));
+	REQUIRE(app.waitUntil([&] { return text(1) == "20"; }));
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+
+	// Both move, which leaves the snapshot, and the recall brings both values back and the snapshot with them.
+	move(3, "Ch 2");
+	move(4, "");
+	REQUIRE(app.waitUntil([&] { return chosen() == "No Snapshot"; }));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return volume("Ch 1") == 20 && volume("Ch 2") == 100; }));
+	CHECK(app.waitUntil([&] { return chosen() == "Snapshot 1"; }));
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(chosen() == "Snapshot 1");
+	CHECK(text(1) == "20");
+
+	// The view of Ch 2, which the window doesn't show, sends the value that the snapshot has again, as a move of a
+	// control that had it does: its event names that view, whose values the window keeps, so the snapshot stays.
+	move(100, "Ch 2");
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(chosen() == "Snapshot 1");
+	CHECK(text(1) == "20");
 }

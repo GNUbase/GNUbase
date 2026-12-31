@@ -14,6 +14,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <array>
@@ -73,7 +74,7 @@ namespace gnubase::ui
 		// miniatures, whose strips are too narrow to give them room around the room.
 		bool showsSpeakers(const Rml::Element& element)
 		{
-			return !element.IsClassSet("mixer-panner-view");
+			return !element.IsClassSet("mixer-panner-view") && !element.IsClassSet("send-panner-view");
 		}
 
 		// On a speaker destination everything below ear level is the floor; only Ambisonics uses negative heights.
@@ -122,9 +123,20 @@ namespace gnubase::ui
 			return element.GetAttribute<Rml::String>(name, "");
 		}
 
-		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
+		void setText(Rml::Element& element, const std::string& text)
 		{
-			return owner + "channel " + std::to_string(channel) + " " + param;
+			if (element.GetInnerRML() != Rml::StringUtilities::EncodeRml(text))
+				widgets::showText(element, text);
+		}
+
+		void setFlag(Rml::Element& element, const char* name, bool on)
+		{
+			if (on == element.HasAttribute(name))
+				return;
+			if (on)
+				element.SetAttribute(name, "");
+			else
+				element.RemoveAttribute(name);
 		}
 
 		double normalizedDegrees(double degrees)
@@ -192,9 +204,70 @@ namespace gnubase::ui
 		return states;
 	}
 
-	engine::Json pannerChangeParameters(uint64_t channel, const Rml::Event& event)
+	const engine::Json* sendOf(const engine::Json& channel, const PannerSource& source)
 	{
-		Json parameters = {{"channel", channel}};
+		const int number = source.send != 0 ? source.send : source.cue;
+		const auto sends = channel.find(source.send != 0 ? "sends" : "cueSends");
+		if (number < 1 || sends == channel.end() || static_cast<size_t>(number) > sends->size())
+			return nullptr;
+		return &sends->at(static_cast<size_t>(number) - 1);
+	}
+
+	std::optional<engine::ChannelFormat> sendFormatOf(
+		const engine::Json& project, const engine::Json& channel, const PannerSource& source)
+	{
+		if (source.send != 0)
+		{
+			const Json* send = sendOf(channel, source);
+			return send != nullptr ? destinationFormatOf(project, {{"output", send->at("destination")}}) : std::nullopt;
+		}
+		if (const auto cues = project.find("cueMixes"); cues != project.end())
+			for (const Json& cue : *cues)
+				if (cue.at("slot") == source.cue)
+					return engine::formatFromName(cue.at("format").get<std::string>());
+		return std::nullopt;
+	}
+
+	PannerState sendPannerState(const EngineBinding& binding, const engine::Json& channel, const PannerSource& source,
+		engine::ChannelFormat destination, bool channelSurround)
+	{
+		PannerState state;
+		state.destination = destination;
+		state.stereo = channel.at("format") == "stereo";
+		const Json* send = sendOf(channel, source);
+		if (send == nullptr)
+			return state;
+		state.linked = send->value("linkPan", false);
+		Json surround = Json::object();
+		if (!state.linked)
+		{
+			surround = send->value("surround", Json::object()); // project.get leaves the default settings out
+			state.speakers = speakerStatesOf(*send);
+		}
+		else if (channelSurround)
+		{
+			surround = binding.playing(channel, "surround").at("surround");
+			state.speakers = speakerStatesOf(channel);
+		}
+		state.pan = (state.linked ? binding.playing(channel, "pan") : *send).at("pan").get<double>();
+		state.settings = engine::sectionsFromJson({{"surround", std::move(surround)}}).surround;
+		return state;
+	}
+
+	engine::Json pannerParameters(const PannerSource& source, engine::Json values)
+	{
+		if (!source.own())
+		{
+			values[source.send != 0 ? "send" : "cue"] = source.send != 0 ? source.send : source.cue;
+			values = {{source.send != 0 ? "sends" : "cueSends", Json::array({std::move(values)})}};
+		}
+		values["channel"] = source.channel;
+		return values;
+	}
+
+	engine::Json pannerChangeParameters(const PannerSource& source, const Rml::Event& event)
+	{
+		Json parameters = Json::object();
 		if (event.GetParameters().count("pan") != 0)
 			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
 		Json surround = Json::object();
@@ -203,7 +276,7 @@ namespace gnubase::ui
 				surround[axis] = event.GetParameter<double>(axis, 0.0);
 		if (!surround.empty())
 			parameters["surround"] = std::move(surround);
-		return parameters;
+		return pannerParameters(source, std::move(parameters));
 	}
 
 	engine::Json speakerClickStates(const engine::Json& channel, const std::string& speaker,
@@ -322,20 +395,24 @@ namespace gnubase::ui
 	{
 		if (listening == m_documentListening)
 			return;
-		Rml::ElementDocument* document = GetOwnerDocument();
-		if (document == nullptr)
-			return;
-		m_documentListening = listening;
 		if (listening)
 		{
-			document->AddEventListener(Rml::EventId::Mousemove, &m_listener, true);
-			document->AddEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			Rml::ElementDocument* document = GetOwnerDocument();
+			if (document == nullptr)
+				return;
+			m_document = document->GetObserverPtr();
+			m_documentListening = true;
+			m_document->AddEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			m_document->AddEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			return;
 		}
-		else
+		m_documentListening = false;
+		if (m_document)
 		{
-			document->RemoveEventListener(Rml::EventId::Mousemove, &m_listener, true);
-			document->RemoveEventListener(Rml::EventId::Mouseup, &m_listener, true);
+			m_document->RemoveEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			m_document->RemoveEventListener(Rml::EventId::Mouseup, &m_listener, true);
 		}
+		m_document.reset();
 	}
 
 	void PannerView::show(const PannerState& state)
@@ -599,6 +676,7 @@ namespace gnubase::ui
 		{
 			Rml::Element* element = m_speakers[i];
 			const uint8_t flags = m_state.speakers.at(layout[i]);
+			setFlag(*element, "disabled", m_state.linked);
 			element->SetClass("solo", (flags & engine::SpeakerStates::Solo) != 0);
 			element->SetClass("muted", (flags & engine::SpeakerStates::Mute) != 0);
 			element->SetClass("disabled", (flags & engine::SpeakerStates::Disabled) != 0);
@@ -896,8 +974,9 @@ namespace gnubase::ui
 	void PannerView::press(Rml::Event& event)
 	{
 		letGo();
-		// A press on a speaker button solos, mutes or disables it (p. 829); it doesn't move the source.
-		if (event.GetTargetElement()->HasAttribute("speaker"))
+		// A press on a speaker button solos, mutes or disables it (p. 829); it doesn't move the source. A linked send's
+		// panner follows its channel's.
+		if (event.GetTargetElement()->HasAttribute("speaker") || m_state.linked)
 			return;
 		m_button = event.GetParameter("button", 0);
 		const Rml::Vector2<double> at = roomAt(event);
@@ -974,6 +1053,8 @@ namespace gnubase::ui
 
 	void PannerView::moveTo(double pan, double front, double height, double rotation, int gesture, bool held)
 	{
+		if (m_state.linked) // also when it was linked in the middle of a drag
+			return;
 		if (pan == m_state.pan && front == m_state.settings.front && height == m_state.settings.height &&
 			rotation == m_state.settings.rotation)
 			return;
@@ -1070,12 +1151,12 @@ namespace gnubase::ui
 	}
 
 	PannerPanel::PannerPanel(
-		EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root)
-		: m_binding(binding), m_reads(reads), m_strings(strings), m_stepOwner(binding.stepOwner("panner")),
+		EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root)
+		: m_binding(binding), m_strings(strings), m_reads(reads), m_stepOwner(binding.stepOwner("panner")),
 		  m_root(root.GetObserverPtr()), m_reset(binding.on("project.reset",
 											 [this](const engine::Event&)
 											 {
-												 m_channel = 0;
+												 m_source = {};
 												 m_channelData = engine::Json();
 												 m_destination.reset();
 												 m_hasPanner = false;
@@ -1085,9 +1166,9 @@ namespace gnubase::ui
 		  m_automation(binding.on("automation.values",
 			  [this](const engine::Event&)
 			  {
-				  if (m_channel == 0 || m_channelData.is_null())
+				  if (m_source.channel == 0 || m_channelData.is_null())
 					  return;
-				  const std::set<std::string>& moved = m_binding.moved(m_channel);
+				  const std::set<std::string>& moved = m_binding.moved(m_source.channel);
 				  if (moved.count("pan") != 0 || moved.count("surround") != 0)
 					  fill();
 			  }))
@@ -1105,9 +1186,9 @@ namespace gnubase::ui
 				m_root->RemoveEventListener(id, this, true);
 	}
 
-	void PannerPanel::show(uint64_t channel)
+	void PannerPanel::show(const PannerSource& source)
 	{
-		m_channel = channel;
+		m_source = source;
 		m_stale = true;
 		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -1135,23 +1216,46 @@ namespace gnubase::ui
 		m_channelData = engine::Json();
 		m_destination.reset();
 		m_hasPanner = false;
+		m_channelSurround = false;
 		m_objectMode = false;
-		if (m_channel == 0)
+		if (m_source.channel == 0)
 			return;
 		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
 			for (const engine::Json& each : *channels)
-				if (each.at("id") == m_channel)
+				if (each.at("id") == m_source.channel)
 				{
 					m_channelData = each;
-					m_destination = destinationFormatOf(project, each);
-					m_hasPanner = pannerOf(project, each) == engine::Panner::Surround;
-					m_objectMode = objectSourceChannel(project, m_channel);
+					m_channelSurround = pannerOf(project, each) == engine::Panner::Surround;
+					if (m_source.own())
+					{
+						m_destination = destinationFormatOf(project, each);
+						m_hasPanner = m_channelSurround;
+						m_objectMode = objectSourceChannel(project, m_source.channel);
+						return;
+					}
+					m_destination = sendFormatOf(project, each, m_source);
+					const std::optional<engine::ChannelFormat> format =
+						engine::formatFromName(each.at("format").get<std::string>());
+					m_hasPanner = format && m_destination &&
+						engine::sendPannerFor(*format, *m_destination) == engine::Panner::Surround;
+					m_track.clear();
+					for (const engine::Json& track : project.value("tracks", engine::Json::array()))
+						if (track.value("channel", uint64_t{0}) == m_source.channel)
+							m_track = track.at("name").get<std::string>();
 					return;
 				}
 	}
 
+	std::string PannerPanel::stepKey() const
+	{
+		return m_stepOwner + "channel " + std::to_string(m_source.channel) + " send " + std::to_string(m_source.send) +
+			" cue " + std::to_string(m_source.cue) + " panner";
+	}
+
 	PannerState PannerPanel::stateOf() const
 	{
+		if (!m_source.own() && m_destination)
+			return sendPannerState(m_binding, m_channelData, m_source, *m_destination, m_channelSurround);
 		PannerState state;
 		if (m_destination)
 			state.destination = *m_destination;
@@ -1172,11 +1276,12 @@ namespace gnubase::ui
 		Rml::Element& root = *m_root.get();
 		root.SetClass("no-panner", !m_hasPanner);
 		root.SetClass("object-mode", m_hasPanner && m_objectMode);
+		root.SetClass("send", !m_source.own());
 		if (!m_hasPanner || m_channelData.is_null())
 			return;
 		// While a change waits for the engine, what the controls show stays ahead of it; update() fills again once it
 		// went out.
-		if (m_binding.sending(stepKey(m_stepOwner, m_channel, "panner")))
+		if (m_binding.sending(stepKey()))
 		{
 			m_stale = true;
 			return;
@@ -1188,6 +1293,17 @@ namespace gnubase::ui
 			top->show(state);
 		if (rear != nullptr)
 			rear->show(state);
+		// Whose panner a send's window shows, and whether it follows its channel's.
+		root.SetClass("linked", state.linked);
+		if (Rml::Element* track = root.QuerySelector("#panner-track"))
+			setText(*track, m_source.own() ? std::string() : m_track);
+		if (Rml::Element* name = root.QuerySelector("#panner-send"); name != nullptr && !m_source.own())
+			setText(*name,
+				m_strings.text(m_source.send != 0 ? "panner.send" : "panner.cueSend",
+					{{"number", std::to_string(m_source.send != 0 ? m_source.send : m_source.cue)}}));
+		for (const char* control : {"#panner-orbit", "#panner-radius", "#panner-counter-shot", "#panner-reset"})
+			if (Rml::Element* element = root.QuerySelector(control))
+				setFlag(*element, "disabled", state.linked);
 		// The Orbit Center and Radius controls show the source's angle from the front and distance from the center
 		// (p. 826).
 		if (top != nullptr)
@@ -1215,17 +1331,11 @@ namespace gnubase::ui
 			{
 				const bool on =
 					param == "panBypass" ? m_channelData.value("panBypass", false) : state.settings.speakerSnap;
-				if (on != control->HasAttribute("checked"))
-				{
-					if (on)
-						control->SetAttribute("checked", "");
-					else
-						control->RemoveAttribute("checked");
-				}
+				setFlag(*control, "checked", on);
 				continue;
 			}
 			double number = 0.0;
-			bool disabled = false;
+			bool disabled = false; // for its format; a linked send's are all disabled
 			if (param == "pan")
 			{
 				number = state.pan;
@@ -1259,13 +1369,7 @@ namespace gnubase::ui
 			{
 				continue;
 			}
-			if (disabled != control->HasAttribute("disabled"))
-			{
-				if (disabled)
-					control->SetAttribute("disabled", "");
-				else
-					control->RemoveAttribute("disabled");
-			}
+			setFlag(*control, "disabled", disabled || state.linked);
 			const std::string text = widgets::format(static_cast<float>(number));
 			if (attribute(*control, "value") != text)
 				control->SetAttribute("value", text);
@@ -1276,13 +1380,7 @@ namespace gnubase::ui
 		{
 			const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(attribute(*button, "objectzone"));
 			const bool on = zone.has_value() && (state.settings.objectZones & static_cast<uint8_t>(*zone)) != 0;
-			if (on != button->HasAttribute("checked"))
-			{
-				if (on)
-					button->SetAttribute("checked", "");
-				else
-					button->RemoveAttribute("checked");
-			}
+			setFlag(*button, "checked", on);
 		}
 		// The Rear View pan area comes with the extended display (p. 819).
 		if (const Rml::Element* extended = root.QuerySelector("[control=extended]"))
@@ -1347,6 +1445,8 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Click:
+			if (target->HasAttribute("disabled")) // a linked send's
+				break;
 			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
 			{
 				clickSpeaker(*target, event);
@@ -1393,28 +1493,30 @@ namespace gnubase::ui
 
 	void PannerPanel::changePanner(const Rml::Event& event)
 	{
-		if (m_channel == 0 || m_channelData.is_null())
+		if (m_source.channel == 0 || m_channelData.is_null())
 			return;
-		sendPanner(pannerChangeParameters(m_channel, event), event.GetParameter("gesture", 0));
+		sendPanner(pannerChangeParameters(m_source, event), event.GetParameter("gesture", 0));
 	}
 
 	void PannerPanel::changeControl(Rml::Element& control, const Rml::Event& event)
 	{
-		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner || event.GetParameters().count("value") == 0)
+		if (m_source.channel == 0 || m_channelData.is_null() || !m_hasPanner ||
+			event.GetParameters().count("value") == 0)
 			return;
 		const std::string param = attribute(control, "param");
 		if (param == "panBypass")
 		{
-			m_binding.send("channel.set", {{"channel", m_channel}, {"panBypass", event.GetParameter("value", false)}});
+			m_binding.send(
+				"channel.set", {{"channel", m_source.channel}, {"panBypass", event.GetParameter("value", false)}});
 			return;
 		}
 		if (param == "surround.speakerSnap")
 		{
 			m_binding.send("channel.set",
-				{{"channel", m_channel}, {"surround", {{"speakerSnap", event.GetParameter("value", false)}}}});
+				{{"channel", m_source.channel}, {"surround", {{"speakerSnap", event.GetParameter("value", false)}}}});
 			return;
 		}
-		Json parameters = {{"channel", m_channel}};
+		Json parameters = Json::object();
 		if (param == "pan")
 		{
 			parameters["pan"] = event.GetParameter("value", 0.0);
@@ -1431,14 +1533,13 @@ namespace gnubase::ui
 		{
 			return;
 		}
-		sendPanner(std::move(parameters), event.GetParameter("gesture", 0));
+		sendPanner(pannerParameters(m_source, std::move(parameters)), event.GetParameter("gesture", 0));
 	}
 
 	// A press and its drag are one undo step.
 	void PannerPanel::sendPanner(Json parameters, int gesture)
 	{
-		const std::string what = stepKey(m_stepOwner, m_channel, "panner");
-		m_binding.sendStep(gesture, what, m_strings.text("undo.panInSurround"),
+		m_binding.sendStep(gesture, stepKey(), m_strings.text("undo.panInSurround"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 			{
@@ -1457,12 +1558,18 @@ namespace gnubase::ui
 
 	void PannerPanel::resetPanner()
 	{
-		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner)
+		if (m_source.channel == 0 || m_channelData.is_null() || !m_hasPanner)
 			return;
 		Json surround = Json::object();
 		for (const engine::processors::ParameterInfo& info : engine::stripParameters())
 			if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id))
 				surround[engine::findSurroundField(info.id)->key] = info.defaultValue;
+		if (!m_source.own()) // a send's panner has no Object Mode
+		{
+			m_binding.send(
+				"channel.set", pannerParameters(m_source, {{"pan", 0.0}, {"surround", std::move(surround)}}));
+			return;
+		}
 		const engine::SurroundPan defaults;
 		Json zones = Json::array();
 		for (const engine::ObjectZone zone : g_zones)
@@ -1471,12 +1578,12 @@ namespace gnubase::ui
 		surround["objectZones"] = std::move(zones);
 		surround["speakerSnap"] = defaults.speakerSnap;
 		surround["objectSize"] = defaults.objectSize;
-		m_binding.send("channel.set", {{"channel", m_channel}, {"pan", 0.0}, {"surround", std::move(surround)}});
+		m_binding.send("channel.set", pannerParameters(m_source, {{"pan", 0.0}, {"surround", std::move(surround)}}));
 	}
 
 	void PannerPanel::toggleObjectZone(const std::string& zoneName)
 	{
-		if (m_channel == 0 || m_channelData.is_null() || !m_hasPanner)
+		if (m_source.channel == 0 || m_channelData.is_null() || !m_hasPanner)
 			return;
 		const std::optional<engine::ObjectZone> zone = engine::objectZoneFromName(zoneName);
 		if (!zone.has_value())
@@ -1499,19 +1606,25 @@ namespace gnubase::ui
 		for (const engine::ObjectZone each : g_zones)
 			if ((mask & static_cast<uint8_t>(each)) != 0)
 				zones.push_back(engine::objectZoneName(each));
-		sendPanner({{"channel", m_channel}, {"surround", {{"objectZones", std::move(zones)}}}}, 0);
+		sendPanner({{"channel", m_source.channel}, {"surround", {{"objectZones", std::move(zones)}}}}, 0);
 	}
 
 	void PannerPanel::clickSpeaker(Rml::Element& button, const Rml::Event& event)
 	{
-		if (m_channel == 0 || m_channelData.is_null())
+		const Json* states = m_source.own() ? &m_channelData : sendOf(m_channelData, m_source);
+		if (m_source.channel == 0 || states == nullptr || states->is_null() || button.HasAttribute("disabled"))
 			return;
 		const std::string name = attribute(button, "speaker");
 		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
 		const bool shift = event.GetParameter("shift_key", false);
 		const bool alt = event.GetParameter("alt_key", false);
-		Json speakers = speakerClickStates(m_channelData, name, m_destination, ctrl, shift, alt);
-		m_binding.send("channel.set", {{"channel", m_channel}, {"speakerStates", std::move(speakers)}});
+		Json speakers = speakerClickStates(*states, name, m_destination, ctrl, shift, alt);
+		m_binding.send("channel.set", pannerParameters(m_source, {{"speakerStates", std::move(speakers)}}));
+	}
+
+	Rml::Element* pannerViewAt(Rml::Element& target)
+	{
+		return target.GetTagName() == "panner" ? &target : target.Closest("panner"); // Closest starts at the parent
 	}
 
 	void registerPannerView(RmlUi& rmlui)

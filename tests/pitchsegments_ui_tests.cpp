@@ -2,8 +2,13 @@
 // The sample editor's Pitch section and its gestures (#183, docs/features/pitch-editing.md), driven with ui::Automation
 // as MCP's UI tools drive them. tests/pitchsegments_tests.cpp checks the engine's side.
 #include "testutils/singing.h"
+#include "ui/canvas.h"
+#include "ui/rmlui.h"
 #include "ui/sampleeditor.h"
 #include "uiapp.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -107,6 +112,39 @@ namespace
 		}
 
 		Json segments() { return app.call("clip.getPitchSegments", {{"clip", clip}}).at("segments"); }
+
+		Json markers()
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("clips"))
+				if (each.at("id") == clip)
+					return each.at("warp").at("markers");
+			return Json::array();
+		}
+
+		const ui::Curve* curve()
+		{
+			const ui::Window* editorWindow = app.shell().find(window);
+			if (editorWindow == nullptr)
+				return nullptr;
+			Rml::ElementDocument* document = editorWindow->context().GetDocument(0);
+			return document != nullptr ? dynamic_cast<const ui::Curve*>(document->QuerySelector(".se-pitch-curve"))
+									   : nullptr;
+		}
+
+		// The pitch curve's points over the segment at index.
+		std::vector<ui::CurvePoint> curvePoints(size_t index)
+		{
+			const Json list = segments();
+			const auto start = static_cast<double>(list.at(index).at("start").get<int64_t>());
+			const auto end = static_cast<double>(list.at(index).at("end").get<int64_t>());
+			std::vector<ui::CurvePoint> result;
+			if (const ui::Curve* line = curve())
+				for (const ui::CurvePoint& point : line->points())
+					if (point.position >= start - 0.5 && point.position <= end + 0.5)
+						result.push_back(point);
+			return result;
+		}
 
 		// The pitches that the segments play.
 		std::vector<double> plays()
@@ -321,6 +359,7 @@ TEST_CASE("Correct Pitch, Straighten Curve and Reset change the selected segment
 	CHECK(straightened(0) == 0.0);
 	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Straighten pitch");
 	f.click(of("#se-pitch-reset"));
+	f.click(of("#se-pitch-reset-menu [pitch-reset=all]"));
 	REQUIRE(f.app.waitUntil([&] { return straightened(1) == 0.0; }));
 	CHECK(f.plays().at(1) == Approx(sung[1]));
 	CHECK(f.plays().at(0) == Approx(60.0));
@@ -473,21 +512,25 @@ TEST_CASE("Alt and a drag of a segment's edge resizes it, within the clip and it
 	const int64_t s1 = original.at(1).at("start").get<int64_t>();
 	const int64_t e1 = original.at(1).at("end").get<int64_t>();
 
-	// The pointer over a segment's end is a hand, and with Alt it resizes there (pp. 671, 674).
+	// The pointer over a segment's end is a left-right arrow, and with Alt it resizes there (pp. 671, 682).
 	const ui::Target endHandle{".se-pitch-resize[edge=end]", 0, std::nullopt};
 	f.app.ui().move(f.window, endHandle);
 	f.app.shell().step(std::chrono::milliseconds(0));
-	CHECK(f.app.ui().windows().at("cursor") == "pointer");
+	CHECK(f.app.ui().windows().at("cursor") == "ew-resize");
 	f.app.ui().move(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"alt"});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.app.ui().windows().at("cursor") == "resize");
 
-	// Without Alt, a drag of the end moves nothing.
+	// Without Alt, a drag of the end warps it in time and leaves its stored end (pp. 682-683).
 	Json box = f.elements(".se-pitch-segment").at(0).at("box");
 	const ui::Point shorter = inBox(box, 0.6, 0.5);
 	f.app.ui().drag(f.window, endHandle, {"", 0, shorter});
 	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.markers().empty(); }));
 	CHECK(f.segments().at(0).at("end") == e0);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.markers().empty(); }));
+	box = f.elements(".se-pitch-segment").at(0).at("box");
 
 	// With Alt, the end follows the drag, and the start and the next segment stay.
 	f.app.ui().drag(f.window, endHandle, {"", 0, shorter}, {"alt"});
@@ -612,4 +655,287 @@ TEST_CASE("resizing a segment's start keeps it selected, so Correct Pitch change
 	REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) != resized.at(0); }));
 	CHECK(f.plays().at(0) == Approx(std::round(resized.at(0))));
 	CHECK(f.plays().at(1) == Approx(resized.at(1)));
+}
+
+TEST_CASE("tilt, rotate, anchor and straighten range controls edit the selected pitch segments", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const Json segBox = f.elements(".se-pitch-segment").at(0).at("box");
+	const double semitone = segBox.at("height").get<double>();
+	const auto dragTo = [&](const ui::Target& from, const ui::Point& to, const std::vector<std::string>& modifiers = {})
+	{
+		f.app.ui().drag(f.window, from, {"", 0, to}, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto field = [&](size_t index, const char* name) { return f.segments().at(index).at(name).get<double>(); };
+
+	// Dragging the end's tilt control up by a semitone tilts the curve's end by one semitone (p. 680).
+	const Json tiltBox = f.elements(".se-pitch-tilt[edge=end]").at(0).at("box");
+	const ui::Point tiltStart = inBox(tiltBox, 0.5, 0.5);
+	dragTo(of(".se-pitch-tilt[edge=end]"), {tiltStart.x, static_cast<int>(std::lround(tiltStart.y - semitone))});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "tiltEnd") - 1.0) < 0.2; }));
+	CHECK(field(0, "tiltStart") == 0.0);
+	CHECK(field(1, "tiltEnd") == 0.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Tilt pitch");
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-pitch-segment", "edited"); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return field(0, "tiltEnd") == 0.0; }));
+
+	// Alt and a drag of the start's tilt control rotates the curve around its anchor (p. 681).
+	const Json rotateBox = f.elements(".se-pitch-tilt[edge=start]").at(0).at("box");
+	const ui::Point rotateStart = inBox(rotateBox, 0.5, 0.5);
+	dragTo(of(".se-pitch-tilt[edge=start]"), {rotateStart.x, static_cast<int>(std::lround(rotateStart.y - semitone))},
+		{"alt"});
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(field(0, "tiltStart") - 1.0) < 0.2 && std::abs(field(0, "tiltEnd") + 1.0) < 0.2; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Rotate pitch");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return field(0, "tiltStart") == 0.0; }));
+
+	// Alt and a click on a tilt control takes the control and splits nothing, as a drag would rotate it (pp. 669, 681).
+	const Json beforeClick = f.segments();
+	const size_t stepsBeforeClick = f.app.call("history.get").at("steps").size();
+	f.click(of(".se-pitch-tilt[edge=end]"), {"alt"});
+	CHECK(!f.app.waitUntil([&] { return f.segments() != beforeClick; }, std::chrono::milliseconds(200)));
+	CHECK(f.app.call("history.get").at("steps").size() == stepsBeforeClick);
+
+	// The anchor's control slides along the upper edge, and Alt and a click resets it to the center (p. 680).
+	const Json anchorBox = f.elements(".se-pitch-anchor").at(0).at("box");
+	const ui::Point anchorStart = inBox(anchorBox, 0.5, 0.5);
+	dragTo(of(".se-pitch-anchor"),
+		{static_cast<int>(std::lround(segBox.at("x").get<double>() + (0.25 * segBox.at("width").get<double>()))),
+			anchorStart.y});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "anchor") - 0.25) < 0.05; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Set pitch anchor");
+	f.app.ui().click(f.window, of(".se-pitch-anchor"), ui::MouseButton::Left, 1, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "anchor") - 0.5) < 1e-9; }));
+
+	// The range's controls set where straightening starts and ends, for all the segments selected (pp. 681-682).
+	f.click(f.segment(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-pitch-segment", "selected"); }));
+	const Json rangeBox = f.elements(".se-pitch-range[edge=start]").at(0).at("box");
+	const ui::Point rangeStart = inBox(rangeBox, 0.5, 0.5);
+	dragTo(of(".se-pitch-range[edge=start]"),
+		{static_cast<int>(std::lround(segBox.at("x").get<double>() + (0.3 * segBox.at("width").get<double>()))),
+			rangeStart.y});
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(field(0, "straightenFrom") - 0.3) < 0.05 && field(0, "straightenTo") == 1.0; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Straighten pitch");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json shown = f.elements(".se-pitch-range[edge=start]").at(0).at("box");
+			const double x = shown.at("x").get<double>();
+			return std::abs(x - (segBox.at("x").get<double>() + (0.3 * segBox.at("width").get<double>()))) < 3.0;
+		}));
+	f.click(f.segment(1), {"shift"});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.has(".se-pitch-segment", "selected") && f.has(".se-pitch-segment", "selected", 1); }));
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	const Json rangeEndBox = f.elements(".se-pitch-range[edge=end]").at(0).at("box");
+	const ui::Point rangeEnd = inBox(rangeEndBox, 0.5, 0.5);
+	dragTo(of(".se-pitch-range[edge=end]"),
+		{static_cast<int>(std::lround(segBox.at("x").get<double>() + (0.7 * segBox.at("width").get<double>()))),
+			rangeEnd.y});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return std::abs(field(0, "straightenTo") - 0.7) < 0.05 && std::abs(field(1, "straightenTo") - 0.7) < 0.05;
+		}));
+	CHECK(std::abs(field(0, "straightenFrom") - 0.3) < 0.05);
+	CHECK(field(1, "straightenFrom") == 0.0);
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+}
+
+TEST_CASE("pitch range controls stay inside their segment and the anchor has a place of its own", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const auto field = [&](size_t index, const char* name) { return f.segments().at(index).at(name).get<double>(); };
+
+	// Split the first segment into two parts that meet, and select the part before the split.
+	f.click(of(".se-pitch-split"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
+	const Json part = f.elements(".se-pitch-segment").at(0).at("box");
+	const Json endBox = f.elements(".se-pitch-range[edge=end]").at(0).at("box");
+	const Json nextStartBox = f.elements(".se-pitch-range[edge=start]").at(1).at("box");
+	CHECK(endBox.at("x").get<double>() + endBox.at("width").get<double>() <= nextStartBox.at("x").get<double>() + 0.5);
+	const ui::Point from = inBox(endBox, 0.5, 0.5);
+	const ui::Point to{
+		static_cast<int>(std::lround(part.at("x").get<double>() + (0.6 * part.at("width").get<double>()))), from.y};
+
+	// The first part's end control is reachable beside the meeting part's start control (p. 682).
+	f.app.ui().drag(f.window, of(".se-pitch-range[edge=end]"), {"", 0, to});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "straightenTo") - 0.6) < 0.05; }));
+	CHECK(field(1, "straightenFrom") == 0.0);
+	CHECK(field(1, "straightenTo") == 1.0);
+
+	// A range control under the anchor is reachable, and the anchor sits above the upper edge (pp. 680, 682).
+	const Json rangeEnd = f.elements(".se-pitch-range[edge=end]").at(0).at("box");
+	const ui::Point rangeFrom = inBox(rangeEnd, 0.5, 0.5);
+	const ui::Point overAnchor{
+		static_cast<int>(std::lround(part.at("x").get<double>() + (0.5 * part.at("width").get<double>()))),
+		rangeFrom.y};
+	f.app.ui().drag(f.window, of(".se-pitch-range[edge=end]"), {"", 0, overAnchor});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "straightenTo") - 0.5) < 0.05; }));
+	CHECK(field(0, "anchor") == 0.5);
+	const Json anchorBox = f.elements(".se-pitch-anchor").at(0).at("box");
+	const Json underAnchor = f.elements(".se-pitch-range[edge=end]").at(0).at("box");
+	CHECK(anchorBox.at("y").get<double>() + anchorBox.at("height").get<double>() <=
+		underAnchor.at("y").get<double>() + 0.5);
+	const ui::Point underFrom = inBox(underAnchor, 0.5, 0.5);
+	const ui::Point underTo{
+		static_cast<int>(std::lround(part.at("x").get<double>() + (0.35 * part.at("width").get<double>()))),
+		underFrom.y};
+	f.app.ui().drag(f.window, of(".se-pitch-range[edge=end]"), {"", 0, underTo});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "straightenTo") - 0.35) < 0.05; }));
+	CHECK(field(0, "anchor") == 0.5);
+	const Json anchorNow = f.elements(".se-pitch-anchor").at(0).at("box");
+	const ui::Point anchorFrom = inBox(anchorNow, 0.5, 0.5);
+	const ui::Point anchorTo{
+		static_cast<int>(std::lround(part.at("x").get<double>() + (0.75 * part.at("width").get<double>()))),
+		anchorFrom.y};
+	f.app.ui().drag(f.window, of(".se-pitch-anchor"), {"", 0, anchorTo});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(field(0, "anchor") - 0.75) < 0.05; }));
+}
+
+TEST_CASE("dragging a pitch segment's end warps it in time, and Reset Warp Changes takes the markers back", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const Json handle = f.elements(".se-pitch-resize[edge=end]").at(0).at("box");
+	const ui::Point from = inBox(handle, 0.5, 0.5);
+	f.app.ui().drag(f.window, of(".se-pitch-resize[edge=end]"), {"", 0, ui::Point{from.x + 20, from.y}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.markers().empty(); }));
+	CHECK(f.segments() == original);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Warp pitch");
+
+	// Reset Warp Changes from the Pitch section's Reset menu removes the markers of the selected segment (p. 686).
+	f.click(f.segment(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-pitch-segment", "selected"); }));
+	f.click(of("#se-pitch-reset"));
+	f.click(of("#se-pitch-reset-menu [pitch-reset=warp]"));
+	REQUIRE(f.app.waitUntil([&] { return f.markers().empty(); }));
+	CHECK(f.segments() == original);
+}
+
+TEST_CASE("a pitch warp stops at the neighbour's outer end and a refused warp says why", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const int64_t firstEnd = original.at(0).at("end").get<int64_t>();
+	const int64_t nextStart = original.at(1).at("start").get<int64_t>();
+	const int64_t nextEnd = original.at(1).at("end").get<int64_t>();
+
+	// Dragged far past the next note, the end stops before the next note's outer end and the engine takes the warp.
+	const Json handle = f.elements(".se-pitch-resize[edge=end]").at(0).at("box");
+	const Json display = f.elements(".se-display").at(0).at("box");
+	const ui::Point from = inBox(handle, 0.5, 0.5);
+	const ui::Point far{
+		static_cast<int>(std::lround(display.at("x").get<double>() + display.at("width").get<double>() - 2.0)), from.y};
+	f.app.ui().drag(f.window, of(".se-pitch-resize[edge=end]"), {"", 0, far});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return !f.markers().empty(); }));
+	CHECK(f.text("#se-process-message").empty());
+	const Json markers = f.markers();
+	const auto moved = std::find_if(markers.begin(), markers.end(),
+		[&](const Json& marker) { return marker.at("position").get<int64_t>() == firstEnd; });
+	REQUIRE(moved != markers.end());
+	CHECK(moved->at("target").get<int64_t>() < nextEnd);
+	CHECK(moved->at("target").get<int64_t>() > nextStart);
+
+	// An edge at the clip's start can't be warped, and the editor says why (p. 682).
+	const Json box = f.elements(".se-pitch-segment").at(0).at("box");
+	const ui::Point before{
+		1, static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
+	f.app.ui().drag(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"", 0, before}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.segments().at(0).at("start").get<int64_t>() == 0 &&
+				f.elements(".se-pitch-segment").at(0).at("box").at("x").get<double>() <
+				display.at("x").get<double>() + 8.0;
+		}));
+	const Json edged = f.elements(".se-pitch-resize[edge=start]").at(0).at("box");
+	const ui::Point edgeFrom = inBox(edged, 0.5, 0.5);
+	f.app.ui().drag(f.window, of(".se-pitch-resize[edge=start]"), {"", 0, ui::Point{edgeFrom.x + 20, edgeFrom.y}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").find("clip's edge") != std::string::npos; }));
+}
+
+TEST_CASE("the pitch curve draws the tilt and the straighten range", "[ui]")
+{
+	Fixture f(test::sing({{60.0, 0.5, 1.0}, {0.0, 0.1}, {67.0, 0.5}}));
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const int64_t start = original.at(0).at("start").get<int64_t>();
+	const int64_t end = original.at(0).at("end").get<int64_t>();
+	const auto midpoint = static_cast<double>(start) + (0.5 * static_cast<double>(end - start));
+	const std::vector<ui::CurvePoint> before = f.curvePoints(0);
+	REQUIRE(before.size() > 10);
+	const double firstBefore = before.front().value;
+	const double lastBefore = before.back().value;
+
+	// A tilt of the end raises the curve's end and leaves its start as it was (p. 680).
+	f.app.call(
+		"clip.tiltPitchSegments", {{"clip", f.clip}, {"segments", {start}}, {"edge", "end"}, {"semitones", 4.0}});
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("tiltEnd").get<double>() == Approx(4.0); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const std::vector<ui::CurvePoint> now = f.curvePoints(0);
+			return now.size() == before.size() && std::abs(now.back().value - lastBefore) > 0.02;
+		}));
+	const std::vector<ui::CurvePoint> tilted = f.curvePoints(0);
+	CHECK(std::abs(tilted.front().value - firstBefore) < 0.01);
+	CHECK(tilted.back().value > lastBefore + 0.05);
+
+	// Straightening the first half levels the curve there and leaves the second half as it was (p. 682).
+	f.app.call("clip.resetPitchSegments", {{"clip", f.clip}, {"what", "curve"}});
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("tiltEnd").get<double>() == 0.0; }));
+	f.app.call("clip.straightenPitchSegments",
+		{{"clip", f.clip}, {"segments", {start}}, {"amount", 100.0}, {"from", 0.0}, {"to", 0.5}});
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("straightenTo").get<double>() == Approx(0.5); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const std::vector<ui::CurvePoint> now = f.curvePoints(0);
+			if (now.size() != before.size())
+				return false;
+			double low = 1.0;
+			double high = 0.0;
+			for (const ui::CurvePoint& point : now)
+				if (point.position <= midpoint + 1e-6)
+				{
+					low = std::min(low, point.value);
+					high = std::max(high, point.value);
+				}
+			return high - low < 1e-9;
+		}));
+	const std::vector<ui::CurvePoint> straightened = f.curvePoints(0);
+	double low = 1.0;
+	double high = 0.0;
+	for (const ui::CurvePoint& point : straightened)
+		if (point.position > midpoint + 1e-6)
+		{
+			low = std::min(low, point.value);
+			high = std::max(high, point.value);
+		}
+	CHECK(high - low > 0.01);
 }

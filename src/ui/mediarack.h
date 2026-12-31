@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,15 +43,21 @@ namespace gnubase::ui
 		bool scanned = false;                             // a folder the media library scans
 		bool within = false;                              // a folder scanned with one around it
 		engine::Json attributes = engine::Json::object(); // a file's
+		// The value of each attribute that a column of the results can show, by name, as mediaLibrary.get lists
+		// them: the file's name, its media type, what the scan read of it and the attributes it was given (p. 778).
+		engine::Json values = engine::Json::object();
 	};
 
 	// The media rack (#196, docs/features/media-rack.md, reference manual pp. 95-97, 761-807): the right zone's Media
 	// tab. Its Home page has a tile for each of the others: Instruments, Effects, Loops & Samples (the media library's
 	// files, mediaLibrary.search), Presets, User Presets, Favorites and the File Browser (mediaLibrary.browse). Above
 	// them are Back, Home, where it is, and a search field, which on the Home and Favorites pages searches the library;
-	// below them the previewer, which plays the selected audio file with audition.start, with its waveform and
-	// selection ranges (pp. 783-785). What the user inserts with a double click or its menu, or drags out, goes to the
-	// app, which owns the project window. Use it on the UI thread; the binding and the strings must outlive it.
+	// the files the results show have columns that the user sets up, the attributes that mediaLibrary.get lists, which
+	// the user setting ui.mediaColumns keeps by media type, and a Rating Filter list (pp. 778, 781); Settings holds how
+	// the browser shows its files, ui.mediaSettings (p. 807). Below them the previewer plays the selected audio file
+	// with audition.start, with its waveform and selection ranges (pp. 783-785). What the user inserts with a double
+	// click or its menu, or drags out, goes to the app, which owns the project window. Use it on the UI thread; the
+	// binding and the strings must outlive it.
 	class MediaRack final : private Rml::EventListener
 	{
 	public:
@@ -62,6 +69,10 @@ namespace gnubase::ui
 			std::function<void(std::function<void(const std::string& folder)>)> chooseFolder;
 			// Edit Attributes for files that the library knows.
 			std::function<void(const std::vector<MediaItem>&)> editAttributes;
+			// Show in File Explorer (reference manual p. 779): a file in the system's file manager.
+			std::function<void(const std::string& file)> reveal;
+			// Delete: deletes the files from the disk for good, after asking (reference manual p. 779).
+			std::function<void(const std::vector<MediaItem>&)> deleteFiles;
 			// Runs the task in the shell's next step (Shell::post): what an event handler changes that destroys the
 			// element handling it, such as the tiles for the page a tile's click goes to.
 			std::function<void(std::function<void()>)> later;
@@ -113,6 +124,26 @@ namespace gnubase::ui
 			std::string type;
 		};
 
+		// The value of the results list that is typed in (p. 807): its cell, and the file it belongs to by its path and
+		// the value it had when the edit began, which a rebuild of the rows keeps it with, as the row it had may be
+		// another one by then.
+		struct Edit
+		{
+			Rml::ObserverPtr<Rml::Element> cell; // the cell, which has the field as its child
+			std::string path;                    // the file's
+			std::string attribute;               // the attribute it shows
+			std::string before;                  // the value it had when the edit began
+			uint64_t number = 0;                 // which edit it is, so that what an older one left to do does nothing
+		};
+
+		// What a field of the results holds, for the rebuild of the rows that replaces it.
+		struct Typing
+		{
+			std::string text;
+			int start = 0; // where the selection begins and ends, in characters
+			int end = 0;
+		};
+
 		void ProcessEvent(Rml::Event& event) override;
 		void clicked(const Rml::Element& target, const std::string& id);
 		void changed(Rml::Event& event, const Rml::Element& target);
@@ -148,6 +179,68 @@ namespace gnubase::ui
 		void showItems(std::vector<MediaItem> items, size_t total);
 		// The rows whose names have the search field's text, for the pages that aren't the library's.
 		std::vector<MediaItem> named(std::vector<MediaItem> items) const;
+		// Whether the page lists the library's files, whose rows show the result columns (reference manual p. 778).
+		bool listsFiles() const;
+		// The media type whose columns show, or "all" for the files of every type.
+		std::string columnKey() const;
+		// The attributes that show as columns at the place the rack is at, after the name.
+		std::vector<std::string> shownColumns() const;
+		// Whether the attribute shows as a column there.
+		bool columnShown(const std::string& attribute) const;
+		// Reads the user settings ui.mediaColumns and ui.mediaSettings.
+		void loadView();
+		// Fills in the column menu with the attributes the library has, and checks the columns that show.
+		void showColumns();
+		// Checks the menu's items that show, from m_columns and m_viewSettings.
+		void checkColumns();
+		// A column of Set up Result Columns was turned on or off: ui.mediaColumns.
+		void setColumn(const std::string& attribute, bool shown);
+		// Select None, Use Defaults and All Available (p. 778): the columns of the media type shown.
+		void setColumns(const std::string& what);
+		// An item of the media browser's settings menu was turned on or off: ui.mediaSettings.
+		void setViewSetting(const std::string& name, bool on);
+		// The columns' header and the rows, from m_items, with the rows whose ids are chosen selected: those the
+		// list has selected now unless it is given.
+		void renderItems(const std::set<std::string>& selectedIds = {});
+		// The ids of the rows that the list has selected.
+		std::set<std::string> chosenIds() const;
+		// A column's title in the string table, or the name the user gave their own attribute.
+		std::string columnTitle(const std::string& attribute) const;
+		// A file's text in a column.
+		std::string cellText(const MediaItem& item, const std::string& attribute) const;
+		// The type of an attribute's values, as mediaLibrary.get lists them.
+		std::string attributeType(const std::string& name) const;
+		// Whether the user can type the attribute's value in the results list (p. 807).
+		bool editableValue(const MediaItem& item, const std::string& attribute) const;
+		// The value that the field of a cell shows: the attribute's, without the unit the column adds.
+		std::string editText(const MediaItem& item, const std::string& attribute) const;
+		// Types a value in a cell of the results (p. 807): the cell becomes a field, with its value selected.
+		void startEdit(const Rml::Element& cell, size_t row);
+		// Sends what was typed in the cell that is edited, to the file that it belongs to, or puts the value back if it
+		// isn't one the attribute takes.
+		void commitEdit();
+		// Puts the cell that is edited back as it was.
+		void cancelEdit();
+		// Runs the task in the shell's next step: sending a value and replacing the rows of the results goes after the
+		// event that the field and its rows take part in.
+		void editLater(std::function<void()> task);
+		// Sends what the field that is typed in holds, unless another edit began meanwhile, in the shell's next step.
+		void commitEditLater();
+		// Puts the value that is typed in back, unless another edit began meanwhile, in the shell's next step.
+		void cancelEditLater();
+		// What the field that is typed in holds, and where its caret and selection are; none if no field is open.
+		std::optional<Typing> typing() const;
+		// Opens the field of the value that is typed in again, on the row that the file has now, with what was typed:
+		// a rebuild of the rows sends nothing.
+		void resumeEdit(const Typing& typed);
+		// The cell that shows the attribute of the value that is typed in, in the row at index.
+		Rml::Element* editCellIn(size_t row) const;
+		// Shuffle Results: the rows in a random order (p. 779).
+		void shuffleItems();
+		// Whether the attribute is one the user defined, whose title and values are their own text.
+		bool userAttribute(const std::string& name) const;
+		// A row's name, with the file's extension unless Show File Extensions in Results List is off (p. 807).
+		std::string rowName(const MediaItem& item) const;
 		void showTiles();
 		void showPlace();
 		void showPreview();
@@ -179,7 +272,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_menu;     // the rows' menu, in the document's body
 		Rml::ObserverPtr<Rml::Element> m_tileMenu; // the favorites' menu, too
-		Rml::ObserverPtr<Rml::Element> m_wave;     // the previewer's waveform, a Waveform
+		Rml::ObserverPtr<Rml::Element> m_columnMenu;
+		Rml::ObserverPtr<Rml::Element> m_settingsMenu;
+		Rml::ObserverPtr<Rml::Element> m_wave; // the previewer's waveform, a Waveform
 		Place m_place;
 		std::vector<Place> m_back;
 		std::string m_search;
@@ -188,13 +283,23 @@ namespace gnubase::ui
 		engine::Json m_attributes = engine::Json::array(); // what a filter line can name, from mediaLibrary.get
 		std::vector<LogicalCondition> m_logical{{}};       // the logical filter's lines, at least one
 		bool m_logicalOn = false;                          // Logical, where the attribute lists don't filter
-		std::vector<MediaItem> m_items;                    // the rows
-		std::vector<MediaItem> m_favorites;                // the tiles of the Favorites page
-		MediaItem m_shownFolder;                           // whether the folder that the File Browser shows is scanned
-		std::string m_menuFolder;                          // the favorite whose menu is open
-		uint64_t m_asked = 0;       // counts the queries, so that only the last one's answer shows
-		std::string m_previewing;   // the file that plays
-		bool m_localPreview = true; // Space previews (transport.playbackToggleLocalPreview)
+		// The user setting ui.mediaColumns: by media type ("all" for every one), the attributes that show as
+		// columns there and whether each does (p. 778).
+		engine::Json m_columns = engine::Json::object();
+		engine::Json m_viewSettings = engine::Json::object(); // ui.mediaSettings
+		int m_rating = 0;                                     // the rating filter: the fewest stars (p. 781)
+		std::vector<MediaItem> m_items;                       // the rows
+		bool m_shuffle = false;                               // Shuffle Results (p. 779)
+		uint64_t m_shuffles = 0;   // how many of its orders the rack made, from a random number of its own at the start
+		Edit m_edit;               // the value of the results that is typed in (p. 807)
+		uint64_t m_edits = 0;      // how many of its edits the rack began
+		bool m_rebuilding = false; // the rows of the results are being replaced
+		std::vector<MediaItem> m_favorites; // the tiles of the Favorites page
+		MediaItem m_shownFolder;            // whether the folder that the File Browser shows is scanned
+		std::string m_menuFolder;           // the favorite whose menu is open
+		uint64_t m_asked = 0;               // counts the queries, so that only the last one's answer shows
+		std::string m_previewing;           // the file that plays
+		bool m_localPreview = true;         // Space previews (transport.playbackToggleLocalPreview)
 		bool m_loop = false;
 		bool m_autoPlay = false;
 		bool m_waitForPlay = false; // Wait for Project Play (p. 784)

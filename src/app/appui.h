@@ -265,8 +265,9 @@ namespace gnubase::app
 		// The Mackie Control's EDIT (reference manual p. 50): opens the channel settings window for the first
 		// selected track's channel, or closes the open one.
 		void toggleChannelSettings();
-		// The panner's window for a channel (reference manual p. 815), opened by a double click on a panner miniature.
-		ui::PannerPanel* openPanner(uint64_t channel);
+		// The panner's window for a channel, or one of its sends (1 to 16) or cue sends (the cue mix's slot) (reference
+		// manual p. 815), opened by a double click on a panner miniature.
+		ui::PannerPanel* openPanner(uint64_t channel, int send = 0, int cue = 0);
 		ui::Mixer* channelSettings()
 		{
 			return m_shell.find(m_channelSettings.window) != nullptr ? m_channelSettings.mixer.get() : nullptr;
@@ -542,6 +543,9 @@ namespace gnubase::app
 		// selected: the files, the values they share and the names of those they don't. The dialog reads the
 		// user's own attributes, with their types, from the library itself.
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
+		// manual p. 779), for those it selected.
+		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -1006,6 +1010,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::MediaRack> m_mediaRack;             // so too
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
+		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

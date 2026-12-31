@@ -5291,6 +5291,65 @@ TEST_CASE("a take that an exported track archive refers to is no new file, which
 	CHECK(run(client, "project.get").at("media").at(0).at("path") == first.front());
 }
 
+TEST_CASE("a take that an exchange file or a flattened new project refers to where it is stays with it (#3318)",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}, {"captureSeconds", 10}});
+	const fs::path file = dir.path() / "Song" / "Song.dawproject";
+	fs::create_directories(file.parent_path());
+	run(client, "project.save", {{"path", utf8(file)}});
+	addRecordTrack(client);
+	recordTake(client);
+	const std::vector<std::string> take = newFiles(client);
+	REQUIRE(take.size() == 1);
+	// The arranger chain that flattens to a new project spans the take.
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json step = run(client, "arranger.add", {{"position", 0}, {"end", 4800}}).at("event");
+	run(client, "arranger.setChain", {{"steps", {{{"event", step.at("id")}}}}});
+	const fs::path flattened = dir.path() / "flattened";
+	const fs::path exported = dir.path() / "Mix.exchange";
+
+	const char* const kind = GENERATE("omf", "aaf", "flatten");
+	CAPTURE(kind);
+	// Writes the export that has the media in it (embed true) or refers to them where they are, and returns the file
+	// the export made.
+	const auto write = [&](bool embed) -> std::string
+	{
+		if (std::string(kind) == "flatten")
+		{
+			const Json result = run(client, "arranger.flatten",
+				{{"destination", "newProject"}, {"folder", utf8(flattened)}, {"embedMedia", embed}});
+			return result.at("projects").at(0).at("file").get<std::string>();
+		}
+		run(client, std::string(kind) + "File.export", {{"file", utf8(exported)}, {"embedMedia", embed}});
+		return utf8(exported);
+	};
+
+	// An export that has the media in it changes nothing: the take stays a new file, which closing deletes.
+	write(true);
+	CHECK(newFiles(client) == take);
+	// One that refers to the take where it is keeps it, and closing the project without saving doesn't delete it.
+	const std::string refers = write(false);
+	CHECK(newFiles(client).empty());
+	const Json removed = run(client, "project.close", {{"deleteNewFiles", true}});
+	CHECK(removed.at("deleted").empty());
+	REQUIRE(fs::exists(fs::u8path(take.front())));
+
+	// What was written still finds the take.
+	Engine reader(gnubase::audio::makeBackends(), dir.path() / "reader");
+	Client reading(reader);
+	if (std::string(kind) == "flatten")
+		run(reading, "project.load", {{"path", refers}});
+	else
+		run(reading, std::string(kind) + "File.import", {{"file", refers}});
+	CHECK(fs::equivalent(fs::u8path(run(reading, "project.get").at("media").at(0).at("path").get<std::string>()),
+		fs::u8path(take.front())));
+}
+
 TEST_CASE("project.newFiles lists takes that were undone and dropped from the history, and a take that was recording "
 		  "during the save",
 	"[integration]")

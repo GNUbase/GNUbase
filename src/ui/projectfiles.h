@@ -96,6 +96,13 @@ namespace gnubase::ui
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer (AppUi's
 		// revealWith).
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal) { m_reveal = std::move(reveal); }
+		// Shows a file in its folder with the OS: the start screen's Show in File Explorer uses it, and the media
+		// rack's results (reference manual p. 779).
+		void reveal(const std::filesystem::path& file) const
+		{
+			if (m_reveal)
+				m_reveal(file);
+		}
 		// Opens the Project Setup dialog after creating a new project when the user setting
 		// project.runSetupOnCreateNewProject is on (AppUi's openProjectSetup).
 		void setProjectSetupOpener(std::function<void(Window&)> open) { m_openProjectSetup = std::move(open); }

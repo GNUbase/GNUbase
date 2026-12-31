@@ -707,6 +707,9 @@ namespace gnubase::engine
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
+		// The media and freeze files that the project uses, there or not (projectfiles.cpp): what deletes a file from
+		// the disk leaves them alone, so that the project doesn't lose its audio (mediaLibrary.deleteFiles).
+		std::vector<std::string> usedFilePaths() const;
 		// Opens project as the project now, without a file, clearing the undo history and announcing project.reset,
 		// as project.new does with an empty project: for a command that creates a new project out of the current
 		// one, such as the Convert Tracks dialogs' Create New Project (#169). The command that calls this marks its
@@ -750,6 +753,9 @@ namespace gnubase::engine
 		// Makes what project uses no new files (project.newFiles), as a file that refers to them where they are is
 		// saved, such as a track archive. Only on the command thread.
 		void keepUsedFiles(const Project& project);
+		// Makes these files no new files, as a file that refers to them where they are was written, such as an
+		// exchange file that exported some of the project's media. Only on the command thread.
+		void keepFiles(const std::vector<std::string>& files);
 
 	private:
 		// Makes a copy of the project what asSaved returns.

@@ -178,6 +178,10 @@
 	{
 		background-color: #c2daf6;
 	}
+	.remote-inspector-section.selected, .remote-switch.selected
+	{
+		background-color: #c2daf6;
+	}
 	listview thead td.sorted
 	{
 		color: #0969da;
@@ -1966,6 +1970,18 @@
 	{
 		background-color: #0969da;
 	}
+	.se-pitch-tilt
+	{
+		background-color: #0969da;
+	}
+	.se-pitch-range
+	{
+		background-color: #6554c0;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #17202d;
+	}
 	.se-pitch-name
 	{
 		color: #17202d;
@@ -2503,7 +2519,7 @@
 	{
 		color: #c92d42;
 	}
-	.media-list span.detail
+	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #566273;
 	}

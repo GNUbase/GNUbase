@@ -756,6 +756,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".arranger-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         # The quick control slot QC Learn Mode assigns (docs/features/quick-controls.md)
         (".inspector-row.quick-control.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
+        # The control of the cell that the Remote Control Editor's Learn mode assigns to
+        # (docs/features/remote-control-editor.md)
+        (".remote-inspector-section.selected, .remote-switch.selected",
+         {"background-color": mix(c["surface"], c["accent"], .25)}),
         ("listview thead td.sorted", {"color": c["accent"]}),
         ("listview thead td .sort-arrow", {"decorator": skin("dropdown-arrow")}),
         # The line under a table's header and above its footer: the shared style sheet gives them their hairline width
@@ -1418,6 +1422,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".se-pitch-resize", {"background-color": c["accent2"]}),
         (".se-pitch-split", {"background-color": c["text"]}),
         (".se-pitch-glue", {"background-color": c["accent"]}),
+        (".se-pitch-tilt", {"background-color": c["accent"]}),
+        (".se-pitch-range", {"background-color": c["accent2"]}),
+        (".se-pitch-anchor", {"background-color": c["text"]}),
         (".se-pitch-name", {"color": c["text"]}),
         (".se-pitch-curve", {"color": c["accent2"], "stroke-color": c["accent2"],
                              "stroke-width": f"{widths['focus']}dp"}),
@@ -1605,9 +1612,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector .midi-divider.at .midi-divider-line", {"background-color": c["accent"]}),
         # The pool's message line (docs/features/pool.md): why a pool command failed stands out
         (".pool-message.error", {"color": c["danger"]}),
-        # The media rack (docs/features/media-rack.md): lengths, tempos and vendors dimmed, folders that the library
-        # scans in the accent color, and errors
-        (".media-list span.detail", {"color": c["textMuted"]}),
+        # The media rack (docs/features/media-rack.md): lengths, tempos, vendors and column values dimmed, the columns'
+        # titles with them, folders that the library scans in the accent color, and errors
+        (".media-list span.detail, .media-list span.col, .media-columns", {"color": c["textMuted"]}),
         (".media-list listitem.folder.scanned span.name", {"color": c["accent"]}),
         (".media-message.error", {"color": c["danger"]}),
         # The previewer's selection range over the waveform (reference manual p. 785), like the tools' one

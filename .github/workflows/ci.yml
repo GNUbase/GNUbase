@@ -7,20 +7,35 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Pull requests take turns in five lanes, by the last digit of the run's number: the next run of a lane starts when the
-# one before is done, so that a pull request's checks finish together instead of all pull requests waiting for each
-# other's jobs. GitHub runs about 40 jobs at once for this account; a pull request's run uses about 5 of them on average
-# and a push's to main about 12 (Dec 2026). To change the number of lanes, change the digits below.
+# Pull requests take turns in seven lanes: the next run of a lane starts when the one before is done, so that a pull
+# request's checks finish together instead of all pull requests waiting for each other's jobs. GitHub runs about 40 jobs
+# at once for this account; a pull request's run uses about 5 of them on average and a push's to main about 12 (Dec 2026).
+# The last digits of the run's number give the lane, as expressions can't calculate: 0 to 6 a lane each, and the numbers
+# that end with 7, 8 or 9 in turn, so that every lane gets as many runs as the others.
 # A lane keeps the runs that wait in it, which GitHub allows only without cancel-in-progress, so keyword-scan.yml
 # cancels the runs of a pull request's older commits. Of the pushes to main, only the newest one waits.
 concurrency:
   group: >-
     ${{ github.event_name != 'pull_request' && format('ci-{0}', github.ref)
-    || (endsWith(github.run_number, '0') || endsWith(github.run_number, '5')) && 'ci-pull-requests-1'
-    || (endsWith(github.run_number, '1') || endsWith(github.run_number, '6')) && 'ci-pull-requests-2'
-    || (endsWith(github.run_number, '2') || endsWith(github.run_number, '7')) && 'ci-pull-requests-3'
-    || (endsWith(github.run_number, '3') || endsWith(github.run_number, '8')) && 'ci-pull-requests-4'
-    || 'ci-pull-requests-5' }}
+    || (endsWith(github.run_number, '0') || endsWith(github.run_number, '07') || endsWith(github.run_number, '28')
+    || endsWith(github.run_number, '49') || endsWith(github.run_number, '77') || endsWith(github.run_number, '98'))
+    && 'ci-pull-requests-1'
+    || (endsWith(github.run_number, '1') || endsWith(github.run_number, '08') || endsWith(github.run_number, '29')
+    || endsWith(github.run_number, '57') || endsWith(github.run_number, '78') || endsWith(github.run_number, '99'))
+    && 'ci-pull-requests-2'
+    || (endsWith(github.run_number, '2') || endsWith(github.run_number, '09') || endsWith(github.run_number, '37')
+    || endsWith(github.run_number, '58') || endsWith(github.run_number, '79'))
+    && 'ci-pull-requests-3'
+    || (endsWith(github.run_number, '3') || endsWith(github.run_number, '17') || endsWith(github.run_number, '38')
+    || endsWith(github.run_number, '59') || endsWith(github.run_number, '87'))
+    && 'ci-pull-requests-4'
+    || (endsWith(github.run_number, '4') || endsWith(github.run_number, '18') || endsWith(github.run_number, '39')
+    || endsWith(github.run_number, '67') || endsWith(github.run_number, '88'))
+    && 'ci-pull-requests-5'
+    || (endsWith(github.run_number, '5') || endsWith(github.run_number, '19') || endsWith(github.run_number, '47')
+    || endsWith(github.run_number, '68') || endsWith(github.run_number, '89'))
+    && 'ci-pull-requests-6'
+    || 'ci-pull-requests-7' }}
   cancel-in-progress: false
   queue: ${{ github.event_name == 'pull_request' && 'max' || 'single' }}
 

@@ -696,6 +696,7 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	for (const char* channel : {"monitor", "phones", "external", "talkback"})
 		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
 	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	app.call("controlRoom.savePreset", {{"name", "My Monitors"}});
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");

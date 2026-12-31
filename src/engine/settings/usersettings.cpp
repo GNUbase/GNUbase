@@ -869,6 +869,12 @@ namespace gnubase::engine::settings
 					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
 					"of the control room channel's monitors.",
 					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPresets",
+					"The user's own control room presets, by name (controlRoom.savePreset): each the monitors, "
+					"phones, external inputs and talkbacks of the control room with their names, formats, device "
+					"ports, input gains, phases and downmix presets, and the state of Exclusive Device Ports for "
+					"Monitor Channels that it brings back (reference manual pp. 40, 521, 528-530).",
+					Json{{"type", "object"}}, Json::object()},
 				{"audio.controlRoomShowVolume",
 					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
 					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
@@ -921,6 +927,11 @@ namespace gnubase::engine::settings
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",
+					externalInstrumentsSchema(), Json::object()},
+				{"audio.externalInstrumentFavorites",
+					"The favorites of the external instruments (reference manual pp. 50-51), by the instrument's name: "
+					"settings as in audio.externalInstruments, which externalInstrument.saveFavorite keeps and "
+					"externalInstrument.applyFavorite sets up again.",
 					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
@@ -1988,6 +1999,26 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaColumns",
+					"The columns of the media browser's results (reference manual p. 778), by media type (audio, midi "
+					"and so on), or all for every type: for each, the attributes that show as columns and whether "
+					"each does. The name has a column always, and what a set leaves out has its default: the length "
+					"and the tempo.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
+					Json::object()},
+				{"ui.mediaSettings",
+					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
+					"whether the results show the files' name extensions; allowEditing, whether the user can change "
+					"the attributes of a file there. What it leaves out has its default, which shows them and doesn't "
+					"let the results list edit.",
+					Json{{"type", "object"},
+						{"properties",
+							Json{{"allowEditing", Json{{"type", "boolean"}}},
+								{"showExtensions", Json{{"type", "boolean"}}}}},
+						{"additionalProperties", false}},
+					Json::object()},
 				{"ui.mediaPreview",
 					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
 					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
