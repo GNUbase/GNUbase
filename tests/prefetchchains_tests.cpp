@@ -344,6 +344,11 @@ namespace
 			++restarts;
 		}
 
+		std::array<float, 16> published{};
+		size_t count = 0;
+		int restarts = 0;
+
+	private:
 		struct Entry
 		{
 			uint64_t frame = 0;
@@ -352,9 +357,6 @@ namespace
 		std::vector<Entry> m_entries;
 		uint64_t m_head = 0;
 		uint64_t m_tail = 0;
-		std::array<float, 16> published{};
-		size_t count = 0;
-		int restarts = 0;
 	};
 
 	// A processor whose channels play a constant amplitude, measured by a LevelMeter that a sink publishes into.
@@ -365,14 +367,14 @@ namespace
 
 		void process(const ProcessContext& context) noexcept override
 		{
-			const float amplitude = context.transport.playing ? m_amplitude.load(std::memory_order_relaxed) : 0.0f;
+			const float level = context.transport.playing ? amplitude.load(std::memory_order_relaxed) : 0.0f;
 			for (int c = 0; c < context.channels; ++c)
 				for (uint32_t i = 0; i < context.frames; ++i)
-					context.audio[c][i] = amplitude;
+					context.audio[c][i] = level;
 			m_meter->process(context.audio, context.channels, context.frames, g_rate, context.meters);
 		}
 
-		std::atomic<float> m_amplitude{0.1f};
+		std::atomic<float> amplitude{0.1f};
 
 	private:
 		std::shared_ptr<LevelMeter> m_meter;
@@ -434,44 +436,44 @@ namespace
 	{
 		explicit MeteredChain(int rmsMilliseconds = 10)
 		{
-			m_meter->setRms(rmsMilliseconds, false);
-			m_signal = std::make_shared<MeteredSignal>(m_meter);
-			m_sink = std::make_shared<LevelMeterSink>(m_meter, 16);
+			meter->setRms(rmsMilliseconds, false);
+			signal = std::make_shared<MeteredSignal>(meter);
+			sink = std::make_shared<LevelMeterSink>(meter, 16);
 			const auto link = std::make_shared<PrefetchChain>(2, g_capacity);
 			GraphDesc desc;
 			desc.nodes.push_back({NodeKind::OutputBus, 1, ChannelFormat::Stereo, nullptr});
-			desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, m_signal});
+			desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, signal});
 			desc.audio.push_back({1, 0});
-			desc.stream = m_stream;
+			desc.stream = stream;
 			PrefetchChainDesc chain;
 			chain.nodes = {1};
 			chain.chain = link;
-			chain.meters = m_sink;
+			chain.meters = sink;
 			desc.chains.push_back(chain);
-			m_graph = std::make_unique<CompiledGraph>(desc, g_rate, g_frames);
-			m_stream->setLead(4 * g_frames);
+			graph = std::make_unique<CompiledGraph>(desc, g_rate, g_frames);
+			stream->setLead(4 * g_frames);
 		}
 
 		void play(int64_t position, uint32_t frames = g_frames, bool playing = true)
 		{
-			TransportSegment segment{0, frames, position};
+			const TransportSegment segment{0, frames, position};
 			TransportBlock transport;
 			transport.playing = playing;
 			transport.position = position;
 			transport.segments = playing ? &segment : nullptr;
 			transport.segmentCount = playing ? 1 : 0;
 			const gnubase::rt::ScopedRealtimeContext realtime;
-			m_stream->begin(*m_graph, transport, frames, g_rate);
-			m_graph->process(frames, transport);
-			m_stream->end(
-				*m_graph, frames, transport, playing ? position + frames : position, playing ? int64_t{1} << 40 : 0);
+			stream->begin(*graph, transport, frames, g_rate);
+			graph->process(frames, transport);
+			stream->end(
+				*graph, frames, transport, playing ? position + frames : position, playing ? int64_t{1} << 40 : 0);
 		}
 
-		std::shared_ptr<LevelMeter> m_meter = std::make_shared<LevelMeter>();
-		std::shared_ptr<MeteredSignal> m_signal;
-		std::shared_ptr<LevelMeterSink> m_sink;
-		std::shared_ptr<PrefetchStream> m_stream = std::make_shared<PrefetchStream>();
-		std::unique_ptr<CompiledGraph> m_graph;
+		std::shared_ptr<LevelMeter> meter = std::make_shared<LevelMeter>();
+		std::shared_ptr<MeteredSignal> signal;
+		std::shared_ptr<LevelMeterSink> sink;
+		std::shared_ptr<PrefetchStream> stream = std::make_shared<PrefetchStream>();
+		std::unique_ptr<CompiledGraph> graph;
 	};
 }
 
@@ -590,36 +592,36 @@ TEST_CASE("a chain publishes its meters through blocks of uneven length and one 
 TEST_CASE("a meter's reset while a chain runs ahead keeps the maxima of the blocks that play after it", "[unit]")
 {
 	MeteredChain chain;
-	chain.m_signal->m_amplitude.store(0.8f);
+	chain.signal->amplitude.store(0.8f);
 	chain.play(0);
-	LevelReading reading = chain.m_meter->read();
+	LevelReading reading = chain.meter->read();
 	REQUIRE(reading.channels == 2);
 	CHECK(reading.peakMax[0] == Approx(0.8f).margin(0.01f));
 	CHECK(reading.rmsMax[0] == Approx(0.8f).margin(0.02f));
 
 	// Quiet blocks for longer than the RMS window, so only the maxima remember the loud block.
-	chain.m_signal->m_amplitude.store(0.2f);
+	chain.signal->amplitude.store(0.2f);
 	int64_t position = g_frames;
 	for (int block = 0; block < 10; ++block)
 	{
 		chain.play(position);
 		position += g_frames;
 	}
-	work(*chain.m_stream, 4);
-	chain.m_meter->reset();
-	CHECK(chain.m_meter->read().peakMax[0] == 0.0f);
-	CHECK(chain.m_meter->read().rmsMax[0] == 0.0f);
+	work(*chain.stream, 4);
+	(*chain.meter).reset();
+	CHECK(chain.meter->read().peakMax[0] == 0.0f);
+	CHECK(chain.meter->read().rmsMax[0] == 0.0f);
 
 	for (int block = 1; block <= 4; ++block)
 	{
 		chain.play(position);
 		position += g_frames;
-		reading = chain.m_meter->read();
+		reading = chain.meter->read();
 		CHECK(reading.peakMax[0] == Approx(0.2f).margin(0.01f));
 		CHECK(reading.rmsMax[0] == Approx(0.2f).margin(0.02f));
 		if (block == 1)
 		{
-			const LevelReading frame = chain.m_meter->readFrame();
+			const LevelReading frame = chain.meter->readFrame();
 			CHECK(frame.peak[0] == Approx(0.2f).margin(0.01f));
 		}
 	}
@@ -628,30 +630,30 @@ TEST_CASE("a meter's reset while a chain runs ahead keeps the maxima of the bloc
 TEST_CASE("a stop starts the meters' windows over and drops what only ran ahead", "[unit]")
 {
 	MeteredChain chain;
-	chain.m_signal->m_amplitude.store(0.1f);
+	chain.signal->amplitude.store(0.1f);
 	chain.play(0);
-	CHECK(chain.m_meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
+	CHECK(chain.meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
 
-	chain.m_signal->m_amplitude.store(0.9f);
-	work(*chain.m_stream, 4);
-	chain.m_signal->m_amplitude.store(0.1f);
+	chain.signal->amplitude.store(0.9f);
+	work(*chain.stream, 4);
+	chain.signal->amplitude.store(0.1f);
 	int64_t position = 64;
-	const int restarts = chain.m_sink->restarts;
+	const int restarts = chain.sink->restarts;
 	chain.play(position, g_frames, false); // stopped: the chain restarts in this block
-	CHECK(chain.m_sink->restarts == restarts + 1);
-	CHECK(chain.m_meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
-	CHECK(chain.m_meter->read().rmsMax[0] == Approx(0.1f).margin(0.02f));
+	CHECK(chain.sink->restarts == restarts + 1);
+	CHECK(chain.meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
+	CHECK(chain.meter->read().rmsMax[0] == Approx(0.1f).margin(0.02f));
 
 	chain.play(position);
 	position += g_frames;
-	CHECK(chain.m_meter->read().rms[0] < 0.2f);
-	CHECK(chain.m_meter->read().rms[0] > 0.02f);
+	CHECK(chain.meter->read().rms[0] < 0.2f);
+	CHECK(chain.meter->read().rms[0] > 0.02f);
 	for (int block = 0; block < 74; ++block)
 	{
 		chain.play(position);
 		position += g_frames;
 	}
-	const LevelReading reading = chain.m_meter->read();
+	const LevelReading reading = chain.meter->read();
 	CHECK(reading.peak[0] == Approx(0.1f).margin(0.01f));
 	CHECK(reading.peakMax[0] == Approx(0.1f).margin(0.01f));
 	CHECK(reading.rmsMax[0] == Approx(0.1f).margin(0.02f));
