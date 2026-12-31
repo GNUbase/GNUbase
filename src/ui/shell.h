@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -189,7 +190,9 @@ namespace gnubase::ui
 		void postQuietly(std::function<void()> task);
 
 		// Handles the events that arrive within timeout (all that are waiting, without timeout), then updates and
-		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler.
+		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler. While
+		// the OS has the events, e.g. with a menu of the macOS menu bar open, the step doesn't return, but goes on with
+		// the posted work, the tasks and the drawing (WindowSystem::onWaiting).
 		void step(std::optional<std::chrono::milliseconds> timeout);
 
 		// Steps until the shell quits, sleeping while no window needs drawing. Returns the exit code, 0.
@@ -318,6 +321,13 @@ namespace gnubase::ui
 		};
 
 		void handle(const WindowEvent& event);
+		// The next event from the window system, with what failed in frame while it waited thrown here.
+		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout);
+		// What a step does after the events: runs posted work and the tasks that are due, then updates and draws every
+		// window that needs it. begin is when the frame began, for its times.
+		void work(Clock::time_point begin);
+		// A step's work while its window system waits in an event loop of the OS's own (WindowSystem::onWaiting).
+		void frame();
 		// Puts the window last in m_focusOrder, the most recently focused.
 		void focus(WindowId id);
 		// Hands a drag that left the window to the window system, if onDragOut's handler wants that.
@@ -342,6 +352,7 @@ namespace gnubase::ui
 		std::function<std::string(const std::string& own, bool main)> m_composeTitle;
 		bool m_running = true;
 		bool m_stepping = false;
+		std::exception_ptr m_frameFailed; // what frame threw, for the step around it
 		struct OpenFileDialog
 		{
 			FileDialog dialog;

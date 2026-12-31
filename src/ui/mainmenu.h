@@ -63,7 +63,8 @@ namespace gnubase::ui
 		// application menu, with the id g_applicationMenu, then a menu for each of the menu bar's titles.
 		std::vector<SystemMenuBar::Menu> systemMenus() const;
 		// The items of one of those menus, updated: what they show, and as their choose a click on the item, handed to
-		// later (Shell::post). They are all disabled while a modal document has the focus, as key commands are.
+		// later (Shell::post), or on the one that took the item's place if its menu was built again since. They are all
+		// disabled while a modal document has the focus, as key commands are, and do nothing if one got it since.
 		// Preferences and Quit are in the application menu only.
 		std::vector<SystemMenuItem> systemItems(
 			const std::string& menu, const std::function<void(std::function<void()>)>& later);
@@ -93,8 +94,9 @@ namespace gnubase::ui
 		// The focus zone they run in there: the focused element's, or while a menu or the menu bar has the focus, the
 		// zone of the element that had it before. Null without a zone.
 		Rml::Element* barZone(const Window& window) const;
-		// The OS's menu bar's item for a menu item of the document, without its submenu.
-		SystemMenuItem systemItem(Rml::Element& element, const std::function<void(std::function<void()>)>& later) const;
+		// The OS's menu bar's item for an item of the document's menu, without its submenu.
+		SystemMenuItem systemItem(
+			Rml::Element& menu, Rml::Element& element, const std::function<void(std::function<void()>)>& later) const;
 		std::vector<SystemMenuItem> systemItems(
 			Rml::Element& menu, const std::function<void(std::function<void()>)>& later) const;
 

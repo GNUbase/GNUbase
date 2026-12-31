@@ -17,6 +17,7 @@
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtin.h"
+#include "engine/processors/builtinplugin.h"
 #include "platform/files.h"
 
 #include <algorithm>
@@ -64,6 +65,15 @@ namespace gnubase::engine
 			bool first = false; // plugin.compare: the slot has no banks yet
 			plugins::SlotInstances::PendingSave saved;
 			plugins::SlotInstances::PendingLoad loaded;
+		};
+
+		class NullHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
 		};
 
 		// Stands for the settings clipboard among the slots that jobs take turns with; no object has this id.
@@ -459,20 +469,22 @@ namespace gnubase::engine
 			{
 				if (channel.format == ChannelFormat::None)
 					continue;
-				const auto add = [&routes, sourceId = id](const char* type, size_t index, bool enabled)
+				const auto add = [&routes, sourceId = id](const char* type, uint32_t input, size_t index, bool enabled)
 				{
-					routes.push_back(
-						{{"type", type}, {"input", 0}, {"channel", sourceId}, {"index", index}, {"enabled", enabled}});
+					routes.push_back({{"type", type}, {"input", input}, {"channel", sourceId}, {"index", index},
+						{"enabled", enabled}});
 				};
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
 				if (channel.output == slot)
-					add("output", 0, (channel.directRouting.actives & 1u) != 0);
+					add("output", inputs[0], 0, (channel.directRouting.actives & 1u) != 0);
 				for (size_t i = 0; i < channel.directRouting.destinations.size(); ++i)
 					if (channel.directRouting.destinations[i] == slot)
-						add("directRoute", i + 1, (channel.directRouting.actives & (1u << (i + 1))) != 0);
+						add("directRoute", inputs[i + 1], i + 1,
+							(channel.directRouting.actives & (1u << (i + 1))) != 0);
 				for (size_t i = 0; i < channel.sends.size(); ++i)
 					if (const Send& send = channel.sends[i]; send.destination == slot)
 					{
-						add("send", i, send.on);
+						add("send", send.sideChainInput, i, send.on);
 						routes.back().update({{"level", send.level}, {"preFader", send.preFader}});
 					}
 			}
@@ -509,8 +521,11 @@ namespace gnubase::engine
 				else
 				{
 					require(!isBus(project, slot.channel), "a slot on a bus can't split its output");
-					const ObjectId left = split.at("left").get<ObjectId>();
-					const ObjectId right = split.at("right").get<ObjectId>();
+					require(split.contains("left") || split.contains("right"), "split needs left, right or both");
+					require(slot.splitLeft != 0 || (split.contains("left") && split.contains("right")),
+						"slot " + std::to_string(slot.id) + "'s output isn't split: give both left and right");
+					const ObjectId left = split.value("left", slot.splitLeft);
+					const ObjectId right = split.value("right", slot.splitRight);
 					requireSplitDestination(project, left, slot.channel);
 					requireSplitDestination(project, right, slot.channel);
 					slot.splitLeft = left;
@@ -1352,7 +1367,8 @@ namespace gnubase::engine
 				"mono channels its left and right side are routed to, each through a channel-mapped connection into "
 				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
 				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
-				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
+				"the same channel, which then carries their sum. While it is set, left or right alone changes that "
+				"side and keeps the other. The destinations must be mono channels with audio, "
 				"and routing to them must not close a loop; a slot on a bus has no split. split null turns it "
 				"off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
@@ -1373,7 +1389,7 @@ namespace gnubase::engine
 						{"linked", {{"type", "boolean"}}},
 						{"split",
 							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
-								{"required", {"left", "right"}}, {"additionalProperties", false}}},
+								{"additionalProperties", false}}},
 						{"sideChain", sideChainSchema}, {"sideChainEnabled", booleanSchema}},
 					{"slot"}),
 				slotResult, false},
@@ -1387,6 +1403,7 @@ namespace gnubase::engine
 		add(engine,
 			{"plugin.get", 1, "One slot. " + slotText, objectSchema({{"slot", idSchema}}, {"slot"}), slotResult, true},
 			with(getPlugin));
+		registerNoteExpressionCommands(engine);
 
 		add(engine,
 			{"instrument.setSideChain", 1,
@@ -1434,7 +1451,8 @@ namespace gnubase::engine
 				"Describes the side-chain routing of an insert or hosted instrument (use its channel id as slot). "
 				"Inputs are in side-chain order and empty while the plugin isn't loaded. Routes include every "
 				"configured source, output, direct route and send, with zero-based input and source or routing index. "
-				"Output, direct route and send connections go to input 0; output is direct routing slot 0. "
+				"Output is direct routing slot 0; channel.set's outputSideChainInput gives an output's input, and "
+				"sideChainInput the input of a direct route or a send. "
 				"The enabled field gives the plugin's side-chain switch, or whether any route is configured when "
 				"no explicit switch was saved. Each route also has its own enabled state, independent of the switch.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),
@@ -2674,6 +2692,67 @@ namespace gnubase::engine
 		registerSlotEditorCommands(engine);
 	}
 
+	void ProjectModel::registerNoteExpressionCommands(Engine& engine)
+	{
+		const Json idSchema = {{"type", "integer"}};
+		add(engine,
+			{"plugin.noteExpressions", 1,
+				"The note expressions a slot's plugin lists for a note input port and channel (docs/plugin-api.md, "
+				"NoteExpressions): its own, with their names and ranges (#1516), and the common ones it names. Each "
+				"has id, type (the name a note's expression points use: a common expression's name, or plugin<id> for "
+				"the plugin's own), name, shortName, unit, minimum, maximum, default, stepCount and the flags bipolar, "
+				"oneShot and absolute. port (0) and channel (0-15) name the note input port and MIDI channel, both 0 "
+				"by "
+				"default. Empty for a plugin that lists none, without the NoteExpressions extension or while its "
+				"plugin isn't made. A hosted instrument's slot has its channel's id (#73), a built-in instrument its "
+				"id. Broken entries the plugin reports are left out, as the proxy leaves them out.",
+				objectSchema({{"slot", idSchema}, {"port", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}},
+								 {"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}}},
+					{"slot"}),
+				objectSchema(
+					{{"expressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}}, {"expressions"}),
+				true},
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId id = parameters.at("slot").get<ObjectId>();
+				const auto port = static_cast<uint32_t>(parameters.value("port", 0));
+				const auto channel = static_cast<uint32_t>(parameters.value("channel", 0));
+				std::string plugin;
+				if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				{
+					plugin = slot->second.plugin;
+				}
+				else
+				{
+					const auto found = project.channels.find(id);
+					require(found != project.channels.end() && !found->second.instrument.empty(),
+						"no slot " + std::to_string(id));
+					plugin = found->second.instrument;
+				}
+				std::vector<plugin::NoteExpressionInfo> list;
+				const processors::BuiltinInfo* info = processors::findBuiltin(plugin);
+				if (info == nullptr)
+					info = processors::findBuiltinPlugin(plugin);
+				if (info != nullptr)
+				{
+					NullHost host;
+					processors::BuiltinPlugin instrument(*info, host, 2);
+					if (instrument.init())
+						if (auto* expressions = plugin::extension<plugin::NoteExpressions>(instrument))
+							list = expressions->noteExpressions(port, channel);
+				}
+				else if (m_slotNoteExpressions)
+				{
+					list = m_slotNoteExpressions(id, plugin, port, channel);
+				}
+				Json expressions = Json::array();
+				for (const plugin::NoteExpressionInfo& each : list)
+					expressions.push_back(noteExpressionJson(each));
+				return Json{{"expressions", std::move(expressions)}};
+			});
+	}
+
 	void ProjectModel::registerSlotEditorCommands(Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
@@ -2970,10 +3049,9 @@ namespace gnubase::engine
 				"job, whose result has the slot, the path, and the picture's width and height in the editor's pixels. "
 				"The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id (#73). Its "
 				"editor must be open and shown in a frame window of its host process, not floating "
-				"(plugin.openEditor), which GNUbase has on Windows; the picture shows the plugin's own part of the "
-				"window, also while other windows cover it or no monitor shows it. The job fails without such an "
-				"editor and where the file can't be written. Over MCP, the tool plugin_editorScreenshot returns the "
-				"picture itself.",
+				"(plugin.openEditor); the picture shows the plugin's own part of the window, also while other windows "
+				"cover it or no monitor shows it. The job fails without such an editor and where the file can't be "
+				"written. Over MCP, the tool plugin_editorScreenshot returns the picture itself.",
 				objectSchema({{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
 				jobResult, false},
 			[this, &engine, takeTurn](CommandContext& context)

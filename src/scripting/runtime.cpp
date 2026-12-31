@@ -449,10 +449,13 @@ namespace gnubase::scripting
 
 	std::optional<std::string> Runtime::runFile(const std::filesystem::path& file, int environment)
 	{
-		std::ifstream in(file, std::ios::binary);
-		if (!in)
-			return "can't open " + file.u8string();
-		std::string code{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+		std::string code;
+		{
+			std::ifstream in(file, std::ios::binary);
+			if (!in)
+				return "can't open " + file.u8string();
+			code.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		} // close the file before it runs, so that an edit can rewrite it while it waits
 		if (!code.empty() && code.front() == '#')
 			code.insert(0, "--");                                 // keeps the line numbers
 		return execute(code, "@" + file.u8string(), environment); // a long path keeps its end in messages

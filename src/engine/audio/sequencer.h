@@ -206,7 +206,7 @@ namespace gnubase::engine
 	{
 		int64_t position = 0;
 		double value = 0.0;
-		plugin::NoteExpression type = plugin::NoteExpression::Volume;
+		uint32_t type = plugin::expressionId(plugin::NoteExpression::Volume);
 		bool own = false;
 	};
 
@@ -268,6 +268,9 @@ namespace gnubase::engine
 		// channel, for a note's own expression its pitch, and expression) and then position, and the runs of a kind.
 		std::vector<ChasedExpression> chasedExpressions;
 		std::vector<ChaseLane> expressionLanes;
+		// The number of distinct expression types in the lanes, at least 1: the stride between the expression lanes of
+		// one output, channel and pitch (#1516).
+		uint32_t expressionTypeCount = 1;
 		midi::Modifiers modifiers; // for the notes played into the track (input); notes has them applied
 		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies.
 		std::shared_ptr<processors::InputTransformerProcessor> inputTransformer;

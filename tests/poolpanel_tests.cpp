@@ -2,10 +2,12 @@
 // The pool panel (#93, docs/features/pool.md) in the app's project window, driven with ui::Automation as MCP's UI
 // tools drive it. The OS's file and folder dialogs are left out, since tests can't answer them; tests/pool_tests.cpp
 // checks the engine's pool commands.
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/poolpanel.h"
+#include "ui/pseudolocale.h"
 #include "ui/stringtable.h"
 #include "ui/tracklist.h"
 #include "uiapp.h"
@@ -125,6 +127,30 @@ namespace
 	size_t options(test::UiApp& app, const std::string& selector)
 	{
 		return test::selectOptions(app, selector).size();
+	}
+
+	// Shows a subtree of the automation's DOM as a user sees it: menus are in the document while they are closed too.
+	void reveal(Json& node)
+	{
+		if (!node.is_object())
+			return;
+		if (node.contains("visible"))
+			node["visible"] = true;
+		if (const auto children = node.find("children"); children != node.end())
+			for (Json& child : *children)
+				reveal(child);
+	}
+
+	// The element and everything below it come from the string table (#52): no plain English words and no unknown
+	// ids, in visible text, tooltips and drop-down options, except what is marked data-i18n-user.
+	void audit(test::UiApp& app, const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		Json shown = found.at(0);
+		reveal(shown);
+		INFO(selector << ": " << shown.dump());
+		CHECK(test::translatedTree(shown));
 	}
 
 	void openPool(test::UiApp& app, size_t rowCount)
@@ -1701,4 +1727,42 @@ TEST_CASE("a double click on a pool clip opens the first event that plays it in 
 	doubleClick(kick, "span.used");
 	REQUIRE(app.waitUntil([&app] { return app.call("sampleEditor.get").at("open") == true; }));
 	CHECK(app.call("sampleEditor.get").at("event") == first);
+}
+
+TEST_CASE("the pool panel takes its text from the string table", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700}, true);
+	const auto pseudo = [](const char* text) { return ui::pseudoLocalize(text); };
+	app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	// A file that isn't there, whose Status column says so.
+	const Json absent = app.call("media.add",
+		{{"path", (dir.path() / "gone.wav").u8string()}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 480}});
+	const uint64_t gone =
+		app.call("clip.add", {{"media", absent.at("media").at("id")}}).at("clip").at("id").get<uint64_t>();
+	openPool(app, 3); // the Trash is left out while nothing is in it
+	const std::string k = "c" + std::to_string(kick);
+	const std::string g = "c" + std::to_string(gone);
+
+	// The toolbar with its buttons, the line below it, the header of the columns and the rows: a folder's name, and a
+	// clip's name, its Used and Status columns and its Info line, whose numbers stay as they are.
+	audit(app, ".pool-toolbar");
+	audit(app, ".pool-status");
+	audit(app, "#pool-info");
+	audit(app, ".pool-header");
+	audit(app, "#pool");
+	CHECK(elements(app, "#pool-new-folder").at(0).value("text", "") == pseudo("New Folder"));
+	CHECK(elements(app, "#pool-remove-unused").at(0).value("text", "") == pseudo("Remove Unused Media"));
+	CHECK(elements(app, "#pool-conform").at(0).value("text", "") == pseudo("Conform Files"));
+	CHECK(elements(app, ".pool-header span.used").at(0).value("text", "") == pseudo("Used"));
+	CHECK(elements(app, ".pool-header span.path").at(0).value("text", "") == pseudo("Path"));
+	CHECK(cell(app, k, "status") == pseudo("External"));
+	CHECK(cell(app, g, "status") == pseudo("Missing"));
+	// The View/Attributes menu, whose items are the columns.
+	click(app, "#pool-attributes");
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#pool-attributes-menu").at(0).at("visible") == true; }));
+	audit(app, "#pool-attributes-menu");
+	CHECK(
+		elements(app, "#pool-attributes-menu menuitem[pool-column=key]").at(0).value("text", "") == pseudo("Root Key"));
 }

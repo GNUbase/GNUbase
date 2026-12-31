@@ -23,7 +23,9 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
+#include <iomanip>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -634,6 +636,20 @@ namespace gnubase::ui
 		  m_autoSaveFailed(
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
+		  m_recordingFailed(binding.on("recording.failed",
+			  [this](const engine::Event& event) { recordingProblem(event.data.at("reason").get<std::string>()); })),
+		  m_recordingLost(binding.on("recording.inputLost",
+			  [this](const engine::Event& event)
+			  {
+				  if (event.data.at("frames").get<uint64_t>() > 0)
+				  {
+					  std::ostringstream seconds;
+					  seconds << std::fixed << std::setprecision(3) << event.data.at("seconds").get<double>();
+					  recordingProblem(m_strings.text("files.audioInputLost", {{"seconds", seconds.str()}}));
+				  }
+				  if (const auto events = event.data.at("midiEvents").get<uint64_t>(); events > 0)
+					  recordingProblem(m_strings.plural("files.midiInputLost", events));
+			  })),
 		  m_previewChanged(binding.on("project.previewChanged",
 			  [this](const engine::Event& event)
 			  {
@@ -1080,14 +1096,25 @@ namespace gnubase::ui
 				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* caption = dialog->GetElementById("template-name-label"))
 					caption->SetInnerRML(Rml::StringUtilities::EncodeRml(label));
 				if (Rml::Element* attributes = dialog->GetElementById("template-attributes"))
 					attributes->SetClass("hidden", true); // only Save as Template has them
+				const auto setHelp = [this, dialog](const char* id, const char* key)
+				{
+					if (Rml::Element* element = dialog->GetElementById(id))
+						element->SetAttribute("help", m_strings.text(key));
+				};
+				dialog->SetAttribute("help", m_strings.text("help.dialog.rename"));
+				setHelp("save-template-cancel", "help.dialog.rename.cancel");
+				setHelp("save-template-ok", "help.dialog.rename.ok");
 				if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("template-name")))
 				{
+					field->SetAttribute("title", label);
+					field->SetAttribute("help", m_strings.text("help.dialog.rename.name"));
 					field->SetValue(name);
 					field->Focus();
 					field->Select(); // typing replaces the name
@@ -1121,6 +1148,7 @@ namespace gnubase::ui
 				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
+				dialog->SetTitle(title);
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
 					titlebar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
 				if (Rml::Element* text = dialog->GetElementById("delete-template-message"))
@@ -2267,6 +2295,51 @@ namespace gnubase::ui
 			});
 	}
 
+	void ProjectFiles::recordingProblem(const std::string& message)
+	{
+		const auto show = [this](Rml::Element* dialog)
+		{
+			if (Rml::Element* text = dialog != nullptr ? dialog->GetElementById("project-error-message") : nullptr)
+				text->SetInnerRML(Rml::StringUtilities::EncodeRml(m_recordingProblems));
+		};
+		const Window* main = mainWindow();
+		if (main == nullptr)
+			return;
+		const bool first = m_recordingProblems.empty();
+		m_recordingProblems += (first ? "" : "\n") + message;
+		if (!first)
+		{
+			show(m_recordingNotice.get()); // or it is still to open
+			return;
+		}
+		const auto read = [this]
+		{
+			m_recordingProblems.clear();
+			for (const std::function<void()>& next : std::exchange(m_afterRecordingNotice, {}))
+				next();
+		};
+		// The dialog that asked may still be closing.
+		m_shell.post(
+			[this, window = main->id(), show, read]
+			{
+				openDialog(
+					window, g_errorDialog,
+					[this, show, read](Rml::ElementDocument* dialog)
+					{
+						if (dialog == nullptr)
+						{
+							read();
+							return;
+						}
+						m_recordingNotice = dialog->GetObserverPtr();
+						if (Rml::Element* heading = dialog->GetElementById("project-error-title"))
+							heading->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("notices.recording")));
+						show(dialog);
+					},
+					[read](Rml::ElementDocument&, const std::string&) { read(); });
+			});
+	}
+
 	void ProjectFiles::openError(
 		WindowId window, const std::string& error, bool autoSave, uint64_t failure, std::function<void()> then)
 	{
@@ -2399,13 +2472,47 @@ namespace gnubase::ui
 		Window& window, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
 	{
 		endTyping(m_shell); // a note being typed is a change too
-		const uint64_t question = ++m_questions;
+		m_binding.send("recording.finish", Json::object(),
+			[this, question = ++m_questions, id = window.id(), action = std::move(action), asked = std::move(asked)](
+				const engine::Result& recording)
+			{
+				if (!recording.ok())
+				{
+					// Lock Record: the user stops or unlocks it first. The project stays open.
+					if (asked)
+						asked(nullptr);
+					m_shell.raise(id);
+					showError(id,
+						recording.error.find("locked") != std::string::npos ? m_strings.text("files.recordingLocked")
+																			: recording.error);
+					return;
+				}
+				if (!recording.value.at("finished").get<bool>())
+					recordingProblem(m_strings.text("files.recordingUnfinished"));
+				const auto ask = [this, question, id, action, asked] { askUnsaved(question, id, action, asked); };
+				if (m_recordingProblems.empty())
+					ask();
+				else
+					m_afterRecordingNotice.emplace_back(ask);
+			});
+	}
+
+	void ProjectFiles::askUnsaved(
+		uint64_t question, WindowId id, std::function<void()> action, std::function<void(Rml::ElementDocument*)> asked)
+	{
 		m_binding.send("project.revision", Json::object(),
-			[this, question, id = window.id(), action = std::move(action), asked = std::move(asked)](
-				const engine::Result& result)
+			[this, question, id, action = std::move(action), asked = std::move(asked)](const engine::Result& result)
 			{
 				if (!result.ok() || !result.value.at("modified").get<bool>())
 				{
+					if (!m_recordingProblems.empty())
+					{
+						// recording.add, which ran after recording.finish, refused a take, such as a locked track's:
+						// the user reads that before the action closes the project, which is asked about again then.
+						m_afterRecordingNotice.emplace_back(
+							[this, question, id, action, asked] { askUnsaved(question, id, action, asked); });
+						return;
+					}
 					if (asked)
 						asked(nullptr);
 					action();
@@ -2529,8 +2636,12 @@ namespace gnubase::ui
 			return;
 		m_signalQuitting = true;
 		endTyping(m_shell);
-		m_binding.send("project.autoSave", Json::object(),
-			[this](const engine::Result&) { m_shell.post([this] { m_shell.quit(); }); });
+		m_binding.send("recording.finish", {{"confirmed", true}},
+			[this](const engine::Result&)
+			{
+				m_binding.send("project.autoSave", Json::object(),
+					[this](const engine::Result&) { m_shell.post([this] { m_shell.quit(); }); });
+			});
 	}
 
 	void ProjectFiles::open(Window& window)

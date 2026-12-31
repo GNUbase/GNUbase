@@ -1,0 +1,144 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Add MIDI Controller Surface dialog (#193, docs/features/controller-surfaces.md, reference manual pp.
+     1020, 1024-1026): app::AppUi opens it from the MIDI Remote tab's overview and from the MIDI Remote Manager. Its
+     Lua offers the present MIDI input and output ports and creates the surface as a script with
+     controllerSurface.create, then asks app::AppUi to open it in the MIDI Controller Surface Editor. -->
+<rml>
+<head>
+	<title>Add MIDI Controller Surface</title>
+	<style>
+		dialog
+		{
+			width: 420dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			flex: 0 0 110dp;
+		}
+
+		.row input, .row select
+		{
+			flex: 1;
+		}
+
+		#add-surface-error
+		{
+			flex: 1;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		AddMidiSurface = {}
+		local dialog = AddMidiSurface
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]',
+				{["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function tr(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local function fillPorts(document, id, input)
+			local select = document:GetElementById(id)
+			if select == nil then
+				return
+			end
+			local rml = '<option value="">' .. escape(tr("addMidiSurface.none")) .. "</option>"
+			local ports = gnubase.midi.ports().ports or {}
+			for _, port in ipairs(ports) do
+				if port.input == input and port.present then
+					local key = port.backend .. (input and "/in/" or "/out/") .. port.id
+					rml = rml .. '<option value="' .. escape(key) .. '" data-i18n-user="">' ..
+						escape(port.name) .. "</option>"
+				end
+			end
+			select.inner_rml = rml
+		end
+
+		function dialog.load(document)
+			dialog.document = document
+			fillPorts(document, "add-surface-input", true)
+			fillPorts(document, "add-surface-output", false)
+			document:GetElementById("add-surface-vendor"):Focus()
+		end
+
+		function dialog.create(document)
+			local value = function(id)
+				return tostring(document:GetElementById(id):GetAttribute("value") or "")
+			end
+			local parameters = {vendor = value("add-surface-vendor"), model = value("add-surface-model"),
+				creator = value("add-surface-creator")}
+			if value("add-surface-input") ~= "" then
+				parameters.input = value("add-surface-input")
+			end
+			if value("add-surface-output") ~= "" then
+				parameters.output = value("add-surface-output")
+			end
+			local ok, result = pcall(gnubase.controllerSurface.create, parameters)
+			if not ok then
+				document:GetElementById("add-surface-error").inner_rml = escape(tostring(result))
+				return
+			end
+			document:Close()
+			gnubase.ui.midiRemoteEditSurface{surface = result.surface}
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.addMidiSurface" onload="AddMidiSurface.load(document)"
+	data-i18n-document-title="addMidiSurface.title">
+	<dialog id="add-midi-controller-surface-dialog">
+		<div class="dialog-titlebar" data-i18n="addMidiSurface.title"/>
+		<div class="row" data-i18n-help="help.addMidiSurface.field">
+			<label for="add-surface-vendor" data-i18n="addMidiSurface.vendor"/>
+			<input type="text" class="text" id="add-surface-vendor" autofocus="autofocus" data-i18n-help="help.addMidiSurface.field"/>
+		</div>
+		<div class="row" data-i18n-help="help.addMidiSurface.field">
+			<label for="add-surface-model" data-i18n="addMidiSurface.model"/>
+			<input type="text" class="text" id="add-surface-model" data-i18n-help="help.addMidiSurface.field"/>
+		</div>
+		<div class="row" data-i18n-help="help.addMidiSurface.field">
+			<label for="add-surface-creator" data-i18n="addMidiSurface.creator"/>
+			<input type="text" class="text" id="add-surface-creator" data-i18n-help="help.addMidiSurface.field"/>
+		</div>
+		<div class="row" data-i18n-help="help.addMidiSurface.ports">
+			<label for="add-surface-input" data-i18n="addMidiSurface.inputPort"/>
+			<select id="add-surface-input" data-i18n-help="help.addMidiSurface.ports"/>
+		</div>
+		<div class="row" data-i18n-help="help.addMidiSurface.ports">
+			<label for="add-surface-output" data-i18n="addMidiSurface.outputPort"/>
+			<select id="add-surface-output" data-i18n-help="help.addMidiSurface.ports"/>
+		</div>
+		<div class="row buttons">
+			<div id="add-surface-error" data-i18n-user=""/>
+			<button id="add-surface-import" onclick="gnubase.ui.midiRemoteImportScript{}"
+				data-i18n="addMidiSurface.importScript" data-i18n-help="help.addMidiSurface.import"/>
+			<button id="add-surface-cancel" result="cancel" data-i18n="addMidiSurface.overview"
+				data-i18n-help="help.addMidiSurface.overview"/>
+			<button id="add-surface-create" class="primary" onclick="AddMidiSurface.create(document)"
+				data-i18n="addMidiSurface.create" data-i18n-help="help.addMidiSurface.create"/>
+		</div>
+	</dialog>
+</body>
+</rml>

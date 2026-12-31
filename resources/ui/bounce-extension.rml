@@ -38,8 +38,8 @@
 		<div class="dialog-titlebar" data-i18n="extension.bounceTitle"/>
 		<div class="message" data-i18n="extension.bounceQuestion"/>
 		<div class="row buttons">
-			<button result="no" data-i18n="extension.bounceNo"/>
-			<button class="primary" result="yes" data-i18n="extension.bounceYes"/>
+			<button result="no" data-i18n="extension.bounceNo" data-i18n-help="help.dialog.bounceExtension.no"/>
+			<button class="primary" result="yes" data-i18n="extension.bounceYes" data-i18n-help="help.dialog.bounceExtension.yes"/>
 		</div>
 	</dialog>
 </body>

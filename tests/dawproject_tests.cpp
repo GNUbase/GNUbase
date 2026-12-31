@@ -624,6 +624,35 @@ TEST_CASE("a save fails on a media file that the file system can't say is there"
 }
 #endif
 
+#ifdef __linux__
+// Only on Linux, where a file that takes all writes but can't be flushed to the disk is at hand.
+TEST_CASE("a save that can't be flushed to the disk fails and keeps the old file", "[integration]")
+{
+	namespace fs = std::filesystem;
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const std::string file = utf8(dir.path() / "song.dawproject");
+	run(client, "project.save", {{"path", file}});
+	const auto read = [&file]
+	{
+		std::ifstream in(fs::u8path(file), std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const std::string earlier = read();
+	REQUIRE(!earlier.empty());
+	run(client, "tempo.add", {{"position", 3840}, {"bpm", 90.0}});
+	fs::create_symlink("/dev/null", fs::u8path(file + ".saving")); // the save writes into it, but fsync refuses it
+	const Result failed = client.call("project.save", Json::object());
+	CHECK(!failed.ok());
+	CHECK_THAT(failed.error, ContainsSubstring("song.dawproject"));
+	CHECK(!fs::is_symlink(fs::u8path(file)));
+	CHECK(read() == earlier);
+	CHECK(!fs::is_symlink(fs::u8path(file + ".saving")));
+	CHECK(run(client, "project.revision").at("modified") == true);
+}
+#endif
+
 TEST_CASE("projects saved on two threads at the same time both load", "[integration]")
 {
 	// Backup jobs save beside each other and beside a save. Unless built with MINIZ_NO_TIME, miniz stamps ZIP entries

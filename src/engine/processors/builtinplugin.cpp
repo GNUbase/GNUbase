@@ -174,6 +174,8 @@ namespace gnubase::engine::processors
 			return static_cast<plugin::AudioPortsActivation*>(this);
 		if (id == plugin::KeySwitches::extensionId() && !keySwitches().empty())
 			return static_cast<plugin::KeySwitches*>(this);
+		if (id == plugin::NoteExpressions::extensionId() && !noteExpressions(0, 0).empty())
+			return static_cast<plugin::NoteExpressions*>(this);
 		if (id == plugin::Presets::extensionId() && !builtinPrograms(m_info.id).empty())
 			return static_cast<plugin::Presets*>(this);
 		return plugin::provide<plugin::AudioPorts, plugin::Params, plugin::State, plugin::Latency, plugin::Tail>(
@@ -390,6 +392,28 @@ namespace gnubase::engine::processors
 		if (m_info.id == "testSynth")
 			return {{"Sustain", 0}, {"Staccato", 1}};
 		return {};
+	}
+
+	std::vector<plugin::NoteExpressionInfo> BuiltinPlugin::noteExpressions(uint32_t /*port*/, uint32_t /*channel*/)
+	{
+		if (m_info.id != "testSynth")
+			return {};
+		plugin::NoteExpressionInfo pressure;
+		pressure.id = plugin::expressionId(plugin::NoteExpression::Pressure);
+		pressure.name = "Pressure";
+		pressure.shortName = "Press";
+		pressure.minValue = 0.0;
+		pressure.maxValue = 1.0;
+		pressure.defaultValue = 0.0;
+		plugin::NoteExpressionInfo own;
+		own.id = plugin::g_firstPluginExpression;
+		own.name = "Own";
+		own.shortName = "Own";
+		own.minValue = -2.0;
+		own.maxValue = 2.0;
+		own.defaultValue = 0.0;
+		own.flags = plugin::NoteExpressionInfo::Bipolar;
+		return {pressure, own};
 	}
 
 	std::vector<plugin::PresetInfo> BuiltinPlugin::presets()

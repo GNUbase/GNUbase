@@ -240,6 +240,10 @@ TEST_CASE("the instrument rack context menu adds a rack instrument in either win
 	CHECK(elements(app, "#instrument-menu-add-rack", window)[0].at("text") == "Add Rack Instrument");
 	click(app, "#instrument-menu-add-rack", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#add-rack-instrument-dialog", window).size() == 1; }));
+	const Json midiTrack = elements(app, "#rack-create-midi", window);
+	REQUIRE(midiTrack.size() == 1);
+	CHECK(midiTrack[0].at("attributes").value("help", "") ==
+		"Adds a MIDI track that plays the rack instrument, with its output routed to the instrument.");
 	click(app, "#add-rack-instrument-dialog button[result=cancel]", window);
 	CHECK(app.call("project.get").at("tracks").empty());
 }

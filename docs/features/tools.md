@@ -75,6 +75,8 @@ project or undo.
   `ui.zoomToolHorizontalOnly` is on (Zoom Tool Standard Mode: Horizontal Zooming Only, pp. 101, 1602; default on, on
   the Preferences dialog's Editing - Zoom page). Off, it zooms the track heights too, so that the tracks it spans fill
   the lanes' height, scrolled to its top, in one step of the zoom history. The display follows `settings.changed`.
+  The audio part editor's Zoom tool follows the same setting for its lanes
+  ([audio-part-editor.md](audio-part-editor.md)).
 
 ## Tool modifiers
 

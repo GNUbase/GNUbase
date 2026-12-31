@@ -1425,7 +1425,7 @@ namespace gnubase::ui
 					continue;
 				std::string value;
 				if (field == "destination")
-					value = std::to_string(send.at(field).get<uint64_t>());
+					value = routeChoice(send);
 				else if (field == "level")
 					value = widgets::format(send.at(field).get<float>());
 				else
@@ -1458,14 +1458,23 @@ namespace gnubase::ui
 	void Inspector::setSend(uint64_t channel, int number, const std::string& field, const Json& value, int gesture)
 	{
 		std::string shown;
+		Json change = {{field, value}};
 		if (field == "destination")
-			shown = std::to_string(value.get<uint64_t>());
+		{
+			shown = value.get<std::string>();
+			change = routeFields(shown);
+		}
 		else if (field == "level")
+		{
 			shown = widgets::format(value.get<float>());
+		}
 		else
+		{
 			shown = value.get<bool>() ? "1" : "0";
+		}
+		change["send"] = number;
 		const Json step = {{"command", "channel.set"},
-			{"parameters", {{"channel", channel}, {"sends", {{{"send", number}, {field, value}}}}}}};
+			{"parameters", {{"channel", channel}, {"sends", Json::array({std::move(change)})}}}};
 		sendControlStep(gesture, stepKey(m_stepOwner, channel, "send-" + std::to_string(number) + "-" + field), shown,
 			m_strings.text("undo.changeSend"), Json::array({step}));
 	}
@@ -1491,7 +1500,7 @@ namespace gnubase::ui
 				m_stale = true;
 				return;
 			}
-			value = std::stoull(selected);
+			value = selected; // an outputChoices value
 		}
 		else if (field == "level")
 		{
@@ -2412,7 +2421,7 @@ namespace gnubase::ui
 			if (Rml::Element* output = element("select[control=output]"))
 			{
 				Options choices = outputChoices(*m_project, type, id, m_strings);
-				std::string value = channel->at("output").dump();
+				std::string value = outputChoice(*channel);
 				if (type == "midi")
 				{
 					const std::string port = channel->value("midiPort", std::string());
@@ -3230,8 +3239,21 @@ namespace gnubase::ui
 		}
 		m_quickRenaming = renaming;
 		if (!renaming.empty())
-			if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("preset.renameDialogTitle")));
+		{
+			const std::string title = m_strings.text("preset.renameDialogTitle");
+			dialog->SetTitle(title);
+			if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
+				bar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
+			const auto setHelp = [this, dialog](const char* id, const char* key)
+			{
+				if (Rml::Element* element = dialog->GetElementById(id))
+					element->SetAttribute("help", m_strings.text(key));
+			};
+			dialog->SetAttribute("help", m_strings.text("help.dialog.renamePreset"));
+			setHelp("quick-control-preset-name", "help.dialog.renamePreset.name");
+			setHelp("quick-control-preset-cancel", "help.dialog.renamePreset.cancel");
+			setHelp("quick-control-preset-ok", "help.dialog.renamePreset.ok");
+		}
 		if (auto* field =
 				dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("quick-control-preset-name")))
 		{
@@ -4640,7 +4662,9 @@ namespace gnubase::ui
 		}
 		else if (name == "output")
 		{
-			value = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
+			if (outputChoice(m_channel) != picked)
+				sendChannelChoice(outputRoute(picked));
+			return;
 		}
 		else if (name == "device" || name == "instrument")
 		{

@@ -399,6 +399,11 @@ namespace gnubase::engine::midi
 		return find(deviceParameters(device, node), "name", name);
 	}
 
+	const Json* devicePanel(const Json& device, const std::string& name)
+	{
+		return find(listOf(device, "panels"), "name", name);
+	}
+
 	Json resolvedPanel(const Json& device, Json panel)
 	{
 		for (Json& control : panel.at("controls"))

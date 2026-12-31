@@ -51,6 +51,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   files keep what the project's file, a project file in the project folder or an auto save in its `Auto Saves` refers to
   (`filesReferredBy`). The deletion also keeps what those in the folder that the freeze file belongs to refer to, such
   as the original's after Save As into another folder.
+- **A failed save keeps the old file.** The project is written into `<file>.saving` next to it, flushed to the disk and
+  only then renamed over the file (`files::replaceDurably`, which `files::writeAtomically` uses too), so that a power
+  loss or a system crash leaves the old project or the new one (#3287). If writing, closing or flushing fails, as on a
+  full disk or a network drive, the save fails and the project stays modified. Tempo track files and ADM exports are
+  replaced the same way. Mixdowns and the export queue flush all of their files before they replace the first, and a
+  video export flushes each file before it replaces the old one.
 - **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
   locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
   into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a
@@ -129,9 +135,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   save runs, and the files that a job wrote before a save and brings in after it are all listed. A file that such a step
   uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
   save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
-  whose name a new file may take), one that a template saved since refers to, or one outside those folders, such as a
-  render into a chosen folder. The engine keeps the list in memory, from each save and open. A project without a file
-  has new files if it was made in a project folder.
+  whose name a new file may take), one that a template or a track archive (`track.export` with
+  `copyMedia` false) saved since refers to, or one outside those folders, such as a render into a chosen folder. The
+  engine keeps the list in memory, from each save and open. A project without a file has new files if it was made in a
+  project folder.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. With `deleteNewFiles`, and `files` for those the
   user saw, it deletes the project's new files, as `project.revert` does. It stops a playing project preview and the test
@@ -190,9 +197,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
   look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
   and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
-  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed on
-  the way to the main mix ([external-hardware.md](external-hardware.md)), as a mixdown is. It is not an undo step but
-  counts as a change, as the project file changes.
+  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed or
+  an active external instrument on the way to the main mix, which only a mixdown plays
+  ([external-hardware.md](external-hardware.md)). It is not an undo step but counts as a change, as the project file
+  changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
@@ -302,6 +310,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   couldn't be deleted show in an error, and Open, New Project or Quit goes on once it is closed.
 - **Load warnings.** Whichever client opens a project or a template, the warnings of `project.reset` show in the main window in the
   dialog `load-warnings.rml`, and those of a project given on the command line as the UI starts (`project.location`).
+- **While recording** (#3289). Whatever asks about unsaved changes ends a running recording first and waits for its takes
+  (`recording.finish`, [recording.md](recording.md)), so that the question is about them too; after Cancel the project is
+  open with the take, and the transport stands. With Lock Record on, an error says that recording is locked, and nothing
+  closes. If the recording failed or lost input, the message about it is read first, and one that couldn't be ended in
+  time says that its files stay in the record folder. A signal ends the recording too, locked or not, so that the auto
+  save has the take.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
@@ -503,7 +517,8 @@ window it was asked in went, and of a device name where it can be a file, not on
 each through file dialogs, Open and Revert with the unsaved changes dialog, Save asking for a file after Open of an auto
 save and proposing the project file it was made of, quitting through the main window's close button and the OS's quit
 request with and without unsaved changes, a signal (SIGINT and SIGTERM) quitting without the question after auto saving
-unsaved changes and without touching the project file, SDL's close and quit requests for the last window and more
+unsaved changes and without touching the project file, all of these and Close Project during a recording, also a locked,
+a failed and a lossy one, SDL's close and quit requests for the last window and more
 requests while the question is open asking one question (the same document stays open) that Cancel and Discard answer, a
 question asked in a panel's own window that closes with it leaving the next quit request to ask again, the start
 screen's buttons and double clicks, creating a project in the folder a dialog chose or in the default location and Save

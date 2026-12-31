@@ -16,6 +16,7 @@
 #include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 #include "plugin/events.h"
+#include "plugin/extensions.h"
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -272,16 +274,17 @@ namespace gnubase::engine
 		double panLeft = -1.0;
 		double panRight = 1.0;
 		StereoPanner panner = StereoPanner::Balance;
-		bool linkPan = false;      // follows the channel's pan values instead of this send's
-		SurroundPan surround = {}; // its surround panner, when its destination is wider than stereo
+		bool linkPan = false;        // follows the channel's pan values instead of this send's
+		SurroundPan surround = {};   // its surround panner, when its destination is wider than stereo
+		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs, when its destination is one (#74)
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
 		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan,
-				   a.surround) ==
+				   a.surround, a.sideChainInput) ==
 			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan,
-				b.surround);
+				b.surround, b.sideChainInput);
 	}
 
 	// An audio channel has this many sends: the reference has eight (reference manual p. 542), GNUbase sixteen (#1864).
@@ -333,11 +336,15 @@ namespace gnubase::engine
 		std::array<ObjectId, g_maxDirectRoutes - 1> destinations = {};
 		uint8_t actives = 1;
 		bool summing = false;
+		// Per slot, the first one's for Channel::output: which of the plugin's side-chain inputs it plays into, 0 for
+		// the first, when its destination is one (#74), else 0.
+		std::array<uint32_t, g_maxDirectRoutes> sideChainInputs = {};
 	};
 
 	inline bool operator==(const DirectRouting& a, const DirectRouting& b)
 	{
-		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing;
+		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing &&
+			a.sideChainInputs == b.sideChainInputs;
 	}
 
 	inline bool operator!=(const DirectRouting& a, const DirectRouting& b)
@@ -363,13 +370,44 @@ namespace gnubase::engine
 		bool operator!=(const DrumPad& other) const { return !(*this == other); }
 	};
 
+	// A note's expression type: a common expression or MIDI kind (below g_pointExpressionCount, named by
+	// g_pointExpressionNames), or a plugin's own expression, id from plugin::g_firstPluginExpression on, named
+	// "plugin<id>" (#1516). Values of a plugin's own expression are in the plugin's unit, which only the plugin knows.
+	inline constexpr size_t g_pointExpressionCount =
+		static_cast<size_t>(plugin::expressionId(plugin::NoteExpression::MidiControlLast)) + 1;
+
+	constexpr bool isKnownExpression(uint32_t type)
+	{
+		return type < g_pointExpressionCount;
+	}
+
+	constexpr bool isPluginExpression(uint32_t type)
+	{
+		return type >= plugin::g_firstPluginExpression;
+	}
+
+	constexpr bool isValidExpression(uint32_t type)
+	{
+		return isKnownExpression(type) || isPluginExpression(type);
+	}
+
+	// The name a note's expression point has in JSON and project files: a known expression's name, or "plugin<id>".
+	std::string expressionTypeName(uint32_t type);
+	// The type a name denotes, or none for one that is no expression's name or plugin id.
+	std::optional<uint32_t> expressionFromName(std::string_view name);
+
 	// The range of an expression's values in its unit: volume a linear gain 0-4, tuning semitones from -120 to 120,
-	// the others 0-1.
+	// the others 0-1. A plugin's own expressions have only the range the plugin reports.
+	constexpr std::pair<double, double> expressionRange(uint32_t type)
+	{
+		if (type == plugin::expressionId(plugin::NoteExpression::Tuning))
+			return {-120.0, 120.0};
+		return {0.0, type == plugin::expressionId(plugin::NoteExpression::Volume) ? 4.0 : 1.0};
+	}
+
 	constexpr std::pair<double, double> expressionRange(plugin::NoteExpression type)
 	{
-		if (type == plugin::NoteExpression::Tuning)
-			return {-120.0, 120.0};
-		return {0.0, type == plugin::NoteExpression::Volume ? 4.0 : 1.0};
+		return expressionRange(plugin::expressionId(type));
 	}
 
 	// A MIDI or instrument track's input assignment of an expression (#1513, reference manual p. 1301): the MIDI
@@ -676,6 +714,14 @@ namespace gnubase::engine
 	{
 		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
 		std::map<int, std::string> names; // by key, 0-127
+	};
+
+	// The note expressions a plugin instrument lists (NoteExpressions), as it reported them (plugin.parameters): its
+	// own, with their names and ranges (#1516). Not part of the project file or undo.
+	struct InstrumentNoteExpressions
+	{
+		std::string plugin; // whose they are
+		std::vector<plugin::NoteExpressionInfo> expressions;
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -1178,13 +1224,14 @@ namespace gnubase::engine
 	// A note's release velocity unless it has one of its own: MIDI 1.0's 64, the center.
 	inline constexpr uint16_t g_defaultReleaseVelocity = 0x8000;
 
-	// A point of a note's per-note expression (#176): the value of one of the plugin API's common expressions from its
-	// position on, in ticks from the note's start, so that it moves with the note. Values are in the expression's
-	// unit: volume a linear gain 0-4, pan 0-1 (0.5 the center), tuning semitones from -120 to 120, the others 0-1.
-	// MIDI kinds also use this storage: controller, bend and pressure values are normalized to 0-1.
+	// A point of a note's per-note expression (#176): the value of one of the plugin API's common expressions or the
+	// plugin's own from its position on, in ticks from the note's start, so that it moves with the note. Values are
+	// in the expression's unit: volume a linear gain 0-4, pan 0-1 (0.5 the center), tuning semitones from -120 to
+	// 120, the others 0-1. MIDI kinds also use this storage: controller, bend and pressure values are normalized to
+	// 0-1. A plugin's own expression has its id from plugin::g_firstPluginExpression on (#1516).
 	struct ExpressionPoint
 	{
-		plugin::NoteExpression type = plugin::NoteExpression::Volume;
+		uint32_t type = plugin::expressionId(plugin::NoteExpression::Volume);
 		time::Ticks position = 0;
 		double value = 0.0;
 
@@ -1196,22 +1243,24 @@ namespace gnubase::engine
 
 	// What a note plays of an expression that it has no point of at its start: unity gain, the center, no tuning and
 	// no pressure, and brightness at the center, MPE's initial values of the last three, which playback sends before
-	// a note that doesn't start with its own (#176). Vibrato and expression have none: the plugin decides.
+	// a note that doesn't start with its own (#176). Vibrato, expression and a plugin's own expressions have none:
+	// the plugin decides.
+	constexpr std::optional<double> defaultExpression(uint32_t type)
+	{
+		if (type == plugin::expressionId(plugin::NoteExpression::Volume))
+			return 1.0;
+		if (type == plugin::expressionId(plugin::NoteExpression::Pan) ||
+			type == plugin::expressionId(plugin::NoteExpression::Brightness))
+			return 0.5;
+		if (type == plugin::expressionId(plugin::NoteExpression::Tuning) ||
+			type == plugin::expressionId(plugin::NoteExpression::Pressure))
+			return 0.0;
+		return std::nullopt;
+	}
+
 	constexpr std::optional<double> defaultExpression(plugin::NoteExpression type)
 	{
-		switch (type)
-		{
-		case plugin::NoteExpression::Volume:
-			return 1.0;
-		case plugin::NoteExpression::Pan:
-		case plugin::NoteExpression::Brightness:
-			return 0.5;
-		case plugin::NoteExpression::Tuning:
-		case plugin::NoteExpression::Pressure:
-			return 0.0;
-		default:
-			return std::nullopt;
-		}
+		return defaultExpression(plugin::expressionId(type));
 	}
 
 	// The expressions' names, by plugin::NoteExpression.
@@ -1220,7 +1269,7 @@ namespace gnubase::engine
 
 	// Every kind a note can carry, including MIDI messages in their normalized 0-1 range (#2207). The common
 	// expressions above remain the input setup and editor list until their MIDI expression support lands.
-	inline constexpr std::array<const char*, 138> g_pointExpressionNames = {g_expressionNames.at(0),
+	inline constexpr std::array<const char*, g_pointExpressionCount> g_pointExpressionNames = {g_expressionNames.at(0),
 		g_expressionNames.at(1), g_expressionNames.at(2), g_expressionNames.at(3), g_expressionNames.at(4),
 		g_expressionNames.at(5), g_expressionNames.at(6), "pitchBend", "aftertouch", "polyPressure", "cc0", "cc1",
 		"cc2", "cc3", "cc4", "cc5", "cc6", "cc7", "cc8", "cc9", "cc10", "cc11", "cc12", "cc13", "cc14", "cc15", "cc16",
@@ -1233,6 +1282,14 @@ namespace gnubase::engine
 		"cc101", "cc102", "cc103", "cc104", "cc105", "cc106", "cc107", "cc108", "cc109", "cc110", "cc111", "cc112",
 		"cc113", "cc114", "cc115", "cc116", "cc117", "cc118", "cc119", "cc120", "cc121", "cc122", "cc123", "cc124",
 		"cc125", "cc126", "cc127"};
+
+	// Whether two plugin note expressions describe the same expression with the same range and flags.
+	inline bool sameNoteExpression(const plugin::NoteExpressionInfo& a, const plugin::NoteExpressionInfo& b)
+	{
+		return a.id == b.id && a.name == b.name && a.shortName == b.shortName && a.unit == b.unit &&
+			a.minValue == b.minValue && a.maxValue == b.maxValue && a.defaultValue == b.defaultValue &&
+			a.stepCount == b.stepCount && a.flags == b.flags;
+	}
 
 	// The lyrics a note carries (#1860): one syllable, as it is typed and as a MIDI file's lyric event has it, with
 	// language and pronunciation for a vocal synthesis instrument. text is the syllable without its hyphen; hyphen
@@ -2852,6 +2909,10 @@ namespace gnubase::engine
 		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
 		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
 		uint64_t noteNamesRevision = 0;
+		// The note expressions the plugin instruments list, by their channel's id (plugin.parameters), with the
+		// revision that counts their changes. Not part of the file or undo.
+		std::map<ObjectId, InstrumentNoteExpressions> instrumentNoteExpressions;
+		uint64_t noteExpressionsRevision = 0;
 		// The names of the plugin instruments by their ids, as a file has them, for those that aren't installed here
 		// (#2933); a channel has only the id. Not part of undo.
 		std::map<std::string, std::string> instrumentNames;
@@ -3161,8 +3222,7 @@ namespace gnubase::engine
 
 	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
 	// a channel's insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. An output
-	// bus's slots take SideChainSource only. ponytail: the
-	// plugin's first side-chain input; the others take SideChainSource only, until a route names its input.
+	// bus's slots take SideChainSource only. The route's side-chain input says which of the plugin's inputs it is.
 	bool isSideChainDestination(const Project& project, ObjectId destination);
 
 	// Whether a channel's sends can go to an object: isSendDestination or isSideChainDestination.
@@ -3188,6 +3248,7 @@ namespace gnubase::engine
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
+	// Two side-chain inputs of a plugin are two destinations.
 	struct DirectRoutingRepeat
 	{
 		size_t slot = 0;

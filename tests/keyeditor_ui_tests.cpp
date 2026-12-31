@@ -2,6 +2,7 @@
 // The key editor in the app (#127, docs/features/key-editor.md), driven with ui::Automation as MCP's UI tools drive
 // it: the note display and its keyboard, every tool, the transpose palette, the info line, step and MIDI input and the
 // inspector's Chord Editing section. tests/keyeditor_tests.cpp checks the engine's side.
+#include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
@@ -14,6 +15,10 @@
 #include "ui/rmlui.h"
 #include "ui/tracklist.h"
 #include "uiapp.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -3578,6 +3583,116 @@ TEST_CASE("Show Note Expression Data shows the notes' expression over them", "[u
 	f.click(of(".key-input[setting=showExpression]"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).empty(); }));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the expression editor lists a plugin instrument's own expressions with their names and ranges", "[ui]")
+{
+	Fixture f({1200, 800}, "instrument");
+	f.app.engine().setRenderPluginFactory(
+		[](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	f.app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	f.app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const Json project = f.app.call("project.get");
+	const Json& tracks = project.at("tracks");
+	const auto track =
+		std::find_if(tracks.begin(), tracks.end(), [&](const Json& each) { return each.at("id") == f.track; });
+	REQUIRE(track != tracks.end());
+	const uint64_t channel = track->at("channel").get<uint64_t>();
+	f.app.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	// The instrument lists its own expression with its name and range.
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json view = f.view();
+			const Json& expressions = view.value("noteExpressions", Json::array());
+			return !expressions.empty() && expressions.at(0).at("type") == "plugin65536" &&
+				expressions.at(0).at("name") == "Own" && expressions.at(0).at("minimum") == -2.0 &&
+				expressions.at(0).at("maximum") == 2.0;
+		},
+		std::chrono::seconds(30)));
+
+	const std::vector<uint64_t> ids = f.add({{0, 60, 2 * g_quarter}});
+	const auto point = [](const char* type, int64_t position, double value)
+	{ return Json{{"type", type}, {"position", position}, {"value", value}}; };
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"id", ids[0]},
+					{"expressions",
+						Json::array({point("plugin65536", 0, 1.0), point("plugin65536", g_quarter, -1.0)})}}})}});
+	f.settle();
+
+	// Show Note Expression Data draws its lines over the note in the plugin's range: -2 to 2.
+	f.click(of(".key-input[setting=showExpression]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=showExpression]", "checked"); }));
+	const std::string steps = noteSelector(ids[0]) + " .key-expression-step";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).size() == 2; }));
+	const Json noteBox = f.box(noteSelector(ids[0]));
+	const auto near = [](const Json& value, double expected)
+	{ return std::abs(value.get<double>() - expected) <= 2.0; };
+	const Json shown = f.elements(steps);
+	CHECK(
+		near(shown.at(0).at("box").at("y"), noteBox.at("y").get<double>() + (noteBox.at("height").get<double>() / 4)));
+	CHECK(near(
+		shown.at(1).at("box").at("y"), noteBox.at("y").get<double>() + (3 * noteBox.at("height").get<double>() / 4)));
+	f.click(of(".key-input[setting=showExpression]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(steps).empty(); }));
+
+	// Parameter Selection lists it with the plugin's name and edits it.
+	f.click(of(".key-input[setting=expressionDoubleClick]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-input[setting=expressionDoubleClick]", "checked"); }));
+	f.click(of(noteSelector(ids[0])), 2);
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	f.click(of(".key-expression-type"));
+	const std::string item = "#key-expression-menu > menuitem[expression-type=plugin65536]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(item).size() == 1; }));
+	CHECK(f.elements(item).at(0).at("text") == "Own");
+	CHECK(f.elements(item).at(0).at("attributes").contains("data-i18n-user"));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65536"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "Own"; }));
+	CHECK(f.elements(".key-expression-type").at(0).at("attributes").contains("data-i18n-user"));
+
+	// An edited plugin expression that the instrument doesn't list and no selected note has is listed and checked.
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65537"}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65537"; }));
+	const std::string unlisted = "#key-expression-menu > menuitem[expression-type=plugin65537]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(unlisted).size() == 1; }));
+	CHECK(f.elements(unlisted).at(0).at("text") == "plugin65537");
+	CHECK(f.elements(unlisted).at(0).at("attributes").contains("data-i18n-user"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(unlisted, "checked"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "plugin65537"; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65536"}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65536"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "Own"; }));
+
+	// The draw tool maps the area's height onto the plugin's range: a quarter from the top is 1.
+	const auto area = [&f](double x, double y)
+	{
+		const Json box = f.box(".key-expression-area");
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(box.at("x").get<double>() + (x * box.at("width").get<double>()))),
+				static_cast<int>(std::lround(box.at("y").get<double>() + (y * box.at("height").get<double>())))}};
+	};
+	f.tool("draw");
+	f.click(area(0.75, 0.25));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-area .key-expression-step").size() == 3; }));
+	const Json points = f.note(ids[0]).at("expressions");
+	REQUIRE(points.size() == 3);
+	CHECK(points.at(2).at("type") == "plugin65536");
+	CHECK(std::abs(points.at(2).at("position").get<double>() - (3 * g_quarter / 2.0)) <= g_sixteenth / 2.0);
+	CHECK(std::abs(points.at(2).at("value").get<double>() - 1.0) <= 0.05);
+}
+#endif
 
 TEST_CASE(
 	"a double click opens the note expression editor, where the draw tool draws points and the erase tool deletes "

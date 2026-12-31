@@ -386,9 +386,9 @@ no editor is displayed in the lower zone.
   controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
   [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
   `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
-  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the other; the lists
-  are disabled while the split is off and offer the project's mono tracks except the slot's own channel and the ones
-  whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
+  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` with its side alone, which keeps the
+  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own
+  channel and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
   Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and

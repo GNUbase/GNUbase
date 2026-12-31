@@ -40,11 +40,11 @@
 		<div class="row" data-i18n="tracks.removeQuestion"/>
 		<div class="row">
 			<label for="remove-tracks-dont-warn" data-i18n="tracks.dontWarn"/>
-			<input type="checkbox" id="remove-tracks-dont-warn"/>
+			<input type="checkbox" id="remove-tracks-dont-warn" data-i18n-title="tracks.dontWarn" data-i18n-help="help.dialog.removeTracks.dontWarn"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="remove-tracks" class="primary" result="ok" data-i18n="common.remove"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.removeTracks.cancel"/>
+			<button id="remove-tracks" class="primary" result="ok" data-i18n="common.remove" data-i18n-help="help.dialog.removeTracks.remove"/>
 		</div>
 	</dialog>
 </body>

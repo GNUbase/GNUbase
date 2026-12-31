@@ -2144,18 +2144,18 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far (#69).
+	// Embedded editors need a frame window of the host process, which it doesn't have on Wayland so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Cocoa, false));
-	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
 	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiCanResize());
-	CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::Wayland, false));
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiCreated);
@@ -2304,11 +2304,11 @@ TEST_CASE("a CLAP test plugin's editor passes through a host process in every ho
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
-		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 		uint32_t width = 0;
 		uint32_t height = 0;
 		CHECK(!gui->guiSize(width, height));
-		CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
+		CHECK(!gui->guiCreate(plugin::WindowApi::Wayland, false));
 		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
 		REQUIRE(gui->guiSize(width, height));

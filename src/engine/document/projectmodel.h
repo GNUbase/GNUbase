@@ -500,6 +500,20 @@ namespace gnubase::engine
 		{
 			return m_slotKeySwitches;
 		}
+		// The note expressions a slot's running plugin lists (AudioEngine::slotNoteExpressions), wired here:
+		// plugin.noteExpressions asks a hosted instrument for them. Only on the command thread.
+		void setSlotNoteExpressions(std::function<std::vector<plugin::NoteExpressionInfo>(
+				ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>
+				expressions)
+		{
+			m_slotNoteExpressions = std::move(expressions);
+		}
+		const std::function<std::vector<plugin::NoteExpressionInfo>(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>&
+		slotNoteExpressions() const
+		{
+			return m_slotNoteExpressions;
+		}
 		// A new track that plays a hosted instrument gets its default quick controls once the audio engine's plugin
 		// reports its parameters (plugin.parameters): track.add marks it, plugin.parameters gives them and clears the
 		// mark. Changing the track's quick controls cancels it. Only on the command thread.
@@ -733,6 +747,9 @@ namespace gnubase::engine
 		// project stays as saved and auto saved. Only on the command thread.
 		void beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context);
 		void restoreSelectionSolo(CommandContext& context);
+		// Makes what project uses no new files (project.newFiles), as a file that refers to them where they are is
+		// saved, such as a track archive. Only on the command thread.
+		void keepUsedFiles(const Project& project);
 
 	private:
 		// Makes a copy of the project what asSaved returns.
@@ -803,11 +820,12 @@ namespace gnubase::engine
 		double m_remoteTime = 0.0;              // when the remote controls last changed something, see remoteMovement
 		uint64_t m_remoteMovement = 0;
 		std::atomic<bool> m_playsAutomation{false};
-		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
-		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
-		void registerSlotEditorCommands(Engine& engine);   // slotcommands.cpp: the plugin.* commands of plugin editors
-		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
-		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
+		void registerQuickControlCommands(Engine& engine);   // parameters.cpp: quickControl.* (#195)
+		void registerSlotCommands(Engine& engine);           // slotcommands.cpp: plugin.*
+		void registerNoteExpressionCommands(Engine& engine); // slotcommands.cpp: plugin.noteExpressions (#1516)
+		void registerSlotEditorCommands(Engine& engine); // slotcommands.cpp: the plugin.* commands of plugin editors
+		void registerEventEditCommands(Engine& engine);  // eventedits.cpp: event.*, parts and events (#85)
+		void registerRangeEditCommands(Engine& engine);  // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
 		void registerProjectFileCommands(Engine& engine, Jobs& jobs);
 		// chordpads.cpp, the rest of chordPads.* by topic (#1585): the pads' chords, patterns and presets; step input
@@ -867,7 +885,6 @@ namespace gnubase::engine
 		void resetNewFiles();
 		// Makes what the project uses now no new files, as a template that refers to them is saved.
 		void keepUsedFiles() { keepUsedFiles(m_project); }
-		void keepUsedFiles(const Project& project);
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
@@ -1206,6 +1223,9 @@ namespace gnubase::engine
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
+		std::function<std::vector<plugin::NoteExpressionInfo>(
+			ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)>
+			m_slotNoteExpressions;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotSideChainInputs;
 		struct PendingDefaultQuickControls
