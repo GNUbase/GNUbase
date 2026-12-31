@@ -17,6 +17,9 @@
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
+#ifdef __linux__
+#include "pluginhost/vst3/wayland.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -211,6 +214,8 @@ namespace gnubase::pluginhost::vst3
 	public:
 		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API getName(vst::Vst::String128 name) override;
+		// The SDK's messages and attribute lists, and IWaylandHost on Linux.
+		vst::tresult PLUGIN_API createInstance(vst::TUID classId, vst::TUID interfaceId, void** obj) override;
 
 	private:
 		// Answers IPlugInterfaceSupport with the plug-in interfaces the adapter queries and calls.
@@ -222,5 +227,8 @@ namespace gnubase::pluginhost::vst3
 		};
 
 		InterfaceSupport m_interfaceSupport;
+#ifdef __linux__
+		WaylandHost m_waylandHost;
+#endif
 	};
 }

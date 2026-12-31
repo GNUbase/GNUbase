@@ -31,6 +31,9 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#ifdef __linux__
+#include "waylandview.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -616,6 +619,7 @@ namespace
 		View* view = nullptr; // while it exists
 		ViewAsk ask = AskPlain;
 		std::chrono::milliseconds delay{0};
+		vst::IPtr<sv::IHostApplication> host;
 	};
 
 	class View final
@@ -657,7 +661,12 @@ namespace
 		tresult PLUGIN_API isPlatformTypeSupported(vst::FIDString type) override
 		{
 			return std::strcmp(type, vst::kPlatformTypeHWND) == 0 || std::strcmp(type, vst::kPlatformTypeNSView) == 0 ||
-					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0
+					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0 ||
+#ifdef __linux__
+					std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0
+#else
+					false
+#endif
 				? kResultTrue
 				: kResultFalse;
 		}
@@ -669,10 +678,24 @@ namespace
 			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
 			if (m_runLoop != nullptr)
 				m_runLoop->registerTimer(this, 1);
+#ifdef __linux__
+			if (std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0)
+			{
+				m_wayland = WaylandView::open(m_state->host, m_frame, parent, m_width, m_height);
+				if (m_wayland == nullptr)
+				{
+					removed();
+					return kResultFalse;
+				}
+			}
+#endif
 			return kResultTrue;
 		}
 		tresult PLUGIN_API removed() override
 		{
+#ifdef __linux__
+			m_wayland = nullptr;
+#endif
 			if (m_runLoop != nullptr)
 				m_runLoop->unregisterTimer(this);
 			m_runLoop = nullptr;
@@ -699,6 +722,10 @@ namespace
 			m_width = size->getWidth();
 			m_height = size->getHeight();
 			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+#ifdef __linux__
+			if (m_wayland != nullptr)
+				m_wayland->resize(m_width, m_height);
+#endif
 			if (m_state->ask == AskInOnSize && m_width != 600)
 				askFor(600, 400);
 			return kResultTrue;
@@ -736,6 +763,9 @@ namespace
 		std::shared_ptr<ViewState> m_state;
 		vst::IPtr<vst::IPlugFrame> m_frame;
 		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+#ifdef __linux__
+		std::unique_ptr<WaylandView> m_wayland;
+#endif
 		vst::int32 m_width = 400;
 		vst::int32 m_height = 300;
 	};
@@ -866,6 +896,7 @@ namespace
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
+			m_view->host = m_host;
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
 				const auto supported = [&](const vst::FUID& id)
@@ -889,6 +920,7 @@ namespace
 				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
+			m_view->host = nullptr;
 			return kResultOk;
 		}
 

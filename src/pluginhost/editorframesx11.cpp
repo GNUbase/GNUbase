@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The frames on Linux (docs/features/plugin-editor-windows.md): X11 windows that are transient for a window of
-// GNUbase's, so that the window manager keeps them in front of it.
+// GNUbase's, so that the window manager keeps them in front of it. Those on Wayland are in waylandframes.cpp.
 #include "pluginhost/editorframes.h"
 
 #include "platform/log.h"
 #include "pluginhost/keyusages.h"
+#include "pluginhost/waylandframes.h"
 
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -769,6 +770,8 @@ namespace gnubase::pluginhost
 		m_factory = [](WindowApi api, const std::string& title,
 						EditorFrameListener& listener) -> std::unique_ptr<EditorFrame>
 		{
+			if (api == WindowApi::Wayland)
+				return g_visible ? wayland::makeFrame(title, listener) : nullptr;
 			if (api != WindowApi::X11 || !connect())
 				return nullptr;
 			return std::make_unique<X11Frame>(title, listener);
@@ -786,12 +789,14 @@ namespace gnubase::pluginhost
 		if (g_display != nullptr)
 			g_x.closeDisplay(std::exchange(g_display, nullptr));
 		g_owner = None;
+		wayland::disconnect();
 	}
 
 	void EditorFrames::pump(const std::function<void()>& serve)
 	{
 		if (g_display != nullptr)
 			handleEvents();
+		wayland::pump();
 		serve();
 	}
 }

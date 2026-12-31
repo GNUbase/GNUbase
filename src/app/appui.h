@@ -459,6 +459,9 @@ namespace gnubase::app
 			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
+		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
+		// in last (plugin.setEditorOwner).
+		void updateEditorOwner();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -1216,6 +1219,7 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		std::pair<ui::WindowId, std::string> m_editorOwner;           // the window and its handle that the engine has
 		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
 		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.

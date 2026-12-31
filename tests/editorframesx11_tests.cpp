@@ -801,6 +801,22 @@ TEST_CASE("a CLAP editor opens embedded in an X11 frame window", "[integration]"
 	CHECK(f.x.state(frame) == nullptr);
 }
 
+TEST_CASE("an LV2 editor opens embedded in an X11 frame window", "[integration]")
+{
+	Fixture f("lv2:urn:gnubase:test:effect", GNUBASE_LV2_ADAPTERTEST);
+	REQUIRE(f.gui->guiIsApiSupported(plugin::WindowApi::X11, false));
+	const Window frame = f.open();
+	CHECK(f.x.shows(frame));
+	CHECK(eventually([&] { return f.x.size(frame) == Size(320, 200); }));
+	CHECK(f.x.transientFor(frame) == f.engineWindow);
+	REQUIRE(f.gui->guiHide());
+	CHECK(eventually([&] { return !f.x.shows(frame); }));
+	REQUIRE(f.gui->guiShow());
+	CHECK(eventually([&] { return f.x.shows(frame); }));
+	f.gui->guiDestroy();
+	CHECK(f.x.state(frame) == nullptr);
+}
+
 TEST_CASE("a VST3 editor opens embedded in an X11 frame window", "[integration]")
 {
 	using namespace gnubase::tests::vst3adapter;

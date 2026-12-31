@@ -236,12 +236,17 @@ TEST_CASE("a VST3 plugin's editor is created, attached, sized and closed through
 	uint32_t width = 7;
 	uint32_t height = 9;
 
-	// VST3 editors are embedded; Wayland's need a connection to the host's compositor.
+	// VST3 editors are embedded; those on Wayland only on Linux.
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Win32, false));
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Cocoa, false));
 	CHECK(gui.guiIsApiSupported(plugin::WindowApi::X11, false));
 	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Win32, true));
+#ifdef __linux__
+	CHECK(gui.guiIsApiSupported(plugin::WindowApi::Wayland, false));
+#else
 	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Wayland, false));
+#endif
+	CHECK(!gui.guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(viewLog(*fixture.plugin) == "view;"); // one view for all questions and for guiCreate
 
 	// Nothing works before the editor is created.

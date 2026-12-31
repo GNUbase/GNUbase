@@ -1147,6 +1147,22 @@ namespace gnubase::app
 		return {x, y, width, height};
 	}
 
+	void AppUi::updateEditorOwner()
+	{
+		for (const ui::WindowId window : {m_windows.focusedWindow(), m_editorOwner.first, m_main.id()})
+		{
+			std::string handle = m_windows.exportedHandle(window);
+			if (handle.empty())
+				continue; // it has none (yet) or is gone, or no window has the focus
+			if (handle != m_editorOwner.second)
+			{
+				m_binding.send("plugin.setEditorOwner", {{"window", handle}}, [](const engine::Result&) {});
+				m_editorOwner = {window, std::move(handle)};
+			}
+			return;
+		}
+	}
+
 	void AppUi::updatePluginEditorHeader(uint64_t slot)
 	{
 		const auto found = m_pluginEditorHeaders.find(slot);
@@ -1555,6 +1571,7 @@ namespace gnubase::app
 				if (m_eventDisplay && m_quantizePanel.expired())
 					m_eventDisplay->setCuttingPositions({});
 				updateMixerWindows();
+				updateEditorOwner();
 				if (m_keyboard && m_shell.find(m_keyboardWindow) == nullptr)
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)

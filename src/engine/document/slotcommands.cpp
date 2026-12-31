@@ -2839,6 +2839,22 @@ namespace gnubase::engine
 				return Json{{"plugin", slot.plugin}, {"allow", allow}};
 			});
 		addControl(engine,
+			{"plugin.setEditorOwner", 1,
+				"Sets the window that the windows of the plugins' editors stay in front of while GNUbase runs natively "
+				"on Wayland, where only GNUbase itself can name its windows: window is the handle that the xdg-foreign "
+				"protocol gives an exported window, or empty for none. The UI sets it to the window the user was in "
+				"last, and open editors on Wayland follow it. While there is one, plugin.openEditor opens the editors "
+				"that can on Wayland, the others on X11. Without effect on other window systems, whose host processes "
+				"find GNUbase's windows themselves. Not part of the project. Returns the window.",
+				objectSchema({{"window", {{"type", "string"}, {"maxLength", 1024}}}}, {"window"}),
+				objectSchema({{"window", {{"type", "string"}}}}, {"window"}), false},
+			[&engine](CommandContext& context)
+			{
+				const auto window = context.parameters().at("window").get<std::string>();
+				engine.pluginHosts().setEditorOwner(window);
+				return Json{{"window", window}};
+			});
+		addControl(engine,
 			{"plugin.openEditor", 1,
 				"Opens a slot's plugin editor as a background job and returns its job. The slot is an insert slot or a "
 				"hosted instrument slot, whose slot id is the channel's id (#73). The plugin's Gui extension creates "

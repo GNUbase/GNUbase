@@ -319,6 +319,19 @@ TEST_CASE("plugin.setAllowWindowResize keeps the setting per plugin", "[unit]")
 		reject(client, "plugin.setAllowWindowResize", {{"slot", 9999}, {"allow", true}}), ContainsSubstring("9999"));
 }
 
+TEST_CASE("plugin.setEditorOwner names the window that the plugins' editors stay in front of", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK(run(client, "plugin.setEditorOwner", {{"window", "exported-7"}}) == Json{{"window", "exported-7"}});
+	CHECK(engine.pluginHosts().editorOwner() == "exported-7");
+	run(client, "plugin.setEditorOwner", {{"window", ""}});
+	CHECK(engine.pluginHosts().editorOwner().empty());
+	CHECK_THAT(
+		reject(client, "plugin.setEditorOwner", {{"window", std::string(1025, 'x')}}), ContainsSubstring("window"));
+}
+
 TEST_CASE("the parameters of a slot's plugin are a channel's parameters", "[unit]")
 {
 	Engine engine;

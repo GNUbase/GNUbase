@@ -19,8 +19,7 @@ namespace gnubase::pluginhost::vst3
 		constexpr bool g_needsRunLoop = false; // the OS has a run loop that editors use themselves
 #endif
 
-		// VST3's name for windows of this kind; null for Wayland, whose editors need a connection to the host's own
-		// compositor (IWaylandHost), which GNUbase doesn't have.
+		// VST3's name for windows of this kind; null for Wayland where there is none.
 		vst::FIDString platformType(plugin::WindowApi api)
 		{
 			switch (api)
@@ -32,7 +31,11 @@ namespace gnubase::pluginhost::vst3
 			case plugin::WindowApi::X11:
 				return vst::kPlatformTypeX11EmbedWindowID;
 			case plugin::WindowApi::Wayland:
+#ifdef __linux__
+				return vst::kPlatformTypeWaylandSurfaceID;
+#else
 				break;
+#endif
 			}
 			return nullptr;
 		}
@@ -185,6 +188,11 @@ namespace gnubase::pluginhost::vst3
 		if (obj != nullptr && m_runLoop.available() &&
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Linux::IRunLoop::iid))
 			return m_runLoop.queryInterface(interfaceId, obj);
+#ifdef __linux__
+		if (obj != nullptr && m_api == plugin::WindowApi::Wayland &&
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IWaylandFrame::iid))
+			return m_waylandFrame.queryInterface(interfaceId, obj);
+#endif
 		return Base::queryInterface(interfaceId, obj);
 	}
 
@@ -271,8 +279,8 @@ namespace gnubase::pluginhost::vst3
 
 	bool Editor::guiSetScale(double scale)
 	{
-		// macOS scales views itself: their sizes are in points.
-		if (!m_created || m_api == plugin::WindowApi::Cocoa || !(scale > 0.0))
+		// macOS and Wayland's compositors scale views themselves: their sizes are in points.
+		if (!m_created || m_api == plugin::WindowApi::Cocoa || m_api == plugin::WindowApi::Wayland || !(scale > 0.0))
 			return false;
 		const auto support = vst::U::cast<vst::IPlugViewContentScaleSupport>(m_view);
 		return support != nullptr && support->setContentScaleFactor(static_cast<float>(scale)) == vst::kResultTrue;
@@ -322,6 +330,9 @@ namespace gnubase::pluginhost::vst3
 		if (!m_created || parent.api != m_api || parent.handle == 0)
 			return false;
 		detach();
+#ifdef __linux__
+		m_waylandFrame.setWindow(m_api == plugin::WindowApi::Wayland ? parent.handle : 0);
+#endif
 		// NOLINTNEXTLINE(performance-no-int-to-ptr): a native window handle, which VST3 passes as a pointer
 		void* window = reinterpret_cast<void*>(static_cast<uintptr_t>(parent.handle));
 		m_attached = m_view->attached(window, platformType(m_api)) == vst::kResultTrue;

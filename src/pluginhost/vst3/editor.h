@@ -8,6 +8,9 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#ifdef __linux__
+#include "pluginhost/vst3/wayland.h"
+#endif
 
 #include <cstdint>
 #include <thread>
@@ -78,7 +81,7 @@ namespace gnubase::pluginhost::vst3
 		void disconnect();
 		RunLoop& runLoop() { return m_runLoop; }
 
-		// IPlugFrame, with the run loop on Linux
+		// IPlugFrame, with the run loop and the Wayland frame on Linux
 		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API resizeView(vst::IPlugView* view, vst::ViewRect* newSize) override;
 
@@ -117,6 +120,9 @@ namespace gnubase::pluginhost::vst3
 		mutable uint32_t m_hostWidth = 0;
 		mutable uint32_t m_hostHeight = 0;
 		RunLoop m_runLoop;
+#ifdef __linux__
+		WaylandFrame m_waylandFrame;
+#endif
 		const std::thread::id m_mainThread = std::this_thread::get_id();
 	};
 }
