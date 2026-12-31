@@ -54,8 +54,9 @@
 		local function field(document)
 			return document:GetElementById("media-favorite-name")
 		end
+		-- The name typed without the spaces around it: a name of spaces only names nothing.
 		local function name(document)
-			return tostring(field(document):GetAttribute("value") or "")
+			return tostring(field(document):GetAttribute("value") or ""):match("^%s*(.-)%s*$")
 		end
 		-- The folder's own name, the last of its path, as the favorite starts with it.
 		function MediaFavorite.open(document)

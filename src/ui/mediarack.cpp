@@ -1732,7 +1732,8 @@ namespace gnubase::ui
 			return;
 		m_root->SetAttribute("parent", folder.at("parent").is_null() ? "" : folder.at("parent").get<std::string>());
 		std::vector<MediaItem> items;
-		// Hide Folders That Are Not Scanned (p. 807): the folders that no scan covers stay out of the list.
+		// Hide Folders That Are Not Scanned (p. 807): the folders that no scan covers stay out of the list, while those
+		// that a scanned folder is in stay, since they are the way to it.
 		const bool hideUnscanned = viewSettingOn(m_viewSettings, g_hideUnscannedSetting);
 		size_t folderCount = 0;
 		for (const Json& each : folder.at("folders"))
@@ -1743,7 +1744,8 @@ namespace gnubase::ui
 			item.name = each.at("name").get<std::string>();
 			item.scanned = each.at("scanned").get<bool>();
 			item.within = each.at("within").get<bool>();
-			if (hideUnscanned && !item.scanned && !item.within)
+			item.containsScanned = each.at("containsScanned").get<bool>();
+			if (hideUnscanned && !item.scanned && !item.within && !item.containsScanned)
 				continue;
 			++folderCount;
 			items.push_back(std::move(item));
@@ -2515,10 +2517,12 @@ namespace gnubase::ui
 		if (Rml::Element* show = m_menu ? m_menu->GetElementById("media-show-in-folder") : nullptr)
 			setAttribute(show, "disabled", items.size() != 1 || !files);
 		setAttribute(m_menu ? m_menu->GetElementById("media-delete") : nullptr, "disabled", !files);
-		// Add Favorite and Rescan Folder work on one folder row (pp. 771, 777).
+		// Add Favorite works on one folder row (p. 771), and so does Rescan Folder, which reads a folder again that
+		// the library scanned before, as Refresh Views is for those folders (p. 777).
 		const bool oneFolder = items.size() == 1 && items.front().kind == MediaItem::Kind::Folder;
 		setAttribute(m_menu ? m_menu->GetElementById("media-favorite-folder") : nullptr, "disabled", !oneFolder);
-		setAttribute(m_menu ? m_menu->GetElementById("media-rescan-folder") : nullptr, "disabled", !oneFolder);
+		const bool scannedFolder = oneFolder && (items.front().scanned || items.front().within);
+		setAttribute(m_menu ? m_menu->GetElementById("media-rescan-folder") : nullptr, "disabled", !scannedFolder);
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)

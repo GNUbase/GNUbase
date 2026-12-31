@@ -42,6 +42,7 @@ namespace gnubase::ui
 		bool inLibrary = false;                           // a file the media library knows, whose attributes can be set
 		bool scanned = false;                             // a folder the media library scans
 		bool within = false;                              // a folder scanned with one around it
+		bool containsScanned = false;                     // a folder that a scanned folder of the library is in
 		engine::Json attributes = engine::Json::object(); // a file's
 		// The value of each attribute that a column of the results can show, by name, as mediaLibrary.get lists
 		// them: the file's name, its media type, what the scan read of it and the attributes it was given (p. 778).

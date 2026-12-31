@@ -1303,8 +1303,17 @@ TEST_CASE("the media rack asks for a name before it adds a favorite", "[ui]")
 		}));
 	CHECK(f.app.call("mediaLibrary.get").at("favorites").size() == 1);
 
+	// A name of spaces only names nothing either, and OK keeps the dialog.
+	f.click("#media-favorite-name");
+	f.app.ui().text(std::nullopt, "   ");
+	f.click("#media-favorite-ok");
+	CHECK(f.elements("#media-favorite-dialog").size() == 1);
+	CHECK(f.elements("#media-favorite-message").at(0).value("text", "") == "Enter a name for the favorite.");
+	CHECK(f.app.call("mediaLibrary.get").at("favorites").size() == 1);
+
 	// Under the name that the user gives it, OK adds it and the dialog goes.
 	f.click("#media-favorite-name");
+	f.app.ui().key(std::nullopt, "Ctrl+A");
 	f.app.ui().text(std::nullopt, "All Loops");
 	f.click("#media-favorite-ok");
 	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
@@ -1357,6 +1366,24 @@ TEST_CASE("a folder's row in the media browser adds it to the favorites and read
 	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 5; }));
 	f.click(f.row("deep"), 2);
 	REQUIRE(f.shows({"Snare.wav", "Tom.wav"}));
+
+	// Refresh Views is for the folders that were scanned before, so Rescan Folder is off for a folder that no scan
+	// covers, where it would add the folder to the library for good (p. 777).
+	const fs::path loose = f.dir.path() / "loose";
+	fs::create_directories(loose);
+	f.click("#media-up");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names names = f.rows();
+			return std::find(names.begin(), names.end(), "loose") != names.end();
+		}));
+	f.click(f.row("loose"), 1, ui::MouseButton::Right);
+	REQUIRE(f.wait("#media-list-menu"));
+	CHECK(f.elements("#media-favorite-folder")[0].at("attributes").contains("disabled") == false);
+	CHECK(f.elements("#media-rescan-folder")[0].at("attributes").contains("disabled"));
 }
 
 TEST_CASE("the media browser leaves out the folders that no scan covers when its setting says so", "[ui]")
@@ -1393,6 +1420,44 @@ TEST_CASE("the media browser leaves out the folders that no scan covers when its
 	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
 	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", true) == false; }));
 	CHECK(f.app.waitUntil([&] { return shown("loose"); }));
+}
+
+TEST_CASE("the media browser keeps the folders around a scanned one when its setting hides the others", "[ui]")
+{
+	Fixture f;
+	// A favorite two folders down, which no scan covers around it: those folders are the way to it (p. 807).
+	const fs::path inner = f.dir.path() / "outer" / "inner";
+	writeAudio(inner / "Stab.wav", 4800);
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	const Json added = f.app.call("mediaLibrary.addFavorite", {{"folder", inner.u8string()}, {"name", "Inner"}});
+	REQUIRE(f.app.waitUntil([&f, &added]
+		{ return f.app.call("job.get", {{"job", added.at("job").at("id")}}).at("job").at("state") == "done"; }));
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty() && f.rows().front() == "Inner"; }));
+	const auto shown = [&f](const std::string& name)
+	{
+		const Names names = f.rows();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+	f.click(f.row("Inner"), 2);
+	REQUIRE(f.shows({"Stab.wav"}));
+	f.click("#media-up");
+	REQUIRE(f.shows({"inner"}));
+	f.click("#media-up");
+	REQUIRE(f.app.waitUntil([&] { return shown("loops") && shown("outer"); }));
+
+	// Hide Folders That Are Not Scanned leaves out the folders that no scan covers, and with them the way to a
+	// scanned folder that no favorite names (p. 807).
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", false); }));
+	REQUIRE(f.app.waitUntil([&] { return !shown("loops") && shown("outer"); }));
+	// The folders on the way stay, and the folder that is scanned is reached as before.
+	f.click(f.row("outer"), 2);
+	REQUIRE(f.shows({"inner"}));
+	f.click(f.row("inner"), 2);
+	REQUIRE(f.shows({"Stab.wav"}));
 }
 
 TEST_CASE("the media browser keeps Scan Unknown File Types as a setting of its own", "[ui]")

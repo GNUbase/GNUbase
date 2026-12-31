@@ -73,12 +73,15 @@ project window. What it shows of files comes from the [media library](media-libr
   and scans its files, in the user setting `ui.mediaSettings`: Show File Extensions in Results List, on unless the user
   turns it off, which leaves the extension out of the row's name; Allow Editing in Results List, off until the user
   turns it on (Editing values in the results); Hide Folders That Are Not Scanned, off until the user turns it on, which
-  leaves out of the File Browser the folders that no scan covers, those that a scan around them covers staying; and
+  leaves out of the File Browser the folders that no scan covers, those that a scan around them covers staying, and a
+  folder that a folder of the library's is in, which is the way to a scanned folder that isn't a favorite; and
   Scan Unknown File Types, off at first, which makes every scan that the rack starts, of a folder or all of them, and
   the one that Add Favorite starts, try the files whose extension names no media type (`mediaLibrary.scan`'s
   `unknownTypes`, [media-library.md](media-library.md)).
-- **A waiting scan** (p. 807). A scan waits while the transport plays or records, and the message line says so
-  (`mediaRack.scanWaiting`) until `job.progress` tells that it goes on, where Scanning for media files... comes back.
+- **A waiting scan** (p. 807). A scan asks before each file, while it walks a folder and while it reads it, and waits
+  while the transport plays or records, so that playback and recording never read the disk with it. The message line
+  says so (`mediaRack.scanWaiting`) until `job.progress` tells that it goes on, where Scanning for media files... comes
+  back.
 - **A low rack** (the right zone, at 150 % in a small window, is 337 dp tall and 240 dp wide, where the toolbars wrap
   into more rows than fit). Set up Result Columns, Settings and Shuffle Results share the search field's row, and the
   toolbars, the filters and the message above the results scroll (`.media-controls`) in the room that the results and
@@ -104,9 +107,10 @@ project window. What it shows of files comes from the [media library](media-libr
   folder, Up the one around it, and Scan Folder turns the scan of the selected folder, or of the one shown, on or off;
   it is disabled for a folder inside a scanned one, which is scanned with it. A folder's row has Add Favorite and Rescan
   Folder in its context menu, and both are off for a file's row: Rescan Folder scans that folder again, as Refresh Views
-  does (p. 777). Folders that are scanned have the state class `.scanned`, and Hide Folders That Are Not Scanned leaves
-  the others out (Settings). Rescan, on the Favorites page, scans all folders again, and the message line counts the
-  folders it shows.
+  does (p. 777), and it is off too for a folder that is neither scanned nor in a scanned folder, since Refresh Views is
+  for the folders that were scanned before. Folders that are scanned have the state class `.scanned`, and Hide Folders
+  That Are Not Scanned leaves the others out (Settings). Rescan, on the Favorites page, scans all folders again, and the
+  message line counts the folders it shows.
 - **Context menu.** It works on the selected rows; a right click on a row that isn't selected selects it alone.
 - **Attributes.** Edit Attributes in the rows' context menu opens `resources/ui/media-attributes.rml` for the selected
   files that the library knows, with the values they share. OK sets those that the user changed. The user's own
@@ -154,13 +158,11 @@ selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and pa
 instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
 inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
 folder, category or vendor (p. 766); moving a file to another folder by dragging its row onto one, and columns that the
-user reorders or makes wider (pp. 778-779); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a
-folder's context menu (p. 771); taking single subfolders out of a scan (p. 776); filter lines that name several
-attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more (p. 792); is
-empty with Any Attribute, which finds no file, since a file always has a name; the browser window's own layout with the
-attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800); and the other settings
-of p. 807, Scan Unknown File Types, Hide Folders That Are Not Scanned, Show Only Selected Folder and Scan Folders Only
-When the Browser Is Open.
+user reorders or makes wider (pp. 778-779); taking single subfolders out of a scan (p. 776); filter lines that name
+several attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more
+(p. 792); is empty with Any Attribute, which finds no file, since a file always has a name; the browser window's own
+layout with the attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800); and the
+settings of p. 807 that are left, Show Only Selected Folder and Scan Folders Only When the Browser Is Open.
 
 ## Checks
 
@@ -168,8 +170,10 @@ When the Browser Is Open.
 dialog, the context menu's selection, the file browser, its search and its scans, Back and Forward walking the places
 that the rack was at, with a page, a folder and Up, and a new place dropping what Forward would have shown, the name
 that Add Favorite asks for with Cancel, an empty name and a name of the user's own that the Favorites page shows, a
-folder's row with Add Favorite and Rescan Folder and both of them off for a file's row, and the file that Rescan Folder
-brings in, the folders that no scan covers hidden and back, a scan that the setting makes read the files whose extension
+folder's row with Add Favorite and Rescan Folder and both of them off for a file's row, Rescan Folder off for a folder
+that no scan covers, and the file that Rescan Folder
+brings in, the folders that no scan covers hidden and back, and the folders around a scanned one kept, a scan that the
+setting makes read the files whose extension
 names no media type, the message that says a scan waits for the transport, previews by hand, with Space and on
 selection, the previewer's waveform, selection range, its handles at any UI scale and a drag released outside it, its
 speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
