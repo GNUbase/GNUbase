@@ -257,6 +257,196 @@ TEST_CASE(
 		ContainsSubstring("no track"));
 }
 
+TEST_CASE("a comp merges the takes that go on in each other within its range, so it glues the splits there (#3371)",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	const int64_t track = f.track("audio");
+	f.take(track, clip, 0, 1000, 0);
+	f.take(track, clip, 2000, 1000, 1);
+	const auto comp = [&](int lane, int64_t start, int64_t end)
+	{ return f.call("event.comp", {{"track", track}, {"lane", lane}, {"start", start}, {"end", end}}).at("events"); };
+	using Lanes = std::vector<std::array<int64_t, 3>>;
+	comp(0, 300, 600);
+	REQUIRE(f.onLanes(track).size() == 6);
+
+	// A wider comp of the same lane takes the splits at 300 and 600 back on both lanes.
+	CHECK(comp(0, 100, 800).size() == 1);
+	CHECK(f.onLanes(track) ==
+		Lanes{{0, 100, 0}, {0, 100, 1}, {100, 800, 0}, {100, 800, 1}, {800, 1000, 0}, {800, 1000, 1}});
+	Fixture::check(f.render(1000), [](int64_t at) { return at >= 100 && at < 800 ? at : 2000 + at; });
+	// So does one of the other lane over the whole takes, which are as they were.
+	CHECK(comp(1, 0, 1000).size() == 1);
+	CHECK(f.onLanes(track) == Lanes{{0, 1000, 0}, {0, 1000, 1}});
+	Fixture::check(f.render(1000), [](int64_t at) { return 2000 + at; });
+
+	// A fade between them, or another volume, keeps them apart, and undo takes a merge back with its comp.
+	const auto pieces = f.call("range.split", {{"tracks", {track}}, {"start", 500}, {"end", 500}})
+							.at("events")
+							.get<std::vector<int64_t>>();
+	REQUIRE(pieces.size() == 2);
+	for (const int64_t piece : pieces)
+		if (f.object("audioEvents", piece).at("lane") == 0)
+			f.call("audioEvent.setFades", {{"event", piece}, {"fadeIn", {{"length", 10}}}});
+		else
+			f.call("audioEvent.set", {{"event", piece}, {"volume", -6.0}});
+	CHECK(comp(0, 0, 1000).size() == 2);
+	CHECK(f.onLanes(track).size() == 4);
+	f.call("history.undo");
+	f.call("history.undo");
+	f.call("history.undo");
+	CHECK(f.onLanes(track).size() == 4);
+	CHECK(comp(1, 0, 1000).size() == 1);
+	CHECK(f.onLanes(track).size() == 2);
+	f.call("history.undo");
+	CHECK(f.onLanes(track).size() == 4);
+}
+
+TEST_CASE("event.resize with takes sizes the takes on every lane and moves a split, up to the takes beside it (#3371)",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	const int64_t track = f.track("audio");
+	const int64_t first = f.take(track, clip, 0, 1000, 0);
+	f.take(track, clip, 2000, 1000, 1);
+	const int64_t next = f.take(track, clip, 0, 500, 0);
+	f.call("event.move", {{"events", {next}}, {"delta", 2000}});
+	// Lane 0 plays up to 400, lane 1 from there on.
+	f.call("range.split", {{"tracks", {track}}, {"start", 400}, {"end", 400}});
+	f.call("event.toFront", {{"events", {first}}});
+	const auto resize = [&f](int64_t event, const char* edge, int64_t delta, const char* command = "event.resize")
+	{
+		return f.call(
+			command, {{"events", {event}}, {"edge", edge}, {"delta", delta}, {"takes", true}, {"zeroCrossing", true}});
+	};
+	using Lanes = std::vector<std::array<int64_t, 3>>;
+	const auto split = [](int64_t at)
+	{ return Lanes{{0, at, 0}, {0, at, 1}, {at, 1000, 0}, {at, 1000, 1}, {2000, 2500, 0}}; };
+	const auto plays = [](int64_t at)
+	{ return [at](int64_t position) { return position < at ? position : 2000 + position; }; };
+	REQUIRE(f.onLanes(track) == split(400));
+
+	// The split moves on both lanes and what each lane plays at a time stays; the preview tells the same.
+	CHECK(resize(first, "end", 100, "event.previewResize").at("audioEvents").size() == 4);
+	CHECK(f.onLanes(track) == split(400));
+	CHECK(resize(first, "end", 100).at("events").size() == 4);
+	CHECK(f.onLanes(track) == split(500));
+	Fixture::check(f.render(1000), plays(500));
+	CHECK(f.call("history.get").at("steps").back().at("action") == "Resize");
+	// It stays inside the takes on both of its sides.
+	resize(first, "end", 5000);
+	CHECK(f.onLanes(track) == split(999));
+	resize(first, "end", -5000);
+	CHECK(f.onLanes(track) == split(1));
+	f.call("history.undo");
+	f.call("history.undo");
+
+	// An edge without a take beside it stops at the next take, from either side.
+	const Json project = f.call("project.get");
+	const auto last = std::find_if(project.at("audioEvents").begin(), project.at("audioEvents").end(),
+		[](const Json& event) { return event.at("position") == 500; });
+	REQUIRE(last != project.at("audioEvents").end());
+	CHECK(resize(last->at("id").get<int64_t>(), "end", 5000).at("events").size() == 2);
+	CHECK(f.onLanes(track) == Lanes{{0, 500, 0}, {0, 500, 1}, {500, 2000, 0}, {500, 2000, 1}, {2000, 2500, 0}});
+	f.call("history.undo");
+	CHECK(resize(next, "start", -5000).at("events").size() == 1);
+	CHECK(f.onLanes(track).back() == std::array<int64_t, 3>{2000, 2500, 0}); // the clip has nothing before it
+	f.call("event.resize", {{"events", {next}}, {"edge", "start"}, {"delta", 300}});
+	CHECK(resize(next, "start", -5000).at("events").size() == 1);
+	CHECK(f.onLanes(track).back() == std::array<int64_t, 3>{2000, 2500, 0});
+
+	// Locked takes stay, and what doesn't move limits what does.
+	for (const Json& event : project.at("audioEvents"))
+		if (event.at("lane") == 1 && event.at("position") == 500)
+			f.call("event.set", {{"events", {event.at("id")}}, {"lock", true}});
+	resize(first, "end", 100);
+	CHECK(f.onLanes(track) == split(500));
+	resize(first, "end", -100);
+	CHECK(f.onLanes(track) == Lanes{{0, 400, 0}, {0, 400, 1}, {400, 1000, 0}, {500, 1000, 1}, {2000, 2500, 0}});
+	CHECK_THAT(f.fails("event.resize",
+				   {{"events", {first}}, {"edge", "end"}, {"delta", 1}, {"takes", true}, {"mode", "moveContents"}}),
+		ContainsSubstring("only sized normally"));
+}
+
+TEST_CASE("soloLanes plays only the takes on the soloed lanes, is saved and follows its lanes (#3371)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	const int64_t track = f.track("audio");
+	const int64_t back = f.take(track, clip, 0, 1000, 1);
+	f.take(track, clip, 2000, 1000, 2);
+	const auto front = [](int64_t at) { return 2000 + at; };
+	const auto behind = [](int64_t at) { return at; };
+	const auto solo = [&](const Json& lanes) { return f.call("track.set", {{"track", track}, {"soloLanes", lanes}}); };
+	const auto soloed = [&] { return f.object("tracks", track).at("soloLanes"); };
+	Fixture::check(f.render(1000), front);
+	CHECK(soloed() == Json::array());
+
+	CHECK(solo({2, 1, 1}).at("track").at("soloLanes") == Json{1, 2});
+	Fixture::check(f.render(1000), front);
+	solo({1});
+	Fixture::check(f.render(1000), behind);
+	f.call("history.undo");
+	CHECK(soloed() == Json{1, 2});
+	f.call("history.redo");
+	Fixture::check(f.render(1000), behind);
+	// A lane past the last one, which nothing is on, doesn't count; one before it does, and plays nothing.
+	solo({7});
+	Fixture::check(f.render(1000), front);
+	solo({0});
+	const std::vector<float> silent = f.render(1000);
+	CHECK(std::all_of(silent.begin(), silent.end(), [](float sample) { return sample == 0.0F; }));
+	solo({2});
+
+	const std::string path = (dir.path() / "solo.dawproject").u8string();
+	f.call("project.save", {{"path", path}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", path}});
+	CHECK(soloed() == Json{2});
+
+	// Clean Up Lanes goes by what plays without the solo, and the solo moves with its lane.
+	solo({1, 2});
+	CHECK(f.call("track.cleanUpLanes", {{"tracks", {track}}}).at("removed") == Json{back});
+	CHECK(soloed() == Json{0});
+	Fixture::check(f.render(1000), front);
+	CHECK_THAT(f.fails("track.set", {{"track", f.track("group")}, {"soloLanes", {0}}}), ContainsSubstring("lanes"));
+}
+
+TEST_CASE("a MIDI take in the background plays while its lane is soloed (#3371)", "[integration]")
+{
+	Fixture f;
+	f.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const auto track =
+		f.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}, {"timeBase", "linear"}})
+			.at("track")
+			.at("id")
+			.get<int64_t>();
+	// Lap 1, muted as lap 2 plays over it, has a note; lap 2 none.
+	const int64_t lap = f.part(track, 0, true);
+	const int64_t over = f.part(track, 1, false);
+	f.call("note.add",
+		{{"part", lap}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const auto plays = [&f]
+	{
+		const std::vector<float> output = f.render(4800);
+		return std::any_of(output.begin(), output.end(), [](float sample) { return sample != 0.0F; });
+	};
+	CHECK(!plays());
+	f.call("track.set", {{"track", track}, {"soloLanes", {0}}});
+	CHECK(plays());
+	f.call("track.set", {{"track", track}, {"soloLanes", {1}}});
+	CHECK(!plays());
+	// Muted with nothing over it, it is no take in the background but just muted.
+	f.call("track.set", {{"track", track}, {"soloLanes", {0}}});
+	f.call("event.set", {{"events", {over}}, {"mute", true}});
+	CHECK(!plays());
+}
+
 TEST_CASE("event.comp in an audio part comps its events and leaves the part and other events alone", "[integration]")
 {
 	const gnubase::test::TempDir dir;

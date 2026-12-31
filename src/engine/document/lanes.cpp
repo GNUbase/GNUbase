@@ -189,6 +189,7 @@ namespace gnubase::engine
 			only.midiParts.clear();
 			only.automation.clear();
 			only.soloParts.reset();
+			only.trackById.at(track).soloLanes.clear(); // the soloed lanes' takes don't hide the others
 			only.trackById.at(track).enabled = true;
 			only.trackById.at(track).frozen.reset();
 			only.channels.at(only.trackById.at(track).channel).delay = 0.0; // the trims go by where the events are
@@ -413,6 +414,19 @@ namespace gnubase::engine
 						closed = true;
 						announce(item, context);
 					});
+				// Solo stays with its lanes.
+				Track& changed = project.trackById.at(track);
+				std::vector<int> solo;
+				for (const int lane : changed.soloLanes)
+					if (const auto at = std::lower_bound(lanes.begin(), lanes.end(), lane);
+						at != lanes.end() && *at == lane)
+						solo.push_back(static_cast<int>(at - lanes.begin()));
+				if (solo != changed.soloLanes)
+				{
+					changed.soloLanes = std::move(solo);
+					closed = true;
+					context.emit("track.changed", {{"track", toJson(changed)}});
+				}
 			}
 			if (removed.empty() && trimmed.empty() && !closed)
 				context.markUnchanged();
@@ -465,7 +479,9 @@ namespace gnubase::engine
 									  .at("id")
 									  .get<ObjectId>();
 				model.runEdit("track.set", project,
-					{{"track", copy}, {"name", name + " Lane " + std::to_string(*lane + 1)}}, context);
+					{{"track", copy}, {"name", name + " Lane " + std::to_string(*lane + 1)},
+						{"soloLanes", Json::array()}},
+					context); // the lane is the new track's only one
 				tracks[*lane] = copy;
 				const std::vector<ObjectId> copies = patternsOf(project, copy); // in the order of the originals
 				for (size_t i = 0; i < std::min(patterns.size(), copies.size()); ++i)
@@ -518,6 +534,8 @@ namespace gnubase::engine
 			made.reserve(tracks.size());
 			for (const auto& [lane, id] : tracks)
 				made.push_back(id);
+			if (!project.trackById.at(track).soloLanes.empty())
+				model.runEdit("track.set", project, {{"track", track}, {"soloLanes", Json::array()}}, context);
 			return made;
 		}
 

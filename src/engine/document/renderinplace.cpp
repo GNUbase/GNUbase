@@ -207,7 +207,7 @@ namespace gnubase::engine
 		// (markSilent in rendersnapshot.cpp), which play into the rendered tracks. With a channel soloed, renders take
 		// what plays from the project compiled without solo, and render that project. The editors' solos (Solo
 		// Instrument's Project::soloNotes, Solo Editor's Project::soloParts) leave out notes and events of the live
-		// snapshot as well, so renders don't follow them either, nor the editors' track loops.
+		// snapshot as well, so renders don't follow them either, nor the lanes' solo or the editors' track loops.
 		struct WithoutSolo
 		{
 			std::optional<Json> project; // without solo; none if nothing is soloed
@@ -223,13 +223,16 @@ namespace gnubase::engine
 				std::none_of(project.channels.begin(), project.channels.end(),
 					[](const auto& entry) { return entry.second.solo; }) &&
 				std::none_of(project.trackById.begin(), project.trackById.end(),
-					[](const auto& entry) { return entry.second.solo; }))
+					[](const auto& entry) { return entry.second.solo || !entry.second.soloLanes.empty(); }))
 				return result;
 			Project unsoloed = project;
 			for (auto& entry : unsoloed.channels)
 				entry.second.solo = false;
 			for (auto& entry : unsoloed.trackById)
+			{
 				entry.second.solo = false;
+				entry.second.soloLanes.clear();
+			}
 			unsoloed.soloNotes.clear();
 			unsoloed.soloParts.reset();
 			unsoloed.trackLoops.clear();

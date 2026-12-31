@@ -979,6 +979,16 @@ namespace gnubase::engine
 		return json;
 	}
 
+	std::vector<int> soloLanesFromJson(const Json& json)
+	{
+		std::set<int> lanes;
+		if (json.is_array())
+			for (const Json& lane : json)
+				if (lane.is_number_integer() && lane.get<int64_t>() >= 0 && lane.get<int64_t>() <= 1000)
+					lanes.insert(lane.get<int>());
+		return {lanes.begin(), lanes.end()};
+	}
+
 	Json toJson(const Track& track)
 	{
 		Json json = {{"id", track.id}, {"type", trackTypeName(track.type)}, {"name", track.name},
@@ -1017,6 +1027,8 @@ namespace gnubase::engine
 			json["timeOffset"] = track.timeOffset;
 			json["timeOffsetOn"] = track.timeOffsetOn;
 		}
+		if (hasLanes(track.type))
+			json["soloLanes"] = track.soloLanes;
 		if (hasVersions(track.type))
 		{
 			// The versions without their events and parts, which toJson(const Project&) has.
@@ -3858,6 +3870,8 @@ namespace gnubase::engine
 			if (const Json extension = item.value("extension", Json(nullptr));
 				track.type == TrackType::Audio && extension.is_object())
 				track.extension = {extension.value("plugin", std::string()), extension.value("name", std::string())};
+			if (hasLanes(track.type)) // files from before #3371 solo none
+				track.soloLanes = soloLanesFromJson(item.value("soloLanes", Json::array()));
 			// Files from before #195 have no quick controls.
 			if (const Json quickControls = item.value("quickControls", Json::array()); quickControls.is_array())
 				for (size_t slot = 0; slot < track.quickControls.size() && slot < quickControls.size(); ++slot)

@@ -95,6 +95,8 @@ namespace gnubase::engine
 	// Partial hardware routing edit; throws invalid_argument for inconsistent slots or mappings.
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
+	// The lanes of a track's soloLanes, each once and ascending; what is no lane (0 to 1000) is left out.
+	std::vector<int> soloLanesFromJson(const Json& json);
 	Json toJson(const Channel& channel);
 	// Which side-chain input of a plugin a send's or direct route's JSON names (#74), 0 without one or for one no
 	// plugin has.
