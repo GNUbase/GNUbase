@@ -130,10 +130,11 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
-- `tests/canvas_tests.cpp` also checks that `event-radius` keeps an event's extent and leaves its box's corners empty, and
-  that a name's plate is as wide as the name with its margin and none without a `stroke-color` (#3365).
+- `tests/canvas_tests.cpp` also checks that `event-radius` keeps an event's extent and leaves its box's corners empty,
+  and that a name's plate is as wide as the name with its margin and none without a `stroke-color` (#3365).
 - `tests/theme_tests.cpp`: every theme sets `own-fill-opacity`, `own-color-tint` and `event-inset` to something other
-  than their defaults, and none pads waveforms; every theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
+  than their defaults, and none pads waveforms; every theme insets fade lines and marker events and dims muted events'
+  notes and names (#1830, #1332).
 - `tests/uiapp_tests.cpp` compares the project window with golden images: `event-display.png` with an uncolored part,
   `event-colors.png` with a colored audio event and its waveform, colored parts plain, selected and muted, a part in
   the theme's look, parts' notes as notation in `event-scores.png`, and a drum part's in `event-drum-scores.png`.

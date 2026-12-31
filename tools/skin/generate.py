@@ -22,14 +22,14 @@ FONT_SIZES = {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, 
 TIME_DISPLAY_SIZES = [32, 48, 64, 96, 128]
 FONT_FAMILIES = {"ui": "Inter", "counter": "JetBrains Mono"}
 # Events in the event display, tinted in their colors (#1312): how opaque a body is, how strongly the theme's eventShade
-# tints an event's outline and waveform, how opaque the selected events' light is, and how far events and their
-# waveforms keep off their lanes' edges, and how round events' corners are (<waveform> takes event-inset, inside the 2dp padding every theme keeps between
-# a waveform and its event's edges, resources/styles/base.rcss).
+# tints an event's outline and waveform, how opaque the selected events' light is, how far events and their waveforms
+# keep off their lanes' edges, and how round events' corners are (<waveform> takes event-inset, inside the 2dp padding
+# every theme keeps between a waveform and its event's edges, resources/styles/base.rcss).
 EVENTS = {"fillOpacity": 0.45, "shade": .35, "selected": .16, "inset": "2dp", "radius": "3dp"}
 
 # The colors of each theme. Besides the general ones, the materials the skins are made of:
 #   key, keyHover, keyPressed   a raised key's face, from its top to its bottom; keyLine its outline, keyEdge the light
-#                               along its top edge
+#                               along its top edge; onLine the outline of one that is on
 #   field, slot                 a sunken field for values and text, and a deeper slot for faders and meters
 #   knob, knobRim, knobRing     a knob's face, its rim and the track of its value ring
 #   cap, capLine                a fader cap's metal, from its top over its middle to its bottom, and its groove
@@ -44,7 +44,7 @@ THEMES = {
             "accent": "#12dff0", "accent2": "#b45cff", "danger": "#ff4d6a",
             "warning": "#ffc04a", "success": "#2fd99a",
             "key": ["#2b325a", "#1f2546"], "keyHover": ["#384175", "#2a315c"], "keyPressed": ["#10142a", "#171c38"],
-            "keyLine": "#0c0f20", "keyEdge": "#4a5590", "field": "#0d1122", "slot": "#04050c",
+            "keyLine": "#0c0f20", "keyEdge": "#4a5590", "onLine": "#2a9fb0", "field": "#0d1122", "slot": "#04050c",
             "knob": ["#333b66", "#171b34"], "knobRim": "#525e99", "knobRing": "#363f69",
             "cap": ["#f6f7fd", "#c3c8da", "#8b92ab"], "capLine": "#1d2136",
             "shadow": "#02030a99", "ink": "#0a0c18", "eventShade": "#ffffff",
@@ -63,7 +63,7 @@ THEMES = {
             "accent": "#35b8c9", "accent2": "#a07be0", "danger": "#e8596b",
             "warning": "#e3b04b", "success": "#4cbf8b",
             "key": ["#3a3d42", "#2c2e32"], "keyHover": ["#484c52", "#383b40"], "keyPressed": ["#141517", "#1c1d20"],
-            "keyLine": "#141517", "keyEdge": "#5b6067", "field": "#141517", "slot": "#08090a",
+            "keyLine": "#141517", "keyEdge": "#5b6067", "onLine": "#3d929e", "field": "#141517", "slot": "#08090a",
             "knob": ["#42454b", "#202225"], "knobRim": "#666b73", "knobRing": "#474b51",
             "cap": ["#f2f3f4", "#bfc2c6", "#878b91"], "capLine": "#222427",
             "shadow": "#00000080", "ink": "#101113", "eventShade": "#ffffff",
@@ -81,8 +81,8 @@ THEMES = {
             "border": "#b6bfcc", "text": "#1b2130", "textMuted": "#535d70",
             "accent": "#077a92", "accent2": "#8a35c4", "danger": "#c92d42",
             "warning": "#946000", "success": "#137a56",
-            "key": ["#ffffff", "#f0f2f6"], "keyHover": ["#ffffff", "#ffffff"], "keyPressed": ["#d3d9e2", "#dfe4eb"],
-            "keyLine": "#c0c7d2", "keyEdge": "#ffffff", "field": "#ffffff", "slot": "#c3cad5",
+            "key": ["#ffffff", "#f0f2f6"], "keyHover": ["#ffffff", "#dcecf0"], "keyPressed": ["#d3d9e2", "#dfe4eb"],
+            "keyLine": "#c0c7d2", "keyEdge": "#ffffff", "onLine": "#077a92", "field": "#ffffff", "slot": "#c3cad5",
             "knob": ["#ffffff", "#dce1e8"], "knobRim": "#a9b2c0", "knobRing": "#c0c7d2",
             "cap": ["#ffffff", "#f1f3f6", "#c9d0da"], "capLine": "#434c5e",
             "shadow": "#3c465a4c", "ink": "#ffffff", "eventShade": "#000000",
@@ -103,8 +103,8 @@ THEMES = {
             "accent": "#ffff00", "accent2": "#00ffff", "danger": "#ff8c8c",
             "warning": "#ffb000", "success": "#40ff80",
             "key": ["#0d0d0d", "#0d0d0d"], "keyHover": ["#333300", "#333300"], "keyPressed": ["#000000", "#000000"],
-            "keyLine": "#ffffff", "keyEdge": "#0d0d0d", "field": "#000000", "slot": "#404040",
-            "knob": ["#0d0d0d", "#0d0d0d"], "knobRim": "#ffffff", "knobRing": "#c8c8c8",
+            "keyLine": "#ffffff", "keyEdge": "#0d0d0d", "onLine": "#ffff00", "field": "#000000", "slot": "#404040",
+            "knob": ["#0d0d0d", "#0d0d0d"], "knobRim": "#ffffff", "knobRing": "#404040",
             "cap": ["#ffffff", "#ffffff", "#ffffff"], "capLine": "#000000",
             "shadow": "#00000000", "ink": "#000000", "eventShade": "#ffffff",
             "meterGradientStops": [
@@ -157,7 +157,7 @@ SIZES = {
 }
 
 
-# The track list's color strip, dp wide in the default theme (#1314).
+# The color strip of a selected or folder row in the track list, dp wide (#1314).
 STRIP = 5
 
 
@@ -225,11 +225,11 @@ def raised(theme: dict, w: int, h: int, r: float, face: list, line: str, edge: s
             f'<line x1="{r + .5:g}" y1="1.5" x2="{w - r - .5:g}" y2="1.5" stroke="{edge}" stroke-opacity="0.8"/>')
 
 
-def lit(theme: dict, w: int, h: int, r: float, color: str) -> str:
-    """A key that is on: filled with a color, as if lit from inside."""
+def lit(theme: dict, w: int, h: int, r: float, color: str, line: str = "") -> str:
+    """A key that is on: filled with a color, as if lit from inside, its outline a darker shade of it or a line."""
     c = theme["colors"]
     return (f'<rect x="0.5" y="1.5" width="{w - 1}" height="{h - 2}" rx="{r}" {shadow(theme)}/>' +
-            box(.5, .5, w - 1, h - 2, r, color, mix(color, c["ink"], .2), ' id="fill"') +
+            box(.5, .5, w - 1, h - 2, r, color, line or mix(color, c["ink"], .2), ' id="fill"') +
             f'<line x1="{r + .5:g}" y1="1.5" x2="{w - r - .5:g}" y2="1.5" stroke="{mix(color, "#ffffff", .45)}" '
             'stroke-opacity="0.8"/>')
 
@@ -299,15 +299,15 @@ def nine_svg(name: str, theme: dict) -> tuple[int, int, str, dict]:
         body = lit(theme, w, h, r, {"normal": accent, "hover": mix(accent, "#ffffff", .2),
                                     "pressed": mix(accent, c["ink"], .2)}[state])
     elif name == "button-checked":
-        body = lit(theme, w, h, r, toggle_color(theme, "on"))
+        body = lit(theme, w, h, r, toggle_color(theme, "on"), c["onLine"])
     elif name.startswith("button-"):
         body = keyed(state)
     elif name in ("toggle-off", "toggle-hover"):
         # Off, a toggle is a quiet key, hardly raised, so that rows of them don't compete with the names beside them
-        quiet = mix(c["surfaceRaised"], c["key"][0], .35 if state == "off" else 1)
+        quiet = mix(c["surfaceRaised"], c["key"][0], .35) if state == "off" else c["keyHover"][1]
         body = box(.5, .5, w - 1, h - 1, RADII["small"], quiet, mix(quiet, c["keyLine"], .35), ' id="fill"')
     elif name.startswith("toggle-"):
-        body = lit(theme, w, h, RADII["small"], toggle_color(theme, state))
+        body = lit(theme, w, h, RADII["small"], toggle_color(theme, state), c["onLine"] if state == "on" else "")
     elif name.startswith("disclosure-"):
         # A section header's arrow in the left slice, which doesn't stretch, pointing down while the section is open;
         # nothing else, so the header's background shows
@@ -359,7 +359,7 @@ def nine_svg(name: str, theme: dict) -> tuple[int, int, str, dict]:
         inset = {"left": 2, "top": 4, "right": 2, "bottom": 4}
     elif name in ("track-row-normal", "track-row-hover"):
         # A track list row: a plate with the lane's border below it
-        fill = c["surfaceRaised"] if state == "normal" else mix(c["surfaceRaised"], c["key"][0], .6)
+        fill = c["surfaceRaised"] if state == "normal" else mix(c["surfaceRaised"], c["keyHover"][1], .6)
         body = box(0, 0, w, h - 2, r, fill)
         inset = {"left": 6, "top": 6, "right": 6, "bottom": 8}
     elif name.startswith("track-row-"):
@@ -519,9 +519,9 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".transport #start.checked svg.icon", {"image-color": on_accent}),
         (".transport #record svg.icon", {"image-color": record}),
         (".transport button#record.checked", {"decorator": "none", "background-color": record}),
-        (".transport #record.checked svg.icon", {"image-color": "#ffffff"}),
+        (".transport #record.checked svg.icon", {"image-color": on_fill(theme, record)}),
         # A recording that waits for the end of the pre-roll or the punch in (#2039): Record filled with the record
-        # color at a quarter opacity, pressed in the skinned themes
+        # color at a quarter opacity
         (".transport button#record.waiting", {"decorator": "none", "background-color": record + "40"}),
         # The primary time display bold and in the titles' size; the position displays' height follows it (#1342). A
         # larger one would push the transport bar's last controls out of 1280 dp (#1450, #1315)
@@ -586,8 +586,8 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}),
         (".inspector-header textdisplay", {"decorator": "none", "font-family": FONT_FAMILIES["ui"],
                                            "font-size": f"{FONT_SIZES['title']}dp", "font-weight": "600"}),
-        # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
-        # bar under it until the mouse is over it (#1316)
+        # Inspector sections: cards with a bold name after a disclosure arrow, pointing down while the section is open
+        # (#1316, #3365)
         (".inspector-section", {"background-color": mix(c["surface"], c["surfaceRaised"], .45),
                                 "border-radius": f"{r['control']}dp"}),
         (".inspector-section button.section-header",

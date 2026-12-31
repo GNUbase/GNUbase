@@ -2910,7 +2910,7 @@
 	}
 	.transport #record.checked svg.icon
 	{
-		image-color: #ffffff;
+		image-color: #0a0c18;
 	}
 	.transport button#record.waiting
 	{

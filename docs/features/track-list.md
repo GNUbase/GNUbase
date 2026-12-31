@@ -537,7 +537,8 @@ events refresh the choices, without adding project reads on level changes. The c
   tracks' colors (the golden image `track-list-rows`), at dp ratios 1 and 2, a row's MIDI Channel list open over the
   rows below it for the mouse, including a folder row's toggle under an open list, the hover skins on colored folder and
   selected rows and a selected folder row's selected skin, the compact row buttons, the strip back
-  to a bar when the selected track's color is removed, and the same look in the other themes. A Ctrl-click on the tempo track's controls area width resets it to the engine's
+  to a bar when the selected track's color is removed, and the same look in the other themes. A Ctrl-click on the tempo
+  track's controls area width resets it to the engine's
   default from `settings.list`, not a copy in the dialog. Trim Automation is opt-in, sends `track.set` `trimAutomation`,
   follows another client's change and is left out of folders without a group channel and of video tracks (#122).
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
