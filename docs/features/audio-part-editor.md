@@ -168,13 +168,28 @@ engine has answered it, which may be older than it, leaves that selection as it 
   length) and ends the range, as Combine Selection Tools switched off does with the object selection tool. Combined,
   the object selection tool selects ranges in the upper half of a lane and events in its lower half, as in the
   project window. The tool keys (`1` to `9`, F9, F10 and Alt+Shift+1) choose the editor's tools and switch combining
-  when the editor has the focus. The selection range is this editor's own, like its zoom, and adds no undo steps.
+  when the editor has the focus. The info line shows the range's Range Start, Range End and Range Length in the ruler's
+  format, the volume field unavailable, and typing them adjusts the range (pp. 286-288): a start past the end or an
+  end before the start is refused, and a length keeps the start. The nudge commands and the toolbar's buttons move the
+  range without its contents (`edit.nudgeLeft`, `edit.nudgeRight`) or its start or end (`edit.nudgeStartLeft`, ...),
+  stepped by the nudge grid and the start never past the end, and `edit.nudgeTopUp`, `edit.nudgeTopDown`,
+  `edit.nudgeBottomUp` and `edit.nudgeBottomDown` take a lane in at the top or bottom or out, as long as one stays (pp.
+  288-290). The selection range and its edits are this editor's own, like its zoom, and add no undo steps.
 - **Draw** (pp. 399-400, 694): the Draw tool edits the volume curve of the audio event pressed (volume-curves.md): a
   click adds a point, a drag on a point moves it in time and volume inside the event, and a Ctrl (Cmd) drag draws a
   curve, replacing the points between its ends. A point pressed on an unselected event selects it first. The point's
   own volume is kept when the drag goes sideways or up beyond the line's top, as in the project window (#683). The
   volume lines and the waveforms follow the drag, and the release sends one `audioEvent.setVolumeCurve` when the
-  curve changed, one undo step.
+  curve changed, one undo step. A click on a point selects it in place of those selected before, and Shift and a click
+  adds a point to them or takes it out again (p. 400); the volume line draws the selected points in `stroke-color`,
+  Delete (`edit.delete`) removes them as one `audioEvent.setVolumeCurve` instead of the selected events, and Move Left
+  and Right (`edit.nudgeLeft`, `edit.nudgeRight`) move them by a grid step at the first of them as events nudge, as
+  one `audioEvent.setVolumeCurve`, stopping together where the first or last of them reaches the event's start or end
+  and staying selected. A point moved is no longer selected, and the selected points go when their event leaves the
+  selection. With the mouse between two points of a selected event at different volumes (a level line has nothing to
+  bend), a square half as big as theirs shows half way between them on the line, the bend handle (p. 400): a drag on it
+  changes the first point's `curve`, half the lane's height for half the bend, as one `audioEvent.setVolumeCurve` on
+  release.
 - **Comp** (p. 228, 695; the drag is Kuhbeat's own addition): a click with the Comp tool brings the take pressed to
   the front (`event.toFront`); a drag on a lane comps the range, its edges snapped, in the pressed event's audio part,
   or the active part when the press is on an empty lane (`event.comp` with the part): that part's takes split at the
@@ -377,12 +392,12 @@ engine has answered it, which may be older than it, leaves that selection as it 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on); the
 Line and Color tools (their commands are disabled in this editor); double-clicking an event or a gap to select its
-range (p. 285); the range's volume handle and range editing commands, and its fields on the info line (p. 286); the
-Draw tool's bend handle, point selection with Delete and nudge, rectangle and smart controls of the volume curve
-editor; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's selected events
-(it opens the crossfade of the project window's selection instead); the toolbar's context menu and the part display's
-context menu (the manual describes neither); Track Height Presets (the project window has none either). The waveforms
-follow a change of the window's size, not yet one of the lower zone's.
+range (p. 285); the range's volume handle and the edit commands that edit the range's contents (Delete, Cut, Copy,
+Paste, the Time commands, Split, Crop, Mute and Unmute, pp. 287-294), and Top Track and Bottom Track on its info line
+(p. 288); the Draw tool's rectangle and the volume curve editor's smart controls; the quantize panel's Open Crossfade
+Editor acting on the editor's selected events (it opens the crossfade of the project window's selection instead); the
+toolbar's context menu and the part display's context menu (the manual describes neither); Track Height Presets (the
+project window has none either). The waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 ## Checks
 

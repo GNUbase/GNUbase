@@ -107,6 +107,9 @@ namespace gnubase::ui
 		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
 		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.
 		static std::optional<std::string> zoomAction(const std::string& command);
+		// Edit > Delete on the selected volume curve points (p. 400), which the editor's own selection has.
+		bool canRemove() const;
+		void removeSelected();
 		// The Zoom category's vertical zoom commands (zoom.inVertically, zoom.outVertically) as actions of zoom(), or
 		// none (p. 101).
 		static std::optional<std::string> zoomVerticalAction(const std::string& command);
@@ -249,9 +252,20 @@ namespace gnubase::ui
 		VolumeCurvePlace curvePlace(const Event& event) const;
 		std::pair<double, double> displayPoint(Rml::Vector2f mouse) const;
 		double displayWidthDp() const;
-		void curveDown(const Event& pressed, bool ctrl);
+		void curveDown(const Event& pressed, bool ctrl, bool shift);
 		void curveMove(Rml::Vector2f mouse);
 		void curveUp(Rml::Vector2f mouse);
+		// The selected curve points of an event, which m_curvePoints holds by value: the indices of the curve now.
+		std::vector<size_t> selectedCurvePoints(uint64_t event, const std::vector<engine::VolumePoint>& curve) const;
+		// The bend handle between points x dp lies between of a selected event's curve (p. 400), and with y near
+		// its square; none on a level line.
+		std::optional<size_t> bendAt(const Event& event, double x, std::optional<double> y) const;
+		void showBendHandle(Rml::Vector2f mouse);
+		// Nudge Left and Right over selected curve points: moves them by a grid step, as one audioEvent.setVolumeCurve,
+		// and returns true when there were points; none lets the events nudge instead.
+		bool nudgeCurvePoints(const engine::SnapGrid& grid, engine::GridType type, int direction);
+		std::vector<engine::VolumePoint> sentCurve(uint64_t event, const std::vector<engine::VolumePoint>& read) const;
+		void sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve);
 		void compUp(Rml::Vector2f mouse, bool moved);
 		void timeWarpUp(Rml::Vector2f mouse, bool moved);
 		void makeWarpMenu();
@@ -360,7 +374,10 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
+		const std::string
+			m_curveSteps; // what Nudge and Delete of selected curve points change (EngineBinding::sendStep)
 		UserFramesSetting m_userFrames;
+		uint64_t m_read = 0; // EngineBinding::handed() when the project shown came
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		AudioPartTool m_tool = AudioPartTool::ObjectSelection;
@@ -471,10 +488,15 @@ namespace gnubase::ui
 		std::optional<Range> m_range;
 		double m_rangePress = 0.0;
 		int m_rangeLane = 0;
-		uint64_t m_curveEvent = 0;
+		uint64_t m_curveEvent = 0;    // the event whose curve is dragged or edited
+		uint64_t m_curveSelected = 0; // the event whose curve points are selected
 		std::vector<engine::VolumePoint> m_curveBase;
 		std::vector<engine::VolumePoint> m_curvePreview;
 		std::optional<size_t> m_curvePoint;
+		std::optional<size_t> m_curveBend; // the pressed bend handle: its segment's first point
+		std::vector<engine::VolumePoint> m_curvePoints;
+		bool m_curveShift = false;
+		std::pair<uint64_t, std::optional<size_t>> m_bendShown{0, std::nullopt}; // under the mouse (p. 400)
 		std::vector<std::pair<double, double>> m_drawnCurve;
 		std::pair<double, double> m_curvePressDp;
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
