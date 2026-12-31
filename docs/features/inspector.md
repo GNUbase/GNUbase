@@ -153,9 +153,11 @@ no editor is displayed in the lower zone.
                                    row per band: button[param="eq.bands.1.on"], select[param="eq.bands.1.type"] on
                                    bands 1 and 4, valuefield[param="eq.bands.1.frequency"], [param="eq.bands.1.gain"]
                                    and [param="eq.bands.1.q"]
-    [section=strip]                audio channels, hidden by default: a .strip-row for the gate, compressor and
-                                   limiter: their on buttons and their fields (strip.gate.threshold,
-                                   strip.compressor.ratio, strip.limiter.threshold etc.)
+    [section=strip]                audio channels, hidden by default: a .strip-row each for the gate, compressor,
+                                   tools, saturation and limiter: their on buttons, their fields
+                                   (strip.gate.threshold, strip.deEsser.reduction, strip.saturation.drive etc.) and the
+                                   last three's type lists (select[param="strip.tools.type"], strip.saturation.type,
+                                   strip.limiter.type); [strip-module] controls show with their type only
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
