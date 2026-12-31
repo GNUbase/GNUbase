@@ -9,7 +9,9 @@
      front or background, and cut, copied, pasted and deleted. Add Control adds an object of the chosen kind; Remove
      takes the selected ones out. The window keeps the working copy of every panel it has loaded, All Templates
      switches between them without losing edits or the clipboard, and Apply writes every changed panel in one
-     midiDevice.set, which refuses what isn't valid. The controls' rows below the edit area are the Control Parameter
+     midiDevice.set, which refuses what isn't valid. A subpanel's row lists the panels of the nodes below the panel's
+     node once for each node that shares a panel's node's parameters (sameAs), and writes the node whose view it shows
+     (MIDI Devices pp. 19-20). The controls' rows below the edit area are the Control Parameter
      Assignment: a row per control, which can take a parameter of the device (midi-device-structure.rml) in place of a
      controller and a range, and a double click on an object opens its row. -->
 <rml>
@@ -369,11 +371,11 @@
 			return list
 		end
 
-		-- The index in subpanels of the panel of that name, "" when the device has none: what a subpanel control's
-		-- subpanel field holds.
-		local function subpanelNamed(name)
+		-- The index in subpanels of the panel of that name that the node shows, "" when the device has none: what a
+		-- subpanel control's subpanel field holds. Without a node, the panel's own node's view.
+		local function subpanelNamed(name, node)
 			for i, panel in ipairs(subpanels) do
-				if panel.name == name then
+				if panel.name == name and panel.node == (node ~= "" and node or panel.own) then
 					return tostring(i)
 				end
 			end
@@ -634,11 +636,27 @@
 		-- and the name that it was saved with, which Apply writes so that a rename maps it once.
 		local function fillSubpanels(document)
 			subpanels = {}
+			local nodes = {}
+			for _, node in ipairs((device(document) or {}).nodes or {}) do
+				nodes[node.path] = node
+			end
 			for _, panel in ipairs((device(document) or {}).panels or {}) do
 				local state = working[panel.name] and working[panel.name].state or {}
-				subpanels[#subpanels + 1] = {node = state.node or panel.node or "", name = state.name or panel.name,
-					saved = panel.name, width = tonumber(state.width or panel.width) or generalSize[1],
-					height = tonumber(state.height or panel.height) or generalSize[2]}
+				local own = state.node or panel.node or ""
+				-- The nodes that share the panel's node's parameters show it too, so that a panel of one identical
+				-- channel is embedded once per channel (MIDI Devices pp. 19-20): one entry for each of them.
+				local base = nodes[own] ~= nil and nodes[own].sameAs or own
+				local group = {base}
+				for _, node in ipairs((device(document) or {}).nodes or {}) do
+					if node.sameAs == base and node.path ~= base then
+						group[#group + 1] = node.path
+					end
+				end
+				for _, shown in ipairs(group) do
+					subpanels[#subpanels + 1] = {node = shown, own = own, name = state.name or panel.name,
+						saved = panel.name, width = tonumber(state.width or panel.width) or generalSize[1],
+						height = tonumber(state.height or panel.height) or generalSize[2]}
+				end
 			end
 		end
 
@@ -664,7 +682,8 @@
 					end
 				end
 				-- A subpanel keeps the panel that it embeds, by the index that its field holds.
-				each.subpanel = each.kind == "subpanel" and subpanelNamed(control.panel or "") or ""
+				each.subpanel = each.kind == "subpanel" and
+					subpanelNamed(control.panel or "", control.node or "") or ""
 				if each.x == nil or each.y == nil then
 					local w, h = sizeOf(document, each)
 					if rowX + w > panelWidth(document) - 8 then
@@ -1476,6 +1495,10 @@
 							end
 							-- The name that the panel is saved with: a rename in this Apply maps it once below.
 							entry.panel = subpanels[index].saved or subpanels[index].name
+							-- The node whose view of it the subpanel shows, when it isn't the panel's own node.
+							if subpanels[index].node ~= subpanels[index].own then
+								entry.node = subpanels[index].node
+							end
 						elseif control.kind == "background" then
 							if control.color ~= nil and control.color ~= "" then
 								entry.color = control.color

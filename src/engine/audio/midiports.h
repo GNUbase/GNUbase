@@ -406,12 +406,14 @@ namespace gnubase::engine
 		void registerDeviceCommands(Engine& engine);
 		// An installed device (midi.devices); throws if there is none of the name.
 		Json device(const std::string& name) const;
-		// The values of the device's controls by panel and control: what was sent last, else their defaults.
-		Json panelValues(const std::string& name) const;
+		// The values of the device's controls by panel and control: what was sent last, else their defaults, as the
+		// node shownFor sees the panels (empty for each panel's own node, as it has always been).
+		Json panelValues(const std::string& name, const std::string& shownFor = {}) const;
 		// Sends messages to the device's output now. False if it has none.
 		bool sendToDevice(const Json& device, const std::vector<std::vector<uint8_t>>& messages);
-		// These keep the values and send them; false if the device has no output.
-		bool sendControl(const Json& parameters);
+		// These keep the values and send them; false if the device has no output. view is the node whose view of the
+		// panel the control was moved in, empty for the panel's own node.
+		bool sendControl(const Json& parameters, std::string& view);
 		bool setParameter(const std::string& name, const Json& device, const std::string& node,
 			const std::string& parameter, int value);
 		// The snapshot of the folder (empty for the top level) and name; throws if there is none.
@@ -420,8 +422,9 @@ namespace gnubase::engine
 		Json snapshot(const std::string& name, const std::string& node) const;
 
 		const settings::Store& m_settings;
-		// The values sent since the start: those of controls with a controller of their own by device, panel and
-		// control, and those of parameters by device, node and parameter.
+		// The values sent since the start: those of controls with a controller of their own by device, panel, the
+		// node whose view it is (empty for the panel's own) and control, and those of parameters by device, node and
+		// parameter.
 		Json m_panelValues = Json::object();
 		Json m_parameterValues = Json::object();
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> m_backends;

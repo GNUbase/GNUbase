@@ -142,13 +142,14 @@ namespace gnubase::engine::plugins
 				{"required", Json::array({"id", "path", "reason"})}, {"additionalProperties", false}};
 		}
 
-		// What one scan found: its files and the entries it put on the blocklist.
+		// What one scan found: its files and the entries it put on the blocklist, and what it couldn't save.
 		Json scanResultSchema()
 		{
 			return {{"type", "object"},
 				{"properties",
 					{{"plugins", {{"type", "array"}, {"items", scanFileSchema()}}},
-						{"blocklisted", {{"type", "array"}, {"items", scanBlockedSchema()}}}}},
+						{"blocklisted", {{"type", "array"}, {"items", scanBlockedSchema()}}},
+						{"warnings", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
 				{"required", Json::array({"plugins", "blocklisted"})}, {"additionalProperties", false}};
 		}
 
@@ -436,6 +437,22 @@ namespace gnubase::engine::plugins
 			return cache;
 		}
 
+		// A path as the settings and the scan's reports hold it, or none if it can't be written in UTF-8: Linux allows
+		// any bytes in names, Windows invalid UTF-16. Such a file is left out of a scan of folders (#3311).
+		std::optional<std::string> utf8Path(const std::filesystem::path& path)
+		{
+			try
+			{
+				if (std::string text = path.u8string(); text::isUtf8(text))
+					return text;
+			}
+			catch (const std::system_error&) // invalid UTF-16
+			{
+				return std::nullopt;
+			}
+			return std::nullopt;
+		}
+
 		// Adds the plugin files with these extensions in the folders, recursively. A bundle is one plugin file, so its
 		// contents aren't searched, also when it is another format's.
 		void collectPluginFiles(const std::vector<std::filesystem::path>& folders,
@@ -464,8 +481,18 @@ namespace gnubase::engine::plugins
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					if (wanted && (bundle || (!bundleOnly && it->is_regular_file(typeError))))
-						files.insert(path.u8string());
+					if (!wanted || (!bundle && (bundleOnly || !it->is_regular_file(typeError))))
+						continue;
+					const std::optional<std::string> text = utf8Path(path);
+					if (!text)
+					{
+						// The scan's cache, its failures and the blocklist hold paths as JSON has them: one file that
+						// can't be named that way keeps them all from being saved, so it stays out.
+						logging::warning(
+							"A plugin file in {} isn't scanned: its name can't be written in UTF-8", folder.u8string());
+						continue;
+					}
+					files.insert(*text);
 				}
 			}
 		}
@@ -1167,13 +1194,61 @@ namespace gnubase::engine::plugins
 		Json removed = Json::array();
 		bool found = false; // plugins that were not known: keep empties added at the end of each scan
 		bool done = false;  // a scan is
-		// Keeps and announces what the files so far brought.
+		// A write of the settings that fails, as on a full disk or while another GNUbase holds their lock, doesn't end
+		// the scan: what it found is applied and works in this session, and the scan's report says what wasn't saved
+		// (#3311).
+		Json warnings = Json::array();
+		// The scans that a file of this call belongs to: a write covers them all, so what it couldn't save goes to
+		// each of their reports and stays there until the scan is done.
+		std::vector<uint64_t> touched;
+		const auto warn = [&warnings](const std::string& what, const settings::SettingsError& error)
+		{
+			std::string text = what + " couldn't be saved: " + error.what();
+			if (std::find(warnings.begin(), warnings.end(), text) != warnings.end())
+				return; // the next try fails the same way
+			logging::warning("The plugin scan: {}", text);
+			warnings.push_back(std::move(text));
+		};
+		// Keeps and announces what the files so far brought: what a write couldn't save is kept with the reports of
+		// the scans that had a file in this call, once per text, until each of them is done, as a scan's end may come
+		// in a call of its own after the ones that applied its files.
 		const auto keep = [&]
 		{
 			if (std::exchange(cacheChanged, false))
-				m_store.set(g_scanCacheKey, cache);
+			{
+				try
+				{
+					m_store.set(g_scanCacheKey, cache);
+				}
+				catch (const settings::SettingsError& error)
+				{
+					warn("the scan cache", error);
+				}
+			}
 			if (failures != m_store.value(g_scanFailuresKey))
-				m_store.set(g_scanFailuresKey, failures);
+			{
+				try
+				{
+					m_store.set(g_scanFailuresKey, failures);
+				}
+				catch (const settings::SettingsError& error)
+				{
+					warn("the scan failures", error);
+				}
+			}
+			if (!warnings.empty())
+			{
+				for (const uint64_t scan : touched)
+				{
+					const auto report = m_scanReports.find(scan);
+					if (report == m_scanReports.end())
+						continue; // its end was applied in this call already
+					Json& kept = report->second["warnings"];
+					for (const Json& warning : warnings)
+						if (std::find(kept.begin(), kept.end(), warning) == kept.end())
+							kept.push_back(warning);
+				}
+			}
 			Json changed = Json::object();
 			if (!added.empty())
 				changed["added"] = std::exchange(added, Json::array());
@@ -1193,6 +1268,8 @@ namespace gnubase::engine::plugins
 			Json& report =
 				m_scanReports.try_emplace(item.scan, Json{{"plugins", Json::array()}, {"blocklisted", Json::array()}})
 					.first->second;
+			if (std::find(touched.begin(), touched.end(), item.scan) == touched.end())
+				touched.push_back(item.scan);
 			if (!item.file)
 			{
 				--m_unfinishedScans;
@@ -1235,7 +1312,14 @@ namespace gnubase::engine::plugins
 				report.at("plugins").push_back({{"path", file.path}, {"format", file.result.format},
 					{"plugins", std::move(ids)}, {"cached", file.cached}});
 				// A file that loads again comes off the blocklist, as the scan of new and blocked plug-ins does.
-				unblocklistFile(context, file.path);
+				try
+				{
+					unblocklistFile(context, file.path);
+				}
+				catch (const settings::SettingsError& error)
+				{
+					warn("the blocklist", error);
+				}
 				if (!file.cached && file.hasStamp)
 				{
 					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result, file.bridged);
@@ -1245,7 +1329,14 @@ namespace gnubase::engine::plugins
 			else
 			{
 				// The file's plugins never reported their ids, so the file itself is the entry, by its path.
-				blocklist(context, file.path, file.path, file.error);
+				try
+				{
+					blocklist(context, file.path, file.path, file.error);
+				}
+				catch (const settings::SettingsError& error)
+				{
+					warn("the blocklist", error);
+				}
 				report.at("blocklisted").push_back({{"id", file.path}, {"path", file.path}, {"reason", file.error}});
 				// The startup scan does not try this file again until it changes.
 				if (file.hasStamp && !file.retry)
@@ -1485,7 +1576,11 @@ namespace gnubase::engine::plugins
 				"time and size, and a scan of an unchanged file skips its host process and reports cached: true. A "
 				"new or changed file is scanned. A file that loads again comes off the blocklist; its plugins that "
 				"are on it because they failed while they ran stay until plugins.reactivate. The plugins a scan finds "
-				"become known.",
+				"become known. A file whose path can't be written in UTF-8, as one with a Latin-1 name on Linux, is "
+				"left out of a scan of folders, with a warning in the log. What it found counts even when the settings "
+				"can't be written, such as on a full disk, for this run; the report then has warnings about what "
+				"wasn't "
+				"saved.",
 				Json{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"paths",
@@ -1515,7 +1610,11 @@ namespace gnubase::engine::plugins
 				"and are cached, and those that failed go on the blocklist. Reports the scans that finished in scans: "
 				"for each, "
 				"plugins, one entry per file with its path, format, the ids of its plugins and whether the cache "
-				"answered it, and blocklisted, the entries it put on the list with their id, path and reason. Emits "
+				"answered it, blocklisted, the entries it put on the list with their id, path and reason, and "
+				"warnings, "
+				"what it couldn't save in the settings, such as the cache, the failures or the blocklist, which the "
+				"log "
+				"has too: the scan goes on regardless, and its plugins work in this run. Emits "
 				"plugins.scanned for each of these, and plugins.changed for the plugins that became known (added) "
 				"or that a changed file no longer has (removed) and for the entries it wrote or removed. The engine "
 				"runs this on its own as soon as a scan is done with a file.",

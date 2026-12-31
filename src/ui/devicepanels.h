@@ -48,23 +48,34 @@ namespace gnubase::ui
 
 	private:
 		// An object on the panel a section shows: the panel that it belongs to (in Section::panels, which starts with
-		// the panel shown), its control there and its place on the panel shown, a subpanel's objects moved by the
-		// subpanel's own place.
+		// the panel shown), its control there, its place on the panel shown, a subpanel's objects moved by the
+		// subpanel's own place, and the node whose view of that panel it is (empty for the device itself).
 		struct Object
 		{
 			size_t panel = 0;
 			size_t control = 0;
 			int x = 0;
 			int y = 0;
+			std::string node;
+		};
+
+		// A panel that a section shows as one node sees it: the panel shown, or one that a subpanel embeds, with the
+		// node whose view of it (empty for the device itself) (MIDI Devices pp. 19-20).
+		struct ShownPanel
+		{
+			engine::Json panel;
+			std::string node;
+
+			bool operator==(const ShownPanel& other) const { return panel == other.panel && node == other.node; }
 		};
 
 		struct Section
 		{
 			Rml::ObserverPtr<Rml::Element> element;
 			std::string device;
-			engine::Json panel;               // whose objects the element has, null for none
-			std::vector<engine::Json> panels; // the panel shown, resolved, and the panels that its subpanels embed
-			std::vector<Object> objects;      // its objects, by the index in their control attribute
+			engine::Json panel;             // whose objects the element has, null for none
+			std::vector<ShownPanel> panels; // the panel shown and the panels that its subpanels embed, resolved
+			std::vector<Object> objects;    // its objects, by the index in their control attribute
 		};
 
 		struct Browser
@@ -76,10 +87,11 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void openBrowser(Rml::Element& button, const std::string& device);
 		void takeSettings(const engine::Json& values);
-		void readValues(const std::string& device);
-		std::string objectsRml(const engine::Json& device, engine::Json panel, Section& section,
+		void readValues(const std::string& device, const std::string& node);
+		std::string objectsRml(const engine::Json& device, ShownPanel panel, Section& section,
 			std::vector<std::string>& path, int x, int y);
-		void collectPanels(const engine::Json& device, engine::Json panel, std::vector<engine::Json>& panels,
+		// By value: the panel is one of those that panels holds, which a subpanel adds to.
+		void collectPanels(const engine::Json& device, ShownPanel panel, std::vector<ShownPanel>& panels,
 			std::vector<std::string>& path);
 		void fill(Section& section);
 		void fillValues(const Section& section);
@@ -93,7 +105,9 @@ namespace gnubase::ui
 		std::vector<Browser> m_browsers;
 		engine::Json m_devices = engine::Json::object(); // midi.devices
 		engine::Json m_shown = engine::Json::object();   // ui.devicePanels
-		std::map<std::string, engine::Json> m_values;    // midiDevice.panelValues by device
+		// midiDevice.panelValues by device and by the node whose view of the panels it is (empty for each panel's own
+		// node), for the views that a section shows.
+		std::map<std::string, std::map<std::string, engine::Json>> m_values;
 		bool m_devicesKnown = false;
 		bool m_shownKnown = false;
 		bool m_filling = false; // while setting values, whose changes aren't the user's
