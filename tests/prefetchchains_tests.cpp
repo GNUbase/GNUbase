@@ -545,7 +545,7 @@ TEST_CASE("a chain publishes its meters through blocks of uneven length and one 
 	int64_t position = 0;
 	const auto play = [&](uint32_t frames)
 	{
-		TransportSegment segment{0, frames, position};
+		const TransportSegment segment{0, frames, position};
 		TransportBlock transport;
 		transport.playing = true;
 		transport.position = position;
