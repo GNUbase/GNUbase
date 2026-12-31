@@ -214,6 +214,9 @@ tilts. Beside the segments the tools work as before. Edit Pitch, Free Warp and E
   for splitting, gluing, resizing, warping, tilting, rotating, the anchor and the straighten range show while the mouse
   is over it.
 - The Shift Formant, Volume and Mute smart controls on a segment (pp. 667-668, 684-685); the inspector sets them.
+- Edit > Mute for the selected segments (p. 685); the inspector's Mute button sets it.
+- Extract MIDI for a clip opened from the Pool, whose part goes to the project's start (p. 689); `clip.extractMidi`
+  takes the clip's event.
 - Registered (RPN) and assignable (NRPN) controllers for the extracted volume controller curve (p. 688); `controller`
   takes a MIDI 1.0 control change 0 to 127.
 - Notes shorter than about 90 ms go to their neighbours.
@@ -229,21 +232,20 @@ another project; moving with each snap mode, quantizing to semitones and scales;
 resizing segments with their pitches recalculated from the stored curves across notes, their edits kept and bounded by
 their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays; tilting
 and rotating around the anchor, straightening a range and resetting the curve; formant shifts, volumes and mutes with
-their resets and values out of range refused; their playback, including a render with bypass playing the clip as it
-was; extracting MIDI in each pitch and volume mode, the earlier extraction replaced and the clipboard taking it with
-no undo step;
-warping segment starts and ends through the clip's warp markers with the neighbour anchored, Reset Warp Changes
-for a selection leaving markers that moved nothing and a neutral anchor on a neighbour's map, and Reset All Changes
-removing warp markers; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset,
-and an event without an edited note as it was; pitch edits through warp markers; saving and loading; segments following
-inserted silence; and segments from elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the
-gestures, with the modifier keys; splitting at a segment's bottom edge and with Alt and a click, gluing it to its
-neighbours and the selected segments, resizing its ends within the clip and its neighbours, warping an end in time and
-Reset Warp Changes, the range controls inside their segment and the anchor above it, a warp stopping at the neighbour's
-outer end and a refused warp's message, the selection kept after resizing a start, deleting with Backspace, tilting,
-rotating, moving the anchor and setting the straighten range, Bypass Changes, the Shift Formant and Volume sliders,
-Mute and their resets, the Extract MIDI dialog and its choice of modes, the curve drawn with tilt and range, the
-controls' height, clicks and drags in a low display,
+their resets and values out of range refused; their playback, on a plain clip and on a warped clip at rounded segment
+boundaries, including a render with bypass playing the clip as it was; extracting MIDI in each pitch and volume mode,
+the earlier extraction replaced and the clipboard taking it with no undo step; warping segment starts and ends through
+the clip's warp markers with the neighbour anchored, Reset Warp Changes for a selection leaving markers that moved
+nothing and a neutral anchor on a neighbour's map, and Reset All Changes removing warp markers; a render in tune and in
+time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an event without an edited note as it was;
+pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from elsewhere
+refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
+segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
+within the clip and its neighbours, warping an end in time and Reset Warp Changes, the range controls inside their
+segment and the anchor above it, a warp stopping at the neighbour's outer end and a refused warp's message, the
+selection kept after resizing a start, deleting with Backspace, tilting, rotating, moving the anchor and setting the
+straighten range, Bypass Changes, the Shift Formant and Volume sliders, Mute and their resets, the Extract MIDI dialog
+and its choice of modes, the curve drawn with tilt and range, the controls' height, clicks and drags in a low display,
 the controls shown on hover, and the pointers over the controls and with Alt. Segments of a conformed file are tested in
 `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them
 in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.

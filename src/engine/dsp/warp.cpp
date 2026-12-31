@@ -49,13 +49,14 @@ namespace gnubase::engine::dsp
 	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
 		const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch, time::Samples tail,
 		const std::vector<FormantPoint>& formants, const std::vector<GainPoint>& gains)
-		: m_source(std::move(source)), m_map(std::move(map)), m_baseFormant(algorithm.formantShift),
-		  m_formants(formants), m_gains(gains)
+		: m_source(std::move(source)), m_map(std::move(map)), m_baseFormant(algorithm.formantShift), m_gains(gains)
 	{
 		if (m_map.size() < 2)
 			throw std::invalid_argument("a warp map needs two points at least");
 		for (const PitchPoint& point : pitch)
 			m_pitch.push_back({std::llround(point.target), point.semitones, point.glide});
+		for (const FormantPoint& point : formants)
+			m_formants.push_back({static_cast<double>(std::llround(point.target)), point.semitones});
 		m_info = m_source->info();
 		m_info.frames = std::max<time::Samples>(0, std::llround(m_map.back().target)) + tail;
 		StretchSettings settings;

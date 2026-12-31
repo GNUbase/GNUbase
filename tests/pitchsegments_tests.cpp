@@ -1145,6 +1145,43 @@ TEST_CASE("formant shift, volume and mute play on a clip, and bypass plays it as
 	CHECK((line.render() == before));
 }
 
+TEST_CASE("formant shifts start and end at rounded boundaries of a warped clip", "[integration]")
+{
+	Fixture line;
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	// Move the boundaries to known frames, then warp the clip so that their target frames fall above and below a
+	// half: segment 0 starts above and ends below, segment 2 starts and ends below.
+	line.call(
+		"clip.resizePitchSegments", {{"clip", line.clip}, {"segments", {found[1].at("start")}}, {"start", 40000}});
+	line.call("clip.resizePitchSegments",
+		{{"clip", line.clip}, {"segments", {found[0].at("start")}}, {"start", 9600}, {"end", 28800}});
+	line.call("clip.resizePitchSegments",
+		{{"clip", line.clip}, {"segments", {found[2].at("start")}}, {"start", 62400}, {"end", 80000}});
+	line.call("clip.addWarpMarker", {{"clip", line.clip}, {"position", 48000}, {"target", 15999}});
+	const std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}, {48000.0, 15999.0}, {105600.0, 105600.0}};
+	const auto fraction = [](double target) { return target - std::floor(target); };
+	REQUIRE(fraction(engine::dsp::warpTarget(map, 9600.0)) > 0.5);  // above a half
+	REQUIRE(fraction(engine::dsp::warpTarget(map, 28800.0)) < 0.5); // below a half
+	REQUIRE(fraction(engine::dsp::warpTarget(map, 62400.0)) < 0.5); // below a half
+	REQUIRE(fraction(engine::dsp::warpTarget(map, 80000.0)) < 0.5); // below a half
+
+	// The warped clip as it plays without formant shifts: each boundary's shifts stay inside its segment only.
+	const std::vector<float> before = line.render();
+	line.call("clip.setPitchSegmentFormant", {{"clip", line.clip}, {"segments", {9600}}, {"percent", 100}});
+	line.call("clip.setPitchSegmentFormant", {{"clip", line.clip}, {"segments", {62400}}, {"percent", 100}});
+	const std::vector<float> shifted = line.render();
+	const auto near = [&](double from, double to)
+	{
+		const double plain = brightness(before, from, to);
+		return std::abs(brightness(shifted, from, to) / plain - 1.0);
+	};
+	CHECK(brightness(shifted, 0.10, 0.18) > brightness(before, 0.10, 0.18) * 1.05);
+	CHECK(near(0.22, 0.32) < 0.05);
+	CHECK(brightness(shifted, 0.90, 1.25) > brightness(before, 0.90, 1.25) * 1.05);
+	CHECK(near(1.45, 1.85) < 0.05);
+}
+
 TEST_CASE("Extract MIDI makes a MIDI part from a clip's pitch segments, curves and volume", "[integration]")
 {
 	const auto partOf = [](const Json& project, int64_t id)
@@ -1210,6 +1247,7 @@ TEST_CASE("Extract MIDI makes a MIDI part from a clip's pitch segments, curves a
 	for (const Json& control : part.at("controllers"))
 	{
 		CHECK(control.at("type") == "pitchBend");
+		CHECK(control.value("curve", "step") == "step");
 		CHECK(control.at("value").get<double>() >= 0.5);
 		CHECK(control.at("value").get<double>() <= 0.6);
 	}

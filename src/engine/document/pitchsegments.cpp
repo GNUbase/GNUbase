@@ -989,7 +989,7 @@ namespace gnubase::engine
 					bend.position = part.start;
 					bend.type = ControllerType::PitchBend;
 					bend.value = midi::controllerFromUnit(bendValue(part.centre - part.pitch));
-					bend.curve = ControllerCurve::Ramp;
+					bend.curve = ControllerCurve::Step;
 					controllers.push_back(std::move(bend));
 				}
 				else if (pitchMode == "continuousPitchBend")

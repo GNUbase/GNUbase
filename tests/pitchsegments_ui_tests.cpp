@@ -982,7 +982,7 @@ TEST_CASE("Bypass, Shift Formant, Volume, Mute and their resets change the selec
 
 	f.click(of("#se-pitch-mute"));
 	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("muted") == true; }));
-	CHECK(f.has("#se-pitch-mute", "checked"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-pitch-mute", "checked"); }));
 	CHECK(f.segments().at(1).at("muted") == false);
 	f.click(of("#se-pitch-mute"));
 	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("muted") == false; }));
