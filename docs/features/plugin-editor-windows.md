@@ -10,6 +10,54 @@ hosted instrument's own editor the same way, falling back to the generic panel w
 Windows and Close All Plug-in Windows cover the open editors along with the instrument panels (reference manual pp.
 566, 983). In the reference a click on the slot itself opens the plug-in's control panel (reference manual p. 563).
 
+## Header
+
+On Windows, an embedded editor also gets a **header**: a slim borderless window of GNUbase's own
+(`resources/ui/plugin-editor-header.rml`, `app::AppUi::updatePluginEditorHeader`) that sits above the editor's frame and
+is as wide as it. The host process reports the frame's outer rectangle on the desktop through the `GuiFrame` extension:
+`plugin.openEditor` and `plugin.editorOpened` have it as `frame` (`x`, `y`, `width`, `height`), and
+`plugin.editorFrame` follows the user's moves and resizes, which `EditorFrame` reports from the frame window. The header
+hides with the editor (`plugin.editorHidden` and `plugin.editorShown`), closes with it or with Close All Plug-in
+Windows, and has no window of its own for a floating editor or a docked frame. It is a utility window without keyboard
+focus, so clicking it doesn't take the keys from the editor; its buttons are for the mouse, like a panel's, and Window >
+Windows leaves it out.
+
+The window is 32 dp high, and a menu that opens in it needs more room, which no window of GNUbase's grows for: the
+header's window grows for the room a menu asks for (`g_menuOpenEvent`, as a floating strip's window does, #2443), down
+as far as its monitor's usable area goes and up for the rest, and gets its bounds back once no menu is open in it
+(`AppUi::growPluginEditorHeader`). A menu that a second, taller one replaces keeps the bounds the header had without a
+menu, so the header goes back to its own height, and a header whose window closes forgets them, so the next one opens at
+its own bounds.
+
+A press closes an open menu, as one outside it does, and a move, a key or the wheel leaves it open. The header never has
+the keyboard focus, so a click into another window of GNUbase's reaches none of its elements: `Shell::onInput` tells the
+window a mouse button went down in, and the header closes its menus. A click into the editor belongs to the host process,
+which reports it as `plugin.editorPressed` through the `HostGui` extension: its message loop sees the presses of the
+editor's windows, as it sees the keys the editor doesn't handle, and the plugin's stub passes them on
+(`EditorFrameListener::framePressed`). A press in another application still leaves the menu open.
+
+The header also stays with its frame, in the layer the host processes keep their frames in (see below): it is topmost
+while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active one's window, and
+it is put away while every window GNUbase shows is minimized, as the hosts put their frames away. Windows tells both
+with `EVENT_SYSTEM_FOREGROUND` and `EVENT_SYSTEM_MINIMIZESTART` and `EVENT_SYSTEM_MINIMIZEEND`
+(`SdlWindowSystem::followLayerWindows`, `WindowSpec::frameLayer`).
+
+The header has the controls of the reference's Effect Control Panel and VST Instrument Control Panel (reference manual
+pp. 563-565, 982-983): Activate (the slot's `active` or the instrument's `instrumentActive`), Bypass for effects, Read
+and Write automation for the slot's or instrument's existing automation lanes, the A/B settings switch and Apply Current
+Settings to A and B (`plugin.compare`, `plugin.applyCompare`), the side-chain switch and Set up Side-Chain Routing while
+the plug-in has side-chain inputs, the preset field with the current preset (which opens the preset browser), Load
+Previous and Next Program (`plugin.stepPreset`), the Preset Management menu (`plugin.presets`, `plugin.loadPreset`,
+`plugin.removePreset`, and Save Preset through `plugin-preset-save.rml` to `plugin.savePreset`), and the Functions menu:
+Preset Browser, Copy and Paste Plug-in Settings (`plugin.copySettings`, `plugin.pasteSettings`), Switch and Apply A/B
+Settings, Activate/Deactivate Side-Chaining, Allow Window to be Resized, and Switch to Generic Editor, which closes the
+editor and opens the rack's control panel or the instrument panel.
+
+The preset field names the preset the slot has, also when another client loads one, such as the preset browser that the
+field itself opens: `plugin.finishPresetLoad` marks its `plugin.changed` with `effectPresetLoaded`, as its
+`channel.changed` has `instrumentPresetLoaded` for a hosted instrument, and the header refreshes the field on it
+(`refreshPresets`).
+
 ## Frame windows
 
 An embedded editor lives in a **frame**: a top-level window the host process makes for it (`plugin::remote::EditorFrame`,
@@ -82,6 +130,14 @@ by the scale of the frame's monitor and gives that to the editor (`guiSetScale`)
   made again, it doesn't open.
 - **It doesn't**, as VST3 editors without `IPlugViewContentScaleSupport` and all FST editors: Windows scales the frame
   as a whole, so it has the right size but is blurred, and the UI scale has no effect.
+
+**Allow Window to be Resized** (reference manual pp. 565, 988) is a per-plugin user setting,
+`plugins.allowWindowResize`, which `plugin.setAllowWindowResize` changes and the header's Functions menu toggles. While
+it is on for a plugin, its host process runs the editor without per-monitor DPI awareness even when the editor would
+take a scale, so an editor that takes one but doesn't draw at it is at least the right size. On Windows it gives the
+editor the scale 1.0, and Windows scales the frame as a whole; on macOS and X11 the OS scales no window, so the editor
+gets no scale at all (0, which the adapters refuse) and keeps the size it asks for. The setting takes effect the next
+time the editor opens. User Interface Scaling per editor is not implemented yet.
 
 Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
 engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`) while there is
@@ -169,11 +225,13 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - `tests/editorframes_tests.cpp` (Windows) drives the frame of the test format's editor from outside the host process:
   its size, title, style and the view in it, resizing and closing by the user, the engine and the plug-in, the sizes it
   offers while the user drags its border, an editor that takes long to build its view, its place in front of GNUbase's
-  windows but not of another application's, docked over an area and back, the editor the user activates in front of the others, and the engine's
-  requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
+  windows but not of another application's, docked over an area and back, the editor the user activates in front of the
+  others, and the engine's requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
   the view painted, and none of a hidden or a floating editor. Also the keys the editor doesn't use, that the frames
   hide and show with GNUbase's windows, and the frame of an editor that takes a scale, on a monitor with another one
-  too, and of one that refuses, also when the editor makes its view in `guiCreate`.
+  too, and of one that refuses, also when the editor makes its view in `guiCreate`. Also where its frame is on the
+  desktop and that a move reaches the host's `HostGui`, and Allow Window to be Resized running an editor that takes a
+  scale without per-monitor DPI awareness.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
@@ -189,19 +247,28 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
   resize request that resizes it, hiding and showing, and closing that destroys the frame.
 - `tests/inserts_ui_tests.cpp` checks the edit button, opening an effect's editor when it is added, Hide and Close All
-  Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events.
+  Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events. It also drives the editor
+  header, in Windows-only tests, since only Windows has one: its window above the frame at the frame's width, following
+  a move of the frame, Activate, Bypass, the A/B switch, Previous and Next Program, the Preset Management menu loading,
+  saving and removing presets, the field naming a preset that another client loads, the Functions menu's Allow Window to
+  be Resized, a menu that grows the window and is closed by a press outside it, a move that leaves it open, a press in
+  the editor's frame, hiding and showing with the editor, and closing; the side-chain switch and routing panel; the
+  instrument header of a hosted instrument (no bypass, the instrument's active switch); and a pseudo-localization audit
+  of the header, its menus and the preset save dialog.
 - `tests/instrumentrack_ui_tests.cpp` checks the instrument rack's and inspector's Edit Instrument opening a hosted
   instrument's own editor, also showing it again when Window > Hide Plug-in Windows hid it.
-- `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, and that work a plug-in posts to its main thread runs
-  without an editor, on Windows and macOS. On Windows the test format refuses to load a plug-in file before COM is
-  initialized, in scan hosts too.
+- `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, the frame field of `plugin.editorOpened` on Windows, and
+  that work a plug-in posts to its main thread runs without an editor, on Windows and macOS. On Windows the test format
+  refuses to load a plug-in file before COM is initialized, in scan hosts too.
+- `tests/plugincommands_tests.cpp` checks that `plugin.setAllowWindowResize` keeps the setting per plugin id in
+  `plugins.allowWindowResize`.
 
 ## Not yet
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
 - Frames on Wayland (xdg-foreign), and docked ones on macOS and X11.
-- The editor header.
-- Allow Window to be Resized, per plug-in (reference manual p. 565), for an editor that takes the scale but doesn't
-  draw at it, and User Interface Scaling per editor.
+- The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
+  where the host process tells GNUbase where the frame is; no header shows elsewhere.
+- User Interface Scaling per editor (reference manual p. 565).
 - On macOS, hiding the editors while GNUbase is minimized.
