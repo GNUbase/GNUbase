@@ -103,7 +103,7 @@ THEMES = {
             "accent": "#ffff00", "accent2": "#00ffff", "danger": "#ff8c8c",
             "warning": "#ffb000", "success": "#40ff80",
             "key": ["#0d0d0d", "#0d0d0d"], "keyHover": ["#333300", "#333300"], "keyPressed": ["#000000", "#000000"],
-            "keyLine": "#ffffff", "keyEdge": "#0d0d0d", "field": "#000000", "slot": "#000000",
+            "keyLine": "#ffffff", "keyEdge": "#0d0d0d", "field": "#000000", "slot": "#404040",
             "knob": ["#0d0d0d", "#0d0d0d"], "knobRim": "#ffffff", "knobRing": "#c8c8c8",
             "cap": ["#ffffff", "#ffffff", "#ffffff"], "capLine": "#000000",
             "shadow": "#00000000", "ink": "#000000", "eventShade": "#ffffff",

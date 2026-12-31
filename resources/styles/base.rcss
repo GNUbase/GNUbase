@@ -431,8 +431,8 @@ scrollbarcorner
 tabset tabs
 {
 	display: flex;
-	height: 32dp;
-	padding: 4dp 6dp;
+	height: 28dp;
+	padding: 2dp 6dp;
 	box-sizing: border-box;
 }
 
@@ -2387,6 +2387,18 @@ meter .meter-peak
 	margin-left: 2dp;
 }
 
+/* The selected text in the middle of the lower field (#3365). */
+.track-list .track-controls select selectvalue
+{
+	height: 18dp;
+	padding-top: 1dp;
+}
+
+.track-list .track-controls select selectarrow
+{
+	margin-top: 5dp;
+}
+
 .track-list .track-controls textdisplay
 {
 	min-width: 0;
@@ -2578,7 +2590,7 @@ meter .meter-peak
 .track-list .automation-toggle
 {
 	position: absolute;
-	left: 7dp; /* past the color strip, left of the name, which it is level with in the lowest rows */
+	left: 4dp; /* the row's padding, left of the name, which it is level with in the lowest rows */
 	min-width: 16dp; /* not an icon-only button's 24 dp */
 	width: 16dp;
 	height: 16dp;
@@ -3112,7 +3124,7 @@ splitter.column .splitter-grip-horizontal
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
-	padding: 0 6dp 6dp 6dp;
+	padding: 0 6dp 4dp 6dp;
 }
 
 .docking .zone-column
@@ -3249,14 +3261,14 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
-	padding: 4dp 6dp 4dp 36dp;
+	padding: 2dp 6dp 2dp 36dp;
 }
 
 .docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
 	left: 6dp;
-	bottom: 4dp;
+	bottom: 2dp;
 	height: 24dp;
 	z-index: 1;
 }
@@ -4282,6 +4294,7 @@ menuitem svg.effect-favorite
 {
 	width: 64dp;
 	height: 18dp;
+	padding: 1dp 6dp;
 }
 
 .meter-display .meter-buttons
