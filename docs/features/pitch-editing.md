@@ -115,14 +115,17 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 #se-pitch-snap         Pitch Snap Mode: menu#se-pitch-snap-menu with a menuitem[pitch-snap] per mode
 #se-pitch-quantize     Correct Pitch: the selected segments, or all, to the nearest semitone
 #se-pitch-straighten   Straighten Curve, a value field in percent, of the selected segments, or all
-#se-pitch-reset        Reset, of the selected segments, or all: pitch, curve and warp changes (p. 686)
+#se-pitch-reset        Reset, a menu#se-pitch-reset-menu with a menuitem[pitch-reset] for pitch, curve, warp and all
 #se-pitch-analyze      Reanalyze Audio
 .se-pitch              over the waveform while Edit Pitch is on
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
-    .se-pitch-resize[edge]     its start or end, which Alt and a drag move
+    .se-pitch-tilt[edge]       its upper start or end, which a drag tilts, and Alt and a drag rotates
+    .se-pitch-range[edge]      where straightening starts or ends, which a drag sets along its upper edge
+    .se-pitch-anchor           its tilt/rotate anchor, which a drag moves along its upper edge
+    .se-pitch-resize[edge]     its start or end, which a drag warps in time and Alt and a drag resizes
     .se-pitch-split            along its bottom edge, where a click splits it
     .se-pitch-glue[direction]  its bottom left or right corner, which glues it to the segment before or after
-  curve.se-pitch-curve         the pitch curves of the segments as they play
+  curve.se-pitch-curve         the pitch curves of the segments as they play, with their tilt and straighten range
 ```
 
 The waveform is dimmed meanwhile.
@@ -138,26 +141,33 @@ previous or next segment, or the selected contiguous segments into one (p. 670);
 its start or end, stopping at its neighbours and the clip's bounds, and the segment previews its new extent meanwhile
 (p. 671). The split and glue controls take at most a third of a segment's height, so that its middle stays clear in a
 low display, and they act on release only if the mouse was not dragged and Shift, Ctrl and Cmd are not held. Backspace
-(Delete) removes the selected segments (p. 670), and a resized segment stays selected. Beside the segments the tools
-work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
+(Delete) removes the selected segments (p. 670), and a resized segment stays selected. A drag of a segment's tilt
+control tilts that end of the curve by the semitones the drag goes up or down (p. 680); Alt and a drag rotates the
+curve around its anchor instead (p. 681), for the selected segments. The anchor's control moves along the upper edge,
+to the fraction of the segment where the drag is, and Alt and a click resets it to the centre (p. 680). The range's
+controls move where straightening starts or ends, for all the segments selected (p. 682). A drag of a segment's start
+or end warps it in time by the frames dragged, through the clip's warp markers, and its stored extent stays as it is
+(pp. 682-683); Alt and a drag resizes it instead (p. 671). The Reset menu's Reset Pitch Changes, Reset Pitch Curve
+Changes, Reset Warp Changes and Reset All Changes reset the selected segments, or all, as their names say (p. 686).
+The curve shows the pitch each segment's audio plays, with its tilt, rotation and straighten range; the display's
+height covers the pitches they play with their tilts. Beside the segments the tools work as before. Edit Pitch, Free
+Warp and Edit Hitpoints exclude each other.
 
 ## Not yet
 
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
-- The sample editor's controls for tilting, rotating, the anchor and the straighten range (pp. 679-682), and for
-  warping segments and Reset Warp Changes (pp. 682-683, 686); the engine commands have them. The played curve it
-  draws uses `straighten` alone, so a tilt, rotation or straighten range set through the API does not show there.
+- The Straighten Pitch Curve smart control on a segment (p. 681); the inspector's Straighten Curve field sets it.
 - Formant shift and volume of a segment, muting it and resetting those changes (pp. 684-686): the segments have no
   fields for them, nor commands or playback.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
   (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
-- Correct Pitch as an amount (p. 676) and resetting only the pitch or only the curve (p. 686) in the UI. The commands
-  take `amount` and `what` already.
+- Correct Pitch as an amount (p. 676) in the UI; the command takes it.
 - Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
 - Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
   piano keyboard beside the display, the smart controls' pop-up menu and their other controls (pp. 659-668, 674-676,
-  683); only the controls for splitting, gluing and resizing show, while the mouse is over a segment.
+  683). The segment's controls for splitting, gluing, resizing, warping, tilting, rotating, the anchor and the
+  straighten range show while the mouse is over it.
 - Extracting MIDI (pp. 687-689).
 - Notes shorter than about 90 ms go to their neighbours.
 - Offline processes that change the pitch or reverse the audio leave the segments' pitches and curves as they were:
@@ -173,13 +183,14 @@ resizing segments with their pitches recalculated from the stored curves across 
 their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays;
 tilting and rotating around the anchor, straightening a range and resetting the curve; warping segment starts and ends
 through the clip's warp markers with the neighbour anchored, Reset Warp Changes for a selection leaving markers that
-moved nothing, and Reset All Changes removing warp markers; a render in tune and in time, the same on 1, 2 and 8
-threads, transposed, flattened and reset, and an event without an edited note as it was; pitch edits through warp
-markers; saving and loading; segments following inserted silence; and segments from elsewhere refused.
-`tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
-segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
-within the clip and its neighbours, the selection kept after resizing a start, deleting with Backspace, the controls'
-height, clicks and drags in a low display, the controls shown on hover, and the pointers over the controls and with
-Alt. Segments of a conformed file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits
-in `hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in
-`harmonyvoices_tests.cpp`.
+moved nothing and a neutral anchor on a neighbour's map, and Reset All Changes removing warp markers; a render in tune
+and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an event without an edited note as it
+was; pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from
+elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys;
+splitting at a segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments,
+resizing its ends within the clip and its neighbours, warping an end in time and Reset Warp Changes, the selection
+kept after resizing a start, deleting with Backspace, tilting, rotating, moving the anchor and setting the straighten
+range, the curve drawn with tilt and range, the controls' height, clicks and drags in a low display, the controls
+shown on hover, and the pointers over the controls and with Alt. Segments of a conformed file are tested in
+`pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing
+them in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.

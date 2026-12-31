@@ -17,6 +17,8 @@ tool in [tools.md](tools.md).
 | The sample editor's snap point | `pointer`, a hand | p. 628 |
 | A mixer channel's name, which a drag moves | `pointer` | p. 496 |
 | The pitch segments in the sample editor, which a drag moves up and down | `pointer`, a hand | p. 674 |
+| A pitch segment's tilt control, which a drag tilts up or down, and with Alt rotates | `ns-resize` | pp. 680-681 |
+| A pitch segment's anchor and straighten range controls, which a drag moves left or right | `ew-resize` | pp. 680, 682 |
 | The start or end of a pitch segment in the sample editor with Alt held, which a drag resizes | `resize` | p. 671 |
 | A pitch segment's bottom edge in the sample editor, which a click splits | `tool-split` | p. 669 |
 | A pitch segment's bottom corners in the sample editor, which a click glues to the segment before or after | `tool-glue` | p. 670 |

@@ -1962,6 +1962,18 @@
 	{
 		background-color: #ffff00;
 	}
+	.se-pitch-tilt
+	{
+		background-color: #ffff00;
+	}
+	.se-pitch-range
+	{
+		background-color: #00ffff;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #ffffff;
+	}
 	.se-pitch-name
 	{
 		color: #ffffff;
