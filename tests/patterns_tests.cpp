@@ -917,3 +917,252 @@ TEST_CASE("a track's Event Type makes the parts drawn on it pattern events, save
 	f.call("project.load", {{"path", file}});
 	CHECK(eventTypes() == before);
 }
+
+namespace
+{
+	// A pattern's lane of that pitch in pattern.generate's answer, null for none.
+	Json laneOf(const Json& pattern, int pitch)
+	{
+		for (const Json& lane : pattern.at("lanes"))
+			if (lane.at("pitch") == pitch)
+				return lane;
+		return nullptr;
+	}
+
+	std::vector<int> indexesOf(const Json& lane)
+	{
+		std::vector<int> indexes;
+		if (lane.is_object())
+			for (const Json& step : lane.at("steps"))
+				indexes.push_back(step.at("index").get<int>());
+		return indexes;
+	}
+
+	size_t stepCount(const Json& pattern)
+	{
+		size_t count = 0;
+		for (const Json& lane : pattern.at("lanes"))
+			count += lane.at("steps").size();
+		return count;
+	}
+}
+
+TEST_CASE("pattern.generate makes drum steps: Add Every, Euclidean, Randomization and Nudge", "[unit]")
+{
+	// Reference manual pp. 905, 911-912, docs/features/pattern-editor.md.
+	Fixture f;
+	const uint64_t patternId = f.pattern.at("id").get<uint64_t>();
+	const auto generate = [&](Json parameters)
+	{
+		parameters["pattern"] = patternId;
+		return f.call("pattern.generate", std::move(parameters)).at("pattern");
+	};
+
+	// Add Every 2nd, 3rd and 4th Step overwrites the selected lane's steps (p. 905). Without lane it's the first lane.
+	f.lanes({{{"pitch", 36}, {"steps", steps({0, 1, 2})}}, {{"pitch", 38}, {"steps", Json::array()}},
+		{{"pitch", 42}, {"steps", Json::array()}}, {{"pitch", 46}, {"steps", Json::array()}}});
+	Json pattern = generate({{"generator", "every"}, {"lane", 36}, {"every", 2}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{0, 2, 4, 6, 8, 10, 12, 14});
+	pattern = generate({{"generator", "every"}, {"every", 3}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{0, 3, 6, 9, 12, 15});
+	pattern = generate({{"generator", "every"}, {"lane", 36}, {"every", 4}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{0, 4, 8, 12});
+	CHECK(indexesOf(laneOf(pattern, 38)).empty());
+
+	// Euclidean distributes pulses evenly over the lane, rotated by rotation (pp. 905, 911).
+	pattern = generate({{"generator", "euclidean"}, {"lane", 38}, {"pulses", 5}});
+	CHECK(indexesOf(laneOf(pattern, 38)) == std::vector<int>{0, 3, 6, 9, 12});
+	pattern = generate({{"generator", "euclidean"}, {"lane", 38}, {"pulses", 5}, {"rotation", 2}});
+	CHECK(indexesOf(laneOf(pattern, 38)) == std::vector<int>{2, 5, 8, 11, 14});
+	// With steps on the lane and no pulses, rotation rotates them (p. 905).
+	pattern = generate({{"generator", "euclidean"}, {"lane", 38}, {"rotation", 1}});
+	CHECK(indexesOf(laneOf(pattern, 38)) == std::vector<int>{3, 6, 9, 12, 15});
+	// Another pitch lane stays as it is.
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{0, 4, 8, 12});
+
+	// Nudge moves the selected lane's steps one position left or right, wrapping around (pp. 905, 911).
+	f.lanes({{{"pitch", 36}, {"steps", steps({0, 5, 15})}}});
+	pattern = generate({{"generator", "nudge"}, {"lane", 36}, {"direction", "left"}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{4, 14, 15});
+	pattern = generate({{"generator", "nudge"}, {"lane", 36}, {"direction", "right"}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{0, 5, 15});
+	pattern = generate({{"generator", "nudge"}, {"lane", 36}, {"direction", "right"}, {"by", 2}});
+	CHECK(indexesOf(laneOf(pattern, 36)) == std::vector<int>{1, 2, 7});
+	// Each generator call is one undo step.
+	f.call("history.undo");
+	CHECK(indexesOf(laneOf(f.patternJson(patternId), 36)) == std::vector<int>{0, 5, 15});
+
+	// Randomization creates random steps on the selected lane: density 0 none, density 1 all for a kick (p. 905).
+	pattern = generate({{"generator", "randomize"}, {"lane", 36}, {"density", 0.0}, {"seed", 7}});
+	CHECK(indexesOf(laneOf(pattern, 36)).empty());
+	pattern =
+		generate({{"generator", "randomize"}, {"lane", 36}, {"density", 1.0}, {"instrument", "kick"}, {"seed", 7}});
+	CHECK(indexesOf(laneOf(pattern, 36)).size() == 16);
+	// The same seed gives the same steps, and a cymbal at half density gives fewer than all steps.
+	const Json first =
+		generate({{"generator", "randomize"}, {"lane", 36}, {"density", 0.5}, {"instrument", "cymbal"}, {"seed", 11}});
+	const Json second =
+		generate({{"generator", "randomize"}, {"lane", 36}, {"density", 0.5}, {"instrument", "cymbal"}, {"seed", 11}});
+	CHECK(first == second);
+	CHECK(indexesOf(laneOf(first, 36)).size() < 16);
+
+	// Refusals: an unknown instrument, generator or parameter, and shapes in drum mode.
+	CHECK_THAT(
+		f.fails("pattern.generate", {{"pattern", patternId}, {"generator", "randomize"}, {"instrument", "gong"}}),
+		ContainsSubstring("instrument"));
+	CHECK_THAT(
+		f.fails("pattern.generate", {{"pattern", patternId}, {"generator", "bogus"}}), ContainsSubstring("generator"));
+	CHECK_THAT(f.fails("pattern.generate", {{"pattern", patternId}, {"generator", "shape"}, {"shape", "up"}}),
+		ContainsSubstring("melodic"));
+}
+
+TEST_CASE("pattern.generate makes melodic shapes, randomizes, varies, voices and thins out", "[unit]")
+{
+	// Reference manual pp. 908-912, 918-919, docs/features/pattern-editor.md.
+	Fixture f;
+	const uint64_t patternId = f.pattern.at("id").get<uint64_t>();
+	const auto generate = [&](Json parameters)
+	{
+		parameters["pattern"] = patternId;
+		return f.call("pattern.generate", std::move(parameters)).at("pattern");
+	};
+	f.pattern = f.call("pattern.set", {{"pattern", patternId}, {"mode", "poly"}}).at("pattern");
+	f.lanes(Json::array());
+
+	// Shapes (pp. 908-909): a rise of four steps, two semitones apart, from C3.
+	Json pattern =
+		generate({{"generator", "shape"}, {"shape", "up"}, {"stepAmount", 4}, {"pitchSpread", 2}, {"pitch", 60}});
+	for (int i = 0; i < 4; ++i)
+		CHECK(indexesOf(laneOf(pattern, 60 + (2 * i))) == std::vector<int>{i});
+	CHECK(pattern.at("lanes").size() == 4);
+	// Down from C4 with spread 3 starts high and ends low.
+	pattern =
+		generate({{"generator", "shape"}, {"shape", "down"}, {"stepAmount", 4}, {"pitchSpread", 3}, {"pitch", 72}});
+	CHECK(indexesOf(laneOf(pattern, 72)) == std::vector<int>{0});
+	CHECK(indexesOf(laneOf(pattern, 63)) == std::vector<int>{3});
+	// A selection defines the range the shape applies to (p. 923).
+	f.pattern = f.call("pattern.set", {{"pattern", patternId}, {"lanes", {{{"pitch", 60}, {"steps", steps({2, 5})}}}}})
+					.at("pattern");
+	pattern = generate({{"generator", "shape"}, {"shape", "up"}, {"stepAmount", 4}, {"pitchSpread", 1}, {"pitch", 60},
+		{"selection", {{{"pitch", 60}, {"index", 2}}, {{"pitch", 60}, {"index", 5}}}}});
+	CHECK(indexesOf(laneOf(pattern, 60)) == std::vector<int>{2});
+	CHECK(indexesOf(laneOf(pattern, 61)) == std::vector<int>{3});
+	CHECK(indexesOf(laneOf(pattern, 62)) == std::vector<int>{4});
+	CHECK(indexesOf(laneOf(pattern, 63)) == std::vector<int>{5});
+
+	// Randomization in melodic mode (pp. 909, 918): with Ties 0 every step has the minimum length, with 100% the
+	// maximum.
+	pattern = generate({{"generator", "randomize"}, {"ties", 0.0}, {"tieMin", 1}, {"tieMax", 4}, {"jumps", 2},
+		{"pitch", 60}, {"seed", 5}});
+	CHECK(stepCount(pattern) == 16);
+	for (const Json& lane : pattern.at("lanes"))
+		for (const Json& step : lane.at("steps"))
+			CHECK(step.at("length") == 1);
+	pattern = generate({{"generator", "randomize"}, {"ties", 1.0}, {"tieMin", 1}, {"tieMax", 4}, {"jumps", 2},
+		{"pitch", 60}, {"seed", 5}});
+	CHECK(stepCount(pattern) == 4);
+	std::vector<int> indexes;
+	for (const Json& lane : pattern.at("lanes"))
+	{
+		for (const Json& step : lane.at("steps"))
+		{
+			indexes.push_back(step.at("index").get<int>());
+			CHECK(step.at("length") == 4);
+			CHECK(lane.at("pitch").get<int>() >= 58);
+			CHECK(lane.at("pitch").get<int>() <= 62);
+		}
+	}
+	std::sort(indexes.begin(), indexes.end());
+	CHECK(indexes == std::vector<int>{0, 4, 8, 12});
+	// The same seed gives the same pattern, and a bad tie range is refused.
+	const Json first = generate({{"generator", "randomize"}, {"ties", 0.5}, {"tieMin", 2}, {"tieMax", 3},
+		{"repeats", 0.5}, {"jumps", 5}, {"pitch", 60}, {"seed", 9}});
+	const Json second = generate({{"generator", "randomize"}, {"ties", 0.5}, {"tieMin", 2}, {"tieMax", 3},
+		{"repeats", 0.5}, {"jumps", 5}, {"pitch", 60}, {"seed", 9}});
+	CHECK(first == second);
+	CHECK_THAT(
+		f.fails("pattern.generate", {{"pattern", patternId}, {"generator", "randomize"}, {"tieMin", 3}, {"tieMax", 2}}),
+		ContainsSubstring("tieMin"));
+
+	// Variation (pp. 912, 923) changes the selected steps' pitches only, keeping their timing and parameters.
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId},
+						 {"lanes",
+							 {{{"pitch", 60}, {"steps", {{{"index", 0}, {"velocity", 90}}}}},
+								 {{"pitch", 72}, {"steps", {{{"index", 8}}}}}}}})
+					.at("pattern");
+	pattern = generate(
+		{{"generator", "variation"}, {"amount", 1.0}, {"seed", 3}, {"selection", {{{"pitch", 60}, {"index", 0}}}}});
+	CHECK(indexesOf(laneOf(pattern, 72)) == std::vector<int>{8});
+	int moved = -1;
+	for (const Json& lane : pattern.at("lanes"))
+		for (const Json& step : lane.at("steps"))
+			if (step.at("index") == 0)
+			{
+				moved = lane.at("pitch").get<int>();
+				CHECK(step.at("velocity") == 90);
+			}
+	CHECK(moved >= 48);
+	CHECK(moved <= 72);
+	CHECK(moved != 60);
+
+	// Voices (p. 912): harmonic thirds on top of the highest step, inheriting its parameters, up to four.
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId},
+						 {"lanes", {{{"pitch", 60}, {"steps", {{{"index", 0}, {"length", 2}, {"velocity", 90}}}}}}}})
+					.at("pattern");
+	for (int add = 0; add < 5; ++add)
+		pattern = generate({{"generator", "voices"}, {"action", "add"}});
+	CHECK(indexesOf(laneOf(pattern, 60)) == std::vector<int>{0});
+	CHECK(indexesOf(laneOf(pattern, 64)) == std::vector<int>{0});
+	CHECK(indexesOf(laneOf(pattern, 67)) == std::vector<int>{0});
+	CHECK(indexesOf(laneOf(pattern, 71)) == std::vector<int>{0});
+	CHECK(indexesOf(laneOf(pattern, 74)) == std::vector<int>{0});
+	CHECK(laneOf(pattern, 74).at("steps").at(0).at("length") == 2);
+	CHECK(laneOf(pattern, 74).at("steps").at(0).at("velocity") == 90);
+	pattern = generate({{"generator", "voices"}, {"action", "remove"}});
+	CHECK(indexesOf(laneOf(pattern, 74)).empty());
+	CHECK(indexesOf(laneOf(pattern, 71)) == std::vector<int>{0});
+	// A selection limits voices to its steps (p. 923).
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId},
+						 {"lanes", {{{"pitch", 60}, {"steps", steps({0})}}, {{"pitch", 62}, {"steps", steps({8})}}}}})
+					.at("pattern");
+	pattern = generate({{"generator", "voices"}, {"action", "add"}, {"selection", {{{"pitch", 60}, {"index", 0}}}}});
+	CHECK(indexesOf(laneOf(pattern, 62)) == std::vector<int>{8});
+	CHECK(indexesOf(laneOf(pattern, 64)) == std::vector<int>{0});
+	// Voices need poly mode.
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId}, {"mode", "mono"}, {"lanes", {{{"pitch", 60}, {"steps", steps({0})}}}}})
+					.at("pattern");
+	CHECK_THAT(f.fails("pattern.generate", {{"pattern", patternId}, {"generator", "voices"}, {"action", "add"}}),
+		ContainsSubstring("poly"));
+
+	// Density (p. 912) adds steps at free cells or removes steps, keeping the kept steps' parameters.
+	f.pattern = f.call("pattern.set",
+					 {{"pattern", patternId}, {"mode", "poly"},
+						 {"lanes",
+							 {{{"pitch", 60},
+								 {"steps", {{{"index", 0}, {"velocity", 120}}, {{"index", 4}, {"velocity", 80}}}}}}}})
+					.at("pattern");
+	pattern = generate({{"generator", "density"}, {"density", 1.0}, {"seed", 1}});
+	REQUIRE(pattern.is_object());
+	REQUIRE(pattern.at("lanes").is_array());
+	const Json lane60 = laneOf(pattern, 60);
+	REQUIRE(lane60.is_object());
+	CHECK(indexesOf(lane60).size() == 16);
+	for (const Json& step : lane60.at("steps"))
+	{
+		if (step.at("index") == 0)
+			CHECK(step.at("velocity") == 120);
+		if (step.at("index") == 4)
+			CHECK(step.at("velocity") == 80);
+	}
+	pattern = generate({{"generator", "density"}, {"density", -1.0}, {"seed", 1}});
+	CHECK(indexesOf(laneOf(pattern, 60)).empty());
+	// Each density call is one undo step.
+	f.call("history.undo");
+	CHECK(indexesOf(laneOf(f.patternJson(patternId), 60)).size() == 16);
+	f.call("history.undo");
+	CHECK(indexesOf(laneOf(f.patternJson(patternId), 60)) == std::vector<int>{0, 4});
+}
