@@ -961,6 +961,7 @@ TEST_CASE("controller lane presets save the lanes shown and bring them back", "[
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").size() == 3; }));
 	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-action=addPreset]");
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#lane-preset-name").empty(); }));
+	CHECK(f.elements("#lane-preset-name").at(0).at("attributes").value("title", "") == "Name");
 	f.app.ui().text(f.window, "Expressive");
 	f.app.ui().key(f.window, "Enter");
 	const auto presets = [&] { return f.app.call("settings.get", {{"key", "ui.controllerLanePresets"}}).at("value"); };

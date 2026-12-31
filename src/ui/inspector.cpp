@@ -3230,8 +3230,21 @@ namespace gnubase::ui
 		}
 		m_quickRenaming = renaming;
 		if (!renaming.empty())
-			if (Rml::Element* title = dialog->QuerySelector(".dialog-titlebar"))
-				title->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text("preset.renameDialogTitle")));
+		{
+			const std::string title = m_strings.text("preset.renameDialogTitle");
+			dialog->SetTitle(title);
+			if (Rml::Element* bar = dialog->QuerySelector(".dialog-titlebar"))
+				bar->SetInnerRML(Rml::StringUtilities::EncodeRml(title));
+			const auto setHelp = [this, dialog](const char* id, const char* key)
+			{
+				if (Rml::Element* element = dialog->GetElementById(id))
+					element->SetAttribute("help", m_strings.text(key));
+			};
+			dialog->SetAttribute("help", m_strings.text("help.dialog.renamePreset"));
+			setHelp("quick-control-preset-name", "help.dialog.renamePreset.name");
+			setHelp("quick-control-preset-cancel", "help.dialog.renamePreset.cancel");
+			setHelp("quick-control-preset-ok", "help.dialog.renamePreset.ok");
+		}
 		if (auto* field =
 				dynamic_cast<Rml::ElementFormControlInput*>(dialog->GetElementById("quick-control-preset-name")))
 		{
