@@ -60,6 +60,8 @@ namespace gnubase::engine
 
 		const audio::MidiBuffer& clock() const { return m_clock; }
 		const audio::MidiBuffer& mtc() const { return m_mtc; }
+		// Whether the clock ran in the last block, so that a receiver follows it.
+		bool clockRunning() const noexcept { return m_clockRunning; }
 
 		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
 		// position if it ran — and if the cursor moved while stopped, so that a locate positions a receiver that
@@ -143,8 +145,9 @@ namespace gnubase::engine
 			double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 			double deviceRate) noexcept;
 		// Audio thread, instead of process: the destinations get nothing this block, because a render plays through
-		// the external hardware and drives them itself (#3334).
-		void silence() noexcept { m_generator.silence(); }
+		// the external hardware and drives them itself (#3334). A clock that the live engine ran gets Stop first, so
+		// that a receiver stands while the render positions it with its Song Position Pointer.
+		void handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
 		// Audio thread: Stop to the clock destinations, once the render that drove them ended. The clock and the
 		// timecode start afresh with the next block that plays.
 		void stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept;

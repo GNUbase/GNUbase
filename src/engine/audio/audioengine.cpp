@@ -4355,7 +4355,7 @@ namespace gnubase::engine
 		sendToPorts(program, transport, portTime, format.sampleRate, hardware);
 		// A render through the external hardware clocks and timecodes the destinations itself meanwhile (#3334).
 		if (hardware != nullptr)
-			m_sync.silence();
+			m_sync.handOverToRender(m_midi, portTime, format.sampleRate);
 		else
 			m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate,
 				program.startTime, m_midi, portTime, format.sampleRate);

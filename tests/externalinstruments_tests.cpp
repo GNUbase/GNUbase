@@ -82,7 +82,6 @@ namespace
 		gnubase::midi::DummyBackend* backend = midi.get();
 		mutable std::mutex mutex;
 		std::vector<std::vector<int>> messages; // the MIDI messages that arrived at Synth
-		std::vector<gnubase::HostTime> times;   // when each of them was due
 		Engine engine;
 		Client client{engine};
 		std::unique_ptr<gnubase::midi::Input> input;
@@ -102,7 +101,7 @@ namespace
 				outputs.push_back(port.at("name").get<std::string>());
 			run(client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", false}});
 			input = backend->openInput("Synth",
-				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
 				{
 					std::vector<int> bytes;
 					bytes.reserve(message.size);
@@ -110,7 +109,6 @@ namespace
 						bytes.push_back(message.bytes[i]);
 					const std::scoped_lock lock(mutex);
 					messages.push_back(std::move(bytes));
-					times.push_back(time);
 				});
 			run(client, "midiDevice.install", {{"name", "Rack"}});
 			run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
@@ -208,28 +206,6 @@ namespace
 		{
 			const std::scoped_lock lock(mutex);
 			messages.clear();
-			times.clear();
-		}
-
-		// When the messages with this status were due, in their order.
-		std::vector<gnubase::HostTime> timesOf(int status) const
-		{
-			const std::scoped_lock lock(mutex);
-			std::vector<gnubase::HostTime> result;
-			for (size_t i = 0; i < messages.size() && i < times.size(); ++i)
-				if (!messages[i].empty() && messages[i][0] == status)
-					result.push_back(times[i]);
-			return result;
-		}
-
-		// What arrived so far, each message with when it was due.
-		std::vector<std::pair<std::vector<int>, gnubase::HostTime>> takenTimed() const
-		{
-			const std::scoped_lock lock(mutex);
-			std::vector<std::pair<std::vector<int>, gnubase::HostTime>> result;
-			for (size_t i = 0; i < messages.size() && i < times.size(); ++i)
-				result.emplace_back(messages[i], times[i]);
-			return result;
 		}
 
 		// The hardware's audio output: a track whose external effect sends the ramp to the output ports that loop back
@@ -249,13 +225,6 @@ namespace
 		{
 			return {{"folder", (dir.path() / "out").u8string()}, {"name", name}, {"start", start}, {"end", end},
 				{"sampleFormat", "float32"}};
-		}
-
-		// Renders blocks of audio.render until the device played frames of them, as it does offline.
-		void play(int64_t frames, int64_t block = 4096)
-		{
-			for (int64_t done = 0; done < frames; done += block)
-				run(client, "audio.render", {{"frames", block}});
 		}
 
 		// The job at its end, while audio.render drives the device, which a render through the hardware goes along
@@ -300,23 +269,6 @@ namespace
 				if (!received[i].empty() && received[i][0] == status)
 					return i;
 			return received.size();
-		}
-
-		// When the messages with this status were due, in their order, at the places from to to.
-		static std::vector<gnubase::HostTime> timesOf(
-			const std::vector<std::pair<std::vector<int>, gnubase::HostTime>>& timed, int status, size_t from,
-			size_t to)
-		{
-			std::vector<gnubase::HostTime> result;
-			for (size_t i = from; i < to && i < timed.size(); ++i)
-				if (!timed[i].first.empty() && timed[i].first[0] == status)
-					result.push_back(timed[i].second);
-			return result;
-		}
-		// How long a number of frames takes at the device's 48 kHz.
-		static gnubase::HostTime frames(int64_t count)
-		{
-			return static_cast<gnubase::HostTime>(std::llround(static_cast<double>(count) * 1e9 / 48000.0));
 		}
 
 		// Waits until ready holds, at most 10 s.
@@ -705,11 +657,6 @@ TEST_CASE("an export through an external instrument plays from half a minute bef
 	CHECK(!rig.hasMessage(0x90, 60, true));
 }
 
-// A render through the external hardware plays the range, the 48256 frames that the effect's latency (its round trip
-// of 256) and the render's buffer (a second) add, and a second of buffer that the device plays after it, so that what
-// the render sent last is through: 147456 frames.
-constexpr int64_t g_renderFrames = int64_t{36} * 4096;
-
 TEST_CASE("an export through external hardware clocks and timecodes the sync destinations it drives", "[integration]")
 {
 	Rig rig;
@@ -725,8 +672,14 @@ TEST_CASE("an export through external hardware clocks and timecodes the sync des
 
 	// One second of the project: two quarter notes at 120 BPM, and a clock every 1000 frames.
 	const Json job = run(client, "mixdown.export", rig.exportRequest("clock", 48000)).at("job");
-	rig.play(g_renderFrames);
-	REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(rig.drive(job).at("state") == "done");
+	// The render's last messages leave with the device's blocks after it ended, once it let go of them.
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 64}});
+			return Rig::count(rig.taken(), 0xFC) != 0;
+		}));
 	const std::vector<std::vector<int>> received = rig.taken();
 	// The render starts at the project's start: the Song Position Pointer of the sixteenth there, and Start.
 	REQUIRE(Rig::sppValues(received) == std::vector<int>{0});
@@ -742,7 +695,6 @@ TEST_CASE("an export through external hardware clocks and timecodes the sync des
 	CHECK(Rig::countBetween(received, start, stop, 0xF8) >= 49);
 	CHECK(Rig::countBetween(received, start, stop, 0xF8) <= 97);
 	// MIDI timecode runs along with it: the full frame that positions a receiver, then the quarter frames of the
-
 	// render at the project's frame rate.
 	CHECK(std::any_of(received.begin(), received.begin() + static_cast<std::ptrdiff_t>(stop),
 		[](const std::vector<int>& bytes)
@@ -767,8 +719,13 @@ TEST_CASE("an export through external hardware follows a tempo change with its c
 	rig.forget();
 
 	const Json job = run(client, "mixdown.export", rig.exportRequest("slower", 48000)).at("job");
-	rig.play(g_renderFrames);
-	REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(rig.drive(job).at("state") == "done");
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 64}});
+			return Rig::count(rig.taken(), 0xFC) != 0;
+		}));
 	const std::vector<std::vector<int>> received = rig.taken();
 	const size_t start = Rig::indexOf(received, 0xFA);
 	const size_t stop = Rig::indexOf(received, 0xFC);
@@ -800,12 +757,23 @@ TEST_CASE("a render through external hardware keeps the live engine's clock off 
 	rig.forget();
 
 	const Json job = run(client, "mixdown.export", rig.exportRequest("live", 48000)).at("job");
-	rig.play(g_renderFrames);
-	REQUIRE(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(rig.drive(job).at("state") == "done");
+	// The live engine starts afresh after the render.
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 64}});
+			return Rig::count(rig.taken(), 0xFB) != 0;
+		}));
 	const std::vector<std::vector<int>> received = rig.taken();
+	// The clock that ran until the render took over stops first, so that a receiver stands while the render positions
+	// it: the Song Position Pointer of the project's start, and Start.
+	const size_t handover = Rig::indexOf(received, 0xFC);
 	const size_t start = Rig::indexOf(received, 0xFA);
-	const size_t stop = Rig::indexOf(received, 0xFC);
-	REQUIRE(start < stop);
+	REQUIRE(handover < start);
+	// Stop at the render's end, after the clocks of the range.
+	const size_t stop = Rig::indexOf(received, 0xFC, start);
+	REQUIRE(stop < received.size());
 	// The render's own clocks, one every 1000 frames: those of the project that plays elsewhere meanwhile would have
 	// made them more than the 97 of the render's 96256 frames.
 	CHECK(Rig::countBetween(received, start, stop, 0xF8) >= 49);
@@ -844,6 +812,29 @@ TEST_CASE("a cancelled export through external hardware stops the clock", "[inte
 			return Rig::count(rig.taken(), 0xFC) != 0;
 		}));
 	CHECK(Rig::count(rig.taken(), 0xFC) == 1);
+}
+
+TEST_CASE("a device that stops during an export through external hardware stops its clock", "[integration][realtime]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addFeed();
+	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
+	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	rig.forget();
+
+	// The device plays by its own clock, so that it can stop while the export goes on.
+	run(client, "audio.start");
+	const Json job = run(client, "mixdown.export", rig.exportRequest("stopped", 48000000)).at("job");
+	REQUIRE(Rig::waitUntil([&] { return Rig::count(rig.taken(), 0xFA) != 0; }));
+	run(client, "audio.stop");
+	// No block of the render ends its clock now: the destinations get its Stop all the same, once.
+	REQUIRE(Rig::waitUntil([&] { return Rig::count(rig.taken(), 0xFC) != 0; }));
+	CHECK(Rig::count(rig.taken(), 0xFC) == 1);
+	const Json stopped = gnubase::test::waitForJob(client, job.at("id").get<uint64_t>());
+	REQUIRE(stopped.at("state") == "failed");
+	CHECK_THAT(stopped.at("error").get<std::string>(), ContainsSubstring("device stopped"));
 }
 
 TEST_CASE("an external instrument's settings are kept as a favorite and set up again from it", "[integration]")

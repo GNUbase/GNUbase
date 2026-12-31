@@ -702,6 +702,15 @@ namespace gnubase::engine
 			midi.send(config.mtcSlots.at(i), m_generator.mtc(), time, deviceRate);
 	}
 
+	void SyncOutput::handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept
+	{
+		// A clock that ran until now stops: the render's Song Position Pointer positions a receiver only while it
+		// stands (#3334).
+		if (m_generator.clockRunning())
+			stopDestinations(midi, time, deviceRate);
+		m_generator.silence();
+	}
+
 	void SyncOutput::stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept
 	{
 		const Config& config = m_config.readBuffer();

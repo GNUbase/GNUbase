@@ -301,6 +301,10 @@ namespace gnubase::engine
 		if (playing == nullptr)
 			return;
 		playing->resetMidi(m_midi, hostTime());
+		// The render drove the synchronization destinations while it played, and no block ends its clock now: they
+		// get its Stop at once (#3334).
+		if (m_device != nullptr)
+			m_sync.stopDestinations(m_midi, hostTime(), m_device->format().sampleRate);
 		playing->fail("the audio device stopped");
 	}
 

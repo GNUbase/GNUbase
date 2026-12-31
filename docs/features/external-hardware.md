@@ -89,8 +89,9 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   the fader freezes without it, and still plays through it. While it plays through the hardware, the project's MIDI clock
   and MIDI timecode destinations get the render's own clock and timecode, and the live engine sends nothing there
   meanwhile, so hardware that follows the clock goes along with the file, not with what the project plays elsewhere
-  ([sync.md](sync.md)). Once the render ended or was cancelled, the destinations get Stop and the live engine starts
-  afresh, from where it plays.
+  ([sync.md](sync.md)). A clock that the project played until the render took over gets its Stop first, as a receiver
+  takes the render's Song Position Pointer only while it stands. Once the render ended, was cancelled or its device
+  stopped, the destinations get Stop and the live engine starts afresh, from where it plays.
 
 ## In the engine
 
@@ -118,8 +119,9 @@ instruments' ports by the same keys (`HardwareRender::midiBackends`), and pass t
 frames, to the audio thread, which keeps them and sends each at the live ports when it is due, as they come track by
 track, not in time order. It resets those ports before the render's first block and after its last one. The project's synchronization
 destinations are its ports as well (`Setup::sync`), which the private engine's `SyncOutput` clocks and timecodes from
-its own playback, while the live engine's `silence` drops what it would send; the audio thread sends Stop to those
-ports once the render let go of them (#3334). The job connects
+its own playback, while the live engine's `handOverToRender` sends Stop to a clock that ran and then drops what it
+would send; the audio thread sends Stop to those ports once the render let go of them, and when the device stops
+during it (#3334). The job connects
 right before the first block, between two blocks of the device, and the audio thread lets go of the render at the block
 after it finished; stopping the device does it at once. Before an offline block (`audio.render`), the live engine waits
 for the render instead, so tests don't depend on how fast either is.
@@ -134,8 +136,7 @@ for the render instead, so tests don't depend on how fast either is.
   so the files lack those notes.
 - The External Instruments page of the Audio Connections, the favorites' menu in it, and choosing an external
   instrument in the instrument selectors; MIDI device patches for an external instrument track. The favorites
-  themselves are in the engine (`externalInstrument.saveFavorite` and the two above), so only their page and menu lack,
-  and the Add External Instrument dialog the page asks for is Add Track Instrument's opposite.
+  themselves are in the engine (`externalInstrument.saveFavorite` and the two above), so only their page and menu lack.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
 - Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
   own.
@@ -167,4 +168,4 @@ one with two instruments whose notes arrive in time order, a freeze, a cancelled
 refused preview; an instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and
 the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through, across a tempo
 change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the Stop of a
-cancelled export.
+cancelled export and of one whose device stops.
