@@ -201,6 +201,12 @@ track, the lanes keep their height.
                                       Remove Preset
 ```
 
+Every text the lanes show is the string table's (#52): the types the menus list and the names beside each lane's
+value, a pitch or a controller's name among them, the headings of the lanes' menus and their items, the footer's two
+buttons and the controls on the pitchbend, Dynamics and Articulations lanes with their tooltips. A controller's name, an
+articulation's, a group's, a preset's and the symbols of dynamics events stay as they are, which `data-i18n-user` marks
+for the pseudo-localization audit.
+
 Code places and sizes the bars and steps in percent of their area; `resources/styles/controllerlanes.rcss` lays the
 lanes out and the themes color them (`tools/skin/generate.py`), play probability and velocity variance bars dashed
 (`lane-kind`, pp. 1169, 1171). A lane's value goes from 0 at its bottom to 1 at its top; the velocity variance's 0 is
@@ -380,7 +386,8 @@ in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's
   event `controller.set` makes a pitchbend one, their asymmetric ranges, not a `controller.set` of the position alone,
   not `controller.transform` and not other controllers' events; a poly pressure ramp sending nothing in the gap between
   notes of its pitch (#2550).
-- `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their
+- `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`, and audits the lanes' names, their
+  headers' controls, the footer's buttons and every lane menu in pseudo mode: the lane-type buttons inside their
   headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; Mod+X, Mod+C
   and Mod+V and the Edit menu's items on the lane with the keyboard focus, in the editor window and the lower zone, as
   modulation for notes, not on a note lane, after its type changed, also to a note lane's, and another lane went, and
