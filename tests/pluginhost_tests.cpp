@@ -2438,12 +2438,12 @@ TEST_CASE("a side-chain switch missed by a failed host is applied after reload",
 	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
 	REQUIRE(savedValue(proxy, id, g_sidechain) == 0.0);
 	REQUIRE(manager.kill(proxy.host()->processId()));
-	REQUIRE(eventually([&] { return proxy.failure() != plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return proxy.failure() != plugin::remote::Failure::None; }));
 	slot.deactivate();
 	REQUIRE(slot.setSideChainEnabled(true));
 	REQUIRE(!slot.activate(g_sampleRate, g_maxFrames));
 	REQUIRE(manager.reloadInstance(instance).empty());
-	REQUIRE(eventually([&] { return proxy.failure() == plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return proxy.failure() == plugin::remote::Failure::None; }));
 	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
 	CHECK(savedValue(proxy, id, g_sidechain) == 1.0);
 }
@@ -2493,9 +2493,9 @@ TEST_CASE("a remote plugin keeps its port layout, switched ports and track info 
 	// state it was saved with.
 	engineHost.track.channelCount = 2;
 	REQUIRE(manager.kill(remote->host()->processId()));
-	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }));
 	REQUIRE(manager.reloadInstance(instance).empty());
-	REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }, 10s));
+	REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
 	check();
 	CHECK(savedValue(*remote, "test:stall", g_trackChannels) == 2.0);
 }
@@ -3271,25 +3271,17 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 			{
 				graph.render(input);
 				return proxy->failure() != plugin::remote::Failure::None;
-			},
-			10s));
-		bool failed = false;
-		const auto failureDeadline = std::chrono::steady_clock::now() + 5s;
-		while (!failed && std::chrono::steady_clock::now() < failureDeadline)
-		{
-			const std::optional<Message> message = client.wait(100ms);
-			const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
-			if (event != nullptr && event->name == "plugin.failed" && event->data.at("plugin") == id)
-				failed = true;
-		}
-		CHECK(failed);
+			}));
+		const std::map<uint64_t, Json> failures = waitForFailures(client, {instance});
+		REQUIRE(failures.size() == 1);
+		CHECK(failures.at(instance).at("plugin") == id);
 		CHECK(client.call("engine.version").ok());
 
 		// Reloading it in a new host process restores the saved state, so the trigger is off again and the plugin
 		// processes.
 		const Result reload = client.call("pluginhost.reload", {{"instance", instance}});
 		REQUIRE(reload.ok());
-		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }, 10s));
+		REQUIRE(eventually([&] { return proxy->failure() == plugin::remote::Failure::None; }));
 		CHECK(stateOf(*proxy) == saved);
 		CHECK(valueOf(*proxy, trigger) == 0.0);
 		// The new host process starts the plugin with its first block, which a loaded machine can make miss its
@@ -3570,8 +3562,7 @@ TEST_CASE("a crash of a host that runs several plugins is counted against none o
 				other.render(input);
 				return crashingProxy->failure() != plugin::remote::Failure::None &&
 					otherProxy->failure() != plugin::remote::Failure::None;
-			},
-			10s));
+			}));
 	};
 	crash();
 	std::map<uint64_t, Json> failures = waitForFailures(client, {crashingInstance, otherInstance});
