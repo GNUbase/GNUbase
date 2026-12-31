@@ -6,7 +6,6 @@
 
 #include "engine/engine.h"
 #include "platform/midi/dummyport.h"
-#include "platform/text.h"
 #include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
