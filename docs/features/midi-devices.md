@@ -191,7 +191,8 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   name that a panel of the device shows it by, by the names that the imports gave them, so that a file of another
   name in that folder is the user's and stays out. A double click on the panel's background opens those pictures, Select
   Resource, to choose another one, or None, and the choice waits for Apply like the panel's other changes. The edit
-  area, the panel window and the Device Panel sections draw the picture across the whole panel behind its objects; a
+  area, the panel window and the Device Panel sections draw the picture across the whole panel behind its objects, and
+  read the pictures again when the device's panels change, so that a picture that comes in shows there at once; a
   picture that the folder no longer has is an empty background with the panel's border, and nothing says why. Unused
   pictures are never deleted.
 
