@@ -293,6 +293,43 @@ namespace
 		std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
 		return gaps[gaps.size() / 2];
 	}
+
+	// Pulses of 31 seconds of material whose beats are at bpm: a sound on every beat, and one between each two of them
+	// at the offbeat's weight, such as piano eighths in a slow song, unless something is left out: a stretch of seconds
+	// with nothing in it, or every sixth and eighth beat, with its sound between them (#1863's hard cases for the level
+	// of the beats).
+	struct LevelCase
+	{
+		double bpm = 120.0;
+		double offbeat = 0.0;        // the weight of a sound between each two beats, 0 for none
+		double leaveOut = 0.0;       // seconds without a sound, from the twelfth
+		std::vector<uint32_t> rests; // beats left out, with their between sound, whose index is a multiple of these
+	};
+
+	std::vector<engine::analysis::Pulse> pulsesOf(const LevelCase& each, double seconds = 31.0)
+	{
+		std::vector<engine::analysis::Pulse> pulses;
+		const double beat = g_secondsPerMinute / each.bpm;
+		for (size_t i = 0;; ++i)
+		{
+			const double at = 0.5 + (static_cast<double>(i) * beat);
+			if (at > 0.5 + seconds)
+				break;
+			if (each.leaveOut > 0.0 && at >= 12.0 && at < 12.0 + each.leaveOut)
+				continue;
+			if (std::any_of(each.rests.begin(), each.rests.end(), [i](uint32_t n) { return i % n == 0; }))
+				continue;
+			pulses.push_back({at, 1.0});
+			if (each.offbeat > 0.0)
+				pulses.push_back({at + (0.5 * beat), each.offbeat});
+		}
+		return pulses;
+	}
+
+	double tempoOf(const std::vector<engine::analysis::Pulse>& pulses, double length = 31.5)
+	{
+		return g_secondsPerMinute / gapOf(engine::analysis::detectBeats(pulses, length));
+	}
 }
 
 TEST_CASE("tempo detection beats its first algorithm on hard material", "[unit][slow]")
@@ -419,5 +456,90 @@ TEST_CASE("the level of the beats stays where the beats kept put it", "[unit]")
 	{
 		INFO("beat " << i);
 		CHECK(std::abs((beats[i] - beats[i - 1]) - 0.6) < 0.02);
+	}
+}
+
+TEST_CASE("tempo detection hears the level of material it was not fitted to", "[unit][slow]")
+{
+	// #1863: the rule for the level of the beats was fitted to the 14 performances above, so it is held here to
+	// material it was not fitted to: eighths between quarter beats at 60 to 90 BPM (a slow song with piano or guitar
+	// in eighths) and at 120 to 180 BPM, of which some have a break of five seconds and some rests on every sixth and
+	// eighth beat, with the eighths at 0.5 to 0.9 of the beats' weight. Each must give the tempo the material is at,
+	// or keep the level the periods fit before the rule, where they hear the eighths as the beats of their own:
+	// plain eighths as loud as the beats are not the rule's to move. The table gives that level, 0 where it is the
+	// material's own tempo.
+	enum Kind
+	{
+		plain,
+		broken,
+		rests,
+		kindCount
+	};
+	const char* names[kindCount] = {
+		"straight eighths", "a break of five seconds", "rests on every sixth and eighth beat"};
+	constexpr double weights[] = {0.5, 0.6, 0.7, 0.8, 0.9};
+	struct Periods
+	{
+		Kind kind;
+		double bpm;
+		double main[5]; // what the periods fit before the rule, by weight, 0 for the material's own tempo
+	};
+	const std::vector<Periods> heard{{plain, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}},
+		{plain, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}}, {plain, 84.0, {0.0, 0.0, 0.0, 0.0, 168.0}},
+		{plain, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {plain, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{plain, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {plain, 150.0, {0.0, 0.0, 0.0, 0.0, 100.0}},
+		{plain, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}}, {plain, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}},
+		{broken, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}}, {broken, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}},
+		{broken, 84.0, {0.0, 0.0, 0.0, 168.0, 168.0}}, {broken, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{broken, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {broken, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{broken, 150.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {broken, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}},
+		{broken, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}}, {rests, 60.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{rests, 72.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {rests, 84.0, {168.0, 168.0, 168.0, 168.0, 168.0}},
+		{rests, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{rests, 138.0, {0.0, 0.0, 0.0, 92.0, 92.0}}, {rests, 150.0, {0.0, 0.0, 100.0, 100.0, 100.0}},
+		{rests, 168.0, {84.0, 84.0, 84.0, 112.0, 112.0}}, {rests, 180.0, {90.0, 90.0, 90.0, 90.0, 120.0}}};
+	REQUIRE(heard.size() == static_cast<size_t>(kindCount) * 9);
+	for (const Periods& each : heard)
+	{
+		for (size_t w = 0; w < std::size(weights); ++w)
+		{
+			LevelCase material{each.bpm, weights[w], 0.0, {}};
+			if (each.kind == broken)
+				material.leaveOut = 5.0;
+			if (each.kind == rests)
+				material.rests = {6, 8};
+			const double found = tempoOf(pulsesOf(material));
+			const double expected = each.main[w] > 0.0 ? each.main[w] : each.bpm;
+			UNSCOPED_INFO(names[each.kind] << " at " << each.bpm << " BPM with the eighths at " << weights[w] << ": "
+										   << found << " BPM, at most " << expected);
+			CHECK(std::abs((found / expected) - 1.0) < 0.03);
+		}
+	}
+}
+
+TEST_CASE("the eighths between the beats of a piece are heard as eighths", "[unit][slow]")
+{
+	// The cases the review of #1863 named: eighths at 0.7 and 0.8 of the beats' weight at 84 and 88 BPM are plain
+	// eighths, not fast swing, and a break of five seconds leaves the tempo of quarters at 124, 138 and 150 BPM and of
+	// eighths at 0.4 at 150 BPM as it is, as it is heard without the rule for the level of the beats.
+	for (const double bpm : {84.0, 88.0})
+	{
+		for (const double offbeat : {0.7, 0.8})
+		{
+			const double found = tempoOf(pulsesOf({bpm, offbeat, 0.0, {}}));
+			UNSCOPED_INFO("eighths at " << offbeat << " at " << bpm << " BPM: " << found);
+			CHECK(std::abs((found / bpm) - 1.0) < 0.03);
+		}
+	}
+	for (const double bpm : {124.0, 138.0, 150.0})
+	{
+		const double found = tempoOf(pulsesOf({bpm, 0.0, 5.0, {}}));
+		UNSCOPED_INFO("quarters with a break at " << bpm << " BPM: " << found);
+		CHECK(std::abs((found / bpm) - 1.0) < 0.03);
+	}
+	{
+		const double found = tempoOf(pulsesOf({150.0, 0.4, 5.0, {}}));
+		UNSCOPED_INFO("eighths at 0.4 with a break at 150 BPM: " << found);
+		CHECK(std::abs((found / 150.0) - 1.0) < 0.03);
 	}
 }

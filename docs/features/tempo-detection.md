@@ -28,11 +28,13 @@ half as much as the average onset.
    before the first such beat and after the last are left out.
 5. The level an ear hears (#1863): the periods twice as short and twice as long, tracked the same way, give the levels
    the same sounds can make, and of them the one the sounds fit is the beats. Twice as fast when the sounds halfway
-   between the beats stand out from about two thirds of those on them and not as much as those (fast swing, whose every
-   beat carries a sound), which only a tempo up to 180 BPM allows; half as fast when nearly every beat has a sound under
-   it but not all of them, so that a level where some beats have none is heard instead (a slow phrase at its beats
-   rather than at the eighths), from 60 BPM. Either keeps the level between 60 and 180 BPM, and beats kept say which
-   level it is, so the detection goes on in it.
+   between the beats stand out from about two thirds of those on them and not as much as those, and the sounds two
+   thirds of the way between the faster beats that makes are there too (fast swing, whose every beat carries a sound
+   and whose eighths are swung), which only a tempo up to 180 BPM allows. Half as fast when nearly every beat has a
+   sound under it but not all, those without scattered over the material rather than in a stretch of them without any
+   (a break), with the sounds on the level and none between it, so that a level where every one of them has a sound is
+   heard instead (a slow phrase at its beats rather than at its eighths), from 60 BPM. Either keeps the level between
+   60 and 180 BPM, and beats kept say which level it is, so the detection goes on in it.
 
 Beats to keep (`kept`), such as those up to one corrected by hand, stay as they are, and the detection goes on after
 the last one: every beat follows from it, the tempo is sought around that of the last beats kept rather than around 120
@@ -57,7 +59,11 @@ only the onsets of hitpoint detection.
 
 Before the level was chosen (#1863), it heard the fast swing at every other beat and one rubato phrase at its eighths, the
 two cases that the level rule above gets right; what Multiply by 2 and Divide by 2 are for is material where the listener
-hears another level than it does.
+hears another level than it does. What the rule still cannot tell apart: eighths between the beats that stand as loud as
+those on them are heard as eighths unless other sounds lie two thirds of the way between the faster beats, so a swing
+that fills every other beat only halfway is left at the tempo of its periods, where Multiply by 2 brings it right; and a
+piece that rests on scattered beats with nothing between them is heard at half, as a slow phrase's eighths are, since the
+two look alike in which beats have a sound. A level where every beat carries a sound is never moved.
 
 `rescaleBeats` makes beats a factor as fast (a beat between each two for 2, every other one for 0.5, 4/3 and 3/4 by
 interpolating between them) and moves them by half a beat (offbeat); `smoothBeats` puts them on the straight line that
@@ -129,5 +135,8 @@ linear, MIDI parts and parts shorter than 7 seconds, audio in musical mode, rese
 `tempo.fromMidi` with quarters and eighths, selected notes, Begin at Bar Start and its errors, a ramp after the notes,
 notes keeping their time; `tempo.detectBeats` and going on from beats kept. `tests/tempoaccuracy_tests.cpp`: the
 accuracy above with a least score per kind of material, the tempo of the material rather than twice or half of it for
-each of the 14 performances, the level staying where beats kept put it, and the same beats from other block sizes.
+each of the 14 performances, the level staying where beats kept put it, the same beats from other block sizes, and the
+level of material the rule was not fitted to: eighths at 0.5 to 0.9 of the beats' weight from 60 to 180 BPM, with a
+break of five seconds and with rests on every sixth and eighth beat, each at its own tempo or at the one the periods
+fit before the rule, which is what main hears.
 `tests/tempotrack_ui_tests.cpp` drives both dialogs in the app, with the switches' state and a beat dragged elsewhere.
