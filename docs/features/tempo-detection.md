@@ -29,7 +29,7 @@ half as much as the average onset.
 5. The level an ear hears (#1863): the periods twice as short and twice as long, tracked the same way, give the levels
    the same sounds can make, and of them the one the sounds fit is the beats. Twice as fast when the sounds halfway
    between the beats stand out from about two thirds of those on them and not as much as those, and the sounds two
-   thirds of the way between the faster beats that makes are there too (fast swing, whose every beat carries a sound
+   thirds of the way between the faster beats of that level are there too (fast swing, whose every beat carries a sound
    and whose eighths are swung), which only a tempo up to 180 BPM allows. Half as fast when nearly every beat has a
    sound under it but not all, those without scattered over the material rather than in a stretch of them without any
    (a break), with the sounds on the level and none between it, so that a level where every one of them has a sound is
@@ -138,5 +138,5 @@ accuracy above with a least score per kind of material, the tempo of the materia
 each of the 14 performances, the level staying where beats kept put it, the same beats from other block sizes, and the
 level of material the rule was not fitted to: eighths at 0.5 to 0.9 of the beats' weight from 60 to 180 BPM, with a
 break of five seconds and with rests on every sixth and eighth beat, each at its own tempo or at the one the periods
-fit before the rule, which is what main hears.
+fit before the rule, which is what the detection heard before the level was chosen.
 `tests/tempotrack_ui_tests.cpp` drives both dialogs in the app, with the switches' state and a beat dragged elsewhere.
