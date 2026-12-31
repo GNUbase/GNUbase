@@ -35,8 +35,11 @@ page is `resources/ui/mackie-control.lua`.
   - A **fader** is a pitch bend on the strip's channel (0 to 7), 14 bits from 0 to 16383, and sets its channel's volume
     absolutely at the fader's position on the mixer's fader scale (0 dB at three quarters,
     `engine/document/volumescale.h`, as the fader on the screen), not linear in dB; the first device's master fader
-    (channel 8) sets the main mix bus's volume the same way. A fader's touch (notes 104 to 111) selects its channel when
-    the device has Enable Auto Select (p. 8, 1081).
+    (channel 8) sets the main mix bus's volume the same way. A fader's touch and release (notes 104 to 111, and note 112
+    for the master fader) tell exactly how long it is held (pp. 8, 1081): a touch selects its channel when the device has
+    Enable Auto Select, and while the fader is held what it writes is held too (`held` of `mackieControl.setChannels`, as
+    `parameter.set` and `bus.set` take it), so that the release is the punch out of its pass in touch mode (pp. 885, 894).
+    A fader that nobody holds can't tell when it is let go, so its pass goes on until a jump ends it.
   - A **V-pot** is a control change 16 to 23: bit 6 of the value is the direction, the lower six bits the number of
     clicks. It changes what its mode assigns to it (below): each click is a step of a stepped parameter, else 1/64 of
     the parameter's range, which is the mixer's fader scale for volumes and send levels and logarithmic for frequencies.
@@ -163,8 +166,6 @@ page is `resources/ui/mackie-control.lua`.
   mixer window or a focused editor.
 - The mixer's visibility configurations (1 to 8), the project window to the front (PROJECT), closing the active window
   (SHIFT and EDIT), and the I/O busses as channel set (SHIFT and 7).
-- The faders' touch and release messages (notes 104 to 111, on and off) say exactly how long a fader is held, so touch
-  automation could write with `held` (#2873); they are read, but not used yet.
 - Mackie HUI (Remote Control Devices pp. 53–63): its protocol differs in the faders' and buttons' messages and its
   displays.
 - The Remote Control Editor for plug-in parameter layouts (reference manual pp. 1083–1087).
@@ -179,7 +180,9 @@ back (a strip, the master, and a fader whose strip has no channel going back to 
 following the project window's selection (`mackieControl.select`), with its LED following the channel when tracks around
 it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a MIDI track's strip at
 fader 0 and ring 0, whatever its volume and pan are; a refused button losing none of its batch; fader touch with Enable
-Auto Select; one movement as one undo step; the displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes;
+Auto Select; the faders' touch and release writing touch automation, on a strip and on the master fader, with a fader
+that nobody held writing on; one movement as one undo step; the displays with a moved V-pot's value and NAME/VALUE; the
+V-pots' modes;
 the sends' panning and the bus each send goes to, in both sends modes, held at the first and the last choice; the
 routing's output and input busses, with the monitoring, the input gain and the phase on their own pages; clicks and the
 display while automation plays another value than the static one; FLIP, also with a plugin parameter in Hz, and MOTORS;

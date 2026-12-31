@@ -98,6 +98,16 @@ namespace
 		return run(client, "mackieControl.list");
 	}
 
+	// The main mix bus's id, as project.get lists the busses.
+	ObjectId mainMixBus(Client& client)
+	{
+		const Json busses = run(client, "project.get").at("busses");
+		for (const Json& bus : busses)
+			if (bus.at("mainMix") == true)
+				return bus.at("id").get<ObjectId>();
+		return 0;
+	}
+
 	int addDevice(Client& client, const std::string& input = "", const std::string& output = "")
 	{
 		return run(client, "mackieControl.add", {{"input", input}, {"output", output}})
@@ -2207,4 +2217,72 @@ TEST_CASE("a Mackie Control display refresh waits at most one behind a busy engi
 	CHECK(digitsNow() == expected);
 	run(client, "audio.stop");
 	listener.reset();
+}
+
+TEST_CASE("the Mackie Control's faders write touch automation while they are touched", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId main = mainMixBus(client);
+	addDevice(client); // without ports, a message goes to the first device
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+
+	const auto lane = [&client, track, main](const char* type, bool ofTheBus)
+	{
+		const Json lanes = ofTheBus ? run(client, "automationLane.list", {{"bus", main}}).at("lanes")
+									: run(client, "automationLane.list", {{"track", track}}).at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("target") == Json{{"type", type}})
+				return each;
+		return Json(nullptr);
+	};
+	const auto writing = [&client](const Json& of)
+	{
+		const Json ids = run(client, "automation.get").at("writingLanes");
+		return of != Json(nullptr) && std::find(ids.begin(), ids.end(), of.at("id")) != ids.end();
+	};
+
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// A fader that is held tells when it is let go: its change writes while the pass goes on after the movement, and
+	// the release punches it out, as touch mode asks (reference manual pp. 885, 894).
+	input(client, Json::array({message(0x90, 0, 104, 127)}));
+	input(client, Json::array({message(0xE0, 0, 96, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(lane("volume", false) != Json(nullptr));
+	CHECK(writing(lane("volume", false)));
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", {{"type", "volume"}}}})
+			  .at("parameter")
+			  .at("value") == Approx(volumeAt(static_cast<double>(96 | (96 << 7)) / 16383.0, maximum)));
+	input(client, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writing(lane("volume", false)));
+
+	// A fader nobody held can't tell when it is let go, so its pass goes on after the movement.
+	input(client, Json::array({message(0xE0, 0, 64, 64)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	CHECK(writing(lane("volume", false)));
+
+	// The master fader's touch (note 112) does the same for the main mix bus's volume.
+	input(client, Json::array({message(0x90, 0, 112, 127)}));
+	input(client, Json::array({message(0xE0, 8, 100, 100)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(lane("volume", true) != Json(nullptr));
+	CHECK(writing(lane("volume", true)));
+	input(client, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writing(lane("volume", true)));
+
+	// With Enable Auto Select a touch still selects the strip's channel.
+	run(client, "mackieControl.set", {{"device", 1}, {"autoSelect", true}});
+	input(client, Json::array({message(0x90, 0, 104, 127)}));
+	CHECK(list(client).at("selected") == 0);
+	input(client, Json::array({message(0x80, 0, 104, 0)}));
+	run(client, "transport.stop");
 }

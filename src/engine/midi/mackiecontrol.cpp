@@ -153,15 +153,39 @@ namespace gnubase::engine::midi
 			return keys;
 		}
 
+		// A fader's release: its write pass punches out at the cursor, and a lane that a jump punched out while the
+		// fader was held writes again from the next touch (pp. 885, 894). The control's values are ignored.
+		void releaseFader(ProjectModel& model, Project& project, CommandContext& context, const Json& change)
+		{
+			Json control = change.contains("bus")
+				? Json{{"bus", change.at("bus")}, {"volume", 0}}
+				: Json{{"channel", change.at("channel")}, {"target", change.at("target")}};
+			try
+			{
+				model.runEdit(
+					"automation.release", project, {{"controls", Json::array({std::move(control)})}}, context);
+			}
+			catch (const CommandError&)
+			{
+				// The lane is gone: nothing to let go of.
+			}
+		}
+
 		// One change of the edit mackieControl.setChannels applies.
 		void applyChange(
 			ProjectModel& model, Project& project, CommandContext& context, const Json& change, int& applied)
 		{
+			if (change.contains("released"))
+			{
+				releaseFader(model, project, context, change);
+				return;
+			}
 			if (change.contains("bus"))
 			{
 				// The master fader: the main mix bus's volume, on the mixer's fader scale.
-				const Json set = {{"bus", change.at("bus")},
+				Json set = {{"bus", change.at("bus")},
 					{"volume", volumeAt(std::clamp(change.at("amount").get<double>(), 0.0, 1.0), project.maxVolume)}};
+				set["held"] = change.value("held", false);
 				if (isBus(project, change.at("bus").get<ObjectId>()))
 				{
 					model.runEdit("bus.set", project, set, context);
@@ -310,7 +334,7 @@ namespace gnubase::engine::midi
 				set["value"] = change.at("mode") == "absolute" ? scale.value(amount) : scale.turned(from, amount);
 				if (change.contains("from"))
 					set["from"] = from; // the linked channels move from there too
-				set["held"] = false;
+				set["held"] = change.value("held", false);
 				set["automate"] = true;
 				model.runEdit("parameter.set", project, set, context);
 				++applied;
@@ -441,8 +465,10 @@ namespace gnubase::engine::midi
 			void pressCommand(size_t index, int note, const std::string& button);
 			void releaseCommand(size_t index, int note);
 			void toggle(ObjectId channel, const char* state, bool on);
-			void change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount);
-			void changeVolume(size_t strip, const char* mode, double amount);
+			void change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount,
+				bool held = false);
+			void changeVolume(size_t strip, const char* mode, double amount, bool held = false);
+			void touchFader(size_t index, int note, bool on);
 			void selectAt(size_t position);
 			void shiftBank(int delta);
 			void showChannels(int button);
@@ -536,7 +562,8 @@ namespace gnubase::engine::midi
 		// Changes a parameter from the value that its automation plays, which the device shows, as the controls on the
 		// screen do. Only the first change of a movement, which comes in many inputs: the next ones go on from the
 		// value that it set, as the played value stays the same while the automation is read and not written.
-		void Input::change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount)
+		void Input::change(
+			ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount, bool held)
 		{
 			Json target = toJson(parameter.target);
 			if (std::abs(m_surface.now - m_surface.movedAt) > g_remoteMovementPause)
@@ -546,16 +573,59 @@ namespace gnubase::engine::midi
 			Json change = {{"channel", channel}, {"target", std::move(target)}, {"mode", mode}, {"amount", amount}};
 			if (first && parameter.played)
 				change["from"] = parameter.value;
+			if (held)
+				change["held"] = true; // a fader that is touched tells when it is let go (p. 894)
 			m_pending.push_back(std::move(change));
 		}
 
+		// A fader's touch and release (notes 104 to 111, and the master fader's 112): while it is held, what the fader
+		// writes is held too, and the release punches its write pass out at the cursor (pp. 885, 894). With Enable Auto
+		// Select a touch selects the strip's channel (p. 8).
+		void Input::touchFader(size_t index, int note, bool on)
+		{
+			const bool master = note == NoteFaderTouch + static_cast<int>(g_strips);
+			const size_t strip = static_cast<size_t>(g_strips * index) + static_cast<size_t>(note - NoteFaderTouch);
+			if (master)
+			{
+				if (m_surface.masterTouched == on)
+					return;
+				m_surface.masterTouched = on;
+			}
+			else
+			{
+				const auto held = m_surface.touched.count(static_cast<int>(strip));
+				if ((held != 0) == on)
+					return;
+				if (on)
+					m_surface.touched.insert(static_cast<int>(strip));
+				else
+					m_surface.touched.erase(static_cast<int>(strip));
+			}
+			if (on)
+			{
+				if (!master && m_surface.devices[index].autoSelect)
+					selectAt(static_cast<size_t>(m_surface.bank) + strip);
+				return;
+			}
+			// The release: the volume lane's write pass punches out where the cursor is now (touch mode), and a lane
+			// that a jump punched out while the fader was held writes again from the next touch.
+			const ObjectId id = master ? mainMix(m_project)
+									   : channelAt(m_surface, m_project, static_cast<size_t>(m_surface.bank) + strip);
+			if (id == 0)
+				return;
+			if (master)
+				m_pending.push_back({{"bus", id}, {"released", true}});
+			else
+				m_pending.push_back({{"channel", id}, {"released", true}, {"target", {{"type", "volume"}}}});
+		}
+
 		// Changes the volume of the strip's channel, if it has one.
-		void Input::changeVolume(size_t strip, const char* mode, double amount)
+		void Input::changeVolume(size_t strip, const char* mode, double amount, bool held)
 		{
 			const ObjectId id = channelAt(m_surface, m_project, static_cast<size_t>(m_surface.bank) + strip);
 			for (const ControlledParameter& parameter : m_model.controlledParameters(id))
 				if (parameter.target.type == AutomationTargetType::Volume)
-					change(id, parameter, mode, amount);
+					change(id, parameter, mode, amount, held);
 		}
 
 		// Selects the channel at this position among the shown channels: the selected channel of the surface, kept by
@@ -656,20 +726,24 @@ namespace gnubase::engine::midi
 			if (channel == 8 && index == 0)
 			{
 				device.sent.erase("master");
-				m_pending.push_back({{"bus", mainMix(m_project)}, {"mode", "absolute"}, {"amount", amount}});
+				Json move = {{"bus", mainMix(m_project)}, {"mode", "absolute"}, {"amount", amount}};
+				if (m_surface.masterTouched)
+					move["held"] = true; // the touch tells when the fader is let go (p. 894)
+				m_pending.push_back(std::move(move));
 				return;
 			}
 			if (channel >= static_cast<int>(g_strips))
 				return;
 			device.sent.erase("fader:" + std::to_string(channel));
 			const size_t strip = (g_strips * index) + static_cast<size_t>(channel);
+			const bool held = m_surface.touched.count(static_cast<int>(strip)) != 0;
 			if (m_surface.flip)
 			{
 				const Page page = pageOf(m_model, m_surface);
 				const Cell& cell = page.cells[strip];
 				if (cell.kind == Cell::Kind::Parameter)
 				{
-					change(cell.channel, cell.parameter, "absolute", amount);
+					change(cell.channel, cell.parameter, "absolute", amount, held);
 					showValue(strip);
 				}
 				else if (cell.kind == Cell::Kind::AllSends)
@@ -718,7 +792,7 @@ namespace gnubase::engine::midi
 				}
 				return;
 			}
-			changeVolume(strip, "absolute", amount);
+			changeVolume(strip, "absolute", amount, held);
 		}
 
 		void Input::turn(size_t index, int strip, int clicks)
@@ -1194,15 +1268,15 @@ namespace gnubase::engine::midi
 				{
 					m_surface.winding = 0;
 				}
+				else if (data1 >= NoteFaderTouch && data1 <= NoteFaderTouch + g_strips)
+				{
+					// A fader's touch and release (notes 104 to 111, and the master fader's 112, p. 8): it tells
+					// exactly how long the fader is held, for touch automation (pp. 885, 894).
+					touchFader(index, data1, on);
+				}
 				else if (!on)
 				{
 					releaseCommand(index, data1);
-				}
-				else if (on && data1 >= NoteFaderTouch && data1 < NoteFaderTouch + strips)
-				{
-					if (devices[index].autoSelect)
-						selectAt(static_cast<size_t>(m_surface.bank) + (g_strips * index) +
-							static_cast<size_t>(data1 - NoteFaderTouch));
 				}
 				else if (on)
 				{
@@ -1537,7 +1611,11 @@ namespace gnubase::engine::midi
 				"cue send; send (1 to 16) with channel and setting (pan with mode and amount, or destination with "
 				"destination, the id of the group, effect or folder channel that it goes to, or 0), the same of "
 				"one send; route (input or output) with channel and destination, where the channel records from "
-				"or plays, an input bus, an output bus, a group, an effect or a folder channel, or 0. Changes of "
+				"or plays, an input bus, an output bus, a group, an effect or a folder channel, or 0. With held a "
+				"target's change comes from a fader that is touched, which tells when it is let go (notes 104 to "
+				"111, and the master fader's 112), and released with channel and target, or with bus, lets the fader "
+				"go: in touch mode its write pass then punches out there (automation.release, pp. 885, 894). Changes "
+				"of "
 				"channels that don't exist, of parameters that no longer exist, of states the "
 				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) and of cue "
 				"sends without a cue mix are skipped. "
@@ -1561,6 +1639,7 @@ namespace gnubase::engine::midi
 										 {"send", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
 										 {"destination", {{"type", "integer"}, {"minimum", 0}}},
 										 {"route", {{"type", "string"}, {"enum", {"input", "output"}}}},
+										 {"held", {{"type", "boolean"}}}, {"released", {{"type", "boolean"}}},
 										 {"setting",
 											 {{"type", "string"},
 												 {"enum", {"level", "on", "preFader", "pan", "all", "destination"}}}}},
@@ -1587,9 +1666,11 @@ namespace gnubase::engine::midi
 					const bool send =
 						change.contains("channel") && change.contains("send") && change.contains("setting");
 					const bool route = change.contains("channel") && change.contains("route");
-					require(parameter || state || bus || allSends || cueSwitch || cueTurn || send || route,
+					const bool release =
+						change.contains("released") && (change.contains("channel") || change.contains("bus"));
+					require(parameter || state || bus || allSends || cueSwitch || cueTurn || send || route || release,
 						"a change has a channel with a target, mode and amount, a state and value, a cue send, a "
-						"send's setting, a route, or a bus with an amount");
+						"send's setting, a route, a release, or a bus with an amount");
 				}
 				for (const Json& change : context.parameters().at("changes"))
 					applyChange(model, project, context, change, applied);

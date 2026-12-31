@@ -161,8 +161,13 @@ namespace gnubase::engine::midi::mackie
 		bool shift = false;             // the SHIFT button is held
 		Mode mode = Mode::Pan;
 		int page = 0;
-		int item = 0;                 // the send slot, insert slot, strip module or instrument the mode shows
-		std::set<int> pushed;         // Eq: the V-pots pushed to their second parameter
+		int item = 0;         // the send slot, insert slot, strip module or instrument the mode shows
+		std::set<int> pushed; // Eq: the V-pots pushed to their second parameter
+		// The faders that are held now (their touch messages, notes 104 to 111), by strip on the surface, and the
+		// master fader's, whose touch is note 112: what they write is held while they are, and the release punches
+		// the write pass out (p. 894).
+		std::set<int> touched;
+		bool masterTouched = false;
 		bool flip = false;            // the faders and the V-pots have switched their functions
 		bool values = false;          // NAME/VALUE: the display shows the values instead of the names
 		bool timecode = false;        // SMPTE/BEATS: the time display shows timecode

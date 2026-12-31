@@ -6576,6 +6576,7 @@ namespace gnubase::engine
 		if (parameters.contains("volume"))
 		{
 			AutomationWrite write;
+			write.held = parameters.value("held", true);
 			write.before = before.volume;
 			writeAutomationPoint(project, context, id, {AutomationTargetType::Volume, 0, 0, 0, 0},
 				findBus(project, id).volume, transport, write);
@@ -9291,7 +9292,8 @@ namespace gnubase::engine
 				"while playback runs as the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
-				"channel.set. "
+				"channel.set, and with held false (default true) a change comes from a control that can't tell when "
+				"it is let go, as channel.set's held has it. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
@@ -9305,7 +9307,7 @@ namespace gnubase::engine
 					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
 						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
 						{"directRouting", hardwareRouting}, {"writeAutomation", booleanSchema},
-						{"released", booleanSchema}, {"preFaderSlots", integerSchema}},
+						{"released", booleanSchema}, {"held", booleanSchema}, {"preFaderSlots", integerSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			[this](Project& project, CommandContext& context)
