@@ -219,7 +219,8 @@ Editor), and saving the global track setup with the project.
   part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
   release phases at the loop's end, and Repeat Loop with its undo and Reset Quantize after it;
   `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu, and
-  `tests/editortimeline_ui_tests.cpp` the key and drum editors' ruler with the loop's bar and the clicks that set it.
+  `tests/editortimeline_ui_tests.cpp` the key and drum editors' ruler with the loop's bar and the clicks that set it, and
+  their status line with it in the editor window and the lower zone, where it gives way in a low one.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
   `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.

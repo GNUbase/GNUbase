@@ -2302,9 +2302,10 @@ namespace gnubase::ui
 			if (placed)
 				placeExpression();
 		}
-		const bool ruler = fitRuler();
-		// The status line gives way in an editor that is as low, so that the note display keeps its row of notes.
+		// The status line gives way in an editor that is as low, so that the note display keeps its row of notes; it
+		// judges before the ruler, which takes the line's 20 dp into account where it shows (fitStatusLine, fitRuler).
 		const bool status = fitStatusLine();
+		const bool ruler = fitRuler();
 		// The lane list that the divider sized, to what an editor made lower leaves the note display's minimum (#2749).
 		const bool lanes = m_lanes && m_lanes->fit();
 		// The grid's lines keep a distance in dp: placed again for a display of another width.
