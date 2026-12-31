@@ -124,6 +124,26 @@ namespace gnubase::ui
 			std::string type;
 		};
 
+		// The value of the results list that is typed in (p. 807): its cell, and the file it belongs to by its path and
+		// the value it had when the edit began, which a rebuild of the rows keeps it with, as the row it had may be
+		// another one by then.
+		struct Edit
+		{
+			Rml::ObserverPtr<Rml::Element> cell; // the cell, which has the field as its child
+			std::string path;                    // the file's
+			std::string attribute;               // the attribute it shows
+			std::string before;                  // the value it had when the edit began
+			uint64_t number = 0;                 // which edit it is, so that what an older one left to do does nothing
+		};
+
+		// What a field of the results holds, for the rebuild of the rows that replaces it.
+		struct Typing
+		{
+			std::string text;
+			int start = 0; // where the selection begins and ends, in characters
+			int end = 0;
+		};
+
 		void ProcessEvent(Rml::Event& event) override;
 		void clicked(const Rml::Element& target, const std::string& id);
 		void changed(Rml::Event& event, const Rml::Element& target);
@@ -194,12 +214,27 @@ namespace gnubase::ui
 		bool editableValue(const MediaItem& item, const std::string& attribute) const;
 		// The value that the field of a cell shows: the attribute's, without the unit the column adds.
 		std::string editText(const MediaItem& item, const std::string& attribute) const;
-		// Types a value in a cell of the results (p. 807), or offers the yes and no of a yes-and-no attribute.
+		// Types a value in a cell of the results (p. 807): the cell becomes a field, with its value selected.
 		void startEdit(const Rml::Element& cell, size_t row);
-		// Sends what was typed in the cell that is edited, or puts the value back if it isn't one.
+		// Sends what was typed in the cell that is edited, to the file that it belongs to, or puts the value back if it
+		// isn't one the attribute takes.
 		void commitEdit();
 		// Puts the cell that is edited back as it was.
 		void cancelEdit();
+		// Runs the task in the shell's next step: sending a value and replacing the rows of the results goes after the
+		// event that the field and its rows take part in.
+		void editLater(std::function<void()> task);
+		// Sends what the field that is typed in holds, unless another edit began meanwhile, in the shell's next step.
+		void commitEditLater();
+		// Puts the value that is typed in back, unless another edit began meanwhile, in the shell's next step.
+		void cancelEditLater();
+		// What the field that is typed in holds, and where its caret and selection are; none if no field is open.
+		std::optional<Typing> typing() const;
+		// Opens the field of the value that is typed in again, on the row that the file has now, with what was typed:
+		// a rebuild of the rows sends nothing.
+		void resumeEdit(const Typing& typed);
+		// The cell that shows the attribute of the value that is typed in, in the row at index.
+		Rml::Element* editCellIn(size_t row) const;
 		// Shuffle Results: the rows in a random order (p. 779).
 		void shuffleItems();
 		// Whether the attribute is one the user defined, whose title and values are their own text.
@@ -255,16 +290,16 @@ namespace gnubase::ui
 		int m_rating = 0;                                     // the rating filter: the fewest stars (p. 781)
 		std::vector<MediaItem> m_items;                       // the rows
 		bool m_shuffle = false;                               // Shuffle Results (p. 779)
-		uint64_t m_shuffles = 0;                              // how many of its orders the rack made
-		Rml::ObserverPtr<Rml::Element> m_editCell;            // the cell of the results that is typed in (p. 807)
-		size_t m_editRow = 0;                                 // its row
-		std::string m_editAttribute;                          // the attribute it shows
-		std::vector<MediaItem> m_favorites;                   // the tiles of the Favorites page
-		MediaItem m_shownFolder;    // whether the folder that the File Browser shows is scanned
-		std::string m_menuFolder;   // the favorite whose menu is open
-		uint64_t m_asked = 0;       // counts the queries, so that only the last one's answer shows
-		std::string m_previewing;   // the file that plays
-		bool m_localPreview = true; // Space previews (transport.playbackToggleLocalPreview)
+		uint64_t m_shuffles = 0;   // how many of its orders the rack made, from a random number of its own at the start
+		Edit m_edit;               // the value of the results that is typed in (p. 807)
+		uint64_t m_edits = 0;      // how many of its edits the rack began
+		bool m_rebuilding = false; // the rows of the results are being replaced
+		std::vector<MediaItem> m_favorites; // the tiles of the Favorites page
+		MediaItem m_shownFolder;            // whether the folder that the File Browser shows is scanned
+		std::string m_menuFolder;           // the favorite whose menu is open
+		uint64_t m_asked = 0;               // counts the queries, so that only the last one's answer shows
+		std::string m_previewing;           // the file that plays
+		bool m_localPreview = true;         // Space previews (transport.playbackToggleLocalPreview)
 		bool m_loop = false;
 		bool m_autoPlay = false;
 		bool m_waitForPlay = false; // Wait for Project Play (p. 784)

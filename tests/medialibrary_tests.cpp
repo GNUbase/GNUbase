@@ -771,6 +771,18 @@ TEST_CASE("the library deletes the files it is asked to, from the disk and from 
 	CHECK(library.names() == Names{"Bass.wav", "Groove.mid", "Snare-Rim.wav"});
 	CHECK(run(library.client, "mediaLibrary.get").at("files") == 3);
 	CHECK(run(library.client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 0);
+	// A folder stays, empty or not, and so does a file of a type that the library doesn't list: the command deletes
+	// media files only, and says which ones it left.
+	const fs::path empty = library.loops / "empty";
+	fs::create_directories(empty);
+	const std::string notes = library.path("notes.txt");
+	const Json kept =
+		run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({empty.u8string(), notes})}});
+	CHECK(kept.at("deleted").empty());
+	CHECK(kept.at("failed") == Json::array({empty.u8string(), notes}));
+	CHECK(kept.at("used").empty());
+	CHECK(fs::is_directory(empty));
+	CHECK(fs::exists(fs::u8path(notes)));
 	// The command takes media files only, at least one of them.
 	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles").ok());
 	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles", {{"files", Json::array()}}).ok());

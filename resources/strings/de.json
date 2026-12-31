@@ -251,6 +251,7 @@
 	"help.videoFollowsEditing": "Schaltet „Video folgt der Bearbeitung“ ein oder aus, sodass das Video der Bearbeitungsposition folgt.",
 	"help.videoPlayer": "Das Video-Player-Fenster zeigt das Video, das am Projektcursor wiedergegeben wird, und den Timecode des Frames, wenn die Videoeinstellungen (video.get) es vorsehen; Rechtsklick in den Bildbereich öffnet die Fenstergröße und den Modus des Seitenverhältnisses.",
 	"language.name": "Deutsch",
+	"mediaRack.deleteInUse": "Das geöffnete Projekt verwendet diese Dateien, deshalb bleiben sie auf dem Rechner:",
 	"mediaRack.doubleSpeed": "Doppelte Geschwindigkeit",
 	"mediaRack.fxChainPresets": "Effektketten-Voreinstellungen",
 	"mediaRack.fxChainPresetsHelp": "Zeigt die Effektketten-Voreinstellungsdateien der eingescannten Ordner.",

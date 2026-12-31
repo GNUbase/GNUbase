@@ -40,20 +40,30 @@ project window. What it shows of files comes from the [media library](media-libr
   and cells, encoded, which no class of the Name column can come of.
 - **Editing values in the results** (p. 807). Allow Editing in Results List, off until the user turns it on, lets the
   user type the value of a column of a file that the library knows: a double click on the value turns its cell into a
-  field, Enter or leaving the field sends it through `mediaLibrary.setAttributes` and Escape takes it back. The values
-  are those that the attributes dialog writes, the library's own that it offers and the user's own, and an empty field
-  takes one away; a yes-and-no attribute reads and takes Yes and No, a number attribute a number (the rating one to
-  five). A value that isn't one of the attribute's stays as it was, and the message line says what it takes. Without the
-  setting the values are read-only, and a double click inserts the file as it does elsewhere.
+  field, with its text selected. The field takes every keystroke as part of the value, which only Enter, or leaving the
+  field for another one, sends through `mediaLibrary.setAttributes`; Escape takes the value back, and so does a double
+  click in the field, which selects a word there. The value goes to the file, by its path, and not to the row it was
+  typed in: a scan that ends, or another client's change, may bring files that move the rows, and the field then goes
+  with the file, keeping what was typed, so that nothing is sent meanwhile. The values are those that the attributes
+  dialog writes, the library's own that it offers and the user's own, and an empty field takes one away; a yes-and-no
+  attribute reads and takes Yes and No, in any case too, and true and false, and a number attribute a number, with the
+  precision it was typed with and nothing after it, and the rating one five stars at most. A value that isn't one of
+  the attribute's stays as it was, and the message line says what it takes. Without the setting the values are
+  read-only, and a double click inserts the file as it does elsewhere.
 - **Shuffle Results** (p. 779). Shuffle Results, the icon beside Settings, shows the rows in a random order, another
-  one each time it
-  goes on, and in the library's order again when it goes off. What comes in while it is on is shuffled too.
+  one each time it goes on, the first one of a run too, and in the library's order again when it goes off. What comes
+  in while it is on is shuffled too, and what was selected stays selected, also where the new order moves it.
 - **Show in File Explorer and Delete** (p. 779). The rows' context menu shows the one selected file in the system's file
   manager, the way the start screen's Show in File Explorer does. Delete turns the selected files into the question of
   `resources/ui/media-delete.rml`, which names them; OK deletes them from the disk for good through
-  `mediaLibrary.deleteFiles` and they go from the library and the results with the attributes they were given, while the
-  ones that couldn't be deleted stay and the dialog says which. Cancel and Escape keep every file. A folder row leaves
-  both items off, as does a file that isn't the only one selected for Show in File Explorer.
+  `mediaLibrary.deleteFiles` and they go from the library and the results with the attributes they were given. Only the
+  regular files of the types that the library lists go: a folder stays, empty or not, and so does any other file on the
+  disk, and every file is named in the dialog as one that couldn't be deleted. A file that the open project uses stays
+  too, since the engine opens audio files so that they can be deleted while they play, and the dialog says that the
+  project uses it: as `media.emptyTrash` keeps such files, the project doesn't lose its audio. The library announces the
+  deletion whenever a file went, so that a folder that it doesn't scan loses the file from its results too, as in the
+  File Browser. Cancel and Escape keep every file. A folder row leaves both items off, as does a file that isn't the
+  only one selected for Show in File Explorer.
 - **Rating filter** (p. 781). The Rating Filter list in the Filters section shows the files that have at least as many
   stars as it says, or all of them; Reset Filter clears it with the other filters. The reference has it in its browser
   window only (p. 781), where our browser window is the same rack, as with the logical filter.
@@ -147,28 +157,31 @@ selection, the previewer's waveform, selection range, its handles at any UI scal
 speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
 selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
 and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
-defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once
-a text attribute takes the line, the result columns that show by default and the values they show, that the defaults
-fit the rack's width beside a long name, a column of a user attribute whose name is a quote, a slash and a space, and
-that the titles go with the rows when those scroll sideways to a column that doesn't fit, one turned on from
-the menu and kept in `ui.mediaColumns`, a number attribute's decimals and a user attribute where a file's flag would
-show, the buttons and the titles that Loops & Samples and the File Browser have and the other pages don't, that a rack
-of 337 dp at 150 % still shows a row of the results, the whole waveform and Play on both of those pages while the
-controls above them scroll to the rest, the rows of
-the pages that don't list the library staying while another client changes it, Select None, Use Defaults and All
-Available, the columns of one media type and of all of them, what another client saves to `ui.mediaColumns`, the rating
-filter at three stars and at five, Reset Filter, the file extensions shown and left out with `ui.mediaSettings`, Shuffle Results and the library's order again
-with it off, Show in File Explorer of the selected file and the item switched off for a folder, Delete after the
-question and with Cancel, a value typed in the results list with Allow Editing in Results List on and read-only
-with it off, and that the values of a user attribute are theirs to type, the
-Presets and User
-Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
-MIDI loops and refusing the other types, inserting and dropping files, instruments,
-effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto
-the inspector, effects and FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings
-window and the lower zone's mixer, across windows with known window positions and as on native Wayland, from a docked
-and a floating rack, a mixer window overlapping the track list or minimized over it, the window that F5 opens and a drag
-from it into the project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that
+defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once a text
+attribute takes the line, the result columns that show by default and the values they show, that the defaults fit the
+rack's width beside a long name, a column of a user attribute whose name is a quote, a slash and a space, and that the
+titles go with the rows when those scroll sideways to a column that doesn't fit, one turned on from the menu and kept
+in `ui.mediaColumns`, a number attribute's decimals and a user attribute where a file's flag would show, the buttons and
+the titles that Loops & Samples and the File Browser have and the other pages don't, that a rack of 337 dp at 150 %
+still shows a row of the results, the whole waveform and Play on both of those pages while the controls above them
+scroll to the rest, the rows of the pages that don't list the library staying while another client changes it, Select
+None, Use Defaults and All Available, the columns of one media type and of all of them, what another client saves to
+`ui.mediaColumns`, the rating filter at three stars and at five, Reset Filter, the file extensions shown and left out
+with `ui.mediaSettings`, Shuffle Results and the library's order again with it off, and that a shuffle keeps the row
+that was selected, Show in File Explorer of the selected file and the item switched off for a folder, Delete after the
+question and with Cancel, that an empty folder and a text file stay with the dialog naming them, that a file the open
+project uses stays and the dialog says so, and that the File Browser loses the file of a folder that isn't scanned,
+a value typed in the results list with Allow Editing in Results List on and read-only with it off, a word typed letter
+by letter, which sends nothing before Enter, a number that keeps its precision and text after it that is refused, a
+value that Escape takes back, one that leaving the field sends, a value of a user attribute, and a scan that moves the
+rows, which keeps the field and what it holds with its file while both files keep their attributes, the Presets and
+User Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types,
+inserting MIDI loops and refusing the other types, inserting and dropping files, instruments, effects and track presets
+with their undo steps, dropping instruments, effects, FX chain presets and track presets onto the inspector, effects and
+FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings window and the lower
+zone's mixer, across windows with known window positions and as on native Wayland, from a docked and a floating rack, a
+mixer window overlapping the track list or minimized over it, the window that F5 opens and a drag from it into the
+project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that
 a loop of slices previews as its slices at its own tempo, and the previewer's speed with and without kept pitch,
 transpose, tempo link at the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks
 `audioFile.peaks`, including long files and a cancelled job.

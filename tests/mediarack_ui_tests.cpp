@@ -761,13 +761,74 @@ TEST_CASE("the media rack shuffles its results and shows them in the library's o
 		std::sort(folded.begin(), folded.end());
 		return folded == sorted && shown != sorted;
 	};
+	// A row that is selected is the same row once the others are in another order, so that Delete and Insert into
+	// Project act on the file that the user chose.
+	f.click(f.row("Bass.wav"));
 	f.click("#media-shuffle");
-	CHECK(f.app.waitUntil(shuffled));
+	REQUIRE(f.app.waitUntil(shuffled));
+	const Json chosen = f.elements("#media-list listitem.selected span.name");
+	REQUIRE(chosen.size() == 1);
+	CHECK(chosen[0].at("text") == "Bass.wav");
 	// Off again, the order is the library's.
 	f.click("#media-shuffle");
 	CHECK(f.shows(sorted));
 	f.click("#media-shuffle");
 	CHECK(f.app.waitUntil(shuffled));
+}
+
+TEST_CASE("the media rack deletes only what it may, and the question says why a file of the open project stays", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	// A file that the open project plays stays: the engine opens audio files so that they can be deleted while they
+	// play, so deleting one would take the project's audio away for good (p. 779).
+	f.app.call("settings.set", {{"key", "editing.onImportAudio"}, {"value", "useSettings"}});
+	f.openFavorite();
+	f.click(f.row("Bass.wav"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&f] { return !f.project().at("media").empty(); }));
+	CHECK(f.project().at("media").at(0).at("path") == f.path("Bass.wav"));
+	const Json refused = f.app.call("mediaLibrary.deleteFiles", {{"files", Json::array({f.path("Bass.wav")})}});
+	CHECK(refused.at("deleted").empty());
+	CHECK(refused.at("failed") == Json::array({f.path("Bass.wav")}));
+	CHECK(refused.at("used") == Json::array({f.path("Bass.wav")}));
+	CHECK(fs::exists(fs::u8path(f.path("Bass.wav"))));
+
+	// The question says which file it is and that the project uses it, and every other file goes as it did.
+	f.click(f.row("Bass.wav"), 1, ui::MouseButton::Right);
+	f.click("#media-delete");
+	REQUIRE(f.wait("#media-delete-dialog"));
+	f.click("#media-delete-ok");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			return f.elements("#media-delete-message").at(0).at("text").get<std::string>().find("uses these files") !=
+				std::string::npos;
+		}));
+	CHECK(fs::exists(fs::u8path(f.path("Bass.wav"))));
+	CHECK(f.app.call("mediaLibrary.get").at("files") == 4);
+	f.click("#media-delete-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-delete-dialog").empty(); }));
+	CHECK(fs::exists(fs::u8path(f.path("Bass.wav"))));
+}
+
+TEST_CASE("the media rack's file browser drops a file that it deleted in a folder that it doesn't scan", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("mediaLibrary.removeFolder", {{"folder", f.loops.u8string()}});
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	// The library doesn't know the file, as its folder isn't scanned, and the deletion says so all the same: the row
+	// goes (p. 779).
+	f.click(f.row("Bass.wav"), 1, ui::MouseButton::Right);
+	f.click("#media-delete");
+	REQUIRE(f.wait("#media-delete-dialog"));
+	f.click("#media-delete-ok");
+	REQUIRE(f.app.waitUntil([&f] { return !fs::exists(fs::u8path(f.path("Bass.wav"))); }));
+	REQUIRE(f.shows({"deep", "Drums.wav", "Groove.mid"}));
 }
 
 TEST_CASE("the media rack shows the selected file in the file manager", "[ui]")
@@ -845,10 +906,16 @@ TEST_CASE("the media rack edits a text value in its results list when Allow Edit
 	REQUIRE(f.app.waitUntil([&] { return setting().value("allowEditing", false); }));
 	REQUIRE(f.wait("#media-list listitem[value='0'] span.col-style[media-attribute]"));
 
-	// A double click types the value instead of inserting the file, and Enter sends it.
+	// A double click types the value instead of inserting the file, and Enter sends it: the field reports every
+	// keystroke, and only Enter sends what it holds.
 	f.click("#media-list listitem[value='0'] span.col-style", 2);
 	REQUIRE(f.wait("#media-list listitem[value='0'] span.col-style input.media-cell-edit"));
-	f.app.ui().text(std::nullopt, "Funk");
+	for (const char* letter : {"F", "u", "n", "k"})
+	{
+		f.app.ui().text(std::nullopt, letter);
+		CHECK(style().value("style", std::string()).empty());
+	}
+	CHECK_FALSE(f.elements("#media-list listitem[value='0'] span.col-style input.media-cell-edit").empty());
 	f.app.ui().key(std::nullopt, "Return");
 	REQUIRE(f.app.waitUntil([&] { return style().value("style", std::string()) == "Funk"; }));
 	CHECK(f.app.call("project.get").at("tracks").empty());
@@ -867,22 +934,38 @@ TEST_CASE("the media rack edits a number in its results list when Allow Editing 
 	REQUIRE(f.wait(".media-columns span.col-tempo"));
 	REQUIRE(f.wait("#media-list listitem[value='1'] span.col-tempo[media-attribute]"));
 
-	// A number's value: the tempo of a file that has none, and the column shows it with its unit.
+	const auto tempo = [&f]
+	{
+		return f.app.call("mediaLibrary.search", {{"text", "drums"}})
+			.at("files")
+			.at(0)
+			.at("attributes")
+			.value("tempo", 0.0);
+	};
+	const auto field = "#media-list listitem[value='1'] span.col-tempo input.media-cell-edit";
+
+	// Text after the number isn't a number, and it isn't ignored either: the value stays as it was.
 	f.click("#media-list listitem[value='1'] span.col-tempo", 2);
-	REQUIRE(f.wait("#media-list listitem[value='1'] span.col-tempo input.media-cell-edit"));
-	f.app.ui().text(std::nullopt, "120.5");
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "120,5");
 	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "Enter a number."; }));
+	CHECK(tempo() == 0.0);
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-list listitem[value='1'] span.col-tempo").size() == 1; }));
+
+	// A number's value: the tempo of a file that has none, with the precision it was typed with, and the column shows
+	// it with its unit.
+	f.click("#media-list listitem[value='1'] span.col-tempo", 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "97.3");
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&] { return tempo() == 97.3; }));
 	REQUIRE(f.app.waitUntil(
-		[&f]
-		{
-			return f.app.call("mediaLibrary.search", {{"text", "drums"}})
-					   .at("files")
-					   .at(0)
-					   .at("attributes")
-					   .value("tempo", 0.0) == 120.5;
-		}));
-	REQUIRE(f.app.waitUntil(
-		[&f] { return f.elements("#media-list listitem[value='1'] span.col-tempo").at(0).at("text") == "120.5 BPM"; }));
+		[&f] { return f.elements("#media-list listitem[value='1'] span.col-tempo").at(0).at("text") == "97.3 BPM"; }));
+	// Typed again, the field shows the number as it is, not as a single precision float would.
+	f.click("#media-list listitem[value='1'] span.col-tempo", 2);
+	REQUIRE(f.wait(field));
+	CHECK(f.elements(field).at(0).at("attributes").value("value", std::string()) == "97.3");
 }
 
 TEST_CASE("the media rack lets the values of a user attribute be typed in its results list", "[ui]")
@@ -893,10 +976,148 @@ TEST_CASE("the media rack lets the values of a user attribute be typed in its re
 	f.app.call("mediaLibrary.addUserAttribute", {{"name", "Loop"}, {"type", "boolean"}});
 	f.openFavorite();
 	f.app.call("settings.set", {{"key", "ui.mediaSettings"}, {"value", {{"allowEditing", true}}}});
-	f.app.call("settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"all", {{"Loop", true}}}}}});
+	// Only the user attribute's column beside the name, so that its cell fits the rack's width and is clicked.
+	f.app.call("settings.set",
+		{{"key", "ui.mediaColumns"}, {"value", {{"all", {{"length", false}, {"tempo", false}, {"Loop", true}}}}}});
 	REQUIRE(f.wait(".media-columns span[column='Loop']"));
+	// The columns that the set leaves out go, so that the cell fits the rack's width.
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-list listitem[value='0'] span.col-tempo").empty(); }));
 	// The user's own values are theirs to type, as those of the library's own attributes are (p. 807).
-	REQUIRE(f.wait("#media-list listitem[value='0'] span[column='Loop'][media-attribute]"));
+	const std::string cell = "#media-list listitem[value='0'] span[column='Loop']";
+	REQUIRE(f.wait(cell + "[media-attribute]"));
+	const auto loop = [&f]
+	{
+		return f.app.call("mediaLibrary.search", {{"text", "bass"}})
+			.at("files")
+			.at(0)
+			.at("attributes")
+			.value("Loop", Json());
+	};
+
+	// The file has No, so the cell has the text that its field shows, and a value that isn't yes or no stays as it is:
+	// the message line says what the attribute takes.
+	f.app.call(
+		"mediaLibrary.setAttributes", {{"files", Json::array({f.path("Bass.wav")})}, {"user", {{"Loop", false}}}});
+	REQUIRE(f.app.waitUntil([&] { return loop() == false; }));
+	// The cell shows No, so that the double click on it reaches its text.
+	REQUIRE(f.app.waitUntil(
+		[&f, &cell] { return !f.elements(cell).empty() && f.elements(cell).at(0).at("text") == "No"; }));
+	const std::string field = cell + " input.media-cell-edit";
+	f.click(cell, 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "maybe");
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "Enter Yes or No."; }));
+	CHECK(loop() == false);
+
+	// Yes, in either case, is the value that it takes, and the column shows Yes.
+	REQUIRE(f.app.waitUntil([&f, &cell] { return f.elements(cell).size() == 1; }));
+	f.click(cell, 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "yes");
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&] { return loop() == true; }));
+	REQUIRE(f.app.waitUntil([&f, &cell] { return f.elements(cell).at(0).at("text") == "Yes"; }));
+}
+
+TEST_CASE(
+	"the media rack ends the edit of a value with Escape, a click elsewhere or a double click in its field", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.app.call("settings.set", {{"key", "ui.mediaSettings"}, {"value", {{"allowEditing", true}}}});
+	f.app.call(
+		"settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"all", {{"length", false}, {"style", true}}}}}});
+	REQUIRE(f.wait(".media-columns span.col-style"));
+	const std::string cell = "#media-list listitem[value='0'] span.col-style";
+	const std::string field = cell + " input.media-cell-edit";
+	const auto style = [&f]
+	{
+		return f.app.call("mediaLibrary.search", {{"text", "bass"}})
+			.at("files")
+			.at(0)
+			.at("attributes")
+			.value("style", std::string());
+	};
+
+	// A double click in the field selects a word there: it ends neither the edit nor opens the row's file (p. 807).
+	f.click(cell, 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "Funk");
+	f.click(field, 2);
+	CHECK_FALSE(f.elements(field).empty());
+	CHECK(f.project().at("tracks").empty());
+	CHECK(style().empty());
+
+	// Escape takes the value back.
+	f.app.ui().key(std::nullopt, "Escape");
+	REQUIRE(f.app.waitUntil([&f, &field] { return f.elements(field).empty(); }));
+	CHECK(style().empty());
+	CHECK(f.elements(cell).at(0).value("text", std::string()).empty());
+
+	// Leaving the field for another row sends what it holds. The focus stays on that row, so the key that follows uses
+	// nothing that is gone: the rows went, the element that the click focused took them with it.
+	f.click(cell, 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "Funk");
+	f.click(f.row("Drums.wav"));
+	REQUIRE(f.app.waitUntil([&] { return style() == "Funk"; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().key(std::nullopt, "Down");
+	CHECK(f.project().at("tracks").empty());
+
+	// The same with a click into the search field, which keeps the focus and what is typed in it.
+	f.click(cell, 2);
+	REQUIRE(f.wait(field));
+	f.app.ui().text(std::nullopt, "Soul");
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "bass");
+	REQUIRE(f.app.waitUntil([&] { return style() == "Soul"; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().key(std::nullopt, "Escape"); // the search field takes it
+	CHECK(f.project().at("tracks").empty());
+	CHECK(f.shows({"Bass.wav"}));
+}
+
+TEST_CASE("a scan that moves the rows keeps the value that is typed with its file", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.app.call("settings.set", {{"key", "ui.mediaSettings"}, {"value", {{"allowEditing", true}}}});
+	f.app.call(
+		"settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"all", {{"length", false}, {"style", true}}}}}});
+	REQUIRE(f.wait(".media-columns span.col-style"));
+	const auto styleOf = [&f](const std::string& text)
+	{
+		return f.app.call("mediaLibrary.search", {{"text", text}})
+			.at("files")
+			.at(0)
+			.at("attributes")
+			.value("style", std::string());
+	};
+
+	// The field of Bass.wav's value, which a file that sorts before it moves down.
+	f.click("#media-list listitem[value='0'] span.col-style", 2);
+	REQUIRE(f.wait("#media-list listitem[value='0'] span.col-style input.media-cell-edit"));
+	f.app.ui().text(std::nullopt, "Funk");
+	writeAudio(f.loops / "Aaa.wav", 480);
+	f.addFavorite(); // scans the folder again, and the new file comes before the others
+	REQUIRE(f.shows({"Aaa.wav", "Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// The field is open still, on the row that Bass.wav has now, with what was typed, and nothing was sent meanwhile:
+	// no file has a style, neither the one that the field was typed in nor the one that took its row (p. 807).
+	const std::string field = "#media-list listitem[value='1'] span.col-style input.media-cell-edit";
+	REQUIRE(f.wait(field));
+	CHECK(f.elements(field).at(0).at("attributes").value("value", std::string()) == "Funk");
+	CHECK(styleOf("aaa").empty());
+	CHECK(styleOf("bass").empty());
+
+	// Enter sends it to the file that it belongs to.
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&] { return styleOf("bass") == "Funk"; }));
+	CHECK(styleOf("aaa").empty());
 }
 
 TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")

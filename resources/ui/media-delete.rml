@@ -2,7 +2,8 @@
 <!-- The question before the media rack deletes media files from the disk (docs/features/media-rack.md, reference manual
      p. 779). The body has the files in its attribute files, a path per line, and the message of the body's attribute
      message. OK runs mediaLibrary.deleteFiles, which deletes them for good: they go from the library with them. A file
-     that can't be deleted keeps the dialog open, with the ones that couldn't be. -->
+     that can't be deleted keeps the dialog open, with the ones that couldn't be, and so does one that the open project
+     uses, which says that it stays. -->
 <rml>
 <head>
 	<title>Delete Media Files</title>
@@ -47,36 +48,57 @@
 		local function escape(value)
 			return tostring(value):gsub('[&<>\"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
-		-- The names of the files, one per line, without the folders that the message line doesn't need.
-		function MediaDelete.names(document)
-			local names = {}
-			for path in tostring(document:GetAttribute("files") or ""):gmatch("[^\n]+") do
-				names[#names + 1] = escape(path:match("[^\\/]+$") or path)
-			end
-			return names
-		end
-		function MediaDelete.open(document)
-			document:GetElementById("media-delete-message").inner_rml = escape(document:GetAttribute("message") or "")
-			document:GetElementById("media-delete-names").inner_rml = table.concat(MediaDelete.names(document), "<br/>")
-		end
-		function MediaDelete.ok(document)
+		-- The files that the dialog is about, a path per line.
+		function MediaDelete.files(document)
 			local files = {}
 			for path in tostring(document:GetAttribute("files") or ""):gmatch("[^\n]+") do
 				files[#files + 1] = path
 			end
-			local ok, result = pcall(gnubase.mediaLibrary.deleteFiles, {files = files})
+			return files
+		end
+		-- Their names, without the folders that the message line doesn't need, each as the user's own text.
+		local function names(paths)
+			local lines = {}
+			for _, path in ipairs(paths) do
+				lines[#lines + 1] = '<span data-i18n-user="">' .. escape(path:match("[^\\/]+$") or path) .. "</span>"
+			end
+			return lines
+		end
+		function MediaDelete.open(document)
+			document:GetElementById("media-delete-message").inner_rml = escape(document:GetAttribute("message") or "")
+			document:GetElementById("media-delete-names").inner_rml =
+				table.concat(names(MediaDelete.files(document)), "<br/>")
+		end
+		function MediaDelete.ok(document)
+			local ok, result = pcall(gnubase.mediaLibrary.deleteFiles, {files = MediaDelete.files(document)})
 			if not ok then
 				document:GetElementById("media-delete-message").inner_rml = escape(tostring(result))
 				return
 			end
-			if result.failed and #result.failed > 0 then
-				local failed = {}
-				for _, path in ipairs(result.failed) do
-					failed[#failed + 1] = escape(path:match("[^\\/]+$") or path)
+			-- Why a file stayed: the open project uses it, or it couldn't be deleted.
+			local used = {}
+			local inUse = {}
+			for _, path in ipairs(result.used or {}) do
+				used[#used + 1] = path
+				inUse[path] = true
+			end
+			local failed = {}
+			for _, path in ipairs(result.failed or {}) do
+				if not inUse[path] then
+					failed[#failed + 1] = path
 				end
-				document:GetElementById("media-delete-message").inner_rml =
-					escape(gnubase.ui.translate{id = "mediaRack.deleteFailed"}) .. "<br/>" ..
-					table.concat(failed, "<br/>")
+			end
+			if #used > 0 or #failed > 0 then
+				local message = {}
+				for _, kept in ipairs({{"mediaRack.deleteInUse", used}, {"mediaRack.deleteFailed", failed}}) do
+					if #kept[2] > 0 then
+						message[#message + 1] = escape(gnubase.ui.translate{id = kept[1]})
+						for _, line in ipairs(names(kept[2])) do
+							message[#message + 1] = line
+						end
+					end
+				end
+				document:GetElementById("media-delete-message").inner_rml = table.concat(message, "<br/>")
 				return
 			end
 			document:Close()

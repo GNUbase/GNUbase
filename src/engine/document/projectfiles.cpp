@@ -409,6 +409,11 @@ namespace gnubase::engine
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
 	}
 
+	std::vector<std::string> ProjectModel::usedFilePaths() const
+	{
+		return usedFiles(m_project);
+	}
+
 	std::vector<MediaCopy> ProjectModel::mediaIn(const fs::path& folder) const
 	{
 		std::vector<MediaCopy> found;

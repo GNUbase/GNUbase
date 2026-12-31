@@ -1464,30 +1464,68 @@ namespace gnubase::engine
 			{"mediaLibrary.deleteFiles", 1,
 				"Deletes media files from the disk for good, as Delete in the results list does (reference manual p. "
 				"779), and takes them out of the library with the attributes they were given. A file that the library "
-				"doesn't know goes too, and one that isn't there any more counts as deleted. Emits "
-				"mediaLibrary.changed. Returns deleted, the files that are gone, and failed, those that couldn't be "
-				"removed, which keep what the library has of them.",
+				"doesn't know goes too, and one that isn't there any more counts as deleted. Only the regular files of "
+				"the types that the library lists go: a folder stays, as does a file that the open project uses, which "
+				"would lose the project its audio. Emits mediaLibrary.changed whenever a file was deleted. Returns "
+				"deleted, the files that are gone, failed, those that couldn't be removed, and used, those among them "
+				"that the open project uses; both keep what the library has of them.",
 				object({{"files", {{"type", "array"}, {"items", path}, {"minItems", 1}}}}, {"files"}),
-				object({{"deleted", listOf(text)}, {"failed", listOf(text)}}, {"deleted", "failed"}), false},
-			[library](CommandContext& context)
+				object({{"deleted", listOf(text)}, {"failed", listOf(text)}, {"used", listOf(text)}},
+					{"deleted", "failed", "used"}),
+				false},
+			[library, &project](CommandContext& context)
 			{
 				Json deleted = Json::array();
 				Json failed = Json::array();
+				Json used = Json::array();
 				const Paths paths(library->files());
-				std::set<std::string> gone;
+				// The files that the open project uses stay: the engine opens audio files so that they can be deleted
+				// while they play, so removing one takes the project's audio away for good. media.emptyTrash keeps
+				// them as well.
+				std::set<files::FileIdentity> inUse;
+				for (const std::string& path : project.usedFilePaths())
+					if (const auto identity = files::fileIdentity(fs::u8path(path)))
+						inUse.insert(*identity);
 				for (const Json& given : context.parameters().at("files"))
 				{
 					const std::string file = given.get<std::string>();
+					const fs::path path = fs::u8path(file);
 					std::error_code error;
-					const bool removed = fs::remove(fs::u8path(file), error);
-					if (!removed && error)
+					if (!fs::exists(path, error))
+					{
+						deleted.push_back(file); // gone already, as another program deleted it
+						continue;
+					}
+					const auto identity = files::fileIdentity(path);
+					if (!identity)
+					{
+						failed.push_back(file); // a folder, or one that can't be opened to see what it is
+						continue;
+					}
+					if (inUse.count(*identity) != 0)
+					{
+						failed.push_back(file);
+						used.push_back(file);
+						continue;
+					}
+					if (typeOf(path) == nullptr || !fs::is_regular_file(path, error))
+					{
+						failed.push_back(file); // not a media file of the types that the library lists
+						continue;
+					}
+					if (!fs::remove(path, error))
 					{
 						failed.push_back(file);
 						continue;
 					}
 					deleted.push_back(file);
+				}
+				std::set<std::string> gone;
+				for (const Json& file : deleted)
+				{
+					const std::string name = file.get<std::string>();
 					// The library's spelling of the path, which may differ in case (Windows).
-					for (const std::string& spelled : {paths.find(file), file})
+					for (const std::string& spelled : {paths.find(name), name})
 						if (library->files().contains(spelled))
 							gone.insert(spelled);
 				}
@@ -1502,9 +1540,12 @@ namespace gnubase::engine
 									after[item.key()] = item.value();
 							return after;
 						});
-					context.emit(g_changed);
 				}
-				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+				// A file that the library didn't know leaves the results of a folder that it doesn't scan too, as the
+				// File Browser shows those files.
+				if (!deleted.empty())
+					context.emit(g_changed);
+				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}, {"used", std::move(used)}};
 			});
 
 		engine.registerCommand(
