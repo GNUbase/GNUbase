@@ -30,8 +30,10 @@ namespace gnubase::test
 		static std::filesystem::path program();
 
 		// Starts it with one monitor of this size. The environment's XDG_RUNTIME_DIR and XDG_CONFIG_HOME must name
-		// empty folders and KWIN_WAYLAND_NO_PERMISSION_CHECKS be 1, which lets any program make up input. Programs find
-		// it with g_socket as WAYLAND_DISPLAY. Throws std::runtime_error with KWin's messages if it doesn't start.
+		// empty folders and KWIN_WAYLAND_NO_PERMISSION_CHECKS be 1, which lets any program make up input.
+		// DBUS_SESSION_BUS_ADDRESS must name a bus that doesn't exist, as KWin would join the desktop session's bus
+		// otherwise. Programs find KWin with g_socket as WAYLAND_DISPLAY. Throws std::runtime_error with KWin's
+		// messages if it doesn't start.
 		Kwin(int width, int height, const std::vector<Placed>& windows);
 		~Kwin();
 		Kwin(const Kwin&) = delete;
