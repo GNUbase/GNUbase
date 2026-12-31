@@ -418,8 +418,8 @@ namespace gnubase::ui
 		std::string rml =
 			R"(<div id="media-rack" class="media-rack" focuszone="media" help-link="media-rack.md" help=")" +
 			text("mediaRack.help") + R"("><div class="media-controls"><div class="toolbar">)" +
-			button("media-back", "mediaRack.back") + button("media-up", "mediaRack.up") +
-			button("media-home", "mediaRack.home") +
+			button("media-back", "mediaRack.back") + button("media-forward", "mediaRack.forward") +
+			button("media-up", "mediaRack.up") + button("media-home", "mediaRack.home") +
 			R"(<span id="media-place" class="media-place" data-i18n-user=""/></div>)"
 			R"(<div class="toolbar"><input type="text" id="media-search" placeholder=")" +
 			text("mediaRack.search") + R"(" title=")" + text("mediaRack.searchTip") + R"("/>)" +
@@ -487,7 +487,10 @@ namespace gnubase::ui
 				R"(</menuitem><menuitem id="media-edit-attributes">)" + text("mediaRack.editAttributes") +
 				R"(</menuitem><menuitem id="media-show-in-folder" help=")" + text("mediaRack.revealHelp") + R"(">)" +
 				text(g_revealText) + R"(</menuitem><menuitem id="media-delete" help=")" + text("mediaRack.deleteHelp") +
-				R"(">)" + text("mediaRack.delete") + "</menuitem></menu>");
+				R"(">)" + text("mediaRack.delete") + R"(</menuitem><menuitem id="media-favorite-folder" help=")" +
+				text("mediaRack.addFavoriteHelp") + R"(">)" + text("mediaRack.addFavorite") +
+				R"(</menuitem><menuitem id="media-rescan-folder" help=")" + text("mediaRack.rescanFolderHelp") +
+				R"(">)" + text("mediaRack.rescanFolder") + "</menuitem></menu>");
 			m_tileMenu = menu(R"(<menu id="media-favorite-menu"><menuitem id="media-remove-favorite">)" +
 				text("mediaRack.removeFavorite") + "</menuitem></menu>");
 			// Set up Result Columns fills its items in once the library's attributes are known (p. 778).
@@ -928,6 +931,10 @@ namespace gnubase::ui
 		{
 			back();
 		}
+		else if (id == "media-forward")
+		{
+			forward();
+		}
 		else if (id == "media-home")
 		{
 			go(Place());
@@ -991,18 +998,28 @@ namespace gnubase::ui
 		}
 		else if (id == "media-add-favorite")
 		{
+			// Add Favorite names the folder that is selected, or else asks for one, and the name that the favorite
+			// takes comes from the dialog of p. 771.
 			const std::string folder = browsedFolder().id;
+			const bool unknownTypes = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
 			if (!folder.empty())
-				send("mediaLibrary.addFavorite",
-					{{"folder", folder}, {"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
+			{
+				if (m_actions.nameFavorite)
+					m_actions.nameFavorite(folder, unknownTypes);
+				else
+					send("mediaLibrary.addFavorite", {{"folder", folder}, {"unknownTypes", unknownTypes}});
+			}
 			else
 				m_actions.chooseFolder(
 					[this, alive = std::weak_ptr<bool>(m_alive)](const std::string& chosen)
 					{
-						if (!alive.expired())
-							send("mediaLibrary.addFavorite",
-								{{"folder", chosen},
-									{"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
+						if (alive.expired())
+							return;
+						const bool unknown = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
+						if (m_actions.nameFavorite)
+							m_actions.nameFavorite(chosen, unknown);
+						else
+							send("mediaLibrary.addFavorite", {{"folder", chosen}, {"unknownTypes", unknown}});
 					});
 		}
 		else if (id == "media-rescan")
@@ -1034,6 +1051,25 @@ namespace gnubase::ui
 		else if (id == "media-remove-favorite")
 		{
 			send("mediaLibrary.removeFavorite", {{"folder", m_menuFolder}});
+		}
+		else if (id == "media-favorite-folder" || id == "media-rescan-folder")
+		{
+			// A folder's row adds the folder to the favorites under the name the dialog gives it, or reads it again as
+			// Refresh Views does (pp. 771, 777).
+			const std::vector<MediaItem> items = selected();
+			if (items.size() != 1 || items.front().kind != MediaItem::Kind::Folder)
+				return;
+			const std::string folder = items.front().id;
+			const bool unknownTypes = viewSettingOn(m_viewSettings, g_unknownTypesSetting);
+			if (id == "media-rescan-folder")
+			{
+				send("mediaLibrary.scan", {{"folder", folder}, {"unknownTypes", unknownTypes}});
+				return;
+			}
+			if (m_actions.nameFavorite)
+				m_actions.nameFavorite(folder, unknownTypes);
+			else
+				send("mediaLibrary.addFavorite", {{"folder", folder}, {"unknownTypes", unknownTypes}});
 		}
 		else if (id == "media-show-in-folder" || id == "media-delete")
 		{
@@ -1284,8 +1320,6 @@ namespace gnubase::ui
 
 	void MediaRack::go(Place place, bool remember)
 	{
-		if (remember)
-			m_back.push_back(m_place);
 		// A search and filters stay for the results; they'd hide most of another page.
 		if (place.page != Page::Library)
 		{
@@ -1301,6 +1335,14 @@ namespace gnubase::ui
 				field->SetAttribute("value", "");
 		}
 		m_place = std::move(place);
+		// The new place comes after the one the rack was at, and what Forward could have shown goes: the way on from
+		// here is the new place (p. 765).
+		if (remember)
+		{
+			m_history.resize(m_historyAt + 1);
+			m_history.push_back(m_place);
+			m_historyAt = m_history.size() - 1;
+		}
 		showPlace();
 		refresh();
 	}
@@ -1322,11 +1364,18 @@ namespace gnubase::ui
 
 	void MediaRack::back()
 	{
-		if (m_back.empty())
+		if (m_historyAt == 0)
 			return;
-		Place place = std::move(m_back.back());
-		m_back.pop_back();
-		go(std::move(place), false);
+		--m_historyAt;
+		go(m_history[m_historyAt], false);
+	}
+
+	void MediaRack::forward()
+	{
+		if (m_historyAt + 1 >= m_history.size())
+			return;
+		++m_historyAt;
+		go(m_history[m_historyAt], false);
 	}
 
 	void MediaRack::ask(const std::string& command, const Json& parameters, std::function<void(const Json& value)> show)
@@ -1819,7 +1868,8 @@ namespace gnubase::ui
 			m_root->SetClass("page-" + pageName(page), page == static_cast<size_t>(m_place.page));
 		if (Rml::Element* place = m_root->GetElementById("media-place"))
 			place->SetInnerRML(encode(m_place.name));
-		setAttribute(m_root->GetElementById("media-back"), "disabled", m_back.empty());
+		setAttribute(m_root->GetElementById("media-back"), "disabled", m_historyAt == 0);
+		setAttribute(m_root->GetElementById("media-forward"), "disabled", m_historyAt + 1 >= m_history.size());
 		setAttribute(m_root->GetElementById("media-home"), "disabled", m_place.page == Page::Home);
 		setAttribute(m_root->GetElementById("media-up"), "disabled", m_place.folder.empty());
 		setAttribute(m_root->GetElementById("media-logical-toggle"), "checked", m_logicalOn);
@@ -2463,6 +2513,10 @@ namespace gnubase::ui
 		if (Rml::Element* show = m_menu ? m_menu->GetElementById("media-show-in-folder") : nullptr)
 			setAttribute(show, "disabled", items.size() != 1 || !files);
 		setAttribute(m_menu ? m_menu->GetElementById("media-delete") : nullptr, "disabled", !files);
+		// Add Favorite and Rescan Folder work on one folder row (pp. 771, 777).
+		const bool oneFolder = items.size() == 1 && items.front().kind == MediaItem::Kind::Folder;
+		setAttribute(m_menu ? m_menu->GetElementById("media-favorite-folder") : nullptr, "disabled", !oneFolder);
+		setAttribute(m_menu ? m_menu->GetElementById("media-rescan-folder") : nullptr, "disabled", !oneFolder);
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)

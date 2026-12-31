@@ -51,7 +51,8 @@ namespace gnubase::ui
 	// The media rack (#196, docs/features/media-rack.md, reference manual pp. 95-97, 761-807): the right zone's Media
 	// tab. Its Home page has a tile for each of the others: Instruments, Effects, Loops & Samples (the media library's
 	// files, mediaLibrary.search), Presets, User Presets, Favorites and the File Browser (mediaLibrary.browse). Above
-	// them are Back, Home, where it is, and a search field, which on the Home and Favorites pages searches the library;
+	// them are Back, Forward, Up and Home, where it is, and a search field, which on the Home and Favorites pages
+	// searches the library;
 	// the files the results show have columns that the user sets up, the attributes that mediaLibrary.get lists, which
 	// the user setting ui.mediaColumns keeps by media type, and a Rating Filter list (pp. 778, 781); Settings holds how
 	// the browser shows its files, ui.mediaSettings (p. 807). Below them the previewer plays the selected audio file
@@ -67,6 +68,9 @@ namespace gnubase::ui
 			// Items dragged out of the rack, with the release in the pixels of the rack's window.
 			std::function<void(const std::vector<MediaItem>&, float x, float y)> drop;
 			std::function<void(std::function<void(const std::string& folder)>)> chooseFolder;
+			// Add Favorite (reference manual p. 771): the folder and whether its scan tries unknown file types, for
+			// the dialog that names the favorite and adds it.
+			std::function<void(const std::string& folder, bool unknownTypes)> nameFavorite;
 			// Edit Attributes for files that the library knows.
 			std::function<void(const std::vector<MediaItem>&)> editAttributes;
 			// Show in File Explorer (reference manual p. 779): a file in the system's file manager.
@@ -151,7 +155,10 @@ namespace gnubase::ui
 		// A tile's click: go, but in the shell's next step, as the page it goes to rebuilds the tiles the clicked one
 		// is in.
 		void goLater(Place place);
+		// Back and Forward walk the places the rack was at, and going somewhere new drops those that Forward had
+		// left (reference manual pp. 765, 773).
 		void back();
+		void forward();
 		// Asks the engine for what the place shows.
 		void refresh();
 		// Sends a query whose answer show takes, unless the rack asked for something else meanwhile.
@@ -276,7 +283,8 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_settingsMenu;
 		Rml::ObserverPtr<Rml::Element> m_wave; // the previewer's waveform, a Waveform
 		Place m_place;
-		std::vector<Place> m_back;
+		std::vector<Place> m_history{m_place}; // where the rack was, and where it went back to
+		size_t m_historyAt = 0;                // the place in it that the rack shows
 		std::string m_search;
 		std::string m_type;                                // the media type shown, empty for all
 		std::map<std::string, std::string> m_filters;      // the attribute filter: values by attribute
