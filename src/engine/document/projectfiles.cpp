@@ -791,9 +791,9 @@ namespace gnubase::engine
 				"such as recordings, renders, freeze files and the copies that conversions and imports make, and that "
 				"came into the project since, also if they were removed or undone again, as an export made since and "
 				"imported from where it is does. Not a file that something else made or that was there before the "
-				"save, one that the saved project uses or one that a template saved since refers to. None for a "
-				"project without a file or a project folder that project.new made it in, whose files project.close can "
-				"delete.",
+				"save, one that the saved project uses or one that a template saved since or a track archive exported "
+				"since with copyMedia false (track.export) refers to. None for a project without a file or a project "
+				"folder that project.new made it in, whose files project.close can delete.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
 
@@ -1033,7 +1033,7 @@ namespace gnubase::engine
 			"the preview start (see project.setPreviewStart) or from a middle section of the project without one, "
 			"which project.save then writes into the project file. The hub plays it without opening the project. "
 			"Needs a stereo output bus as the main mix and audio to play, and is refused while an external effect "
-			"that isn't bypassed is on the way to the main mix.";
+			"that isn't bypassed or an active external instrument is on the way to the main mix.";
 		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
 		const auto previewJson = [this, previewStart]
 		{

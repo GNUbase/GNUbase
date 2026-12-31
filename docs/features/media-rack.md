@@ -24,13 +24,20 @@ project window. What it shows of files comes from the [media library](media-libr
   values that the files have, with how many have them, and Reset Filter clears them. At most 500 rows show, and the
   message line says of how many. The rack follows what other clients change in the library.
 - **Result columns** (p. 778). Set up Result Columns above the results turns the attributes that `mediaLibrary.get`
-  lists into columns: the names of the attributes are the menu's items, each switched on or off. The Name column always
-  shows, Select None leaves it alone, Use Defaults brings back the length and the tempo, and All Available shows every
-  attribute that the files on show have a value of. The columns are those of the media type that the results show, so
-  Audio Files can have others than MIDI Files, or than all the types together, which is the set that applies while no
-  type is chosen; what a set leaves out has its default. The user setting `ui.mediaColumns` keeps them, by media type
-  and `all`. A value shows as the file has it, with its unit for the length ("2 s"), the tempo ("120 BPM") and the
-  sample rate ("48000 Hz"), Yes and No for a yes-and-no attribute, and the media type's own name for the Type column.
+  lists into columns: the names of the attributes are the menu's items, each switched on or off. The button and the
+  columns' titles show on Loops & Samples and in the File Browser only, the pages that list the library's files. The
+  Name column always shows, Select None leaves it alone, Use Defaults takes the media type's set away, which leaves
+  every attribute its default of the length and the tempo, and All Available shows every attribute that the files on
+  show have a value of. The columns are those of the media type that the results show, so Audio Files can have others
+  than MIDI Files, or than all the types together, which is the set that applies while no type is chosen; what a set
+  leaves out has its default. The user setting `ui.mediaColumns` keeps them, by media type and `all`. A value shows as
+  the file has it, with its unit for the length ("2 s"), the tempo ("120 BPM") and the sample rate ("48000 Hz"), its
+  decimals for a number that has no unit, Yes and No for a yes-and-no attribute, and the media type's own name for the
+  Type column. Each column is as wide as its values need, so that the length and the tempo fit beside a long file name
+  in the right zone's width; more columns than fit are reached by scrolling the rows sideways, and their titles above
+  them go with them. A class of the style sheet names the library's own attributes (`.col-length`, `.col-tempo`), while
+  a user's attribute, whose name is any text but a line break, keeps its name in the `column` attribute of its titles
+  and cells, encoded, which no class of the Name column can come of.
 - **Editing values in the results** (p. 807). Allow Editing in Results List, off until the user turns it on, lets the
   user type the value of a column of a file that the library knows: a double click on the value turns its cell into a
   field, Enter or leaving the field sends it through `mediaLibrary.setAttributes` and Escape takes it back. The values
@@ -38,7 +45,8 @@ project window. What it shows of files comes from the [media library](media-libr
   takes one away; a yes-and-no attribute reads and takes Yes and No, a number attribute a number (the rating one to
   five). A value that isn't one of the attribute's stays as it was, and the message line says what it takes. Without the
   setting the values are read-only, and a double click inserts the file as it does elsewhere.
-- **Shuffle Results** (p. 779). The toolbar's Shuffle Results shows the rows in a random order, another one each time it
+- **Shuffle Results** (p. 779). Shuffle Results, the icon beside Settings, shows the rows in a random order, another
+  one each time it
   goes on, and in the library's order again when it goes off. What comes in while it is on is shuffled too.
 - **Show in File Explorer and Delete** (p. 779). The rows' context menu shows the one selected file in the system's file
   manager, the way the start screen's Show in File Explorer does. Delete turns the selected files into the question of
@@ -49,9 +57,16 @@ project window. What it shows of files comes from the [media library](media-libr
 - **Rating filter** (p. 781). The Rating Filter list in the Filters section shows the files that have at least as many
   stars as it says, or all of them; Reset Filter clears it with the other filters. The reference has it in its browser
   window only (p. 781), where our browser window is the same rack, as with the logical filter.
-- **Settings** (p. 807). Settings above the results holds how the media browser shows its files, in the user setting
-  `ui.mediaSettings`: Show File Extensions in Results List, on unless the user turns it off, which leaves the extension
-  out of the row's name.
+- **Settings** (p. 807). Settings above the results, beside Set up Result Columns, holds how the media browser shows its
+  files, in the user setting `ui.mediaSettings`: Show File Extensions in Results List, on unless the user turns it off,
+  which leaves the extension out of the row's name, and Allow Editing in Results List, off until the user turns it on
+  (Editing values in the results).
+- **A low rack** (the right zone, at 150 % in a small window, is 337 dp tall and 240 dp wide, where the toolbars wrap
+  into more rows than fit). Set up Result Columns, Settings and Shuffle Results share the search field's row, and the
+  toolbars, the filters and the message above the results scroll (`.media-controls`) in the room that the results and
+  the previewer leave: a rack of any height keeps a row of the results, the whole waveform and Play, and what doesn't
+  fit is reached by scrolling it. The results keep a least height of 24 dp (`listview.media-list`) and the previewer its
+  own room, since a previewer cut at the bottom can't be used.
 - **Logical filter** (pp. 791-793). Logical in the Filters section replaces the attribute lists by filter lines, of
   which there is at least one and at most seven: each names what it looks at (Any Attribute by default, or one of the
   attributes that `mediaLibrary.get` lists, the user's own too), how it compares it and the value, with a second field
@@ -133,13 +148,20 @@ speed, transpose, tempo-link, level and wait-for-play options, dropping a wavefo
 selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
 and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
 defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once
-a text attribute takes the line, the result columns that show by default and the values they show, one turned on from
-the menu and kept in `ui.mediaColumns`, Select None, Use Defaults and All Available, the columns of one media type and
-of all of them, what another client saves to `ui.mediaColumns`, the rating filter at three stars and at five, Reset
-Filter, the file extensions shown and left out with `ui.mediaSettings`, Shuffle Results and the library's order again
+a text attribute takes the line, the result columns that show by default and the values they show, that the defaults
+fit the rack's width beside a long name, a column of a user attribute whose name is a quote, a slash and a space, and
+that the titles go with the rows when those scroll sideways to a column that doesn't fit, one turned on from
+the menu and kept in `ui.mediaColumns`, a number attribute's decimals and a user attribute where a file's flag would
+show, the buttons and the titles that Loops & Samples and the File Browser have and the other pages don't, that a rack
+of 337 dp at 150 % still shows a row of the results, the whole waveform and Play on both of those pages while the
+controls above them scroll to the rest, the rows of
+the pages that don't list the library staying while another client changes it, Select None, Use Defaults and All
+Available, the columns of one media type and of all of them, what another client saves to `ui.mediaColumns`, the rating
+filter at three stars and at five, Reset Filter, the file extensions shown and left out with `ui.mediaSettings`, Shuffle Results and the library's order again
 with it off, Show in File Explorer of the selected file and the item switched off for a folder, Delete after the
-question and with Cancel, a value typed in the results list with Allow Editing in Results List on and read-only with it
-off, and that the values of a user attribute are theirs to type, the Presets and User
+question and with Cancel, a value typed in the results list with Allow Editing in Results List on and read-only
+with it off, and that the values of a user attribute are theirs to type, the
+Presets and User
 Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
 MIDI loops and refusing the other types, inserting and dropping files, instruments,
 effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto

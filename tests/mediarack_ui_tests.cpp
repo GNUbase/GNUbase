@@ -418,7 +418,6 @@ TEST_CASE("the media rack's results show the columns it is set up to show", "[ui
 	{ return !f.elements(".media-columns span.col-" + column).empty(); };
 	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaColumns"}}).at("value"); };
 	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"rating", 4}}}});
-	REQUIRE(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.search", {{"text", "bass"}}).at("total") == 1; }));
 
 	// The name, the length and the tempo by default (p. 778), with the file's own values.
 	CHECK(header("length"));
@@ -434,7 +433,14 @@ TEST_CASE("the media rack's results show the columns it is set up to show", "[ui
 	f.click("#media-columns-menu menuitem[media-column=rating]");
 	REQUIRE(f.app.waitUntil([&] { return setting().value("all", Json::object()).value("rating", false); }));
 	REQUIRE(f.app.waitUntil([&] { return header("rating"); }));
-	CHECK(f.elements("#media-list listitem[value='0'] span.col-rating").at(0).at("text") == "4");
+	// The header comes from the rack's own state at once; the rating comes with its answer to the library's change,
+	// which a row from before doesn't have yet.
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json rating = f.elements("#media-list listitem[value='0'] span.col-rating");
+			return !rating.empty() && rating.at(0).at("text") == "4";
+		}));
 	CHECK(f.elements(".media-columns span.col-rating").at(0).at("text") == "Rating");
 
 	// Select None leaves the name alone, Use Defaults brings the two back, and All Available shows what the files
@@ -467,6 +473,227 @@ TEST_CASE("the media rack's results show the columns it is set up to show", "[ui
 	f.app.call("settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"audio", {{"rating", true}}}}}});
 	REQUIRE(f.app.waitUntil([&] { return header("rating") && header("tempo"); }));
 	CHECK(!header("sampleRate"));
+}
+
+TEST_CASE("the media rack shows a column of a user attribute whose name is any text", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	// A user attribute's name is any text but a line break (p. 800): a quote, a slash and a space too, which no class
+	// of a style sheet holds and which ends an attribute that isn't encoded.
+	const std::string named = R"(7"/12" take)";
+	REQUIRE(f.app.call("mediaLibrary.addUserAttribute", {{"name", named}, {"type", "text"}}).contains("attribute"));
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"user", {{named, "slow"}}}});
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// The menu names the attribute whole, space and all, and keeps the column under that name.
+	f.click("#media-columns");
+	REQUIRE(f.wait("#media-columns-menu"));
+	f.click("#media-columns-menu menuitem[media-column='7\"/12\" take']");
+	REQUIRE(f.app.waitUntil(
+		[&f, &named]
+		{
+			const Json setting = f.app.call("settings.get", {{"key", "ui.mediaColumns"}}).at("value");
+			return setting.value("all", Json::object()).value(named, false);
+		}));
+	// Its title stands above the rows, as the user wrote it.
+	REQUIRE(f.app.waitUntil(
+		[&f, &named]
+		{
+			const Json titles = f.elements(".media-columns span[column]");
+			return titles.size() == 1 && titles.at(0).at("attributes").value("column", "") == named;
+		}));
+	CHECK(f.elements(".media-columns span[column]").at(0).at("text") == named);
+	// Every row is still there, and the one file with a value shows it.
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+	const Json cells = f.elements("#media-list listitem span[column]");
+	REQUIRE(cells.size() == 4);
+	CHECK(cells.at(0).at("text") == "slow");
+	CHECK(cells.at(1).value("text", "").empty());
+}
+
+TEST_CASE("the media rack's default columns fit the width it has", "[ui]")
+{
+	Fixture f;
+	// A file name of about 20 characters, as a name may be.
+	writeAudio(f.loops / "Ambient Textures 01.wav", 48000);
+	f.addFavorite();
+	f.page("favorites");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("button.media-tile.favorite");
+	REQUIRE(f.shows({"Ambient Textures 01.wav", "Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// Both default columns are there, and neither of them is past the list's right edge (p. 778): the name gives way
+	// to them, and they are as narrow as their values need.
+	const Json list = f.elements("#media-list").at(0).at("box");
+	const int right = list.at("x").get<int>() + list.at("width").get<int>();
+	for (const char* selector :
+		{"#media-list listitem[value='0'] span.col-length", "#media-list listitem[value='0'] span.col-tempo",
+			".media-columns span.col-length", ".media-columns span.col-tempo"})
+	{
+		const Json shown = f.elements(selector);
+		REQUIRE(shown.size() == 1);
+		const Json box = shown.at(0).at("box");
+		CHECK(box.at("x").get<int>() + box.at("width").get<int>() <= right);
+	}
+}
+
+TEST_CASE("the media rack's column titles scroll with the rows", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+	// All Available shows more columns than the rack's width holds.
+	f.click("#media-columns");
+	f.click("#media-columns-menu #media-columns-all");
+	const auto box = [&f](const std::string& selector)
+	{
+		const Json shown = f.elements(selector);
+		return shown.empty() ? Json() : shown.at(0).at("box");
+	};
+	const auto left = [&box](const std::string& selector) { return box(selector).at("x").get<int>(); };
+	const auto right = [&box](const std::string& selector)
+	{
+		const Json shown = box(selector);
+		return shown.at("x").get<int>() + shown.at("width").get<int>();
+	};
+	const std::string title = ".media-columns span.col-sampleRate";
+	const std::string cell = "#media-list listitem[value='0'] span.col-sampleRate";
+	REQUIRE(f.app.waitUntil([&box, &title, &cell] { return !box(title).is_null() && !box(cell).is_null(); }));
+	// The title stands above its value, and both are past the list's right edge until the rows scroll.
+	const Json list = f.elements("#media-list").at(0).at("box");
+	const int listRight = list.at("x").get<int>() + list.at("width").get<int>();
+	REQUIRE(left(title) == left(cell));
+	REQUIRE(right(cell) > listRight);
+	const int titleBefore = left(title);
+	const int cellBefore = left(cell);
+
+	// The wheel takes the rows sideways, and the titles go with them, so that the column comes into view.
+	f.app.ui().wheel(std::nullopt, {"#media-list", 0, std::nullopt}, 10.0F, 0.0F);
+	REQUIRE(f.app.waitUntil([&] { return right(cell) <= listRight; }));
+	REQUIRE(f.app.waitUntil([&] { return left(cell) == left(title); }));
+	CHECK(left(cell) < cellBefore);
+	CHECK(left(title) < titleBefore);
+}
+
+TEST_CASE("the media rack shows a number attribute's decimals and no file flag in a user attribute's place", "[ui]")
+{
+	Fixture f;
+	// A video file, whose library entry has a flag of its own, and a user attribute that is called by the flag's name.
+	writeAudio(f.loops / "Clip.wav", 48000);
+	fs::rename(f.loops / "Clip.wav", f.loops / "Clip.mov");
+	f.addFavorite();
+	REQUIRE(f.app.call("mediaLibrary.addUserAttribute", {{"name", "Level"}, {"type", "number"}}).contains("attribute"));
+	REQUIRE(f.app.call("mediaLibrary.addUserAttribute", {{"name", "movie"}, {"type", "text"}}).contains("attribute"));
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Bass.wav")}}, {"user", {{"Level", 3.5}, {"movie", "take one"}}}});
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json files = f.app.call("mediaLibrary.browse", {{"folder", f.loops.u8string()}}).at("files");
+			return std::any_of(files.begin(), files.end(), [](const Json& file)
+				{ return file.value("type", std::string()) == "video" && file.contains("movie"); });
+		}));
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Clip.mov", "Drums.wav", "Groove.mid"}));
+
+	// A number attribute keeps its decimals, which its column shows as they are.
+	f.click("#media-columns");
+	REQUIRE(f.wait("#media-columns-menu"));
+	f.click("#media-columns-menu menuitem[media-column=Level]");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json level = f.elements("#media-list listitem[value='1'] span[column='Level']");
+			return !level.empty() && level.at(0).at("text") == "3.5";
+		}));
+	// A file's flag is no attribute of the library: the user's own value shows, and a file without one shows nothing,
+	// where the flag would say No.
+	f.click("#media-columns");
+	f.click("#media-columns-menu menuitem[media-column=movie]");
+	REQUIRE(
+		f.app.waitUntil([&f] { return !f.elements("#media-list listitem[value='2'] span[column='movie']").empty(); }));
+	CHECK(f.elements("#media-list listitem[value='1'] span[column='movie']").at(0).at("text") == "take one");
+	CHECK(f.elements("#media-list listitem[value='2'] span[column='movie']").at(0).value("text", "").empty());
+}
+
+TEST_CASE("the media rack's column, settings and shuffle buttons show on the pages that have file columns", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	// Home, Instruments, Effects and the preset pages list no files of the library: nothing to set up there, and
+	// nothing to shuffle either.
+	CHECK(f.elements("#media-columns").empty());
+	CHECK(f.elements("#media-settings").empty());
+	CHECK(f.elements("#media-shuffle").empty());
+	CHECK(f.elements("#media-columns-head").empty());
+	for (const char* page : {"instruments", "effects", "trackPresets"})
+	{
+		const std::string name = page;
+		f.page(name);
+		REQUIRE(f.app.waitUntil([&f, &name] { return !f.elements("#media-rack.page-" + name).empty(); }));
+		CHECK(f.elements("#media-columns").empty());
+		CHECK(f.elements("#media-settings").empty());
+		CHECK(f.elements("#media-shuffle").empty());
+		CHECK(f.elements("#media-columns-head").empty());
+		f.click("#media-home");
+		REQUIRE(f.wait("#media-tile-library"));
+	}
+
+	// Loops & Samples sets the columns up, and so does the File Browser.
+	f.openFavorite();
+	CHECK(!f.elements("#media-columns").empty());
+	CHECK(!f.elements("#media-settings").empty());
+	CHECK(!f.elements("#media-shuffle").empty());
+	CHECK(!f.elements("#media-columns-head").empty());
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#media-rack.page-browser").empty(); }));
+	CHECK(!f.elements("#media-columns").empty());
+	CHECK(!f.elements("#media-settings").empty());
+	CHECK(!f.elements("#media-shuffle").empty());
+	CHECK(!f.elements("#media-columns-head").empty());
+}
+
+TEST_CASE("a change in the library keeps the rows of the pages that don't list it", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.page("instruments");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	const std::string first = f.rows().front();
+	// The rack asks the library for its attributes when the library changes, which a file's new attributes do: the
+	// test counts the rack's own questions, since only the answer to one of them shows the change to the page.
+	const auto asks = std::make_shared<std::atomic<int>>(0);
+	f.app.engine().setCommandRanHook(
+		[asks](const std::string& command)
+		{
+			if (command == "mediaLibrary.get")
+				++*asks;
+		});
+	// The mouse goes down on a row, as it does for a drag or a double click, and another client changes the library
+	// meanwhile, as the end of a scan does.
+	f.app.ui().press(std::nullopt, {f.row(first), 0, std::nullopt}, ui::MouseButton::Left);
+	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"comment", "note"}}}});
+	REQUIRE(f.app.waitUntil([&asks] { return asks->load() > 0; }));
+	// Its answer comes in a step of its own, and the page has seen the change only once it is in.
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.engine().setCommandRanHook({});
+	// The rows are the ones the press went down on: they keep what is under way, which the row under the mouse shows.
+	const auto pressed = [&f]
+	{
+		for (const char* selector : {"#media-list listitem", "#media-list listitem span"})
+			for (const Json& shown : f.elements(selector))
+				for (const Json& state : shown.value("pseudoClasses", Json::array()))
+					if (state == "active")
+						return true;
+		return false;
+	};
+	CHECK(pressed());
+	f.app.ui().release(std::nullopt, {f.row(first), 0, std::nullopt}, ui::MouseButton::Left);
 }
 
 TEST_CASE("the media rack's rating filter leaves the files rated at least that many stars", "[ui]")
@@ -1312,6 +1539,77 @@ TEST_CASE("the media rack's waveform selection handles work at any UI scale", "[
 	const int64_t tolerance = ((96000 / std::max(w, 1)) * 2) + 20;
 	CHECK(std::abs(position - 24000) <= tolerance);
 	CHECK(std::abs(end - (57600)) <= tolerance);
+}
+
+TEST_CASE("a low media rack keeps a row of the results, the waveform and Play", "[ui]")
+{
+	// The project window of 1000 by 680 pixels is 453 dp tall at 150 %, which leaves the rack 337 dp of height in the
+	// right zone's 240 dp of width: the controls above the results wrap into more rows than fit there, so they scroll
+	// in what the results and the previewer leave, and a row of the results, the whole waveform and Play stay in
+	// sight (media-rack.md).
+	const double scale = 1.5;
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+	const double ratioBefore = f.app.main().context().GetDensityIndependentPixelRatio();
+	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	REQUIRE(f.app.waitUntil([&f, scale, ratioBefore]
+		{ return std::abs(f.app.main().context().GetDensityIndependentPixelRatio() - (ratioBefore * scale)) < 0.01; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The border box of the element a selector matches, in the window's pixels.
+	const auto box = [&f](const std::string& selector)
+	{
+		const Json shown = f.elements(selector);
+		REQUIRE(!shown.empty());
+		return shown.at(0).at("box");
+	};
+	const auto extent = [](const Json& box, const char* edge) { return box.at(edge).get<double>(); };
+	const auto inside = [&extent](const Json& outer, const Json& inner)
+	{
+		return extent(inner, "x") >= extent(outer, "x") && extent(inner, "y") >= extent(outer, "y") &&
+			extent(inner, "x") + extent(inner, "width") <= extent(outer, "x") + extent(outer, "width") &&
+			extent(inner, "y") + extent(inner, "height") <= extent(outer, "y") + extent(outer, "height");
+	};
+	// The zone clips the rack to its box, so what lies outside it can't be reached with the mouse.
+	const auto allInSight = [&](const std::string& page)
+	{
+		CAPTURE(page);
+		const Json rack = box("#media-rack");
+		const Json previewer = box(".media-previewer");
+		CHECK(inside(rack, box("#media-columns-head")));
+		CHECK(inside(rack, box("#media-list")));
+		CHECK(inside(box("#media-list"), box("#media-list listitem[value='0']")));
+		CHECK(inside(previewer, box("#media-wave")));
+		CHECK(inside(rack, previewer));
+		CHECK(inside(rack, box("#media-play")));
+		// The whole waveform, not a part of it: the row around it is as high as the waveform it holds.
+		CHECK(extent(box("#media-wave"), "height") == extent(box(".media-wave-row"), "height"));
+	};
+
+	// Loops & Samples, the page with the columns' titles, and the File Browser have them.
+	allInSight("library");
+	// A row and Play are reachable there: the mouse selects the file and starts its preview (pp. 783-785).
+	f.click(f.row("Bass.wav"));
+	f.click("#media-play");
+	REQUIRE(f.app.waitUntil([&f] { return !f.previews().empty(); }));
+	CHECK(f.previews().back().at("file") == f.path("Bass.wav"));
+	REQUIRE(f.wait("#media-play.checked"));
+	f.click("#media-play");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#media-rack.page-browser").empty(); }));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names all = f.rows();
+			return std::find(all.begin(), all.end(), "My Loops") != all.end();
+		}));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	allInSight("browser");
 }
 
 TEST_CASE("the media rack's waveform ends a selection drag released outside it", "[ui]")

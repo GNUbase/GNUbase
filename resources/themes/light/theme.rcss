@@ -2480,7 +2480,7 @@
 	{
 		color: #c92d42;
 	}
-	.media-list span.detail
+	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #566273;
 	}

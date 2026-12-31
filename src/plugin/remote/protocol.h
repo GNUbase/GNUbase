@@ -254,6 +254,12 @@ namespace gnubase::plugin::remote
 	// The control connection of a host process.
 	ipc::Config controlConfig();
 
+	// The longest text of a plugin that the engine takes, in bytes, such as a name; the rest of a longer one is left
+	// off.
+	inline constexpr size_t g_maxText = 1024;
+	// The longest error message of a host process that the engine takes, in bytes. It may name a file.
+	inline constexpr size_t g_maxErrorText = 8192;
+
 	// Little-endian encoding of control message bodies.
 	class Writer
 	{
@@ -289,7 +295,11 @@ namespace gnubase::plugin::remote
 		uint64_t u64();
 		int64_t i64();
 		double f64();
+		// The bytes as they are: for what the engine sends and for ids and paths that must stay the same.
 		std::string string();
+		// A text that a plugin gave its host process, as valid UTF-8 of at most maxBytes (text::validUtf8). The plugin
+		// may have sent any bytes, and the engine keeps and sends its texts as JSON, which takes only UTF-8.
+		std::string text(size_t maxBytes = g_maxText);
 		std::vector<uint8_t> bytes();
 		bool raw(void* data, size_t size);
 
@@ -354,7 +364,8 @@ namespace gnubase::plugin::remote
 	void write(Writer& writer, const PluginInfo& info);
 	bool read(Reader& reader, PluginInfo& info);
 
-	// Audio ports the host asks for, menu entries and track info, as the control messages carry them.
+	// Audio ports the host asks for, menu entries and track info, as the control messages carry them. A preset's
+	// location and key are read as they are, since they tell the plugin which preset to load.
 	void write(Writer& writer, const std::vector<AudioPortRequest>& requests);
 	bool read(Reader& reader, std::vector<AudioPortRequest>& requests);
 	void write(Writer& writer, const std::vector<MenuItem>& items);

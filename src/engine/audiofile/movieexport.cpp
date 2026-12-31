@@ -11,6 +11,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/moviecontainer.h"
+#include "platform/files.h"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +23,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -1101,7 +1103,7 @@ namespace gnubase::engine::detail
 			try
 			{
 				{
-					const File target = openFile(tempPath, "wb");
+					File target = openFile(tempPath, "wb");
 					if (!target)
 						fail(replacement, "can't write " + tempPath + ": " + lastError());
 					const auto write = [&](const uint8_t* data, size_t size)
@@ -1132,8 +1134,17 @@ namespace gnubase::engine::detail
 						fail(replacement, "can't read its new audio: " + lastError());
 					copyRange(mp3.get(), target.get(), audio.dataStart, audio.dataSize, buffer);
 					write(movie.bytes.data(), movie.bytes.size());
-					if (std::fflush(target.get()) != 0)
+					if (!closeFile(target))
 						fail(replacement, "can't write " + tempPath + ": " + lastError());
+				}
+				try
+				{
+					// So that a power loss after replacing the target doesn't leave it empty or cut off.
+					files::flushToDisk(fs::u8path(tempPath));
+				}
+				catch (const std::system_error& problem)
+				{
+					fail(replacement, problem.what());
 				}
 				if (!replacement.overwrite && fs::exists(fs::u8path(replacement.target), error))
 					fail(replacement, "the file " + replacement.target + " exists already");

@@ -120,8 +120,10 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
   project files and the templates, which `project.saveTemplate` saves without embedding media, are read for the files
   they refer to without embedding them, and one that can't be read refuses the command, so nothing goes that it may
   need; a file that a project elsewhere refers to without embedding it, which `project.save` with `embedMedia` false and
-  `track.export` with `copyMedia` false write, counts as unused. The project's own paths may be relative to
-  the working folder, as `media.add` and loads take them.
+  `track.export` with `copyMedia` false write, counts as unused. That goes only for this cleanup: the recordings and
+  other new files that such a track archive refers to are kept when the project is closed or reverted with
+  `deleteNewFiles`, as those of a template are (#3294, [project-files.md](project-files.md)). The
+  project's own paths may be relative to the working folder, as `media.add` and loads take them.
 - **`media.locate`** looks for missing media files in a folder and the folders inside it, by file name, matching ASCII
   letters (A to Z) in any case; other letters, such as Ä and ä, must match exactly, since folding them would need
   Unicode's case tables. It takes a file only if it has the media file's sample rate, channel count and length, so a

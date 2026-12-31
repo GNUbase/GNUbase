@@ -233,6 +233,17 @@ namespace gnubase::ui
 			return Rml::StringUtilities::EncodeRml(text);
 		}
 
+		// Where a column's title and its value stand: the library's own attributes, whose names are known, get a class
+		// of their own, which the style sheet sizes. A user's attribute is called any text but a line break, a quote
+		// and a slash too, which a class of the style sheet can't hold, so its name goes into the column attribute,
+		// encoded, where it is found again and no other class of the name column comes of it.
+		std::string columnPlace(const std::string& attribute, bool user)
+		{
+			if (!user)
+				return R"( class="col col-)" + attribute + R"(")";
+			return R"( class="col" column=")" + encode(attribute) + R"(" data-i18n-user="")";
+		}
+
 		std::string number(double value, int decimals)
 		{
 			std::ostringstream text;
@@ -266,11 +277,12 @@ namespace gnubase::ui
 			item.type = file.at("type").get<std::string>();
 			item.inLibrary = file.at("inLibrary").get<bool>();
 			item.attributes = file.at("attributes");
-			// What a column of the results can show of it (p. 778): its attributes, and what the scan read of it.
+			// What a column of the results can show of it (p. 778): its attributes, and what the scan read of it. A
+			// flag of a file is no attribute of the library, and a user's attribute of that name is the one that shows.
 			item.values = item.attributes;
 			item.values["name"] = item.name;
 			item.values["type"] = item.type;
-			for (const char* detail : {"length", "size", "sampleRate", "channels", "movie"})
+			for (const char* detail : {"length", "size", "sampleRate", "channels"})
 				if (const auto found = file.find(detail); found != file.end())
 					item.values[detail] = *found;
 			return item;
@@ -374,18 +386,22 @@ namespace gnubase::ui
 			return std::string(R"(<button id=")") + id + R"(" class="icon-only" )" + attributes + R"( title=")" +
 				text(title) + R"("><svg class="icon" src="../icons/)" + file + R"("/></button>)";
 		};
+		// The controls above the results give way in a low rack, which keeps a row of the results, the whole waveform
+		// and Play: they scroll in the room that the list and the previewer leave (media-rack.md).
 		std::string rml =
 			R"(<div id="media-rack" class="media-rack" focuszone="media" help-link="media-rack.md" help=")" +
-			text("mediaRack.help") + R"("><div class="toolbar">)" + button("media-back", "mediaRack.back") +
-			button("media-up", "mediaRack.up") + button("media-home", "mediaRack.home") +
+			text("mediaRack.help") + R"("><div class="media-controls"><div class="toolbar">)" +
+			button("media-back", "mediaRack.back") + button("media-up", "mediaRack.up") +
+			button("media-home", "mediaRack.home") +
 			R"(<span id="media-place" class="media-place" data-i18n-user=""/></div>)"
 			R"(<div class="toolbar"><input type="text" id="media-search" placeholder=")" +
 			text("mediaRack.search") + R"(" title=")" + text("mediaRack.searchTip") + R"("/>)" +
 			icon("media-search-reset", "mediaRack.resetSearch", "general-close.svg", "") +
 			button("media-results", "mediaRack.showAll") +
-			R"(</div><div class="toolbar media-view"><button id="media-columns" menu="media-columns-menu" title=")" +
-			text("mediaRack.columnsTip") + R"(">)" + text("mediaRack.columns") +
-			R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
+			// Set up Result Columns, Settings and Shuffle Results share the search's row: a row of their own takes the
+			// height that the results and the waveform need when the rack is low.
+			R"(<button id="media-columns" menu="media-columns-menu" title=")" + text("mediaRack.columnsTip") + R"(">)" +
+			text("mediaRack.columns") + R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
 			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") + R"(</button>)" +
 			icon("media-shuffle", "mediaRack.shuffle", "general-shuffle.svg",
 				(std::string(R"(type="toggle" help=")") + text("mediaRack.shuffleHelp") + R"(")").c_str()) +
@@ -400,7 +416,7 @@ namespace gnubase::ui
 			R"(</div><div id="media-logical" class="media-logical"/><div class="toolbar media-folders">)" +
 			button("media-add-favorite", "mediaRack.addFavorite") +
 			button("media-scan", "mediaRack.scan", R"(type="toggle")") + button("media-rescan", "mediaRack.rescan") +
-			R"(</div><div id="media-message" class="media-message"/><div id="media-tiles" class="media-tiles"/>)"
+			R"(</div><div id="media-message" class="media-message"/></div><div id="media-tiles" class="media-tiles"/>)"
 			R"(<div id="media-columns-head" class="media-columns"/>)"
 			R"(<listview id="media-list" class="media-list" multiple contextmenu="media-list-menu"/>)"
 			R"(<div class="media-previewer"><div class="media-wave-row"><waveform id="media-wave" class="media-wave"/>)"
@@ -424,6 +440,9 @@ namespace gnubase::ui
 			root->AddEventListener(id, this);
 		// Blur doesn't bubble: leaving the field that edits a cell of the results sends what was typed (p. 807).
 		root->AddEventListener(Rml::EventId::Blur, this, true);
+		// The titles move with the rows when those scroll sideways to reach a column that the rack's width leaves out
+		// (p. 778). A scroll doesn't bubble, so it is caught on its way down.
+		root->AddEventListener(Rml::EventId::Scroll, this, true);
 		// The menus go into the document's body, as menus must (docs/features/widgets.md).
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
@@ -553,17 +572,18 @@ namespace gnubase::ui
 				if (const auto local = values.find(g_localPreviewSetting); local != values.end())
 					m_localPreview = local->get<bool>();
 				// The results' columns and the browser's settings follow what another client saves (pp. 778, 807).
-				if (const auto columns = values.find(g_columnsSetting); columns != values.end())
+				// Our own settings.set comes back the way we saved it, and then no row is built a second time for it.
+				if (const auto columns = values.find(g_columnsSetting);
+					columns != values.end() && columns->is_object() && *columns != m_columns)
 				{
-					if (columns->is_object())
-						m_columns = *columns;
+					m_columns = *columns;
 					checkColumns();
 					renderItems();
 				}
-				if (const auto settings = values.find(g_viewSetting); settings != values.end())
+				if (const auto settings = values.find(g_viewSetting);
+					settings != values.end() && settings->is_object() && *settings != m_viewSettings)
 				{
-					if (settings->is_object())
-						m_viewSettings = *settings;
+					m_viewSettings = *settings;
 					checkColumns();
 					renderItems();
 				}
@@ -613,6 +633,7 @@ namespace gnubase::ui
 		for (const Rml::EventId id : g_events)
 			m_root->RemoveEventListener(id, this);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
+		m_root->RemoveEventListener(Rml::EventId::Scroll, this, true);
 	}
 
 	void MediaRack::ProcessEvent(Rml::Event& event)
@@ -620,6 +641,16 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root)
 			return;
+		// The titles stand above their values, also when the rows scroll sideways to reach a column that the rack's
+		// width leaves out (p. 778).
+		if (event == Rml::EventId::Scroll)
+		{
+			Rml::Element* list = target->GetId() == "media-list" ? m_root->GetElementById("media-list") : nullptr;
+			Rml::Element* titles = list != nullptr ? m_root->GetElementById("media-columns-head") : nullptr;
+			if (titles != nullptr)
+				titles->SetScrollLeft(list->GetScrollLeft());
+			return;
+		}
 		// The waveform's selection range (p. 785): a drag on it selects, the handles at its edges adjust it, and a
 		// range dragged away leaves none. RmlUi's drag events keep the mouse on the waveform when it leaves it.
 		if (Rml::Element* wave = m_wave.get(); wave != nullptr && onWave(target, wave) &&
@@ -1336,11 +1367,16 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
-				m_attributes = result.value.value("attributes", Json::array());
-				// The columns that the menu offers, and the rows show, are the attributes that the library has (p.
+				const Json attributes = result.value.value("attributes", Json::array());
+				// Only another set of attributes gives the rows theirs anew: the pages that don't list the library's
+				// files keep them while a scan runs, which a drag or a double click there may be in the middle of (p.
 				// 778).
-				showColumns();
-				renderItems();
+				if (attributes != m_attributes)
+				{
+					m_attributes = attributes;
+					showColumns();
+					renderItems();
+				}
 				// A line whose attribute the library doesn't have any more takes Any Attribute and may fit other
 				// files now. The other pages have no lines, and their rows follow their own events.
 				if (fillLogical())
@@ -1812,7 +1848,8 @@ namespace gnubase::ui
 			return number(amount, 2) + " BPM";
 		if (attribute == "sampleRate")
 			return number(amount, 0) + " Hz";
-		return number(amount, 0);
+		// A number without a unit may have decimals, as a user attribute's own can: they show as they are.
+		return number(amount, 2);
 	}
 
 	std::string MediaRack::rowName(const MediaItem& item) const
@@ -1848,9 +1885,8 @@ namespace gnubase::ui
 			{
 				header = R"(<span class="name">)" + encode(m_strings.text("mediaAttribute.name")) + "</span>";
 				for (const std::string& column : columns)
-					header += R"(<span class="col col-)" + column + R"(")" +
-						(userAttribute(column) ? R"( data-i18n-user="")" : "") + ">" + encode(columnTitle(column)) +
-						"</span>";
+					header += R"(<span)" + columnPlace(column, userAttribute(column)) + ">" +
+						encode(columnTitle(column)) + "</span>";
 			}
 			head->SetInnerRML(header);
 		}
@@ -1871,8 +1907,7 @@ namespace gnubase::ui
 			else
 			{
 				for (const std::string& column : columns)
-					rml += R"(<span class="col col-)" + column + R"(")" +
-						(userAttribute(column) ? R"( data-i18n-user="")" : "") +
+					rml += R"(<span)" + columnPlace(column, userAttribute(column)) +
 						(editableValue(item, column) ? R"( media-attribute=")" + column + R"(")" : "") + ">" +
 						encode(cellText(item, column)) + "</span>";
 			}
@@ -2160,29 +2195,39 @@ namespace gnubase::ui
 
 	void MediaRack::setColumns(const std::string& what)
 	{
-		Json set = Json::object();
-		for (const Json& attribute : m_attributes)
-		{
-			const std::string name = attribute.at("name").get<std::string>();
-			if (name == "name")
-				continue;
-			// Select None leaves the name alone, Use Defaults shows the columns a row has by default, and All
-			// Available those that the files shown have a value of (p. 778).
-			if (what == "defaults")
-				set[name] = std::any_of(g_defaultColumns.begin(), g_defaultColumns.end(),
-					[&name](const char* each) { return name == each; });
-			else if (what == "all")
-				set[name] = std::any_of(m_items.begin(), m_items.end(),
-					[&name](const MediaItem& item)
-					{
-						const auto found = item.values.find(name);
-						return found != item.values.end() && !found->is_null();
-					});
-			else
-				set[name] = false;
-		}
 		Json columns = m_columns;
-		columns[columnKey()] = std::move(set);
+		if (what == "defaults")
+		{
+			// Use Defaults takes the media type's set away, which leaves every attribute its default (p. 778).
+			columns.erase(columnKey());
+		}
+		else
+		{
+			Json set = Json::object();
+			for (const Json& attribute : m_attributes)
+			{
+				const std::string name = attribute.at("name").get<std::string>();
+				if (name == "name")
+					continue;
+				// Select None leaves the name alone, and All Available shows the columns that the files on show
+				// have a value of (p. 778).
+				if (what == "all")
+					set[name] = std::any_of(m_items.begin(), m_items.end(),
+						[&name](const MediaItem& item)
+						{
+							const auto found = item.values.find(name);
+							return found != item.values.end() && !found->is_null();
+						});
+				else
+					set[name] = false;
+			}
+			columns[columnKey()] = std::move(set);
+		}
+		if (columns == m_columns)
+		{
+			checkColumns();
+			return;
+		}
 		m_columns = std::move(columns);
 		checkColumns();
 		renderItems();

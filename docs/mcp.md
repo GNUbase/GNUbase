@@ -168,7 +168,7 @@ Only `events_take` needs a session: send `initialize` first (`curl -i` shows the
 
 ## UI tools
 
-`plugin_editorScreenshot` returns a PNG of a slot's open plugin editor (`plugin_openEditor`), also without the UI; on Windows so far. See [plugin-editor-windows.md](features/plugin-editor-windows.md#pictures-75).
+`plugin_editorScreenshot` returns a PNG of a slot's open plugin editor (`plugin_openEditor`), also without the UI. See [plugin-editor-windows.md](features/plugin-editor-windows.md#pictures-75).
 
 GNUbase started with its UI and `--mcp-http` also has tools to look at the UI and use it, as a person would with the mouse and the keyboard, e.g. to test a feature end to end or to check how it looks. The UI is made of RmlUi documents (HTML-like, styled with CSS), so agents find elements with CSS selectors such as `#open`, `.track.selected` or `button`.
 
