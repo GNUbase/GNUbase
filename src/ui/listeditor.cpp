@@ -130,16 +130,9 @@ namespace gnubase::ui
 			R"(<span class="list-cell" field="channel" data-i18n="listEditor.column.channel"/>)",
 			R"(<span class="list-cell" field="attributes" data-i18n="listEditor.column.attributes"/>)",
 		}};
-		constexpr std::array<std::pair<const char*, const char*>, 8> g_fields = {{
-			{"start", "listEditor.column.start"},
-			{"end", "listEditor.column.end"},
-			{"length", "listEditor.column.length"},
-			{"subtype", "listEditor.column.subtype"},
-			{"value", "listEditor.column.value"},
-			{"secondary", "listEditor.column.secondary"},
-			{"channel", "listEditor.column.channel"},
-			{"attributes", "listEditor.column.attributes"},
-		}};
+		// Those columns' fields, for the empty row under the events.
+		constexpr std::array<const char*, 8> g_fields = {{"start", "end", "length", "subtype", "value", "secondary",
+			"channel", "attributes"}};
 
 		// The Event Colors menu's schemes (pp. 1133-1134), as editor.set's eventColors names them.
 		constexpr std::array<std::pair<const char*, const char*>, 8> g_eventColors = {{
@@ -240,7 +233,6 @@ namespace gnubase::ui
 			return element;
 		}
 
-		// The toolbar's Nudge section's buttons (p. 1246): what a click on each nudges, with its title and icon.
 		// The list editor's own tools: the project window's toolbar entries name them.
 		constexpr std::array<const char*, 6> g_toolItems = {{
 			R"(<button class="list-tool" list-tool="objectSelection" data-i18n-title="toolbar.objectSelection" )"
@@ -488,7 +480,7 @@ namespace gnubase::ui
 		for (const char* item : g_columnHeaders)
 			header += item;
 		std::string spacers = R"(<span class="list-audition"/><span class="list-type"/>)";
-		for (const auto& [field, label] : g_fields)
+		for (const char* field : g_fields)
 			spacers += std::string(R"(<span class="list-cell" field=")") + field + R"("/>)";
 		// Select, Duplicate, the nudges and the arrow keys act on the focused list's events (app::AppUi).
 		root.SetAttribute("focuszone", "listEditor");
@@ -553,13 +545,15 @@ namespace gnubase::ui
 			R"(<div class="list-event-lane"><div class="part-border-lines"/><div class="project-cursor"/></div>)"
 			R"(<div class="list-value-lane"/></div></div>)");
 		localize(root, m_strings); // the toolbar's text, tooltips and help text (#52, #1869)
-		// A type's filter hides and shows its events, and its tooltip says which (p. 1253).
+		// A type's filter hides and shows its events, and its tooltip says which (p. 1253). A tooltip is plain text,
+		// not RML, so the type's name goes in as the table has it, not as typeName encodes it.
 		Rml::ElementList typeFilters;
 		root.QuerySelectorAll(typeFilters, ".list-filter");
 		for (Rml::Element* button : typeFilters)
 		{
-			const std::string type = typeName(m_strings, attribute(*button, "event-type"));
-			setAttribute(button, "title", m_strings.text("listEditor.hideType", {{"type", type}}));
+			const char* type = typeMessageId(attribute(*button, "event-type"));
+			if (type[0] != 0)
+				setAttribute(button, "title", m_strings.text("listEditor.hideType", {{"type", m_strings.text(type)}}));
 		}
 		m_borders = std::make_unique<PartBorders>(m_binding,
 			*root.QuerySelector(".list-editor-header .part-border-flags"),
@@ -1211,7 +1205,7 @@ namespace gnubase::ui
 						? std::string()
 						: R"( title=")" + Rml::StringUtilities::EncodeRml(tooltip) + R"(" data-i18n-user="")") +
 				">" + type + "</span>";
-			for (const auto& [field, name] : g_fields)
+			for (const char* field : g_fields)
 			{
 				// SysEx's bytes are edited in the MIDI SysEx Editor, which a click on them opens (p. 1255).
 				const bool editable = row.editable &&
@@ -1253,7 +1247,7 @@ namespace gnubase::ui
 				continue;
 			setClass(element, "selected", selected(*row));
 			setClass(element, "muted", row->muted);
-			for (const auto& [field, name] : g_fields)
+			for (const char* field : g_fields)
 				setAttribute(element->QuerySelector(std::string("textdisplay[field=") + field + "]"), "value",
 					text(*row, field));
 			if (Rml::Element* event = element->QuerySelector(".list-event"))
