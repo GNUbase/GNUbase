@@ -660,6 +660,26 @@ TEST_CASE("every theme gives the windows' areas the same look: bars, tabs, zones
 		CHECK(value(last(".transport button#start.checked"), "background-color") == token("accent"));
 		CHECK(value(last(".transport #record svg.icon"), "image-color") == token("danger"));
 		CHECK(value(last(".transport button#record.checked"), "background-color") == token("danger"));
+		// The transport's controls and the tools are raised keys in every state, the cursor's display, the tempo and
+		// the signature sunken (#3365).
+		for (const auto& [state, skin] : {std::pair{"", "button-normal"}, std::pair{":hover", "button-hover"},
+				 std::pair{":active", "button-pressed"}, std::pair{":disabled", "button-disabled"}})
+			for (const char* button : {".toolbar:not(.transport) [section=tools] button",
+					 ".transport .transport-section[section=transportControls] button",
+					 ".toolbar:not(.transport) button.key-tool"})
+			{
+				INFO(button << state);
+				CHECK(std::any_of(found.begin(), found.end(),
+					[&, name = std::string(button) + ":not(.toggle):not(.primary)" + state](const auto& rule)
+					{
+						return (", " + rule.first + ",").find(", " + name + ",") != std::string::npos &&
+							rule.second.find(skin) != std::string::npos;
+					}));
+			}
+		CHECK(value(last(".transport .transport-section .primary-time, .transport .transport-section "
+						 "valuefield[field=tempo], .transport .transport-section textdisplay[field=signature]"),
+				  "decorator")
+				  .find("display") != std::string::npos);
 		CHECK(value(last(".transport .primary-time"), "font-weight") == "600");
 		CHECK(value(last(".transport .primary-time"), "color") == token("text"));
 		CHECK(value(last(".transport .primary-time"), "font-size") ==

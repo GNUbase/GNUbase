@@ -2914,6 +2914,26 @@
 	{
 		decorator: none;
 	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary), .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary), .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary), .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary)
+	{
+		decorator: svg-ninepatch(button-normal.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):hover, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):hover, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):hover
+	{
+		decorator: svg-ninepatch(button-hover.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):active, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):active, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):active
+	{
+		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button.checked:not(.toggle):not(.primary), .transport .transport-section[section=transportControls] button.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.key-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.list-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.se-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button.ape-tool.checked:not(.toggle):not(.primary), .toolbar:not(.transport) button[tempo-tool].checked:not(.toggle):not(.primary)
+	{
+		decorator: svg-ninepatch(button-checked.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):disabled, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):disabled, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):disabled
+	{
+		decorator: svg-ninepatch(button-disabled.svg, 6 6 6 6);
+	}
 	.transport #start svg.icon
 	{
 		image-color: #077a92;
@@ -3193,6 +3213,10 @@
 	{
 		decorator: none;
 	}
+	.transport .transport-section .primary-time, .transport .transport-section valuefield[field=tempo], .transport .transport-section textdisplay[field=signature]
+	{
+		decorator: svg-ninepatch(display.svg, 6 6 6 6);
+	}
 	.toolbar:not(.transport) button:not(.toggle):not(.primary):focus-visible, .transport .transport-section button:not(.toggle):not(.primary):focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
@@ -3245,6 +3269,22 @@
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
 	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-normal.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):hover:focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):hover:focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):hover:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-hover.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button:not(.toggle):not(.primary):active:focus-visible, .transport .transport-section[section=transportControls] button:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.key-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.list-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.se-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button.ape-tool:not(.toggle):not(.primary):active:focus-visible, .toolbar:not(.transport) button[tempo-tool]:not(.toggle):not(.primary):active:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-pressed.svg, 6 6 6 6);
+	}
+	.toolbar:not(.transport) [section=tools] button.checked:not(.toggle):not(.primary):focus-visible, .transport .transport-section[section=transportControls] button.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.key-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.list-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.se-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button.ape-tool.checked:not(.toggle):not(.primary):focus-visible, .toolbar:not(.transport) button[tempo-tool].checked:not(.toggle):not(.primary):focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(button-checked.svg, 6 6 6 6);
+	}
 	.transport button#start.checked:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
@@ -3280,5 +3320,9 @@
 	.transport .transport-section valuefield:focus-visible
 	{
 		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6);
+	}
+	.transport .transport-section valuefield[field=tempo]:focus-visible
+	{
+		decorator: svg-ninepatch(focus-ring.svg, 6 6 6 6), svg-ninepatch(display.svg, 6 6 6 6);
 	}
 }

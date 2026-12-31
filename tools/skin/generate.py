@@ -479,6 +479,15 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         return ", ".join(f"{bar} button{more}:not(.toggle):not(.primary){state}{tail}"
                          for bar in (".toolbar:not(.transport)", ".transport .transport-section"))
 
+    def keys(more: str = "", state: str = "") -> str:
+        """The bars' buttons that are raised keys: the transport's controls, and the project window's
+        and the editors' tools."""
+        buttons = [".toolbar:not(.transport) [section=tools] button",
+                   ".transport .transport-section[section=transportControls] button"]
+        buttons += [f".toolbar:not(.transport) button{tool}"
+                    for tool in (".key-tool", ".list-tool", ".se-tool", ".ape-tool", "[tempo-tool]")]
+        return ", ".join(f"{button}{more}:not(.toggle):not(.primary){state}" for button in buttons)
+
     looks = [
         # Menu bar and toolbars in the window's dark tone, the zones' panels lighter below them
         ("menubar", {"background-color": bar_tone}),
@@ -513,6 +522,12 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         # Icon-only menu buttons keep no field when pressed or disabled either, the arrow being their icon
         (bars(".icon-only[menu]", ":active"), {"decorator": "none"}, "none"),
         (bars(".icon-only[menu]", ":disabled"), {"decorator": "none"}),
+        # The transport's controls and the tools are keys, as buttons elsewhere, the ones that are on lit (#3365)
+        (keys(), {"decorator": skin("button-normal")}),
+        (keys(state=":hover"), {"decorator": skin("button-hover")}),
+        (keys(state=":active"), {"decorator": skin("button-pressed")}),
+        (keys(".checked"), {"decorator": skin("button-checked")}),
+        (keys(state=":disabled"), {"decorator": skin("button-disabled")}),
         # Start in the accent, filled while playing; Record in the danger color, filled while recording
         (".transport #start svg.icon", {"image-color": accent}),
         (".transport button#start.checked", {"decorator": "none", "background-color": accent}),
@@ -636,6 +651,9 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".transport .display", {"decorator": "none"}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)
         (".transport .transport-section valuefield", {"decorator": "none"}),
+        # The project cursor's display, the tempo and the signature sunken, as displays elsewhere (#3365)
+        (".transport .transport-section .primary-time, .transport .transport-section valuefield[field=tempo], "
+         ".transport .transport-section textdisplay[field=signature]", {"decorator": skin("display")}),
     ]
     ring = skin("focus-ring")
     rules, twins = [], []
