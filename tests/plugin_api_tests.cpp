@@ -100,9 +100,9 @@ namespace
 		// One block; returns the output, channel after channel.
 		std::vector<float> process(ProcessStatus expected = ProcessStatus::Continue)
 		{
-			std::vector<AudioBuffer> inputs;
+			std::vector<AudioBuffer> inputs(m_inputs);
 			for (uint32_t input = 0; input < m_inputs; ++input)
-				inputs.push_back({m_inPointers.data() + (2 * input), 2, 0});
+				inputs[input] = {m_inPointers.data() + (static_cast<size_t>(input) * 2), 2, 0};
 			AudioBuffer output{m_outPointers.data(), 2, 0};
 			Process process = blockWith(m_events, m_eventsOut);
 			process.frames = g_frames;
