@@ -2003,10 +2003,14 @@ namespace gnubase::engine::settings
 							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
 					Json::object()},
 				{"ui.mediaSettings",
-					"How the media browser shows its files (reference manual p. 807): showExtensions, "
-					"whether the results show the files' name extensions. What it leaves out has its default, which "
-					"shows them.",
-					Json{{"type", "object"}, {"properties", Json{{"showExtensions", Json{{"type", "boolean"}}}}},
+					"How the media browser shows and scans its files (reference manual p. 807): showExtensions, "
+					"whether the results show the files' name extensions; allowEditing, whether the user can change "
+					"the attributes of a file there. What it leaves out has its default, which shows them and doesn't "
+					"let the results list edit.",
+					Json{{"type", "object"},
+						{"properties",
+							Json{{"allowEditing", Json{{"type", "boolean"}}},
+								{"showExtensions", Json{{"type", "boolean"}}}}},
 						{"additionalProperties", false}},
 					Json::object()},
 				{"ui.mediaPreview",
