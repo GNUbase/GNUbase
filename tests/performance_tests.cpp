@@ -160,8 +160,8 @@ TEST_CASE("a reader of the performance history gets no slice that is being writt
 		}
 	}
 	writer.join();
-	CHECK_FALSE(torn);
-	CHECK_FALSE(gap);
+	CHECK(!torn);
+	CHECK(!gap);
 }
 
 TEST_CASE("a plugin's load is averaged and its peak kept until reset", "[unit]")
