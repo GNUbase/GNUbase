@@ -1499,6 +1499,17 @@ namespace gnubase::engine::settings
 										{"mpe", mpeSettingSchema(midi::mpeSchema())},
 										{"mpeOutput", mpeSettingSchema(midi::mpeOutputSchema())}}}}}},
 					Json::object()},
+				{"midi.insertResetEvents",
+					"Insert Reset Events after Record (reference manual p. 1610): each recorded MIDI part gets a Reset "
+					"All Controllers (CC 121) at its end, on each MIDI channel that was recorded, so that no sustain "
+					"pedal, bend or modulation stays when a recording stops before its release.",
+					Json{{"type", "boolean"}}, false, true},
+				{"midi.lengthAdjustment",
+					"Length Adjustment (reference manual p. 1610), in ticks of 120 per sixteenth note: the shortest "
+					"gap "
+					"between the end of a recorded note and the start of the next one played with the same pitch and "
+					"MIDI channel, which the recording shortens the note for; 0 leaves the notes as they were played.",
+					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 480}}, 0, true},
 				{"midi.latencyCompensationDefault",
 					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
 					"latency compensation switch of new MIDI and instrument tracks. On by default; changing it leaves "
@@ -1509,10 +1520,16 @@ namespace gnubase::engine::settings
 					"MIDI record catch range in ms, 0 to 1000: MIDI input that comes this long before a recording "
 					"starts is recorded at its start, so that the very start isn't lost.",
 					Json{{"type", "number"}, {"minimum", 0}, {"maximum", 1000}}, 0.0, true},
+				{"midi.recordEnableThru",
+					"Record-Enable allows MIDI Thru (reference manual p. 1615): record-enabled MIDI and instrument "
+					"tracks play what comes from their MIDI input. Off, they only record it, and play it while they "
+					"monitor.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.recordFilter",
-					"What MIDI recording leaves out (it still plays): types, of notes, controllers, pitchBend, "
-					"channelPressure, polyPressure and programs; channels, MIDI channels 1 to 16; controllers, "
-					"controller numbers 0 to 127.",
+					"The MIDI filter (reference manual p. 1613). What MIDI recording leaves out: types, of notes, "
+					"controllers, pitchBend, channelPressure, polyPressure and programs, which still play (unless "
+					"midi.thruFilter has them); channels, MIDI channels 1 to 16, and controllers, controller numbers 0 "
+					"to 127, which MIDI thru leaves out too.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"types",
@@ -1529,6 +1546,11 @@ namespace gnubase::engine::settings
 									{{"type", "array"},
 										{"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}}}},
 					Json::object(), true},
+				{"midi.replaceInEditors",
+					"Replace Recording in Editors (reference manual p. 1616): what a recording into a MIDI editor's "
+					"part (editor.set recordInEditor) replaces there with the MIDI record mode replace: none, "
+					"controllers or all, controllers and notes.",
+					Json{{"type", "string"}, {"enum", {"none", "controllers", "all"}}}, "none", true},
 				{"midi.resetOnStop",
 					"Reset on Stop (reference manual pp. 352, 1610): when playback stops, ends held instrument "
 					"notes and resets controllers on every MIDI channel of instruments and open MIDI output ports, "
@@ -1540,6 +1562,20 @@ namespace gnubase::engine::settings
 					"catch "
 					"range's input (midi.recordCatchRange).",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
+				{"midi.thruFilter",
+					"The MIDI filter's Thru section (reference manual p. 1613): what MIDI thru leaves out, which is "
+					"still recorded: types, of notes, controllers, pitchBend, channelPressure, polyPressure and "
+					"programs. MIDI thru also leaves out midi.recordFilter's channels and controllers.",
+					Json{{"type", "object"}, {"additionalProperties", false},
+						{"properties",
+							{{"types",
+								{{"type", "array"},
+									{"items",
+										{{"type", "string"},
+											{"enum",
+												{"notes", "controllers", "pitchBend", "channelPressure", "polyPressure",
+													"programs"}}}}}}}}},
+					Json::object(), true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
 				{"midi.windowsMidiServices",

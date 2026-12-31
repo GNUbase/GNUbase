@@ -2975,6 +2975,10 @@ namespace gnubase::engine
 		// the project cycle's start and end while it is on, which starts the loops anew. Set from the editor views and
 		// the transport; not part of undo or the file.
 		std::vector<TrackLoop> trackLoops;
+		// Record in Editor (reference manual pp. 349-350, 1191): the active MIDI parts of the editors that have it on,
+		// the editor window's first; the first one on a track takes what that track records. Set from the editor views;
+		// not part of undo or the file.
+		std::vector<ObjectId> recordParts;
 		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;

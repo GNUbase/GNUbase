@@ -103,6 +103,9 @@ the edits of several parts go in one `history.transaction`.
                                       Note Off Velocity, Keep Existing Notes, Auto Select Controllers, Acoustic
                                       Feedback; .checked while on
     button.key-input[setting=snap]    Snap On/Off; .checked while on (not in the in-place editor)
+    button.key-input[setting=recordInEditor]
+                                      Record in Editor (p. 1191, [midi-recording.md](midi-recording.md)); .checked
+                                      while on (not in the in-place editor)
     button.key-input[setting=soloEditor], button.key-solo-mode
                                       Solo Editor (p. 1191, [midi-editors.md](midi-editors.md)) and its menu
                                       #key-solo-menu (menuitem[solo-mode=allParts|editingMode]) (not in the in-place
@@ -389,8 +392,8 @@ come before the project window's keys, so Delete deletes the notes, not the proj
   Sound Slot, Voice or Scale/Chords, and Setup for the schemes with colors of their own but Part and Sound Slot. The
   drum editor and the in-place editor have it too.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): the toolbar's sections are Tool Buttons, Transpose Palette,
-  Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Snap and Solo
-  Editor (not in the in-place editors), Length Quantize,
+  Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Snap, Solo
+  Editor and Record in Editor (not in the in-place editors), Length Quantize,
   Insert Velocity, Event Colors, then Note Expression and Indicate Transpositions in the key editor, and Drum Map,
   Pitch Visibility, Solo Instrument, Names, Show Note Length and Grid Type in the drum editor; the info line's are its
   fields. A right click on the toolbar or the info line opens its setup pane (`#key-toolbar-setup`, `#key-info-setup`,
@@ -415,7 +418,7 @@ come before the project window's keys, so Delete deletes the notes, not the proj
 
 ## Not yet
 
-The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant,
+The nudge buttons and the nudges of a note's start and end, pitch visibility, the Scale Assistant,
 the status line and Set up Window Layout; the zoom sliders; drum map names in the key editor and articulation names;
 Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools; quantizing from the
 toolbar (#132) and the Length section's functions (#133); editing selection ranges (moving, resizing and splitting the

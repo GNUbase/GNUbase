@@ -1238,6 +1238,8 @@ namespace gnubase::engine
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.value("audio.externalInstruments") != m_externalInstruments ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
+				!(thruFilter() == m_thruFilter) ||
+				m_settings.get(settings::g_midiRecordEnableThru) != m_recordEnableThru ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
 				(prefetching != hadPrefetch) ||
 				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
@@ -1337,6 +1339,13 @@ namespace gnubase::engine
 		return std::exchange(m_transportMoved, false) ? transportStatus() : Json();
 	}
 
+	MidiFilter AudioEngine::thruFilter() const
+	{
+		MidiFilter filter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
+		filter.types = MidiFilter::fromJson(m_settings.value("midi.thruFilter")).types;
+		return filter;
+	}
+
 	void AudioEngine::updateRecorder()
 	{
 		if (!m_device)
@@ -1368,7 +1377,7 @@ namespace gnubase::engine
 				setup.punchOut = out;
 			}
 		}
-		setup.midiFilter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
+		setup.midiFilter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
 		setup.snapToBars = m_settings.get(settings::g_midiSnapPartsToBars);
 		setup.catchFrames = std::llround(
 			std::clamp(m_settings.get(settings::g_midiRecordCatchRange), 0.0, 1000.0) * deviceRate / 1000.0);
@@ -1583,6 +1592,8 @@ namespace gnubase::engine
 		m_meterPosition = meterPosition();
 		m_eqQuick = eqQuick();
 		m_treatMutedAudioLikeDeleted = m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted);
+		m_thruFilter = thruFilter();
+		m_recordEnableThru = m_settings.get(settings::g_midiRecordEnableThru);
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
@@ -2664,6 +2675,8 @@ namespace gnubase::engine
 			sequence->articulations = channel.articulations;
 			sequence->drumInput = channel.drumInput;
 			sequence->inputChannel = channel.inputChannel;
+			sequence->thruFilter = m_thruFilter;
+			sequence->thruOff = !m_recordEnableThru && !channel.monitor;
 			sequence->expressionBypass = channel.expressionBypass;
 			sequence->expressionInputs = channel.expressionInputs;
 			sequence->expressesMidi = channel.expressesMidi;

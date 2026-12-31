@@ -600,7 +600,7 @@ namespace gnubase::engine
 				// The buffer of all MIDI inputs is channel 0's (Recorder::process).
 				const ObjectId buffer = context.parameters().value("allInputs", false) ? 0 : channel;
 				const std::vector<RetrospectiveEvent> events = m_recorder.retrospective(buffer);
-				const MidiRecordFilter filter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
+				const MidiFilter filter = MidiFilter::fromJson(m_settings.value("midi.recordFilter"));
 				const double ratio = m_snapshots.latest().sampleRate / m_device->format().sampleRate;
 				const time::Samples cursor = m_transport.position();
 				const bool cycle = context.parameters().value("cycle", false);
@@ -662,7 +662,7 @@ namespace gnubase::engine
 						playedFrame = frame;
 						playedLap = kept.lap;
 					}
-					if (!filter.records(kept.event))
+					if (!filter.passes(kept.event))
 						continue;
 					start = start < 0 ? at : std::min(start, at);
 					if (cycle)
