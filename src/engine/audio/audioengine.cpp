@@ -1875,8 +1875,8 @@ namespace gnubase::engine
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
 		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
 		// name a later one's node.
-		program->controlRoom = m_controlRoom.routing(
-			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize, clickBus);
+		program->controlRoom = m_controlRoom.routing(snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts,
+			m_outputPorts, format.blockSize, clickBus, format.sampleRate);
 		if (program->controlRoom)
 		{
 			program->metersMix = program->controlRoom->monitoring;
