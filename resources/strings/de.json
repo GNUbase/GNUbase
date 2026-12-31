@@ -418,6 +418,7 @@
 	"lockRecord.punchOutQuestion": "Die Aufnahme ist gesperrt. Trotzdem Punch-Out ausführen?",
 	"lockRecord.stopQuestion": "Die Aufnahme ist gesperrt. Trotzdem stoppen?",
 	"lockRecord.title": "Aufnahme sperren",
+	"mediaRack.deleteInUse": "Das geöffnete Projekt verwendet diese Dateien, deshalb bleiben sie auf dem Rechner:",
 	"menu.audio": "Audio",
 	"menu.audio.adjustFadesToRange": "Fades an Auswahlbereich anpassen",
 	"menu.audio.advanced": "Erweitert",
