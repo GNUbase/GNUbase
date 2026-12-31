@@ -204,7 +204,7 @@ namespace gnubase::ui
 		Rml::Element* root = m_ruler ? m_root.get() : nullptr;
 		Rml::Element* row = root != nullptr ? root->QuerySelector(".key-editor-ruler") : nullptr;
 		Rml::Element* toolbar = root != nullptr ? root->QuerySelector(".key-editor-toolbar") : nullptr;
-		Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
+		const Rml::Element* line = root != nullptr ? m_statusLine.get() : nullptr;
 		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
 		if (row == nullptr || toolbar == nullptr || context == nullptr)
 			return false;
