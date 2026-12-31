@@ -27,7 +27,8 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
 - `mediaLibrary.deleteFiles` deletes media files from the disk for good, as Delete in the results list does (p. 779),
   and takes them out of the library with the attributes they were given. A file that the library doesn't know goes too,
   and one that isn't there any more counts as deleted. A file that can't be removed, such as a folder's own path, stays
-  with what the library has of it and comes back in `failed`.
+  with what the library has of it and comes back in `failed`, as does one that can't be looked at, for example in a
+  folder without access.
 - `mediaLibrary.addFavorite` (pp. 770-771) keeps a folder under a name and scans it, `mediaLibrary.removeFavorite`
   forgets the favorite but keeps the folder scanned. `mediaLibrary.get` lists the folders and favorites.
 - `mediaLibrary.browse` shows what a folder on the disk holds, scanned or not, and without `folder` where to start: the

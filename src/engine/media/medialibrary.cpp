@@ -1493,6 +1493,11 @@ namespace gnubase::engine
 					std::error_code error;
 					if (!fs::exists(path, error))
 					{
+						if (error)
+						{
+							failed.push_back(file); // can't be looked at, e.g. in a folder without access
+							continue;
+						}
 						deleted.push_back(file); // gone already, as another program deleted it
 						continue;
 					}

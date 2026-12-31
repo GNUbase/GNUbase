@@ -787,3 +787,33 @@ TEST_CASE("the library deletes the files it is asked to, from the disk and from 
 	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles").ok());
 	CHECK_FALSE(library.client.call("mediaLibrary.deleteFiles", {{"files", Json::array()}}).ok());
 }
+
+#ifndef _WIN32
+TEST_CASE("the media library keeps a file that it can't look at, with its attributes", "[integration]")
+{
+	// A folder without access hides the files in it from the check that says whether they are there: they are still
+	// there, so they don't count as deleted and keep what the library has of them.
+	Library library;
+	library.scan(library.loops);
+	const fs::path locked = library.loops / "locked";
+	writeAudio(locked / "Take.wav", 4800);
+	CHECK(library.scan(library.loops).at("added") == 1);
+	const std::string take = (locked / "Take.wav").u8string();
+	library.tag({take}, {{"category", "Takes"}});
+	fs::permissions(locked, fs::perms::none);
+	std::error_code error;
+	if (fs::exists(fs::u8path(take), error) || !error)
+	{
+		fs::permissions(locked, fs::perms::owner_all);
+		SKIP("the folder can be searched here anyway, e.g. by root");
+	}
+	const Json kept = run(library.client, "mediaLibrary.deleteFiles", {{"files", Json::array({take})}});
+	fs::permissions(locked, fs::perms::owner_all); // before a check can end the test, so that the folder can go
+	CHECK(kept.at("deleted").empty());
+	CHECK(kept.at("failed") == Json::array({take}));
+	CHECK(kept.at("used").empty());
+	CHECK(fs::exists(fs::u8path(take)));
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 5);
+	CHECK(library.names({{"filters", {{{"attribute", "category"}, {"values", {"Takes"}}}}}}) == Names{"Take.wav"});
+}
+#endif
