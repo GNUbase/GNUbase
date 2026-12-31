@@ -1198,6 +1198,9 @@ namespace gnubase::engine::plugins
 		// the scan: what it found is applied and works in this session, and the scan's report says what wasn't saved
 		// (#3311).
 		Json warnings = Json::array();
+		// The scans that a file of this call belongs to: a write covers them all, so what it couldn't save goes to
+		// each of their reports and stays there until the scan is done.
+		std::vector<uint64_t> touched;
 		const auto warn = [&warnings](const std::string& what, const settings::SettingsError& error)
 		{
 			std::string text = what + " couldn't be saved: " + error.what();
@@ -1206,7 +1209,9 @@ namespace gnubase::engine::plugins
 			logging::warning("The plugin scan: {}", text);
 			warnings.push_back(std::move(text));
 		};
-		// Keeps and announces what the files so far brought.
+		// Keeps and announces what the files so far brought: what a write couldn't save is kept with the reports of
+		// the scans that had a file in this call, once per text, until each of them is done, as a scan's end may come
+		// in a call of its own after the ones that applied its files.
 		const auto keep = [&]
 		{
 			if (std::exchange(cacheChanged, false))
@@ -1231,6 +1236,19 @@ namespace gnubase::engine::plugins
 					warn("the scan failures", error);
 				}
 			}
+			if (!warnings.empty())
+			{
+				for (const uint64_t scan : touched)
+				{
+					const auto report = m_scanReports.find(scan);
+					if (report == m_scanReports.end())
+						continue; // its end was applied in this call already
+					Json& kept = report->second["warnings"];
+					for (const Json& warning : warnings)
+						if (std::find(kept.begin(), kept.end(), warning) == kept.end())
+							kept.push_back(warning);
+				}
+			}
 			Json changed = Json::object();
 			if (!added.empty())
 				changed["added"] = std::exchange(added, Json::array());
@@ -1250,13 +1268,13 @@ namespace gnubase::engine::plugins
 			Json& report =
 				m_scanReports.try_emplace(item.scan, Json{{"plugins", Json::array()}, {"blocklisted", Json::array()}})
 					.first->second;
+			if (std::find(touched.begin(), touched.end(), item.scan) == touched.end())
+				touched.push_back(item.scan);
 			if (!item.file)
 			{
 				--m_unfinishedScans;
 				done = true;
 				keep();
-				if (!warnings.empty())
-					report["warnings"] = std::exchange(warnings, Json::array());
 				context.emit("plugins.scanned", report);
 				scans.push_back(std::move(report));
 				m_scanReports.erase(item.scan);
