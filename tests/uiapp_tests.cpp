@@ -1492,6 +1492,20 @@ TEST_CASE("the context menu's To Front lists the overlapping events there, and U
 	REQUIRE(app.waitUntil([&] { return front(verse); }));
 	CHECK(app.waitUntil([&] { return display.selection() == std::vector<uint64_t>{verse}; }));
 
+	// The handle in the middle of the lower border of the event in front opens the list as a menu (#3371).
+	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").at(0).at("front") != 0; }));
+	app.ui().click(std::nullopt,
+		{"", 0,
+			ui::Point{lanes.at("x").get<int>() + 204,
+				lanes.at("y").get<int>() + static_cast<int>(display.laneTops().at(1)) - 3}},
+		ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return visible(app, "#to-front-menu"); }));
+	click(app, menuItem(app, "#to-front-menu", "Chorus"));
+	REQUIRE(app.waitUntil([&] { return front(chorus); }));
+	CHECK(app.waitUntil([&] { return display.selection() == std::vector<uint64_t>{chorus}; }));
+	app.call("event.toFront", {{"events", {verse}}});
+	REQUIRE(front(verse));
+
 	// Events to Back in the menu, and U for Events to Front.
 	press(150, ui::MouseButton::Right);
 	click(app, selector("#event-display-menu > menuitem[command=edit.toBack]"));

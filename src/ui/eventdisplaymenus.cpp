@@ -587,10 +587,14 @@ namespace gnubase::ui
 	{
 		Rml::Element* submenu = m_contextMenu != nullptr ? m_contextMenu->QuerySelector("#to-front-submenu") : nullptr;
 		Rml::Element* menu = submenu != nullptr ? submenu->QuerySelector("menu") : nullptr;
-		if (menu == nullptr)
-			return;
-		while (menu->HasChildNodes())
-			menu->RemoveChild(menu->GetFirstChild());
+		if (menu != nullptr)
+			submenu->SetClass("hidden", !fillToFrontMenu(*menu, x, y));
+	}
+
+	bool EventDisplay::fillToFrontMenu(Rml::Element& menu, double x, double y)
+	{
+		while (menu.HasChildNodes())
+			menu.RemoveChild(menu.GetFirstChild());
 		const std::optional<size_t> lane = visibleLaneAt(y);
 		const double time = m_view.start + (x * m_view.scale);
 		std::vector<const Shown*> found; // each once, also where the track's lanes show it too
@@ -600,18 +604,18 @@ namespace gnubase::ui
 					std::none_of(
 						found.begin(), found.end(), [&shown](const Shown* other) { return other->id == shown->id; }))
 					found.push_back(&*shown);
-		submenu->SetClass("hidden", found.size() < 2);
 		if (found.size() < 2)
-			return;
+			return false;
 		for (const Shown* shown : found)
 		{
 			const bool named = !shown->name.empty();
-			Rml::ElementPtr item = menuElement(*menu, "menuitem", "to-front-event", std::to_string(shown->id),
+			Rml::ElementPtr item = menuElement(menu, "menuitem", "to-front-event", std::to_string(shown->id),
 				named ? shown->name : m_strings.text("eventDisplay.unnamedEvent"));
 			if (named)
 				item->SetAttribute("data-i18n-user", "");
-			menu->AppendChild(std::move(item));
+			menu.AppendChild(std::move(item));
 		}
+		return true;
 	}
 
 	namespace

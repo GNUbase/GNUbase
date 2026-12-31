@@ -347,6 +347,9 @@ namespace gnubase::ui
 			// ASIO Latency Compensation (reference manual p. 193): disabled where it does not apply.
 			if (control == "latencyCompensation")
 				return true;
+			// Show Lanes (reference manual p. 226).
+			if (control == "showLanes")
+				return type == "audio" || type == "instrument" || type == "midi";
 			// Switch Time Base (reference manual pp. 179-180, 229) and Lock (pp. 171-180).
 			if (control == "timeBase" || control == "lock")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
@@ -414,6 +417,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.editInPlace");
 			if (control == "latencyCompensation")
 				return strings.text("trackControls.control.latencyCompensation");
+			if (control == "showLanes")
+				return strings.text("trackControls.control.showLanes");
 			if (control == "editInstrument")
 				return strings.text("trackControls.control.editInstrument");
 			throw std::out_of_range("no track control " + control);
@@ -547,7 +552,8 @@ namespace gnubase::ui
 				{"channelConfiguration", {"2", false}},
 				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
 				{"editInstrument", {R"(<svg class="icon" src="../icons/track-instrument.svg"/>)", false}},
-				{"latencyCompensation", {"", true}}};
+				{"latencyCompensation", {"", true}},
+				{"showLanes", {R"(<svg class="icon" src="../icons/track-lanes.svg"/>)", false}}};
 			const Look& look = looks.at(control);
 			const std::string title = encode(controlTitle(strings, control));
 			const std::string content = look.letter ? encode(controlShort(strings, control)) : look.content;
@@ -575,6 +581,12 @@ namespace gnubase::ui
 		{
 			if (element.IsClassSet(name) != set)
 				element.SetClass(name, set);
+		}
+
+		// The Solo of a lane's header among a track's switches (PendingClick).
+		std::string laneSolo(int lane)
+		{
+			return "laneSolo" + std::to_string(lane);
 		}
 
 		void setDisabled(Rml::Element& element, bool disabled)
@@ -1840,7 +1852,8 @@ namespace gnubase::ui
 						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						  R"(<div class="automation-rows"/>)"
 						: "") +
-				"</listitem>";
+				// The headers of the lanes (reference manual p. 227), which are rows of their own as those are.
+				(versions ? R"(<div class="automation-rows lane-rows"/>)" : "") + "</listitem>";
 		}
 		finishRename(false);
 		const auto selected = m_view->GetAttribute<Rml::String>("value", "");
@@ -2291,6 +2304,8 @@ namespace gnubase::ui
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
 				else if (name == "trim")
 					on = track.value("trimAutomation", false);
+				else if (name == "showLanes")
+					on = m_display.lanesShown(row.id);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
 				else
@@ -2587,6 +2602,7 @@ namespace gnubase::ui
 			// The row reaches down over its lanes (#99) and automation tracks' lanes (#121).
 			const size_t end = rowEnd(lane);
 			element->SetProperty(Rml::PropertyId::Height, dp(tops[end] - tops[lane]));
+			showLaneRows(*element, lane, end);
 			showAutomationRows(*element, lane, end);
 			if (Rml::Element* meter = element->QuerySelector(".track-meter"))
 			{
@@ -2616,6 +2632,48 @@ namespace gnubase::ui
 		return end;
 	}
 
+	void TrackList::showLaneRows(Rml::Element& row, size_t lane, size_t end)
+	{
+		Rml::Element* rows = row.QuerySelector(".lane-rows");
+		if (rows == nullptr)
+			return;
+		const std::vector<double>& tops = m_display.laneTops();
+		const std::vector<int>& takes = m_display.laneTakes();
+		const uint64_t track = m_display.laneTracks()[lane];
+		if (Rml::Element* button = row.QuerySelector("button[control=showLanes]"))
+			setClass(*button, "checked", m_display.lanesShown(track));
+		size_t last = lane + 1; // past the last lane, where the automation tracks start
+		std::string rml;
+		for (; last < end && takes[last] >= 0; ++last)
+			rml += R"(<div class="automation-row lane-row" take=")" + std::to_string(takes[last]) +
+				R"("><span class="lane-name">)" +
+				Rml::StringUtilities::EncodeRml(
+					m_strings.text("trackList.lane", {{"number", std::to_string(takes[last] + 1)}})) +
+				R"(</span><button class="toggle solo lane-solo" keepselection="" data-i18n-help="help.trackList.laneSolo")"
+				R"( data-i18n-title="trackList.laneSolo" data-i18n="trackControls.soloShort">S</button></div>)";
+		rows->SetProperty(Rml::PropertyId::Top, dp(tops[lane + 1] - tops[lane]));
+		rows->SetProperty(Rml::PropertyId::Height, dp(tops[last] - tops[lane + 1]));
+		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
+		{
+			rows->SetAttribute("rows", rml);
+			rows->SetInnerRML(rml);
+			localize(*rows, m_strings);
+		}
+		const Json& json = m_display.project().at("tracks").at(m_index.at(track));
+		const std::vector<int> solo = json.value("soloLanes", std::vector<int>());
+		for (int i = 0; i < rows->GetNumChildren(); ++i)
+		{
+			Rml::Element* element = rows->GetChild(i);
+			const size_t at = lane + 1 + static_cast<size_t>(i);
+			element->SetProperty(Rml::PropertyId::Height, dp(tops[at + 1] - tops[at]));
+			const PendingClick* pending = pendingClick(track, laneSolo(takes[at])); // #1852
+			const bool on =
+				pending != nullptr ? pending->checked : std::find(solo.begin(), solo.end(), takes[at]) != solo.end();
+			if (Rml::Element* button = element->QuerySelector(".lane-solo"))
+				setClass(*button, "checked", on);
+		}
+	}
+
 	const Json* TrackList::laneOf(uint64_t lane) const
 	{
 		const Json& project = m_display.project();
@@ -2640,7 +2698,7 @@ namespace gnubase::ui
 	void TrackList::showAutomationRows(Rml::Element& row, size_t lane, size_t end)
 	{
 		Rml::Element* toggle = row.QuerySelector(".automation-toggle");
-		Rml::Element* rows = row.QuerySelector(".automation-rows");
+		Rml::Element* rows = row.QuerySelector(".automation-rows"); // before .lane-rows
 		if (toggle == nullptr || rows == nullptr)
 			return;
 		const std::vector<double>& tops = m_display.laneTops();
@@ -3131,6 +3189,28 @@ namespace gnubase::ui
 				}
 				return;
 			}
+			if (Rml::Element* button = closest(target, "lane-solo"))
+			{
+				const Row* row = rowOf(button);
+				if (row == nullptr)
+					return;
+				// The lanes whose buttons show Solo, as this click leaves them.
+				const int take = button->GetParentNode()->GetAttribute<int>("take", 0);
+				const bool on = !button->IsClassSet("checked");
+				Json lanes = Json::array();
+				const Rml::Element* rows = button->GetParentNode()->GetParentNode();
+				for (int i = 0; i < rows->GetNumChildren(); ++i)
+				{
+					Rml::Element* lane = rows->GetChild(i);
+					const int each = lane->GetAttribute<int>("take", 0);
+					const Rml::Element* solo = lane->QuerySelector(".lane-solo");
+					if (each == take ? on : solo != nullptr && solo->IsClassSet("checked"))
+						lanes.push_back(each);
+				}
+				m_binding.send("track.set", {{"track", row->id}, {"soloLanes", std::move(lanes)}},
+					showClick(*button, row->id, laneSolo(take), on));
+				return;
+			}
 			if (Rml::Element* button = closest(target, "automation-append"))
 			{
 				// The new automation track can show at once, which builds the rows again and so deletes the button:
@@ -3354,6 +3434,11 @@ namespace gnubase::ui
 		{
 			// Checked once the editor opens (showInPlace): a view of the engine's, which no project read follows.
 			m_binding.send("editor.inPlace", {{"tracks", {row.id}}});
+			return;
+		}
+		if (name == "showLanes")
+		{
+			m_display.showLanes(row.id, !m_display.lanesShown(row.id)); // checked with the lanes (showLaneRows)
 			return;
 		}
 		if (name == "timeFormat" || name == "timeOffset" || name == "chordAudition" || name == "arrangerChain" ||
@@ -4579,6 +4664,8 @@ namespace gnubase::ui
 		for (Rml::Element* part = target; part != nullptr && part != m_view && !button; part = part->GetParentNode())
 		{
 			button = part->GetTagName() == "button";
+			if (part->IsClassSet("lane-row")) // as high as its track
+				return nullptr;
 			if (part->IsClassSet("automation-row"))
 				return (part->GetAbsoluteTop() + part->GetBox().GetSize(Rml::BoxArea::Border).y - y) / dpRatio() <=
 						g_edge

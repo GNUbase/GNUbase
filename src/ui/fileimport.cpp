@@ -212,8 +212,8 @@ namespace gnubase::ui
 			// On a track's row in the track list, on that track as on its lane, but not on its automation rows, which
 			// are lanes of their own. Beside the lanes of a track whose lanes show, on the lane at the mouse's height.
 			const Rml::Element* row = on != m_root.get() ? event.GetTargetElement() : nullptr;
-			while (
-				row != nullptr && row != on && row->GetTagName() != "listitem" && !row->IsClassSet("automation-rows"))
+			while (row != nullptr && row != on && row->GetTagName() != "listitem" &&
+				(!row->IsClassSet("automation-rows") || row->IsClassSet("lane-rows")))
 				row = row->GetParentNode();
 			if (row != nullptr && row != on && row->GetTagName() == "listitem")
 			{

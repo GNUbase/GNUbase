@@ -229,8 +229,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ([ruler-tracks.md](ruler-tracks.md)), video tracks `mute`, `lock`, `showThumbnails` (Show Thumbnails) and
   `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
   `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
-  The defaults: mute, solo, record, monitor, read and write on audio tracks; the same and latency compensation on
-  instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
+  The defaults: mute, solo, record, monitor, read, write and Show Lanes on audio tracks; the same and latency
+  compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
   tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
   four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
   showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track
@@ -242,6 +242,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
   apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
   MIDI and instrument tracks, where it is among their default controls ([midi-recording.md](midi-recording.md)).
+- **Show Lanes** (p. 226). `showLanes` shows the lanes of an audio, instrument or MIDI track below it, with their headers
+  and Solo buttons, `.checked` while they show: view state, as in the context menu ([comping.md](comping.md)).
 - **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
   group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from silence at the slider's left
   end to the project's `maxVolume` on the right on the volume scale of [widgets.md](widgets.md), 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
@@ -425,7 +427,7 @@ pseudo mode.
 
 ## Not yet
 
-The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
+Dividing the track list, track visibility
 agents and the track type filter, track presets, track pictures, edit channel settings, the programs
 and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
 preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group

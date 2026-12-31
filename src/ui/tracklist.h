@@ -310,6 +310,9 @@ namespace gnubase::ui
 
 		// Paste Automation of Selected Parameters, which adds the unadded lanes in its undo step (#1918).
 		void pasteSelectedParameters();
+		// Lanes (#99, reference manual p. 227): a header per lane below a track's own row, a .lane-row[take] with its
+		// name (.lane-name) and Solo (.lane-solo, .checked while it is on: track.set soloLanes).
+		void showLaneRows(Rml::Element& row, size_t lane, size_t end); // display lanes lane+1 to end
 		// Automation tracks (#121): the rows below a track's own, at its automation lanes' heights.
 		void showAutomationRows(Rml::Element& row, size_t lane, size_t end); // display lanes lane+1 to end
 		const engine::Json* laneOf(uint64_t lane) const;                     // as project.get has it, or unadded

@@ -1009,6 +1009,8 @@ namespace gnubase::ui
 		// Fills the context menu's To Front submenu (reference manual p. 226) with the events that overlap at x and y
 		// on their track, by name, the one in front first; it is hidden where fewer than two do.
 		void showToFrontMenu(double x, double y);
+		// Fills a menu with them; whether at least two overlap there.
+		bool fillToFrontMenu(Rml::Element& menu, double x, double y);
 		void areaMove(Rml::Event& event, double dx, double dy);
 		// A Ctrl/Shift press left for a click: drags the pressed event once the drag starts.
 		void narrowToPressed();
@@ -1307,6 +1309,24 @@ namespace gnubase::ui
 		void toolMove(double x, double y);
 		void toolUp(double x, double y);
 		bool toolDoubleClick(double x, double y); // whether it took the double click
+		// Whether the display lane is a track's own, not one of its lanes (#99) or automation tracks.
+		bool ownLane(size_t lane) const;
+		// The comp tool (comptool.cpp, reference manual pp. 228-229): a press, a click released, and its pointer. A
+		// drag on a track's own lane moves the pressed take, or its edge, with the unlocked takes that start and end
+		// with it (takesWith), whatever their lanes.
+		bool compDown(double x, double y);
+		void compClick(double x);
+		std::string compPointer(double x, double y, const std::string& keys) const;
+		bool compSlips(const std::string& keys) const; // whether a drag with the keys slips the takes' content
+		std::vector<uint64_t> takesWith(const Shown& take) const;
+		// Brings a take to the front, or one on a lane that is in front already back: an audio take behind the others,
+		// while a MIDI part is muted.
+		void bringTakeToFront(const Shown& take);
+		// With the object selection tool, the take whose handle in the middle of its lower border is there (reference
+		// manual pp. 226, 228), and a click on it: on a lane it brings the take to the front, on the track's own lane
+		// it opens the document's menu #to-front-menu with the events stacked there.
+		const Shown* takeHandleAt(double x, double y) const;
+		void takeHandleClick();
 		// The selection range's edges, of which a press just inside one drags it, with the range tool and no Shift.
 		enum class RangeEdge : uint8_t
 		{
@@ -1685,8 +1705,10 @@ namespace gnubase::ui
 		// A Ctrl/Shift press whose keys are also a drag's tool modifier, e.g. Copy (#474): a click adds the pressed
 		// event to the selection or takes it out, a drag narrows the selection to it first (#1018).
 		bool m_clickToggles = false;
-		double m_dragLaneY = 0.0; // where a drag of events started, in dp from the top of the first lane
-		double m_end = 0.0;       // of the last event
+		std::vector<uint64_t> m_compTakes; // what a drag of the comp tool selects and moves or sizes, once it starts
+		bool m_takeHandle = false;         // the press is on a take's handle (takeHandleAt)
+		double m_dragLaneY = 0.0;          // where a drag of events started, in dp from the top of the first lane
+		double m_end = 0.0;                // of the last event
 		double m_length = g_defaultProjectLength; // the project setup's
 		bool m_loading = false;
 		bool m_stale = false;

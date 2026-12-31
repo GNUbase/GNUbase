@@ -821,7 +821,8 @@ namespace gnubase::ui
 				!processes.empty() && processes.back().at("type") == "extension")
 				extendedClips.insert(clip.at("id").get<uint64_t>());
 		std::map<std::pair<uint64_t, int>, size_t> takeLanes;
-		std::set<uint64_t> lockedTracks; // a track's Lock locks all its events (reference manual p. 276)
+		std::map<uint64_t, std::set<int>> soloLanes; // of the tracks with a soloed lane, up to the last one
+		std::set<uint64_t> lockedTracks;             // a track's Lock locks all its events (reference manual p. 276)
 		for (const Json& track : project.at("tracks"))
 		{
 			const auto id = track.at("id").get<uint64_t>();
@@ -830,6 +831,9 @@ namespace gnubase::ui
 				lockedTracks.insert(id);
 			if (const auto map = track.value("drumMap", uint64_t{0}); map != 0)
 				drumTracks[id] = map;
+			for (const Json& lane : track.value("soloLanes", Json::array()))
+				if (lane.get<int>() <= topLanes[id])
+					soloLanes[id].insert(lane.get<int>());
 			parents[id] = track.at("parent").get<uint64_t>();
 			colors[id] = track.at("color").is_string() ? spanColor(track.at("color").get<std::string>()) : 0;
 			if (m_hidden.count(id) != 0)
@@ -918,6 +922,12 @@ namespace gnubase::ui
 			const auto found = takeLanes.find({event.at("track").get<uint64_t>(), event.value("lane", 0)});
 			return found == takeLanes.end() ? std::optional<size_t>() : found->second;
 		};
+		// Whether another lane's Solo silences an event, which the track's lane shows as a muted one.
+		const auto silent = [&soloLanes](const Json& event)
+		{
+			const auto found = soloLanes.find(event.at("track").get<uint64_t>());
+			return found != soloLanes.end() && found->second.count(event.value("lane", 0)) == 0;
+		};
 		// An event's own color, or else its track's (reference manual p. 114).
 		const auto colorOf = [&colors](const Json& event)
 		{
@@ -958,6 +968,8 @@ namespace gnubase::ui
 			{
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
+				if (!mute && silent(event))
+					m_mutedPieces.emplace_back(lanes[track], TimeSpan{start, end - start});
 			}
 			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, audio, {}, nameOf(event),
 				track, linear[track], midi});
@@ -1028,9 +1040,11 @@ namespace gnubase::ui
 		{
 			const auto own = event.value("front", uint64_t{0});
 			const auto id = event.at("id").get<uint64_t>();
-			const Place place{
+			Place place{
 				!asDeleted || !event.value("mute", false), own != 0 ? own : id, event.value("rank", int64_t{0}), id};
 			const auto part = audioParts.find(event.value("part", uint64_t{0}));
+			if (part == audioParts.end() && silent(event))
+				std::get<0>(place) = false; // it isn't among what plays, so it hides nothing
 			stacked.push_back({part != audioParts.end(), place, &event, false});
 			if (extendedClips.count(event.at("clip").get<uint64_t>()) != 0)
 				m_extended.insert(part != audioParts.end() ? part->first : id);
@@ -1040,7 +1054,7 @@ namespace gnubase::ui
 		// A muted part's events are left out of playback (rendersnapshot.cpp's inPart), so it hides nothing either way.
 		for (auto& [id, part] : audioParts)
 		{
-			if (part.json->value("mute", false))
+			if (part.json->value("mute", false) || silent(*part.json))
 				std::get<0>(part.place) = false;
 			stacked.push_back({false, part.place, part.json, true});
 		}
@@ -1089,8 +1103,8 @@ namespace gnubase::ui
 				addEvent(event, part.start, part.end, false);
 				if (const auto lane = lanes.find(event.at("track").get<uint64_t>()); lane != lanes.end())
 					cover(lane->second,
-						{{part.start, part.end - part.start, part.color}, part.waves, event.value("mute", false),
-							nameOf(event), id});
+						{{part.start, part.end - part.start, part.color}, part.waves,
+							event.value("mute", false) || silent(event), nameOf(event), id});
 				continue;
 			}
 			const auto track = event.at("track").get<uint64_t>();
@@ -1132,8 +1146,8 @@ namespace gnubase::ui
 				m_stretched.insert(event.at("id").get<uint64_t>());
 			if (lanes.count(track) != 0)
 			{
-				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event),
-					event.at("id").get<uint64_t>()};
+				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false) || silent(event),
+					nameOf(event), event.at("id").get<uint64_t>()};
 				if (file != media.end() && rate > 0.0)
 					piece.waves.push_back({event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first,
 						waveRate, file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()});

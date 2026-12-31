@@ -89,6 +89,31 @@
 			flex: 1 1 0;
 			min-width: 72dp;
 		}
+
+		/* The lanes' headers (docs/features/comping.md), rows as the automation tracks': the name, then Solo. */
+		.track-list .lane-row .lane-name
+		{
+			width: 120dp;
+			height: 18dp;
+			padding: 0 4dp;
+			box-sizing: border-box;
+			line-height: 18dp;
+		}
+
+		.track-list .lane-row .lane-solo
+		{
+			width: 22dp;
+			height: 18dp;
+			margin-left: 2dp;
+			padding: 0;
+			text-align: center;
+		}
+
+		/* A take's handle that brings it to the front (docs/features/comping.md). */
+		.event-display .event-area[pointer=toFront]
+		{
+			cursor: pointer;
+		}
 	</style>
 </head>
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">
@@ -799,6 +824,8 @@
 		<menuitem command="track.autoFades" data-i18n="menu.trackList.autoFadesSettings">Auto Fades Settings...</menuitem>
 		<menuitem command="track.controlsSettings" data-i18n="menu.trackList.trackControlsSettings">Track Controls Settings...</menuitem>
 	</menu>
+	<!-- The events stacked where a click on a take's handle is (reference manual p. 226), which ui::EventDisplay fills. -->
+	<menu data-i18n-help="help.toFront" help-link="comping.md" id="to-front-menu"/>
 	<!-- The parameter selector of an automation track, which ui::TrackList fills (reference manual p. 880) -->
 	<menu data-i18n-help="help.automationParameterMenu" id="automation-parameter-menu"/>
 	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
