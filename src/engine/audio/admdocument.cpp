@@ -354,6 +354,25 @@ namespace gnubase::engine::adm
 			add(uid, "audioPackFormatIDRef", idOf("AP", track.type, track.pack));
 		}
 
+		pugi::xml_node trims = format.append_child("rendererTrimDownmix");
+		trims.append_attribute("automatic") = scene.trimDownmix.automatic ? "1" : "0";
+		trims.append_attribute("stereoMode") = scene.trimDownmix.stereoMode.c_str();
+		trims.append_attribute("surround51Mode") = scene.trimDownmix.surround51Mode.c_str();
+		const auto addDownmix = [&trims](const char* name, const TrimBalance& balance)
+		{
+			pugi::xml_node node = trims.append_child("downmix");
+			node.append_attribute("name") = name;
+			node.append_attribute("surroundTrim") = fixed(balance.surroundTrim, 3).c_str();
+			node.append_attribute("heightTrim") = fixed(balance.heightTrim, 3).c_str();
+			node.append_attribute("overheadBalance") = fixed(balance.overheadBalance, 3).c_str();
+			node.append_attribute("listenerBalance") = fixed(balance.listenerBalance, 3).c_str();
+		};
+		addDownmix("stereoDirect", scene.trimDownmix.stereoDirect);
+		addDownmix("surround51Stereo", scene.trimDownmix.surround51Stereo);
+		addDownmix("surround512", scene.trimDownmix.surround512);
+		addDownmix("surround514", scene.trimDownmix.surround514);
+		addDownmix("surround71", scene.trimDownmix.surround71);
+
 		std::ostringstream text;
 		document.save(text, "", pugi::format_raw, pugi::encoding_utf8);
 		return text.str();

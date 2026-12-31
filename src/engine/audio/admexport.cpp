@@ -286,6 +286,34 @@ namespace gnubase::engine
 		scene.programme = project.at("name").get<std::string>();
 		scene.sampleRate = snapshot.sampleRate;
 		scene.frames = end - start;
+		// The renderer's trim and downmix settings saved with the project, as adm.get has them; the defaults
+		// otherwise.
+		if (const auto adm = project.find("adm"); adm != project.end() && adm->is_object())
+			if (const auto trim = adm->find("trimDownmix"); trim != adm->end() && trim->is_object())
+			{
+				adm::RendererTrimDownmix& settings = scene.trimDownmix;
+				settings.automatic = trim->value("automatic", settings.automatic);
+				settings.stereoMode = trim->value("stereoMode", settings.stereoMode);
+				settings.surround51Mode = trim->value("surround51Mode", settings.surround51Mode);
+				const auto read = [trim](const char* name, adm::TrimBalance& balance)
+				{
+					const auto downmixes = trim->find("downmixes");
+					if (downmixes == trim->end() || !downmixes->is_object())
+						return;
+					const auto entry = downmixes->find(name);
+					if (entry == downmixes->end() || !entry->is_object())
+						return;
+					balance.surroundTrim = entry->value("surroundTrim", balance.surroundTrim);
+					balance.heightTrim = entry->value("heightTrim", balance.heightTrim);
+					balance.overheadBalance = entry->value("overheadBalance", balance.overheadBalance);
+					balance.listenerBalance = entry->value("listenerBalance", balance.listenerBalance);
+				};
+				read("stereoDirect", settings.stereoDirect);
+				read("surround51Stereo", settings.surround51Stereo);
+				read("surround512", settings.surround512);
+				read("surround514", settings.surround514);
+				read("surround71", settings.surround71);
+			}
 		std::set<ObjectId> inBed;
 		std::map<int, std::string> inputs; // the renderer input and the item that uses it
 		const auto useInputs = [&inputs, structure](const std::string& name, int objectId, int count)
@@ -442,7 +470,11 @@ namespace gnubase::engine
 				"ms) "
 				"is the object's position; the other panner settings aren't exported, except the Object Mode's "
 				"objectZones, speakerSnap and objectSize (reference manual p. 854): inactive zones exclude their "
-				"areas, Speaker Snap is a channel lock and Object Size sets width, height and depth. An object's "
+				"areas, Speaker Snap is a channel lock and Object Size sets width, height and depth. The project's "
+				"renderer trim and downmix settings (pp. 845-846, 850) are written in a rendererTrimDownmix element "
+				"of the axml chunk, with automatic, stereoMode and surround51Mode attributes and a downmix child for "
+				"each of the stereoDirect, surround51Stereo, surround512, surround514 and surround71 downmixes with "
+				"surroundTrim, heightTrim, overheadBalance and listenerBalance attributes. An object's "
 				"channel must not "
 				"play into the bed, nor have a plugin in a post-fader slot that is active and not bypassed, which the "
 				"file would lack. start and end are the range in project samples (default: the left to the right "

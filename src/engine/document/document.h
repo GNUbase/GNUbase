@@ -2570,14 +2570,59 @@ namespace gnubase::engine
 		int objectId = 0;   // the ID the renderer uses, from 1 to 128
 	};
 
-	// The object structure of an ADM project (#189): the bed and objects in the order they were added, and the
-	// object groups available to them.
+	// One downmix configuration's trim and balance of the ADM renderer (#189, docs/features/object-audio.md, reference
+	// manual pp. 845-846, 850): surroundTrim and heightTrim lower the surround and height channels, in dB from -12 to
+	// 0, and overheadBalance and listenerBalance set the balance of the overhead and listener plane, from -1 to 1.
+	struct AdmTrimBalance
+	{
+		double surroundTrim = 0.0;
+		double heightTrim = 0.0;
+		double overheadBalance = 0.0;
+		double listenerBalance = 0.0;
+
+		bool operator==(const AdmTrimBalance& other) const
+		{
+			return surroundTrim == other.surroundTrim && heightTrim == other.heightTrim &&
+				overheadBalance == other.overheadBalance && listenerBalance == other.listenerBalance;
+		}
+	};
+
+	// The ADM renderer's static trim and downmix settings (#189, reference manual pp. 845-846, 850): automatic uses
+	// the renderer's default trim and balance values; the downmixes are those of the Trim and Balance Settings, Stereo
+	// Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1; stereoMode is the rendering mode for stereo downmixes from 5.1 ("loro"
+	// or "ltrt") and surround51Mode that for downmixes to 5.1 ("direct" or "surround").
+	struct AdmTrimDownmix
+	{
+		bool automatic = true;
+		AdmTrimBalance stereoDirect;
+		AdmTrimBalance surround51Stereo;
+		AdmTrimBalance surround512;
+		AdmTrimBalance surround514;
+		AdmTrimBalance surround71;
+		std::string stereoMode = "loro";
+		std::string surround51Mode = "direct";
+
+		bool operator==(const AdmTrimDownmix& other) const
+		{
+			return automatic == other.automatic && stereoDirect == other.stereoDirect &&
+				surround51Stereo == other.surround51Stereo && surround512 == other.surround512 &&
+				surround514 == other.surround514 && surround71 == other.surround71 && stereoMode == other.stereoMode &&
+				surround51Mode == other.surround51Mode;
+		}
+	};
+
+	// The object structure of an ADM project (#189): the bed and objects in the order they were added, the object
+	// groups available to them and the renderer's trim and downmix settings.
 	struct AdmStructure
 	{
 		std::vector<AdmObject> objects;
 		std::vector<std::string> groups = {"Dialog", "Music", "Effects", "Narration"};
+		AdmTrimDownmix trimDownmix;
 
-		bool operator==(const AdmStructure& other) const { return objects == other.objects && groups == other.groups; }
+		bool operator==(const AdmStructure& other) const
+		{
+			return objects == other.objects && groups == other.groups && trimDownmix == other.trimDownmix;
+		}
 	};
 
 	inline bool operator==(const AdmObject& a, const AdmObject& b)

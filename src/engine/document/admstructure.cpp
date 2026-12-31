@@ -7,7 +7,9 @@
 #include "engine/engine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <set>
 #include <string>
 #include <utility>
@@ -19,6 +21,14 @@ namespace gnubase::engine
 	{
 		constexpr size_t g_maxAdmObjects = 128; // reference manual p. 837
 		constexpr int g_maxAdmObjectId = 128;
+		constexpr double g_minTrim = -12.0; // dB
+		constexpr double g_maxTrim = 0.0;
+		constexpr double g_minBalance = -1.0;
+		constexpr double g_maxBalance = 1.0;
+		constexpr const char* g_stereoModes[] = {"loro", "ltrt"};
+		constexpr const char* g_surround51Modes[] = {"direct", "surround"};
+		constexpr const char* g_downmixNames[] = {
+			"stereoDirect", "surround51Stereo", "surround512", "surround514", "surround71"};
 
 		void require(bool condition, const std::string& message)
 		{
@@ -201,6 +211,175 @@ namespace gnubase::engine
 				[](const AdmObject& object) { return !object.bed; }));
 		}
 
+		Json trimBalanceJson(const AdmTrimBalance& balance)
+		{
+			return {{"surroundTrim", balance.surroundTrim}, {"heightTrim", balance.heightTrim},
+				{"overheadBalance", balance.overheadBalance}, {"listenerBalance", balance.listenerBalance}};
+		}
+
+		AdmTrimBalance& trimBalanceOf(AdmTrimDownmix& settings, const std::string& name)
+		{
+			if (name == "stereoDirect")
+				return settings.stereoDirect;
+			if (name == "surround51Stereo")
+				return settings.surround51Stereo;
+			if (name == "surround512")
+				return settings.surround512;
+			if (name == "surround514")
+				return settings.surround514;
+			return settings.surround71;
+		}
+
+		const AdmTrimBalance& trimBalanceOf(const AdmTrimDownmix& settings, const std::string& name)
+		{
+			if (name == "stereoDirect")
+				return settings.stereoDirect;
+			if (name == "surround51Stereo")
+				return settings.surround51Stereo;
+			if (name == "surround512")
+				return settings.surround512;
+			if (name == "surround514")
+				return settings.surround514;
+			return settings.surround71;
+		}
+
+		Json trimDownmixJson(const AdmTrimDownmix& settings)
+		{
+			Json downmixes = Json::object();
+			for (const char* name : g_downmixNames)
+				downmixes[name] = trimBalanceJson(trimBalanceOf(settings, name));
+			return {{"automatic", settings.automatic}, {"stereoMode", settings.stereoMode},
+				{"surround51Mode", settings.surround51Mode}, {"downmixes", std::move(downmixes)}};
+		}
+
+		double readRange(const Json& item, const char* key, double min, double max, const std::string& where,
+			std::vector<std::string>* warnings)
+		{
+			if (!item.contains(key))
+				return 0.0;
+			const Json& value = item.at(key);
+			if (!value.is_number())
+			{
+				if (warnings != nullptr)
+					warnings->emplace_back(where + " " + key + " was reset: it is no number");
+				return 0.0;
+			}
+			const double number = value.get<double>();
+			if (!std::isfinite(number) || number < min || number > max)
+			{
+				if (warnings != nullptr)
+					warnings->emplace_back(where + " " + key + " was reset: it is out of range");
+				return 0.0;
+			}
+			return number;
+		}
+
+		template <size_t N> std::string readChoice(const Json& item, const char* key, const char* const (&choices)[N],
+			const char* fallback, const std::string& where, std::vector<std::string>* warnings)
+		{
+			if (!item.contains(key))
+				return fallback;
+			const Json& value = item.at(key);
+			if (!value.is_string())
+			{
+				if (warnings != nullptr)
+					warnings->emplace_back(where + " " + key + " was reset: it is no string");
+				return fallback;
+			}
+			const std::string text = value.get<std::string>();
+			for (const char* choice : choices)
+				if (text == choice)
+					return text;
+			if (warnings != nullptr)
+				warnings->emplace_back(where + " " + key + " was reset: there is no mode " + text);
+			return fallback;
+		}
+
+		AdmTrimDownmix trimDownmixFromJson(const Json& json, std::vector<std::string>* warnings)
+		{
+			AdmTrimDownmix settings;
+			const std::string where = "the ADM renderer's trim and downmix settings";
+			if (!json.is_object())
+			{
+				if (warnings != nullptr)
+					warnings->emplace_back(where + " were dropped: they are no object");
+				return settings;
+			}
+			if (json.contains("automatic"))
+			{
+				if (json.at("automatic").is_boolean())
+					settings.automatic = json.at("automatic").get<bool>();
+				else if (warnings != nullptr)
+					warnings->emplace_back(where + " automatic was reset: it is no boolean");
+			}
+			settings.stereoMode = readChoice(json, "stereoMode", g_stereoModes, "loro", where, warnings);
+			settings.surround51Mode = readChoice(json, "surround51Mode", g_surround51Modes, "direct", where, warnings);
+			if (!json.contains("downmixes"))
+				return settings;
+			const Json& downmixes = json.at("downmixes");
+			if (!downmixes.is_object())
+			{
+				if (warnings != nullptr)
+					warnings->emplace_back(where + " downmixes were dropped: they are no object");
+				return settings;
+			}
+			for (const char* name : g_downmixNames)
+			{
+				if (!downmixes.contains(name))
+					continue;
+				const Json& entry = downmixes.at(name);
+				const std::string entryWhere = where + " " + name;
+				if (!entry.is_object())
+				{
+					if (warnings != nullptr)
+						warnings->emplace_back(entryWhere + " was dropped: it is no object");
+					continue;
+				}
+				AdmTrimBalance& balance = trimBalanceOf(settings, name);
+				balance.surroundTrim = readRange(entry, "surroundTrim", g_minTrim, g_maxTrim, entryWhere, warnings);
+				balance.heightTrim = readRange(entry, "heightTrim", g_minTrim, g_maxTrim, entryWhere, warnings);
+				balance.overheadBalance =
+					readRange(entry, "overheadBalance", g_minBalance, g_maxBalance, entryWhere, warnings);
+				balance.listenerBalance =
+					readRange(entry, "listenerBalance", g_minBalance, g_maxBalance, entryWhere, warnings);
+			}
+			return settings;
+		}
+
+		void setTrimBalance(AdmTrimDownmix& settings, const char* name, const Json& parameters)
+		{
+			AdmTrimBalance& balance = trimBalanceOf(settings, name);
+			const std::string item = std::string("downmixes.") + name;
+			if (parameters.contains("surroundTrim"))
+			{
+				const double value = parameters.at("surroundTrim").get<double>();
+				require(std::isfinite(value) && value >= g_minTrim && value <= g_maxTrim,
+					item + " surroundTrim must be from -12 to 0 dB");
+				balance.surroundTrim = value;
+			}
+			if (parameters.contains("heightTrim"))
+			{
+				const double value = parameters.at("heightTrim").get<double>();
+				require(std::isfinite(value) && value >= g_minTrim && value <= g_maxTrim,
+					item + " heightTrim must be from -12 to 0 dB");
+				balance.heightTrim = value;
+			}
+			if (parameters.contains("overheadBalance"))
+			{
+				const double value = parameters.at("overheadBalance").get<double>();
+				require(std::isfinite(value) && value >= g_minBalance && value <= g_maxBalance,
+					item + " overheadBalance must be from -1 to 1");
+				balance.overheadBalance = value;
+			}
+			if (parameters.contains("listenerBalance"))
+			{
+				const double value = parameters.at("listenerBalance").get<double>();
+				require(std::isfinite(value) && value >= g_minBalance && value <= g_maxBalance,
+					item + " listenerBalance must be from -1 to 1");
+				balance.listenerBalance = value;
+			}
+		}
+
 		Json resultOf(const Project& project)
 		{
 			return admStructureJson(project);
@@ -225,7 +404,8 @@ namespace gnubase::engine
 		for (const AdmObject& object : structure.objects)
 			objects.push_back({{"id", object.id}, {"bed", object.bed}, {"name", object.name}, {"track", object.track},
 				{"group", object.group}, {"objectId", object.objectId}});
-		return {{"objects", std::move(objects)}, {"groups", structure.groups}};
+		return {{"objects", std::move(objects)}, {"groups", structure.groups},
+			{"trimDownmix", trimDownmixJson(structure.trimDownmix)}};
 	}
 
 	Json admStructureJson(const Project& project)
@@ -246,6 +426,8 @@ namespace gnubase::engine
 				warnings->emplace_back("the ADM object structure was dropped: it is no object");
 			return structure;
 		}
+		if (json.contains("trimDownmix"))
+			structure.trimDownmix = trimDownmixFromJson(json.at("trimDownmix"), warnings);
 		if (json.contains("groups"))
 		{
 			structure.groups.clear();
@@ -423,11 +605,47 @@ namespace gnubase::engine
 				{{"id", integer}, {"bed", {{"type", "boolean"}}}, {"name", {{"type", "string"}}},
 					{"track", trackSchema}, {"group", {{"type", "string"}}}, {"objectId", objectIdSchema}}},
 			{"required", {"id", "bed", "name", "track", "group", "objectId"}}, {"additionalProperties", false}};
+		const Json trimBalanceSchema = {{"type", "object"},
+			{"properties",
+				{{"surroundTrim", {{"type", "number"}, {"minimum", g_minTrim}, {"maximum", g_maxTrim}}},
+					{"heightTrim", {{"type", "number"}, {"minimum", g_minTrim}, {"maximum", g_maxTrim}}},
+					{"overheadBalance", {{"type", "number"}, {"minimum", g_minBalance}, {"maximum", g_maxBalance}}},
+					{"listenerBalance", {{"type", "number"}, {"minimum", g_minBalance}, {"maximum", g_maxBalance}}}}},
+			{"required", {"surroundTrim", "heightTrim", "overheadBalance", "listenerBalance"}},
+			{"additionalProperties", false}};
+		Json trimBalanceChangeSchema = trimBalanceSchema;
+		trimBalanceChangeSchema.erase("required");
+		const Json downmixesSchema = {{"type", "object"},
+			{"properties",
+				{{"stereoDirect", trimBalanceSchema}, {"surround51Stereo", trimBalanceSchema},
+					{"surround512", trimBalanceSchema}, {"surround514", trimBalanceSchema},
+					{"surround71", trimBalanceSchema}}},
+			{"required", {"stereoDirect", "surround51Stereo", "surround512", "surround514", "surround71"}},
+			{"additionalProperties", false}};
+		const Json trimDownmixSchema = {{"type", "object"},
+			{"properties",
+				{{"automatic", {{"type", "boolean"}}}, {"stereoMode", {{"type", "string"}, {"enum", {"loro", "ltrt"}}}},
+					{"surround51Mode", {{"type", "string"}, {"enum", {"direct", "surround"}}}},
+					{"downmixes", downmixesSchema}}},
+			{"required", {"automatic", "stereoMode", "surround51Mode", "downmixes"}}, {"additionalProperties", false}};
+		const Json downmixesChangeSchema = {{"type", "object"},
+			{"properties",
+				{{"stereoDirect", trimBalanceChangeSchema}, {"surround51Stereo", trimBalanceChangeSchema},
+					{"surround512", trimBalanceChangeSchema}, {"surround514", trimBalanceChangeSchema},
+					{"surround71", trimBalanceChangeSchema}}},
+			{"additionalProperties", false}};
+		const Json trimDownmixChangeSchema = {{"type", "object"},
+			{"properties",
+				{{"automatic", {{"type", "boolean"}}}, {"stereoMode", {{"type", "string"}, {"enum", {"loro", "ltrt"}}}},
+					{"surround51Mode", {{"type", "string"}, {"enum", {"direct", "surround"}}}},
+					{"downmixes", downmixesChangeSchema}}},
+			{"additionalProperties", false}};
 		const Json resultSchema = {{"type", "object"},
 			{"properties",
 				{{"objects", {{"type", "array"}, {"items", objectSchema}}},
-					{"groups", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
-			{"required", {"objects", "groups"}}};
+					{"groups", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+					{"trimDownmix", trimDownmixSchema}}},
+			{"required", {"objects", "groups", "trimDownmix"}}};
 		const Json empty = {{"type", "object"}, {"additionalProperties", false}};
 
 		model.addEdit(engine,
@@ -436,7 +654,13 @@ namespace gnubase::engine
 				"objects in the order they were added, each with id (the item's id in the project), bed (true for the "
 				"bed), name, track (its source track, an audio, group or instrument track, or 0 for none), group (one "
 				"of groups, or empty for none) and objectId (the ID a renderer uses, from 1 to 128, unique in the "
-				"structure). groups are the object groups available, by default Dialog, Music, Effects and Narration.",
+				"structure). groups are the object groups available, by default Dialog, Music, Effects and Narration. "
+				"trimDownmix are the renderer's static trim and downmix settings (pp. 845-846, 850): automatic uses "
+				"the "
+				"renderer's default trim and balance values; downmixes holds the surroundTrim and heightTrim (dB from "
+				"-12 to 0) and overheadBalance and listenerBalance (from -1 to 1) of the stereoDirect, "
+				"surround51Stereo, surround512, surround514 and surround71 downmixes; stereoMode is the stereo "
+				"downmix mode (loro or ltrt) and surround51Mode the 5.1 downmix mode (direct or surround).",
 				empty, resultSchema, true},
 			"", [](Project& project, CommandContext&) { return admStructureJson(project); });
 
@@ -666,6 +890,49 @@ namespace gnubase::engine
 						std::find(project.adm.groups.begin(), project.adm.groups.end(), object.group) ==
 							project.adm.groups.end())
 						object.group.clear();
+				return finish(project, context, before);
+			});
+
+		model.addEdit(engine,
+			{"adm.setTrimDownmix", 1,
+				"Changes the ADM renderer's static trim and downmix settings (reference manual pp. 845-846, 850), "
+				"saved with the project and written to exported ADM files. automatic uses the renderer's default trim "
+				"and balance values. downmixes holds, for each of stereoDirect, surround51Stereo, surround512, "
+				"surround514 and surround71 (the Stereo Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1 downmixes), "
+				"surroundTrim and heightTrim (dB from -12 to 0, lowering the surround and height channels) and "
+				"overheadBalance and listenerBalance (from -1 to 1, the balance of the overhead and listener plane). "
+				"stereoMode is the rendering mode for stereo downmixes from 5.1 (loro or ltrt) and surround51Mode "
+				"that for downmixes to 5.1 (direct or surround). What isn't given stays. Emits adm.changed with the "
+				"structure.",
+				trimDownmixChangeSchema, resultSchema, false},
+			"Set ADM renderer trim and downmix",
+			[](Project& project, CommandContext& context)
+			{
+				const AdmStructure before = project.adm;
+				const Json& parameters = context.parameters();
+				AdmTrimDownmix& settings = project.adm.trimDownmix;
+				if (parameters.contains("automatic"))
+					settings.automatic = parameters.at("automatic").get<bool>();
+				if (parameters.contains("stereoMode"))
+				{
+					const std::string mode = parameters.at("stereoMode").get<std::string>();
+					require(mode == "loro" || mode == "ltrt", "stereoMode is loro or ltrt, not " + mode);
+					settings.stereoMode = mode;
+				}
+				if (parameters.contains("surround51Mode"))
+				{
+					const std::string mode = parameters.at("surround51Mode").get<std::string>();
+					require(
+						mode == "direct" || mode == "surround", "surround51Mode is direct or surround, not " + mode);
+					settings.surround51Mode = mode;
+				}
+				if (parameters.contains("downmixes"))
+				{
+					const Json& downmixes = parameters.at("downmixes");
+					for (const char* name : g_downmixNames)
+						if (downmixes.contains(name))
+							setTrimBalance(settings, name, downmixes.at(name));
+				}
 				return finish(project, context, before);
 			});
 	}

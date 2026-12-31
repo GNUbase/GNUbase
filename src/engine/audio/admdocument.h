@@ -40,11 +40,34 @@ namespace gnubase::engine::adm
 		double objectSize = 0.0; // %
 	};
 
+	// One downmix configuration's trim and balance of the renderer (reference manual pp. 845-846, 850).
+	struct TrimBalance
+	{
+		double surroundTrim = 0.0;
+		double heightTrim = 0.0;
+		double overheadBalance = 0.0;
+		double listenerBalance = 0.0;
+	};
+
+	// The renderer's static trim and downmix settings (reference manual pp. 845-846, 850).
+	struct RendererTrimDownmix
+	{
+		bool automatic = true;
+		TrimBalance stereoDirect;
+		TrimBalance surround51Stereo;
+		TrimBalance surround512;
+		TrimBalance surround514;
+		TrimBalance surround71;
+		std::string stereoMode = "loro";
+		std::string surround51Mode = "direct";
+	};
+
 	struct Scene
 	{
 		std::string programme;
 		Bed bed;
 		std::vector<Object> objects;
+		RendererTrimDownmix trimDownmix;
 		double sampleRate = 48000.0;
 		int bits = 24;
 		time::Samples frames = 0;
