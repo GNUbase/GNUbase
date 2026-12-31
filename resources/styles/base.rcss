@@ -431,16 +431,16 @@ scrollbarcorner
 tabset tabs
 {
 	display: flex;
-	height: 28dp;
-	padding: 2dp 4dp 0 4dp;
+	height: 32dp;
+	padding: 4dp 6dp;
 	box-sizing: border-box;
 }
 
 tabset tab
 {
 	display: block;
-	height: 26dp;
-	padding: 5dp 12dp 0 12dp;
+	height: 24dp;
+	padding: 4dp 12dp 0 12dp;
 	box-sizing: border-box;
 	margin-right: 2dp;
 }
@@ -553,7 +553,7 @@ tabset tab
 .dropdown-arrow { display: inline-block; width: 12dp; height: 8dp; }
 .knob, .knob-pointer { display: block; width: 40dp; height: 40dp; }
 .fader { display: block; width: 12dp; }
-.fader-cap { display: block; width: 22dp; height: 12dp; }
+.fader-cap { display: block; width: 24dp; height: 14dp; }
 .meter { display: block; width: 12dp; }
 .meter-fill { display: block; width: 12dp; }
 .meter-peak { display: block; width: 12dp; height: 4dp; }
@@ -647,15 +647,15 @@ fader .fader-travel
 	position: absolute;
 	left: 0;
 	right: 0;
-	top: 6dp;
-	bottom: 6dp;
+	top: 7dp;
+	bottom: 7dp;
 }
 
 fader .fader-cap
 {
 	position: absolute;
-	left: 1dp;
-	margin-top: -6dp;
+	left: 0;
+	margin-top: -7dp;
 }
 
 slider
@@ -2267,9 +2267,9 @@ meter .meter-peak
 .track-list .track-color
 {
 	position: absolute;
-	left: 0;
-	top: 0;
-	bottom: 0;
+	left: 2dp;
+	top: 4dp;
+	bottom: 6dp;
 	width: 4dp;
 }
 
@@ -2423,10 +2423,23 @@ meter .meter-peak
 {
 	width: 44dp;
 	padding: 0 2dp;
+	text-align: center;
+}
+
+/* Their names fill them, so they have no arrow (#3365). */
+.track-list .track-controls select.marker-menu selectarrow
+{
+	display: none;
+}
+
+.track-list .track-controls select.marker-menu selectvalue
+{
+	margin-right: 0;
+	padding: 1dp 0 0 0;
 }
 
 /* Lists of a few short words: as much of the word as there is room for, without an ellipsis in its place. */
-.track-list .track-controls select.marker-menu selectvalue, .track-list .track-controls select.midi-channel selectvalue,
+.track-list .track-controls select.midi-channel selectvalue,
 .track-list .track-controls select.signature-options selectvalue, .track-list .track-controls select.tempo-type selectvalue
 {
 	margin-right: 20dp;
@@ -2565,7 +2578,7 @@ meter .meter-peak
 .track-list .automation-toggle
 {
 	position: absolute;
-	left: 4dp; /* the row's padding, left of the name, which it is level with in the lowest rows */
+	left: 7dp; /* past the color strip, left of the name, which it is level with in the lowest rows */
 	min-width: 16dp; /* not an icon-only button's 24 dp */
 	width: 16dp;
 	height: 16dp;
@@ -3099,6 +3112,7 @@ splitter.column .splitter-grip-horizontal
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
+	padding: 0 6dp 6dp 6dp;
 }
 
 .docking .zone-column
@@ -3152,17 +3166,10 @@ splitter.column .splitter-grip-horizontal
 	height: 24dp;
 }
 
-/* A line sets a strip apart from the zones (#3163): on its lower side above them, on its upper side below them. */
+/* The zones are panels of their own, so strips need no line beside them, only room (#3163, #3365). */
 .docking .strip, .docking .toolbar
 {
 	box-sizing: border-box;
-	border-bottom-width: 1dp;
-}
-
-.docking .zones ~ .strip, .docking .zones ~ .toolbar
-{
-	border-top-width: 1dp;
-	border-bottom-width: 0;
 }
 
 /* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
@@ -3242,14 +3249,14 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
-	padding: 0 4dp 2dp 32dp;
+	padding: 4dp 6dp 4dp 36dp;
 }
 
 .docking [tabbar=bottom] > .zone-close
 {
 	position: absolute;
-	left: 4dp;
-	bottom: 2dp;
+	left: 6dp;
+	bottom: 4dp;
 	height: 24dp;
 	z-index: 1;
 }
@@ -3421,13 +3428,13 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	width: 100%;
-	margin-top: 4dp;
+	margin-top: 6dp;
 	text-align: left;
 }
 
 .section-body
 {
-	padding: 4dp 0;
+	padding: 6dp 3dp 6dp 6dp;
 }
 
 .inspector-buttons
@@ -3446,7 +3453,7 @@ splitter.column .splitter-grip-horizontal
 {
 	display: flex;
 	align-items: center;
-	margin-bottom: 2dp;
+	margin-bottom: 4dp;
 }
 
 /* The labels' column grows to 88 dp in every row that has the room, so that it is the same in all of them; a longer label

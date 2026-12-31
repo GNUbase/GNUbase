@@ -14,85 +14,87 @@ import sys
 from pathlib import Path
 
 
+# What every theme shares (#3365): sizes, radii, border widths and fonts. A theme is only a table of colors, so switching
+# it moves nothing; tests/theme_tests.cpp fails when two themes differ in anything else.
+RADII = {"small": 4, "control": 5, "panel": 8, "round": 999}
+BORDER_WIDTHS = {"hairline": 1, "control": 1, "focus": 2, "focusRing": 2}
+FONT_SIZES = {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20}
+TIME_DISPLAY_SIZES = [32, 48, 64, 96, 128]
+FONT_FAMILIES = {"ui": "Inter", "counter": "JetBrains Mono"}
+# Events in the event display, tinted in their colors (#1312): how opaque a body is, how strongly the theme's eventShade
+# tints an event's outline and waveform, how opaque the selected events' light is, and how far events and their
+# waveforms keep off their lanes' edges (<waveform> takes event-inset, inside the 2dp padding every theme keeps between
+# a waveform and its event's edges, resources/styles/base.rcss).
+EVENTS = {"fillOpacity": 0.45, "shade": .35, "selected": .16, "inset": "2dp"}
+
+# The colors of each theme. Besides the general ones, the materials the skins are made of:
+#   key, keyHover, keyPressed   a raised key's face, from its top to its bottom; keyLine its outline, keyEdge the light
+#                               along its top edge
+#   field, slot                 a sunken field for values and text, and a deeper slot for faders and meters
+#   knob, knobRim, knobRing     a knob's face, its rim and the track of its value ring
+#   cap, capLine                a fader cap's metal, from its top over its middle to its bottom, and its groove
+#   shadow                      what a raised part casts below itself, with its opacity as #rrggbbaa
+#   ink                         labels and marks on bright fills, such as a checked mute button
 THEMES = {
     "gnubase": {
-        "displayName": "GNUbase",
+        "displayName": "Kuhbeat",
         "colors": {
-            "background": "#090b18", "surface": "#101426", "surfaceRaised": "#171c32",
-            "border": "#303754", "text": "#f1f4ff", "textMuted": "#aeb7d0",
-            "accent": "#10dff2", "accent2": "#e12ad8", "danger": "#ff5270",
-            "warning": "#ffc44d", "success": "#39ddb2",
+            "background": "#080a16", "surface": "#12162a", "surfaceRaised": "#1c2240",
+            "border": "#2f375c", "text": "#eef1ff", "textMuted": "#98a2c4",
+            "accent": "#12dff0", "accent2": "#b45cff", "danger": "#ff4d6a",
+            "warning": "#ffc04a", "success": "#2fd99a",
+            "key": ["#2b325a", "#1f2546"], "keyHover": ["#384175", "#2a315c"], "keyPressed": ["#10142a", "#171c38"],
+            "keyLine": "#0c0f20", "keyEdge": "#4a5590", "field": "#0d1122", "slot": "#04050c",
+            "knob": ["#333b66", "#171b34"], "knobRim": "#525e99", "knobRing": "#363f69",
+            "cap": ["#f6f7fd", "#c3c8da", "#8b92ab"], "capLine": "#1d2136",
+            "shadow": "#02030a99", "ink": "#0a0c18", "eventShade": "#ffffff",
             "meterGradientStops": [
-                {"offset": 0, "color": "#10dff2"}, {"offset": 0.68, "color": "#10dff2"},
-                {"offset": 0.86, "color": "#9f5cff"}, {"offset": 1, "color": "#f02bd7"},
+                {"offset": 0, "color": "#12dff0"}, {"offset": 0.4, "color": "#4f9dff"},
+                {"offset": 0.72, "color": "#a557ff"}, {"offset": 1, "color": "#f02bd7"},
             ],
             "trackPalette": ["#e12ad8", "#10dff2", "#9b55f5", "#22d8ca", "#ffc44d", "#ff5b72", "#8248ef", "#4f8cff"],
         },
-        "radii": {"small": 3, "control": 5, "panel": 6, "round": 999},
-        "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
-        "timeDisplaySizes": [32, 48, 64, 96, 128],
-        "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
-        "glow": True,
-        # Flat widgets, as the mockup shows them (#1328): toolbar and transport buttons without frames until the mouse
-        # is over them or they are checked, tabs underlined, zones raised panels over the window's background, and
-        # frameless mute, solo and record buttons. The other themes keep framed widgets.
-        "flat": True,
-        # Events in the event display, tinted in their colors as the mockup shows (#1312): how opaque a body is, the
-        # shade laid over an event's color for its outline and waveform and over the accent for the outline of events
-        # without a color, how opaque the selected events' light is, and how far events and their waveforms keep off
-        # their lanes' edges (<waveform> takes event-inset, inside the 2dp padding every theme keeps between a waveform
-        # and its event's edges, resources/styles/base.rcss). None in the other themes: opaque events in their colors,
-        # outlined in the stroke color, selected ones painted over, at their lanes' full height, as before.
-        "events": {"fillOpacity": 0.45, "shade": ("#ffffff", .35), "selected": .16, "inset": "2dp"},
     },
     "dark": {
         "displayName": "Dark",
         "colors": {
-            "background": "#151617", "surface": "#1e2022", "surfaceRaised": "#292c2f",
-            "border": "#484c50", "text": "#f3f4f5", "textMuted": "#b7bbc0",
-            "accent": "#5ea7b3", "accent2": "#7896bd", "danger": "#d76a73",
-            "warning": "#cda85f", "success": "#67ad8b",
+            "background": "#101113", "surface": "#1b1c1f", "surfaceRaised": "#292b2f",
+            "border": "#3f4247", "text": "#eceef0", "textMuted": "#a0a5ab",
+            "accent": "#35b8c9", "accent2": "#a07be0", "danger": "#e8596b",
+            "warning": "#e3b04b", "success": "#4cbf8b",
+            "key": ["#3a3d42", "#2c2e32"], "keyHover": ["#484c52", "#383b40"], "keyPressed": ["#141517", "#1c1d20"],
+            "keyLine": "#141517", "keyEdge": "#5b6067", "field": "#141517", "slot": "#08090a",
+            "knob": ["#42454b", "#202225"], "knobRim": "#666b73", "knobRing": "#474b51",
+            "cap": ["#f2f3f4", "#bfc2c6", "#878b91"], "capLine": "#222427",
+            "shadow": "#00000080", "ink": "#101113", "eventShade": "#ffffff",
             "meterGradientStops": [
-                {"offset": 0, "color": "#5ea7b3"}, {"offset": 0.72, "color": "#72b399"},
-                {"offset": 0.9, "color": "#cda85f"}, {"offset": 1, "color": "#d76a73"},
+                {"offset": 0, "color": "#2fc3a4"}, {"offset": 0.4, "color": "#35a9c9"},
+                {"offset": 0.72, "color": "#7f8fe0"}, {"offset": 1, "color": "#b57be0"},
             ],
-            "trackPalette": ["#a76f9e", "#5ea7b3", "#8174ad", "#63a99e", "#c0a15e", "#c66f76", "#7865aa", "#6689ae"],
+            "trackPalette": ["#c95fb8", "#35b8c9", "#8f76d8", "#45b3a4", "#d9ab52", "#db6c78", "#7a68c4", "#5f93d1"],
         },
-        "radii": {"small": 3, "control": 4, "panel": 5, "round": 999},
-        "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
-        "timeDisplaySizes": [32, 48, 64, 96, 128],
-        "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
-        "glow": False,
-        "flat": False,
-        "events": None,
     },
     "light": {
         "displayName": "Light",
         "colors": {
-            "background": "#eef1f5", "surface": "#ffffff", "surfaceRaised": "#f7f9fc",
-            "border": "#b9c1cc", "text": "#17202d", "textMuted": "#566273",
-            "accent": "#0969da", "accent2": "#6554c0", "danger": "#c92d42",
-            "warning": "#9a6500", "success": "#157f5b",
+            "background": "#ccd2db", "surface": "#eceff4", "surfaceRaised": "#fafbfd",
+            "border": "#b6bfcc", "text": "#1b2130", "textMuted": "#535d70",
+            "accent": "#077a92", "accent2": "#8a35c4", "danger": "#c92d42",
+            "warning": "#946000", "success": "#137a56",
+            "key": ["#ffffff", "#f0f2f6"], "keyHover": ["#ffffff", "#ffffff"], "keyPressed": ["#d3d9e2", "#dfe4eb"],
+            "keyLine": "#c0c7d2", "keyEdge": "#ffffff", "field": "#ffffff", "slot": "#c3cad5",
+            "knob": ["#ffffff", "#dce1e8"], "knobRim": "#a9b2c0", "knobRing": "#c0c7d2",
+            "cap": ["#ffffff", "#f1f3f6", "#c9d0da"], "capLine": "#434c5e",
+            "shadow": "#3c465a4c", "ink": "#ffffff", "eventShade": "#000000",
             "meterGradientStops": [
-                {"offset": 0, "color": "#0b84c6"}, {"offset": 0.72, "color": "#18a078"},
-                {"offset": 0.9, "color": "#d58a00"}, {"offset": 1, "color": "#d12f48"},
+                {"offset": 0, "color": "#079fbe"}, {"offset": 0.4, "color": "#2f7fe0"},
+                {"offset": 0.72, "color": "#8a4be0"}, {"offset": 1, "color": "#d120b4"},
             ],
-            "trackPalette": ["#bb2d8f", "#087fa4", "#6f42c1", "#008f83", "#a86f00", "#c83d52", "#7048c8", "#276fd3"],
+            "trackPalette": ["#d42bb0", "#0a9fbd", "#7d45d6", "#0a9c8c", "#d08a00", "#dd4257", "#6a48d0", "#2f7be0"],
         },
-        "radii": {"small": 3, "control": 5, "panel": 6, "round": 999},
-        "borderWidths": {"hairline": 1, "control": 1, "focus": 2, "focusRing": 1},
-        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
-        "timeDisplaySizes": [32, 48, 64, 96, 128],
-        "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
-        "glow": False,
-        "flat": False,
-        "events": None,
     },
-    # Black, white and bright colors that meet WCAG's enhanced contrast (7:1) for text, white borders around every
-    # control and a thicker focus ring (docs/features/accessibility.md). Checked toggles keep their bright colors, and
-    # their labels and the check box's marks are black on them (brightFills).
+    # Black, white and bright colors that meet WCAG's enhanced contrast (7:1) for text, and white borders around every
+    # control (docs/features/accessibility.md). Its shapes are the other themes'.
     "high-contrast": {
         "displayName": "High Contrast",
         "colors": {
@@ -100,21 +102,17 @@ THEMES = {
             "border": "#ffffff", "text": "#ffffff", "textMuted": "#c8c8c8",
             "accent": "#ffff00", "accent2": "#00ffff", "danger": "#ff8c8c",
             "warning": "#ffb000", "success": "#40ff80",
+            "key": ["#0d0d0d", "#0d0d0d"], "keyHover": ["#333300", "#333300"], "keyPressed": ["#000000", "#000000"],
+            "keyLine": "#ffffff", "keyEdge": "#0d0d0d", "field": "#000000", "slot": "#000000",
+            "knob": ["#0d0d0d", "#0d0d0d"], "knobRim": "#ffffff", "knobRing": "#c8c8c8",
+            "cap": ["#ffffff", "#ffffff", "#ffffff"], "capLine": "#000000",
+            "shadow": "#00000000", "ink": "#000000", "eventShade": "#ffffff",
             "meterGradientStops": [
-                {"offset": 0, "color": "#40ff80"}, {"offset": 0.72, "color": "#40ff80"},
-                {"offset": 0.9, "color": "#ffff00"}, {"offset": 1, "color": "#ff8c8c"},
+                {"offset": 0, "color": "#40ff80"}, {"offset": 0.4, "color": "#40ff80"},
+                {"offset": 0.72, "color": "#ffff00"}, {"offset": 1, "color": "#ff8c8c"},
             ],
             "trackPalette": ["#ff80ff", "#00ffff", "#c0a0ff", "#40ffd0", "#ffd040", "#ff8c8c", "#a0a0ff", "#80c0ff"],
         },
-        "radii": {"small": 2, "control": 3, "panel": 3, "round": 999},
-        "borderWidths": {"hairline": 1, "control": 1, "focus": 3, "focusRing": 2},
-        "fontSizes": {"micro": 8, "tiny": 9, "extraSmall": 10, "small": 11, "body": 13, "label": 12, "title": 15, "display": 20},
-        "timeDisplaySizes": [32, 48, 64, 96, 128],
-        "fontFamilies": {"ui": "Inter", "counter": "JetBrains Mono"},
-        "glow": False,
-        "flat": False,
-        "brightFills": True,
-        "events": None,
     },
 }
 
@@ -123,23 +121,20 @@ THEMES = {
 FOCUSABLE = ("button", "listview", "valuefield", "input.checkbox", "input.radio")
 
 NINE_NAMES = [
-    "dialog", "dialog-titlebar", "panel", "panel-header", "toolbar", "display", "tooltip", "focus-ring",
+    "dialog", "dialog-titlebar", "panel", "panel-header", "display", "tooltip", "focus-ring",
     "button-normal", "button-hover", "button-pressed", "button-disabled", "button-checked",
     "button-primary-normal", "button-primary-hover", "button-primary-pressed",
     "toggle-off", "toggle-hover", "toggle-on", "toggle-mute", "toggle-solo", "toggle-record", "toggle-monitor",
     "field-normal", "field-focus", "field-disabled", "dropdown-normal", "dropdown-hover", "dropdown-open",
     "dropdown-button-normal", "dropdown-button-hover", "dropdown-button-pressed", "dropdown-button-disabled",
     "disclosure-open", "disclosure-closed",
-    "menu", "menu-item-hover", "menu-separator", "list", "list-item-hover", "list-item-selected",
-    "tabbar", "tab-normal", "tab-hover", "tab-active", "tab-active-bottom",
+    "strip", "strip-selected", "menu", "menu-item-hover", "menu-separator", "list", "list-item-hover", "list-item-selected",
+    "tab-hover", "tab-active", "tab-active-bottom",
     "scrollbar-track-vertical", "scrollbar-track-horizontal", "scrollbar-thumb-vertical", "scrollbar-thumb-horizontal",
     "scrollbar-thumb-vertical-hover", "scrollbar-thumb-horizontal-hover", "slider-track", "slider-fill",
-    "fader-track", "meter-background", "track-row-selected", "track-row-folder",
+    "fader-track", "meter-background", "track-row-normal", "track-row-hover", "track-row-selected", "track-row-folder",
     "track-row-selected-hover", "track-row-folder-hover",
 ]
-
-# Skins only the flat look uses: every theme has them, and the framed themes' manifests mark them "unused".
-FLAT_ONLY = {"track-row-selected", "track-row-folder", "track-row-selected-hover", "track-row-folder-hover"}
 
 FIXED_NAMES = [
     "dropdown-arrow", "checkbox-off", "checkbox-on", "checkbox-mixed", "radio-off", "radio-on",
@@ -149,15 +144,15 @@ FIXED_NAMES = [
 
 SIZES = {
     "dialog": (32, 32), "dialog-titlebar": (32, 24), "panel": (24, 24), "panel-header": (24, 20),
-    "toolbar": (24, 24), "display": (24, 24), "tooltip": (24, 24), "focus-ring": (20, 20),
+    "display": (24, 24), "tooltip": (24, 24), "focus-ring": (20, 20),
     "button": (24, 24), "toggle": (20, 20), "field": (24, 24), "dropdown": (24, 24), "dropdown-button": (40, 24), "disclosure": (40, 24),
-    "menu": (24, 24), "menu-item": (24, 20), "menu-separator": (16, 8), "list": (24, 24),
-    "list-item": (24, 20), "tabbar": (24, 24), "tab": (24, 24), "scrollbar-track-vertical": (10, 24),
+    "menu": (24, 24), "menu-item": (24, 20), "menu-separator": (16, 8), "list": (24, 24), "strip": (24, 24),
+    "list-item": (24, 20), "tab": (24, 24), "scrollbar-track-vertical": (10, 24),
     "scrollbar-track-horizontal": (24, 10), "scrollbar-thumb-vertical": (10, 24),
     "scrollbar-thumb-horizontal": (24, 10), "slider-track": (24, 8), "slider-fill": (24, 8),
     "fader-track": (12, 32), "meter-background": (12, 32), "track-row": (24, 20),
     "dropdown-arrow": (12, 8), "checkbox": (18, 18), "radio": (18, 18), "slider-thumb": (16, 16),
-    "fader-cap": (22, 12), "knob-base": (40, 40), "knob-pointer": (40, 40), "meter-fill": (12, 96),
+    "fader-cap": (24, 14), "knob-base": (40, 40), "knob-pointer": (40, 40), "meter-fill": (12, 96),
     "meter-peak": (12, 4), "splitter-grip-vertical": (8, 24), "splitter-grip-horizontal": (24, 8),
 }
 
@@ -179,19 +174,21 @@ def mix(a: str, b: str, amount: float) -> str:
     return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(av, bv))
 
 
-def toggle_fill(theme: dict, kind: str) -> str:
-    """A checked toggle's fill: its kind's color (accent2 for toggles of no kind, such as section switches), darkened
-    toward the background unless the theme keeps bright fills."""
+def toggle_color(theme: dict, kind: str) -> str:
+    """The color a toggle of a kind shows while it is on. Toggles of no kind, such as section switches, are only
+    tinted (skin toggle-on), so that mute, solo, record and monitor stand out (#3365)."""
     c = theme["colors"]
-    color = {"on": c["accent2"], "mute": c["warning"], "solo": c["accent"], "record": c["danger"],
-             "monitor": c["success"]}[kind]
-    return color if theme.get("brightFills") else mix(color, c["background"], .10 if theme["glow"] else .24)
+    return {"on": mix(c["surfaceRaised"], c["accent"], .3), "mute": c["warning"], "solo": c["accent"],
+            "record": c["danger"], "monitor": c["success"]}[kind]
 
 
-def on_fill(theme: dict, fill: str, default: str) -> str:
-    """The color of a label or mark on a fill: the background's on a bright fill in a theme with bright fills, which
-    keeps WCAG's enhanced contrast (tests/theme_tests.cpp), else the default."""
-    return theme["colors"]["background"] if theme.get("brightFills") and luminance(fill) > 0.4 else default
+def on_fill(theme: dict, fill: str) -> str:
+    """The color of a label or mark on a fill: the theme's ink or its text, whichever stands out more."""
+    c = theme["colors"]
+    def contrast(color: str) -> float:
+        a, b = sorted((luminance(color), luminance(fill)), reverse=True)
+        return (a + .05) / (b + .05)
+    return max((c["ink"], c["text"]), key=contrast)
 
 
 def svg_doc(w: int, h: int, body: str) -> str:
@@ -200,242 +197,251 @@ def svg_doc(w: int, h: int, body: str) -> str:
             f"{body}\n</svg>\n")
 
 
-def rect(w, h, fill, stroke, radius=4, sw=1, opacity=None, inset=.5):
-    op = f' opacity="{opacity}"' if opacity is not None else ""
-    return (f'<rect x="{inset}" y="{inset}" width="{w-2*inset}" height="{h-2*inset}" '
-            f'rx="{radius}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{op}/>')
+def gradient(name: str, colors: list, x2: float = 0, y2: float = 1) -> str:
+    """A linear gradient over its shape, by default from top to bottom, with the colors evenly spread."""
+    stops = "".join(f'<stop offset="{100 * i / (len(colors) - 1):g}%" stop-color="{color}"/>'
+                    for i, color in enumerate(colors))
+    return f'<defs><linearGradient id="{name}" x1="0" y1="0" x2="{x2:g}" y2="{y2:g}">{stops}</linearGradient></defs>'
 
 
-def glow_rect(w, h, color, radius=5):
-    return (f'<rect x="1.5" y="1.5" width="{w-3}" height="{h-3}" rx="{radius}" fill="none" '
-            f'stroke="{color}" stroke-width="3" opacity=".12"/>'
-            f'<rect x="2.5" y="2.5" width="{w-5}" height="{h-5}" rx="{max(1,radius-1)}" fill="none" '
-            f'stroke="{color}" stroke-width="1" opacity=".32"/>')
+def box(x: float, y: float, w: float, h: float, r: float, fill: str, stroke: str = "none", more: str = "") -> str:
+    return (f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="{r:g}" fill="{fill}" stroke="{stroke}"'
+            f"{more}/>")
+
+
+def shadow(theme: dict) -> str:
+    """The shadow color's attributes: SVG gives a color's opacity as an attribute of its own."""
+    color = theme["colors"]["shadow"]
+    return f'fill="{color[:7]}" fill-opacity="{int(color[7:], 16) / 255:.2f}"'
+
+
+def raised(theme: dict, w: int, h: int, r: float, face: list, line: str, edge: str) -> str:
+    """A part that stands out of its panel: its shadow below it, its face, lit from above, and the light along its top
+    edge. The shadow lies inside the skin's box, so it needs no room around the widget and no extra render pass."""
+    c = theme["colors"]
+    return (gradient("face", face) +
+            f'<rect x="0.5" y="1.5" width="{w - 1}" height="{h - 2}" rx="{r}" {shadow(theme)}/>' +
+            box(.5, .5, w - 1, h - 2, r, "url(#face)", line, ' id="face-box"') +
+            f'<line x1="{r + .5:g}" y1="1.5" x2="{w - r - .5:g}" y2="1.5" stroke="{edge}" stroke-opacity="0.8"/>')
+
+
+def lit(theme: dict, w: int, h: int, r: float, color: str) -> str:
+    """A key that is on: filled with a color, as if lit from inside."""
+    c = theme["colors"]
+    return (f'<rect x="0.5" y="1.5" width="{w - 1}" height="{h - 2}" rx="{r}" {shadow(theme)}/>' +
+            box(.5, .5, w - 1, h - 2, r, color, mix(color, c["ink"], .2), ' id="fill"') +
+            f'<line x1="{r + .5:g}" y1="1.5" x2="{w - r - .5:g}" y2="1.5" stroke="{mix(color, "#ffffff", .45)}" '
+            'stroke-opacity="0.8"/>')
+
+
+def chevron(points: str, color: str) -> str:
+    return (f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" '
+            'stroke-linejoin="round"/>')
 
 
 def nine_svg(name: str, theme: dict) -> tuple[int, int, str, dict]:
+    """A 9-slice skin: its size, the SVG and how far its corners reach, which don't stretch."""
     c = theme["colors"]
-    key = key_for(name)
-    w, h = SIZES[key]
-    r = theme["radii"]["control"]
-    bg, border = c["surfaceRaised"], c["border"]
-    accent = c["accent"]
-    inset = 6 if min(w, h) >= 20 else 3
-    extra = ""
+    w, h = SIZES[key_for(name)]
+    r = RADII["control"]
+    accent, state = c["accent"], name.split("-")[-1]
+    inset = {"left": 6, "top": 6, "right": 6, "bottom": 6}
+    dim = mix(c["textMuted"], c["surface"], .45)
 
-    if name == "dialog": bg = c["surface"]
+    def keyed(state: str, r: float = r) -> str:
+        """A key in a state."""
+        if state == "hover": return raised(theme, w, h, r, c["keyHover"], mix(c["keyLine"], accent, .25), c["keyEdge"])
+        if state == "pressed": return gradient("face", c["keyPressed"]) + box(
+            .5, .5, w - 1, h - 1, r, "url(#face)", mix(c["keyLine"], accent, .5), ' id="face-box"')
+        if state == "disabled": return box(.5, .5, w - 1, h - 1, r, mix(c["surface"], c["surfaceRaised"], .4),
+                                           mix(c["keyLine"], c["surface"], .6), ' id="face-box"')
+        return raised(theme, w, h, r, c["key"], c["keyLine"], c["keyEdge"])
+
+    def sunken(stroke: str) -> str:
+        return box(.5, .5, w - 1, h - 1, r, c["field"], stroke, ' id="face-box"')
+
+    if name in ("panel", "list", "dialog"):
+        r = RADII["panel"] if name != "list" else r
+        fill = c["surface"] if name != "list" else mix(c["surface"], c["field"], .5)
+        body = box(.5, .5, w - 1, h - 1, r, fill, mix(c["surface"], c["border"], .8))
+        if name != "list":
+            body += (f'<line x1="{r}" y1="1.5" x2="{w - r}" y2="1.5" stroke="{c["keyEdge"]}" stroke-opacity="0.35"/>')
+            inset = dict.fromkeys(inset, 9)
+    elif name in ("strip", "strip-selected"):
+        # A mixer channel strip: a plate, 1 dp off the ones beside it
+        r = RADII["control"]
+        selected = state == "selected"
+        face = mix(c["surface"], c["accent2"], .2) if selected else mix(c["surface"], c["surfaceRaised"], .75)
+        body = (box(1.5, .5, w - 3, h - 1, r, face,
+                    mix(c["accent2"], c["surface"], .15) if selected else mix(face, c["border"], .45)) +
+                f'<line x1="{r + 1.5:g}" y1="1.5" x2="{w - r - 1.5:g}" y2="1.5" stroke="{c["keyEdge"]}" '
+                'stroke-opacity="0.35"/>')
+        inset = {"left": 7, "top": 6, "right": 7, "bottom": 6}
     elif name == "dialog-titlebar":
-        bg = mix(c["surfaceRaised"], c["accent2"], .10); r = theme["radii"]["panel"]
-        extra = f'<line x1="1" y1="{h-1.5}" x2="{w-1}" y2="{h-1.5}" stroke="{c["accent2"]}" opacity=".5"/>'
-    elif name in ("panel", "list", "menu"):
-        bg = c["surface"]
-    elif name in ("panel-header", "toolbar", "tabbar"):
-        bg = mix(c["surface"], c["surfaceRaised"], .55)
-    elif name == "display":
-        bg = mix(c["background"], "#000000", .20); border = mix(c["border"], c["accent"], .20)
-        if theme["flat"]:  # a raised field, lighter than its panel, without the accent line
-            bg = mix(c["surfaceRaised"], c["border"], .55); border = mix(c["border"], c["surfaceRaised"], .2)
-        else: extra = f'<line x1="5" y1="{h-4.5}" x2="{w-5}" y2="{h-4.5}" stroke="{c["accent"]}" opacity=".35"/>'
-    elif name == "tooltip":
-        bg = mix(c["surfaceRaised"], c["background"], .25); border = mix(c["border"], c["textMuted"], .25)
+        r = RADII["panel"]
+        body = (gradient("face", [c["surfaceRaised"], mix(c["surfaceRaised"], c["surface"], .6)]) +
+                f'<path d="M.5 {h} V{r + .5:g} A{r} {r} 0 0 1 {r + .5:g} .5 H{w - r - .5:g} '
+                f'A{r} {r} 0 0 1 {w - .5:g} {r + .5:g} V{h} Z" fill="url(#face)"/>'
+                f'<line x1="0" y1="{h - .5:g}" x2="{w}" y2="{h - .5:g}" stroke="{c["border"]}"/>')
+        inset = {"left": 9, "top": 9, "right": 9, "bottom": 2}
+    elif name == "panel-header":
+        body = raised(theme, w, h, r, [c["surfaceRaised"], mix(c["surfaceRaised"], c["surface"], .5)],
+                      mix(c["surfaceRaised"], c["border"], .3), c["keyEdge"])
+    elif name in ("menu", "tooltip"):
+        body = box(.5, .5, w - 1, h - 1, r, mix(c["surface"], c["surfaceRaised"], .7), c["border"])
     elif name == "focus-ring":
         # Drawn over the widget's skin: the accent ring, and inside it a line in the background color, which shows on
         # skins filled with the accent, such as primary buttons and checked check boxes.
-        ring = theme["borderWidths"]["focusRing"]
-        body = (rect(w, h, "none", accent, r, ring, None, ring / 2) +
-                rect(w, h, "none", c["background"], max(1, r - ring), 1, None, ring + .5))
-        if theme["glow"]: body += glow_rect(w, h, accent, r)
-        return w, h, svg_doc(w, h, body), {"left": inset, "top": inset, "right": inset, "bottom": inset}
+        ring = BORDER_WIDTHS["focusRing"]
+        body = (box(ring / 2, ring / 2, w - ring, h - ring, r, "none", accent, f' stroke-width="{ring}"') +
+                box(ring + .5, ring + .5, w - 2 * ring - 1, h - 2 * ring - 1, r - ring, "none", c["background"]))
     elif name.startswith("button-primary"):
-        if name.endswith("normal"): bg = accent
-        elif name.endswith("hover"): bg = mix(accent, "#ffffff", .16)
-        else: bg = mix(accent, "#000000", .24)
-        border = mix(accent, "#ffffff", .22)
-        extra = glow_rect(w, h, accent, r) if theme["glow"] and not name.endswith("pressed") else ""
+        body = lit(theme, w, h, r, {"normal": accent, "hover": mix(accent, "#ffffff", .2),
+                                    "pressed": mix(accent, c["ink"], .2)}[state])
+    elif name == "button-checked":
+        body = lit(theme, w, h, r, toggle_color(theme, "on"))
     elif name.startswith("button-"):
-        state = name.removeprefix("button-")
-        if state == "hover": bg = mix(bg, accent, .13); border = mix(border, accent, .45)
-        elif state == "pressed": bg = mix(c["background"], accent, .12); border = accent
-        elif state == "disabled": bg = mix(c["surface"], c["background"], .25); border = mix(border, bg, .45)
-        elif state == "checked":
-            bg = mix(bg, c["accent2"], .22); border = c["accent2"]
-            extra = glow_rect(w, h, c["accent2"], r) if theme["glow"] else ""
+        body = keyed(state)
+    elif name in ("toggle-off", "toggle-hover"):
+        # Off, a toggle is a quiet key, hardly raised, so that rows of them don't compete with the names beside them
+        quiet = mix(c["surfaceRaised"], c["key"][0], .35 if state == "off" else 1)
+        body = box(.5, .5, w - 1, h - 1, RADII["small"], quiet, mix(quiet, c["keyLine"], .35), ' id="fill"')
     elif name.startswith("toggle-"):
-        state = name.removeprefix("toggle-"); r = 3
-        colors = {"on": c["accent2"], "mute": c["warning"], "solo": c["accent"], "record": c["danger"],
-                  "monitor": c["success"]}
-        if theme["flat"] and state in ("off", "hover"):
-            bg = mix(c["surfaceRaised"], c["border"], .7 if state == "off" else 1); border = "none"
-        elif state == "hover": bg = mix(bg, accent, .14); border = mix(border, accent, .5)
-        elif state in colors:
-            bg = toggle_fill(theme, state); border = colors[state]
-            extra = glow_rect(w, h, colors[state], r) if theme["glow"] else ""
-    elif name.startswith(("disclosure-", "dropdown-button-")) and not theme["flat"]:
-        # Framed themes draw no arrows on buttons: their drop-down and section header buttons are the plain button,
-        # in each state (flat_rules)
-        state = name.split("-")[-1]
-        return nine_svg("button-" + (state if state in ("hover", "pressed", "disabled") else "normal"), theme)
+        body = lit(theme, w, h, RADII["small"], toggle_color(theme, state))
     elif name.startswith("disclosure-"):
         # A section header's arrow in the left slice, which doesn't stretch, pointing down while the section is open;
         # nothing else, so the header's background shows
         y = h / 2
-        points = f"7,{y-2} 11,{y+2} 15,{y-2}" if name.endswith("open") else f"9,{y-4} 13,{y} 9,{y+4}"
-        arrow = (f'<polyline points="{points}" fill="none" stroke="{c["textMuted"]}" stroke-width="1.5" '
-                 'stroke-linecap="round" stroke-linejoin="round"/>')
-        return w, h, svg_doc(w, h, arrow), {"left": 20, "top": 6, "right": 6, "bottom": 6}
+        body = chevron(f"7,{y - 2:g} 11,{y + 2:g} 15,{y - 2:g}" if state == "open" else
+                       f"9,{y - 4:g} 13,{y:g} 9,{y + 4:g}", c["textMuted"])
+        inset["left"] = 20
     elif name.startswith("dropdown-button-"):
-        # A menu button that shows a value: a field with the arrow in its right slice, which doesn't stretch across
-        # (#1328); pressed a step toward the accent, disabled dimmed as a disabled field (#1342)
-        bg = mix(c["surface"], c["surfaceRaised"], .7)
-        stroke = c["textMuted"]
-        if name.endswith("hover"): border = mix(border, accent, .55)
-        elif name.endswith("pressed"): bg = mix(c["background"], accent, .24); border = mix(border, accent, .75)
-        elif name.endswith("disabled"):
-            bg = mix(c["surface"], c["background"], .35); border = mix(border, bg, .45)
-            stroke = mix(c["textMuted"], c["surface"], .45)
-        y = h / 2
-        arrow = (f'<polyline points="{w-15},{y-2} {w-11},{y+2} {w-7},{y-2}" fill="none" stroke="{stroke}" '
-                 'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>')
-        return w, h, svg_doc(w, h, rect(w, h, bg, border, r, 1, None, .5) + arrow), {"left": 6, "top": 6, "right": 20, "bottom": 6}
-    elif name.startswith("field-") or name.startswith("dropdown-"):
-        state = name.split("-")[-1]
-        bg = mix(c["surface"], c["surfaceRaised"], .7) if theme["flat"] else mix(c["background"], c["surface"], .28)
-        if state in ("focus", "open"): border = accent; extra = glow_rect(w, h, accent, r) if theme["glow"] else ""
-        elif state == "hover": border = mix(border, accent, .55)
-        elif state == "disabled": bg = mix(c["surface"], c["background"], .35); border = mix(border, bg, .45)
-    elif name == "menu-item-hover" or name == "list-item-hover" or name == "tab-hover":
-        bg = mix(c["surfaceRaised"], accent, .12); border = "none"; r = 2
+        # A menu button that shows a value: a key with the arrow in its right slice, which doesn't stretch (#1328)
+        y = h / 2 - .5
+        body = keyed(state) + chevron(f"{w - 15},{y - 2:g} {w - 11},{y + 2:g} {w - 7},{y - 2:g}",
+                                      dim if state == "disabled" else c["textMuted"])
+        inset["right"] = 20
+    elif name.startswith("dropdown-"):
+        body = keyed(state) if state != "open" else raised(theme, w, h, r, c["key"], accent, c["keyEdge"])
+    elif name in ("display", "field-normal"):
+        body = sunken(mix(c["field"], c["border"], .6))
+    elif name == "field-focus":
+        body = sunken(accent)
+    elif name == "field-disabled":
+        body = box(.5, .5, w - 1, h - 1, r, mix(c["surface"], c["field"], .3), mix(c["surface"], c["border"], .4))
+    elif name in ("menu-item-hover", "list-item-hover", "tab-hover"):
+        body = box(0, 0, w, h, RADII["small"], mix(c["surfaceRaised"], accent, .16))
     elif name == "menu-separator":
-        bg = "none"; border = "none"; r = 0; inset = 2
-        extra = f'<line x1="2" y1="{h/2+.5}" x2="{w-2}" y2="{h/2+.5}" stroke="{c["border"]}"/>'
-    elif name == "list-item-selected" and theme["flat"]:
-        # The mockup's selection: a tint of the second accent, outlined in it
-        bg = mix(c["surfaceRaised"], c["accent2"], .2); border = mix(c["accent2"], c["text"], .1); r = 3
+        body = f'<line x1="2" y1="{h / 2 + .5:g}" x2="{w - 2}" y2="{h / 2 + .5:g}" stroke="{c["border"]}"/>'
+        inset = dict.fromkeys(inset, 2)
     elif name == "list-item-selected":
-        bg = mix(c["surfaceRaised"], accent, .25); border = accent; r = 2
-        extra = f'<rect x=".5" y="2" width="2" height="{h-4}" rx="1" fill="{accent}"/>'
-        if theme["glow"]: extra += glow_rect(w, h, accent, 2)
-    elif name == "tab-active":
-        bg = c["surfaceRaised"]; border = c["border"]
-        extra = f'<rect x="2" y="{h-3}" width="{w-4}" height="2" rx="1" fill="{accent}"/>'
-        if theme["glow"]: extra += f'<rect x="4" y="{h-4}" width="{w-8}" height="3" fill="{accent}" opacity=".16"/>'
-    elif name == "tab-active-bottom":
-        # The active tab of a tab bar below its panels (tabbar="bottom"): its marker at the top, the side next to them
-        bg = c["surfaceRaised"]; border = c["border"]
-        extra = f'<rect x="2" y="1" width="{w-4}" height="2" rx="1" fill="{accent}"/>'
-        if theme["glow"]: extra += f'<rect x="4" y="1" width="{w-8}" height="3" fill="{accent}" opacity=".16"/>'
-    elif name == "tab-normal":
-        bg = mix(c["surface"], c["surfaceRaised"], .4); border = "none"
+        body = box(.5, .5, w - 1, h - 1, r, mix(c["surface"], c["accent2"], .26), mix(c["accent2"], c["surface"], .15))
+    elif name in ("tab-active", "tab-active-bottom"):
+        # The active tab as a key with a line in the accent, at the side next to its panel
+        line = h - 3 if state == "active" else 0
+        body = raised(theme, w, h, r, c["key"], c["keyLine"], c["keyEdge"]) + box(3, line, w - 6, 2, 1, accent)
     elif name.startswith("scrollbar-track"):
-        bg = mix(c["background"], c["surface"], .35); border = mix(c["border"], bg, .6); r = min(w,h)/2
+        body = box(0, 0, w, h, min(w, h) / 2, mix(c["surface"], c["slot"], .35))
+        inset = dict.fromkeys(inset, 5)
+        inset.update({"left": 4, "right": 4} if w < h else {"top": 4, "bottom": 4})
     elif name.startswith("scrollbar-thumb"):
-        hover = name.endswith("hover"); bg = mix(c["border"], accent, .42 if hover else .12); border = "none"; r = min(w,h)/2; inset = 2
-    elif name == "slider-track":
-        bg = mix(c["background"], c["border"], .30); border = c["border"]; r = 4; inset = 1
-    elif name == "slider-fill":
-        bg = accent; border = mix(accent, "#ffffff", .12); r = 4; inset = 1
-        if theme["glow"]: extra = glow_rect(w, h, accent, 4)
-    elif name == "fader-track" and theme["flat"]:
-        # A thin slot down the middle, no box around it; its round ends in the corners, which don't stretch (#1342)
-        bg = "none"; border = "none"; r = 0
-        extra = f'<rect x="{w/2-2}" y="2" width="4" height="{h-4}" rx="2" fill="{mix(c["background"], "#000000", .3)}"/>'
-        main = f'<rect x="0" y="0" width="{w}" height="{h}" rx="{r}" fill="{bg}"/>'
-        return w, h, svg_doc(w, h, main + extra), {"left": 2, "top": 4, "right": 2, "bottom": 4}
+        body = box(2, 2, w - 4, h - 4, min(w, h) / 2 - 2, mix(c["border"], c["textMuted"], .8 if state == "hover" else .3))
+        inset.update({"left": 4, "right": 4} if w < h else {"top": 4, "bottom": 4})
+    elif name in ("slider-track", "slider-fill"):
+        fill = c["slot"] if name == "slider-track" else accent
+        body = box(0, 2, w, h - 4, 2, fill)
+        inset = {"left": 3, "top": 3, "right": 3, "bottom": 3}
     elif name == "fader-track":
-        bg = mix(c["background"], "#000000", .12); border = c["border"]; r = 4; inset = 2
-        extra = f'<line x1="{w/2+.5}" y1="4" x2="{w/2+.5}" y2="{h-4}" stroke="{mix(c["border"], c["textMuted"], .3)}"/>'
+        # A slot down the middle, no box around it; its round ends in the corners, which don't stretch (#1342)
+        body = (box(w / 2 - 2, 2, 4, h - 4, 2, c["slot"]) +
+                f'<line x1="{w / 2 + 2.5:g}" y1="4" x2="{w / 2 + 2.5:g}" y2="{h - 4}" stroke="{c["keyEdge"]}" '
+                'stroke-opacity="0.35"/>')
+        inset = {"left": 2, "top": 4, "right": 2, "bottom": 4}
+    elif name in ("track-row-normal", "track-row-hover"):
+        # A track list row: a plate with the lane's border below it
+        fill = c["surfaceRaised"] if state == "normal" else mix(c["surfaceRaised"], c["key"][0], .6)
+        body = box(0, 0, w, h - 2, r, fill)
+        inset = {"left": 6, "top": 6, "right": 6, "bottom": 8}
     elif name.startswith("track-row-"):
         # Drawn over a track list row's color strip stretched across the row (#1314): the row's own color, mostly
         # opaque, lets the track's color through as a tint, and leaves it whole in the strip at the left and, for the
         # selected row, in a line around it. A hovered row lets more of the track's color through (#1800).
-        state = name.removeprefix("track-row-")
-        hover = state.endswith("-hover")
-        if hover:
-            state = state.removesuffix("-hover")
-        selected = state == "selected"
+        kind = name.removeprefix("track-row-").removesuffix("-hover")
+        selected = kind == "selected"
         top = 1 if selected else 0
-        tint = (.24 if selected else .2) + (.06 if hover else 0)
-        radius = max(1, r - 1) if selected else 0
-        body = (f'<rect x="{STRIP}" y="{top}" width="{w - STRIP - top}" height="{h - 2 * top}" rx="{radius}" '
-                f'fill="{c["surfaceRaised"]}" fill-opacity="{1 - tint:g}"/>')
-        # The corners, the strip included, lie wholly inside the insets.
-        inset = max(3, top + radius + 1)
-        return w, h, svg_doc(w, h, body), {"left": STRIP + radius + 2, "top": inset, "right": inset, "bottom": inset}
+        tint = (.26 if selected else .16) + (.06 if state == "hover" else 0)
+        radius = r - 1
+        body = box(STRIP, top, w - STRIP - top, h - 2 * top, radius, c["surfaceRaised"],
+                   more=f' fill-opacity="{1 - tint:g}"')
+        edge = max(3, top + radius + 1)
+        inset = {"left": STRIP + radius + 2, "top": edge, "right": edge, "bottom": edge}
     elif name == "meter-background":
-        bg = mix(c["background"], "#000000", .18); border = c["border"]; r = 3; inset = 1
-        extra = "".join(f'<line x1="2" y1="{y+.5}" x2="{w-2}" y2="{y+.5}" stroke="{c["border"]}" opacity=".45"/>' for y in range(7, h-2, 7))
-
-    main = rect(w, h, bg, border, r, 1, None, .5) if border != "none" else f'<rect x="0" y="0" width="{w}" height="{h}" rx="{r}" fill="{bg}"/>'
-    body = main + extra
-    return w, h, svg_doc(w, h, body), {"left": inset, "top": inset, "right": inset, "bottom": inset}
+        body = box(0, 0, w, h, 2, c["slot"])
+        inset = dict.fromkeys(inset, 3)
+    else:
+        raise KeyError(name)
+    return w, h, svg_doc(w, h, body), inset
 
 
 def fixed_svg(name: str, theme: dict) -> tuple[int, int, str]:
-    c = theme["colors"]; key = key_for(name); w, h = SIZES[key]
-    accent, bg, border = c["accent"], c["surfaceRaised"], c["border"]
-    body = ""
+    """A graphic that is drawn at its element's size."""
+    c = theme["colors"]
+    w, h = SIZES[key_for(name)]
+    accent, state = c["accent"], name.split("-")[-1]
     if name == "dropdown-arrow":
-        body = f'<polyline points="2,2 6,6 10,2" fill="none" stroke="{c["textMuted"]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        body = chevron("2.5,2 6,5.5 9.5,2", c["textMuted"])
     elif name.startswith("checkbox-"):
-        state = name.split("-")[-1]
-        body = rect(w, h, accent if state != "off" else bg, accent if state != "off" else border, 4)
-        mark = on_fill(theme, accent, "#ffffff")
-        if state == "on": body += f'<polyline points="4.5,9 7.5,12 13.5,5.5" fill="none" stroke="{mark}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
-        elif state == "mixed": body += f'<line x1="5" y1="9" x2="13" y2="9" stroke="{mark}" stroke-width="2" stroke-linecap="round"/>'
+        mark = on_fill(theme, accent)
+        body = box(.5, .5, w - 1, h - 1, RADII["small"], c["field"] if state == "off" else accent,
+                   mix(c["border"], c["textMuted"], .35) if state == "off" else accent, ' id="fill"')
+        if state == "on":
+            body += (f'<polyline points="4.5,9.5 7.5,12.5 13.5,5.5" fill="none" stroke="{mark}" stroke-width="2" '
+                     'stroke-linecap="round" stroke-linejoin="round"/>')
+        elif state == "mixed":
+            body += f'<line x1="5" y1="9" x2="13" y2="9" stroke="{mark}" stroke-width="2" stroke-linecap="round"/>'
     elif name.startswith("radio-"):
-        body = f'<circle cx="9" cy="9" r="7.5" fill="{bg}" stroke="{accent if name.endswith("on") else border}"/>'
-        if name.endswith("on"): body += f'<circle cx="9" cy="9" r="4" fill="{accent}"/>'
+        on = state == "on"
+        body = (f'<circle cx="9" cy="9" r="8.5" fill="{accent if on else c["field"]}" '
+                f'stroke="{accent if on else mix(c["border"], c["textMuted"], .35)}"/>')
+        if on: body += f'<circle cx="9" cy="9" r="3.5" fill="{on_fill(theme, accent)}"/>'
     elif name == "slider-thumb":
-        if theme["glow"]: body += f'<circle cx="8" cy="8" r="7" fill="{accent}" opacity=".14"/>'
-        body += f'<circle cx="8" cy="8" r="5.5" fill="{accent}" stroke="{mix(accent,"#ffffff",.3)}"/>'
-        body += '<circle cx="6.5" cy="6.5" r="1.2" fill="#ffffff" opacity=".6"/>'
-    elif name == "fader-cap" and theme["flat"]:
-        # A light cap with grip lines, as on a hardware fader
-        light = mix(c["text"], c["textMuted"], .35)
-        body = (f'<defs><linearGradient id="cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="{light}"/>'
-                f'<stop offset="100%" stop-color="{mix(light, c["border"], .45)}"/></linearGradient></defs>')
-        body += f'<rect x=".5" y=".5" width="{w-1}" height="{h-1}" rx="2.5" fill="url(#cap)" stroke="{mix(c["border"], "#000000", .2)}"/>'
-        body += "".join(f'<line x1="5" y1="{y+.5}" x2="{w-5}" y2="{y+.5}" stroke="{c["background"]}" opacity=".55"/>'
-                        for y in (3, h // 2, h - 4))
+        body = (gradient("cap", c["cap"]) + f'<rect x="2.5" y="2.5" width="{w - 5}" height="{h - 4}" rx="3" {shadow(theme)}/>' +
+                box(2.5, 1.5, w - 5, h - 4, 3, "url(#cap)", mix(c["cap"][2], c["capLine"], .35)))
     elif name == "fader-cap":
-        body = rect(w, h, mix(bg, accent, .10), mix(border, accent, .45), 3)
-        body += f'<line x1="5" y1="{h/2+.5}" x2="{w-5}" y2="{h/2+.5}" stroke="{accent}"/>'
-    elif name == "knob-base" and theme["flat"]:
-        # A ring around a dark body, without the fixed accent arc and the gloss
-        body = f'<circle cx="20" cy="20" r="17" fill="none" stroke="{c["border"]}" stroke-width="3" stroke-dasharray="68 22" transform="rotate(135 20 20)" stroke-linecap="round"/>'
-        body += f'<circle cx="20" cy="20" r="13" fill="{mix(c["surface"], c["background"], .4)}" stroke="{mix(c["border"], c["surfaceRaised"], .3)}"/>'
+        # Light metal with one dark groove, a light upper edge and a shadow under it
+        body = (gradient("cap", [c["cap"][0], c["cap"][1], c["cap"][2], c["cap"][1], c["cap"][2]]) +
+                f'<rect x="0.5" y="2" width="{w - 1}" height="{h - 2}" rx="3" {shadow(theme)}/>' +
+                box(.5, .5, w - 1, h - 2.5, 3, "url(#cap)", mix(c["cap"][2], c["capLine"], .45)) +
+                f'<line x1="3" y1="1.5" x2="{w - 3}" y2="1.5" stroke="{c["cap"][0]}"/>'
+                f'<rect x="4" y="{(h - 2) / 2 - .5:g}" width="{w - 8}" height="1.5" rx="0.75" fill="{c["capLine"]}"/>')
     elif name == "knob-base":
-        body = f'<circle cx="20" cy="20" r="17" fill="none" stroke="{c["border"]}" stroke-width="3" stroke-dasharray="68 22" transform="rotate(135 20 20)"/>'
-        body += f'<circle cx="20" cy="20" r="13.5" fill="{mix(bg,c["background"],.22)}" stroke="{border}"/>'
-        body += f'<path d="M8 29 A15 15 0 0 1 11 9" fill="none" stroke="{accent}" stroke-width="2" stroke-linecap="round" opacity=".9"/>'
-        body += '<ellipse cx="16" cy="14" rx="5" ry="3" fill="#ffffff" opacity=".06" transform="rotate(-28 16 14)"/>'
+        # The ring's track around three quarters of a turn, and a matte dial lit from the top left, with a fine rim
+        body = (gradient("dial", c["knob"], .6) +
+                f'<circle cx="20" cy="20" r="17.5" fill="none" stroke="{c["knobRing"]}" stroke-width="3" '
+                'stroke-dasharray="82.5 27.5" transform="rotate(135 20 20)" stroke-linecap="round"/>'
+                f'<circle cx="20" cy="21.5" r="13.5" {shadow(theme)}/>'
+                f'<circle cx="20" cy="20" r="13.5" fill="url(#dial)" stroke="{c["knobRim"]}"/>')
     elif name == "knob-pointer":
-        body = f'<line x1="20" y1="20" x2="20" y2="9" stroke="{c["text"]}" stroke-width="2" stroke-linecap="round"/>'
-        body += f'<circle cx="20" cy="20" r="2" fill="{accent}"/>'
+        body = f'<line x1="20" y1="15.5" x2="20" y2="8.5" stroke="{c["text"]}" stroke-width="2.5" stroke-linecap="round"/>'
     elif name == "meter-fill":
-        stops = "".join(f'<stop offset="{s["offset"]*100:g}%" stop-color="{s["color"]}"/>' for s in c["meterGradientStops"])
-        body = f'<defs><linearGradient id="meter" x1="0" y1="1" x2="0" y2="0">{stops}</linearGradient></defs>'
-        if theme["glow"]: body += '<rect x="1" y="0" width="10" height="96" rx="3" fill="url(#meter)" opacity=".18"/>'
-        body += '<rect x="3" y="0" width="6" height="96" rx="2" fill="url(#meter)"/>'
-        body += "".join(f'<line x1="3" y1="{y+.5}" x2="9" y2="{y+.5}" stroke="{c["background"]}" opacity=".35"/>' for y in range(7, 95, 7))
+        stops = "".join(f'<stop offset="{s["offset"] * 100:g}%" stop-color="{s["color"]}"/>'
+                        for s in c["meterGradientStops"])
+        body = (f'<defs><linearGradient id="meter" x1="0" y1="1" x2="0" y2="0">{stops}</linearGradient></defs>'
+                '<rect x="1" y="0" width="10" height="96" rx="1" fill="url(#meter)"/>')
     elif name == "meter-peak":
-        body = f'<rect x="1" y="1" width="10" height="2" rx="1" fill="{c["danger"]}"/>'
-    elif name.startswith("splitter-grip"):
-        if name.endswith("vertical"):
-            body = "".join(f'<circle cx="4" cy="{y}" r="1" fill="{c["textMuted"]}" opacity=".7"/>' for y in (7,12,17))
-        else:
-            body = "".join(f'<circle cx="{x}" cy="4" r="1" fill="{c["textMuted"]}" opacity=".7"/>' for x in (7,12,17))
+        body = f'<rect x="1" y="1" width="10" height="2" rx="1" fill="{c["meterGradientStops"][-1]["color"]}"/>'
+    elif name == "splitter-grip-vertical":
+        body = "".join(f'<circle cx="4" cy="{y}" r="1" fill="{c["textMuted"]}" fill-opacity="0.7"/>' for y in (7, 12, 17))
+    elif name == "splitter-grip-horizontal":
+        body = "".join(f'<circle cx="{x}" cy="4" r="1" fill="{c["textMuted"]}" fill-opacity="0.7"/>' for x in (7, 12, 17))
+    else:
+        raise KeyError(name)
     return w, h, svg_doc(w, h, body)
 
 
 def tokens_for(theme: dict) -> dict:
-    result = dict(theme["colors"])
-    result["cornerRadii"] = theme["radii"]
-    result["borderWidths"] = theme["borderWidths"]
-    result["fontSizes"] = theme["fontSizes"]
-    result["timeDisplaySizes"] = theme["timeDisplaySizes"]
-    result["fontFamilies"] = theme["fontFamilies"]
-    return result
+    return {**theme["colors"], "cornerRadii": RADII, "borderWidths": BORDER_WIDTHS, "fontSizes": FONT_SIZES,
+            "timeDisplaySizes": TIME_DISPLAY_SIZES, "fontFamilies": FONT_FAMILIES}
 
 
 def luminance(color: str) -> float:
@@ -447,29 +453,24 @@ def luminance(color: str) -> float:
     return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 
 
-def flat_rules(theme: dict, skin, on_accent: str) -> list:
-    """The flat widgets' rules (#1328): a flat theme's look, or the framed look the other themes keep.
+def area_rules(theme: dict, skin, on_accent: str) -> list:
+    """The rules for the areas of the windows: bars, tabs, zones, track list, inspector, mixer strips and info line.
 
-    Every theme gets the same selectors (tests/theme_tests.cpp): a flat theme the first declarations of each pair,
-    the others the second, which give the widgets what the general rules before them already give, so those themes
-    look as before: their drop-down button and disclosure skins are the plain button's (nine_svg). An empty block is
-    for a rule only a flat theme needs. Besides colors and decorators the flat look
-    sets only border radii and the padding that makes room for a drop-down or disclosure arrow.
+    They come after the general rules and outrank them. Every rule that gives a FOCUSABLE widget a skin gets its
+    :focus-visible twin with the focus ring; one that leaves the skin to the cascade names it in an optional third
+    element, for its twin.
 
-    Bars' rules skip toggle and primary buttons, which keep their own skins in every theme, and list each state in
-    the general rules' order, so the same state wins in a bar as elsewhere. They reach the transport's sections, not
-    the setup pane that is filled into the transport bar and the transport panel with them, so it keeps framed buttons
-    as the other setup panes do (#1342). Bars' buttons take no focus from the keyboard (resources/styles/base.rcss),
-    but they show the ring when they have it, as everywhere: each rule that gives a FOCUSABLE widget a skin in either
-    look gets a :focus-visible twin with the ring, in every theme, after all the rules. A look that leaves the skin
-    to the cascade names it in an optional fourth element, (flat, framed), for its twin.
+    Bars' rules skip toggle and primary buttons, which keep their own skins, and list each state in the general rules'
+    order, so the same state wins in a bar as elsewhere. They reach the transport's sections, not the setup pane that
+    is filled into the transport bar and the transport panel with them, so it keeps its buttons as the other setup
+    panes do (#1342). Bars' buttons take no focus from the keyboard (resources/styles/base.rcss), but they show the
+    ring when they have it, as everywhere.
     """
     c = theme["colors"]
-    accent, r, widths = c["accent"], theme["radii"], theme["borderWidths"]
+    accent, r, widths = c["accent"], RADII, BORDER_WIDTHS
     dim = mix(c["textMuted"], c["surface"], .45)
     pressed = mix(c["background"], accent, .24)
-    row = c["surfaceRaised"]
-    bar_tone = mix(c["background"], c["surface"], .4)
+    bar_tone = c["background"]
     record = c["danger"]
 
     def bars(more: str = "", state: str = "", tail: str = "") -> str:
@@ -478,93 +479,73 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         return ", ".join(f"{bar} button{more}:not(.toggle):not(.primary){state}{tail}"
                          for bar in (".toolbar:not(.transport)", ".transport .transport-section"))
 
-    pairs = [
+    looks = [
         # Menu bar and toolbars in the window's dark tone, the zones' panels lighter below them
-        ("menubar", {"background-color": bar_tone}, {}),
-        (".toolbar", {"decorator": "none", "background-color": bar_tone}, {"decorator": skin("toolbar")}),
+        ("menubar", {"background-color": bar_tone}),
+        (".toolbar", {"decorator": "none", "background-color": bar_tone}),
+        # Inside a zone or a window's panel, a toolbar lies on the panel
+        (".docking [zone] .toolbar", {"background-color": "transparent"}),
         # Their buttons: no frame, muted until the mouse is over them, a soft fill under it, the accent when checked
         (bars(), {"decorator": "none", "background-color": "transparent", "border-radius": f"{r['control']}dp",
-                  "color": c["textMuted"]},
-         {"decorator": skin("button-normal"), "color": c["text"]}),
-        (bars(tail=" svg.icon"), {"image-color": c["textMuted"]}, {"image-color": c["text"]}),
+                  "color": c["textMuted"]}),
+        (bars(tail=" svg.icon"), {"image-color": c["textMuted"]}),
         # Menu buttons that show a value (snap type, grid type) look like drop-down fields, with the arrow
         (bars("[menu]"), {"decorator": skin("dropdown-button-normal"), "color": c["text"], "text-align": "left",
-                          "padding-right": "22dp"},
-         {"decorator": skin("dropdown-button-normal")}),
-        (bars(".icon-only[menu]"), {"decorator": "none", "padding-right": "0", "text-align": "center"}, {},
-         ("none", skin("dropdown-button-normal"))),
+                          "padding-right": "22dp"}),
+        (bars(".icon-only[menu]"), {"decorator": "none", "padding-right": "0", "text-align": "center"},
+         "none"),
         (bars(state=":hover"), {"decorator": "none", "background-color": mix(c["surfaceRaised"], accent, .14),
-                                "color": c["text"]},
-         {"decorator": skin("button-hover")}),
-        (bars(state=":hover", tail=" svg.icon"), {"image-color": c["text"]}, {"image-color": c["text"]}),
-        (bars("[menu]", ":hover"), {"decorator": skin("dropdown-button-hover")},
-         {"decorator": skin("dropdown-button-hover")}),
-        (bars(".icon-only[menu]", ":hover"), {"decorator": "none"}, {}, ("none", skin("dropdown-button-hover"))),
-        (bars(state=":active"), {"decorator": "none", "background-color": pressed},
-         {"decorator": skin("button-pressed")}),
-        (bars("[menu]", ":active"), {"decorator": skin("dropdown-button-pressed")},
-         {"decorator": skin("dropdown-button-pressed")}),
-        (bars(".checked[menu]"), {"decorator": "none"}, {"decorator": skin("button-checked")}),
-        (bars(".checked"), {"decorator": "none", "background-color": accent + "2e", "color": accent},
-         {"decorator": skin("button-checked")}),
-        (bars(".checked", tail=" svg.icon"), {"image-color": accent}, {"image-color": c["text"]}),
-        (bars(".suspended"), {"decorator": "none", "background-color": "transparent", "color": c["warning"]},
-         {"decorator": skin("button-normal"), "color": c["warning"]}),
-        (bars(".tapping"), {"decorator": "none", "background-color": pressed}, {"decorator": skin("button-pressed")}),
-        (bars(state=":disabled"), {"decorator": "none", "background-color": "transparent", "color": dim},
-         {"decorator": skin("button-disabled"), "color": c["textMuted"]}),
-        (bars(state=":disabled", tail=" svg.icon"), {"image-color": dim}, {"image-color": c["textMuted"]}),
+                                "color": c["text"]}),
+        (bars(state=":hover", tail=" svg.icon"), {"image-color": c["text"]}),
+        (bars("[menu]", ":hover"), {"decorator": skin("dropdown-button-hover")}),
+        (bars(".icon-only[menu]", ":hover"), {"decorator": "none"}, "none"),
+        (bars(state=":active"), {"decorator": "none", "background-color": pressed}),
+        (bars("[menu]", ":active"), {"decorator": skin("dropdown-button-pressed")}),
+        (bars(".checked[menu]"), {"decorator": "none"}),
+        (bars(".checked"), {"decorator": "none", "background-color": accent + "2e", "color": accent}),
+        (bars(".checked", tail=" svg.icon"), {"image-color": accent}),
+        (bars(".suspended"), {"decorator": "none", "background-color": "transparent", "color": c["warning"]}),
+        (bars(".tapping"), {"decorator": "none", "background-color": pressed}),
+        (bars(state=":disabled"), {"decorator": "none", "background-color": "transparent", "color": dim}),
+        (bars(state=":disabled", tail=" svg.icon"), {"image-color": dim}),
         # A disabled menu button keeps its field, dimmed, as the padding for its arrow stays
-        (bars("[menu]", ":disabled"), {"decorator": skin("dropdown-button-disabled"), "color": dim},
-         {"decorator": skin("dropdown-button-disabled"), "color": c["textMuted"]}),
+        (bars("[menu]", ":disabled"), {"decorator": skin("dropdown-button-disabled"), "color": dim}),
         # Icon-only menu buttons keep no field when pressed or disabled either, the arrow being their icon
-        (bars(".icon-only[menu]", ":active"), {"decorator": "none"}, {}, ("none", skin("dropdown-button-pressed"))),
-        (bars(".icon-only[menu]", ":disabled"), {"decorator": "none"}, {}),
+        (bars(".icon-only[menu]", ":active"), {"decorator": "none"}, "none"),
+        (bars(".icon-only[menu]", ":disabled"), {"decorator": "none"}),
         # Start in the accent, filled while playing; Record in the danger color, filled while recording
-        (".transport #start svg.icon", {"image-color": accent}, {"image-color": c["text"]}),
-        (".transport button#start.checked", {"decorator": "none", "background-color": accent},
-         {"decorator": skin("button-checked")}),
-        (".transport #start.checked svg.icon", {"image-color": on_accent}, {"image-color": c["text"]}),
-        (".transport #record svg.icon", {"image-color": record}, {"image-color": c["text"]}),
-        (".transport button#record.checked", {"decorator": "none", "background-color": record},
-         {"decorator": skin("button-checked")}),
-        (".transport #record.checked svg.icon", {"image-color": "#ffffff"}, {"image-color": c["text"]}),
+        (".transport #start svg.icon", {"image-color": accent}),
+        (".transport button#start.checked", {"decorator": "none", "background-color": accent}),
+        (".transport #start.checked svg.icon", {"image-color": on_accent}),
+        (".transport #record svg.icon", {"image-color": record}),
+        (".transport button#record.checked", {"decorator": "none", "background-color": record}),
+        (".transport #record.checked svg.icon", {"image-color": "#ffffff"}),
         # A recording that waits for the end of the pre-roll or the punch in (#2039): Record filled with the record
         # color at a quarter opacity, pressed in the skinned themes
-        (".transport button#record.waiting", {"decorator": "none", "background-color": record + "40"},
-         {"decorator": skin("button-pressed")}),
+        (".transport button#record.waiting", {"decorator": "none", "background-color": record + "40"}),
         # The primary time display bold and in the titles' size; the position displays' height follows it (#1342). A
         # larger one would push the transport bar's last controls out of 1280 dp (#1450, #1315)
         (".transport .primary-time", {"color": c["text"], "font-weight": "600",
-                                      "font-size": f"{theme['fontSizes']['title']}dp"}, {}),
-        # Tabs: no boxes, the selected one's name bright over an accent line
-        ("tabset tabs", {"decorator": "none", "background-color": c["surface"]}, {"decorator": skin("tabbar")}),
-        ("tabset tab", {"decorator": "none", "color": c["textMuted"], "border-bottom-width": "2dp",
-                        "border-bottom-color": "transparent"},
-         {"decorator": skin("tab-normal"), "color": c["textMuted"]}),
-        ("tabset tab:hover", {"decorator": "none", "color": c["text"]},
-         {"decorator": skin("tab-hover"), "color": c["text"]}),
-        ("tabset tab:selected", {"decorator": "none", "color": c["text"], "border-bottom-color": accent},
-         {"decorator": skin("tab-active"), "color": c["text"]}),
-        # In a tab bar below its panels the marker moves to the tab's top, the side next to them
-        ("[tabbar=bottom] tabset tab", {"border-top-width": "2dp", "border-top-color": "transparent",
-                                        "border-bottom-width": "0"}, {}),
-        ("[tabbar=bottom] tabset tab:selected", {"decorator": "none", "border-top-color": accent,
-                                                "border-bottom-color": "transparent"},
-         {"decorator": skin("tab-active-bottom")}),
+                                      "font-size": f"{FONT_SIZES['title']}dp"}),
+        # Tabs: names, the one under the mouse softly filled, the selected one a key with a line in the accent, at the
+        # side next to its panel (#521)
+        ("tabset tab", {"decorator": "none", "color": c["textMuted"]}),
+        ("tabset tab:hover", {"decorator": skin("tab-hover"), "color": c["text"]}),
+        ("tabset tab:selected", {"decorator": skin("tab-active"), "color": c["text"]}),
+        ("[tabbar=bottom] tabset tab:selected", {"decorator": skin("tab-active-bottom")}),
         # Zones are raised panels with rounded corners, the window's background showing between them; the zone with
         # the keyboard focus framed more quietly
-        (".docking [zone]", {"background-color": c["surface"], "border-radius": f"{r['panel']}dp"}, {}),
-        (".docking .zone-frame", {"border-width": f"{widths['hairline']}dp", "border-color": accent + "8c",
-                                  "border-radius": f"{r['panel']}dp"}, {}),
+        (".docking [zone]", {"decorator": skin("panel"), "background-color": "transparent",
+                             "border-radius": f"{r['panel']}dp"}),
+        (".docking .zone-frame", {"border-width": f"{widths['hairline']}dp", "border-color": accent + "59",
+                                  "border-radius": f"{r['panel']}dp"}),
         # The event display's lanes on the panels' surface, the track list beside them a step lighter
-        (".event-display", {"background-color": c["surface"]}, {}),
-        (".track-list", {"background-color": mix(c["surface"], c["surfaceRaised"], .5)}, {}),
+        (".event-display", {"background-color": c["surface"]}),
+        (".track-list", {"background-color": mix(c["surface"], c["surfaceRaised"], .5)}),
         # Track list rows: each a raised row, the window's background between them, the selected one lit
-        (".track-list listitem", {"background-color": row, "border-bottom-color": c["background"]}, {}),
-        (".track-list listitem:hover", {"decorator": "none", "background-color": mix(row, c["text"], .04)},
-         {}),
-        (".track-list listitem.selected", {"decorator": skin("list-item-selected")}, {}),
+        (".track-list listitem", {"decorator": skin("track-row-normal"), "border-bottom-width": "0"}),
+        (".track-list listitem:hover", {"decorator": skin("track-row-hover")}),
+        (".track-list listitem.selected", {"decorator": skin("list-item-selected")}),
         # The color strip a bar at the row's left edge; a folder's row tinted in its color and the selected row lit in
         # its track's color, outlined in it (#1314). The strip stretches across the row, and a skin in the row's
         # color over it lets the track's color through. A folder's row the code colorizes (Colorize Folder Tracks,
@@ -573,86 +554,91 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         # too and paints over it in order, and the folder's toggle, which comes before it, is lifted above it. No
         # row is a stacking context of its own, which would keep a drop-down list in the controls under the rows
         # below it; the controls' select boxes are lifted above the folder toggles (#1800).
-        (".track-list .track-color", {"width": f"{STRIP}dp"}, {}),
+        (".track-list .track-color", {"border-radius": "2dp"}),
         (".track-list .track-name, .track-list .track-name-field, .track-list .track-versions-toggle, "
-         ".track-list .track-controls", {"position": "relative"}, {}),
-        (".track-list listitem > .tree-toggle", {"position": "relative", "z-index": "0.5"}, {}),
-        (".track-list .track-name", {"font-weight": "500"}, {}),
-        # The row's buttons compact in the flat look, as the mockup shows them (#1800)
-        (".track-list .track-controls button", {"width": "20dp", "height": "18dp"}, {}),
+         ".track-list .track-controls", {"position": "relative"}),
+        (".track-list listitem > .tree-toggle", {"position": "relative", "z-index": "0.5"}),
+        # The rows' small arrows are no keys until the mouse is over them
+        (".track-list .automation-toggle, .track-list .track-versions-toggle", {"decorator": "none"}),
+        (".track-list .automation-toggle:hover, .track-list .track-versions-toggle:hover",
+         {"decorator": skin("toggle-hover")}),
+        (".track-list .automation-toggle svg.icon, .track-list .track-versions-toggle svg.icon",
+         {"image-color": c["textMuted"]}),
+        (".track-list .track-name", {"font-weight": "500"}),
+        # The row's buttons compact (#1800)
+        (".track-list .track-controls button", {"width": "20dp", "height": "18dp"}),
         (".track-list listitem[type=folder]:not(.colorized) .track-color[color]",
-         {"width": "auto", "right": "0", "decorator": skin("track-row-folder")}, {}),
+         {"left": "0", "top": "0", "bottom": "2dp", "width": "auto", "right": "0", "border-radius": f"{r['control']}dp",
+          "decorator": skin("track-row-folder")}),
         (".track-list listitem.selected[type] .track-color[color]",
-         {"width": "auto", "right": "0", "border-radius": f"{r['control']}dp", "decorator": skin("track-row-selected")},
-         {}),
+         {"left": "0", "top": "0", "bottom": "2dp", "width": "auto", "right": "0", "border-radius": f"{r['control']}dp",
+          "decorator": skin("track-row-selected")}),
         # A colored folder or selected row changes its skin under the mouse (#1800)
         (".track-list listitem[type=folder]:not(.colorized):hover .track-color[color]",
-         {"decorator": skin("track-row-folder-hover")}, {}),
+         {"decorator": skin("track-row-folder-hover")}),
         (".track-list listitem.selected[type]:hover .track-color[color]",
-         {"decorator": skin("track-row-selected-hover")}, {}),
+         {"decorator": skin("track-row-selected-hover")}),
         # Record Enable in the record color while it is off, as the transport's Record
-        (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}, {}),
-        (".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon", {"image-color": record}, {}),
+        (".track-list .track-controls button[control=record]:not(.checked) svg.icon", {"image-color": record}),
+        (".track-list .track-controls button[control=chordRecord]:not(.checked) svg.icon", {"image-color": record}),
         # The inspector's track name in the titles' font over its sections, not in a display, after a swatch in the
         # track's color, which a track without a color doesn't have (#1316)
-        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
-        (".inspector-header textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"],
-                                           "font-size": f"{theme['fontSizes']['title']}dp", "font-weight": "600"}, {}),
+        (".inspector-header .inspector-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}),
+        (".inspector-header textdisplay", {"decorator": "none", "font-family": FONT_FAMILIES["ui"],
+                                           "font-size": f"{FONT_SIZES['title']}dp", "font-weight": "600"}),
         # Inspector sections: a bold name after a disclosure arrow, pointing down while the section is open, without a
         # bar under it until the mouse is over it (#1316)
+        (".inspector-section", {"background-color": mix(c["surface"], c["surfaceRaised"], .45),
+                                "border-radius": f"{r['control']}dp"}),
         (".inspector-section button.section-header",
-         {"decorator": skin("disclosure-open"), "background-color": "transparent",
-          "border-radius": f"{r['control']}dp", "color": c["text"], "font-weight": "600", "padding-left": "22dp"},
-         {"decorator": skin("disclosure-open"), "color": c["text"]}),
-        (".inspector-section.collapsed button.section-header", {"decorator": skin("disclosure-closed")},
-         {"decorator": skin("disclosure-closed")}),
+         {"decorator": skin("disclosure-open"), "background-color": c["surfaceRaised"],
+          "border-radius": f"{r['control']}dp", "color": c["text"], "font-weight": "600", "padding-left": "22dp"}),
+        (".inspector-section.collapsed button.section-header", {"decorator": skin("disclosure-closed")}),
         (".inspector-section button.section-header:hover",
-         {"background-color": mix(c["surfaceRaised"], accent, .1)}, {"decorator": skin("button-hover")}),
-        (".inspector-section button.section-header:active", {"background-color": pressed},
-         {"decorator": skin("button-pressed")}),
+         {"background-color": mix(c["surfaceRaised"], accent, .16)}),
+        (".inspector-section button.section-header:active", {"background-color": pressed}),
         # Mixer channel strips as raised panels, a line of the window's background between them; the transport bar's
         # time displays as plain digits
-        (".mixer-channel", {"background-color": c["surfaceRaised"], "border-radius": f"{r['panel']}dp",
-                            "border-right-color": c["background"]}, {}),
-        (".mixer-channel-name", {"font-weight": "600"}, {}),
+        (".mixer-channel", {"decorator": skin("strip"), "border-right-width": "0"}),
+        # The name small in strips of the narrow widths, so that more of it shows
+        (".mixer-channel-name", {"font-weight": "600", "font-size": f"{FONT_SIZES['small']}dp"}),
+        (", ".join(f"[channel-width={step}] .mixer-channel-name" for step in (3, 4, 5)),
+         {"font-size": f"{FONT_SIZES['label']}dp"}),
         # A selected strip lit in the second accent and outlined in it, as the track list's selected row (#1317)
-        (".mixer-channel.selected", {"decorator": skin("list-item-selected"), "border-right-color": c["background"]},
-         {}),
+        (".mixer-channel.selected", {"decorator": skin("strip-selected"), "background-color": "transparent"}),
         # The strip's Edit Channel Settings button in the toggles' look, beside the mute and solo buttons, and its
         # fader's and meter's marks muted (#1317)
-        (".mixer-channel button.mixer-edit", {"decorator": skin("toggle-off"), "color": c["textMuted"]}, {},
-         (skin("toggle-off"), skin("button-normal"))),
-        (".mixer-channel button.mixer-edit:hover", {"decorator": skin("toggle-hover"), "color": c["text"]}, {},
-         (skin("toggle-hover"), skin("button-hover"))),
-        (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")}, {},
-         (skin("button-pressed"), skin("button-pressed"))),
-        (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}, {}),
+        (".mixer-channel button.mixer-edit", {"decorator": skin("toggle-off"), "color": c["textMuted"]},
+         skin("toggle-off")),
+        (".mixer-channel button.mixer-edit:hover", {"decorator": skin("toggle-hover"), "color": c["text"]},
+         skin("toggle-hover")),
+        (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")},
+         skin("button-pressed")),
+        (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
         # no longer fit a 1024-pixel window. The values in the UI font, and the selected event's color as a swatch
         # before its name, which an event without a color of its own or of its track doesn't have. The swatch takes its
         # room (10 dp and 6 dp after it, base.rcss) from the name's least width, so the fields stay where they were
-        (".info-line .info-field textdisplay", {"decorator": "none", "font-family": theme["fontFamilies"]["ui"]}, {}),
-        (".info-line .info-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}, {}),
-        (".info-line textdisplay[field=name]", {"min-width": "104dp"}, {}),
-        (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}, {}),
+        (".info-line .info-field textdisplay", {"decorator": "none", "font-family": FONT_FAMILIES["ui"]}),
+        (".info-line .info-color[color]", {"display": "block", "border-radius": f"{r['small']}dp"}),
+        (".info-line textdisplay[field=name]", {"min-width": "104dp"}),
+        (".info-line .info-field, .status-line .status-field", {"margin-right": "6dp"}),
         (".info-line .info-field:not(.unavailable):not(.hidden) ~ .info-field, "
          ".status-line .status-field:not(.hidden) ~ .status-field",
-         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "6dp"},
-         {}),
-        (".transport .display", {"decorator": "none"}, {}),
+         {"border-left-width": f"{widths['hairline']}dp", "border-left-color": c["border"], "padding-left": "6dp"}),
+        (".transport .display", {"decorator": "none"}),
         # The tempo too, a value field the general rules give the displays' skin (#1342)
-        (".transport .transport-section valuefield", {"decorator": "none"}, {"decorator": skin("display")}),
+        (".transport .transport-section valuefield", {"decorator": "none"}),
     ]
     ring = skin("focus-ring")
     rules, twins = [], []
-    for selector, flat_look, framed, *under in pairs:
-        look = flat_look if theme["flat"] else framed
+    for selector, look, *under in looks:
         rules.append((selector, look))
         parts = [part + ":focus-visible" for part in selector.split(", ") if focusable(part)]
-        if parts and ("decorator" in flat_look or "decorator" in framed):
-            decorator = look.get("decorator", under[0][0 if theme["flat"] else 1] if under else "none")
+        if parts and ("decorator" in look or under):
+            decorator = look.get("decorator", under[0] if under else "none")
             twins.append((", ".join(parts), {"decorator": ring if decorator == "none" else f"{ring}, {decorator}"}))
     return rules + twins
 
@@ -663,35 +649,28 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     resources/styles holds the layout; ui::Themes gives every document both (docs/features/themes.md).
     """
     c = theme["colors"]
-    sizes = theme["fontSizes"]
-    fonts = theme["fontFamilies"]
-    widths = theme["borderWidths"]
+    sizes = FONT_SIZES
+    fonts = FONT_FAMILIES
+    widths = BORDER_WIDTHS
     assets = manifest["assets"]
-    # Text on an accent-colored fill: dark on a light accent, white on a dark one.
-    on_accent = c["background"] if luminance(c["accent"]) > 0.4 else "#ffffff"
+    # Text on an accent-colored fill
+    on_accent = on_fill(theme, c["accent"])
     # The piano keyboard's light and dark colors, the same way round in light themes as in dark ones.
     ivory, ebony = sorted((c["text"], c["background"]), key=luminance, reverse=True)
-
-    events = theme["events"]
 
     def alpha(opacity: float) -> str:
         """An opacity from 0 to 1 as the two hex digits of a color's alpha."""
         return f"{round(opacity * 255):02x}"
 
-    if events is None:
-        event_look = {"lanes": {"own-fill-opacity": "1", "own-color-tint": "none"}, "tint": "none", "inset": "0dp",
-                      "selected": {"color": mix(c["surfaceRaised"], c["accent"], .7), "stroke-color": c["text"]}}
-    else:
-        shade, strength = events["shade"]
-        tint = shade + alpha(strength)
-        event_look = {
-            "lanes": {"color": c["accent"] + alpha(events["fillOpacity"]),
-                      "stroke-color": mix(c["accent"], shade, strength),
-                      "own-fill-opacity": f"{events['fillOpacity']:g}", "own-color-tint": tint},
-            "tint": tint,
-            "inset": events["inset"],
-            "selected": {"color": c["text"] + alpha(events["selected"]), "stroke-color": c["text"]},
-        }
+    shade, strength = c["eventShade"], EVENTS["shade"]
+    tint = shade + alpha(strength)
+    event_look = {
+        "lanes": {"color": c["accent"] + alpha(EVENTS["fillOpacity"]), "stroke-color": mix(c["accent"], shade, strength),
+                  "own-fill-opacity": f"{EVENTS['fillOpacity']:g}", "own-color-tint": tint},
+        "tint": tint,
+        "inset": EVENTS["inset"],
+        "selected": {"color": c["text"] + alpha(EVENTS["selected"]), "stroke-color": c["text"]},
+    }
 
     # The key and drum editors' locators: as they are, while cycle mode is on, and with the right one before the left
     locator_looks = (("", c["textMuted"]), (".cycle", c["accent"]), (".reversed", c["danger"]))
@@ -726,7 +705,6 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".panel", {"decorator": skin("panel")}),
         (".panel-header", {"decorator": skin("panel-header"), "color": c["textMuted"],
                            "font-size": f"{sizes['label']}dp"}),
-        (".toolbar", {"decorator": skin("toolbar")}),
         (".display, valuefield", {"decorator": skin("display"), "font-family": fonts["counter"], "color": c["text"]}),
         (".tooltip, tooltip", {"decorator": skin("tooltip"), "font-size": f"{sizes['small']}dp"}),
         (".focus-ring", {"decorator": skin("focus-ring")}),
@@ -765,12 +743,6 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The line under a table's header and above its footer: the shared style sheet gives them their hairline width
         ("th", {"border-bottom-color": c["border"]}),
         ("tfoot td", {"border-top-color": c["border"]}),
-        # Tabs
-        ("tabset tabs", {"decorator": skin("tabbar")}),
-        ("tabset tab", {"decorator": skin("tab-normal"), "color": c["textMuted"]}),
-        ("tabset tab:hover", {"decorator": skin("tab-hover"), "color": c["text"]}),
-        ("tabset tab:selected", {"decorator": skin("tab-active"), "color": c["text"]}),
-        ("[tabbar=bottom] tabset tab:selected", {"decorator": skin("tab-active-bottom")}),
         # Buttons
         ("button", {"decorator": skin("button-normal"), "color": c["text"]}),
         ("button:hover", {"decorator": skin("button-hover")}),
@@ -789,29 +761,30 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Toggle buttons: mute, solo, record, monitor and those of no kind
         ("button.toggle", {"decorator": skin("toggle-off"), "color": c["textMuted"],
                            "font-size": f"{sizes['small']}dp", "font-weight": "600"}),
+        ("button.toggle:not(.checked) svg.icon", {"image-color": c["textMuted"]}),
         ("button.toggle:hover", {"decorator": skin("toggle-hover"), "color": c["text"]}),
         # A checked toggle of no kind, such as the mixer strip's section switches; after button.toggle, which has the
         # same specificity as button.checked (#2070)
         ("button.toggle.checked",
-         {"decorator": skin("toggle-on"), "color": on_fill(theme, toggle_fill(theme, "on"), c["text"])}),
+         {"decorator": skin("toggle-on"), "color": on_fill(theme, toggle_color(theme, "on"))}),
     ]
     for kind in ("mute", "solo", "record", "monitor"):
         rules.append((f"button.toggle.{kind}.checked",
-                      {"decorator": skin(f"toggle-{kind}"), "color": on_fill(theme, toggle_fill(theme, kind), c["text"])}))
+                      {"decorator": skin(f"toggle-{kind}"), "color": on_fill(theme, toggle_color(theme, kind))}))
     # Listen is monitoring; solo defeat keeps the solo button off, in the solo color.
     rules.append(("button.toggle.listen.checked",
-                  {"decorator": skin("toggle-monitor"), "color": on_fill(theme, toggle_fill(theme, "monitor"), c["text"])}))
+                  {"decorator": skin("toggle-monitor"), "color": on_fill(theme, toggle_color(theme, "monitor"))}))
     # The icons of checked toggles of no kind, such as Edit In-Place, and record and monitor buttons in their labels'
     # color, unless they are disabled
     rules.append(("button.toggle.checked:not(:disabled) svg.icon",
-                  {"image-color": on_fill(theme, toggle_fill(theme, "on"), c["text"])}))
+                  {"image-color": on_fill(theme, toggle_color(theme, "on"))}))
     for kind in ("record", "monitor"):
         rules.append((f"button.toggle.{kind}.checked:not(:disabled) svg.icon",
-                      {"image-color": on_fill(theme, toggle_fill(theme, kind), c["text"])}))
+                      {"image-color": on_fill(theme, toggle_color(theme, kind))}))
     rules.append(("button.toggle.solo.defeated", {"decorator": skin("toggle-hover"), "color": c["accent"]}))
     # Write Automation (W, reference manual p. 871): enabled in the record color, writing in the mute's
     for state, kind in (("checked", "record"), ("writing", "mute")):
-        label = on_fill(theme, toggle_fill(theme, kind), c["text"])
+        label = on_fill(theme, toggle_color(theme, kind))
         rules.append((f"button.toggle.write.{state}, button.toggle.automation-write.{state}",
                       {"decorator": skin(f"toggle-{kind}"), "color": label}))
         rules.append((f"button.toggle.write.{state} svg.icon, button.toggle.automation-write.{state} svg.icon",
@@ -820,7 +793,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     rules.append(("button.toggle.write.writing-plugin", {"decorator": skin("toggle-off"), "color": c["warning"]}))
     rules.append(("button.toggle.write.writing-plugin svg.icon", {"image-color": c["warning"]}))
     # Trim Automation: enabled in the mute button's fill
-    trim_label = on_fill(theme, toggle_fill(theme, "mute"), c["text"])
+    trim_label = on_fill(theme, toggle_color(theme, "mute"))
     rules.append(("button.toggle.trim.checked", {"decorator": skin("toggle-mute"), "color": trim_label}))
     rules.append(("button.toggle.trim.checked svg.icon", {"image-color": trim_label}))
     rules += [
@@ -1033,7 +1006,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # they fit
         (".chord-pad", {"color": c["text"], "background-color": c["surfaceRaised"],
                         "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
-                        "border-radius": f"{theme['radii']['small']}dp"}),
+                        "border-radius": f"{RADII['small']}dp"}),
         (".chord-pad.unassigned", {"color": c["textMuted"], "background-color": c["surface"]}),
         (".chord-pad .chord-pad-degree, .chord-pad .chord-pad-key", {"color": c["textMuted"],
                                                                       "font-size": f"{sizes['small']}dp"}),
@@ -1042,7 +1015,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".chord-pad.selected", {"border-color": c["text"]}),
         (".chord-pad.locked .chord-pad-key", {"color": c["accent2"]}),
         (".chord-pad .chord-pad-adaptive", {"background-color": c["accent"],
-                                            "border-radius": f"{theme['radii']['round']}dp"}),
+                                            "border-radius": f"{RADII['round']}dp"}),
         (".chord-pad.triggered", {"background-color": mix(c["surfaceRaised"], c["accent"], .45)}),
         # Assign from MIDI Input's pad in red, a chord's drop location in green, the List assistant's colors along the
         # bottom, the voicing indicator, the pads on black keys, and the zone's keyboard: played notes, the remote range
@@ -1100,6 +1073,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".track-list listitem.frozen", {"color": c["textMuted"]}),
         (".track-list listitem.rendering .track-name", {"font-style": "italic"}),
         (".track-list .drop-line", {"background-color": c["accent"]}),
+        (".track-list .track-controls select.marker-menu", {"font-size": f"{sizes['small']}dp"}),
         (".track-list .track-controls input.current-tempo, .track-list .track-controls select.tempo-type",
          {"font-size": f"{sizes['small']}dp"}),
         # Automation tracks (docs/features/automation-tracks.md): their rows and lanes below their track's, the
@@ -1147,7 +1121,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".mixer-channel.selected", {"background-color": mix(c["surfaceRaised"], c["accent"], .16),
                                      "border-right-color": c["accent"]}),
         (".mixer-drop-line", {"background-color": c["success"]}),
-        (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{theme['radii']['small']}dp"}),
+        (".mixer-channel-name.colored", {"color": "#ffffff", "border-radius": f"{RADII['small']}dp"}),
         (".mixer-channel-name.colored.bright", {"color": "#000000"}),
         # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
         # it takes the border's color, or that dimmed toward the background where the border stands out from the
@@ -1160,7 +1134,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # sounds in the accent, a bypassed equalizer's curve and points in the muted color
         (".mixer-reduction", {"background-color": c["background"]}),
         (".mixer-reduction-bar", {"background-color": c["warning"]}),
-        ("eqdisplay", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("eqdisplay", {"background-color": c["background"], "border-radius": f"{RADII['small']}dp"}),
         ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
         ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
         ("eqdisplay curve.bypassed", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
@@ -1173,7 +1147,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # lines and the position a source outside the room plays at in the muted color, the position handle in the
         # accent, a stereo source's sides in the warning and danger colors, and the speaker buttons lit by their
         # state (p. 829): soloed in the accent, muted in the warning, disabled muted
-        ("panner", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner", {"background-color": c["background"], "border-radius": f"{RADII['small']}dp"}),
         ("panner curve.panner-room", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
         ("panner curve.panner-overview-lines", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
         ("panner .panner-handle", {"background-color": c["accent"]}),
@@ -1182,7 +1156,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("panner .panner-effective", {"background-color": c["textMuted"]}),
         ("panner .panner-speaker", {"color": c["text"], "background-color": c["surfaceRaised"],
                                     "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
-                                    "border-radius": f"{theme['radii']['small']}dp",
+                                    "border-radius": f"{RADII['small']}dp",
                                     "font-size": f"{sizes['micro']}dp"}),
         ("panner .panner-speaker.solo", {"color": c["background"], "background-color": c["accent"],
                                          "border-color": c["accent"]}),
@@ -1192,7 +1166,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                              "border-color": c["border"], "opacity": ".6"}),
         # The speaker zones of the Object Mode (p. 854): small squares around the room, active ones in the accent.
         ("panner .panner-zone", {"background-color": c["surfaceRaised"], "border-color": c["border"],
-                                 "border-radius": f"{theme['radii']['small']}dp"}),
+                                 "border-radius": f"{RADII['small']}dp"}),
         ("panner .panner-zone.active", {"background-color": c["accent"], "border-color": c["accent"]}),
         # The faders' and the meter scales' marks, small enough that each fits between its neighbors
         (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
@@ -1472,13 +1446,13 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The event received indicator of the sampler and the instruments' rack slots and panels, lit in the accent
         # at incoming notes and controllers
         (".event-indicator", {"background-color": c["textMuted"],
-                              "border-radius": f"{theme['radii']['round']}dp"}),
+                              "border-radius": f"{RADII['round']}dp"}),
         (".event-indicator.lit", {"background-color": c["accent"]}),
         # The drum machine panel (docs/features/drum-track.md): pads raised when they play something, the selected
         # one framed, muted and soloed-out ones dimmed, soloed ones in the second accent; the selected group and page
         # in the accent, and the toolbar's message standing out
         (".drum-pad", {"color": c["textMuted"], "background-color": c["surface"],
-                       "border-color": c["border"], "border-radius": f"{theme['radii']['small']}dp"}),
+                       "border-color": c["border"], "border-radius": f"{RADII['small']}dp"}),
         (".drum-pad.assigned", {"color": c["text"], "background-color": c["surfaceRaised"]}),
         (".drum-pad.selected", {"border-color": c["accent"]}),
         (".drum-pad.muted, .drum-pad.soloed-out", {"color": c["textMuted"], "background-color": c["background"]}),
@@ -1502,14 +1476,14 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".midi-incoming.active svg.icon", {"image-color": c["accent"]}),
         (".midi-surface-canvas", {"background-color": c["background"]}),
         (".midi-control", {"color": c["textMuted"], "background-color": c["surface"],
-                           "border-color": c["border"], "border-radius": f"{theme['radii']['small']}dp"}),
+                           "border-color": c["border"], "border-radius": f"{RADII['small']}dp"}),
         (".midi-control.mapped", {"color": c["text"], "background-color": c["surfaceRaised"]}),
         (".midi-control .midi-control-function", {"color": c["textMuted"]}),
         (".midi-control .midi-control-place", {"color": c["textMuted"]}),
         (".midi-remote-panel.rectangles .midi-control", {"border-color": c["warning"]}),
         (".midi-control.touched", {"border-color": c["accent"]}),
         (".midi-control.hovered", {"border-color": c["accent2"]}),
-        (".midi-control.shape-circular", {"border-radius": f"{theme['radii']['round']}dp"}),
+        (".midi-control.shape-circular", {"border-radius": f"{RADII['round']}dp"}),
         # The surface editor's fixed cell grid (g_gridCell in ui/midiremotepanel.cpp), drawn as repeating lines rather
         # than an element per cell
         (".midi-controller-editor-grid", {
@@ -1519,7 +1493,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                          f"{c['border']} 1px, transparent 1px, transparent 36dp)"}),
         (".midi-overview-item", {"color": c["text"], "background-color": c["surface"],
                                  "border-color": c["border"],
-                                 "border-radius": f"{theme['radii']['small']}dp"}),
+                                 "border-radius": f"{RADII['small']}dp"}),
         (".midi-overview-item.selected", {"background-color": c["surfaceRaised"],
                                           "border-color": c["accent"]}),
         (".midi-overview-status", {"color": c["textMuted"]}),
@@ -1571,11 +1545,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-value", {"background-color": c["accent"]}),
         (".list-row.selected .list-value", {"background-color": c["accent2"]}),
         # Docking windows (docs/features/docking.md): zones, the frame of the zone with the keyboard focus, and strips
-        (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
-        (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
-        (".docking .strip", {"background-color": c["surface"]}),
-        # The line between a strip and the zones
-        (".docking .strip, .docking .toolbar", {"border-color": mix(c["border"], c["textMuted"], .35)}),
+        (".docking .strip", {"background-color": c["background"]}),
         # A movable strip's grip, and the drop indicator where a dragged strip goes
         (".docking .strip-grip", {"background-color": c["border"]}),
         (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
@@ -1660,10 +1630,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     ]
     # The time display window's digits at each of its sizes (docs/features/transport-bar.md), a line twice as high.
     rules.extend((f".time-display.size-{i}", {"font-size": f"{size}dp", "line-height": f"{2 * size}dp"})
-                 for i, size in enumerate(theme["timeDisplaySizes"]))
+                 for i, size in enumerate(TIME_DISPLAY_SIZES))
 
-    # The flat widgets' rules come with their own focus twins, the same in every theme
-    rules = with_focus_rings(rules, skin("focus-ring")) + flat_rules(theme, skin, on_accent)
+    # The areas' rules come with their own focus twins
+    rules = with_focus_rings(rules, skin("focus-ring")) + area_rules(theme, skin, on_accent)
     lines = ["/* SPDX-License-Identifier: GPL-3.0-or-later */",
              f"/* The {name} theme: colors, fonts and skins of GNUbase's widgets (docs/features/themes.md). Generated by",
              "   tools/skin/generate.py: change the generator and run it again rather than editing this file. */",
@@ -1691,7 +1661,7 @@ def focusable(selector: str) -> bool:
 def with_focus_rings(rules: list, ring: str) -> list:
     """The rules, then for each that gives a FOCUSABLE widget a skin its :focus-visible twin with the ring.
 
-    The twins come after the rules (flat_rules, which follow them, add their own), so the ring also shows on a hovered
+    The twins come after the rules (area_rules, which follow them, add their own), so the ring also shows on a hovered
     widget, and in the rules' order, so that a hovered or pressed widget with the focus keeps the skin of that state.
     The ring is the first decorator, because RmlUi draws the first one on top.
     """
@@ -1714,8 +1684,6 @@ def write_theme(root: Path, name: str, theme: dict) -> dict:
         filename = asset + ".svg"
         (dest / filename).write_text(data, encoding="utf-8", newline="\n")
         assets[asset] = {"file": filename, "width": w, "height": h, "slice": slices}
-        if asset in FLAT_ONLY and not theme["flat"]:
-            assets[asset]["unused"] = True
     for asset in FIXED_NAMES:
         w, h, data = fixed_svg(asset, theme)
         filename = asset + ".svg"
@@ -1783,7 +1751,7 @@ Generated by `python tools/skin/generate.py resources/themes`. The generator is 
 
 Each theme (`gnubase`, `dark`, `light`, `high-contrast`) contains {count} SVG assets, `manifest.json`, `tokens.json`, and `theme.rcss`. Stateful assets use `<component>-<state>.svg`. Manifest dimensions and slice insets are dp at 1×. Fixed assets omit `slice`.
 
-A few skins belong to the flat look alone ({", ".join(f"`{n}`" for n in sorted(FLAT_ONLY))}): every theme has them, and the other themes' manifests mark them `"unused": true`, since their style sheets don't use them.
+The themes share every size, shape, radius, border width, font and icon and differ in nothing but color: a theme is a table of colors in `tools/skin/generate.py`, and `tests/theme_tests.cpp` fails when two themes differ in anything else.
 
 The manifest's `theme` is the theme's id, the folder's name, which the user setting `ui.theme` stores; its `displayName` is what the UI shows for the theme, through `gnubase.ui.themes()`, so no document names a theme.
 
@@ -1799,8 +1767,8 @@ Use the manifest's `left`, `top`, `right`, and `bottom` inset values. Corners ar
 
 - SVG user units are dp and match each file's `viewBox`, `width`, and `height`.
 - Artwork uses the LunaSVG-safe subset: basic shapes and paths, groups, definitions, gradients, clipping/masking, opacity, and transforms. It contains no text, CSS, filters, scripts, raster images, or external references.
-- Hairlines are aligned to half pixels where practical. Rounded controls use tokenized 3–6 dp radii.
-- Soft default-theme glows are made from stacked translucent vector strokes; there are no blur filters. Dark is restrained, and light and high contrast have no glow.
+- Hairlines are aligned to half pixels where practical. Rounded controls use the 4, 5 and 8 dp radii of `tokens.json`.
+- Depth comes from shading inside the skin's own box: a raised part has a face lit from above, a light top edge and a shadow in the box's last dp; there are no blur filters, no glows and no extra render passes.
 - UI labels belong in RmlUi, not in the skin SVGs. Fixed layers such as `knob-pointer.svg` are intended to be transformed by application code around their center.
 - `meter-fill.svg` is a full-height bottom-to-top gradient. Clip or crop it from the top to show the current level; overlay `meter-peak.svg` at the held peak.
 - Colors, radii, border widths, and font sizes are in `tokens.json`. Track palette order is magenta, cyan, purple, teal, amber, coral, violet, blue.

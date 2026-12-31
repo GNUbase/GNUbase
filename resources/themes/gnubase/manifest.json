@@ -1,6 +1,6 @@
 {
   "theme": "gnubase",
-  "displayName": "GNUbase",
+  "displayName": "Kuhbeat",
   "units": "dp",
   "assets": {
     "dialog": {
@@ -8,10 +8,10 @@
       "width": 32,
       "height": 32,
       "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
+        "left": 9,
+        "top": 9,
+        "right": 9,
+        "bottom": 9
       }
     },
     "dialog-titlebar": {
@@ -19,10 +19,10 @@
       "width": 32,
       "height": 24,
       "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
+        "left": 9,
+        "top": 9,
+        "right": 9,
+        "bottom": 2
       }
     },
     "panel": {
@@ -30,27 +30,16 @@
       "width": 24,
       "height": 24,
       "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
+        "left": 9,
+        "top": 9,
+        "right": 9,
+        "bottom": 9
       }
     },
     "panel-header": {
       "file": "panel-header.svg",
       "width": 24,
       "height": 20,
-      "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
-      }
-    },
-    "toolbar": {
-      "file": "toolbar.svg",
-      "width": 24,
-      "height": 24,
       "slice": {
         "left": 6,
         "top": 6,
@@ -388,6 +377,28 @@
         "bottom": 6
       }
     },
+    "strip": {
+      "file": "strip.svg",
+      "width": 24,
+      "height": 24,
+      "slice": {
+        "left": 7,
+        "top": 6,
+        "right": 7,
+        "bottom": 6
+      }
+    },
+    "strip-selected": {
+      "file": "strip-selected.svg",
+      "width": 24,
+      "height": 24,
+      "slice": {
+        "left": 7,
+        "top": 6,
+        "right": 7,
+        "bottom": 6
+      }
+    },
     "menu": {
       "file": "menu.svg",
       "width": 24,
@@ -454,28 +465,6 @@
         "bottom": 6
       }
     },
-    "tabbar": {
-      "file": "tabbar.svg",
-      "width": 24,
-      "height": 24,
-      "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
-      }
-    },
-    "tab-normal": {
-      "file": "tab-normal.svg",
-      "width": 24,
-      "height": 24,
-      "slice": {
-        "left": 6,
-        "top": 6,
-        "right": 6,
-        "bottom": 6
-      }
-    },
     "tab-hover": {
       "file": "tab-hover.svg",
       "width": 24,
@@ -514,10 +503,10 @@
       "width": 10,
       "height": 24,
       "slice": {
-        "left": 3,
-        "top": 3,
-        "right": 3,
-        "bottom": 3
+        "left": 4,
+        "top": 5,
+        "right": 4,
+        "bottom": 5
       }
     },
     "scrollbar-track-horizontal": {
@@ -525,10 +514,10 @@
       "width": 24,
       "height": 10,
       "slice": {
-        "left": 3,
-        "top": 3,
-        "right": 3,
-        "bottom": 3
+        "left": 5,
+        "top": 4,
+        "right": 5,
+        "bottom": 4
       }
     },
     "scrollbar-thumb-vertical": {
@@ -536,10 +525,10 @@
       "width": 10,
       "height": 24,
       "slice": {
-        "left": 2,
-        "top": 2,
-        "right": 2,
-        "bottom": 2
+        "left": 4,
+        "top": 6,
+        "right": 4,
+        "bottom": 6
       }
     },
     "scrollbar-thumb-horizontal": {
@@ -547,10 +536,10 @@
       "width": 24,
       "height": 10,
       "slice": {
-        "left": 2,
-        "top": 2,
-        "right": 2,
-        "bottom": 2
+        "left": 6,
+        "top": 4,
+        "right": 6,
+        "bottom": 4
       }
     },
     "scrollbar-thumb-vertical-hover": {
@@ -558,10 +547,10 @@
       "width": 10,
       "height": 24,
       "slice": {
-        "left": 2,
-        "top": 2,
-        "right": 2,
-        "bottom": 2
+        "left": 4,
+        "top": 6,
+        "right": 4,
+        "bottom": 6
       }
     },
     "scrollbar-thumb-horizontal-hover": {
@@ -569,10 +558,10 @@
       "width": 24,
       "height": 10,
       "slice": {
-        "left": 2,
-        "top": 2,
-        "right": 2,
-        "bottom": 2
+        "left": 6,
+        "top": 4,
+        "right": 6,
+        "bottom": 4
       }
     },
     "slider-track": {
@@ -580,10 +569,10 @@
       "width": 24,
       "height": 8,
       "slice": {
-        "left": 1,
-        "top": 1,
-        "right": 1,
-        "bottom": 1
+        "left": 3,
+        "top": 3,
+        "right": 3,
+        "bottom": 3
       }
     },
     "slider-fill": {
@@ -591,10 +580,10 @@
       "width": 24,
       "height": 8,
       "slice": {
-        "left": 1,
-        "top": 1,
-        "right": 1,
-        "bottom": 1
+        "left": 3,
+        "top": 3,
+        "right": 3,
+        "bottom": 3
       }
     },
     "fader-track": {
@@ -613,10 +602,32 @@
       "width": 12,
       "height": 32,
       "slice": {
-        "left": 1,
-        "top": 1,
-        "right": 1,
-        "bottom": 1
+        "left": 3,
+        "top": 3,
+        "right": 3,
+        "bottom": 3
+      }
+    },
+    "track-row-normal": {
+      "file": "track-row-normal.svg",
+      "width": 24,
+      "height": 20,
+      "slice": {
+        "left": 6,
+        "top": 6,
+        "right": 6,
+        "bottom": 8
+      }
+    },
+    "track-row-hover": {
+      "file": "track-row-hover.svg",
+      "width": 24,
+      "height": 20,
+      "slice": {
+        "left": 6,
+        "top": 6,
+        "right": 6,
+        "bottom": 8
       }
     },
     "track-row-selected": {
@@ -635,10 +646,10 @@
       "width": 24,
       "height": 20,
       "slice": {
-        "left": 7,
-        "top": 3,
-        "right": 3,
-        "bottom": 3
+        "left": 11,
+        "top": 5,
+        "right": 5,
+        "bottom": 5
       }
     },
     "track-row-selected-hover": {
@@ -657,10 +668,10 @@
       "width": 24,
       "height": 20,
       "slice": {
-        "left": 7,
-        "top": 3,
-        "right": 3,
-        "bottom": 3
+        "left": 11,
+        "top": 5,
+        "right": 5,
+        "bottom": 5
       }
     },
     "dropdown-arrow": {
@@ -700,8 +711,8 @@
     },
     "fader-cap": {
       "file": "fader-cap.svg",
-      "width": 22,
-      "height": 12
+      "width": 24,
+      "height": 14
     },
     "knob-base": {
       "file": "knob-base.svg",

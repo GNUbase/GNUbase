@@ -98,6 +98,69 @@ namespace
 		return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 	}
 
+	// A theme file's text without what a theme may choose: its colors, their opacities and its own name. A color is
+	// #rrggbb or #rrggbbaa, and an SVG gives a color's opacity as an attribute of its own.
+	std::string withoutColors(const std::string& text, const std::string& theme)
+	{
+		std::string result;
+		for (size_t at = 0; at < text.size();)
+		{
+			if (text[at] == '#')
+			{
+				size_t end = at + 1;
+				while (end < text.size() && std::isxdigit(static_cast<unsigned char>(text[end])) != 0)
+					++end;
+				const size_t digits = end - at - 1;
+				if (digits == 6 || digits == 8)
+				{
+					result += "#";
+					at = end;
+					continue;
+				}
+			}
+			bool skipped = false;
+			for (const std::string_view opacity : {"-opacity=\"", "(theme: ", "The "})
+			{
+				if (text.compare(at, opacity.size(), opacity) != 0)
+					continue;
+				const size_t from = at + opacity.size();
+				if (opacity == "-opacity=\"")
+				{
+					result += opacity;
+					at = text.find('"', from);
+					skipped = true;
+				}
+				else if (text.compare(from, theme.size(), theme) == 0)
+				{
+					result += opacity;
+					at = from + theme.size();
+					skipped = true;
+				}
+				break;
+			}
+			if (!skipped)
+				result += text[at++];
+		}
+		return result;
+	}
+
+	// A theme's tokens or manifest without its colors and names: colors become "#", lists of colors keep their length.
+	nlohmann::json withoutColors(const nlohmann::json& value)
+	{
+		if (value.is_string())
+			return value.get<std::string>().rfind('#', 0) == 0 ? nlohmann::json("#") : value;
+		nlohmann::json result = value;
+		if (value.is_structured())
+			for (auto& [key, item] : result.items())
+				item = withoutColors(item);
+		if (value.is_object())
+		{
+			result.erase("theme");
+			result.erase("displayName");
+		}
+		return result;
+	}
+
 	void checkSvg(const std::filesystem::path& file, const nlohmann::json& asset)
 	{
 		const std::string text = gnubase::test::readText(file);
@@ -123,6 +186,35 @@ namespace
 			CHECK((href.empty() || href[0] == '#')); // no external references
 		}
 	}
+}
+
+TEST_CASE("the themes differ in nothing but color", "[unit]")
+{
+	// #3365: every size, shape, radius, border width, font, icon and distance is the same in each theme, so that
+	// switching the theme moves nothing. Gradients have the same stops, only in other colors.
+	const std::filesystem::path reference = themesDir() / "gnubase";
+	size_t files = 0;
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const std::filesystem::path dir = themesDir() / theme;
+		for (const auto& entry : std::filesystem::directory_iterator(reference))
+		{
+			const std::filesystem::path name = entry.path().filename();
+			INFO(name.u8string());
+			REQUIRE(std::filesystem::exists(dir / name));
+			++files;
+			if (name.extension() == ".json")
+				CHECK(withoutColors(readJson(dir / name)) == withoutColors(readJson(reference / name)));
+			else
+				CHECK(withoutColors(gnubase::test::readText(dir / name), theme) ==
+					withoutColors(gnubase::test::readText(reference / name), "gnubase"));
+		}
+		const auto count = [](const std::filesystem::path& folder)
+		{ return std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()); };
+		CHECK(count(dir) == count(reference));
+	}
+	CHECK(files > 200);
 }
 
 TEST_CASE("every theme has the same assets, each a renderable SVG of its manifest's size", "[unit]")
