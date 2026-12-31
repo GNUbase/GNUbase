@@ -480,7 +480,8 @@ namespace gnubase::engine
 				"right shoulder), and listening (whether the OSC server is open). The orientation is "
 				"what the Ambisonics decoder turns the sound field by while its decoderHeadTracking is "
 				"on, and where its Follow Head sector points; an OSC message or headTracking.set "
-				"changes it.",
+				"changes it, and an orientation the OSC server receives is announced as "
+				"headTracking.changed at most every 50 ms.",
 				CommandInfo{}.parameters, state, true},
 			[this](CommandContext&) { return m_impl->status(); });
 		engine.registerCommand(

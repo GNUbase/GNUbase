@@ -4460,7 +4460,7 @@ namespace gnubase::app
 		if (m_shell.find(m_headTrackingWindow) != nullptr)
 			m_shell.close(m_headTrackingWindow);
 		else
-			openWindow(m_headTrackingWindow, "headTracking", m_strings.text("headTracking.title"), {320, 210},
+			openWindow(m_headTrackingWindow, "headTracking", m_strings.text("headTracking.title"), {320, 240},
 				"head-tracking.rml")
 				.Show();
 		m_docking.saveWindows();

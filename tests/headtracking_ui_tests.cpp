@@ -10,6 +10,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +37,7 @@
 
 using namespace gnubase;
 using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
 using engine::Json;
 
 namespace
@@ -72,34 +74,68 @@ namespace
 	}
 #endif
 
-	int freeUdpPort()
+	Socket openUdpSocket(int port)
 	{
 		startNetwork();
 		const Socket socket = ::socket(AF_INET, SOCK_DGRAM, 0);
 		if (socket == g_badSocket)
-			return 0;
+			return g_badSocket;
 		sockaddr_in address{};
 		address.sin_family = AF_INET;
-		address.sin_port = 0;
+		address.sin_port = htons(static_cast<uint16_t>(port));
 		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		if (::bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
 		{
 			closeSocket(socket);
-			return 0;
+			return g_badSocket;
 		}
+		return socket;
+	}
+
+	int boundPort(Socket socket)
+	{
+		sockaddr_in address{};
 #ifdef _WIN32
 		int length = sizeof(address);
 #else
 		socklen_t length = sizeof(address);
 #endif
 		if (::getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) != 0)
-		{
-			closeSocket(socket);
 			return 0;
-		}
-		closeSocket(socket);
 		return static_cast<int>(ntohs(address.sin_port));
 	}
+
+	int freeUdpPort()
+	{
+		const Socket socket = openUdpSocket(0);
+		if (socket == g_badSocket)
+			return 0;
+		const int port = boundPort(socket);
+		closeSocket(socket);
+		return port;
+	}
+
+	// A UDP port another program holds, as another OSC server or a test does.
+	struct HeldPort
+	{
+		HeldPort() : socket(openUdpSocket(0))
+		{
+			if (socket != g_badSocket)
+				port = boundPort(socket);
+		}
+
+		~HeldPort()
+		{
+			if (socket != g_badSocket)
+				closeSocket(socket);
+		}
+
+		HeldPort(const HeldPort&) = delete;
+		HeldPort& operator=(const HeldPort&) = delete;
+
+		Socket socket = g_badSocket;
+		int port = 0;
+	};
 
 	void appendString(std::vector<uint8_t>& out, const std::string& text)
 	{
@@ -307,17 +343,73 @@ TEST_CASE("Studio > Head Tracking opens the Head Tracking window and sets the or
 	CHECK(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
 }
 
+TEST_CASE("the Head Tracking window says when the OSC server can't listen on its port", "[ui]")
+{
+	test::UiApp app({1000, 640});
+	app.appUi().showProject();
+	HeldPort held;
+	REQUIRE(held.socket != g_badSocket);
+	REQUIRE(held.port > 0);
+	const int freePort = freeUdpPort();
+	REQUIRE(freePort > 0);
+	REQUIRE(freePort != held.port);
+	app.call("settings.set", {{"values", {{"headTracking.port", freePort}}}});
+	app.keys().run("window.headTracking", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().headTrackingWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().headTrackingWindow();
+	const auto headTracking = [&app] { return app.call("headTracking.get"); };
+	const auto message = [&] { return element(app, window, "#head-tracking-message").value("text", std::string()); };
+
+	choose(app, window, "#head-tracking-device", "osc");
+	REQUIRE(app.waitUntil([&] { return headTracking().at("listening") == true; }));
+	CHECK(message().empty());
+
+	// Another program holds the port: the server can't listen, and the window says so below the rows.
+	enter(app, window, "#head-tracking-port", std::to_string(held.port));
+	REQUIRE(app.waitUntil(
+		[&] { return headTracking().at("port") == held.port && headTracking().at("listening") == false; }));
+	REQUIRE(app.waitUntil([&] { return !message().empty(); }));
+	CHECK_THAT(message(), ContainsSubstring("OSC server"));
+	CHECK_THAT(message(), ContainsSubstring(std::to_string(held.port)));
+	const Json rows = element(app, window, "#head-tracking").at("box");
+	const Json port = element(app, window, "#head-tracking-port").at("box");
+	const Json notice = element(app, window, "#head-tracking-message").at("box");
+	CHECK(notice.at("y").get<int>() >= static_cast<int>(port.at("y").get<double>() + port.at("height").get<double>()));
+	CHECK(notice.at("y").get<int>() >= rows.at("y").get<int>() + rows.at("height").get<int>());
+	CHECK(notice.at("height").get<int>() > 0);
+
+	// A free port lets it listen, and the message goes.
+	enter(app, window, "#head-tracking-port", std::to_string(freePort));
+	REQUIRE(
+		app.waitUntil([&] { return headTracking().at("port") == freePort && headTracking().at("listening") == true; }));
+	REQUIRE(app.waitUntil([&] { return message().empty(); }));
+}
+
 TEST_CASE("the Head Tracking window has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
+	HeldPort held;
+	REQUIRE(held.socket != g_badSocket);
+	REQUIRE(held.port > 0);
+	app.call("settings.set", {{"values", {{"headTracking.port", held.port}, {"headTracking.device", "osc"}}}});
 	app.keys().run("window.headTracking", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().headTrackingWindow()) != nullptr; }));
 	const ui::WindowId window = app.appUi().headTrackingWindow();
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#head-tracking").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json notice = elements(app, window, "#head-tracking-message");
+			return notice.size() == 1 && !notice[0].value("text", std::string()).empty();
+		}));
 	CHECK(test::translated(documentTitle(app, "head-tracking.rml")));
-	const Json root = app.ui().dom(window, "#head-tracking", 32).at("elements");
-	REQUIRE(root.size() == 1);
-	INFO(root[0].dump());
-	CHECK(test::translatedTree(root[0]));
+	for (const char* selector : {"#head-tracking", "#head-tracking-message"})
+	{
+		INFO(selector);
+		const Json root = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(root.size() == 1);
+		INFO(root[0].dump());
+		CHECK(test::translatedTree(root[0]));
+	}
 }

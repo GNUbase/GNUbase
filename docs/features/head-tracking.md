@@ -53,8 +53,9 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   (`window.headTracking`) opens or closes it, in a window of its own that workspaces keep. Yaw, Pitch and Roll set the
   orientation in degrees through `headTracking.set` and follow the changes as the OSC server receives them; Reset and
   Recenter run `headTracking.reset` and `headTracking.recenter`. Tracking Device chooses None or OSC Server, and Port
-  sets the OSC server's UDP port, enabled along with Recenter while OSC Server is chosen. The window keeps no head
-  tracking state of its own.
+  sets the OSC server's UDP port, enabled along with Recenter while OSC Server is chosen. While OSC Server is chosen
+  and the server cannot open its port, a message below the rows names the port, and goes once it listens. The window
+  keeps no head tracking state of its own.
 
 ## Not yet
 
@@ -71,7 +72,8 @@ head-locked signals via the decoder's side-chain, and remote control of a 360-de
   `headTracking.changed` events the server announces.
 - `tests/headtracking_ui_tests.cpp`: Studio > Head Tracking opens and closes the window; its yaw, pitch and roll
   fields, Reset and Recenter, tracking device choice and port; the OSC server's changes arriving in the window, the
-  controls disabled without a device, and the window in pseudo mode.
+  controls disabled without a device, the message while another program holds the port and its going for a free one,
+  and the window in pseudo mode.
 - `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning the
   sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw change,
   head tracking change and Follow Head sector gliding while playing, a yaw of 90 degrees turning a front source to one

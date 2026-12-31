@@ -14,16 +14,15 @@
 			top: 0;
 			right: 0;
 			bottom: 0;
+			display: flex;
+			flex-direction: column;
 		}
 
 		#head-tracking
 		{
-			position: absolute;
-			left: 0;
-			top: 0;
-			right: 0;
-			bottom: 0;
 			display: flex;
+			flex: 1;
+			min-height: 0;
 			flex-direction: column;
 			gap: 6dp;
 			padding: 10dp;
@@ -64,11 +63,30 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
+		-- What went wrong: a refused command, or an OSC server that can't open its port.
+		local function refreshMessage(document)
+			if panel.document == nil then return end
+			local text = ""
+			if panel.error ~= nil then
+				text = escape(panel.error)
+			elseif panel.state ~= nil and panel.state.device == "osc" and not panel.state.listening then
+				text = escape(gnubase.ui.translate{
+					id = "headTracking.notListening", arguments = {port = tostring(panel.state.port)}
+				})
+			end
+			document:GetElementById("head-tracking-message").inner_rml =
+				text == "" and "" or '<span data-i18n-user="">' .. text .. "</span>"
+		end
+
 		local function send(document, command, parameters)
 			local ok, result = pcall(command, parameters)
 			if panel.document == nil then return ok end
-			document:GetElementById("head-tracking-message").inner_rml = ok and "" or
-				'<span data-i18n-user="">' .. escape(result) .. "</span>"
+			if ok then
+				panel.error = nil
+			else
+				panel.error = tostring(result)
+			end
+			refreshMessage(document)
 			return ok
 		end
 
@@ -90,6 +108,7 @@
 				port:SetAttribute("disabled", "")
 			end
 			filling = false
+			refreshMessage(document)
 		end
 
 		function panel.change(document, event)
