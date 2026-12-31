@@ -34,9 +34,9 @@
 		<div class="dialog-titlebar" data-i18n="pool.removeTitle"/>
 		<div class="row" id="remove-clips-message"></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="remove-clips-trash" result="trash" data-i18n="pool.toTrash"/>
-			<button id="remove-clips-remove" class="primary" result="ok" data-i18n="pool.removeTitle"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.removeClips.cancel"/>
+			<button id="remove-clips-trash" result="trash" data-i18n="pool.toTrash" data-i18n-help="help.dialog.removeClips.toTrash"/>
+			<button id="remove-clips-remove" class="primary" result="ok" data-i18n="pool.removeTitle" data-i18n-help="help.dialog.removeClips.remove"/>
 		</div>
 	</dialog>
 </body>

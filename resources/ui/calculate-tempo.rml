@@ -39,7 +39,7 @@
 		<div class="dialog-titlebar" data-i18n="tempo.calculateTitle"/>
 		<div class="row">
 			<label for="calculate-tempo-distance" data-i18n="tempo.noteDistance"/>
-			<select id="calculate-tempo-distance">
+			<select id="calculate-tempo-distance" data-i18n-title="tempo.noteDistance" data-i18n-help="help.dialog.calculateTempo.distance">
 				<option value="6881280">1/1</option>
 				<option value="3440640">1/2</option>
 				<option value="1720320" selected="selected">1/4</option>
@@ -54,11 +54,11 @@
 		</div>
 		<div class="row">
 			<label for="calculate-tempo-bar-start" data-i18n="tempo.barStart"/>
-			<input type="checkbox" id="calculate-tempo-bar-start"/>
+			<input type="checkbox" id="calculate-tempo-bar-start" data-i18n-title="tempo.barStart" data-i18n-help="help.dialog.calculateTempo.barStart"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" result="ok" data-i18n="common.ok"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.calculateTempo.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.calculateTempo.ok"/>
 		</div>
 	</dialog>
 </body>

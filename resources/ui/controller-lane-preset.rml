@@ -36,10 +36,10 @@
 <body data-i18n-help="help.dialog.controllerLanePreset" data-i18n-document-title="preset.saveDialogTitle">
 	<dialog id="lane-preset-dialog">
 		<div class="dialog-titlebar" data-i18n="preset.saveDialogTitle">Save Preset</div>
-		<div class="row"><input type="text" id="lane-preset-name" autofocus="autofocus"/></div>
+		<div class="row"><input type="text" id="lane-preset-name" autofocus="autofocus" data-i18n-title="common.name" data-i18n-help="help.dialog.controllerLanePreset.name"/></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button class="primary" result="ok" data-i18n="common.ok">OK</button>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.controllerLanePreset.cancel">Cancel</button>
+			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.controllerLanePreset.ok">OK</button>
 		</div>
 	</dialog>
 </body>

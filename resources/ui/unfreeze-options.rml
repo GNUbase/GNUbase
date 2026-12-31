@@ -39,16 +39,16 @@
 	<dialog id="unfreeze-options-dialog">
 		<div class="dialog-titlebar" data-i18n="unfreeze.title"/>
 		<div class="row">
-			<input type="radio" id="unfreeze-delete" name="unfreeze-files" value="delete"/>
+			<input type="radio" id="unfreeze-delete" name="unfreeze-files" value="delete" data-i18n-title="unfreeze.deleteFiles" data-i18n-help="help.dialog.unfreezeOptions.deleteFiles"/>
 			<label for="unfreeze-delete" data-i18n="unfreeze.deleteFiles"/>
 		</div>
 		<div class="row">
-			<input type="radio" id="unfreeze-keep" name="unfreeze-files" value="keep" checked=""/>
+			<input type="radio" id="unfreeze-keep" name="unfreeze-files" value="keep" checked="" data-i18n-title="unfreeze.keepFiles" data-i18n-help="help.dialog.unfreezeOptions.keepFiles"/>
 			<label for="unfreeze-keep" data-i18n="unfreeze.keepFiles"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="unfreeze-options-ok" class="primary" result="ok" data-i18n="common.ok"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.unfreezeOptions.cancel"/>
+			<button id="unfreeze-options-ok" class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.unfreezeOptions.ok"/>
 		</div>
 	</dialog>
 </body>

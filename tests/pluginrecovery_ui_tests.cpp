@@ -44,6 +44,10 @@ TEST_CASE("a failed plugin's notice reloads it and reports it again", "[ui]")
 	CHECK(elements(app, "#plugin-failed-message").at(0).at("text").get<std::string>().find("Test Gain") !=
 		std::string::npos);
 	REQUIRE(elements(app, "#plugin-failed-reload").size() == 1);
+	CHECK(elements(app, "#plugin-failed-reload").at(0).at("attributes").value("help", "") ==
+		"Loads the plug-ins again with the state each last saved.");
+	CHECK(elements(app, "#plugin-failed-dismiss").at(0).at("attributes").value("help", "") ==
+		"Leaves the plug-ins off and closes the message.");
 	click(app, "#plugin-failed-reload");
 
 	// The plugin runs again in a new host process, the notice goes away, and the engine keeps running.

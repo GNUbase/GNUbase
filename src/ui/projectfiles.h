@@ -197,10 +197,18 @@ namespace gnubase::ui
 		void autoSaveFailed(const engine::Json& failure);
 		// Runs action now if the project has no unsaved changes, or else once the user agreed to discard them. A
 		// question that waited asks the engine again once it opens: if the project was saved meanwhile, it closes
-		// unanswered and action runs at once. asked, if given, runs once the engine said whether to ask: with the
-		// question's document as it opens, before that second look, else null.
+		// unanswered and action runs at once. A recording ends first, and its takes come into the project, so that the
+		// question is about them too (recording.finish, #3289): a locked one doesn't, which shows as an error and keeps
+		// the project, and a message about the recording is read first (recordingProblem). asked, if given, runs once
+		// the engine said whether to ask: with the question's document as it opens, before that second look, else null.
 		void unlessUnsaved(Window& window, std::function<void()> action,
 			std::function<void(Rml::ElementDocument* question)> asked = {});
+		// The same once no recording runs. question is this one's number (m_questions).
+		void askUnsaved(uint64_t question, WindowId id, std::function<void()> action,
+			std::function<void(Rml::ElementDocument* question)> asked);
+		// Tells the user in the main window what went wrong with a recording: a write that failed (recording.failed) or
+		// lost input (recording.inputLost), #3288. Messages that come before the user closed the one before join it.
+		void recordingProblem(const std::string& message);
 		// Quits GNUbase unless the user wants to keep unsaved changes, asking in the window. A dialog that is open
 		// closes as cancelled first (closeDialog), but not a backup's progress: the backup runs on unless GNUbase
 		// quits, and not the dialogs that wait, unless they are errors: the questions and start screens that wait go,
@@ -208,7 +216,8 @@ namespace gnubase::ui
 		// so that one question answers them; once it is answered or gone, the next one asks again.
 		void quit(Window& window);
 		// Quits GNUbase when a signal asks it to (SIGINT or SIGTERM): it doesn't ask, as nobody may answer, but auto
-		// saves unsaved changes first, as a timed auto save does, never over the project file.
+		// saves unsaved changes first, with the take of a recording that runs, as a timed auto save does, never over
+		// the project file.
 		void quitOnSignal();
 		void open(Window& window);
 		// File > Close Project, once unsaved changes are dealt with: project.close, then the start screen in the main
@@ -325,6 +334,8 @@ namespace gnubase::ui
 		Subscription m_titleChanged;
 		Subscription m_autoSaveFailed;
 		Subscription m_autoSaved;
+		Subscription m_recordingFailed;
+		Subscription m_recordingLost;
 		Subscription m_previewChanged;
 		Subscription m_settingsChanged;
 		bool m_previewPlaying = false;                  // a project preview plays (project.previewChanged)
@@ -378,6 +389,11 @@ namespace gnubase::ui
 		// A failed auto save's error that modal dialogs keep away, and those dialogs, which ProcessEvent hears close.
 		std::optional<WaitingError> m_waitingError;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_keptAwayBy;
+		// recordingProblem's messages, a line each, until the user closed them; the dialog that shows them, and what
+		// waits for that.
+		std::string m_recordingProblems;
+		Rml::ObserverPtr<Rml::Element> m_recordingNotice;
+		std::vector<std::function<void()>> m_afterRecordingNotice;
 		uint64_t m_autoSaveWorked = 0; // how often autoSaveWorks ran, so that openError knows an error is out of date
 		// How many failed auto saves had an error to show, so that openError knows a newer one came (#859).
 		uint64_t m_autoSaveFailures = 0;

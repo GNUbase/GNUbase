@@ -289,6 +289,7 @@ TEST_CASE("Rename Version and the inspector's Track Versions section", "[ui]")
 	click(app, "menuitem[command=\"trackVersions.rename\"]");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#rename-version-name").size() == 1; }));
 	CHECK(attribute(app, "#rename-version-name", "value") == "v1"); // the name it renames, ready to type over
+	CHECK(attribute(app, "#rename-version-name", "title") == "Name");
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().text(std::nullopt, "Chorus");
 	app.ui().key(std::nullopt, "Enter");

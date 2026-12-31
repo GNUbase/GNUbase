@@ -367,10 +367,12 @@ namespace gnubase::ui
 		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
 		for (const engine::Speaker speaker : layout)
 		{
+			// A speaker's name is the format's own label, as Ls or LFE, not a text to translate.
 			const std::string name = engine::speakerName(speaker);
 			Rml::XMLAttributes attributes;
 			attributes["speaker"] = name;
 			attributes["class"] = "panner-speaker";
+			attributes["data-i18n-user"] = "";
 			Rml::ElementPtr button = Rml::Factory::InstanceElement(this, "button", "button", attributes);
 			button->SetInnerRML(name);
 			button->SetAttribute("title", name);
