@@ -115,7 +115,7 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `KeySwitches` | plugin | GNUbase extension, see "GNUbase extensions" |
 | `NoteExpressions` | plugin | the per-note expressions the plugin plays on a note port's channel, common ones and its own, with their names, units, ranges, defaults, steps and flags (bipolar, one-shot, absolute) |
 | `Voices`, `HostVoices` | both | how many voices the plugin plays and can play, for per-note modulators (pp. 1049–1077); its changes |
-| `Gui`, `HostGui` | both | the editor, see below; key presses the editor didn't handle go to GNUbase's key commands, and `HostGui::guiFrameMoved` reports a move or resize of the editor's frame |
+| `Gui`, `HostGui` | both | the editor, see below; key presses the editor didn't handle go to GNUbase's key commands, `HostGui::guiFrameMoved` reports a move or resize of the editor's frame, and `HostGui::guiFramePressed` a press in the frame or its view, which closes the menus of GNUbase's editor header |
 | `GuiFrame` | plugin process | the editor's frame window: Allow Window to be Resized (p. 565) and the frame's outer rectangle on the desktop, for GNUbase's editor header |
 | `Timers`, `HostTimers` | both | periodic timers, fired on the main thread; the host process serves them |
 | `FileDescriptors`, `HostFileDescriptors` | both | POSIX file descriptor watches, level-triggered on the main thread; the host process serves them |
