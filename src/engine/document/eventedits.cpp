@@ -1567,6 +1567,31 @@ namespace gnubase::engine
 			return edges;
 		}
 
+		// The audio takes that go on in each other in their clip across the splits that the edges move (takeEdges):
+		// each one after a split with the one before it, on its own lane if there is one.
+		std::vector<std::pair<AudioEvent*, AudioEvent*>> joinedAt(const std::vector<MovedEdge>& edges)
+		{
+			std::vector<std::pair<AudioEvent*, AudioEvent*>> joined;
+			for (const MovedEdge& right : edges)
+			{
+				AudioEvent* after = right.item.audio;
+				if (!right.start || !right.to.has_value() || after == nullptr)
+					continue;
+				AudioEvent* found = nullptr;
+				for (const MovedEdge& left : edges)
+				{
+					AudioEvent* before = left.item.audio;
+					if (!left.start && left.to == right.to && before != nullptr && before->clip == after->clip &&
+						before->offset + before->length == after->offset &&
+						(found == nullptr || before->lane == after->lane))
+						found = before;
+				}
+				if (found != nullptr)
+					joined.emplace_back(found, after);
+			}
+			return joined;
+		}
+
 		Json resizeEvents(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1592,6 +1617,7 @@ namespace gnubase::engine
 				for (const Item& item : items)
 					edges.push_back({item, start, std::nullopt});
 			}
+			const std::vector<std::pair<AudioEvent*, AudioEvent*>> joined = joinedAt(edges);
 			Stretches stretches;
 			for (const MovedEdge& edge : edges)
 			{
@@ -1618,6 +1644,16 @@ namespace gnubase::engine
 					setStart(project, item, to, moveContents);
 				else
 					setEnd(project, item, to, moveContents);
+			}
+			for (const auto& [before, after] : joined)
+			{
+				// Each side rounds to its clip's frames on its own: they meet at the frame where the first one ends, or
+				// the one before the last of the second.
+				const time::Samples last = after->offset + after->length;
+				const time::Samples frame = std::min(before->offset + before->length, last - 1);
+				before->length = frame - before->offset;
+				after->offset = frame;
+				after->length = last - frame;
 			}
 			applyStretches(project, std::move(stretches), context);
 			for (const Item& item : items)
@@ -3855,13 +3891,16 @@ namespace gnubase::engine
 			return kept;
 		}
 
-		// Whether the takes, none of them muted, leave nothing free from start to end.
+		// Whether the takes, none of them muted, leave nothing free from start to end. An audio part counts for
+		// nothing, as the other lanes play where it has no event.
 		bool cover(const Project& project, std::vector<Item> takes, time::Samples start, time::Samples end)
 		{
 			std::sort(takes.begin(), takes.end(), [&project](const Item& a, const Item& b)
 				{ return samples(project, a.position()) < samples(project, b.position()); });
 			for (const Item& take : takes)
 			{
+				if (take.audioPart != nullptr)
+					continue;
 				if (take.mute() || samples(project, take.position()) > start + g_cutRounding)
 					return false;
 				start = std::max(start, samples(project, endOf(project, take)));

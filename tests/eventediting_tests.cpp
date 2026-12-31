@@ -6731,7 +6731,7 @@ TEST_CASE(
 	{
 		f.automation.move(std::nullopt, f.at(225, 77));
 		f.step();
-		CHECK(f.document.QuerySelector(".event-area")->GetAttribute<std::string>("pointer", "") == "toFront");
+		CHECK(f.document.QuerySelector(".event-area")->GetAttribute<std::string>("pointer", "") == "repeat");
 	}
 	f.click(225, 77); // lane 0 of the audio track, from 40 to 80 dp
 	REQUIRE(f.waitUntil([&] { return front() == 0; }));
@@ -6739,11 +6739,63 @@ TEST_CASE(
 	REQUIRE(f.waitUntil([&] { return front() == 1; }));
 	f.click(225, 117);
 	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	// A lane's Solo changes what plays, not which take is in front: neither for a click on its take nor on another.
+	f.call("track.set", {{"track", audioTrack}, {"soloLanes", {1}}});
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("tracks").at(0).at("soloLanes") == Json{1}; }));
+	f.click(225, 117);
+	REQUIRE(f.waitUntil([&] { return front() == 1; }));
+	f.click(225, 117);
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
+	f.click(225, 77);
+	REQUIRE(f.waitUntil([&] { return front() == 1; }));
+	f.click(225, 77);
+	REQUIRE(f.waitUntil([&] { return front() == 0; }));
 	// MIDI takes: lanes 0 and 1 from 160 to 240 dp.
 	f.click(200, 237);
 	REQUIRE(f.waitUntil([&] { return muted() == std::vector<bool>{true, false}; }));
 	f.click(200, 237);
 	REQUIRE(f.waitUntil([&] { return muted() == std::vector<bool>{true, true}; }));
+}
+
+TEST_CASE("two quick clicks on a take's handle toggle it and open no editor (#3371)", "[unit]")
+{
+	Fixture f;
+	const auto audioTrack = f.call("project.get").at("tracks").at(0).at("id").get<uint64_t>();
+	const Json over = f.call("audioEvent.add",
+		{{"track", audioTrack}, {"clip", f.audioEvents()[0].at("clip")}, {"position", 96000}, {"length", 24000},
+			{"lane", 1}});
+	f.display.showLanes(audioTrack, true);
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTakes() == std::vector<int>{-1, 0, 1, -1}; }));
+	int opened = 0;
+	f.display.onOpenSampleEditor([&opened](uint64_t) { ++opened; });
+	// The event's place in the stack, as the display has it.
+	const auto place = [&f](const Json& id)
+	{
+		for (const Json& event : f.display.project().at("audioEvents"))
+			if (event.at("id") == id)
+				return event.at("front").get<int64_t>() != 0 ? event.at("front").get<int64_t>() : id.get<int64_t>();
+		return int64_t{0};
+	};
+	const auto inFront = [&] { return place(f.event) > place(over.at("event").at("id")); };
+	REQUIRE(!inFront());
+
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true); // the second press is a double click however long the first takes to show
+	f.click(225, 77);
+	const bool toFront = f.waitUntil(inFront);
+	f.click(225, 77);
+	const bool toBack = f.waitUntil([&] { return !inFront(); });
+	CHECK(opened == 0);
+	clock->advance(1.0); // no double click with the last press
+	// Beside the handle it is one.
+	f.click(210, 60);
+	f.click(210, 60);
+	clock->advance(1.0);
+	clock->freeze(false);
+	CHECK(toFront);
+	CHECK(toBack);
+	CHECK(opened == 1);
 }
 
 TEST_CASE("a muted take covers nothing on its track's lane, which shows what plays", "[unit]")

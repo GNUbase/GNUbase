@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -794,6 +795,10 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
+			// Audio events and audio parts: where it is in the track's stack, higher in front, whatever is soloed: not
+			// behind the others as a muted one that hides nothing, its place (front), rank and id.
+			using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
+			Place place;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;

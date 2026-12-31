@@ -1648,8 +1648,8 @@ namespace gnubase::ui
 			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
-		if (keys.empty() && takeHandleAt(x, y) != nullptr)
-			return "toFront";
+		if (keys.empty() && takeHandleAt(x, y) != nullptr) // a pointing hand, as the repeat handle's
+			return "repeat";
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
 		if (modifiers("select.slipContent", keys)) // a drag slips its content across (p. 273)
@@ -2407,6 +2407,8 @@ namespace gnubase::ui
 				m_drag = Drag::None; // the second press's release does nothing more
 			return;
 		}
+		if (m_takeHandle) // two clicks on a take's handle toggle it (reference manual p. 228)
+			return;
 		if (const Shown* shown = eventAt(x, y); shown != nullptr)
 		{
 			// Outside a crossfade, an audio event opens in the sample editor (reference manual p. 613), an audio part

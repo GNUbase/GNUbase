@@ -108,12 +108,6 @@
 			padding: 0;
 			text-align: center;
 		}
-
-		/* A take's handle that brings it to the front (docs/features/comping.md). */
-		.event-display .event-area[pointer=toFront]
-		{
-			cursor: pointer;
-		}
 	</style>
 </head>
 <body class="docking" focuszone="project" data-i18n-document-title="project.window">

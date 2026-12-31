@@ -123,20 +123,13 @@ namespace gnubase::ui
 		{
 			bool overlaps = false; // another take
 			bool inFront = !take.mute;
-			bool passed = false; // take: audio events and parts are in the order they are stacked in
 			for (const Shown& other : m_events)
 			{
-				if (other.track != take.track || other.midi != take.midi || ownLane(other.lane))
-					continue;
-				if (other.id == take.id)
-				{
-					passed = true;
-					continue;
-				}
-				if (other.lane == take.lane || other.start >= take.end || other.end <= take.start)
+				if (other.track != take.track || other.midi != take.midi || ownLane(other.lane) ||
+					other.lane == take.lane || other.start >= take.end || other.end <= take.start)
 					continue;
 				overlaps = true;
-				inFront = inFront && (take.midi ? other.mute : !passed);
+				inFront = inFront && (take.midi ? other.mute : other.place < take.place);
 			}
 			if (overlaps && inFront)
 			{

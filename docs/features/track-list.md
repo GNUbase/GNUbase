@@ -230,9 +230,9 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   `showFrameNumbers` (Show Frame Numbers, p. 166, [video.md](video.md)), and marker tracks `addPositionMarker`,
   `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom` ([markers.md](markers.md)).
   The defaults: mute, solo, record, monitor, read, write and Show Lanes on audio tracks; the same and latency
-  compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on group and effect
-  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
-  four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
+  compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute, solo, read and write on
+  group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
+  and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks; mute, lock, showThumbnails and
   showFrameNumbers on video tracks. A track a freeze locks has Record Enable and Monitor disabled, also a MIDI track
   that plays into a frozen instrument track (p. 220, [render-in-place.md](render-in-place.md)).
 - **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on

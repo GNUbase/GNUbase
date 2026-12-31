@@ -936,7 +936,8 @@ namespace gnubase::ui
 		};
 		// With wholeSpan false, the track's lane gets no span for it: audio events and audio parts show there where
 		// they are in front.
-		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true, bool midi = false)
+		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true, bool midi = false,
+								  const Shown::Place& place = {})
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const uint64_t id = event.at("id").get<uint64_t>();
@@ -957,7 +958,7 @@ namespace gnubase::ui
 			{
 				if (folderLane)
 					m_hiddenEvents.push_back({id, *folderLane, start, end, mute, std::nullopt, false, audio, {},
-						nameOf(event), track, linear[track], midi});
+						nameOf(event), track, linear[track], midi, place});
 				return;
 			}
 			if (event.value("lock", false) || lockedTracks.count(track) != 0)
@@ -972,13 +973,13 @@ namespace gnubase::ui
 					m_mutedPieces.emplace_back(lanes[track], TimeSpan{start, end - start});
 			}
 			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, audio, {}, nameOf(event),
-				track, linear[track], midi});
+				track, linear[track], midi, place});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
 				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, audio, {}, nameOf(event), track,
-					linear[track], midi});
+					linear[track], midi, place});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -1001,7 +1002,6 @@ namespace gnubase::ui
 		};
 		// Audio parts (#471) show as parts; their events only as the waveforms within them, in the part's color
 		// (#1312).
-		using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
 		struct AudioPart
 		{
 			const Json* json = nullptr;
@@ -1010,7 +1010,7 @@ namespace gnubase::ui
 			uint32_t color = 0;
 			bool independent = false; // it has events, and all of them are Independent (#1644)
 			bool follows = false;     // one of them follows global transposition
-			Place place;              // its event's in front
+			Shown::Place place;       // its event's in front
 			std::vector<EventWaveforms::Event> waves;
 		};
 		std::map<uint64_t, AudioPart> audioParts;
@@ -1026,13 +1026,16 @@ namespace gnubase::ui
 		// Audio events in the order they are stacked, the one in front last, so that a click finds it (#99), and audio
 		// parts where their event in front is (#2906), after all events in parts, whose waveforms they show. With
 		// editing.treatMutedAudioLikeDeleted, muted ones play nothing and hide nothing (makePlaylist): they come behind
-		// every other. Without it, they keep their place in the stack and silence what lies behind them.
+		// every other. Without it, they keep their place in the stack and silence what lies behind them. What a lane's
+		// Solo silences isn't among what plays, so it hides nothing either and comes behind, but keeps its place.
 		struct Stacked
 		{
 			bool inPart = false;
-			Place place;
+			Shown::Place place;
 			const Json* json = nullptr;
 			bool isPart = false;
+			bool silenced = false;
+			auto key() const { return std::make_tuple(!inPart, !silenced && std::get<0>(place), place); }
 		};
 		std::vector<Stacked> stacked;
 		const bool asDeleted = m_treatMutedAudioLikeDeleted;
@@ -1040,12 +1043,11 @@ namespace gnubase::ui
 		{
 			const auto own = event.value("front", uint64_t{0});
 			const auto id = event.at("id").get<uint64_t>();
-			Place place{
+			const Shown::Place place{
 				!asDeleted || !event.value("mute", false), own != 0 ? own : id, event.value("rank", int64_t{0}), id};
 			const auto part = audioParts.find(event.value("part", uint64_t{0}));
-			if (part == audioParts.end() && silent(event))
-				std::get<0>(place) = false; // it isn't among what plays, so it hides nothing
-			stacked.push_back({part != audioParts.end(), place, &event, false});
+			const bool inPart = part != audioParts.end();
+			stacked.push_back({inPart, place, &event, false, !inPart && silent(event)});
 			if (extendedClips.count(event.at("clip").get<uint64_t>()) != 0)
 				m_extended.insert(part != audioParts.end() ? part->first : id);
 			if (part != audioParts.end())
@@ -1054,12 +1056,12 @@ namespace gnubase::ui
 		// A muted part's events are left out of playback (rendersnapshot.cpp's inPart), so it hides nothing either way.
 		for (auto& [id, part] : audioParts)
 		{
-			if (part.json->value("mute", false) || silent(*part.json))
+			if (part.json->value("mute", false))
 				std::get<0>(part.place) = false;
-			stacked.push_back({false, part.place, part.json, true});
+			stacked.push_back({false, part.place, part.json, true, silent(*part.json)});
 		}
-		std::stable_sort(stacked.begin(), stacked.end(), [](const Stacked& a, const Stacked& b)
-			{ return std::make_pair(!a.inPart, a.place) < std::make_pair(!b.inPart, b.place); });
+		std::stable_sort(
+			stacked.begin(), stacked.end(), [](const Stacked& a, const Stacked& b) { return a.key() < b.key(); });
 		// What a track's lane shows of its audio events and audio parts: where none in front of them covers them.
 		struct Piece
 		{
@@ -1100,7 +1102,7 @@ namespace gnubase::ui
 			{
 				const auto id = event.at("id").get<uint64_t>();
 				const AudioPart& part = audioParts.at(id);
-				addEvent(event, part.start, part.end, false);
+				addEvent(event, part.start, part.end, false, false, entry.place);
 				if (const auto lane = lanes.find(event.at("track").get<uint64_t>()); lane != lanes.end())
 					cover(lane->second,
 						{{part.start, part.end - part.start, part.color}, part.waves,
@@ -1139,7 +1141,7 @@ namespace gnubase::ui
 								static_cast<int64_t>(std::llround((from - start) * waveRate))});
 				continue;
 			}
-			addEvent(event, start, start + length, false);
+			addEvent(event, start, start + length, false, false, entry.place);
 			if (independent)
 				m_independent.insert(event.at("id").get<uint64_t>());
 			if (played != event.end())

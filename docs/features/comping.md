@@ -39,14 +39,16 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   lane between them to the front, as `event.toFront` does; one undo step "Comp". Audio takes that go on in each other
   within the range, continuous in one clip and without a fade or any other difference between them, become one
   (`mergeTakes` in `eventedits.cpp`): those on the lane, and those on the other lanes if the lane's leave nothing of the
-  range free, as then no other take plays than before. So a wider comp glues the splits of the ones before (p. 229). A
-  lane with nothing in the range is refused, so nothing is split. With `part` (an audio part on the track), only that part's events split and come to the
-  front and the part stays whole (the comp tool in the audio part editor).
+  range free, as then no other take plays than before. An audio part doesn't count for that, as the other lanes play
+  where it has no event. So a wider comp glues the splits of the ones before (p. 229). A lane with nothing in the range
+  is refused, so nothing is split. With `part` (an audio part on the track), only that part's events split and come to
+  the front and the part stays whole (the comp tool in the audio part editor).
 - **Sizing takes** (p. 229, #3371). `event.resize` with `takes` moves the named edge on every unlocked event and part on
   the track that starts and ends with a named one, whatever its lane, and across a split the facing edges of those right
-  beside them, all to one place, so that a split moves without a gap or an overlap. The edge stops at the next take, and
-  a split inside the shortest take beside it. Audio takes still end where their clips do. `takes` sizes normally and
-  leaves `zeroCrossing` out, as each take crosses zero elsewhere. `event.previewResize` takes it too.
+  beside them, all to one place, so that a split moves without a gap or an overlap, and takes that went on in each other
+  in their clip still do, whatever its sample rate. The edge stops at the next take, and a split inside the shortest
+  take beside it. Audio takes still end where their clips do. `takes` sizes normally and leaves `zeroCrossing` out, as
+  each take crosses zero elsewhere. `event.previewResize` takes it too.
 - **Lane solo** (p. 227, #3371). `track.set` `soloLanes` are the lanes of an audio, instrument or MIDI track whose Solo
   is on, one undo step like the track's other settings and saved with it. While there are any, only what lies on them
   plays (`LaneSolo` in `rendersnapshot.cpp`): audio takes behind others too, and of the muted MIDI parts those that an
@@ -113,15 +115,15 @@ locked ones, and solos lanes, with undo, the project file and Clean Up Lanes (#3
 ## Event display and track list
 
 - **Show Lanes.** `EventDisplay::showLanes` (the track control `showLanes`, Show Lanes, on by default on these tracks;
-  the track list's context menu: Show Lanes, the UI command `track.toggleLanesSelected`) shows an audio, instrument or MIDI track's lanes: a display lane per lane from 0 to the
-  highest one its events and parts are on, below the track's own lane and above its automation tracks, as high as
-  the track. The audio events in an audio part don't count: their lanes are the part's, which the audio part editor
-  shows ([audio-part-editor.md](audio-part-editor.md)); cycle recordings don't count them either. Each shows the
-  events and parts on that lane; `laneTakes()` names the lane each display lane shows (-1 for a track's own and
-  automation lanes), and the lanes have the track's id in `laneTracks()`. A part drawn with the draw tool or a file
-  dropped on a lane goes on that lane (`lane` of `midiPart.add`, `audioPart.add`, `audioEvent.add` and
-  `audioFile.import`). Which tracks show their lanes is view state, like folding. The track list's row reaches over
-  its lanes, with its automation rows below them.
+  the track list's context menu: Show Lanes, the UI command `track.toggleLanesSelected`) shows an audio, instrument or
+  MIDI track's lanes: a display lane per lane from 0 to the highest one its events and parts are on, below the track's
+  own lane and above its automation tracks, as high as the track. The audio events in an audio part don't count: their
+  lanes are the part's, which the audio part editor shows ([audio-part-editor.md](audio-part-editor.md)); cycle
+  recordings don't count them either. Each shows the events and parts on that lane; `laneTakes()` names the lane each
+  display lane shows (-1 for a track's own and automation lanes), and the lanes have the track's id in `laneTracks()`. A
+  part drawn with the draw tool or a file dropped on a lane goes on that lane (`lane` of `midiPart.add`,
+  `audioPart.add`, `audioEvent.add` and `audioFile.import`). Which tracks show their lanes is view state, like folding.
+  The track list's row reaches over its lanes, with its automation rows below them.
 - **The lanes' headers** (p. 227, #3371): a `.lane-row[take]` per lane in the track's row, beside the lane, with its name,
   Lane 1 from the top, and Solo (`.lane-solo`, `.checked` while on), which sends `track.set` `soloLanes`. The track's own
   lane shows the takes on the lanes that a solo silences as muted, and they cover none that play. Hiding the lanes leaves
