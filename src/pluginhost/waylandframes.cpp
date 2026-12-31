@@ -36,6 +36,7 @@ namespace gnubase::pluginhost::wayland
 			decltype(&wl_display_connect) connect = nullptr;
 			decltype(&wl_display_create_queue) createQueue = nullptr;
 			decltype(&wl_display_disconnect) disconnect = nullptr;
+			decltype(&wl_display_dispatch_pending) dispatchDefault = nullptr;
 			decltype(&wl_display_dispatch_queue_pending) dispatchPending = nullptr;
 			decltype(&wl_display_flush) flush = nullptr;
 			decltype(&wl_display_get_error) error = nullptr;
@@ -60,6 +61,7 @@ namespace gnubase::pluginhost::wayland
 					symbol(library, connect, "wl_display_connect") &&
 					symbol(library, createQueue, "wl_display_create_queue") &&
 					symbol(library, disconnect, "wl_display_disconnect") &&
+					symbol(library, dispatchDefault, "wl_display_dispatch_pending") &&
 					symbol(library, dispatchPending, "wl_display_dispatch_queue_pending") &&
 					symbol(library, flush, "wl_display_flush") && symbol(library, error, "wl_display_get_error") &&
 					symbol(library, file, "wl_display_get_fd") &&
@@ -97,7 +99,7 @@ namespace gnubase::pluginhost::wayland
 		using plugin::remote::EditorFrameListener;
 
 		constexpr uint32_t g_maxSize = 16384; // 1 GiB of 32-bit pixels, which a pool's 32-bit size holds
-		constexpr int g_patience = 3;         // pumps
+		constexpr int g_patience = 3;         // turns of the main loop
 
 		class WaylandFrame;
 
@@ -112,7 +114,7 @@ namespace gnubase::pluginhost::wayland
 		zxdg_importer_v2* g_importer = nullptr; // null: the frames stay in front of no window
 		std::vector<WaylandFrame*> g_frames;
 		int g_connections = 0; // of plugins, which read the connection then
-		int g_unread = 0;      // the pumps in a row that found the connection unread
+		int g_unread = 0;      // the turns in a row in which the plugins left events unread
 		bool g_failed = false; // the compositor ended the connection
 
 		class WaylandFrame final : public EditorFrame
@@ -271,6 +273,7 @@ namespace gnubase::pluginhost::wayland
 				m_resized = false;
 				m_drawn = {};
 				m_offered = {};
+				m_placement = 0;
 			}
 
 			// Has the compositor keep it in front of GNUbase's window, and minimize it with that.
@@ -294,16 +297,32 @@ namespace gnubase::pluginhost::wayland
 			}
 
 			// The size the compositor would like, 0 for any. Only one that the user chose counts, not one that repeats
-			// what the frame has or had when the compositor last heard of it.
+			// what the frame has or had when the compositor last heard of it. Maximizing the window, putting it on a
+			// part of the screen and the end of either are the user's choices too.
 			void offered(int32_t width, int32_t height, const wl_array& states)
 			{
+				bool chosen = false;
+				uint32_t placement = 0;
 				const auto* const state = static_cast<const uint32_t*>(states.data);
-				const bool resizing = std::any_of(state, state + (states.size / sizeof(uint32_t)), [](uint32_t each)
-					{ return each == XDG_TOPLEVEL_STATE_RESIZING || each == XDG_TOPLEVEL_STATE_MAXIMIZED; });
-				const Size size(static_cast<uint32_t>(std::max(width, 0)), static_cast<uint32_t>(std::max(height, 0)));
+				std::for_each(state, state + (states.size / sizeof(uint32_t)),
+					[&](uint32_t each)
+					{
+						chosen = chosen || each == XDG_TOPLEVEL_STATE_RESIZING || each == XDG_TOPLEVEL_STATE_MAXIMIZED;
+						if (each == XDG_TOPLEVEL_STATE_MAXIMIZED || each == XDG_TOPLEVEL_STATE_FULLSCREEN ||
+							(each >= XDG_TOPLEVEL_STATE_TILED_LEFT && each <= XDG_TOPLEVEL_STATE_TILED_BOTTOM))
+							placement |= 1U << each;
+					});
+				Size size(static_cast<uint32_t>(std::max(width, 0)), static_cast<uint32_t>(std::max(height, 0)));
+				if (m_placement == 0 && placement != 0)
+					m_free = m_size;
+				const bool moved = std::exchange(m_placement, placement) != placement;
+				if (moved && placement == 0 && (size.first == 0 || size.second == 0))
+					size = m_free;
 				if (size.first == 0 || size.second == 0)
 					return;
-				m_resized = m_resizable && size != m_size && (resizing || (size != m_before && size != m_offered));
+				// The compositor may repeat a size before report() took it.
+				chosen = chosen || moved || (size == m_offered ? m_resized : size != m_before);
+				m_resized = m_resizable && size != m_size && chosen;
 				m_offered = size;
 			}
 
@@ -369,6 +388,9 @@ namespace gnubase::pluginhost::wayland
 			Size m_before; // the size before this one
 			Size m_drawn;
 			Size m_offered; // by the compositor
+			Size m_free;    // before it got its placement
+			// The states in which the compositor gives it its size, a bit each: maximized, or on a part of the screen.
+			uint32_t m_placement = 0;
 			uint32_t m_serial = 0;
 			bool m_resizable = false; // by the user
 			bool m_shown = false;     // asked to show
@@ -394,7 +416,7 @@ namespace gnubase::pluginhost::wayland
 			else if (kind == gnubase_wl_shm_interface.name)
 				take(g_memory, gnubase_wl_shm_interface, registry, name, version, 1);
 			else if (kind == gnubase_xdg_wm_base_interface.name)
-				take(g_shell, gnubase_xdg_wm_base_interface, registry, name, version, 1);
+				take(g_shell, gnubase_xdg_wm_base_interface, registry, name, version, 2);
 			else if (kind == gnubase_zxdg_decoration_manager_v1_interface.name)
 				take(g_decorations, gnubase_zxdg_decoration_manager_v1_interface, registry, name, version, 1);
 			else if (kind == gnubase_zxdg_importer_v2_interface.name)
@@ -439,6 +461,12 @@ namespace gnubase::pluginhost::wayland
 			return true;
 		}
 
+		bool readable()
+		{
+			pollfd ready{g_library.file(g_display), POLLIN, 0};
+			return poll(&ready, 1, 0) > 0;
+		}
+
 		// Reads the events that wait into the queues of those they are for, and handles the frames'.
 		void read()
 		{
@@ -462,16 +490,10 @@ namespace gnubase::pluginhost::wayland
 	{
 		if (g_display == nullptr || g_failed)
 			return;
-		g_library.dispatchPending(g_display, g_queue);
-		pollfd ready{g_library.file(g_display), POLLIN, 0};
-		g_unread = poll(&ready, 1, 0) > 0 ? g_unread + 1 : 0;
-		// A plugin with a connection waits for the file to become readable, and wouldn't hear of events that were read
-		// here. It is the one to read them, unless it doesn't.
-		if (g_unread > (g_connections == 0 ? 0 : g_patience))
-		{
+		if (g_connections == 0 && readable())
 			read();
-			g_unread = 0;
-		}
+		else
+			g_library.dispatchPending(g_display, g_queue);
 		if (const int error = g_library.error(g_display); error != 0)
 		{
 			// Such as when a plugin breaks the protocol. The editors can't come back: the engine closes them.
@@ -484,6 +506,20 @@ namespace gnubase::pluginhost::wayland
 		for (WaylandFrame* const frame : g_frames)
 			frame->report();
 		g_library.flush(g_display);
+	}
+
+	void readUnread()
+	{
+		if (g_display == nullptr || g_failed || g_connections == 0)
+			return;
+		g_unread = readable() ? g_unread + 1 : 0;
+		if (g_unread <= g_patience)
+			return;
+		g_unread = 0;
+		read();
+		// Events may also have come since the plugins read, in each of these turns. The file no longer tells them of
+		// what was read here.
+		g_library.dispatchDefault(g_display);
 	}
 
 	void disconnect()

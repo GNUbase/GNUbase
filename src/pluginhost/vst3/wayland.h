@@ -18,7 +18,20 @@ namespace gnubase::pluginhost::vst3
 	public:
 		wl_display* PLUGIN_API openWaylandConnection() override;
 		vst::tresult PLUGIN_API closeWaylandConnection(wl_display* display) override;
+
+		// Whether a connection that was opened here is still open.
+		bool connected() const { return m_open > 0; }
+
+	private:
+		int m_open = 0;
 	};
+
+	// The one that frames give. It lives as long as the process, since the SDK's toolkit keeps the first one that a
+	// view of a module got for all of the module's views, also after that frame is gone.
+	WaylandHost& frameWaylandHost();
+
+	// How often plugins asked for a connection or for the objects of their frame so far.
+	uint64_t waylandQuestions();
 
 	class WaylandFrame final : public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::IWaylandFrame>>
 	{

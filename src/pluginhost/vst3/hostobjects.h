@@ -212,10 +212,21 @@ namespace gnubase::pluginhost::vst3
 	class HostApplication final : public vst::Vst::HostApplication
 	{
 	public:
+		// module: the one that the plugin's module got, for the one of a plugin.
+		explicit HostApplication([[maybe_unused]] const HostApplication* module = nullptr)
+#ifdef __linux__
+			: m_moduleApplication(module)
+#endif
+		{
+		}
+
 		vst::tresult PLUGIN_API queryInterface(const vst::TUID interfaceId, void** obj) override;
 		vst::tresult PLUGIN_API getName(vst::Vst::String128 name) override;
 		// The SDK's messages and attribute lists, and IWaylandHost on Linux.
 		vst::tresult PLUGIN_API createInstance(vst::TUID classId, vst::TUID interfaceId, void** obj) override;
+
+		// Whether the plugin or its module has a connection to the Wayland compositor from here, not from a frame.
+		bool waylandConnected() const;
 
 	private:
 		// Answers IPlugInterfaceSupport with the plug-in interfaces the adapter queries and calls.
@@ -229,6 +240,7 @@ namespace gnubase::pluginhost::vst3
 		InterfaceSupport m_interfaceSupport;
 #ifdef __linux__
 		WaylandHost m_waylandHost;
+		const HostApplication* m_moduleApplication;
 #endif
 	};
 }

@@ -41,6 +41,18 @@ namespace
 	using Size = std::pair<uint32_t, uint32_t>;
 	using Views = std::vector<std::pair<int, int>>;
 
+	bool eventually(const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(5ms);
+		}
+		return true;
+	}
+
 	// The engine's side of the editor: what the host process reports.
 	class EditorHost final : public plugin::Host, public plugin::HostGui
 	{
@@ -154,6 +166,27 @@ namespace
 			return !frame([](const std::optional<test::Compositor::Shown>& shown) { return !shown; });
 		}
 
+		// Whether the engine hears of the size, and of no other one. The compositor may show it before.
+		bool reported(Size size) const
+		{
+			return eventually([&] { return !host.sizes().empty(); }) && host.sizes() == std::vector<Size>{size};
+		}
+		void setParam(Param param, double value) const
+		{
+			plugin::EventList in(1);
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.param = param;
+			event.value = value;
+			REQUIRE(in.push(event));
+			plugin::EventList out(1);
+			plugin::extension<plugin::Params>(*remote)->flushParams(in, out);
+		}
+		void setBehavior(ViewOnWayland behavior) const
+		{
+			setParam(ViewWayland, static_cast<double>(behavior) / WaylandAnimated);
+		}
+
 		void open()
 		{
 			REQUIRE(gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
@@ -194,16 +227,9 @@ TEST_CASE("an embedded VST3 editor opens in a Wayland frame window of its host p
 	// The engine and the plugin resize it. Only the plugin's wish is reported.
 	REQUIRE(f.gui->guiSetSize(800, 600));
 	CHECK(f.sized(800, 600));
-	plugin::EventList in(1);
-	plugin::Event event;
-	event.type = plugin::EventType::ParamValue;
-	event.param = ViewResize;
-	event.value = 1.0;
-	in.push(event);
-	plugin::EventList out(1);
-	plugin::extension<plugin::Params>(*f.remote)->flushParams(in, out);
+	f.setParam(ViewResize, 1.0);
 	CHECK(f.sized(500, 350));
-	CHECK(f.host.sizes() == std::vector<Size>{{500, 350}});
+	CHECK(f.reported({500, 350}));
 
 	// Hidden and shown again, it is the same as before.
 	REQUIRE(f.gui->guiHide());
@@ -227,11 +253,80 @@ TEST_CASE("resizing and closing a Wayland frame reaches the plugin and the engin
 	f.compositor.resize(title, 451, 50);
 	CHECK(f.sized(450, 100));
 	CHECK(f.editorSize() == Size(450, 100));
-	CHECK(f.host.sizes() == std::vector<Size>{{450, 100}});
+	CHECK(f.reported({450, 100}));
 
 	f.compositor.close(title);
 	CHECK(f.gone());
-	CHECK(f.host.closed == 1); // reported before the frame hid, for the engine to destroy the editor
+	CHECK(eventually([&] { return f.host.closed == 1; })); // for the engine to destroy the editor
+}
+
+TEST_CASE("a Wayland frame gets its old size back after it was maximized or on a part of the screen", "[integration]")
+{
+	Fixture f;
+	f.open();
+	const std::string title = f.remote->descriptor().name;
+	for (int i = 0; i < 2; ++i) // the second time with the sizes that the frame has had
+	{
+		f.compositor.maximize(title, 1600, 900);
+		CHECK(f.sized(1600, 900));
+		f.compositor.restore(title, 400, 300);
+		CHECK(f.sized(400, 300));
+		f.compositor.tile(title, 800, 900);
+		CHECK(f.sized(800, 900));
+		f.compositor.restore(title, 400, 300);
+		CHECK(f.sized(400, 300));
+	}
+	// A compositor may leave the size to the window.
+	f.compositor.maximize(title, 1600, 900);
+	CHECK(f.sized(1600, 900));
+	f.compositor.restore(title, 0, 0);
+	CHECK(f.sized(400, 300));
+}
+
+TEST_CASE("the frame of a Wayland editor that can't be resized has a fixed size", "[integration]")
+{
+	Fixture f;
+	f.setParam(ViewFixed, 1.0);
+	f.open();
+	const auto fixedAt = [&](int width, int height)
+	{
+		const test::Compositor::Shown shown =
+			f.compositor.shown(f.remote->descriptor().name).value_or(test::Compositor::Shown());
+		return shown.least == std::pair(width, height) && shown.most == std::pair(width, height);
+	};
+	CHECK(fixedAt(400, 300));
+	// The plugin still can, and a compositor that offers a size all the same changes nothing.
+	f.compositor.resize(f.remote->descriptor().name, 450, 100);
+	f.setParam(ViewResize, 1.0);
+	CHECK(f.sized(500, 350));
+	CHECK(fixedAt(500, 350));
+	CHECK(f.reported({500, 350}));
+}
+
+TEST_CASE("a VST3 view that takes no window opens on Wayland through its frame", "[integration]")
+{
+	Fixture f;
+	f.setBehavior(WaylandNoWindow);
+	f.open();
+	f.gui->guiDestroy();
+	CHECK(f.gone());
+	f.open();
+}
+
+TEST_CASE("a VST3 view whose plugin is connected already opens on Wayland without a question", "[integration]")
+{
+	Fixture f;
+	f.setBehavior(WaylandEarly);
+	f.open();
+}
+
+TEST_CASE("a VST3 view that draws at each frame on Wayland goes on doing so", "[integration]")
+{
+	Fixture f;
+	f.setBehavior(WaylandAnimated);
+	f.open();
+	const auto drawn = [](const std::optional<test::Compositor::Shown>& shown) { return shown && shown->frames >= 50; };
+	CHECK(drawn(f.frame(drawn)));
 }
 
 TEST_CASE("a Wayland editor closes when the compositor ends the connection, and opens again", "[integration]")
@@ -239,10 +334,7 @@ TEST_CASE("a Wayland editor closes when the compositor ends the connection, and 
 	Fixture f;
 	f.open();
 	f.compositor.dropClients();
-	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
-	while (f.host.closed == 0 && std::chrono::steady_clock::now() < deadline)
-		std::this_thread::sleep_for(5ms);
-	CHECK(f.host.closed == 1);
+	CHECK(eventually([&] { return f.host.closed == 1; }));
 	f.gui->guiDestroy(); // as the engine does then
 	f.open();
 	CHECK(f.inFrontOf("Project"));

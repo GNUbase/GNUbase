@@ -3118,7 +3118,8 @@ namespace gnubase::engine
 				"The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id (#73). Its "
 				"editor must be open and shown in a frame window of its host process, not floating "
 				"(plugin.openEditor); the picture shows the plugin's own part of the window, also while other windows "
-				"cover it or no monitor shows it. The job fails without such an editor and where the file can't be "
+				"cover it or no monitor shows it. There is none of an editor in a frame on Wayland, which no program "
+				"can take a picture of. The job fails without such an editor and where the file can't be "
 				"written. Over MCP, the tool plugin_editorScreenshot returns the picture itself.",
 				objectSchema({{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
 				jobResult, false},

@@ -18,12 +18,38 @@ namespace gnubase::tests::vst3adapter
 {
 	namespace
 	{
+		// A connection from the start, for a view that comes later.
+		class Connected final : public vst::U::Implements<vst::U::Directly<vst::IWaylandHost>>
+		{
+		public:
+			explicit Connected(vst::IPtr<vst::IWaylandHost> host)
+				: m_host(std::move(host)), m_display(m_host->openWaylandConnection())
+			{
+			}
+			~Connected() override { m_host->closeWaylandConnection(m_display); }
+			Connected(const Connected&) = delete;
+			Connected& operator=(const Connected&) = delete;
+			Connected(Connected&&) = delete;
+			Connected& operator=(Connected&&) = delete;
+
+			wl_display* PLUGIN_API openWaylandConnection() override { return m_display; }
+			vst::tresult PLUGIN_API closeWaylandConnection(wl_display* /*display*/) override
+			{
+				return vst::kResultTrue;
+			}
+
+		private:
+			vst::IPtr<vst::IWaylandHost> m_host;
+			wl_display* m_display;
+		};
+
 		class View final : public WaylandView,
 						   public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::Linux::IEventHandler>>
 		{
 		public:
-			View(vst::IPtr<vst::IWaylandHost> host, vst::IPtr<vst::Linux::IRunLoop> loop)
-				: m_host(std::move(host)), m_loop(std::move(loop)), m_display(m_host->openWaylandConnection())
+			View(vst::IPtr<vst::IWaylandHost> host, vst::IPtr<vst::Linux::IRunLoop> loop, ViewOnWayland behavior)
+				: m_host(std::move(host)), m_loop(std::move(loop)), m_behavior(behavior),
+				  m_display(m_host->openWaylandConnection())
 			{
 			}
 			~View() override
@@ -31,6 +57,8 @@ namespace gnubase::tests::vst3adapter
 				if (m_display == nullptr)
 					return;
 				m_loop->unregisterEventHandler(this);
+				if (m_shown != nullptr)
+					wl_callback_destroy(m_shown);
 				if (m_subsurface != nullptr)
 					wl_subsurface_destroy(m_subsurface);
 				if (m_surface != nullptr)
@@ -76,11 +104,16 @@ namespace gnubase::tests::vst3adapter
 				m_registry = wl_display_get_registry(m_display);
 				wl_registry_add_listener(m_registry, &listener, this);
 				wl_display_roundtrip(m_display);
-				vst::ViewRect area;
-				wl_surface* const window = frame.getWaylandSurface(m_display);
-				if (m_compositor == nullptr || m_subcompositor == nullptr || m_memory == nullptr || window != parent ||
-					window == nullptr || frame.getParentSurface(area, m_display) == nullptr || area.right <= 0 ||
-					frame.getParentToplevel(m_display) == nullptr)
+				auto* window = static_cast<wl_surface*>(parent);
+				if (m_behavior != WaylandEarly)
+				{
+					vst::ViewRect area;
+					window = frame.getWaylandSurface(m_display);
+					if ((parent != nullptr && window != parent) || frame.getParentSurface(area, m_display) == nullptr ||
+						area.right <= 0 || frame.getParentToplevel(m_display) == nullptr)
+						return false;
+				}
+				if (m_compositor == nullptr || m_subcompositor == nullptr || m_memory == nullptr || window == nullptr)
 					return false;
 				m_surface = wl_compositor_create_surface(m_compositor);
 				// It stays synchronized: what it draws shows with the frame's next commit.
@@ -105,8 +138,9 @@ namespace gnubase::tests::vst3adapter
 				wl_shm_pool_destroy(pool);
 				close(file);
 				wl_surface_attach(m_surface, buffer, 0, 0);
-				wl_surface_damage(m_surface, 0, 0, width, height);
-				wl_surface_commit(m_surface);
+				if (m_behavior == WaylandAnimated && m_shown == nullptr)
+					askForNext();
+				draw();
 				if (m_buffer != nullptr)
 					wl_buffer_destroy(m_buffer);
 				m_buffer = buffer;
@@ -118,11 +152,33 @@ namespace gnubase::tests::vst3adapter
 				if (wl_display_prepare_read(m_display) == 0)
 					wl_display_read_events(m_display);
 				wl_display_dispatch_pending(m_display);
+				wl_display_flush(m_display);
 			}
 
 		private:
+			void draw() const
+			{
+				wl_surface_damage(m_surface, 0, 0, INT32_MAX, INT32_MAX);
+				wl_surface_commit(m_surface);
+			}
+
+			// Has the compositor say when what is drawn next showed, to draw again then.
+			void askForNext()
+			{
+				static const wl_callback_listener listener = {[](void* data, wl_callback* callback, uint32_t /*time*/)
+					{
+						View& view = *static_cast<View*>(data);
+						wl_callback_destroy(callback);
+						view.askForNext();
+						view.draw();
+					}};
+				m_shown = wl_surface_frame(m_surface);
+				wl_callback_add_listener(m_shown, &listener, this);
+			}
+
 			vst::IPtr<vst::IWaylandHost> m_host;
 			vst::IPtr<vst::Linux::IRunLoop> m_loop;
+			ViewOnWayland m_behavior;
 			wl_display* m_display;
 			wl_registry* m_registry = nullptr;
 			wl_compositor* m_compositor = nullptr;
@@ -131,23 +187,41 @@ namespace gnubase::tests::vst3adapter
 			wl_surface* m_surface = nullptr;
 			wl_subsurface* m_subsurface = nullptr;
 			wl_buffer* m_buffer = nullptr;
+			wl_callback* m_shown = nullptr;
 		};
 	}
 
-	std::unique_ptr<WaylandView> WaylandView::open(
-		vst::Vst::IHostApplication* host, vst::IPlugFrame* frame, void* parent, int width, int height)
+	vst::IPtr<vst::IWaylandHost> WaylandView::hostOf(vst::Vst::IHostApplication* host)
 	{
 		vst::IWaylandHost* made = nullptr;
 		vst::TUID id;
 		vst::IWaylandHost::iid.toTUID(id);
 		if (host == nullptr || host->createInstance(id, id, reinterpret_cast<void**>(&made)) != vst::kResultTrue)
 			return nullptr;
-		const auto connection = vst::IPtr<vst::IWaylandHost>::adopt(made);
+		return vst::IPtr<vst::IWaylandHost>::adopt(made);
+	}
+
+	vst::IPtr<vst::IWaylandHost> WaylandView::hostOf(vst::IPlugFrame* frame)
+	{
+		return vst::U::cast<vst::IWaylandHost>(frame);
+	}
+
+	vst::IPtr<vst::IWaylandHost> WaylandView::connect(vst::Vst::IHostApplication* host)
+	{
+		auto source = vst::U::cast<vst::IWaylandHost>(host);
+		if (source == nullptr)
+			return nullptr;
+		return vst::IPtr<vst::IWaylandHost>::adopt(new Connected(std::move(source)));
+	}
+
+	std::unique_ptr<WaylandView> WaylandView::open(const vst::IPtr<vst::IWaylandHost>& host, vst::IPlugFrame* frame,
+		void* parent, int width, int height, ViewOnWayland behavior)
+	{
 		const auto window = vst::U::cast<vst::IWaylandFrame>(frame);
 		const auto loop = vst::U::cast<vst::Linux::IRunLoop>(frame);
-		if (window == nullptr || loop == nullptr)
+		if (host == nullptr || window == nullptr || loop == nullptr)
 			return nullptr;
-		auto view = std::make_unique<View>(connection, loop);
+		auto view = std::make_unique<View>(host, loop, behavior);
 		if (!view->embed(*window, parent))
 			return nullptr;
 		view->resize(width, height);

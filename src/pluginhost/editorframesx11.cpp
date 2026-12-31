@@ -806,5 +806,6 @@ namespace gnubase::pluginhost
 			handleEvents();
 		wayland::pump();
 		serve();
+		wayland::readUnread();
 	}
 }

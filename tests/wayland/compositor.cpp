@@ -48,6 +48,7 @@ namespace gnubase::test
 			bool placed = false;
 			bool synchronized = true;
 			std::optional<Size> cached;
+			int called = 0; // the callbacks for its frames
 		};
 
 		struct Drag
@@ -367,6 +368,7 @@ namespace gnubase::test
 				// Nothing is shown, so the next frame may come at once.
 				for (wl_resource* callback : std::exchange(surface.frames, {}))
 				{
+					++surface.called;
 					wl_callback_send_done(callback, ++of(resource).time);
 					wl_resource_destroy(callback);
 				}
@@ -634,18 +636,19 @@ namespace gnubase::test
 				State& state = of(xdgSurface);
 				for (auto& [surface, shown] : state.surfaces)
 					if (shown.xdgSurface == xdgSurface)
-						shown.toplevel = state.make(client, xdg_toplevel_interface, 1, id, &each,
-							[](wl_resource* gone)
-							{
-								for (auto& [last, closed] : of(gone).surfaces)
-									if (closed.toplevel == gone)
-									{
-										closed.title.clear();
-										closed.toplevel = nullptr;
-										closed.titleBar = false;
-										closed.configured = false;
-									}
-							});
+						shown.toplevel =
+							state.make(client, xdg_toplevel_interface, wl_resource_get_version(xdgSurface), id, &each,
+								[](wl_resource* gone)
+								{
+									for (auto& [last, closed] : of(gone).surfaces)
+										if (closed.toplevel == gone)
+										{
+											closed.title.clear();
+											closed.toplevel = nullptr;
+											closed.titleBar = false;
+											closed.configured = false;
+										}
+								});
 			};
 			requests.get_popup = ignore;
 			requests.set_window_geometry = ignore;
@@ -664,13 +667,14 @@ namespace gnubase::test
 				{
 					static const struct xdg_surface_interface each = xdgSurfaceRequests();
 					State& state = of(shell);
-					state.surfaces[surface].xdgSurface = state.make(owner, xdg_surface_interface, 1, created, &each,
-						[](wl_resource* gone)
-						{
-							for (auto& [last, closed] : of(gone).surfaces)
-								if (closed.xdgSurface == gone)
-									closed.xdgSurface = nullptr;
-						});
+					state.surfaces[surface].xdgSurface =
+						state.make(owner, xdg_surface_interface, wl_resource_get_version(shell), created, &each,
+							[](wl_resource* gone)
+							{
+								for (auto& [last, closed] : of(gone).surfaces)
+									if (closed.xdgSurface == gone)
+										closed.xdgSurface = nullptr;
+							});
 				};
 				made.pong = ignore;
 				return made;
@@ -689,6 +693,24 @@ namespace gnubase::test
 			}
 			eventfd_write(wakeUp, 1);
 			done.get();
+		}
+
+		// Tells the client the size and the state that the user gave its window.
+		void configure(const std::string& title, int width, int height, std::optional<uint32_t> windowState)
+		{
+			run(
+				[&]
+				{
+					const Surface& window = surfaces.at(titled(title));
+					wl_array states;
+					wl_array_init(&states);
+					if (windowState)
+						*static_cast<uint32_t*>(wl_array_add(&states, sizeof(uint32_t))) = *windowState;
+					xdg_toplevel_send_configure(window.toplevel, width, height, &states);
+					wl_array_release(&states);
+					xdg_surface_send_configure(window.xdgSurface, serial());
+					wl_display_flush_clients(display);
+				});
 		}
 
 		static int runTasks(int file, uint32_t /*mask*/, void* data)
@@ -744,7 +766,7 @@ namespace gnubase::test
 		wl_global_create(state.display, &wl_output_interface, 2, &state, State::bindOutput);
 		wl_global_create(state.display, &wl_seat_interface, 5, &state, State::bindSeat);
 		wl_global_create(state.display, &wl_data_device_manager_interface, 3, &state, State::bindDataDevices);
-		wl_global_create(state.display, &xdg_wm_base_interface, 1, &state, State::bindShell);
+		wl_global_create(state.display, &xdg_wm_base_interface, 2, &state, State::bindShell);
 		wl_global_create(state.display, &wl_subcompositor_interface, 1, &state, State::bindSubcompositor);
 		wl_global_create(state.display, &zxdg_exporter_v2_interface, 1, &state, State::bindExporter);
 		wl_global_create(state.display, &zxdg_importer_v2_interface, 1, &state, State::bindImporter);
@@ -837,27 +859,35 @@ namespace gnubase::test
 				result->least = window.limited;
 				result->most = window.limit;
 				for (const auto& [each, view] : state.surfaces)
-					if (view.parent == shown->first && view.placed && view.size != Size())
+				{
+					if (view.parent != shown->first)
+						continue;
+					result->frames += view.called;
+					if (view.placed && view.size != Size())
 						result->views.push_back(view.size);
+				}
 			});
 		return result;
 	}
 
 	void Compositor::resize(const std::string& title, int width, int height)
 	{
-		m_state->run(
-			[&]
-			{
-				State& state = *m_state;
-				const Surface& window = state.surfaces.at(state.titled(title));
-				wl_array states;
-				wl_array_init(&states);
-				*static_cast<uint32_t*>(wl_array_add(&states, sizeof(uint32_t))) = XDG_TOPLEVEL_STATE_RESIZING;
-				xdg_toplevel_send_configure(window.toplevel, width, height, &states);
-				wl_array_release(&states);
-				xdg_surface_send_configure(window.xdgSurface, state.serial());
-				wl_display_flush_clients(state.display);
-			});
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_RESIZING);
+	}
+
+	void Compositor::maximize(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_MAXIMIZED);
+	}
+
+	void Compositor::tile(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_TILED_LEFT);
+	}
+
+	void Compositor::restore(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, std::nullopt);
 	}
 
 	void Compositor::close(const std::string& title)

@@ -414,6 +414,24 @@ TEST_CASE("a VST3 editor's size requests reach the host and size the view in the
 	}
 }
 
+#ifdef __linux__
+TEST_CASE("a VST3 view that shows nothing on Wayland isn't attached there, but on X11", "[integration]")
+{
+	EditorFixture fixture;
+	plugin::Gui& gui = *fixture.gui;
+	setParam(*fixture.plugin, ViewWayland, static_cast<double>(WaylandNothing) / WaylandAnimated);
+	REQUIRE(gui.guiCreate(plugin::WindowApi::Wayland, false));
+	CHECK(!gui.guiSetParent({plugin::WindowApi::Wayland, 1234, {}}));
+	CHECK(!gui.guiShow());
+	// It says that all went well, with a window and without one.
+	CHECK(contains(viewLog(*fixture.plugin), "attach=WaylandSurfaceID:1234;attach=WaylandSurfaceID:0;removed;"));
+	gui.guiDestroy(); // as the engine does before it tries X11
+	REQUIRE(gui.guiCreate(plugin::WindowApi::X11, false));
+	CHECK(gui.guiSetParent({plugin::WindowApi::X11, 5, {}}));
+	CHECK(gui.guiShow());
+}
+#endif
+
 TEST_CASE("a VST3 editor can't change its size in a host without editor windows", "[integration]")
 {
 	EditorFixture fixture(false);

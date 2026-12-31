@@ -238,14 +238,22 @@ FST have none. The host process loads libwayland-client and connects to the comp
 - **One connection:** a view goes into its frame as a subsurface, which needs both in the same connection to the
   compositor. So `IWaylandHost::openWaylandConnection` gives every plug-in the host process's own connection. The
   frames' events have a queue of their own, so that a plug-in's calls never handle them, and a plug-in with a connection
-  is the one to read it, as it waits for the file to become readable. A plug-in that breaks the protocol ends the
-  connection for all editors of its host process: they close, as in a crash of the process, and can be opened again.
+  is the one to read it, as it waits for the file to become readable. What the plug-ins leave there for some turns of
+  the main loop the host process reads, and handles the plug-ins' events in it too. A plug-in that breaks the protocol
+  ends the connection for all editors of its host process: they close, as in a crash of the process, and can be opened
+  again.
+- **With or without a window:** the VST3 header has the view get the frame's surface as its parent and the connection
+  from the host application. The SDK's own toolkit takes no parent, asks its frame for both instead, and shows nothing
+  if it gets one, but answers that all went well. So a view that asked for neither while it was attached is attached
+  once more without a parent, unless its plug-in is connected already. If it still asks for neither, the editor doesn't
+  open there and goes to X11.
 - **Showing:** a subsurface shows what it draws with the next commit of its parent unless it says otherwise, so the
   frame commits in each turn of the main loop.
 - **Title bar:** it is the compositor's (xdg-decoration). A compositor that has none for other programs, such as
   GNOME's, gets the X11 frame instead, on which it puts one.
-- **Resizing:** the frame goes to the size the editor takes that is nearest to the one the user drags it to. An editor
-  that can't be resized fixes the frame's size.
+- **Resizing:** the frame goes to the size the editor takes that is nearest to the one the user drags it to. Maximizing
+  the frame, putting it on a part of the screen and taking that back count as the user's sizes too. An editor that can't
+  be resized fixes the frame's size.
 - **Scale:** sizes are in points, and the compositor scales what a view doesn't draw at the monitor's scale. Editors get
   no scale, as on macOS.
 - **Focus and pictures:** the compositor decides whether a new frame gets the keyboard focus, and it gives a program no
@@ -279,9 +287,11 @@ FST have none. The host process loads libwayland-client and connects to the comp
   focus; on Wayland KWin gives it the focus.
 - `tests/editorframeswayland_tests.cpp` (Linux) runs a compositor of its own (`tests/wayland/compositor.h`) with a VST3
   editor that draws there: the frame's size, title bar and view, the window it stays in front of and how it follows
-  another one, resizing and closing by the user, the engine and the plug-in, hiding and showing, the end of the
-  connection, and no frame without a title bar. `tests/pluginslots_tests.cpp` checks which window system an editor opens on and the way back to X11,
-  `tests/wayland_tests.cpp` that Kuhbeat's windows have handles, `tests/plugincommands_tests.cpp`
+  another one, resizing, maximizing and closing by the user, the engine and the plug-in, the fixed size of an editor
+  that can't be resized, views that take no window or are connected already, one that draws at each frame, hiding and
+  showing, the end of the connection, and no frame without a title bar. `tests/vst3_editor_tests.cpp` has a view that
+  shows nothing on Wayland. `tests/pluginslots_tests.cpp` checks which window system an editor opens on and the way back
+  to X11, `tests/wayland_tests.cpp` that Kuhbeat's windows have handles, `tests/plugincommands_tests.cpp`
   `plugin.setEditorOwner`, and `tests/inserts_ui_tests.cpp` that the UI sends it.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's

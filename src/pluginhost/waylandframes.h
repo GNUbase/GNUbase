@@ -25,6 +25,10 @@ namespace gnubase::pluginhost::wayland
 	// Handles the compositor's events that wait. Never waits itself, and never destroys a frame.
 	void pump();
 
+	// To call after the plugins had their turn. A plugin with a connection waits for it to become readable and is the
+	// one to read it: this reads what the plugins leave there for some turns, so that the frames get their events.
+	void readUnread();
+
 	// Closes the connection. The frames must be gone.
 	void disconnect();
 

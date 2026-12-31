@@ -53,11 +53,17 @@ namespace gnubase::test
 			bool titleBar = false;                  // it asked for one
 			std::pair<int, int> least, most;        // the sizes the user can give it; 0: any
 			std::vector<std::pair<int, int>> views; // the sizes of the subsurfaces that show in it
+			int frames = 0; // how often a subsurface that asked for it was told to draw its next frame
 		};
 		// Nothing while no window with the title shows.
 		std::optional<Shown> shown(const std::string& title);
 		// The user drags the window's border, or closes it.
 		void resize(const std::string& title, int width, int height);
+		// The user maximizes the window or puts it on the left half of the screen, which has the size, or takes that
+		// back: the window gets its old size or, with 0, one of its own choice.
+		void maximize(const std::string& title, int width, int height);
+		void tile(const std::string& title, int width, int height);
+		void restore(const std::string& title, int width, int height);
 		void close(const std::string& title);
 		// Ends the connections of all clients, as it does with one that breaks the protocol.
 		void dropClients();
