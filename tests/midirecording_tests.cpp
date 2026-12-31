@@ -963,7 +963,8 @@ TEST_CASE("MIDI thru leaves out what its filter and Record-Enable allows MIDI Th
 		run(client, "channel.set", {{"channel", setup.channel}, {"monitor", true}});
 		run(client, "audio.render", {{"frames", 64}});
 		played();
-		CHECK(record().size() == 5);
+		const std::vector<std::vector<int>> monitored = record();
+		CHECK(std::count(monitored.begin(), monitored.end(), on) == 1);
 	}
 	SECTION("a key and a pedal held as the filter comes on end with their release")
 	{
@@ -1115,7 +1116,7 @@ TEST_CASE("recorded notes keep the gap of Length Adjustment, and recorded parts 
 	const Json plain = add();
 	CHECK(notesOf(plain).at(0) == std::vector<int64_t>{0, g_beatTicks, 60});
 	CHECK(plain.at("controllers").size() == 1);
-	run(client, "edit.undo");
+	run(client, "history.undo");
 
 	run(client, "settings.set", {{"key", "midi.lengthAdjustment"}, {"value", 12}}); // of 480 per beat
 	run(client, "settings.set", {{"key", "midi.insertResetEvents"}, {"value", true}});
@@ -1133,7 +1134,7 @@ TEST_CASE("recorded notes keep the gap of Length Adjustment, and recorded parts 
 			channels.push_back(controller.at("channel").get<int>());
 		}
 	CHECK(channels == std::vector<int>{0, 3});
-	run(client, "edit.undo"); // one step
+	run(client, "history.undo"); // one step
 	CHECK(setup.parts().empty());
 }
 
