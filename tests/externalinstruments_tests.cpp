@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -206,6 +207,23 @@ namespace
 		{
 			const std::scoped_lock lock(mutex);
 			messages.clear();
+		}
+
+		// The system messages that arrived so far, by place, as the checks below read them: a failing check says what
+		// the clock and the timecode destinations got.
+		std::string described() const
+		{
+			const std::scoped_lock lock(mutex);
+			std::string text;
+			char hex[8];
+			for (size_t i = 0; i < messages.size(); ++i)
+			{
+				if (messages[i].empty() || (messages[i][0] & 0xF0) != 0xF0)
+					continue;
+				std::snprintf(hex, sizeof hex, "%02X", messages[i][0]);
+				text += (text.empty() ? "" : " ") + std::to_string(i) + ":" + hex;
+			}
+			return text;
 		}
 
 		// The hardware's audio output: a track whose external effect sends the ramp to the output ports that loop back
@@ -668,6 +686,9 @@ TEST_CASE("an export through external hardware clocks and timecodes the sync des
 	// external instrument plays, which the test listens to.
 	run(client, "sync.set",
 		{{"midiClock", {{"ports", {"dummy/out/Synth"}}}}, {"mtc", {{"ports", {"dummy/out/Synth"}}}}});
+	// A block takes the settings over before the export, so that it doesn't depend on the render connecting before the
+	// live engine plays one.
+	run(client, "audio.render", {{"frames", 64}});
 	rig.forget();
 
 	// One second of the project: two quarter notes at 120 BPM, and a clock every 1000 frames.
@@ -706,20 +727,23 @@ TEST_CASE("an export through external hardware clocks and timecodes the sync des
 	CHECK(Rig::countBetween(received, start, stop, 0xF1) >= 90);
 }
 
-TEST_CASE("an export through external hardware follows a tempo change with its clocks", "[integration]")
+TEST_CASE("an export through external hardware drives the destinations the settings gave it before its first block",
+	"[integration]")
 {
 	Rig rig;
 	Client& client = rig.client;
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
 	rig.addFeed();
 	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
+	// No block of the live engine plays between the settings and the export, and none takes them over while the render
+	// does: the render takes them over at its first block if it connected before one (#3334). Its clocks reach the
+	// port and its Stop ends them all the same.
 	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
-	// Halfway through the second, the tempo halves: a clock every 2000 frames from there on.
-	run(client, "tempo.add", {{"position", gnubase::test::ticks(24000)}, {"bpm", 60.0}, {"ramp", false}});
 	rig.forget();
 
-	const Json job = run(client, "mixdown.export", rig.exportRequest("slower", 48000)).at("job");
-	REQUIRE(rig.drive(job).at("state") == "done");
+	const Json job = run(client, "mixdown.export", rig.exportRequest("taken", 48000)).at("job");
+	const Json ended = rig.drive(job);
+	REQUIRE(ended.at("state") == "done");
 	REQUIRE(Rig::waitUntil(
 		[&]
 		{
@@ -729,12 +753,58 @@ TEST_CASE("an export through external hardware follows a tempo change with its c
 	const std::vector<std::vector<int>> received = rig.taken();
 	const size_t start = Rig::indexOf(received, 0xFA);
 	const size_t stop = Rig::indexOf(received, 0xFC);
+	const int clocks = start < stop ? Rig::countBetween(received, start, stop, 0xF8) : -1;
+	INFO("the job ended as " << ended.dump() << "; Start at " << start << " and Stop at " << stop << " of "
+							 << received.size() << " messages, " << clocks
+							 << " clocks between them: " << rig.described());
+	REQUIRE(start < stop);
+	// One every 1000 frames at the project's 120 BPM: at least the 49 that the range's own second has, and at most the
+	// 97 of the render's 96256 frames, as the device may play up to its buffer of a second more of them before the
+	// render lets go.
+	CHECK(clocks >= 49);
+	CHECK(clocks <= 97);
+}
+
+TEST_CASE("an export through external hardware follows a tempo change with its clocks", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	rig.addFeed();
+	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
+	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	// A block takes the settings over before the export, so that it doesn't depend on the render connecting before the
+	// live engine plays one.
+	run(client, "audio.render", {{"frames", 64}});
+	// The project plays its tempo track, where the change is: in fixed tempo mode the clocks would keep the project's
+	// 120 BPM and the change would never reach them.
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	// Halfway through the second, the tempo halves: a clock every 2000 frames from there on.
+	run(client, "tempo.add", {{"position", gnubase::test::ticks(24000)}, {"bpm", 60.0}, {"ramp", false}});
+	rig.forget();
+
+	const Json job = run(client, "mixdown.export", rig.exportRequest("slower", 48000)).at("job");
+	const Json ended = rig.drive(job);
+	REQUIRE(ended.at("state") == "done");
+	REQUIRE(Rig::waitUntil(
+		[&]
+		{
+			run(client, "audio.render", {{"frames", 64}});
+			return Rig::count(rig.taken(), 0xFC) != 0;
+		}));
+	const std::vector<std::vector<int>> received = rig.taken();
+	const size_t start = Rig::indexOf(received, 0xFA);
+	const size_t stop = Rig::indexOf(received, 0xFC);
+	const int clocks = start < stop ? Rig::countBetween(received, start, stop, 0xF8) : -1;
+	INFO("the job ended as " << ended.dump() << "; Start at " << start << " and Stop at " << stop << " of "
+							 << received.size() << " messages, " << clocks
+							 << " clocks between them: " << rig.described());
 	REQUIRE(start < stop);
 	// Every 1000 frames up to the tempo change and every 2000 from there on: 61 clocks in the render's 96256 frames,
 	// and at least the 37 that the range's own second has, as the device may play up to its buffer of a second more of
-	// them before the render lets go. A clock of the unchanged tempo would have made them 97.
-	CHECK(Rig::countBetween(received, start, stop, 0xF8) >= 37);
-	CHECK(Rig::countBetween(received, start, stop, 0xF8) <= 61);
+	// them before the render lets go. A clock of the unchanged tempo would have made them up to 97.
+	CHECK(clocks >= 37);
+	CHECK(clocks <= 61);
 }
 
 TEST_CASE("a render through external hardware keeps the live engine's clock off its destinations", "[integration]")
@@ -794,6 +864,9 @@ TEST_CASE("a cancelled export through external hardware stops the clock", "[inte
 	rig.addFeed();
 	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
 	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	// A block takes the settings over before the export, so that it doesn't depend on the render connecting
+	// before the live engine plays one.
+	run(client, "audio.render", {{"frames", 64}});
 	rig.forget();
 
 	const Json job = run(client, "mixdown.export", rig.exportRequest("cancelled", 48000000)).at("job");
@@ -822,6 +895,9 @@ TEST_CASE("a device that stops during an export through external hardware stops 
 	rig.addFeed();
 	waitForInstrument(client, rig.addInstrumentTrack("Synth"));
 	run(client, "sync.set", {{"midiClock", {{"ports", {"dummy/out/Synth"}}}}});
+	// A block takes the settings over before the export, so that it doesn't depend on the render connecting
+	// before the live engine plays one.
+	run(client, "audio.render", {{"frames", 64}});
 	rig.forget();
 
 	// The device plays by its own clock, so that it can stop while the export goes on.

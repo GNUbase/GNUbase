@@ -704,21 +704,38 @@ namespace gnubase::engine
 
 	void SyncOutput::handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept
 	{
-		// A clock that ran until now stops: the render's Song Position Pointer positions a receiver only while it
-		// stands (#3334).
-		if (m_generator.clockRunning())
-			stopDestinations(midi, time, deviceRate);
+		if (m_rendering)
+			return; // it keeps the ports that it took over until its Stop
+		m_rendering = true;
+		// No block of the live engine takes new settings over while the render plays, and none may have done since
+		// they came: take them over here, at the render's first block, as process does (#3334).
+		const Config previous = m_config.readBuffer();
+		m_config.update();
+		// A clock that ran until now stops on the ports it ran on: the render's Song Position Pointer positions a
+		// receiver only while it stands.
+		if (m_generator.clockRunning() && previous.clockCount != 0)
+		{
+			m_generator.silenceStop();
+			for (size_t i = 0; i < previous.clockCount; ++i)
+				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
+		}
 		m_generator.silence();
+		// The render drives the ports that the settings have now.
+		const Config& config = m_config.readBuffer();
+		m_renderClockCount = config.clockCount;
+		for (size_t i = 0; i < config.clockCount; ++i)
+			m_renderClock.at(i) = config.clockSlots.at(i);
 	}
 
 	void SyncOutput::stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept
 	{
-		const Config& config = m_config.readBuffer();
-		if (config.clockCount == 0)
-			return;
+		if (!m_rendering)
+			return; // no render drove them
 		m_generator.silenceStop();
-		for (size_t i = 0; i < config.clockCount; ++i)
-			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
+		for (size_t i = 0; i < m_renderClockCount; ++i)
+			midi.send(m_renderClock.at(i), m_generator.clock(), time, deviceRate);
+		m_renderClockCount = 0;
+		m_rendering = false;
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels,

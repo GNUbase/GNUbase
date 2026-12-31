@@ -145,11 +145,14 @@ namespace gnubase::engine
 			double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 			double deviceRate) noexcept;
 		// Audio thread, instead of process: the destinations get nothing this block, because a render plays through
-		// the external hardware and drives them itself (#3334). A clock that the live engine ran gets Stop first, so
-		// that a receiver stands while the render positions it with its Song Position Pointer.
+		// the external hardware and drives them itself (#3334). At the render's first block the settings that came
+		// since the last block are taken over, as process does, as no block of the live engine takes them while the
+		// render plays: a clock that ran until now gets Stop on the ports it ran on, so that a receiver stands while
+		// the render positions it with its Song Position Pointer, and the ports that have the clock now are the ones
+		// the render drives.
 		void handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
-		// Audio thread: Stop to the clock destinations, once the render that drove them ended. The clock and the
-		// timecode start afresh with the next block that plays.
+		// Audio thread, and the job's thread under the engine's hardware mutex: Stop to the clock ports that the
+		// render drove, once it ended. The clock and the timecode start afresh with the next block that plays.
 		void stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
 
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
@@ -257,6 +260,12 @@ namespace gnubase::engine
 		int m_polled = -1;                      // cue thread: as it last saw that
 		rt::TripleBuffer<Config> m_config;
 		SyncGenerator m_generator;
+		// Audio thread: the clock ports that a render through external hardware took over (#3334), and whether it
+		// drives them now. It keeps them whatever the settings say meanwhile, and gets its Stop on them once it
+		// ended, so that the final Stop goes to the ports that it drove.
+		bool m_rendering = false;
+		std::array<int, g_maxPorts> m_renderClock{};
+		size_t m_renderClockCount = 0;
 		SyncFollower m_follower;
 		Source m_following = Source::Internal; // audio thread: the follower's config.follow
 		// Command thread: the machine control (MMC master) settings, and the output port they name, kept open.

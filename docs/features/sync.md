@@ -61,9 +61,12 @@ they open as a track's port does and wait for a port that isn't connected. The s
   destinations from its own playback, at its own tempo and positions, and the live engine sends nothing to them
   meanwhile: the project playing elsewhere doesn't reach the hardware. All of the destinations count, not only the
   ports of the hardware that the render plays through. A clock that the project played until the render took over gets
-  Stop first, so that a receiver stands while the render positions it. Once the render ended, was cancelled or its
-  device stopped, the clock destinations get Stop again, and the live engine starts afresh: the Song Position Pointer
-  of where it plays, Continue, and its clocks from there on, or the full frame of MTC.
+  Stop first, so that a receiver stands while the render positions it. Settings that came since the live engine's last
+  block reach it at the render's first block instead, as no block of the live engine takes them over while the render
+  plays; ones that come while it plays wait until it ended, and its Stop goes to the ports that the render drove, not to
+  the ones the settings name by then. Once the render ended, was cancelled or its device stopped, the clock destinations
+  get Stop again, and the live engine starts afresh: the Song Position Pointer of where it plays, Continue, and its
+  clocks from there on, or the full frame of MTC.
 
 ## Following MIDI timecode
 
@@ -299,8 +302,9 @@ leaving motion state and record status unknown, then all of them from its answer
 recording, gone after a second without one or with its output, fewer tracks, and another device ID starting afresh.
 
 `tests/externalinstruments_tests.cpp` has a render's destinations: the clock and MTC of an export through external
-hardware, its clocks across a tempo change, the project playing elsewhere meanwhile and the live engine's clock off the
-port, and the Stop of a cancelled export and of one whose device stops.
+hardware, its clocks across a tempo change (with the project playing its tempo track), the destinations that the
+settings gave before the render's first block, the project playing elsewhere meanwhile and the live engine's clock off
+the port, and the Stop of a cancelled export and of one whose device stops.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, the follows options, a refused number, Transport
 Start/Stop and what it shows when it opens again; the transport bar's Sync and its status while timecode comes in and
