@@ -344,7 +344,7 @@ namespace gnubase::ui
 		const EnvelopeNode dragged = view.nodes[static_cast<size_t>(m_node)];
 		if (!moveNodes(view, m_envelope, time - dragged.time, level - dragged.level))
 			return;
-		sendEnvelope(m_envelope, view, m_gesture, "Move envelope node");
+		sendEnvelope(m_envelope, view, m_gesture, m_strings.text("undo.moveEnvelopeNode"));
 		showEnvelopes();
 	}
 
@@ -719,8 +719,8 @@ namespace gnubase::ui
 			const double before = focus > 0 ? view.nodes[static_cast<size_t>(focus - 1)].time : 0.0;
 			if (time ? moveNodes(view, envelope, value - (node.time - before), 0.0, focus)
 					 : moveNodes(view, envelope, 0.0, (value / 100.0) - node.level))
-				sendEnvelope(
-					envelope, view, gesture, time ? "Change envelope node time" : "Change envelope node level");
+				sendEnvelope(envelope, view, gesture,
+					m_strings.text(time ? "undo.changeEnvelopeNodeTime" : "undo.changeEnvelopeNodeLevel"));
 		}
 		showEnvelopes();
 	}

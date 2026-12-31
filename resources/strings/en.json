@@ -3335,8 +3335,8 @@
 	"notices.exportSystemComponents": "Export System Component Information",
 	"notices.exportTracks": "Export Selected Tracks",
 	"notices.exportTracksLeftOut": {
-		"one": "The track was exported without {tracks}, which can't be imported or exported yet.",
-		"other": "The tracks were exported without {tracks}, which can't be imported or exported yet."
+		"one": "The tracks were exported without the track {tracks}, which can't be imported or exported yet.",
+		"other": "The tracks were exported without the tracks {tracks}, which can't be imported or exported yet."
 	},
 	"notices.importKeyCommands": "Import Key Commands",
 	"notices.missingMedia": "Missing Media Files",
@@ -4540,6 +4540,8 @@
 	"undo.changeDrumMachine": "Change Drum Machine",
 	"undo.changeEvents": "Change events",
 	"undo.changeEffectParameter": "Change Effect Parameter",
+	"undo.changeEnvelopeNodeLevel": "Change envelope node level",
+	"undo.changeEnvelopeNodeTime": "Change envelope node time",
 	"undo.changeEqualizer": "Change Equalizer",
 	"undo.changeEventVolume": "Change event volume",
 	"undo.changeFades": "Change fades",
@@ -4624,6 +4626,7 @@
 	"undo.moveAutomationPoints": "Move Automation Points",
 	"undo.moveChannels": "Move Channels",
 	"undo.moveClips": "Move clips",
+	"undo.moveEnvelopeNode": "Move envelope node",
 	"undo.moveMarkers": "Move Markers",
 	"undo.moveMarkersToCursor": "Move Markers to Cursor",
 	"undo.moveNotes": "Move notes",

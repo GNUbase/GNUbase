@@ -665,6 +665,10 @@
 	"notices.exportKeyCommands": "Tastaturbefehle exportieren",
 	"notices.exportSetup": "Setup exportieren",
 	"notices.exportTracks": "Ausgewählte Spuren exportieren",
+	"notices.exportTracksLeftOut": {
+		"one": "Die Spuren wurden ohne die Spur {tracks} exportiert, die noch nicht importiert oder exportiert werden kann.",
+		"other": "Die Spuren wurden ohne die Spuren {tracks} exportiert, die noch nicht importiert oder exportiert werden können."
+	},
 	"notices.importKeyCommands": "Tastaturbefehle importieren",
 	"notices.missingMedia": "Fehlende Mediendateien",
 	"notices.recording": "Aufnahme",
@@ -1013,6 +1017,9 @@
 	"transport.tempo": "Tempo",
 	"transport.tempoTrack": "Tempospur aktivieren",
 	"transport.window": "Transport",
+	"undo.changeEnvelopeNodeLevel": "Hüllkurven-Knoten-Pegel ändern",
+	"undo.changeEnvelopeNodeTime": "Hüllkurven-Knoten-Zeit ändern",
+	"undo.moveEnvelopeNode": "Hüllkurven-Knoten verschieben",
 	"versions.renameTitle": "Version umbenennen",
 	"videoPlayer.aspectExternal": "Extern",
 	"videoPlayer.aspectInternal": "Intern",

@@ -329,8 +329,8 @@ around a failure, and how engine errors are presented, follow in later slices of
   about ([plugin-slots.md](plugin-slots.md)) come from `plugin.notLoaded.*` and `notices.pluginsNotLoaded`; the plugins'
   and tracks' names and an engine error are arguments. `tests/pluginproblems_ui_tests.cpp` checks them in pseudo mode.
 - **The text the UI builds in C++.** The surfaces whose text C++ wrote as English literals take it from the table too.
-  Searched for undo step names (`undo.*` calls and `history.transaction` descriptions) and the texts below; a surface
-  that still builds text as literals is named where it stays.
+  This slice searched the UI's undo step names (`undo.*` lookups and `history.transaction` descriptions) and the texts
+  below; where text stays a literal, the entry says which surface it is.
   - The time signature lane ([signature-track.md](signature-track.md)) asks its click pattern questions with
     `clickPattern.selectSignature`, `clickPattern.copyFirst` and `clickPattern.copiedFor`, the last with the signature
     as an argument, and the plus sign that Show Click Patterns adds carries `clickPattern.title` as its tooltip: the
@@ -496,10 +496,13 @@ around a failure, and how engine errors are presented, follow in later slices of
   `undo.changeMarker` ("Change Marker {field}"); the list editor's step names are whole messages per action and target
   (`undo.addEvents`, `undo.addNotes`, `undo.addControllers` and the remove and change ones), and the dialogs' Lua looks
   its step up in the table (`undo.dialog.*`) through `gnubase.ui.translate`. The chord pads', the sampler's and the
-  drum machine's panels name their steps too, the sampler's envelope edits included (`undo.changeChordPads`,
-  `undo.changeDrumMachine`, `undo.readAutomation` and the `undo.*Envelope*` messages). Left English are the pattern
-  editor's panel step names, the steps the engine names itself from a lone command's name, and command
-  descriptions. The History panel shows what `history.get` returns, so it shows the UI's steps translated.
+  drum machine's panels name their steps too (`undo.changeChordPads`, `undo.changeDrumMachine`,
+  `undo.readAutomation`), as do the sampler's envelope edits (`undo.addEnvelopeNode`, `undo.deleteEnvelopeNode`,
+  `undo.deleteEnvelopeNodes`, `undo.duplicateEnvelopeNodes`, `undo.pasteEnvelopeNodes`, `undo.replaceEnvelopeNodes`,
+  `undo.invertEnvelopeLevels`, `undo.reverseEnvelopeTimes`, and a dragged node's `undo.moveEnvelopeNode` with the Time
+  and Level fields' `undo.changeEnvelopeNodeTime` and `undo.changeEnvelopeNodeLevel`). Left English are the pattern
+  editor's panel step names, the steps the engine names itself from a lone command's name, and command descriptions.
+  The History panel shows what `history.get` returns, so it shows the UI's steps translated.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
