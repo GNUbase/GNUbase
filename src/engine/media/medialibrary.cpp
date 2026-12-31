@@ -465,7 +465,11 @@ namespace gnubase::engine
 					job.checkCancelled();
 					std::error_code ignored;
 					if (hidden(entry->path()))
+					{
+						// A hidden folder's files stay out too, as do the `._` files that macOS writes beside them.
 						entry.disable_recursion_pending();
+						continue;
+					}
 					const char* type = typeOf(entry->path());
 					if ((type == nullptr && !unknownTypes) || !entry->is_regular_file(ignored))
 						continue;
