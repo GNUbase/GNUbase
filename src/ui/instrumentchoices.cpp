@@ -59,7 +59,7 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  const Json& values = event.data.at("values");
-				  if (values.find("audio.externalInstruments") != values.end())
+				  if (values.contains("audio.externalInstruments"))
 					  readExternals();
 			  }))
 	{
