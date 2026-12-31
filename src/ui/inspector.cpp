@@ -1564,7 +1564,8 @@ namespace gnubase::ui
 				setAttribute(*control, "value",
 					fieldValue(stepKey(m_stepOwner, channel.at("id"), param), widgets::format(value->get<float>())));
 		}
-		if (Rml::Element* section = m_root->QuerySelector("[section=strip]"); section && channel.contains("strip"))
+		if (Rml::Element* section = m_root->QuerySelector("[section=strip]");
+			section != nullptr && channel.contains("strip"))
 		{
 			channelstrip::showModules(*section, m_binding.playing(channel, "strip").at("strip"), "unavailable");
 			if (Rml::Element* header = section->QuerySelector(".section-header"))

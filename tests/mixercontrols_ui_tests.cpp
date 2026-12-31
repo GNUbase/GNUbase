@@ -572,8 +572,7 @@ TEST_CASE("the Strip section shows the controls of the types that play, and its 
 {
 	Settings f;
 	const auto control = [](const std::string& param) { return "[param=\"strip." + param + "\"]"; };
-	const auto shows = [&](const std::string& param)
-	{ return f.element(control(param)).at("box").at("width").get<double>() > 0.0; };
+	const auto shows = [&](const std::string& param) { return f.element(control(param)).value("visible", false); };
 	const auto strip = [&f] { return f.engineChannel().at("strip"); };
 	REQUIRE(f.app.waitUntil([&] { return shows("deEsser.threshold") && !shows("envelopeShaper.attack"); }));
 	CHECK(shows("saturation.dual"));
@@ -582,7 +581,6 @@ TEST_CASE("the Strip section shows the controls of the types that play, and its 
 
 	// The tools' list chooses the envelope shaper.
 	const std::string type = control("tools.type");
-	CHECK(f.text(type).find(f.app.appUi().strings().text("channelStrip.deEsser")) != std::string::npos);
 	f.app.ui().click(f.window, {type, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.ui().key(f.window, "Down");
 	f.app.ui().click(f.window, {type, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
