@@ -204,8 +204,8 @@ TEST_CASE("the transport bar shows by default, set apart from the event display 
 			const Rml::Property* skin = zone.GetProperty("decorator");
 			REQUIRE(skin != nullptr);
 			CHECK(skin->ToString().find("panel.svg") != std::string::npos);
-			CHECK(
-				bar.GetComputedValues().background_color() == one(app, "body").GetComputedValues().background_color());
+			CHECK(bar.GetComputedValues().background_color() ==
+				bar.GetOwnerDocument()->GetComputedValues().background_color());
 			if (place == "bottom")
 				CHECK(top(bar) - (top(zone) + box(zone).GetSize(Rml::BoxArea::Border).y) >= 4.0F);
 			if (theme != "high-contrast") // black on black, set apart by the panels' white edge

@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -3746,7 +3748,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	const auto locations = [&rows]
 	{
 		std::vector<std::string> found = rows();
-		found.erase(found.begin(), found.begin() + 2); // the two fixed lists: Project Templates, Recent Projects
+		// Without the two fixed lists, Project Templates and Recent Projects; none are there until the dialog shows
+		// them.
+		found.erase(
+			found.begin(), std::next(found.begin(), static_cast<std::ptrdiff_t>(std::min<size_t>(found.size(), 2))));
 		return found;
 	};
 	const auto rightClick = [&app](const std::string& selector)
