@@ -91,10 +91,12 @@ namespace gnubase::engine
 				const auto controlName = control.at("name").get<std::string>();
 				if (control.contains("parameter"))
 				{
-					const Json node =
-						parameters.value(midi::controlNode(panel, control, shared ? shownFor : own), Json::object());
-					if (const auto value = node.find(control.at("parameter").get<std::string>()); value != node.end())
-						values[controlName] = *value;
+					// The node whose parameter it is, whose values aren't copied for each control.
+					const auto node = parameters.find(midi::controlNode(panel, control, shared ? shownFor : own));
+					if (node != parameters.end())
+						if (const auto value = node->find(control.at("parameter").get<std::string>());
+							value != node->end())
+							values[controlName] = *value;
 				}
 				else if (control.contains("controller")) // else a label, a background or a subpanel
 				{
