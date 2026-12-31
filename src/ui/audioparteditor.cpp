@@ -8,6 +8,7 @@
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/localization.h"
+#include "ui/presetdialog.h"
 #include "ui/quantizepanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <string_view>
@@ -39,9 +41,12 @@ namespace gnubase::ui
 
 	namespace
 	{
-		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display
+		constexpr double g_laneHeight = 48.0;   // dp, each lane of the part display before vertical zoom
 		constexpr double g_dragThreshold = 3.0; // dp the mouse moves before a press becomes a drag
 		constexpr double g_borderRoom = 0.25;   // of the parts' range, beyond them on each side with Show Part Borders
+		constexpr double g_verticalZoomStep = 1.25; // lane heights per vertical zoom step (p. 101)
+		constexpr double g_minLaneZoom = 0.25;
+		constexpr double g_maxLaneZoom = 8.0;
 
 		constexpr std::array<std::pair<AudioPartTool, const char*>, 12> g_tools = {{
 			{AudioPartTool::ObjectSelection, "objectSelection"},
@@ -153,6 +158,13 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		Rml::Element* closestTag(Rml::Element* element, const std::string& tag)
+		{
+			while (element != nullptr && element->GetTagName() != tag)
+				element = element->GetParentNode();
+			return element;
+		}
+
 		void setClass(Rml::Element* element, const char* name, bool set)
 		{
 			if (element != nullptr && element->IsClassSet(name) != set)
@@ -239,10 +251,12 @@ namespace gnubase::ui
 				R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// this editor's own (docs/features/docking.md). The info line's switch stays on the right.
-		const auto section = [](const char* id, const char* label, const std::string& content)
+		const auto section =
+			[this](const char* id, const char* label, const std::string& content, const char* labelId = nullptr)
 		{
-			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
-				content + "</div>";
+			const std::string text = labelId != nullptr ? m_strings.text(labelId) : std::string(label);
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" +
+				Rml::StringUtilities::EncodeRml(text) + R"(">)" + content + "</div>";
 		};
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
@@ -262,6 +276,11 @@ namespace gnubase::ui
 					R"(Auto-Scroll</button>)"
 					R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings">)"
 					R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+			section("zoomPresets", "Zoom Presets",
+				R"(<button class="ape-zoom-presets icon-only" title="Horizontal Zoom Presets" )"
+				R"(data-i18n-title="toolbar.zoomPresets">)"
+				R"(<svg class="icon" src="../icons/tool-zoom.svg"/></button>)",
+				"toolbar.section.zoomPresets") +
 			section("tools", "Tool Buttons",
 				R"(<button class="ape-combine-selection icon-only" ape-combine-selection="" title="Combine Selection Tools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>)" +
 					tools) +
@@ -297,8 +316,11 @@ namespace gnubase::ui
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-range"/>)"
 			R"(<fade-lines class="ape-volume"/><div class="project-cursor off"/>)"
-			R"(<div class="ape-rectangle"/></div></div>)");
+			R"(<div class="ape-rectangle"/></div></div>)"
+			R"(<notification id="ape-refused" class="ape-refused edit-refused tool-notification tooltip" duration="4"/>)");
 		localize(root, m_strings);
+		if (Rml::Element* refusal = root.QuerySelector("#ape-refused"))
+			m_refusal = refusal->GetObserverPtr();
 		Rml::ElementList toolbarSections;
 		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
 		for (Rml::Element* toolbarSection : toolbarSections)
@@ -382,9 +404,32 @@ namespace gnubase::ui
 		makeSoloMenu();
 		makeWarpMenu();
 		makeAutoScrollMenu();
+		makeZoomPresetsMenu();
 		makeSizingMenu();
 		makeColorMenu();
 		setWarpMode(WarpMode::Grid);
+		m_settingsSubscription.emplace(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				const Json& values = event.data.at("values");
+				if (const auto presets = values.find("ui.zoomPresets"); presets != values.end())
+				{
+					m_zoomPresets = *presets;
+					m_zoomPresetsKnown = true;
+					showZoomPresets();
+				}
+				if (const auto zoom = values.find("ui.zoomToolHorizontalOnly");
+					zoom != values.end() && zoom->is_boolean())
+					setZoomToolHorizontalOnly(zoom->get<bool>());
+			}));
+		requestZoomPresets();
+		m_binding.send("settings.get", {{"key", "ui.zoomToolHorizontalOnly"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok() && !m_zoomHorizontalOnlyKnown &&
+					result.value.at("value").is_boolean())
+					setZoomToolHorizontalOnly(result.value.at("value").get<bool>());
+			});
 		for (const bool nudge : {false, true})
 			m_gridSubscriptions.push_back(m_binding.on(nudge ? "nudge.changed" : "snap.changed",
 				[this, nudge](const engine::Event& event)
@@ -473,6 +518,18 @@ namespace gnubase::ui
 			menu->RemoveEventListener(Rml::EventId::Click, this);
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_zoomPresetsMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* dialog = m_zoomPresetDialog.get())
+		{
+			dialog->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::ElementDocument* document = dialog->GetOwnerDocument())
+				document->Close();
 		}
 		if (Rml::Element* menu = m_sizingMenu.get())
 		{
@@ -882,8 +939,8 @@ namespace gnubase::ui
 		const double range = m_zoom.length();
 		element.SetProperty(Rml::PropertyId::Left, percent((start - m_zoom.from()) / range * 100.0));
 		element.SetProperty(Rml::PropertyId::Width, percent((end - start) / range * 100.0));
-		element.SetProperty(Rml::PropertyId::Top, dp(lane * g_laneHeight));
-		element.SetProperty(Rml::PropertyId::Height, dp(g_laneHeight));
+		element.SetProperty(Rml::PropertyId::Top, dp(lane * laneHeight()));
+		element.SetProperty(Rml::PropertyId::Height, dp(laneHeight()));
 	}
 
 	// The parts by track, a row per track in the editor's order: each part at its time, .active and .editable as
@@ -958,9 +1015,9 @@ namespace gnubase::ui
 				const int count = lanes();
 				std::vector<double> tops;
 				for (int lane = 0; lane <= count; ++lane)
-					tops.push_back(lane * g_laneHeight);
+					tops.push_back(lane * laneHeight());
 				m_waveforms->show(
-					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * g_laneHeight, dpRatio()});
+					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * laneHeight(), dpRatio()});
 			}
 		}
 		moveAgain(true);
@@ -1011,10 +1068,32 @@ namespace gnubase::ui
 		setClass(button, "checked", m_linkOn && m_linkOn());
 	}
 
+	double AudioPartEditor::laneHeight() const
+	{
+		return g_laneHeight * m_laneZoom;
+	}
+
+	double AudioPartEditor::lanesScroll() const
+	{
+		Rml::Element* body = m_root ? m_root->QuerySelector(".ape-body") : nullptr;
+		return body != nullptr ? static_cast<double>(body->GetScrollTop()) : 0.0;
+	}
+
+	void AudioPartEditor::setLanesScroll(double top)
+	{
+		if (Rml::Element* body = m_root ? m_root->QuerySelector(".ape-body") : nullptr)
+			body->SetScrollTop(static_cast<float>(top));
+	}
+
+	AudioPartEditor::ZoomState AudioPartEditor::zoomState() const
+	{
+		return {m_zoom.from(), m_zoom.length(), m_laneZoom, lanesScroll()};
+	}
+
 	// A zoom: one step of the zoom history, which scrolling isn't (as the project window's, p. 101).
 	void AudioPartEditor::zoomStep(double at, double fraction, double length)
 	{
-		const std::pair<double, double> before{m_zoom.from(), m_zoom.length()};
+		const ZoomState before = zoomState();
 		if (!showRange(at, fraction, length))
 			return;
 		m_zoomUndo.push_back(before);
@@ -1026,12 +1105,38 @@ namespace gnubase::ui
 		zoomStep(at, fraction, m_zoom.length() * factor);
 	}
 
+	void AudioPartEditor::zoomVertically(double factor)
+	{
+		const double next = std::clamp(m_laneZoom * factor, g_minLaneZoom, g_maxLaneZoom);
+		if (next == m_laneZoom)
+			return;
+		m_zoomUndo.push_back(zoomState());
+		m_zoomRedo.clear();
+		m_laneZoom = next;
+		render();
+	}
+
+	void AudioPartEditor::setZoomToolHorizontalOnly(bool horizontalOnly)
+	{
+		m_zoomHorizontalOnly = horizontalOnly;
+		m_zoomHorizontalOnlyKnown = true;
+	}
+
 	std::optional<std::string> AudioPartEditor::zoomAction(const std::string& command)
 	{
 		// The Zoom category's key commands (p. 1573), which the project window has too.
 		for (const char* action : {"in", "out", "full", "undo", "redo"})
 			if (command == std::string("zoom.") + action)
 				return action;
+		return std::nullopt;
+	}
+
+	std::optional<std::string> AudioPartEditor::zoomVerticalAction(const std::string& command)
+	{
+		if (command == "zoom.inVertically")
+			return "inVertically";
+		if (command == "zoom.outVertically")
+			return "outVertically";
 		return std::nullopt;
 	}
 
@@ -1044,8 +1149,8 @@ namespace gnubase::ui
 		return !m_view.empty();
 	}
 
-	// Zoom In and Out around the middle of what shows (the editor has no cursor of its own), Zoom Full, and Undo and
-	// Redo Zoom through the zoom history.
+	// Zoom In and Out around the middle of what shows (the editor has no cursor of its own), Zoom Full, Zoom In and Out
+	// Vertically, and Undo and Redo Zoom through the zoom history.
 	void AudioPartEditor::zoom(const std::string& action)
 	{
 		if (!canZoom(action))
@@ -1054,15 +1159,22 @@ namespace gnubase::ui
 		{
 			auto& from = action == "undo" ? m_zoomUndo : m_zoomRedo;
 			auto& to = action == "undo" ? m_zoomRedo : m_zoomUndo;
-			const std::pair<double, double> now{m_zoom.from(), m_zoom.length()};
-			const std::pair<double, double> shown = from.back();
+			const ZoomState now = zoomState();
+			const ZoomState shown = from.back();
 			from.pop_back();
 			to.push_back(now);
-			showRange(shown.first, 0.0, shown.second);
+			m_laneZoom = shown.laneZoom;
+			showRange(shown.from, 0.0, shown.length);
+			render();
+			setLanesScroll(shown.scrollTop);
 		}
 		else if (action == "full")
 		{
 			zoomStep(m_zoom.from(), 0.0, std::numeric_limits<double>::max()); // clamped to the whole range
+		}
+		else if (action == "inVertically" || action == "outVertically")
+		{
+			zoomVertically(action == "inVertically" ? g_verticalZoomStep : 1.0 / g_verticalZoomStep);
 		}
 		else
 		{
@@ -1086,7 +1198,12 @@ namespace gnubase::ui
 			return;
 		const float turned = wheelLines(event);
 		const double length = m_zoom.length();
-		if (control)
+		if (control && shift)
+		{
+			// The lanes' heights, as Ctrl (Cmd) - Shift and the wheel do in the project window (p. 101).
+			zoomVertically(std::pow(g_verticalZoomStep, -turned));
+		}
+		else if (control)
 		{
 			// Around the time under the mouse.
 			const Rml::Vector2f origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding);
@@ -1121,7 +1238,7 @@ namespace gnubase::ui
 				place(*laneList->GetChild(lane), m_zoom.from(), m_zoom.to(), lane);
 		Rml::Element* display = root->QuerySelector(".ape-display");
 		if (display != nullptr)
-			display->SetProperty(Rml::PropertyId::Height, dp(count * g_laneHeight));
+			display->SetProperty(Rml::PropertyId::Height, dp(count * laneHeight()));
 
 		Rml::Element* events = root->QuerySelector(".ape-events");
 		if (events != nullptr)
@@ -1160,10 +1277,10 @@ namespace gnubase::ui
 			const double width = display->GetClientWidth() / dpRatio();
 			std::vector<double> tops;
 			for (int lane = 0; lane <= count; ++lane)
-				tops.push_back(lane * g_laneHeight);
+				tops.push_back(lane * laneHeight());
 			if (width > 0.0)
 				m_waveforms->show(
-					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * g_laneHeight, dpRatio()});
+					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * laneHeight(), dpRatio()});
 		}
 		renderInfo();
 		renderRuler();
@@ -1368,8 +1485,8 @@ namespace gnubase::ui
 		const float x0 = origin.x + (static_cast<float>((rangeStart - m_zoom.from()) / m_zoom.length()) * size.x);
 		const float x1 = origin.x + (static_cast<float>((rangeEnd - m_zoom.from()) / m_zoom.length()) * size.x);
 		const float ratio = dpRatio();
-		const float y0 = origin.y + (static_cast<float>(m_compLane) * static_cast<float>(g_laneHeight) * ratio);
-		const float y1 = y0 + (static_cast<float>(g_laneHeight) * ratio);
+		const float y0 = origin.y + (static_cast<float>(m_compLane) * static_cast<float>(laneHeight()) * ratio);
+		const float y1 = y0 + (static_cast<float>(laneHeight()) * ratio);
 		return {{std::clamp(x0, from.x, to.x), std::clamp(y0, from.y, to.y)},
 			{std::clamp(x1, from.x, to.x), std::clamp(y1, from.y, to.y)}};
 	}
@@ -1404,8 +1521,8 @@ namespace gnubase::ui
 		if (!shown)
 			return;
 		const Range& r = *m_range;
-		const double top = r.topLane * g_laneHeight;
-		const double bottom = (r.bottomLane + 1) * g_laneHeight;
+		const double top = r.topLane * laneHeight();
+		const double bottom = (r.bottomLane + 1) * laneHeight();
 		range->SetProperty(Rml::PropertyId::Left, percent((r.start - m_zoom.from()) / m_zoom.length() * 100.0));
 		range->SetProperty(Rml::PropertyId::Width, percent((r.end - r.start) / m_zoom.length() * 100.0));
 		range->SetProperty(Rml::PropertyId::Top, dp(top));
@@ -1434,8 +1551,8 @@ namespace gnubase::ui
 	bool AudioPartEditor::upperHalf(int lane, Rml::Vector2f mouse) const
 	{
 		const double y = displayPoint(mouse).second;
-		const double top = lane * g_laneHeight;
-		return y >= top && y < top + (g_laneHeight / 2.0);
+		const double top = lane * laneHeight();
+		return y >= top && y < top + (laneHeight() / 2.0);
 	}
 
 	void AudioPartEditor::startRange(Rml::Event& event)
@@ -1543,7 +1660,7 @@ namespace gnubase::ui
 		std::vector<FadeLines::Lane> fadeLanes;
 		fadeLanes.reserve(static_cast<size_t>(count));
 		for (int lane = 0; lane < count; ++lane)
-			fadeLanes.push_back({static_cast<float>(g_laneHeight), {}, {}, {}, {}});
+			fadeLanes.push_back({static_cast<float>(laneHeight()), {}, {}, {}, {}});
 		std::map<uint64_t, VolumeLine> volumes;
 		for (const Event& event : m_events)
 		{
@@ -1579,7 +1696,7 @@ namespace gnubase::ui
 	VolumeCurvePlace AudioPartEditor::curvePlace(const Event& event) const
 	{
 		const double width = displayWidthDp();
-		return VolumeCurvePlace{event.lane * g_laneHeight, (event.lane + 1) * g_laneHeight, m_zoom.from(),
+		return VolumeCurvePlace{event.lane * laneHeight(), (event.lane + 1) * laneHeight(), m_zoom.from(),
 			width > 0.0 ? m_zoom.length() / width : 0.0};
 	}
 
@@ -1760,8 +1877,44 @@ namespace gnubase::ui
 		}
 		const double start = at(from).first;
 		const double end = at(to).first;
+		const ZoomState before = zoomState();
+		const double oldLaneZoom = m_laneZoom;
+		const double ratio = dpRatio() > 0.0F ? dpRatio() : 1.0;
+		Rml::Element* root = m_root.get();
+		Rml::Element* display = root != nullptr ? root->QuerySelector(".ape-display") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".ape-body") : nullptr;
+		// With Zoom Tool Standard Mode: Horizontal Zooming Only off, the lanes it spans fill the body's height,
+		// scrolled to its top (p. 101), also while they keep the height they have.
+		const bool vertical = !m_zoomHorizontalOnly && body != nullptr && display != nullptr && to.y > from.y &&
+			body->GetClientHeight() > 0.0F;
+		double laneZoom = oldLaneZoom;
+		double topDp = 0.0;
+		if (vertical)
+		{
+			laneZoom =
+				std::clamp(oldLaneZoom * (body->GetClientHeight() / (to.y - from.y)), g_minLaneZoom, g_maxLaneZoom);
+			topDp = (from.y - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) / ratio;
+		}
+		bool changed = false;
 		if (end > start)
-			zoomStep(start, 0.0, end - start);
+			changed = showRange(start, 0.0, end - start);
+		if (laneZoom != oldLaneZoom)
+		{
+			changed = true;
+			m_laneZoom = laneZoom;
+			render();
+		}
+		if (vertical)
+		{
+			setLanesScroll(topDp * (laneZoom / oldLaneZoom) * ratio);
+			if (lanesScroll() != before.scrollTop)
+				changed = true;
+		}
+		if (changed)
+		{
+			m_zoomUndo.push_back(before);
+			m_zoomRedo.clear();
+		}
 	}
 
 	void AudioPartEditor::releaseRectangle(Rml::Event& event)
@@ -2296,6 +2449,186 @@ namespace gnubase::ui
 			button->SetAttribute("menu", id);
 	}
 
+	void AudioPartEditor::makeZoomPresetsMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-zoom-presets-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(" data-i18n-help="help.audioPartEditor.zoomPresetsMenu">)"
+			R"(<menuitem ape-zoom-action="full" data-i18n="zoomPresets.full"/>)"
+			R"(<menuseparator/>)"
+			R"(<menuitem ape-zoom-action="add" data-i18n="zoomPresets.add"/>)"
+			R"(<menuitem ape-zoom-action="organize" data-i18n="zoomPresets.organize"/></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_zoomPresetsMenu = menu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-zoom-presets"))
+			button->SetAttribute("menu", id);
+	}
+
+	void AudioPartEditor::requestZoomPresets()
+	{
+		m_binding.send("settings.get", {{"key", "ui.zoomPresets"}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_zoomPresetsKnown)
+					return;
+				m_zoomPresets = result.value.at("value");
+				m_zoomPresetsKnown = true;
+				showZoomPresets();
+			});
+	}
+
+	void AudioPartEditor::showZoomPresets()
+	{
+		Rml::Element* menu = m_zoomPresetsMenu.get();
+		if (menu == nullptr)
+			return;
+		for (int i = menu->GetNumChildren() - 1; i >= 0; --i)
+			if (Rml::Element* child = menu->GetChild(i); child != nullptr && child->HasAttribute("ape-zoom-preset"))
+				menu->RemoveChild(child);
+		Rml::Element* full = nullptr;
+		for (int i = 0; i < menu->GetNumChildren() && full == nullptr; ++i)
+			if (Rml::Element* child = menu->GetChild(i); attribute(*child, "ape-zoom-action") == "full")
+				full = child;
+		Rml::ElementDocument* document = menu->GetOwnerDocument();
+		if (full == nullptr || document == nullptr)
+			return;
+		for (const Json& preset : m_zoomPresets)
+		{
+			const auto name = preset.at("name").get<std::string>();
+			Rml::ElementPtr item = document->CreateElement("menuitem");
+			item->SetAttribute("ape-zoom-preset", name);
+			item->SetAttribute("data-i18n-user", "");
+			item->SetInnerRML(Rml::StringUtilities::EncodeRml(name));
+			menu->InsertBefore(std::move(item), full);
+		}
+	}
+
+	bool AudioPartEditor::applyZoomPreset(const std::string& name)
+	{
+		const auto preset = std::find_if(
+			m_zoomPresets.begin(), m_zoomPresets.end(), [&name](const Json& each) { return each.at("name") == name; });
+		if (preset == m_zoomPresets.end())
+			return false;
+		zoomStep(m_zoom.from(), 0.0, preset->at("seconds").get<double>());
+		return true;
+	}
+
+	void AudioPartEditor::addZoomPreset(const std::string& name)
+	{
+		const double seconds = m_zoom.length();
+		Json presets = Json::array();
+		for (const Json& preset : m_zoomPresets)
+			if (preset.at("name") != name)
+				presets.push_back(preset);
+		presets.push_back({{"name", name}, {"seconds", seconds}});
+		m_zoomPresets = std::move(presets);
+		m_zoomPresetsKnown = true;
+		m_binding.send("zoom.savePreset", {{"name", name}, {"seconds", seconds}});
+		showZoomPresets();
+	}
+
+	void AudioPartEditor::openZoomPresetDialog(const char* file)
+	{
+		if (m_zoomPresetDialog)
+			return;
+		const Rml::Element* root = m_root.get();
+		const Rml::ElementDocument* owner = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (owner == nullptr || context == nullptr)
+			return;
+		const std::string path =
+			std::filesystem::u8path(owner->GetSourceURL()).replace_filename(file).generic_u8string();
+		Rml::ElementDocument* dialog = context->LoadDocument(path);
+		if (dialog == nullptr)
+		{
+			logging::warning("The audio part editor can't open the dialog {}", path);
+			return;
+		}
+		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
+		{
+			m_organizedPresets = m_zoomPresets;
+			list->SetInnerRML(presetdialog::rows(m_organizedPresets, m_strings.text("common.delete")));
+		}
+		dialog->AddEventListener(Rml::EventId::Click, this);
+		dialog->Show(Rml::ModalFlag::Modal);
+		m_zoomPresetDialog = dialog->GetObserverPtr();
+	}
+
+	void AudioPartEditor::showRefusal(const std::string& error)
+	{
+		logging::warning("An edit in the audio part editor failed: {}", error);
+		if (Rml::Element* refusal = m_refusal.get())
+			refusal->SetAttribute("text", error);
+	}
+
+	void AudioPartEditor::zoomPresetMenuClick(Rml::Element& target)
+	{
+		if (target.HasAttribute("ape-zoom-preset"))
+		{
+			applyZoomPreset(attribute(target, "ape-zoom-preset"));
+			return;
+		}
+		const std::string action = attribute(target, "ape-zoom-action");
+		if (action == "full")
+			zoom("full");
+		else if (action == "add")
+			openZoomPresetDialog("zoom-preset.rml");
+		else if (action == "organize")
+			openZoomPresetDialog("zoom-presets.rml");
+	}
+
+	void AudioPartEditor::zoomPresetDialogClick(Rml::Event& event)
+	{
+		Rml::Element* dialog = event.GetCurrentElement();
+		Rml::Element* target = event.GetTargetElement();
+		if (presetdialog::resultOf(target) != "ok")
+		{
+			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
+			if (const Rml::Element* button = closestTag(target, "button"))
+				if (Rml::Element* row = button->GetParentNode(); row != nullptr && row->IsClassSet("preset"))
+					row->SetClass("deleted", true);
+			return;
+		}
+		if (Rml::Element* name = dialog != nullptr ? dialog->GetElementById("zoom-preset-name") : nullptr)
+		{
+			if (const std::string text = presetdialog::valueOf(name); !text.empty())
+				addZoomPreset(text);
+		}
+		else if (Rml::Element* list = dialog != nullptr ? dialog->GetElementById("zoom-presets-list") : nullptr)
+		{
+			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
+			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing.
+			presetdialog::Changes changes = presetdialog::read(*list, m_organizedPresets);
+			if (!changes.any())
+				return;
+			m_zoomPresets = std::move(changes.presets);
+			m_zoomPresetsKnown = true;
+			showZoomPresets();
+			Json removeJson = Json::array();
+			for (const std::string& presetName : changes.removed)
+				removeJson.push_back(presetName);
+			Json renameJson = Json::object();
+			for (const auto& [from, to] : changes.renamed)
+				renameJson[from] = to;
+			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					showRefusal(result.error);
+					m_zoomPresetsKnown = false;
+					requestZoomPresets();
+				});
+		}
+	}
+
 	engine::GridFormat AudioPartEditor::nudgeFormat() const
 	{
 		const engine::GridFormat primary =
@@ -2695,7 +3028,7 @@ namespace gnubase::ui
 		const float width = std::max(display->GetBox().GetSize(Rml::BoxArea::Padding).x, 1.0F);
 		const double x = (mouse.x - origin.x) / width;
 		const double y = (mouse.y - origin.y) / dpRatio();
-		return {m_zoom.from() + (x * m_zoom.length()), std::max(0, static_cast<int>(std::floor(y / g_laneHeight)))};
+		return {m_zoom.from() + (x * m_zoom.length()), std::max(0, static_cast<int>(std::floor(y / laneHeight())))};
 	}
 
 	bool AudioPartEditor::zeroCrossing() const
@@ -2829,6 +3162,11 @@ namespace gnubase::ui
 
 	void AudioPartEditor::ProcessEvent(Rml::Event& event)
 	{
+		if (event.GetId() == Rml::EventId::Click && event.GetCurrentElement() == m_zoomPresetDialog.get())
+		{
+			zoomPresetDialogClick(event);
+			return;
+		}
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || m_view.empty())
 			return;
@@ -2884,6 +3222,11 @@ namespace gnubase::ui
 			doubleClick(event);
 			break;
 		case Rml::EventId::Click:
+			if (event.GetCurrentElement() == m_zoomPresetsMenu.get())
+			{
+				zoomPresetMenuClick(*event.GetTargetElement());
+				break;
+			}
 			if (target->HasAttribute("ape-sizing"))
 			{
 				const std::string mode = attribute(*target, "ape-sizing");
@@ -3113,7 +3456,7 @@ namespace gnubase::ui
 				m_zoom.from() + (((event.GetParameter("mouse_x", 0.0F) - m_zoomLeft) / m_zoomWidth) * m_zoom.length());
 			m_zoomPressY = y;
 			m_zoomLength = m_zoom.length();
-			m_zoomBefore = {m_zoom.from(), m_zoom.length()};
+			m_zoomBefore = zoomState();
 			return;
 		}
 		// Show Part Borders' markers move the active part's start or end (p. 702).
@@ -3495,7 +3838,7 @@ namespace gnubase::ui
 		if (gesture == Gesture::Zoom)
 		{
 			// The drag in the ruler is one step of the zoom history.
-			if (m_zoomBefore != std::pair<double, double>{m_zoom.from(), m_zoom.length()})
+			if (m_zoomBefore.from != m_zoom.from() || m_zoomBefore.length != m_zoom.length())
 			{
 				m_zoomUndo.push_back(m_zoomBefore);
 				m_zoomRedo.clear();

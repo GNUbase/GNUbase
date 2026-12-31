@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A mixer window (docs/features/mixer-window.md, reference manual pp. 437-462): a docking window
-     (docs/features/docking.md) with the left zone, whose Visibility tab lists the channels, and the main zone, which
-     ui::Mixer fills with its toolbar and the fader section (#mixer). app::AppUi opens up to four of them, each with
-     the channels it hides kept in the project (mixer.set). Its menu bar has the reduced menus of a window other than
-     the project window (reference manual p. 55, docs/features/main-menu.md), hidden until the user shows it. -->
+     (docs/features/docking.md) with the left zone, whose Visibility tab lists the channels, the main zone, which
+     ui::Mixer fills with its toolbar and the fader section (#mixer), and the right zone, where the control room shows
+     (reference manual p. 520, docs/features/control-room.md). app::AppUi opens up to four of them, each with the
+     channels it hides kept in the project (mixer.set). Its menu bar has the reduced menus of a window other than the
+     project window (reference manual p. 55, docs/features/main-menu.md), hidden until the user shows it. -->
 <rml>
 <head>
 	<title>Mixer</title>
@@ -40,6 +41,8 @@
 		<div id="main-zone" zone="main" focuszone="mixer">
 			<div id="mixer"/>
 		</div>
+		<splitter for="right" resize="next"/>
+		<div id="right-zone" zone="right" focuszone="right" size="240" default="hidden"/>
 	</div>
 
 	<menu id="file-menu">
@@ -60,6 +63,7 @@
 		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
 		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
 		<menuitem command="window.controlRoom" data-i18n="menu.studio.controlRoom">Control Room</menuitem>
+		<menuitem command="window.headTracking" data-i18n="menu.studio.headTracking">Head Tracking</menuitem>
 		<menuseparator/>
 		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
 		<menuitem command="window.studioSetup" data-i18n="menu.studio.studioSetup">Studio Setup...</menuitem>

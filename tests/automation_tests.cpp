@@ -5233,6 +5233,50 @@ TEST_CASE("channel.set records the fader's, pan's and mute button's parameters a
 	CHECK(announced() == before + 4);
 }
 
+TEST_CASE("channel.set records the section parameters it changes as last touched", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	const ObjectId channel = channelOf(client, track);
+	CHECK(run(client, "automation.touched").at("touched").empty());
+
+	// The pre section's gain, an equalizer band's gain and the compressor's threshold.
+	run(client, "channel.set",
+		{{"channel", channel}, {"pre", {{"gain", 4.0}}}, {"eq", {{"bands", {{{"band", 2}, {"gain", -3.0}}}}}},
+			{"strip", {{"compressor", {{"threshold", -25.0}}}}}});
+	const Json touched = run(client, "automation.touched").at("touched");
+	auto target = [](uint32_t parameter) { return Json{{"type", "strip"}, {"parameter", parameter}}; };
+	auto has = [&touched](const Json& wanted)
+	{
+		return std::any_of(
+			touched.begin(), touched.end(), [&wanted](const Json& each) { return each.at("target") == wanted; });
+	};
+	REQUIRE(touched.size() == 3);
+	CHECK(has(target(0)));  // PreGain
+	CHECK(has(target(24))); // Band 2 gain
+	CHECK(has(target(61))); // Compressor threshold
+	CHECK(touched.at(0).at("track") == track);
+	CHECK(touched.at(0).at("channel") == channel);
+
+	// Setting a section to what it already has touches nothing.
+	std::vector<Event> heard;
+	std::mutex mutex;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			heard.push_back(event);
+		});
+	run(client, "channel.set", {{"channel", channel}, {"pre", {{"gain", 4.0}}}});
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(std::none_of(
+			heard.begin(), heard.end(), [](const Event& event) { return event.name == "automation.touched"; }));
+	}
+	CHECK(run(client, "automation.touched").at("touched") == touched);
+}
+
 namespace
 {
 	// Waits until the transport has played past a position; false after test::g_waitTimeout.

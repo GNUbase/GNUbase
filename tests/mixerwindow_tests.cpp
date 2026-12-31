@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mixer windows and the lower zone's mixer (#106, docs/features/mixer-window.md) in the app, driven with
 // ui::Automation as MCP's UI tools drive them. tests/mixerviews_tests.cpp checks what the engine keeps.
+#include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
 #include "platform/log.h"
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 #include "testutils/commandholds.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
@@ -3681,6 +3686,97 @@ TEST_CASE("the mixer's output and send lists offer plugins with side-chaining on
 	REQUIRE(app.waitUntil([&] { return select(kick.channel, "output")->GetValue() == "0"; }));
 	CHECK(!offered(kick.channel, "output").empty());
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the mixer's and the inspector's routing lists offer each side-chain input of a plugin", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+		{ return testformat::createTestPlugin(plugin, host); });
+	plugin::Descriptor descriptor;
+	descriptor.id = "test:twosidechains";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.sidechain";
+	descriptor.name = "Ducker";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"audio-effect"};
+	app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:twosidechains"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto list = [&](Window in, const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, in, selector)); };
+	const auto select = [&](const std::string& param)
+	{ return list(window, strip(kick.channel) + " [param=\"" + param + "\"]"); };
+	// The plugin's options in a list, as value and text.
+	const auto offered = [&](Rml::ElementFormControlSelect* from)
+	{
+		std::vector<std::pair<std::string, std::string>> options;
+		for (int option = 0; from != nullptr && option < from->GetNumOptions(); ++option)
+			if (const auto value = from->GetOption(option)->GetAttribute<Rml::String>("value", "");
+				value.rfind(std::to_string(slot), 0) == 0)
+				options.emplace_back(value, from->GetOption(option)->GetInnerRML());
+		return options;
+	};
+	showSection(app, window, kick.channel, "sends");
+	showSection(app, window, kick.channel, "directRouting");
+	// Switching side-chaining on is enough to route something there (reference manual p. 559), and once the plugin is
+	// loaded, each of its inputs has an entry.
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	const std::string first = std::to_string(slot);
+	const std::string second = first + ":1";
+	const std::vector<std::pair<std::string, std::string>> both{
+		{first, "Bass / Ducker Side-Chain: Side-chain In"}, {second, "Bass / Ducker Side-Chain: Second Side-chain"}};
+	for (const char* param : {"output", "sends.1.destination", "directRouting.routes.2.destination"})
+	{
+		CAPTURE(param);
+		REQUIRE(app.waitUntil([&] { return offered(select(param)) == both; }, std::chrono::seconds(30)));
+	}
+
+	select("output")->SetValue(second);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, kick.channel).value("outputSideChainInput", 0) == 1; }));
+	CHECK(channelJson(app, kick.channel).at("output") == slot);
+	// The other direct routing slots offer only the input that the output doesn't use.
+	REQUIRE(app.waitUntil(
+		[&] { return offered(select("directRouting.routes.2.destination")) == std::vector{both.front()}; }));
+	select("directRouting.routes.2.destination")->SetValue(first);
+	REQUIRE(app.waitUntil([&]
+		{ return channelJson(app, kick.channel).at("directRouting").at("routes").at(1).at("destination") == slot; }));
+	select("sends.1.destination")->SetValue(second);
+	const auto send = [&] { return channelJson(app, kick.channel).at("sends").at(0); };
+	REQUIRE(app.waitUntil([&] { return send().value("sideChainInput", 0) == 1; }));
+	CHECK(send().at("destination") == slot);
+	// The lists show what another client picks.
+	REQUIRE(app.waitUntil([&] { return select("output")->GetValue() == second; }));
+	app.call("channel.set",
+		{{"channel", kick.channel}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", 0}}}}}}});
+	app.call("channel.set", {{"channel", kick.channel}, {"output", slot}});
+	REQUIRE(app.waitUntil([&] { return select("output")->GetValue() == first; }));
+
+	// The inspector's lists have the same entries.
+	app.appUi().trackList()->select({kick.track});
+	const auto inspector = [&](const std::string& control)
+	{ return list(app.main().id(), ".inspector select[control=" + control + "]"); };
+	for (const char* control : {"output", "send-1-destination"})
+	{
+		CAPTURE(control);
+		REQUIRE(app.waitUntil([&] { return offered(inspector(control)) == both; }));
+	}
+	CHECK(inspector("send-1-destination")->GetValue() == second);
+	inspector("send-1-destination")->SetValue(first);
+	REQUIRE(app.waitUntil([&] { return !send().contains("sideChainInput"); }));
+	inspector("output")->SetValue(second);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, kick.channel).value("outputSideChainInput", 0) == 1; }));
+	REQUIRE(app.waitUntil([&] { return select("output")->GetValue() == second; }));
+}
+#endif
 
 TEST_CASE("the mixer's Routing section picks a channel's input and output bus", "[ui]")
 {
@@ -7409,4 +7505,45 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 		CHECK(valueOf(app, window, knob) == expected);
 	}
 	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
+}
+
+TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("controlRoom.addChannel", {{"type", "monitor"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const ui::WindowId window = openMixer(app, 1);
+	// Wide enough for the toolbar beside the zone it shows (p. 520).
+	app.shell().setBounds(window, {0, 0, 1400, 700});
+	const auto checked = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("checked");
+	};
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#right-zone").size() == 1; }));
+	// The toolbar's Show/Hide Right Zone shows the zone with the control room in it (p. 520).
+	CHECK(element(app, window, "#right-zone").at("visible") == false);
+	REQUIRE(elements(app, window, "#mixer-right-zone").size() == 1);
+	click(app, window, "#mixer-right-zone");
+	REQUIRE(app.waitUntil([&] { return element(app, window, "#right-zone").at("visible") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#control-room-panel").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=phones1]").size() == 1; }));
+	// Its controls set the control room, as the Control Room window's do, and follow what any client changes.
+	const std::string dim = R"([room-type="room"][room-number="0"][room-field="dim"])";
+	click(app, window, dim);
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("dim") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(dim); }));
+	app.call("controlRoom.set", {{"dim", false}});
+	REQUIRE(app.waitUntil([&] { return !checked(dim); }));
+	app.call("controlRoom.setChannel", {{"type", "phones"}, {"level", -12}});
+	REQUIRE(app.waitUntil([&] { return shows(R"([room="phones1"] [room-field="level"])", -12.0); }));
+	// Hiding the zone takes the panel away with it.
+	click(app, window, "#mixer-right-zone");
+	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
 }

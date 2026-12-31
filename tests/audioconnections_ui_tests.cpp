@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio Connections (#108), driven through the app's automation API.
+#include "engine/engine.h"
+#include "engine/plugins/pluginmanager.h"
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 #include "ui/mixer.h"
 #include "uiapp.h"
 
@@ -394,6 +399,101 @@ TEST_CASE("Audio Connections Group Effect adds tracks and follows routing withou
 	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-group").size() == 1; }));
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Audio Connections Group/Effect lists offer each side-chain input of a plugin", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+		{ return testformat::createTestPlugin(plugin, host); });
+	const auto registerPlugin = [&](const std::string& name, const std::string& display, const char* feature)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = display;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {feature};
+		app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	};
+	registerPlugin("twosidechains", "Ducker", "audio-effect");
+	registerPlugin("twosidechaininstrument", "Ducker Instrument", "instrument");
+	app.appUi().showProject();
+	const Json bass = app.call("track.add", {{"type", "audio"}, {"name", "Bass"}});
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Group"}});
+	const Json keys = app.call("track.add", {{"type", "instrument"}, {"name", "Keys"}});
+	const uint64_t bassChannel = bass.at("channel").at("id").get<uint64_t>();
+	const uint64_t groupChannel = group.at("channel").at("id").get<uint64_t>();
+	const uint64_t keysChannel = keys.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", keysChannel}, {"instrument", "test:twosidechaininstrument"}});
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bassChannel}, {"plugin", "test:twosidechains"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	open(app);
+	click(app, "#connections-groups");
+	const std::string row = groupRow(group.at("channel").at("id"));
+	const std::string selector = row + " .group-output";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	const auto optionText = [&](const std::string& value) -> std::string
+	{
+		for (const Json& option : test::selectOptions(app, selector))
+			if (option.at("value") == value)
+				return option.at("text").get<std::string>();
+		return {};
+	};
+	const auto selectedValue = [&]() -> std::string
+	{
+		for (const Json& option : test::selectOptions(app, selector))
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return {};
+	};
+	const std::string first = std::to_string(slot);
+	const std::string second = first + ":1";
+	const std::string keysFirst = std::to_string(keysChannel);
+	const std::string keysSecond = keysFirst + ":1";
+	// Not before the plugin's side-chain switch is on.
+	CHECK(optionText(first).empty());
+	CHECK(optionText(second).empty());
+	// An insert's side-chain switch offers each of its two inputs, and takes them away again.
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return optionText(first) == "Bass / Ducker Side-Chain: Side-chain In" &&
+				optionText(second) == "Bass / Ducker Side-Chain: Second Side-chain";
+		},
+		std::chrono::seconds(30)));
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+	REQUIRE(app.waitUntil([&] { return optionText(first).empty() && optionText(second).empty(); }));
+	app.call("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil([&] { return !optionText(second).empty(); }));
+	// Picking the second input routes the group there, and shows the selected entry.
+	choose(app, selector, second);
+	REQUIRE(app.waitUntil(
+		[&] { return channel(app, group.at("channel").at("id")).value("outputSideChainInput", 0U) == 1; }));
+	CHECK(channel(app, group.at("channel").at("id")).at("output") == slot);
+	CHECK(selectedValue() == second);
+	// Another client's changes show, both of the input and of the side-chain switch of a hosted instrument.
+	app.call("channel.set", {{"channel", groupChannel}, {"output", slot}, {"outputSideChainInput", 0}});
+	REQUIRE(app.waitUntil([&] { return selectedValue() == first; }));
+	app.call("channel.set", {{"channel", groupChannel}, {"output", slot}, {"outputSideChainInput", 1}});
+	REQUIRE(app.waitUntil([&] { return selectedValue() == second; }));
+	app.call("instrument.setSideChain", {{"channel", keysChannel}, {"sideChainEnabled", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return optionText(keysFirst) == "Keys Side-Chain: Side-chain In" &&
+				optionText(keysSecond) == "Keys Side-Chain: Second Side-chain";
+		},
+		std::chrono::seconds(30)));
+	app.call("instrument.setSideChain", {{"channel", keysChannel}, {"sideChainEnabled", false}});
+	REQUIRE(app.waitUntil([&] { return optionText(keysFirst).empty() && optionText(keysSecond).empty(); }));
+}
+#endif
 
 TEST_CASE("Audio Connections creates mapped child busses and refuses duplicate parent channels", "[ui]")
 {

@@ -220,6 +220,11 @@ namespace gnubase::app
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
 		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
+		// Opens the Head Tracking window (#190, resources/ui/head-tracking.rml, docs/features/head-tracking.md), or
+		// closes it if it is open: the UI command window.headTracking. Its script follows the engine through the
+		// engine API.
+		void toggleHeadTracking();
+		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -864,6 +869,7 @@ namespace gnubase::app
 		ui::WindowId m_admWindow = 0;
 		ui::WindowId m_mmcMasterWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
+		ui::WindowId m_headTrackingWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
 		ui::WindowId m_offlineWindow = 0;
