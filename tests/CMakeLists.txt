@@ -616,11 +616,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	target_include_directories(gnubase-testcompositor SYSTEM PRIVATE "${waylandDir}")
 	target_link_libraries(gnubase-testcompositor PRIVATE PkgConfig::WAYLAND_SERVER)
 	gnubase_target_defaults(gnubase-testcompositor)
-	target_sources(gnubase-tests PRIVATE wayland_tests.cpp)
+	pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+	target_sources(gnubase-tests PRIVATE
+		wayland/kwin.cpp
+		wayland_tests.cpp)
 	if(GNUBASE_TEST_PLUGINS)
 		target_sources(gnubase-tests PRIVATE editorframeswayland_tests.cpp)
 	endif()
-	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor)
+	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor PkgConfig::WAYLAND_CLIENT)
 endif()
 # For jobs that run only some of the tests on a slow machine, such as macos-plugins.yml: the other files' tests are
 # neither built nor known to ctest. After every target_sources above.

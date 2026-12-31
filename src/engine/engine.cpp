@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/extensions.h"
 #include "engine/document/joystick.h"
+#include "engine/document/performancecommands.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -251,6 +252,7 @@ namespace gnubase::engine
 		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
 		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
+		registerPluginPerformanceCommands(*m_project, *this, [this](ObjectId slot) { return m_audio->slotLoad(slot); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
 			{

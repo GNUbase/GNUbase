@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Drags between GNUbase's windows on native Wayland, where no window knows where it is: SDL's Wayland driver and the
-// window system's drag-and-drop against a compositor of the tests' own (wayland/compositor.h), without a screen.
+// window system's drag-and-drop against a compositor of the tests' own (wayland/compositor.h), without a screen, and
+// against KDE's (wayland/kwin.h) where it is installed.
 #include "testutils/fakeui.h"
 #include "testutils/testutils.h"
 #include "ui/rmlui.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
+#include "uiapp.h"
 #include "wayland/compositor.h"
+#include "wayland/kwin.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
 #include <cstdlib>
@@ -152,6 +157,40 @@ namespace
 		ui::Window* source = nullptr;
 		ui::Window* target = nullptr;
 	};
+
+	// What SDL tells of the window system's drags.
+	struct Drags
+	{
+		Drags() { SDL_AddEventWatch(watch, this); }
+		~Drags() { SDL_RemoveEventWatch(watch, this); }
+		Drags(const Drags&) = delete;
+		Drags& operator=(const Drags&) = delete;
+		Drags(Drags&&) = delete;
+		Drags& operator=(Drags&&) = delete;
+
+		static bool SDLCALL watch(void* data, SDL_Event* event)
+		{
+			Drags& drags = *static_cast<Drags*>(data);
+			if (event->type == SDL_EVENT_DROP_POSITION)
+			{
+				drags.over = event->drop.windowID;
+				drags.at = {event->drop.x, event->drop.y};
+			}
+			else if (event->type == SDL_EVENT_DROP_COMPLETE)
+			{
+				drags.over = 0;
+			}
+			else if (event->type == SDL_EVENT_DRAG_FINISHED)
+			{
+				++drags.finished;
+			}
+			return true;
+		}
+
+		SDL_WindowID over = 0; // the window under the drag
+		Rml::Vector2f at;      // where in it
+		int finished = 0;
+	};
 }
 
 TEST_CASE("on Wayland a drag that leaves its window is dropped on another one by the compositor", "[integration]")
@@ -247,4 +286,142 @@ TEST_CASE("on Wayland each window has a handle by which the plugins' editors sta
 	CHECK(f.until([&f] { return !f.windows.exportedHandle(f.target->id()).empty(); }));
 	CHECK(f.windows.exportedHandle(f.source->id()) != f.windows.exportedHandle(f.target->id()));
 	CHECK(f.windows.exportedHandle(0).empty());
+}
+
+TEST_CASE(
+	"on KDE's compositor a pool clip dragged out of its window drops on the project window and nowhere else", "[ui]")
+{
+	if (test::Kwin::program().empty())
+		SKIP("KWin isn't installed");
+	const test::TempDir runtime;
+	const test::TempDir settings;
+	const Environment runtimeDirectory{"XDG_RUNTIME_DIR", runtime.path().string()};
+	const Environment configuration{"XDG_CONFIG_HOME", settings.path().string()};
+	const Environment cache{"XDG_CACHE_HOME", settings.path().string()};
+	const Environment bus{"DBUS_SESSION_BUS_ADDRESS", "unix:path=" + (runtime.path() / "no-bus").string()};
+	const Environment madeUpInput{"KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"};
+	const Environment display{"WAYLAND_DISPLAY", test::Kwin::g_socket};
+	// The project window at the top left and the pool's to the right of it, with the desktop below them.
+	const ui::Point poolCorner{920, 0};
+	test::Kwin kwin(1900, 1000, {{"Pool", poolCorner.x, poolCorner.y}, {"Kuhbeat", 0, 0}});
+	const Hints hints;
+
+	const test::TempDir dir;
+	test::UiApp app({900, 700});
+	Drags drags;
+	const ui::EventDisplay& events = app.appUi().showProject();
+	test::writeWav(dir.path() / "a.wav", {std::vector<float>(48000, 0.25F), 1, 48000});
+	const engine::Json media = app.call("media.add", {{"path", (dir.path() / "a.wav").u8string()}}).at("media");
+	const auto clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
+	const auto track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	app.call("snap.set", {{"on", false}});
+	app.keys().run("window.pool", engine::Json::object(), app.main(), nullptr);
+	app.appUi().docking().setFloating("pool", true);
+
+	// The middle of an element, in its window.
+	const auto middle = [&app](ui::WindowId window, const std::string& selector)
+	{
+		const engine::Json box = app.ui().dom(window, selector, 0).at("elements").at(0).at("box");
+		return ui::Point{(box.at("x").get<int>() + (box.at("width").get<int>() / 2)),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto pool = [&app]
+	{
+		const ui::Window* window = app.appUi().docking().windowOf("pool");
+		return window == nullptr ? ui::WindowId{0} : window->id();
+	};
+	const std::string row = "#pool [value='c" + std::to_string(clip) + "'] span.used";
+	REQUIRE(app.waitUntil([&] { return pool() != 0 && middle(pool(), row).y > 0; }));
+	SDL_ShowWindow(ui::SdlWindowSystem::sdlWindow(app.main().id())); // UiApp's windows are hidden
+	SDL_ShowWindow(ui::SdlWindowSystem::sdlWindow(pool()));
+	REQUIRE(app.waitUntil([&events] { return !events.laneTracks().empty(); }));
+	const engine::Json lanes = app.ui().dom(app.main().id(), "event-lanes.events", 0).at("elements").at(0).at("box");
+	const ui::Point lane{lanes.at("x").get<int>() + 80, lanes.at("y").get<int>() + 20};
+	const ui::Point desktop{700, 950};
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+
+	const auto dragOnto = [&](ui::WindowId window, ui::Point at)
+	{
+		const ui::Point corner = window == pool() ? poolCorner : ui::Point{0, 0};
+		// KWin tells the window under a drag only with the next move after the drag began, so the mouse trembles.
+		bool aside = false;
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				aside = !aside;
+				kwin.move(corner.x + at.x + (aside ? 1 : 0), corner.y + at.y);
+				return drags.over == window && drags.at == Rml::Vector2f(at.x, at.y);
+			}));
+	};
+	// Presses the mouse on the clip and drags it over the project window's lane.
+	const auto dragOut = [&]
+	{
+		const ui::Point from = middle(pool(), row);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				kwin.move(poolCorner.x + from.x, poolCorner.y + from.y);
+				return SDL_GetMouseFocus() == ui::SdlWindowSystem::sdlWindow(pool());
+			}));
+		kwin.press();
+		REQUIRE(app.waitUntil([] { return (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0; }));
+		clock->advance(1.0); // past the drag delay, as Automation::drag does
+		kwin.move(poolCorner.x + from.x + 10, poolCorner.y + from.y + 5);
+		dragOnto(app.main().id(), lane);
+	};
+	const auto added = [&app] { return app.call("project.get").at("audioEvents"); };
+	// The drag's end, and that it left the project with this many events.
+	const auto ends = [&](int drag, size_t count)
+	{
+		REQUIRE(app.waitUntil([&] { return drags.finished == drag; }));
+		REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+		CHECK(added().size() == count);
+	};
+	const auto drop = [&]
+	{
+		// KWin must know that the window takes the drag, or it drops it nowhere.
+		test::Kwin::settle(static_cast<wl_display*>(SDL_GetPointerProperty(
+			SDL_GetGlobalProperties(), SDL_PROP_GLOBAL_VIDEO_WAYLAND_WL_DISPLAY_POINTER, nullptr)));
+		kwin.release();
+	};
+
+	dragOut();
+	drop();
+	ends(1, 1);
+	const engine::Json event = added().at(0);
+	CHECK(event.at("clip") == clip);
+	CHECK(event.at("track") == track);
+	const double seconds = events.view().start + (80.0 / app.main().dpRatio() * events.view().scale);
+	CHECK_THAT(
+		event.at("position").get<double>() / 48000.0, Catch::Matchers::WithinAbs(seconds, 1.5 * events.view().scale));
+
+	// Back in its own window.
+	dragOut();
+	dragOnto(pool(), {400, 400});
+	drop();
+	ends(2, 1);
+
+	// On the desktop.
+	dragOut();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			kwin.move(desktop.x, desktop.y);
+			return drags.over == 0;
+		}));
+	drop();
+	ends(3, 1);
+
+	// Escape over the lane.
+	dragOut();
+	kwin.escape();
+	ends(4, 1);
+	kwin.release();
+
+	// None of them keeps the next drag from working.
+	dragOut();
+	drop();
+	ends(5, 2);
 }
