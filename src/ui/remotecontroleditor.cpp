@@ -129,6 +129,24 @@ namespace gnubase::ui
 				return true;
 			return tag == "input" && element.GetAttribute<Rml::String>("type", "text") != "checkbox";
 		}
+
+		// Whether the element is a field that the keys type text into, which Esc belongs to too. A drop-down list isn't
+		// one: the user chooses in it with the keys and ends Learn mode with Esc after that (p. 1086).
+		bool texting(const Rml::Element& element)
+		{
+			const Rml::String& tag = element.GetTagName();
+			if (tag == "textarea")
+				return true;
+			return tag == "input" && element.GetAttribute<Rml::String>("type", "text") != "checkbox";
+		}
+
+		// Whether the element is a drop-down list whose list of options is open, which the keys choose in and Esc
+		// closes.
+		bool listOpen(Rml::Element& element)
+		{
+			auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&element);
+			return list != nullptr && list->IsSelectBoxVisible();
+		}
 	}
 
 	RemoteControlEditorWindow::RemoteControlEditorWindow(
@@ -255,14 +273,22 @@ namespace gnubase::ui
 		if (target.value("type", std::string()) != "plugin" || target.value("slot", uint64_t{0}) != m_slot ||
 			!target.contains("parameter"))
 			return;
+		// A parameter that the plug-in's list here doesn't have, such as a hidden one that its own window moves or one
+		// that it reported after the editor read the list, isn't one that a layout may assign: the engine would refuse
+		// the whole Apply with it.
+		const Json& parameter = target.at("parameter");
+		const Json& listed = m_state.value("parameters", Json::array());
+		if (std::none_of(
+				listed.begin(), listed.end(), [&parameter](const Json& each) { return each.at("id") == parameter; }))
+			return;
 		Json* control = learned();
-		if (control == nullptr || control->at("parameter") == target.at("parameter"))
+		if (control == nullptr || control->at("parameter") == parameter)
 			return; // a drag touches its parameter many times
-		control->at("parameter") = target.at("parameter");
+		control->at("parameter") = parameter;
 		// A cell that has no label yet takes the parameter's name, which is how the factory layouts name their cells.
 		Json* shown = cell();
 		if (shown != nullptr && shown->at("label").at("long").get<std::string>().empty())
-			shown->at("label")["long"] = clipped(parameterName(target.at("parameter")), g_maxLabelLong);
+			shown->at("label")["long"] = clipped(parameterName(parameter), g_maxLabelLong);
 		++m_edits;
 		showCells();
 		showInspector();
@@ -410,6 +436,11 @@ namespace gnubase::ui
 		}
 		const Json& label = shown->at("label");
 		const Json& knob = shown->at("knob");
+		const Json& switches = shown->at("switches");
+		// The control that Learn mode edits is one of the cell that the inspector shows: a page turn, a page that went
+		// and a layout that another client saved leave the ones that the cell doesn't have behind, which would mark
+		// no control at all.
+		m_control = std::clamp(m_control, 0, static_cast<int>(switches.size()));
 		// Learn mode marks the control that it assigns to (p. 1086).
 		std::string rml = R"rml(<div id="remote-knob" class="remote-inspector-section)rml" +
 			std::string(m_learning && m_control == 0 ? " selected" : "") + R"rml(">)rml";
@@ -432,7 +463,6 @@ namespace gnubase::ui
 			"</div></div>";
 		rml +=
 			R"rml(<div class="remote-inspector-section"><div class="remote-inspector-head" data-i18n="remoteControlEditor.switches"></div><div id="remote-switches">)rml";
-		const Json& switches = shown->at("switches");
 		for (size_t index = 0; index < switches.size(); ++index)
 		{
 			const Json& each = switches.at(index);
@@ -650,10 +680,15 @@ namespace gnubase::ui
 		const size_t cells = shown != nullptr ? shown->at("cells").size() : 0;
 		if (Rml::Element* number = root->QuerySelector("#remote-cells-per-page"))
 		{
-			// A number that the editor sets here comes back as a change, which leaves the count as it is.
+			// The list sends a change for the number that the editor shows here, which is no choice of the user's: a
+			// page that turned or a layout whose pages have their own numbers would set them all to this one.
 			const std::string value = std::to_string(cells);
 			if (number->GetAttribute<Rml::String>("value", Rml::String()) != value)
+			{
+				m_filling = true;
 				number->SetAttribute("value", value);
+				m_filling = false;
+			}
 		}
 		std::string rml;
 		for (size_t index = 0; index < cells; ++index)
@@ -719,15 +754,17 @@ namespace gnubase::ui
 	void RemoteControlEditorWindow::setSwitches(int index, int which)
 	{
 		// The switches of a cell (p. 1083): a switch that the page doesn't have gives the cell the switches up to it,
-		// and one that it has takes it and the switches after it away. Every page of the layout takes it.
+		// and one that it has takes it and the switches after it away. A cell gains the switches that it has fewer of
+		// and only loses the ones after the switch that turns off: another page's cell may have more, with what they
+		// assign, as moving, copying and swapping cells makes them.
 		Json* layout = working();
 		const Json* shown = page();
 		if (layout == nullptr || shown == nullptr || index < 0 || which < 0 ||
 			which >= static_cast<int>(g_maxSwitches) || static_cast<size_t>(index) >= shown->at("cells").size())
 			return;
 		const size_t had = shown->at("cells").at(static_cast<size_t>(index)).at("switches").size();
-		const size_t wanted =
-			static_cast<size_t>(which) < had ? static_cast<size_t>(which) : static_cast<size_t>(which) + 1;
+		const bool gained = static_cast<size_t>(which) >= had;
+		const auto wanted = static_cast<size_t>(gained ? which + 1 : which);
 		bool changed = false;
 		for (Json& each : layout->at("pages"))
 		{
@@ -735,12 +772,20 @@ namespace gnubase::ui
 			if (static_cast<size_t>(index) >= cells.size())
 				continue;
 			Json& switches = cells.at(static_cast<size_t>(index)).at("switches");
-			if (switches.size() == wanted)
-				continue;
-			while (switches.size() > wanted)
-				switches.erase(switches.size() - 1);
-			while (switches.size() < wanted)
-				switches.push_back(emptySwitch());
+			if (gained)
+			{
+				if (switches.size() >= wanted)
+					continue; // a page whose cell has more keeps them, with what they assign
+				while (switches.size() < wanted)
+					switches.push_back(emptySwitch());
+			}
+			else
+			{
+				if (switches.size() <= wanted)
+					continue;
+				while (switches.size() > wanted)
+					switches.erase(switches.size() - 1);
+			}
 			changed = true;
 		}
 		if (!changed)
@@ -801,6 +846,7 @@ namespace gnubase::ui
 		const auto pages = static_cast<int>(layout->at("pages").size());
 		m_page = std::clamp(m_page + by, 0, std::max(pages - 1, 0));
 		m_cell = 0;
+		m_control = 0;
 		showCells();
 		showInspector();
 	}
@@ -813,8 +859,8 @@ namespace gnubase::ui
 		if (layout == nullptr || layout->at("pages").size() >= g_maxPages)
 			return;
 		Json& pages = layout->at("pages");
-		// A page has as many cells as the page shown, and each of them as many switches as the cell at its place:
-		// how many switches a cell has belongs to the layout's setup, which the editor can't set, so it keeps them.
+		// A page has as many cells as the page shown, and each of them as many switches as the cell at its place has,
+		// which the Cell Layout Configuration sets.
 		std::vector<size_t> switches;
 		if (!pages.empty())
 			for (const Json& each : pages.at(static_cast<size_t>(m_page)).at("cells"))
@@ -826,6 +872,7 @@ namespace gnubase::ui
 		++m_edits;
 		m_page = static_cast<int>(pages.size()) - 1;
 		m_cell = 0;
+		m_control = 0;
 		showCells();
 		showInspector();
 		showActions();
@@ -843,6 +890,7 @@ namespace gnubase::ui
 		++m_edits;
 		m_page = std::clamp(m_page, 0, static_cast<int>(pages.size()) - 1);
 		m_cell = 0;
+		m_control = 0;
 		showCells();
 		showInspector();
 		showActions();
@@ -877,8 +925,8 @@ namespace gnubase::ui
 		}
 		else if (unassigned(target))
 		{
-			// The cell that the dragged one came from keeps its switches, without parameters: how many a cell has
-			// belongs to the layout's setup, which the editor can't set.
+			// The cell that the dragged one came from keeps its switches, without parameters, as the Cell Layout
+			// Configuration sets them.
 			const size_t switches = source.at("switches").size();
 			target = source;
 			source = emptyCell(switches);
@@ -1111,6 +1159,7 @@ namespace gnubase::ui
 				++m_edits;
 				m_page = 0;
 				m_cell = 0;
+				m_control = 0;
 				showCells();
 				showInspector();
 				showActions();
@@ -1168,6 +1217,7 @@ namespace gnubase::ui
 				m_hardware = value;
 				m_page = 0;
 				m_cell = 0;
+				m_control = 0;
 				showCells();
 				showInspector();
 				return;
@@ -1176,7 +1226,9 @@ namespace gnubase::ui
 				return;
 			if (id == "remote-cells-per-page")
 			{
-				setCellCount(static_cast<int>(std::strtol(value.c_str(), nullptr, 10)));
+				// A change that showing the configuration sent isn't the user's: it leaves every page as it is.
+				if (!m_filling)
+					setCellCount(static_cast<int>(std::strtol(value.c_str(), nullptr, 10)));
 				return;
 			}
 			for (const Label& each : g_labels)
@@ -1254,17 +1306,22 @@ namespace gnubase::ui
 		{
 			// The cursor keys move the selection between the cells of the page, and Home and End go to its first and
 			// last cell. A key that a field of the inspector types belongs to it (p. 1086).
-			if (!loaded() || typing(*target))
+			if (!loaded())
 				return;
 			const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
-			// Esc ends Learn mode (p. 1085) and closes the Cell Layout Configuration (p. 1083).
-			if (key == Rml::Input::KI_ESCAPE && (m_learning || m_configuring))
+			// Esc ends Learn mode (p. 1085) and closes the Cell Layout Configuration (p. 1083), also while a drop-down
+			// list that the user chose in has the focus, which is how a parameter and the number of cells are chosen. A
+			// text field keeps it, and so does a list that is open, which the keys choose in.
+			if (key == Rml::Input::KI_ESCAPE && (m_learning || m_configuring) && !texting(*target) &&
+				!listOpen(*target))
 			{
 				setLearning(false);
 				setConfiguring(false);
 				event.StopPropagation();
 				return;
 			}
+			if (typing(*target))
+				return;
 			// Delete and Backspace clear the assignment of the control that Learn mode edits (pp. 1085-1086).
 			if (m_learning && (key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK))
 			{

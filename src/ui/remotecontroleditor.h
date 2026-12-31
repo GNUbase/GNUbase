@@ -27,8 +27,6 @@ namespace gnubase::ui
 	class StringTable;
 
 	// The window that a plug-in panel's Remote Control Editor entry opens. It shows the editor of resources/ui/
-	// remote-control-editor.rml: the plug-in's name and the layout selection (#remote-layouts), Get Default Factory
-	// The window that a plug-in panel's Remote Control Editor entry opens. It shows the editor of resources/ui/
 	// remote-control-editor.rml: the plug-in's name and the layout selection (#remote-layouts), Set up Cell Layout
 	// (#remote-cell-layout), Get Default Factory Layout (#remote-factory), Remove All Assignments (#remote-remove),
 	// Activate/Deactivate Learn Mode (#remote-learn), Activate/Deactivate Assignment Inspection View (#remote-inspect)
@@ -48,17 +46,18 @@ namespace gnubase::ui
 	// with Ctrl, also to another page, which the page buttons turn while the drag goes on, and a double-click on a
 	// cell selects it and gives the keys to the list of the plug-in's parameters of its knob. Learn mode assigns the
 	// parameter that the plug-in panel touches to the control that the inspector marks, Shift and the cursor keys step
-	// between the controls of the cell, Delete clears the assignment of the one it marks and Esc ends the mode. The
-	// Cell Layout Configuration sets how many cells every page of the layout has and how many switches each cell of a
-	// page has; Esc closes it too, and the Assignment Inspection View sends it away. The window edits a copy of the
-	// plug-in's layouts, which Apply Current Layout saves with remoteControlEditor.set: the factory layouts are what it
-	// shows until the plug-in has saved ones, and Get Default Factory Layout puts them back in the copy. A parameter
-	// that the plug-in doesn't have now, such as a hidden one or one of a plug-in that isn't loaded, keeps its
-	// assignment as an option of its own, Not Available; a refused Apply keeps the copy and its changes, and its
-	// message stays in the status bar until the user acts on the window again, while a refused read leaves nothing to
-	// show. A remoteControlEditor.changed of another client that the window hasn't edited follows. Use it on the UI
-	// thread; the binding, the strings, the help and the document must outlive it, and it shows nothing more once the
-	// document goes.
+	// between the controls of the cell, Delete clears the assignment of the one it marks and Esc ends the mode, also
+	// after a parameter that the user chose from a list. The Cell Layout Configuration sets how many cells every page
+	// of the layout has and how many switches each cell of a page has, a cell gaining the switches that it has fewer of
+	// and losing the ones after the switch that turns off; Esc closes it too, also after the number of cells, and the
+	// Assignment Inspection View sends it away. The window edits a copy of the plug-in's layouts, which Apply Current
+	// Layout saves with remoteControlEditor.set: the factory layouts are what it shows until the plug-in has saved
+	// ones, and Get Default Factory Layout puts them back in the copy. A parameter that the plug-in doesn't have now,
+	// such as a hidden one or one of a plug-in that isn't loaded, keeps its assignment as an option of its own, Not
+	// Available; a refused Apply keeps the copy and its changes, and its message stays in the status bar until the user
+	// acts on the window again, while a refused read leaves nothing to show. A remoteControlEditor.changed of another
+	// client that the window hasn't edited follows. Use it on the UI thread; the binding, the strings, the help and the
+	// document must outlive it, and it shows nothing more once the document goes.
 	class RemoteControlEditorWindow final : private Rml::EventListener
 	{
 	public:
@@ -125,8 +124,8 @@ namespace gnubase::ui
 		int rowLength();
 		// A cell of the layout that assigns no parameter to its knob or to any of its switches.
 		static bool unassigned(const engine::Json& cell);
-		// A cell that assigns no parameter, with as many switches as a cell of the layout has: how many a cell has is
-		// the layout's setup, which the editor can't set, so it keeps it.
+		// A cell that assigns no parameter, with as many switches as the cell that it takes the place of has, which
+		// the Cell Layout Configuration sets.
 		static engine::Json emptyCell(size_t switches = 0);
 		// A switch that assigns no parameter, as the cells that the Cell Layout Configuration gives switches to have.
 		static engine::Json emptySwitch();
@@ -170,6 +169,7 @@ namespace gnubase::ui
 		bool m_learning = false;    // Learn mode is on
 		bool m_inspecting = false;  // the Assignment Inspection View shows every page instead of one
 		bool m_configuring = false; // the Cell Layout Configuration shows
+		bool m_filling = false;     // while showing the configuration sets its list, whose change isn't the user's
 		int m_control = 0;          // the control that Learn mode edits: 0 the knob, n the nth switch of the cell
 		Subscription m_changed;
 		Subscription m_touched; // automation.touched, for Learn mode

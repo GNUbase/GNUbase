@@ -54,8 +54,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   and the cursor keys step through the controls of the cell (the knob, then each switch; Left and Up one back, Right
   and Down one on, stopping at the knob and at the last switch). A cell whose long label is empty takes the
   parameter's name, as the factory layouts name their cells. Delete and Backspace clear the assignment of the control
-  that the mode marks, a click on another cell selects it with its knob, and Esc ends the mode. What the mode assigns
-  is a change like any other, which Apply Current Layout saves.
+  that the mode marks, a click on another cell selects it with its knob, and Esc ends the mode, also while a list of
+  parameters that the user chose from still has the focus. A parameter that the plug-in's list doesn't have, such as a
+  hidden one that the plug-in's own window moves, leaves the cell as it is: the engine would refuse an Apply that named
+  it. What the mode assigns is a change like any other, which Apply Current Layout saves.
 - **The Assignment Inspection View** (p. 1084). Activate/Deactivate Assignment Inspection View replaces the page that
   the editor shows with `#remote-inspection`, which shows the assignment of every cell of the layout: a
   `.remote-inspected-page` per page, with the page's number and a `.remote-inspected-cell` per cell that holds its long
@@ -70,12 +72,16 @@ the window `src/ui/remotecontroleditor.cpp`.
   its index and the cell's long label (or its number, `remoteControlEditor.cell`), and below each of them a
   `.remote-config-switch` per switch that a cell of the hardware has (8), turned on with `.checked` while the cell has
   that switch. The drop-down list `#remote-cells-per-page` sets how many cells a page has: a page that has more gives
-  its last cells up, with what they assign, and a page that has fewer gets cells that assign no parameter; every page
-  of the layout takes the number, as the manual sets it for the layout's pages rather than for one of them. A switch
-  that a cell doesn't have gives the cell of every page the switches up to it, which assign no parameter and play as
-  Momentary, and one that the cell has takes it and the switches after it away, with what they assign. Both are changes
-  like any other, which Apply Current Layout saves, and the panel shows the cells of the page that the editor shows,
-  where another page of the same layout may have other switches for the same cell.
+  its last cells up, with what they assign, and a page that has fewer gets cells that assign no parameter. A number
+  that the user chooses sets every page of the layout, as the manual sets it for the layout's pages rather than for one
+  of them, while the number that showing the panel puts in the list, of the page that the editor shows, changes
+  nothing. A switch that a cell doesn't have adds the switches up to it to the cells that have fewer, which assign no
+  parameter and play as Momentary, and one that the cell has takes it and the switches after it away, with what they
+  assign. A page whose cell has more switches keeps them, and what they assign, when one turns a switch on elsewhere:
+  moving, copying and swapping cells takes their switches along, so the pages of a layout may have their own numbers.
+  Both are changes like any other, which Apply Current Layout saves, and the panel shows the cells of the page that the
+  editor shows, where another page of the same layout may have other switches for the same cell. Esc closes the panel,
+  also while its list of numbers has the focus after a choice.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
@@ -149,14 +155,17 @@ the window `src/ui/remotecontroleditor.cpp`.
   outside the window ending the drag, and the switches that a cell keeps when a move leaves it and that a page that the
   editor adds gives its cells.
   Learn mode: the parameter that the plug-in panel touches going into the cell that is selected, which the inspector
-  marks, with the parameter's name as the cell's long label and the short one empty, saved by Apply; Shift and the
-  cursor keys stepping through a cell's knob and its switches, which stop at its ends; Delete clearing the assignment of
-  the control that the mode marks, and Esc ending the mode. The Cell Layout Configuration: Set up Cell Layout opening it
-  with the cells and switches of the page that the editor shows, the number of cells taking the last cells of every page
+  marks, with the parameter's name as the cell's long label and the short one empty, saved by Apply; a parameter that
+  the plug-in's list doesn't have, which leaves the cell as it is; Shift and the cursor keys stepping through a cell's
+  knob and its switches, which stop at its ends; Delete clearing the assignment of the control that the mode marks, and
+  Esc ending the mode, also after a parameter that a list chose. The Cell Layout Configuration: Set up Cell Layout
+  opening it with the cells and switches of the page that the editor shows, a saved layout's pages of eight and two
+  cells keeping their numbers while it shows and the pages turn, the number of cells taking the last cells of every page
   away with their parameters and giving a page that has fewer cells that assign no parameter, Apply saving the cells of
   every page, the Assignment Inspection View sending the configuration away and disabling its button, and Esc and the
-  button closing it; the switches of a cell turned off and on, which the inspector edits, and Apply saving the switches
-  of every page's cell; a double-click on a cell giving the keys to its knob's list of parameters, which picks one and
+  button closing it, also after the number that its list chose; the switches of a cell turned off and on, which the
+  inspector edits, a page whose cell has more keeping them with what they assign, and Apply saving the switches of
+  every page's cell; a double-click on a cell giving the keys to its knob's list of parameters, which picks one and
   Apply saves it. The Assignment Inspection View: every page of a five-page factory layout with its cells' labels and
   parameters, the page's own cells hidden and the page buttons off, a saved layout's switches, and Learn mode and the
   view turning each other off.
