@@ -1037,7 +1037,7 @@ namespace gnubase::engine::midi
 				"path into the pictures' folder beside the user settings, under the name that its bytes have, and "
 				"returns file, that name, which the panel's bitmap takes, and name, the file's own name, which its "
 				"bitmapName takes. The same picture is kept once, and no picture overwrites another. A file that "
-				"GNUbase doesn't read as a picture, that is larger than 4 MiB or whose side is beyond 8192 pixels is "
+				"Kuhbeat doesn't read as a picture, that is larger than 4 MiB or whose side is beyond 8192 pixels is "
 				"refused, and nothing is copied.",
 				pathSchema, pictureResult, false},
 			[&engine](CommandContext& context)
