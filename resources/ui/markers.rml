@@ -31,6 +31,12 @@
 		#toolbar button, #marker-track
 		{
 			margin-right: 4dp;
+			white-space: nowrap;
+		}
+
+		#toolbar button
+		{
+			flex-shrink: 0;
 		}
 
 		#marker-track

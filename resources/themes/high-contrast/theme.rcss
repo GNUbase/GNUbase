@@ -110,10 +110,9 @@
 		font-size: 15dp;
 		font-weight: 600;
 	}
-	.page .section
+	dialog .section, .page .section, .bus-heading, .map-heading, .rule-heading, .group-name
 	{
 		font-weight: 600;
-		color: #ffff00;
 	}
 	.page .field
 	{

@@ -716,7 +716,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Dialogs' pages (#3365): the page's title in the titles' size, its sections' names bold, a quiet line between its
         # rows
         (".page-title", {"font-size": f"{sizes['title']}dp", "font-weight": "600"}),
-        (".page .section", {"font-weight": "600", "color": c["accent"]}),
+        ("dialog .section, .page .section, .bus-heading, .map-heading, .rule-heading, .group-name", {"font-weight": "600"}),
         (".page .field", {"border-bottom-width": f"{widths['hairline']}px",
                           "border-bottom-color": mix(c["surface"], c["border"], .45)}),
         # Menus and lists, the drop-down list's too

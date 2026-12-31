@@ -467,7 +467,8 @@ menu input.mixer-find-search
 {
 	width: 14dp;
 	min-width: 0;
-	padding: 0;
+	padding-left: 0;
+	padding-right: 0;
 }
 
 .mixer-inserts .insert .insert-edit
@@ -945,7 +946,7 @@ menu input.mixer-find-search
 
 .channel-settings .mixer-section, .channel-settings .mixer-picture, .channel-settings .mixer-notes
 {
-	width: 188dp;
+	width: 180dp;
 	margin: 0 4dp 4dp 0;
 	box-sizing: border-box;
 }
@@ -958,7 +959,7 @@ menu input.mixer-find-search
 /* The Inserts section is a little narrower, so that it and the other sections still fit beside the fader. */
 .channel-settings .mixer-inserts
 {
-	width: 128dp;
+	width: 120dp;
 }
 
 .channel-settings .mixer-fader
