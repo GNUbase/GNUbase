@@ -280,28 +280,19 @@ namespace
 			detector.feed(performance.audio.data() + at, std::min(block, performance.audio.size() - at));
 		return detector.finish();
 	}
-}
 
-// The middle of the gaps of a level of beats, seconds.
-double gapOf(const std::vector<double>& beats)
-{
-	std::vector<double> gaps;
-	for (size_t i = 0; i + 1 < beats.size(); ++i)
-		gaps.push_back(beats[i + 1] - beats[i]);
-	if (gaps.empty())
-		return 0.0;
-	std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
-	return gaps[gaps.size() / 2];
-}
-
-// How loud the sound nearest to a time is, 0 for none.
-double weightNear(const std::vector<engine::analysis::Pulse>& pulses, double at)
-{
-	double weight = 0.0;
-	for (const engine::analysis::Pulse& pulse : pulses)
-		if (std::abs(pulse.time - at) <= 0.05)
-			weight = std::max(weight, pulse.weight);
-	return weight;
+	// The middle of the gaps of a level of beats, seconds.
+	double gapOf(const std::vector<double>& beats)
+	{
+		std::vector<double> gaps;
+		gaps.reserve(beats.size());
+		for (size_t i = 0; i + 1 < beats.size(); ++i)
+			gaps.push_back(beats[i + 1] - beats[i]);
+		if (gaps.empty())
+			return 0.0;
+		std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
+		return gaps[gaps.size() / 2];
+	}
 }
 
 TEST_CASE("tempo detection beats its first algorithm on hard material", "[unit][slow]")
@@ -416,6 +407,7 @@ TEST_CASE("the level of the beats stays where the beats kept put it", "[unit]")
 	using engine::analysis::Pulse;
 	// Eighths of which every other one is louder, at 200 BPM: the level an ear hears is for the listener to say.
 	std::vector<Pulse> pulses;
+	pulses.reserve(80);
 	for (int i = 0; i < 80; ++i)
 		pulses.push_back({0.5 + (i * 0.3), i % 2 == 0 ? 1.0 : 0.45});
 	// The first two beats kept a quarter apart say the beats are the louder eighths: the detection goes on at them.
