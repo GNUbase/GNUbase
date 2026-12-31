@@ -943,7 +943,7 @@ TEST_CASE("the surface editor's surface keeps its history and learn when the scr
 				++*runs;
 		});
 	const gnubase::scripting::ControllerScripts scripts(*device.engine);
-	const auto initialDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto initialDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 	while (*runs < 2 && std::chrono::steady_clock::now() < initialDeadline)
 		client.wait(std::chrono::milliseconds(10));
 	REQUIRE(*runs >= 2);
@@ -967,7 +967,7 @@ TEST_CASE("the surface editor's surface keeps its history and learn when the scr
 	run(client, "controllerSurface.learn", {{"surface", "Acme/History"}, {"control", "Knob"}});
 	runs->store(0);
 	run(client, "controllerSurface.reload");
-	const auto reloadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto reloadDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 	while (*runs < 2 && std::chrono::steady_clock::now() < reloadDeadline)
 		client.wait(std::chrono::milliseconds(10));
 	REQUIRE(*runs >= 2);
@@ -1003,7 +1003,7 @@ TEST_CASE("a reload does not overwrite a surface edited since the scripts began 
 				ready->store(true);
 		});
 	const gnubase::scripting::ControllerScripts scripts(*device.engine);
-	const auto initialDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto initialDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 	while (*runs < 2 && std::chrono::steady_clock::now() < initialDeadline)
 		client.wait(std::chrono::milliseconds(10));
 	REQUIRE(*runs >= 2);
@@ -1014,7 +1014,7 @@ TEST_CASE("a reload does not overwrite a surface edited since the scripts began 
 		   "gnubase.controllerSurface.define{vendor = \"Acme\", model = \"Race\", controls = {}}\n";
 	runs->store(0);
 	run(client, "controllerSurface.reload");
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 	while (!ready->load() && std::chrono::steady_clock::now() < deadline)
 		client.wait(std::chrono::milliseconds(10));
 	REQUIRE(ready->load());
@@ -1024,7 +1024,7 @@ TEST_CASE("a reload does not overwrite a surface edited since the scripts began 
 	knob["y"] = 4.0;
 	run(client, "controllerSurface.addControl", {{"surface", "Acme/Race"}, {"control", knob}});
 	device.engine->broadcast("test.continue");
-	const auto finishDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto finishDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 	while (*runs < 2 && std::chrono::steady_clock::now() < finishDeadline)
 		client.wait(std::chrono::milliseconds(10));
 	REQUIRE(*runs >= 2);
