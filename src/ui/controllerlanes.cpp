@@ -11,6 +11,7 @@
 #include "platform/log.h"
 #include "ui/keyeditor.h"
 #include "ui/localization.h"
+#include "ui/presetdialog.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/wheel.h"
@@ -2112,12 +2113,7 @@ namespace gnubase::ui
 		if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
 		{
 			m_organized = m_presets;
-			std::string rows;
-			for (size_t i = 0; i < m_organized.size(); ++i)
-				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].value("name", std::string())) + R"("/><button>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
-			list->SetInnerRML(rows);
+			list->SetInnerRML(presetdialog::rows(m_organized, m_strings.text("common.delete")));
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
@@ -2214,9 +2210,8 @@ namespace gnubase::ui
 					continue;
 				Json preset = m_organized[static_cast<size_t>(index)];
 				oldNames.push_back(preset.value("name", std::string()));
-				if (auto* name = dynamic_cast<Rml::ElementFormControl*>(row->QuerySelector("input"));
-					name != nullptr && !name->GetValue().empty())
-					preset["name"] = name->GetValue();
+				if (const std::string text = presetdialog::valueOf(row->QuerySelector("input")); !text.empty())
+					preset["name"] = text;
 				presets.push_back(std::move(preset));
 			}
 			// Names stay unique, as the setup menu finds presets by name: a row renamed to a name another kept
