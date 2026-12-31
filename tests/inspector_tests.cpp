@@ -1770,6 +1770,13 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	const size_t windowsBefore = window.app.shell().windows().size();
 	window.app.ui().click(std::nullopt, {view, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
 	REQUIRE(window.app.waitUntil([&] { return window.app.shell().windows().size() == windowsBefore + 1; }));
+	// A double click on a speaker button doesn't open the panner's window: two clicks there solo it and take the
+	// solo back, without the window.
+	const size_t windowsAfter = window.app.shell().windows().size();
+	window.app.ui().click(
+		std::nullopt, {view + " .panner-speaker[speaker=C]", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.app.shell().windows().size() == windowsAfter);
 	// Without the surround panner, on a MIDI track, the section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	window.list.select({midi});

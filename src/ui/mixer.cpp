@@ -5818,8 +5818,10 @@ namespace gnubase::ui
 					if (m_actions.choosePicture)
 						m_actions.choosePicture(*target, channel->track);
 			}
-			// A double click on a strip's panner miniature opens the panner's window (p. 815), also on a send's.
-			else if (const Rml::Element* view = pannerViewAt(*target); view != nullptr)
+			// A double click on a strip's panner miniature opens the panner's window (p. 815), also on a send's,
+			// not on a speaker button: two clicks there solo, mute or disable the speaker instead (p. 829).
+			else if (const Rml::Element* view = pannerViewAt(*target);
+				view != nullptr && !target->HasAttribute("speaker"))
 			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
 				{

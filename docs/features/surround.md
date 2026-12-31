@@ -167,25 +167,26 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
   settings window's miniatures have no speaker buttons (p. 821); the inspector's miniature does. A double click on a
-  miniature opens the panner's window (p. 815): `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window,
-  with the top and rear views and the movement restriction, overview, extended display, orbit, counter shot and radius
-  controls, a knob for the pan and each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click
-  resets in one undo step (p. 816), and Bypass Effect (p. 821). The knobs without effect are disabled from the channel's
-  format and its destination: Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence
-  without top speakers, LFE Level without LFE, Source Size on a speaker destination, and Center Distribution, the
-  divergences and LFE Level in Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence
-  along with the rear view (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and
-  the knobs when the project was read or changed or the channel's output changes, and follows the automation's pan and
-  surround values as the mixer's miniatures do.
+  miniature opens the panner's window (p. 815), but not on a speaker button, where two clicks solo, mute or disable the
+  speaker: `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window, with the top and rear views and the
+  movement restriction, overview, extended display, orbit, counter shot and radius controls, a knob for the pan and
+  each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click resets in one undo step (p. 816),
+  and Bypass Effect (p. 821). The knobs without effect are disabled from the channel's format and its destination:
+  Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence without top speakers, LFE Level
+  without LFE, Source Size on a speaker destination, and Center Distribution, the divergences and LFE Level in
+  Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence along with the rear view
+  (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and the knobs when the project
+  was read or changed or the channel's output changes, and follows the automation's pan and surround values as the
+  mixer's miniatures do.
 - **Send panners** (pp. 556, 831). A send or cue send whose destination gives it the surround panner has a miniature of
   the room from the top in its row (`panner.send-panner-view`): the send's in the Sends section while Panning is on, the
   cue send's in the Cue Sends section. `Mixer::showSendPanners` makes it when the destination calls for it and removes
   it again, so that other sends cost nothing. The pan knob beside it stays; the balance and combined controls go, as
   they have no effect there. It drags as the strip's miniature does, in one undo step, and sends `pan` and `surround` in
-  `channel.set`'s `sends` or `cueSends`. A double click opens the panner's window for the send (`ui::PannerSource`),
-  which names the track and the send over the views and has everything but Bypass, a channel's own, and the Object Mode.
-  While the send's panner is linked to the channel's, the miniature and the window show the channel's position, also as
-  its automation plays, and can't be changed.
+  `channel.set`'s `sends` or `cueSends`. A double click on it, not on a speaker button, opens the panner's window for
+  the send (`ui::PannerSource`), which names the track and the send over the views and has everything but Bypass, a
+  channel's own, and the Object Mode. While the send's panner is linked to the channel's, the miniature and the window
+  show the channel's position, also as its automation plays, and can't be changed.
 - **Joystick** (p. 831, [joystick.md](joystick.md)). While its trigger is held, a connected joystick moves the channel
   that was focused when the trigger was pressed: its surround panner's left-right pan and rear-front pan through
   `joystick.input`, one undo step per trigger press, and the focus changing meanwhile keeps it on that channel; the

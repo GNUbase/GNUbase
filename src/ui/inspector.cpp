@@ -3922,8 +3922,9 @@ namespace gnubase::ui
 				}
 			break;
 		case Rml::EventId::Dblclick:
-			// A double click on the panner miniature opens the panner's window (p. 815).
-			if (pannerViewAt(*target) != nullptr)
+			// A double click on the panner miniature opens the panner's window (p. 815), not on a speaker button:
+			// two clicks there solo, mute or disable the speaker instead (p. 829).
+			if (pannerViewAt(*target) != nullptr && !target->HasAttribute("speaker"))
 				if (m_channel.is_object() && m_openPanner)
 					m_openPanner(m_channel.at("id").get<uint64_t>());
 			// A time signature event's pattern opens the Click Pattern Editor on its own pattern (pp. 183, 321).
