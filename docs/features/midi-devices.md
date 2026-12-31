@@ -171,6 +171,14 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   every panel changed in the window, with the current one, in one `midiDevice.set`, which refuses what isn't valid (the
   window shows why and changes nothing); the panel window follows the change. Numbers that aren't whole are refused
   before the call. The window works on copies until Apply, and doesn't follow other changes to the setting.
+  Test Template makes the panel live in the edit area (MIDI Devices pp. 12, 18, 22): its controls become widgets at the
+  values that the views of the panel have (`midiDevice.panelValues`), each sending its value with
+  `midiDevice.sendControl` on its panel's channel to the device's output when it moves, a switch its `min` or its `max`,
+  and a subpanel shows the objects of the panel that it embeds as the node that it names sees it (pp. 19–20), its own
+  values and channel in that view. The panel says so when the device has no output. While it is live, objects can't be
+  edited: the edit area takes no selection, no drag, no resize, no marquee and no key commands, and Add Control, Remove,
+  To Front and To Background are disabled. Test Template off brings the objects back as they were, with the values the
+  device kept, so that a move in it can be stored as a snapshot (pp. 21–22).
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
   list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
@@ -241,10 +249,9 @@ and undo.
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): Depth Focus, the red rectangle around the level that is
   edited, which needs the edit area to show the objects of the panels that subpanels embed first (MIDI Devices pp. 12,
   20); importing bitmaps as backgrounds (p. 12); and the MIDI Device Automation track that Write Automation writes from
-  the panel, which waits for the automation write modes; Test Template (p. 12), which makes a panel live in the Edit
-  Panel window's edit area; and a snapshot's values for the controls of a shared panel in each node's view, which it
-  keeps and recalls as the panel's own node shows them, and which the panel window holds for every view that an event
-  can name, also of a panel that it doesn't show, so that a recall leaves the snapshot chosen.
+  the panel, which waits for the automation write modes; and a snapshot's values for the controls of a shared panel in
+  each node's view, which it keeps and recalls as the panel's own node shows them, and which the panel window holds for
+  every view that an event can name, also of a panel that it doesn't show, so that a recall leaves the snapshot chosen.
 
 ## Checks
 
@@ -355,7 +362,11 @@ and undo.
   snapped to the raster with Use Raster on, resizes them with their corner handles, aligns and spaces them evenly from
   the context menu, sends them to front or background, cuts, copies, pastes and deletes them, and Apply writes all of
   it, the panel's size and its backgrounds' colors included, refusing a number that isn't whole; the device panel's
-  window follows with the objects at their places.
+  window follows with the objects at their places. Test Template makes the panel live: its controls are widgets at
+  the values the device has, at their places, a control that moves sends on the panel's channel to the device's
+  output, a drag on it moves its value and not the object, the toolbar's tools that change objects are disabled, the
+  panel says so when the device has no output and sends nothing, Test Template off brings the objects back, and a
+  subpanel of a shared node shows each of its views' values and sends in them.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
   panel's channel, nothing without an output, the values the panel keeps, refusing values outside the range, a switch's
   values between its two, and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left
