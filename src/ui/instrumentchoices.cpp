@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/instrumentchoices.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "ui/collectionmenu.h"
 #include "ui/stringtable.h"
 
@@ -15,13 +16,6 @@ namespace gnubase::ui
 	{
 		constexpr const char* g_builtin = "builtin:";
 		constexpr const char* g_external = "externalInstrument:";
-
-		// The name of an external instrument, as channel.set takes it without the prefix.
-		std::string withoutExternal(const std::string& id)
-		{
-			const std::string prefix = g_external;
-			return id.rfind(prefix, 0) == 0 ? id.substr(prefix.size()) : id;
-		}
 
 		const Json* find(const std::map<std::string, Json>& all, const std::string& id)
 		{
@@ -154,8 +148,9 @@ namespace gnubase::ui
 			const Json* known = find(m_processors, loaded);
 			if (known == nullptr)
 				known = find(m_plugins, loaded);
-			options.emplace_back(
-				loaded, known != nullptr ? known->at("name").get<std::string>() : withoutExternal(loaded));
+			options.emplace_back(loaded,
+				known != nullptr ? known->at("name").get<std::string>()
+								 : engine::externalInstrumentName(loaded).value_or(loaded));
 		}
 		return options;
 	}
