@@ -62,6 +62,9 @@ namespace gnubase::app
 			"headTracking", [this] { return m_headTrackingWindow; },
 			opener([this] { return m_shell.find(m_headTrackingWindow) != nullptr; }, [this] { toggleHeadTracking(); }));
 		m_docking.addWindow(
+			"performanceMonitor", [this] { return m_performanceMonitorWindow; },
+			opener([this] { return performanceMonitor() != nullptr; }, [this] { togglePerformanceMonitor(); }));
+		m_docking.addWindow(
 			"videoPlayer", [this] { return m_videoPlayerWindow; },
 			opener([this] { return videoPlayer() != nullptr; }, [this] { toggleVideoPlayer(); }));
 		m_docking.addWindow(

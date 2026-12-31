@@ -2521,6 +2521,43 @@
 	{
 		color: #ff5270;
 	}
+	.performance-graph
+	{
+		background-color: #090b18;
+		border: 1dp #303754;
+	}
+	.performance-graph curve.load
+	{
+		stroke-color: #e12ad8;
+		stroke-width: 2dp;
+	}
+	.performance-graph curve.peak
+	{
+		stroke-color: #10dff2;
+		stroke-width: 1dp;
+	}
+	.performance-graph event-lanes.dropouts
+	{
+		color: #ff5270;
+		stroke-color: transparent;
+	}
+	.performance-number.load
+	{
+		color: #e12ad8;
+	}
+	.performance-number.peak
+	{
+		color: #10dff2;
+	}
+	.performance-label, .performance-plugin .track, .performance-scale
+	{
+		color: #aeb7d0;
+	}
+	.performance-monitor button.overload
+	{
+		color: #ff5270;
+		border-color: #ff5270;
+	}
 	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #aeb7d0;

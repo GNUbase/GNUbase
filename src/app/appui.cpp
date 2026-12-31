@@ -18,6 +18,7 @@
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/pannerview.h"
+#include "ui/performancemonitor.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -1300,6 +1301,8 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_performanceMonitor && m_shell.find(m_performanceMonitorWindow) == nullptr)
+					m_performanceMonitor.reset(); // it asks the engine only while its window is open
 				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
 				{
 					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
@@ -1484,6 +1487,12 @@ namespace gnubase::app
 			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{ m_shell.post([this] { toggleHeadTracking(); }); }});
+		m_keys.add({"window.performanceMonitor",
+			"Opens or closes the audio performance monitor (reference manual p. 1589), which shows the processing load "
+			"over time with its dropouts, the measurement's numbers, the audio device's block size and latencies, and "
+			"the load of each plug-in. audio.resetPerformance starts a new measurement.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { togglePerformanceMonitor(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -4509,6 +4518,25 @@ namespace gnubase::app
 				"head-tracking.rml")
 				.Show();
 		m_docking.saveWindows();
+	}
+
+	ui::PerformanceMonitor* AppUi::togglePerformanceMonitor()
+	{
+		const bool open = performanceMonitor() != nullptr;
+		m_performanceMonitor.reset();
+		if (open)
+		{
+			m_shell.close(m_performanceMonitorWindow);
+		}
+		else
+		{
+			Rml::ElementDocument& document = openWindow(m_performanceMonitorWindow, "performanceMonitor",
+				m_strings.text("performanceMonitor.title"), {460, 560}, "performance-monitor.rml");
+			m_performanceMonitor = std::make_unique<ui::PerformanceMonitor>(m_binding, m_strings, document);
+			document.Show();
+		}
+		m_docking.saveWindows();
+		return m_performanceMonitor.get();
 	}
 
 	Rml::ElementDocument& AppUi::openWindow(

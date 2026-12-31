@@ -1612,6 +1612,17 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector .midi-divider.at .midi-divider-line", {"background-color": c["accent"]}),
         # The pool's message line (docs/features/pool.md): why a pool command failed stands out
         (".pool-message.error", {"color": c["danger"]}),
+        # The audio performance monitor (docs/features/performance.md): the graph's lines with their numbers in the same
+        # color, its dropouts, and the indicators that something dropped out
+        (".performance-graph", {"background-color": c["background"],
+                                "border": f"{widths['hairline']}dp {c['border']}"}),
+        (".performance-graph curve.load", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
+        (".performance-graph curve.peak", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
+        (".performance-graph event-lanes.dropouts", {"color": c["danger"], "stroke-color": "transparent"}),
+        (".performance-number.load", {"color": c["accent2"]}),
+        (".performance-number.peak", {"color": c["accent"]}),
+        (".performance-label, .performance-plugin .track, .performance-scale", {"color": c["textMuted"]}),
+        (".performance-monitor button.overload", {"color": c["danger"], "border-color": c["danger"]}),
         # The media rack (docs/features/media-rack.md): lengths, tempos, vendors and column values dimmed, the columns'
         # titles with them, folders that the library scans in the accent color, and errors
         (".media-list span.detail, .media-list span.col, .media-columns", {"color": c["textMuted"]}),

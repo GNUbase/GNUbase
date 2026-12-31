@@ -159,6 +159,8 @@ add_library(gnubase-ui STATIC
 	patterneditor.h
 	pluginproblems.cpp
 	pluginproblems.h
+	performancemonitor.cpp
+	performancemonitor.h
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp
