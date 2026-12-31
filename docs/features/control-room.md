@@ -172,6 +172,28 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   goes to the other selected channels, as `panBypass` does. It is document state: it undoes with its channel and
   saves with the project.
 
+- **Control Room panel** (pp. 520, 524–528). The control room in the right zone of the project window and of the
+  mixer windows (`src/ui/controlroompanel.h`, `resources/styles/control-room-panel.rcss`): the UI command
+  `window.controlRoomPanel` shows it as the project window's right-zone tab with the zone, and a mixer window has it
+  there too, since its right zone has it as its only tab (p. 520, [mixer-window.md](mixer-window.md)):
+  `window.rightZone` (Mod+Alt+R), Set up Window Layout's Right Zone or, in a mixer, the toolbar's Show/Hide Right Zone
+  shows and hides that zone. Its root names the feature's help text (`help.dialog.controlRoom`) and page. A section per
+  channel that plays something, the control room channel first, with its controls named as the window's, by `room-type`,
+  `room-number` and `room-field`, so that a test finds them the same way: On, Dim, Listen and Click, its source with its
+  signal indicator, lit from `controlRoom.meters`, its level, the monitor it plays on when the control room has
+  monitors, and its signal meter, which shows its loudest channel. A Channels section displays the speakers of the main
+  mix (p. 524, `[speaker=L]` and so on, from the bus that is the main mix, followed as busses change) with the section's
+  solo switches, off for the speakers the main mix lacks, as in the window. Then the phones, with their On, Listen and
+  Click, their source and their level, and a section per cue mix of the project, which takes the Talkback and the
+  metronome's Click where the other channels listen and click (p. 524), with its source and its level. The switches,
+  sources and levels send `controlRoom.set` or `controlRoom.setChannel`, a level's steps without saving them and its
+  last one saving them when the drag ends (p. 527); a refused change shows its message at the panel's bottom. The panel
+  shows every `controlRoom.changed`, which carries the whole control room, so what another client changes shows there
+  too, and reads the project, for the cue mixes and the main mix's speakers, only as they come and go, through the
+  project reads the views share. The lists it writes send their Change as it writes them, while it shows the markup
+  (`SetInnerRML` for an option marked selected, else `SetValue`), so none follows the markup, and a value the control
+  room has isn't a change; only a list whose value matches none of its options reports its first option in the next
+  update. Disabled, its sections make way for Enable Control Room, which enables it.
 - **Functions menu** (p. 462). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per cue
   mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or its click's pan in
   the cue value dialog (`controlRoom.setChannel` `level` or `clickPan`, the only pan p. 524 gives a cue channel).
@@ -198,10 +220,12 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), the Control Room in
-the right zones of the mixer and the project window (p. 520), recording an external input or the talkback as a track's
-input (p. 522), cue send automation, the LFE low-pass filter and Lt/Rt encoding of a downmix preset (p. 835), and the
-display of the speakers (p. 524).
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), recording an
+external input or the talkback as a track's input (p. 522), cue send automation, and the LFE low-pass filter and Lt/Rt
+encoding of a downmix preset (p. 835). Of the Control Room panel (pp. 520, 524–528), the window does more of: Use
+Reference Level, the monitor's downmix preset selection, Talkback with its dim level and Dim Cues, the click's and the
+talkback's levels and pans, Listen mode (AFL or PFL) with the listen level and dim, and a section per external input,
+with its Input Gain and Phase.
 
 ## Checks
 
@@ -232,8 +256,15 @@ display of the speakers (p. 524).
   speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
   selected monitor's levels and output configuration without changing the monitor's own format or ports, with its side
   and top levels, and its preset selector with Add and Remove, which add a selected preset and remove one, off for a
-  monitor's last.
-  `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
+  monitor's last; the Control Room panel in the right zone, which the key command shows there: the speakers of a
+  stereo main mix with the switches for the ones it lacks off, a 5.1 main mix with all of them, its solo, the control
+  room channel's switches, source, level and the level saved when its drag ends, the phones' switch, the cue channel's
+  level, talkback and click, another client's change, and the Enable Control Room button on the disabled panel; and
+  that the panel reads the project for a cue mix that comes but not for a level drag, and that opening it, and a
+  section rebuilt, send nothing to the control room.
+  `tests/mixerwindow_tests.cpp` has a mixer window's right zone showing it, opened by the toolbar's Show/Hide Right
+  Zone, and its switches setting the control room.
+  `tests/localizeddialogs_ui_tests.cpp` audits the window and the panel in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
   keep playing while muted before the fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate,

@@ -7506,3 +7506,44 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	}
 	CHECK(channelJson(app, source.channel).at("pan") == 0.75);
 }
+
+TEST_CASE("a mixer window's right zone shows the control room", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("controlRoom.addChannel", {{"type", "monitor"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	const ui::WindowId window = openMixer(app, 1);
+	// Wide enough for the toolbar beside the zone it shows (p. 520).
+	app.shell().setBounds(window, {0, 0, 1400, 700});
+	const auto checked = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("checked");
+	};
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#right-zone").size() == 1; }));
+	// The toolbar's Show/Hide Right Zone shows the zone with the control room in it (p. 520).
+	CHECK(element(app, window, "#right-zone").at("visible") == false);
+	REQUIRE(elements(app, window, "#mixer-right-zone").size() == 1);
+	click(app, window, "#mixer-right-zone");
+	REQUIRE(app.waitUntil([&] { return element(app, window, "#right-zone").at("visible") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#control-room-panel").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=phones1]").size() == 1; }));
+	// Its controls set the control room, as the Control Room window's do, and follow what any client changes.
+	const std::string dim = R"([room-type="room"][room-number="0"][room-field="dim"])";
+	click(app, window, dim);
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("dim") == true; }));
+	REQUIRE(app.waitUntil([&] { return checked(dim); }));
+	app.call("controlRoom.set", {{"dim", false}});
+	REQUIRE(app.waitUntil([&] { return !checked(dim); }));
+	app.call("controlRoom.setChannel", {{"type", "phones"}, {"level", -12}});
+	REQUIRE(app.waitUntil([&] { return shows(R"([room="phones1"] [room-field="level"])", -12.0); }));
+	// Hiding the zone takes the panel away with it.
+	click(app, window, "#mixer-right-zone");
+	REQUIRE(app.waitUntil([&] { return !app.appUi().docking().visible("mixer1", "right"); }));
+}

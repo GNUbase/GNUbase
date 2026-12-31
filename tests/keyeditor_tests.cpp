@@ -515,6 +515,10 @@ TEST_CASE("the note expression settings of the key editor are view state", "[uni
 	CHECK(f.view().at("expressionType") == "brightness");
 	CHECK(f.call("project.revision").at("revision").get<int64_t>() == revision); // no undo step
 	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "loudness"}}).empty());
+	// A plugin's own expression (#1516), named plugin<id> from 65536 on.
+	CHECK(f.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65536"}}).at("expressionType") ==
+		"plugin65536");
+	CHECK(!f.fails("editor.set", {{"editor", "window"}, {"expressionType", "plugin65535"}}).empty());
 }
 
 TEST_CASE("the expression editor selects every MIDI expression kind as view state", "[unit]")

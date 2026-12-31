@@ -772,48 +772,48 @@ namespace gnubase::ui
 		return scale;
 	}
 
-	const char* gridTypeText(engine::GridType grid)
+	const char* gridTypeMessageId(engine::GridType grid)
 	{
 		using engine::GridType;
 		switch (grid)
 		{
 		case GridType::Bar:
-			return "Bar";
+			return "gridType.bar";
 		case GridType::Beat:
-			return "Beat";
+			return "gridType.beat";
 		case GridType::Quantize:
-			return "Use Quantize";
+			return "gridType.quantize";
 		case GridType::AdaptToZoom:
-			return "Adapt to Zoom";
+			return "gridType.adaptToZoom";
 		case GridType::Ms1:
-			return "1ms";
+			return "gridType.1ms";
 		case GridType::Ms10:
-			return "10ms";
+			return "gridType.10ms";
 		case GridType::Ms100:
-			return "100ms";
+			return "gridType.100ms";
 		case GridType::Ms1000:
-			return "1000ms";
+			return "gridType.1000ms";
 		case GridType::Subframe:
-			return "Subframe";
+			return "gridType.subframe";
 		case GridType::QuarterFrame:
-			return "1/4 Frame";
+			return "gridType.quarterFrame";
 		case GridType::HalfFrame:
-			return "1/2 Frame";
+			return "gridType.halfFrame";
 		case GridType::Frame:
-			return "1 Frame";
+			return "gridType.frame";
 		case GridType::TwoFrames:
-			return "2 Frames";
+			return "gridType.twoFrames";
 		case GridType::Second:
-			return "1 Second";
+			return "gridType.second";
 		case GridType::Samples1:
-			return "1 Sample";
+			return "gridType.1sample";
 		case GridType::Samples10:
-			return "10 Samples";
+			return "gridType.10samples";
 		case GridType::Samples100:
-			return "100 Samples";
+			return "gridType.100samples";
 		case GridType::Samples44100:
-			return "44100 Samples";
+			return "gridType.44100samples";
 		}
-		return engine::gridTypeName(grid);
+		return "gridType.bar";
 	}
 }

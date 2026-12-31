@@ -745,6 +745,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("listitem.drop-before", {"border-top-color": c["accent"]}),
         ("listitem.drop-after", {"border-bottom-color": c["accent"]}),
         ("listitem.drop-into", {"background-color": mix(c["surface"], c["accent"], .4)}),
+        # Where a dragged cell of the Remote Control Editor would go (docs/features/remote-control-editor.md)
+        (".remote-cell.drop-target", {"background-color": mix(c["surface"], c["accent"], .25)}),
         # What the settings window's search found (docs/features/settings-window.md), and where, in its results
         (".search-match", {"background-color": mix(c["surface"], c["accent"], .35)}),
         ("#settings-results .result-place", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
@@ -1478,6 +1480,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".drum-group.selected, .drum-page-tab.selected", {"color": c["accent"]}),
         (".drum-message.error", {"color": c["danger"]}),
         (".modulators-message.error", {"color": c["danger"]}),
+        # The Control Room panel (docs/features/control-room.md): the speakers of the main mix it displays as
+        # chips and its message line
+        (".room-panel-speaker", {"color": c["textMuted"], "background-color": c["surface"],
+                                 "font-size": f"{sizes['small']}dp"}),
+        (".room-panel-message.error", {"color": c["danger"]}),
         # The MIDI Remote tab (docs/features/controller-surfaces.md): the info line, the controls of the surface with
         # the touched one in the accent and the hovered one in the second accent, the element places shown while
         # developing a script, and the controllers overview with the connected ones lit
@@ -1495,6 +1502,14 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".midi-remote-panel.rectangles .midi-control", {"border-color": c["warning"]}),
         (".midi-control.touched", {"border-color": c["accent"]}),
         (".midi-control.hovered", {"border-color": c["accent2"]}),
+        (".midi-control.shape-circular", {"border-radius": f"{theme['radii']['round']}dp"}),
+        # The surface editor's fixed cell grid (g_gridCell in ui/midiremotepanel.cpp), drawn as repeating lines rather
+        # than an element per cell
+        (".midi-controller-editor-grid", {
+            "background-color": c["background"],
+            "decorator": f"repeating-linear-gradient(to right, {c['border']} 0, {c['border']} 1px, transparent 1px, "
+                         f"transparent 36dp), repeating-linear-gradient(to bottom, {c['border']} 0, "
+                         f"{c['border']} 1px, transparent 1px, transparent 36dp)"}),
         (".midi-overview-item", {"color": c["text"], "background-color": c["surface"],
                                  "border-color": c["border"],
                                  "border-radius": f"{theme['radii']['small']}dp"}),
