@@ -316,17 +316,19 @@ and undo.
   along and the node that a subpanel names, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that
   opens the chosen panel, and Open Device Panels opening the panel chosen in the section.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (the pictures of panels): a PNG and a BMP
-  imported under the name of their bytes, the same picture from a file of another name kept once, a PSD, a text file, a
-  picture beyond 4 MiB and a file that isn't there refused with nothing copied, `midiDevice.bitmaps` listing the folder
-  and each picture by the name its panel shows or its own, a panel taking a picture with the file's name to show, a
-  name with a folder part and a name without a picture refused, Export Setup writing each picture once as base64 and
-  Import Setup writing it into another settings folder beside the pictures already there, the files of one that the
-  folder lost left out of the setup and the panel keeping its name, and a setup's picture checked as an import checks
-  one. The Edit Panel window's Import Bitmap, through the attribute and the event that app::AppUi sends after the file
-  dialog, makes the picture the panel's background, a double click on the panel's background lists the pictures by
-  their names and replaces the editing page, None takes the picture away and Apply writes it, the panel window and the
-  section draw the picture behind the objects, and a picture that the folder no longer has draws nothing and says
-  nothing.
+  imported under the name of their bytes, the same picture from a file of another name kept once, a PSD, a text file,
+  a picture beyond 4 MiB, one of the 12 byte header of Windows 2, one whose height is 0x80000000 and a file that
+  isn't there refused with nothing copied, `midiDevice.bitmaps` listing the folder and each picture by the name its
+  panel shows or its own and leaving out a file of another name that the user put there, a panel taking a picture
+  with the file's name to show, a name with a folder part and a name without a picture refused, Export Setup writing
+  each picture once as base64 and Import Setup writing those of the devices that it installs into another settings
+  folder beside the pictures already there, the pictures of the devices that it leaves out staying out, the files of
+  one that the folder lost left out of the setup and the panel keeping its name, and a setup's picture checked as an
+  import checks one. The Edit Panel window's Import Bitmap, through the context menu's item and the OS's file dialog,
+  makes the picture the panel's background, a double click on the panel's background lists the pictures by their
+  names and replaces the editing page, None takes the picture away and Apply writes it, the panel window that stays
+  open follows the picture and the section draws it behind the objects, and a picture that the folder no longer has
+  draws nothing and says nothing.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's
@@ -390,8 +392,9 @@ and undo.
   adds objects of the kind chosen beside Add Control, moves them by drag and by the arrow keys one dp, ten with Shift,
   snapped to the raster with Use Raster on, resizes them with their corner handles, aligns and spaces them evenly from
   the context menu, sends them to front or background, cuts, copies, pastes and deletes them, and Apply writes all of
-  it, the panel's size and its backgrounds' colors included, refusing a number that isn't whole; the device panel's
-  window follows with the objects at their places. Test Template makes the panel live: its controls are widgets at
+  it, a click on an empty part of the edit area selecting nothing and taking the objects' class and handles away, the
+  panel's size and its backgrounds' colors included, refusing a number that isn't whole; the device panel's window
+  follows with the objects at their places. Test Template makes the panel live: its controls are widgets at
   the values the device has, at their places, a control that moves sends on the panel's channel to the device's
   output, a drag on it moves its value and not the object, the toolbar's tools that change objects are disabled, the
   panel says so when the device has no output and sends nothing, Test Template off brings the objects back, and a
