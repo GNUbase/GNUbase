@@ -56,8 +56,8 @@
 		<div class="row" id="cleanup-message"></div>
 		<div class="row" id="cleanup-files"></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" result="ok" data-i18n="common.remove"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.cleanup.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.remove" data-i18n-help="help.dialog.cleanup.remove"/>
 		</div>
 	</dialog>
 </body>

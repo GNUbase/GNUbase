@@ -166,6 +166,7 @@ namespace gnubase::engine::graph
 		uint32_t slot = 0;            // which of the send's two gain slots glides out
 		ObjectId sideChain = 0;       // RenderSend::sideChain
 		Panner panner = Panner::None; // RenderSend::panner
+		uint32_t sideChainInput = 0;  // RenderSend::sideChainInput
 	};
 
 	struct GraphDesc

@@ -84,6 +84,30 @@ TEST_CASE("RML localization inserts plain text and tooltips and leaves unknown i
 	CHECK(document->GetElementById("parent")->GetNumChildren() == 1);
 }
 
+TEST_CASE("RML localization translates an element that isn't in a document yet", "[unit]")
+{
+	// As the inspector does with its contents. Making the text through the missing document only fails visibly under
+	// the undefined behavior sanitizer.
+	const test::TempDir folder;
+	const auto file = folder.path() / "en.json";
+	std::ofstream(file) << R"({"literal":"<b>Save & Close</b>"})";
+	const ui::StringTable strings(file);
+	test::FakeUi fake{{{1, "Monitor", {0, 0, 1024, 600}, {0, 0, 1024, 600}, 1.0F}}};
+	const ui::Window& window = fake.shell.open({});
+	auto* document = window.context().LoadDocumentFromMemory("<rml><head/><body/></rml>");
+	REQUIRE(document != nullptr);
+	Rml::ElementPtr detached = document->CreateElement("div");
+	REQUIRE(detached);
+	detached->SetInnerRML(R"(<span data-i18n="literal"/>)");
+	REQUIRE(detached->GetOwnerDocument() == nullptr);
+	ui::localize(*detached, strings);
+	const Rml::Element* added = document->AppendChild(std::move(detached));
+	REQUIRE(added->GetNumChildren() == 1);
+	const auto* text = dynamic_cast<const Rml::ElementText*>(added->GetFirstChild()->GetFirstChild());
+	REQUIRE(text != nullptr);
+	CHECK(text->GetText() == "<b>Save & Close</b>");
+}
+
 TEST_CASE("localizedRml encodes the message and puts each argument, as literal text, in a user data span", "[unit]")
 {
 	const test::TempDir folder;

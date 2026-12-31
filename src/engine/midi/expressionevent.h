@@ -29,10 +29,10 @@ namespace gnubase::engine::midi
 				(message < 96 || message > 101) && message < 120);
 	}
 
-	// A stored expression as playback and offline MIDI effects receive it: common expressions as plugin
-	// expressions, MIDI kinds as ordinary messages on the note's played channel and, for poly pressure, key.
+	// A stored expression as playback and offline MIDI effects receive it: common and the plugin's own expressions
+	// as plugin expressions, MIDI kinds as ordinary messages on the note's played channel and, for poly pressure, key.
 	inline graph::ProcessEvent expressionEvent(
-		plugin::NoteExpression type, double value, uint8_t channel, uint8_t pitch, uint32_t offset = 0)
+		uint32_t id, double value, uint8_t channel, uint8_t pitch, uint32_t offset = 0)
 	{
 		using Expression = plugin::NoteExpression;
 		using Type = graph::ProcessEvent::Type;
@@ -40,28 +40,29 @@ namespace gnubase::engine::midi
 		event.offset = offset;
 		event.channel = channel;
 		event.key = pitch;
-		const uint32_t id = plugin::expressionId(type);
-		if (id >= plugin::expressionId(Expression::MidiPitchBend) &&
-			id <= plugin::expressionId(Expression::MidiControlLast))
+		const uint32_t firstBend = plugin::expressionId(Expression::MidiPitchBend);
+		const uint32_t lastControl = plugin::expressionId(Expression::MidiControlLast);
+		if (id >= firstBend && id <= lastControl)
 		{
 			event.value = controllerFromUnit(value);
-			switch (type)
+			if (id == plugin::expressionId(Expression::MidiPitchBend))
 			{
-			case Expression::MidiPitchBend:
 				event.type = Type::PitchBend;
 				event.key = 0;
-				break;
-			case Expression::MidiAftertouch:
+			}
+			else if (id == plugin::expressionId(Expression::MidiAftertouch))
+			{
 				event.type = Type::ChannelPressure;
 				event.key = 0;
-				break;
-			case Expression::MidiPolyPressure:
+			}
+			else if (id == plugin::expressionId(Expression::MidiPolyPressure))
+			{
 				event.type = Type::PolyPressure;
-				break;
-			default:
+			}
+			else
+			{
 				event.type = Type::Controller;
 				event.key = static_cast<uint8_t>(id - plugin::expressionId(Expression::MidiControlFirst));
-				break;
 			}
 		}
 		else
@@ -73,5 +74,11 @@ namespace gnubase::engine::midi
 			event.parameterValue = value;
 		}
 		return event;
+	}
+
+	inline graph::ProcessEvent expressionEvent(
+		plugin::NoteExpression type, double value, uint8_t channel, uint8_t pitch, uint32_t offset = 0)
+	{
+		return expressionEvent(plugin::expressionId(type), value, channel, pitch, offset);
 	}
 }

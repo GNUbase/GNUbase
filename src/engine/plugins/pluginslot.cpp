@@ -292,6 +292,35 @@ namespace gnubase::engine::plugins
 		return switches != nullptr ? switches->keySwitches() : std::vector<plugin::KeySwitch>{};
 	}
 
+	std::vector<plugin::NoteExpressionInfo> PluginSlot::noteExpressions(uint32_t port, uint32_t channel) const
+	{
+		std::vector<plugin::NoteExpressionInfo> list;
+		if (failed())
+			return list;
+		{
+			const std::scoped_lock lock(m_pluginMutex);
+			if (!m_plugin)
+				return list;
+			auto* expressions = plugin::extension<plugin::NoteExpressions>(*m_plugin);
+			if (expressions == nullptr)
+				return list;
+			list = expressions->noteExpressions(port, channel);
+		}
+		// A plugin's mistakes stay out of the engine, as the remote proxy leaves them out.
+		const auto valid = [](const plugin::NoteExpressionInfo& each)
+		{
+			const bool known = each.id <= plugin::expressionId(plugin::NoteExpression::Pressure) ||
+				each.id >= plugin::g_firstPluginExpression;
+			return known && std::isfinite(each.minValue) && std::isfinite(each.maxValue) &&
+				each.minValue < each.maxValue && each.defaultValue >= each.minValue &&
+				each.defaultValue <= each.maxValue;
+		};
+		list.erase(std::remove_if(list.begin(), list.end(),
+					   [&valid](const plugin::NoteExpressionInfo& each) { return !valid(each); }),
+			list.end());
+		return list;
+	}
+
 	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
 	{
 		parameters.clear();

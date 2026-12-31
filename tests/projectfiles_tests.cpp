@@ -3377,6 +3377,15 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	click(app, "#rename-template");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Band");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("title", "") == "Template Name");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.name"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.ok"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") !=
+		app.appUi().strings().text("help.dialog.saveTemplate.ok"));
+	CHECK(elements(app, "#save-template-cancel").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.cancel"));
 	app.ui().text(std::nullopt, "Big Band");
 	click(app, "#save-template-dialog button.primary");
 	REQUIRE(app.waitUntil(
@@ -3399,6 +3408,10 @@ TEST_CASE("the start screen's context menus remove recent projects and rename an
 	rightClick("#start-templates listitem[value=1]");
 	click(app, "#delete-template");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	CHECK(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.delete"));
+	CHECK_THAT(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", ""),
+		ContainsSubstring("project file"));
 	click(app, "#delete-template-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-templates listitem").size() == 2; }));
 	rightClick("#start-templates listitem[value=1]");
@@ -3484,9 +3497,14 @@ TEST_CASE("discarding a project that was never saved asks whether to delete or k
 		app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
 		REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
 		fileMenu(app, "file.close");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#discard-changes-dialog"); }));
+		CHECK(elements(app, "#discard-changes").at(0).at("attributes").value("help", "") ==
+			"Goes on and loses the changes that aren't saved.");
 		click(app, "#discard-changes");
 		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
 		CHECK(elements(app, "#revert-files-list").at(0).at("text") == "take.wav");
+		CHECK(elements(app, "#revert-files-dialog button[result=cancel]").at(0).at("attributes").value("help", "") ==
+			"Keeps the project as it is.");
 	};
 	const auto closed = [&app]
 	{ return shown(app, "#start-screen") && app.call("project.location").at("folder").is_null(); };
@@ -3791,6 +3809,11 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#template-name"); }));
 	CHECK(elements(app, "#template-name").at(0).at("attributes").at("value") == "Take");
 	CHECK(texts("#template-name-label") == std::vector<std::string>{"Project Name"});
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("title", "") == "Project Name");
+	CHECK(elements(app, "#template-name").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.name"));
+	CHECK(elements(app, "#save-template-ok").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.rename.ok"));
 	CHECK(!shown(app, "#template-description")); // only Save as Template gives a description
 	app.ui().text(std::nullopt, "Live");
 	click(app, "#save-template-dialog button.primary");
@@ -3801,6 +3824,10 @@ TEST_CASE("Hub Settings adds, removes and moves user locations, and the start sc
 	rightClick("#start-recent listitem[value=0]");
 	click(app, "#delete-recent");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#delete-template-dialog"); }));
+	CHECK(elements(app, "#delete-template-confirm").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.delete"));
+	CHECK(elements(app, "#delete-template-dialog button[result=cancel]").at(0).at("attributes").value("help", "") ==
+		app.appUi().strings().text("help.dialog.deleteTemplate.cancel"));
 	click(app, "#delete-template-confirm");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	REQUIRE(app.waitUntil([&texts] { return texts("#start-location-1 listitem").empty(); }));

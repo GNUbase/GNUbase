@@ -107,8 +107,14 @@ namespace gnubase::ui
 		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
 		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.
 		static std::optional<std::string> zoomAction(const std::string& command);
+		// The Zoom category's vertical zoom commands (zoom.inVertically, zoom.outVertically) as actions of zoom(), or
+		// none (p. 101).
+		static std::optional<std::string> zoomVerticalAction(const std::string& command);
 		bool canZoom(const std::string& action) const;
 		void zoom(const std::string& action);
+		// Whether the zoom tool's rectangle zooms the lanes too (the user setting ui.zoomToolHorizontalOnly, Zoom Tool
+		// Standard Mode: Horizontal Zooming Only).
+		bool zoomToolHorizontalOnly() const { return m_zoomHorizontalOnly; }
 		// How the project cursor follows playback while it goes on (AudioPartEditor::followTransport).
 		void setPlaybackPosition(std::function<int64_t()> read);
 		// Auto-Scroll (view.autoScroll in the editor's zone, and its toolbar's button, pp. 316-317, 693-694): switches
@@ -171,6 +177,15 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			bool editable = false;
 			bool locked = false;
+		};
+
+		// A step of the zoom history: the time axis, the lanes' height scale and the lanes' scroll.
+		struct ZoomState
+		{
+			double from = 0.0;
+			double length = 0.0;
+			double laneZoom = 1.0;
+			double scrollTop = 0.0;
 		};
 
 		// What a press in the part display started.
@@ -265,6 +280,25 @@ namespace gnubase::ui
 		bool showRange(double at, double fraction, double length);
 		void zoomAround(double factor, double at, double fraction);
 		void zoomStep(double at, double fraction, double length);
+		// The lanes' height with the vertical zoom, and the body's vertical scroll.
+		double laneHeight() const;
+		double lanesScroll() const;
+		void setLanesScroll(double top);
+		ZoomState zoomState() const;
+		void zoomVertically(double factor);
+		void setZoomToolHorizontalOnly(bool horizontalOnly);
+		// Horizontal zoom presets (p. 103): the user setting ui.zoomPresets shared with the project window, the menu
+		// with Zoom Full, Add... and Organize..., and their dialogs.
+		void makeZoomPresetsMenu();
+		void requestZoomPresets();
+		void showZoomPresets();
+		bool applyZoomPreset(const std::string& name);
+		void addZoomPreset(const std::string& name);
+		void openZoomPresetDialog(const char* file);
+		void zoomPresetMenuClick(Rml::Element& target);
+		void zoomPresetDialogClick(Rml::Event& event);
+		// Why the engine refused an edit, in #ape-refused for a moment (as EventDisplay::showRefusal).
+		void showRefusal(const std::string& error);
 		// Ctrl (Cmd) and the wheel over the display or the ruler zoom, Shift and the wheel scroll (p. 101).
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
@@ -386,9 +420,19 @@ namespace gnubase::ui
 		float m_zoomPressY = 0.0F;
 		double m_zoomAnchor = 0.0; // seconds at the ruler drag's press, which stays at the fraction of the width
 		double m_zoomLength = 1.0; // seconds the display showed at the press
-		std::pair<double, double> m_zoomBefore;            // from and length before a drag in the ruler
-		std::vector<std::pair<double, double>> m_zoomUndo; // the zoom history: from and length of each step
-		std::vector<std::pair<double, double>> m_zoomRedo;
+		ZoomState m_zoomBefore;    // the time axis and lane height before a drag in the ruler
+		std::vector<ZoomState> m_zoomUndo; // the zoom history
+		std::vector<ZoomState> m_zoomRedo;
+		double m_laneZoom = 1.0;          // the lanes' height scale: vertical zoom
+		bool m_zoomHorizontalOnly = true; // ui.zoomToolHorizontalOnly
+		bool m_zoomHorizontalOnlyKnown = false;
+		engine::Json m_zoomPresets = engine::Json::array(); // ui.zoomPresets
+		bool m_zoomPresetsKnown = false;
+		engine::Json m_organizedPresets = engine::Json::array(); // the presets the organize dialog lists, by index
+		Rml::ObserverPtr<Rml::Element> m_zoomPresetsMenu;
+		Rml::ObserverPtr<Rml::Element> m_zoomPresetDialog;
+		Rml::ObserverPtr<Rml::Element> m_refusal; // #ape-refused
+		std::optional<Subscription> m_settingsSubscription;
 		float m_intoEvent = 0.0F; // px that bring the press into its event's element (movedAt())
 		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
 		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).

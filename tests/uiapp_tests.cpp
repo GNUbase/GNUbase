@@ -915,6 +915,7 @@ TEST_CASE("the zoom presets menu adds, applies and organizes presets, and zooms 
 	display.zoomTo(0.0, 4.0);
 	choose(app, "#zoom-presets", "#zoom-presets-menu", "Add...");
 	REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-preset-name") == 1; }));
+	CHECK(element(app, "#zoom-preset-name").at("attributes").value("title", "") == "Name");
 	app.ui().text(std::nullopt, "Detail");
 	app.ui().key(std::nullopt, "Escape");
 	REQUIRE(app.waitUntil([&app] { return count(app, "#zoom-preset-name") == 0; }));

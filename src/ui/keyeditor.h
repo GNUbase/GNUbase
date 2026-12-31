@@ -502,8 +502,13 @@ namespace gnubase::ui
 		// Per-note expression (#1512, pp. 1303-1313): the steps of a note's points of the type, as lines at their
 		// values in percent of a span of ticks that starts offset ticks before the note. Steps narrower than minimum
 		// ticks join the next ones. A color ("#rrggbb") is the expression's Parameter Color, empty for the theme's.
-		static std::string stepsRml(const engine::Json& points, const std::string& type, int64_t offset, int64_t span,
-			int64_t length, int64_t minimum, const std::string& color);
+		std::string stepsRml(const engine::Json& points, const std::string& type, int64_t offset, int64_t span,
+			int64_t length, int64_t minimum, const std::string& color) const;
+		// The label of an expression type: the known expressions' localized names, or a plugin instrument's own
+		// name (#1516).
+		std::string expressionLabel(const std::string& type) const;
+		// The values an expression shows, from the bottom to the top: the known ones' unit, or the plugin's range.
+		std::pair<double, double> expressionRange(const std::string& type) const;
 		// The expression editor: open on the selected notes, from the first one's start to the last one's end, it
 		// shows their points of the view's expressionType.
 		void renderExpression();
@@ -683,7 +688,17 @@ namespace gnubase::ui
 		// The notes' colors that the Event Colors menu chooses (pp. 1133-1134), by part and note: none for the style
 		// sheets' color.
 		std::map<std::pair<uint64_t, uint64_t>, std::string> m_noteColors;
-		engine::Json m_schemeColors = engine::Json::object();           // ui.eventColors: the schemes' color palettes
+		engine::Json m_schemeColors = engine::Json::object(); // ui.eventColors: the schemes' color palettes
+		// A plugin instrument's own note expression (#1516): its type name (plugin<id>), name and range.
+		struct PluginExpression
+		{
+			std::string type;
+			std::string name;
+			std::string shortName;
+			double minimum = 0.0;
+			double maximum = 1.0;
+		};
+		std::vector<PluginExpression> m_pluginExpressions;              // the view's noteExpressions
 		std::string m_expressionRml;                                    // the expression editor's lines as last set
 		std::set<std::pair<uint64_t, std::string>> m_hiddenExpressions; // by part, as its track's setup hides them
 		// By part and expression, the Parameter Colors of its track's setup (#2120).

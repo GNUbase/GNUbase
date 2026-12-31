@@ -153,6 +153,10 @@
 	{
 		background-color: #666600;
 	}
+	.remote-cell.drop-target
+	{
+		background-color: #404000;
+	}
 	.search-match
 	{
 		background-color: #595900;
@@ -2147,6 +2151,16 @@
 		color: #ff8c8c;
 	}
 	.modulators-message.error
+	{
+		color: #ff8c8c;
+	}
+	.room-panel-speaker
+	{
+		color: #c8c8c8;
+		background-color: #000000;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
 	{
 		color: #ff8c8c;
 	}

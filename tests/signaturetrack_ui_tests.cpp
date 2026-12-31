@@ -418,6 +418,10 @@ TEST_CASE("Insert Time Signature Event asks for a signature and adds an event at
 	REQUIRE(app.waitUntil(open));
 	CHECK(value("#insert-signature-numerator") == "3");
 	CHECK(value("#insert-signature-denominator") == "4");
+	const Json ok = app.ui().dom(std::nullopt, "#insert-signature-ok", 0).at("elements");
+	REQUIRE(ok.size() == 1);
+	CHECK(ok[0].at("attributes").value("help", "") ==
+		"Inserts a time signature event with this signature at the start of the bar the cursor is in.");
 
 	// What isn't a signature says so and keeps it open.
 	type("#insert-signature-numerator", "x");
