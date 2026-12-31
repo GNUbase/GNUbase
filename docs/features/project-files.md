@@ -135,10 +135,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   save runs, and the files that a job wrote before a save and brings in after it are all listed. A file that such a step
   uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
   save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
-  whose name a new file may take), one that a template or a track archive (`track.export` with
-  `copyMedia` false) saved since refers to, or one outside those folders, such as a render into a chosen folder. The
-  engine keeps the list in memory, from each save and open. A project without a file has new files if it was made in a
-  project folder.
+  whose name a new file may take), one that a template or a track archive (`track.export` with `copyMedia` false) saved
+  since refers to, or one outside those folders, such as a render into a chosen folder. The same holds for the files
+  that an OMF or an AAF file exported since refers to where they are (`omfFile.export` and `aafFile.export` with
+  `embedMedia` and `copyMedia` false; what they embed, copy or rewrite are other files), and for what the new projects
+  of `arranger.flatten` with `embedMedia` false play, freeze files included ([omf.md](omf.md), [aaf.md](aaf.md),
+  [arranger.md](arranger.md)). The engine keeps the list in memory, from each save and open. A project without a file
+  has new files if it was made in a project folder.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. With `deleteNewFiles`, and `files` for those the
   user saw, it deletes the project's new files, as `project.revert` does. It stops a playing project preview and the test

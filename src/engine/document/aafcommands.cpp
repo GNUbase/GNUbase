@@ -137,7 +137,7 @@ namespace gnubase::engine
 			{
 				const fs::path target = fs::u8path(context.parameters().at("file").get<std::string>());
 				return exportExchangeFile(
-					model.project(), context, [&target](const omf::Export& contents) { aaf::write(target, contents); });
+					model, context, [&target](const omf::Export& contents) { aaf::write(target, contents); });
 			});
 
 		model.addEdit(engine,

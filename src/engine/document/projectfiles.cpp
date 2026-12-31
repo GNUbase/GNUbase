@@ -405,7 +405,12 @@ namespace gnubase::engine
 
 	void ProjectModel::keepUsedFiles(const Project& project)
 	{
-		for (const std::string& path : usedFiles(project))
+		keepFiles(usedFiles(project));
+	}
+
+	void ProjectModel::keepFiles(const std::vector<std::string>& files)
+	{
+		for (const std::string& path : files)
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
 	}
 
@@ -791,8 +796,10 @@ namespace gnubase::engine
 				"such as recordings, renders, freeze files and the copies that conversions and imports make, and that "
 				"came into the project since, also if they were removed or undone again, as an export made since and "
 				"imported from where it is does. Not a file that something else made or that was there before the "
-				"save, one that the saved project uses or one that a template saved since or a track archive exported "
-				"since with copyMedia false (track.export) refers to. None for a project without a file or a project "
+				"save, one that the saved project uses or one that a template saved since, a track archive exported "
+				"since with copyMedia false (track.export), an OMF or AAF file exported since with embedMedia and "
+				"copyMedia false (omfFile.export, aafFile.export) or a new project that arranger.flatten saved "
+				"without embedMedia refers to. None for a project without a file or a project "
 				"folder that project.new made it in, whose files project.close can delete.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
