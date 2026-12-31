@@ -847,39 +847,49 @@ namespace gnubase::engine
 					const auto found = project.channels.find(id);
 					return found != project.channels.end() ? &found->second : nullptr;
 				};
-				const auto add = [this](ObjectId from, ObjectId to) { m_playsInto[from].push_back(to); };
+				// A destination of 0 is no edge, and a channel's or a bus's list is looked up once for all of its
+				// destinations: loading a project builds these edges for every connected send, route and side-chain
+				// source, so the empty destinations and the lookups of the many each plays into must not count.
+				const auto add = [](std::vector<ObjectId>& list, ObjectId to)
+				{
+					if (to != 0)
+						list.push_back(to);
+				};
 				for (const auto& [id, each] : project.channels)
 				{
 					const Channel& channel = *routed(id);
+					std::vector<ObjectId>& playsInto = m_playsInto[id];
 					// What the channel plays into: its output, the destinations of its direct routes and of its sends,
 					// and the two destinations of a slot's split output (#638).
-					add(id, channel.output);
+					add(playsInto, channel.output);
 					for (const ObjectId destination : channel.directRouting.destinations)
-						add(id, destination);
+						add(playsInto, destination);
 					for (const Send& send : channel.sends)
-						add(id, send.destination);
+						add(playsInto, send.destination);
 					for (const ObjectId slotId : channel.slots)
 						if (const auto slot = project.slots.find(slotId); slot != project.slots.end())
 						{
-							add(id, slot->second.splitLeft);
-							add(id, slot->second.splitRight);
+							add(playsInto, slot->second.splitLeft);
+							add(playsInto, slot->second.splitRight);
 						}
 					// The audio tracks that record it: what a channel's input plays flows into it (reference manual
 					// pp. 472-473), so it is downstream of what it records from.
 					if (channel.input != 0)
-						add(channel.input, id);
+						add(m_playsInto[channel.input], id);
 					// A side-chain source's channel feeds the channel it is a source of (#74), so the source is
 					// upstream of it, and an instrument feeds the returns that play its further outputs (#73).
 					for (const SideChainSource& source : channel.instrumentSideChain)
-						add(source.channel, id);
+						if (source.channel != 0)
+							add(m_playsInto[source.channel], id);
 					if (channel.instrumentOutput.channel != 0)
-						add(channel.instrumentOutput.channel, id);
+						add(m_playsInto[channel.instrumentOutput.channel], id);
 					// The instruments that its events reach: the outputs of its MIDI sends and of the drum sounds of
 					// the map its track uses, which an insert leaves out.
+					std::vector<ObjectId>& instruments = m_instruments[id];
 					for (const ObjectId instrument : soundInstruments(project, channel))
-						m_instruments[id].push_back(instrument);
+						add(instruments, instrument);
 					for (const midi::EffectSlot& slot : channel.midiSends.slots)
-						m_instruments[id].push_back(slot.output);
+						add(instruments, slot.output);
 				}
 				// An output child feeds its parent, including a group/effect channel before that channel's processing;
 				// an input child receives its parent's audio, processing included.
@@ -887,23 +897,26 @@ namespace gnubase::engine
 					if (bus.parent != 0)
 					{
 						if (bus.direction == BusDirection::Output)
-							add(bus.id, bus.parent);
+							add(m_playsInto[bus.id], bus.parent);
 						else
-							add(bus.parent, bus.id);
+							add(m_playsInto[bus.parent], bus.id);
 					}
 				// A side-chain source's channel feeds the slot it is a source of (#74).
 				for (const auto& [slotId, slot] : project.slots)
 					for (const SideChainSource& source : slot.sideChain)
-						add(source.channel, slotId);
+						if (source.channel != 0)
+							add(m_playsInto[source.channel], slotId);
 				// A modulator's side-chain source feeds its channel (#187, pp. 1075-1076). A bypassed one counts too,
 				// as a bypassed slot's does: switching the bypass off later must not let a loop in.
 				for (const Modulator& modulator : project.modulators)
 					for (const SideChainSource& source : modulator.sideChain)
-						add(source.channel, project.trackById.at(modulator.track).channel);
+						if (source.channel != 0)
+							add(m_playsInto[source.channel], project.trackById.at(modulator.track).channel);
 				// A layered instrument's source plays its parts into the layers (#1854).
 				for (const LayeredInstrument& layered : project.layered)
 					for (const InstrumentLayer& layer : layered.layers)
-						add(project.trackById.at(layered.source).channel, project.trackById.at(layer.track).channel);
+						add(m_playsInto[project.trackById.at(layered.source).channel],
+							project.trackById.at(layer.track).channel);
 			}
 
 			// What the audio of a channel or bus plays into.
@@ -945,47 +958,50 @@ namespace gnubase::engine
 				return reached;
 			}
 			// And those whose audio reaches it: the same edges the other way round, with a slot's side-chain input
-			// counting as the channel it is in.
+			// counting as the channel it is in. Audio that reaches a channel at an insert's side-chain input goes on
+			// with the channel's audio but not with its events (leadsBack), so an edge that ends at a slot stays out
+			// when an instrument's edge led the way back.
 			std::set<ObjectId> reachedBy(ObjectId to) const
 			{
-				std::map<ObjectId, std::vector<ObjectId>> into;
-				std::map<ObjectId, std::vector<ObjectId>> instrumentsInto;
-				const auto reverse = [this](const std::map<ObjectId, std::vector<ObjectId>>& edges,
-										 std::map<ObjectId, std::vector<ObjectId>>& reversed)
+				struct Edge
 				{
-					for (const auto& [from, targets] : edges)
-						for (const ObjectId target : targets)
-							reversed[routedObject(m_project, target)].push_back(from);
+					ObjectId from;
+					bool slot; // whether it ends at a slot, an insert's side-chain input of a channel
 				};
-				reverse(m_playsInto, into);
-				reverse(m_instruments, instrumentsInto);
-				std::map<ObjectId, std::vector<ObjectId>> slotted; // the slot ids that go to an object
-				for (const auto& [slotId, slot] : m_project.slots)
-					slotted[slot.channel].push_back(slotId);
+				std::map<ObjectId, std::vector<Edge>> into;
+				std::map<ObjectId, std::vector<ObjectId>> instrumentsInto;
+				for (const auto& [from, targets] : m_playsInto)
+					for (const ObjectId target : targets)
+					{
+						const ObjectId ends = routedObject(m_project, target);
+						into[ends].push_back({from, ends != target});
+					}
+				for (const auto& [from, targets] : m_instruments)
+					for (const ObjectId target : targets)
+						instrumentsInto[target].push_back(from);
 				std::set<ObjectId> reached{to};
-				std::set<ObjectId> expanded; // the objects already looked at, whatever reached them
-				std::vector<ObjectId> pending{to};
+				// The objects already looked at, and whether an instrument's edge led out of them.
+				std::set<std::pair<ObjectId, bool>> expanded;
+				std::vector<std::pair<ObjectId, bool>> pending{{to, false}};
 				while (!pending.empty())
 				{
-					const ObjectId at = pending.back();
+					const auto [at, instrument] = pending.back();
 					pending.pop_back();
-					const ObjectId node = routedObject(m_project, at);
-					if (!expanded.insert(node).second)
+					if (!expanded.insert({at, instrument}).second)
 						continue;
-					const auto add = [&reached, &pending](ObjectId from)
+					const auto add = [&reached, &expanded, &pending](ObjectId from, bool events)
 					{
-						if (reached.insert(from).second)
-							pending.push_back(from);
+						reached.insert(from);
+						if (expanded.count({from, events}) == 0)
+							pending.emplace_back(from, events);
 					};
-					for (const auto* edges : {&into, &instrumentsInto})
-						if (const auto found = edges->find(node); found != edges->end())
-							for (const ObjectId from : found->second)
-							{
-								add(from);
-								if (const auto slots = slotted.find(from); slots != slotted.end())
-									for (const ObjectId slotId : slots->second)
-										add(slotId);
-							}
+					if (const auto found = into.find(at); found != into.end())
+						for (const Edge& edge : found->second)
+							if (!instrument || !edge.slot)
+								add(edge.from, false);
+					if (const auto found = instrumentsInto.find(at); found != instrumentsInto.end())
+						for (const ObjectId from : found->second)
+							add(from, true);
 				}
 				return reached;
 			}
