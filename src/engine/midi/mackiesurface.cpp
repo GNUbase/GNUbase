@@ -319,6 +319,21 @@ namespace gnubase::engine::midi::mackie
 					return (position == 6 ? 0x40 : 0x00) | position;
 				}
 				return cell.on ? 0x20 | 11 : 0;
+			case Cell::Kind::SendPan:
+			{
+				const int position =
+					1 + static_cast<int>(std::lround(((std::clamp(cell.value, -1.0, 1.0) + 1.0) / 2.0) * 10.0));
+				return (position == 6 ? 0x40 : 0x00) | position;
+			}
+			case Cell::Kind::Choice:
+			{
+				const auto found = std::find_if(cell.choices.begin(), cell.choices.end(),
+					[&cell](const Destination& destination) { return destination.id == cell.choice; });
+				if (found == cell.choices.end() || found == cell.choices.begin() || cell.choices.size() < 2)
+					return 0; // no destination
+				const size_t at = static_cast<size_t>(found - cell.choices.begin());
+				return 0x20 | (1 + static_cast<int>((at * 10) / (cell.choices.size() - 1)));
+			}
 			case Cell::Kind::None:
 				break;
 			}
@@ -381,6 +396,20 @@ namespace gnubase::engine::midi::mackie
 				return model.controlText(cell.channel, cell.parameter);
 			if (cell.kind == Cell::Kind::CueSend)
 				return cueText(model.project(), cell);
+			if (cell.kind == Cell::Kind::SendPan)
+			{
+				processors::ParameterInfo info;
+				info.minimum = -1.0;
+				info.maximum = 1.0;
+				return processors::valueToText(info, cell.value);
+			}
+			if (cell.kind == Cell::Kind::Choice)
+			{
+				for (const Destination& destination : cell.choices)
+					if (destination.id == cell.choice)
+						return destination.name;
+				return cell.text;
+			}
 			return cell.on ? "On" : "Off";
 		}
 
@@ -414,8 +443,10 @@ namespace gnubase::engine::midi::mackie
 				}
 				else if (cell.kind != Cell::Kind::None)
 				{
-					putCell(rows[0], strip,
-						value && cell.kind == Cell::Kind::Parameter ? valueText(model, cell) : cell.text);
+					// A parameter, a send's panning and a choice of a destination show their value.
+					const bool shows = cell.kind == Cell::Kind::Parameter || cell.kind == Cell::Kind::SendPan ||
+						cell.kind == Cell::Kind::Choice;
+					putCell(rows[0], strip, value && shows ? valueText(model, cell) : cell.text);
 				}
 				else
 				{
@@ -580,6 +611,51 @@ namespace gnubase::engine::midi::mackie
 		return channels;
 	}
 
+	namespace
+	{
+		// The group, effect and folder channels that can take audio from this one without its coming back.
+		void addRouteChannels(std::vector<Destination>& choices, const Project& project, ObjectId own, bool input)
+		{
+			for (const ObjectId trackId : project.trackOrder())
+			{
+				const Track& track = project.trackById.at(trackId);
+				if (track.channel == 0 || track.channel == own)
+					continue;
+				if (track.type != TrackType::Group && track.type != TrackType::Effect &&
+					track.type != TrackType::Folder)
+					continue;
+				const auto channel = project.channels.find(track.channel);
+				if (channel == project.channels.end() || channel->second.format == ChannelFormat::None)
+					continue;
+				// A choice goes where the audio of neither comes back to the other: an input takes what plays
+				// into the channel, an output what it plays into.
+				if (input ? routingLoops(project, track.channel, own) : routingLoops(project, own, track.channel))
+					continue;
+				choices.push_back({track.channel, track.name});
+			}
+		}
+	}
+
+	std::vector<Destination> sendDestinationsOf(const Project& project, ObjectId channel)
+	{
+		std::vector<Destination> choices{{0, "No Dest"}};
+		addRouteChannels(choices, project, channel, false);
+		return choices;
+	}
+
+	std::vector<Destination> routingChoicesOf(const Project& project, ObjectId channel, bool input)
+	{
+		// The mixer's lists, without a bus's separate speakers and its child busses, which the displays can't tell
+		// apart (Remote Control Devices pp. 28-29).
+		std::vector<Destination> choices{{0, "No Bus"}};
+		for (const Bus& bus : project.busses)
+			if (bus.parent == 0 && bus.direction == (input ? BusDirection::Input : BusDirection::Output) &&
+				(input ? !routingLoops(project, bus.id, channel) : !routingLoops(project, channel, bus.id)))
+				choices.push_back({bus.id, bus.name});
+		addRouteChannels(choices, project, channel, input);
+		return choices;
+	}
+
 	ObjectId channelAt(const Surface& surface, const Project& project, size_t position)
 	{
 		const std::vector<ObjectId> channels = channelsOf(surface, project);
@@ -660,21 +736,46 @@ namespace gnubase::engine::midi::mackie
 		switch (surface.mode)
 		{
 		case Mode::Routing:
-			perChannel("Routing",
-				{{"Monitor", {}}, {"Input Gain", stripTarget(P::PreGain)}, {"Input Phase", stripTarget(P::Phase)}});
-			if (surface.page == 0) // no parameter, but a button of the channel
-				for (size_t strip = 0; strip < page.cells.size(); ++strip)
+		{
+			// The output bus of each channel, its monitoring, its input bus, its input gain and its phase, in the
+			// reference's order (Remote Control Devices pp. 27-29).
+			page.perChannel = true;
+			page.title = "Routing";
+			page.pages = 5;
+			surface.page = std::clamp(surface.page, 0, page.pages - 1);
+			const std::array<const char*, 5> names{"Output Bus", "Monitor", "Input Bus", "Input Gain", "Input Phase"};
+			page.subtitle = names[static_cast<size_t>(surface.page)];
+			for (size_t strip = 0; strip < page.cells.size(); ++strip)
+			{
+				const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
+				const Channel* channel = findChannel(project, id);
+				if (id == 0 || channel == nullptr || channel->format == ChannelFormat::None)
+					continue;
+				Cell& cell = page.cells[strip];
+				cell.channel = id;
+				if (surface.page == 0 || surface.page == 2)
 				{
-					page.cells[strip] = {};
-					const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
-					if (const Channel* channel = findChannel(project, id))
-					{
-						page.cells[strip].kind = Cell::Kind::Monitor;
-						page.cells[strip].channel = id;
-						page.cells[strip].on = channel->monitor;
-					}
+					const bool input = surface.page == 2;
+					cell.kind = Cell::Kind::Choice;
+					cell.input = input;
+					cell.text = page.subtitle;
+					cell.choices = routingChoicesOf(project, id, input);
+					cell.choice = input ? channel->input : channel->output;
+					cell.send = 0;
 				}
+				else if (surface.page == 1)
+				{
+					cell.kind = Cell::Kind::Monitor;
+					cell.on = channel->monitor;
+				}
+				else
+				{
+					cell = cellOf(id, model.controlledParameters(id),
+						surface.page == 3 ? stripTarget(P::PreGain) : stripTarget(P::Phase), page.subtitle);
+				}
+			}
 			break;
+		}
 		case Mode::Pan:
 			perChannel("Pan", {{"Left-Right", {Type::Pan, 0, 0, 0, 0}}, {"Front-Rear", stripTarget(P::SurroundFront)}});
 			break;
@@ -682,26 +783,51 @@ namespace gnubase::engine::midi::mackie
 		{
 			page.perChannel = true;
 			page.title = "FX Send" + std::to_string(static_cast<size_t>(surface.item) + 1);
-			page.pages = 4;
+			page.pages = 6;
 			surface.page = std::clamp(surface.page, 0, page.pages - 1);
 			const size_t number = static_cast<size_t>(surface.item) + 1;
-			const std::array<const char*, 4> names{"Level", "Enable", "Pre/Post", "All Sends"};
+			// Level, the switch, pre-fader, the panning, the bus destination and all sends (Remote Control Devices
+			// pp. 21-24).
+			const std::array<const char*, 6> names{"Level", "Enable", "Pre/Post", "Pan", "Bus Dest", "All Sends"};
 			page.subtitle = names[static_cast<size_t>(surface.page)];
 			for (size_t strip = 0; strip < page.cells.size(); ++strip)
 			{
 				const ObjectId id = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
 				if (id == 0)
 					continue;
-				if (surface.page == 3)
+				Cell& cell = page.cells[strip];
+				cell.channel = id;
+				if (surface.page == 5)
 				{
 					const Channel* channel = findChannel(project, id);
 					if (channel != nullptr && channel->format != ChannelFormat::None)
 					{
-						page.cells[strip].kind = Cell::Kind::AllSends;
-						page.cells[strip].channel = id;
-						page.cells[strip].text = "All Sends";
-						page.cells[strip].on = std::any_of(
+						cell.kind = Cell::Kind::AllSends;
+						cell.text = "All Sends";
+						cell.on = std::any_of(
 							channel->sends.begin(), channel->sends.end(), [](const Send& send) { return send.on; });
+					}
+				}
+				else if (surface.page == 3 || surface.page == 4)
+				{
+					// The send's panning, or where it goes: neither has a lane of its own, so the reference's first
+					// eight sends, which the channel set shows one of.
+					const Channel* channel = findChannel(project, id);
+					if (channel == nullptr || channel->format == ChannelFormat::None)
+						continue;
+					const Send& send = channel->sends[number - 1];
+					cell.send = static_cast<uint8_t>(number);
+					cell.text = page.subtitle;
+					if (surface.page == 3)
+					{
+						cell.kind = Cell::Kind::SendPan;
+						cell.value = send.pan;
+					}
+					else
+					{
+						cell.kind = Cell::Kind::Choice;
+						cell.choices = sendDestinationsOf(project, id);
+						cell.choice = send.destination;
 					}
 				}
 				else
@@ -713,7 +839,7 @@ namespace gnubase::engine::midi::mackie
 						target = sendTarget(Type::SendOn, number);
 					else
 						target = sendTarget(Type::SendPreFader, number);
-					page.cells[strip] = cellOf(id, model.controlledParameters(id), target, page.subtitle);
+					cell = cellOf(id, model.controlledParameters(id), target, page.subtitle);
 				}
 			}
 			break;
@@ -772,16 +898,34 @@ namespace gnubase::engine::midi::mackie
 		}
 		case Mode::Sends:
 		{
-			// As many sends as there are V-pots: their levels, their switches and pre-fader, then the next sends.
+			// As many sends as there are V-pots: their levels, their switches and pre-fader, and where they go,
+			// then the next sends (Remote Control Devices pp. 19-20).
 			page.title = "FX Send";
 			const std::vector<ControlledParameter> parameters = model.controlledParameters(surface.selected);
+			const Channel* channel = findChannel(project, surface.selected);
 			std::vector<Cell> all;
 			for (size_t first = 1; first <= g_maxSends; first += surface.width())
+			{
 				for (const auto& [name, type] : {std::pair("Level ", Type::SendLevel), std::pair("On ", Type::SendOn),
 						 std::pair("Pre ", Type::SendPreFader)})
 					for (size_t number = first; number < first + surface.width(); ++number)
 						all.push_back(cellOf(
 							surface.selected, parameters, sendTarget(type, number), name + std::to_string(number)));
+				for (size_t number = first; number < first + surface.width(); ++number)
+				{
+					Cell cell;
+					cell.text = "Dest " + std::to_string(number);
+					if (channel != nullptr && channel->format != ChannelFormat::None)
+					{
+						cell.kind = Cell::Kind::Choice;
+						cell.channel = surface.selected;
+						cell.send = static_cast<uint8_t>(number);
+						cell.choices = sendDestinationsOf(project, surface.selected);
+						cell.choice = channel->sends[number - 1].destination;
+					}
+					all.push_back(std::move(cell));
+				}
+			}
 			turnTo(page, surface, std::move(all));
 			break;
 		}

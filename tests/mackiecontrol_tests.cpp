@@ -929,12 +929,13 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	Client& client = *unit.client;
 	run(client, "mackieControl.select", {{"track", unit.channels[1].track}});
 
-	// LAST: the selected channel's sends, their levels on page 1, their switches on page 2, pre-fader on page 3.
+	// LAST: the selected channel's sends, their levels on page 1, their switches on page 2, pre-fader on page 3 and
+	// where they go on page 4.
 	unit.press({41});
 	CHECK(list(client).at("mode") == "sends");
 	CHECK(unit.look().upper().substr(0, 14) == "Level 1Level 2");
 	CHECK(unit.look().lower().substr(0, 7) == "FX Send");
-	CHECK(unit.look().lower().substr(46) == "Page:01/06");
+	CHECK(unit.look().lower().substr(46) == "Page:01/08");
 	CHECK(unit.look().leds.at(41) == 127);
 	CHECK(unit.look().leds.at(42) == 0);
 	const double before = unit.value(1, sendOf("sendLevel", 2));
@@ -953,9 +954,9 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	CHECK(unit.value(1, sendOf("sendPreFader", 1)) == 1.0);
 	// SHIFT and the CHANNEL buttons go to the last and the first page, which hold.
 	unit.press({g_shift, 49});
-	CHECK(list(client).at("page") == 5);
+	CHECK(list(client).at("page") == 7);
 	unit.press({49});
-	CHECK(list(client).at("page") == 5);
+	CHECK(list(client).at("page") == 7);
 	unit.press({g_shift, 48});
 	CHECK(list(client).at("page") == 0);
 
@@ -965,7 +966,7 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	CHECK(unit.look().leds.at(41) == 1); // it blinks
 	unit.press({g_shift, 41});
 	CHECK(list(client).at("item") == 1);
-	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/04");
+	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/06");
 	unit.turn(2, -8);
 	CHECK(unit.value(2, sendOf("sendLevel", 2)) < before);
 	CHECK(unit.value(0, sendOf("sendLevel", 2)) == Approx(before));
@@ -1019,14 +1020,19 @@ TEST_CASE("the Mackie Control's V-pots set the equalizer, the strip and the rout
 	unit.turn(0, -8);
 	CHECK(unit.value(0, strip(61)) < threshold);
 
-	// FIRST: the channels' monitoring, input gain and phase.
+	// FIRST: the channels' output and input busses, their monitoring, input gain and phase.
 	unit.press({40});
-	CHECK(unit.look().upper() == "Routing          Monitor                      Page:01/03");
+	CHECK(unit.look().upper().substr(17, 10) == "Output Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:01/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 7) == "Monitor");
 	unit.turn(1, 1);
 	CHECK(channelOf(client, 1).at("monitor") == true);
 	unit.turn(1, -1);
 	CHECK(channelOf(client, 1).at("monitor") == false);
 	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 10) == "Input Gain");
 	unit.turn(1, 8);
 	CHECK(unit.value(1, strip(0)) > 0.0);
 }
@@ -1817,6 +1823,8 @@ TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integ
 	unit.press({49});
 	unit.press({49});
 	unit.press({49});
+	unit.press({49});
+	unit.press({49});
 	CHECK(unit.look().upper().substr(17, 9) == "All Sends");
 	unit.turn(0, -1);
 	CHECK(unit.value(0, sendOf("sendOn", 1)) == 0.0);
@@ -1826,6 +1834,138 @@ TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integ
 	CHECK(unit.value(0, sendOf("sendOn", 1)) == 1.0);
 	CHECK(unit.value(0, sendOf("sendOn", 16)) == 1.0);
 	CHECK(unit.value(1, sendOf("sendOn", 1)) == 0.0);
+}
+
+TEST_CASE("the Mackie Control's sends set their panning and their bus destination", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "mackieControl.select", {{"track", unit.channels[0].track}});
+	// A group channel that the sends can go to.
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", "Group 01"}});
+	const auto send = [&](const TestTrack& track, int number)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == track.channel)
+				return channel.at("sends").at(static_cast<size_t>(number - 1));
+		return Json();
+	};
+
+	// SHIFT and LAST: page 04 pans one send of each channel, page 05 says where it goes, page 06 switches all.
+	unit.press({g_shift, 41});
+	CHECK(list(client).at("mode") == "channelSends");
+	CHECK(unit.look().upper().substr(0, 8) == "FX Send1");
+	CHECK(unit.look().upper().substr(46) == "Page:01/06");
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 3) == "Pan");
+	CHECK(unit.look().upper().substr(46) == "Page:04/06");
+	unit.turn(0, 8);
+	CHECK(send(unit.channels[0], 1).at("pan").get<double>() > 0.0);
+	CHECK(send(unit.channels[1], 1).at("pan").get<double>() == 0.0);
+	CHECK((unit.look().rings.at(0) & 0x0F) > 6); // the ring's dot is right of the center
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 8) == "Bus Dest");
+	CHECK(unit.look().upper().substr(46) == "Page:05/06");
+	unit.turn(0, 1);
+	CHECK(send(unit.channels[0], 1).at("destination") == groupChannel);
+	CHECK(unit.look().upperCell(0) == "Group01");
+	unit.turn(0, -1);
+	CHECK(send(unit.channels[0], 1).at("destination") == 0);
+	CHECK(unit.look().upperCell(0) == "No Dest");
+	// The choices hold at their last and their first. SHIFT and the CHANNEL buttons go back to page 01.
+	unit.turn(0, 2);
+	CHECK(send(unit.channels[0], 1).at("destination") == groupChannel); // held at the last
+	unit.turn(0, -2);
+	CHECK(send(unit.channels[0], 1).at("destination") == 0); // and at the first
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 9) == "All Sends");
+	unit.turn(0, 1);
+	CHECK(send(unit.channels[0], 1).at("on") == true);
+
+	// LAST: the destination of each send of the selected channel, on page 04 of each group of eight.
+	unit.press({41});
+	CHECK(list(client).at("mode") == "sends");
+	CHECK(unit.look().lower().substr(46) == "Page:01/08");
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().lower().substr(46) == "Page:04/08");
+	CHECK(unit.look().upper().substr(0, 6) == "Dest 1");
+	CHECK(unit.look().upper().substr(7, 6) == "Dest 2");
+	unit.turn(1, 1);
+	CHECK(send(unit.channels[0], 2).at("destination") == groupChannel);
+	CHECK(unit.look().upperCell(1) == "Group01");
+	unit.turn(1, -1);
+	CHECK(send(unit.channels[0], 2).at("destination") == 0);
+}
+
+TEST_CASE("the Mackie Control's routing selects the output and input busses", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "mackieControl.select", {{"track", unit.channels[0].track}});
+	const ObjectId inputBus =
+		run(client, "bus.add", {{"direction", "input"}, {"name", "In 01"}}).at("bus").at("id").get<ObjectId>();
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", "Group 01"}});
+	const auto route = [&](size_t position, const char* key)
+	{ return channelOf(client, position).at(key).get<ObjectId>(); };
+
+	// FIRST: the output busses of the channel set, the monitoring, the input busses, the input gain and the phase.
+	unit.press({40});
+	CHECK(list(client).at("mode") == "routing");
+	CHECK(unit.look().upper().substr(0, 7) == "Routing");
+	CHECK(unit.look().upper().substr(17, 10) == "Output Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:01/05");
+	run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"output", 0}});
+	unit.turn(0, 1);
+	const ObjectId outputBus = route(0, "output");
+	CHECK(outputBus != 0);
+	CHECK(outputBus != unit.channels[0].channel);
+	unit.turn(0, 1);
+	CHECK(route(0, "output") == groupChannel);
+	CHECK(unit.look().upperCell(0) == "Group01");
+	unit.turn(0, 2); // held at the last choice
+	CHECK(route(0, "output") == groupChannel);
+	unit.turn(0, -2);
+	unit.turn(0, -1);
+	CHECK(route(0, "output") == 0);
+	CHECK(unit.look().upperCell(0).substr(0, 6) == "No Bus");
+	CHECK(route(1, "output") != 0); // the other strip's channel keeps its output
+
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 7) == "Monitor");
+	CHECK(unit.look().upper().substr(46) == "Page:02/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 9) == "Input Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:03/05");
+	// A new channel records from the first input bus, so the first choice after none is that one.
+	run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"input", 0}});
+	unit.turn(0, 1);
+	CHECK(route(0, "input") != 0);
+	const ObjectId firstInput = route(0, "input");
+	unit.turn(0, 1);
+	CHECK(route(0, "input") == inputBus);
+	CHECK(unit.look().upperCell(0).substr(1, 5) == "In 01");
+	unit.turn(0, -1);
+	CHECK(route(0, "input") == firstInput);
+	unit.turn(0, -1);
+	CHECK(route(0, "input") == 0);
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 10) == "Input Gain");
+	CHECK(unit.look().upper().substr(46) == "Page:04/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 11) == "Input Phase");
+	CHECK(unit.look().upper().substr(46) == "Page:05/05");
+	unit.press({49}); // the last page holds
+	CHECK(unit.look().upper().substr(17, 11) == "Input Phase");
+	CHECK(unit.look().upper().substr(46) == "Page:05/05");
 }
 
 TEST_CASE("the Mackie Control's SHIFT and SENDS set the cue sends", "[integration]")

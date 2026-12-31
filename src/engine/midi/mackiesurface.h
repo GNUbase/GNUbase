@@ -226,6 +226,21 @@ namespace gnubase::engine::midi::mackie
 		All,
 	};
 
+	// One of the places a channel's audio can go: its output, the bus it listens to, or one of its sends'
+	// destinations.
+	struct Destination
+	{
+		ObjectId id = 0; // 0 for none
+		std::string name;
+	};
+	// Where a channel's sends can go (Remote Control Devices pp. 19-23): none, and the group, effect and folder
+	// channels other than its own whose audio doesn't come back to it.
+	std::vector<Destination> sendDestinationsOf(const Project& project, ObjectId channel);
+	// Where a channel plays (its output) or what it records or listens to (its input, pp. 28-29): none, the
+	// top-level busses of that direction, and the group, effect and folder channels, without those its audio comes
+	// back from.
+	std::vector<Destination> routingChoicesOf(const Project& project, ObjectId channel, bool input);
+
 	struct Cell
 	{
 		enum class Kind : uint8_t
@@ -237,6 +252,8 @@ namespace gnubase::engine::midi::mackie
 			Monitor,   // switches the channel's monitoring
 			AllSends,  // switches all sends of channel on or off
 			CueSend,   // a cue send's level, switch, pre-fader, pan, or all of channel
+			SendPan,   // a send's panning
+			Choice,    // picks one of the places the channel's audio goes: a send's destination, its output or input
 		};
 		Kind kind = Kind::None;
 		std::string text; // the parameter's short name, or what a cell without a parameter shows
@@ -246,7 +263,11 @@ namespace gnubase::engine::midi::mackie
 		bool on = false; // Active, Monitor, AllSends and the cue send's switches
 		CueSetting cueSetting = CueSetting::Level;
 		uint8_t cue = 0;    // the cue mix's slot, 1 to g_maxCueMixes (0 for All)
-		double value = 0.0; // the cue send's level in dB or pan
+		double value = 0.0; // the cue send's level in dB or pan, or a send's pan
+		uint8_t send = 0;   // SendPan and Choice: the send, 1 to g_maxSends, 0 for the channel's own routing
+		bool input = false; // Choice: the channel's input bus instead of its output
+		std::vector<Destination> choices; // Choice: where it can go, none first
+		ObjectId choice = 0;              // Choice: where it goes now
 	};
 	struct Page
 	{

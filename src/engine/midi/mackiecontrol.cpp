@@ -246,6 +246,50 @@ namespace gnubase::engine::midi
 				++applied;
 				return;
 			}
+			if (change.contains("route"))
+			{
+				const std::string route = change.at("route").get<std::string>();
+				if (route != "input" && route != "output")
+					return;
+				// As channel.set takes it: an input bus, an output bus, a group, an effect or a folder channel (p.
+				// 458).
+				model.runEdit("channel.set", project,
+					{{"channel", change.at("channel")}, {route, change.value("destination", ObjectId{0})}}, context);
+				++applied;
+				return;
+			}
+			if (change.contains("send"))
+			{
+				const ObjectId channelId = change.at("channel").get<ObjectId>();
+				const auto found = project.channels.find(channelId);
+				if (found == project.channels.end() || found->second.format == ChannelFormat::None)
+					return;
+				const int number = change.at("send").get<int>();
+				if (number < 1 || number > static_cast<int>(g_maxSends))
+					return;
+				const Send& send = found->second.sends[static_cast<size_t>(number - 1)];
+				const std::string setting = change.at("setting").get<std::string>();
+				Json item = {{"send", number}};
+				if (setting == "pan")
+				{
+					const double amount = change.at("amount").get<double>();
+					item["pan"] = change.at("mode") == "absolute"
+						? std::clamp((amount * 2.0) - 1.0, -1.0, 1.0)
+						: std::clamp(send.pan + (amount * 2.0 / 64.0), -1.0, 1.0);
+				}
+				else if (setting == "destination")
+				{
+					item["destination"] = change.value("destination", ObjectId{0});
+				}
+				else
+				{
+					return;
+				}
+				model.runEdit(
+					"channel.set", project, {{"channel", channelId}, {"sends", Json::array({item})}}, context);
+				++applied;
+				return;
+			}
 			if (change.contains("target"))
 			{
 				const double amount = change.at("amount").get<double>();
@@ -344,6 +388,23 @@ namespace gnubase::engine::midi
 				if (each.at("button") == button)
 					return switchesSomething(each.at("target").at("command").get<std::string>());
 			return false;
+		}
+
+		// The place a V-pot's click takes a cell that picks one of the places its audio can go, held at the first and
+		// the last; cell.choices.size() when the cell has no choice now.
+		size_t nextChoice(const Cell& cell, int clicks)
+		{
+			if (cell.choices.size() < 2)
+				return cell.choices.size();
+			size_t from = cell.choices.size();
+			for (size_t i = 0; i < cell.choices.size(); ++i)
+				if (cell.choices[i].id == cell.choice)
+					from = i;
+			if (from == cell.choices.size())
+				return from;
+			if (clicks < 0)
+				return from == 0 ? 0 : from - 1;
+			return std::min(from + 1, cell.choices.size() - 1);
 		}
 
 		// What the messages of one mackieControl.remoteInput do.
@@ -632,6 +693,29 @@ namespace gnubase::engine::midi
 					m_pending.push_back(std::move(change));
 					showValue(strip);
 				}
+				else if (cell.kind == Cell::Kind::SendPan)
+				{
+					m_pending.push_back({{"channel", cell.channel}, {"send", cell.send}, {"setting", "pan"},
+						{"mode", "absolute"}, {"amount", amount}});
+					showValue(strip);
+				}
+				else if (cell.kind == Cell::Kind::Choice && !cell.choices.empty())
+				{
+					// The fader stands where the choice is among the places the cell can go.
+					const size_t to = std::min(cell.choices.size() - 1,
+						static_cast<size_t>(std::lround(amount * static_cast<double>(cell.choices.size() - 1))));
+					if (cell.choices[to].id != cell.choice)
+					{
+						Json change = {{"channel", cell.channel}, {"setting", "destination"},
+							{"destination", cell.choices[to].id}};
+						if (cell.send != 0)
+							change["send"] = cell.send;
+						else
+							change["route"] = cell.input ? "input" : "output";
+						m_pending.push_back(std::move(change));
+						showValue(strip);
+					}
+				}
 				return;
 			}
 			changeVolume(strip, "absolute", amount);
@@ -682,6 +766,27 @@ namespace gnubase::engine::midi
 				{
 					change["value"] = clicks > 0;
 				}
+				m_pending.push_back(std::move(change));
+				showValue(at);
+				break;
+			}
+			case Cell::Kind::SendPan:
+				m_pending.push_back({{"channel", cell.channel}, {"send", cell.send}, {"setting", "pan"},
+					{"mode", "clicks"}, {"amount", clicks}});
+				showValue(at);
+				break;
+			case Cell::Kind::Choice:
+			{
+				// The next or the previous place that it can go, held at the first and the last.
+				const size_t to = nextChoice(cell, clicks);
+				if (to == cell.choices.size() || cell.choices[to].id == cell.choice)
+					break;
+				Json change = {
+					{"channel", cell.channel}, {"setting", "destination"}, {"destination", cell.choices[to].id}};
+				if (cell.send != 0)
+					change["send"] = cell.send;
+				else
+					change["route"] = cell.input ? "input" : "output";
 				m_pending.push_back(std::move(change));
 				showValue(at);
 				break;
@@ -1429,7 +1534,11 @@ namespace gnubase::engine::midi
 				"its fader; sendsAll (on or off) with channel, all of its sends; or cue (its slot 1 to 8, or 0 for "
 				"all) "
 				"with channel and setting (level or pan with mode and amount, or on, preFader or all with value), a "
-				"cue send. Changes of channels that don't exist, of parameters that no longer exist, of states the "
+				"cue send; send (1 to 16) with channel and setting (pan with mode and amount, or destination with "
+				"destination, the id of the group, effect or folder channel that it goes to, or 0), the same of "
+				"one send; route (input or output) with channel and destination, where the channel records from "
+				"or plays, an input bus, an output bus, a group, an effect or a folder channel, or 0. Changes of "
+				"channels that don't exist, of parameters that no longer exist, of states the "
 				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) and of cue "
 				"sends without a cue mix are skipped. "
 				"Each is a parameter.set, channel.set or bus.set. Returns how many it applied. " +
@@ -1449,9 +1558,12 @@ namespace gnubase::engine::midi
 												 {"enum", {"mute", "solo", "recordEnable", "listen", "monitor"}}}},
 										 {"value", {{"type", "boolean"}}}, {"sendsAll", {{"type", "boolean"}}},
 										 {"cue", {{"type", "integer"}, {"minimum", 0}, {"maximum", 8}}},
+										 {"send", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
+										 {"destination", {{"type", "integer"}, {"minimum", 0}}},
+										 {"route", {{"type", "string"}, {"enum", {"input", "output"}}}},
 										 {"setting",
 											 {{"type", "string"},
-												 {"enum", {"level", "on", "preFader", "pan", "all"}}}}},
+												 {"enum", {"level", "on", "preFader", "pan", "all", "destination"}}}}},
 									 {})}}},
 						{"time", {{"type", "number"}}}},
 					{"changes"}),
@@ -1472,9 +1584,12 @@ namespace gnubase::engine::midi
 						change.contains("channel") && change.contains("cue") && change.contains("value");
 					const bool cueTurn = change.contains("channel") && change.contains("cue") &&
 						change.contains("mode") && change.contains("amount");
-					require(parameter || state || bus || allSends || cueSwitch || cueTurn,
-						"a change has a channel with a target, mode and amount, a state and value, or a cue send, or "
-						"a bus with an amount");
+					const bool send =
+						change.contains("channel") && change.contains("send") && change.contains("setting");
+					const bool route = change.contains("channel") && change.contains("route");
+					require(parameter || state || bus || allSends || cueSwitch || cueTurn || send || route,
+						"a change has a channel with a target, mode and amount, a state and value, a cue send, a "
+						"send's setting, a route, or a bus with an amount");
 				}
 				for (const Json& change : context.parameters().at("changes"))
 					applyChange(model, project, context, change, applied);
