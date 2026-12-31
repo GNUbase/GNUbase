@@ -21,7 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <functional>
+#include <optional>
 #include <utility>
 
 namespace gnubase::ui
@@ -204,12 +204,6 @@ namespace gnubase::ui
 		render();
 	}
 
-	void MappingAssistant::pick(const Json& target)
-	{
-		m_beforeTouch.reset();
-		chooseFunction(target);
-	}
-
 	Rml::Element* MappingAssistant::find(const char* selector) const
 	{
 		Rml::Element* document = m_document.get();
@@ -352,9 +346,6 @@ namespace gnubase::ui
 
 	void MappingAssistant::controlTouched(const engine::Event& event)
 	{
-		// The control moved its parameter: the function stays the one that the user chose.
-		if (m_beforeTouch && m_beforeTouch->first == event.request)
-			pick(Json(m_beforeTouch->second));
 		if (event.data.value("surface", std::string()) == m_surface && !checked("#mapping-bypass-control"))
 			chooseControl(event.data.value("control", std::string()));
 	}
@@ -362,7 +353,8 @@ namespace gnubase::ui
 	void MappingAssistant::functionTouched(const engine::Event& event)
 	{
 		const Json& touched = event.data.at("touched");
-		if (touched.empty() || checked("#mapping-bypass-function"))
+		// A MIDI control that moves its parameter chooses no function: it is itself what the user chooses.
+		if (touched.empty() || !event.data.value("held", true) || checked("#mapping-bypass-function"))
 			return;
 		const Json& target = touched.at(0).at("target");
 		const auto channel = touched.at(0).value("channel", uint64_t{0});
@@ -372,10 +364,7 @@ namespace gnubase::ui
 			return; // a bus, which no mapping can name
 		if (const auto type = target.value("type", std::string()); found->midi && (type == "volume" || type == "pan"))
 			return; // a MIDI channel's, which parameter.get doesn't know
-		if (!m_beforeTouch || m_beforeTouch->first != event.request)
-			m_beforeTouch.emplace(event.request, m_function);
-		chooseFunction(
-			{{"type", "parameter"}, {"channel", static_cast<size_t>(found - m_channels.begin())}, {"target", target}});
+		pick({{"type", "parameter"}, {"channel", static_cast<size_t>(found - m_channels.begin())}, {"target", target}});
 	}
 
 	void MappingAssistant::chooseControl(const std::string& control)
@@ -391,7 +380,7 @@ namespace gnubase::ui
 		renderConfiguration();
 	}
 
-	void MappingAssistant::chooseFunction(const Json& target)
+	void MappingAssistant::pick(const Json& target)
 	{
 		if (target == m_function)
 			return;
@@ -1082,7 +1071,7 @@ namespace gnubase::ui
 			if (m_doubleClicked)
 				selectFunction();
 			else if (index && *index < m_rows.size() && !m_rows.at(*index).target.is_null())
-				pick(Json(m_rows.at(*index).target));
+				pick(m_rows.at(*index).target);
 		}
 		else if (id == "mapping-search")
 		{

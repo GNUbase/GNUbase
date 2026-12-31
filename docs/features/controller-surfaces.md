@@ -171,8 +171,8 @@ mappings come from `src/ui/surfaceview.cpp`, which the tab uses too.
   (`automation.touched`), unless Bypass Function Learn Mode is on; Pick for MIDI Remote Mapping in a parameter's context
   menu (where Assign to Modulator is, and in the instrument panels), which sends `controllerSurface.pick` with the track
   and the parameter's target and opens the assistant through the event `controllerSurface.picked`; or a click in the
-  functions browser. A control of the surface that moves its own parameter chooses only itself: both events come from
-  the same command, and the function goes back to what it was. A bus's and a MIDI track's volume and pan can't be
+  functions browser. A MIDI control that moves its own parameter chooses only itself: `automation.touched`
+  has `held` false for it. A bus's and a MIDI track's volume and pan can't be
   mapped, so moving them chooses nothing.
 - **Applying.** Apply Mapping, a double click on a control while a function is chosen, or on a function while a control
   is chosen sends `controllerSurface.map` for the active page. Then both are free for the next mapping. Reset Mapping

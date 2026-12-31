@@ -10,10 +10,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace Rml
@@ -87,7 +85,6 @@ namespace gnubase::ui
 		void functionTouched(const engine::Event& event);
 		void controlTouched(const engine::Event& event);
 		void chooseControl(const std::string& control);
-		void chooseFunction(const engine::Json& target);
 		// Maps the control to the function on the active page, and forgets both for the next mapping.
 		void apply();
 		// Gives the selected mapping other members, such as its mode.
@@ -135,11 +132,8 @@ namespace gnubase::ui
 		std::string m_copyOf;                        // the page that the new page is a copy of, if any
 		engine::Json m_list;                         // controllerSurface.list
 		std::string m_surface;
-		std::string m_control;   // the control chosen for the next mapping
-		engine::Json m_function; // the function chosen for it, a mapping's target, or null
-		// What the function was before a change of parameters by a command, to go back to it when the command turns out
-		// to be a control's of a surface: touching a control mustn't choose what it is mapped to.
-		std::optional<std::pair<engine::RequestId, engine::Json>> m_beforeTouch;
+		std::string m_control;     // the control chosen for the next mapping
+		engine::Json m_function;   // the function chosen for it, a mapping's target, or null
 		std::string m_mapping;     // the control of the mapping selected in the list
 		std::string m_mappingRows; // the list's RML
 		std::string m_sort = "control";
