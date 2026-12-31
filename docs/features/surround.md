@@ -205,10 +205,11 @@ panner, not just width and rotation); signal depth and height, tilting, elevatio
 panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836); speaker solo,
 mute and disable on send panners (p. 829). In Ambisonics: field size and distance in the panner (p. 857), binaural
 decoding from SOFA files and the decoder's other HRTF modes (pp. 860-861), the fourth order at 192 kHz, which needs more
-than one core with MSVC and Clang and which partitioned convolution would solve, the Head Tracking window's UI and
-tracking devices other than the OSC server, head-locked signals, the Control Room's automatic decoder and the decoder as
-an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object Mode's settings
-(the manual does not exclude it).
+than one core with MSVC and Clang and which partitioned convolution would solve, tracking devices other than the OSC
+server and the Head Tracking window's Rescan Connected Devices, Keep Inactive Devices Initialized and Enable Head
+Tracking, head-locked signals, the Control Room's automatic decoder and the decoder as an insert effect, and remote
+control of a 360-degree video player (pp. 858-869); automating the Object Mode's settings (the manual does not exclude
+it).
 
 ## Checks
 
