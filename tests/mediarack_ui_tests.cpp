@@ -894,9 +894,9 @@ TEST_CASE("the media rack lets the values of a user attribute be typed in its re
 	f.openFavorite();
 	f.app.call("settings.set", {{"key", "ui.mediaSettings"}, {"value", {{"allowEditing", true}}}});
 	f.app.call("settings.set", {{"key", "ui.mediaColumns"}, {"value", {{"all", {{"Loop", true}}}}}});
-	REQUIRE(f.wait(".media-columns span.col-Loop"));
+	REQUIRE(f.wait(".media-columns span[column='Loop']"));
 	// The user's own values are theirs to type, as those of the library's own attributes are (p. 807).
-	REQUIRE(f.wait("#media-list listitem[value='0'] span.col-Loop[media-attribute]"));
+	REQUIRE(f.wait("#media-list listitem[value='0'] span[column='Loop'][media-attribute]"));
 }
 
 TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
