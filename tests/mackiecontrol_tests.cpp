@@ -108,6 +108,43 @@ namespace
 		return 0;
 	}
 
+	// The lane of a track or of a bus with this target, as automationLane.list lists it, or null.
+	Json laneOf(Client& client, ObjectId owner, bool ofTheBus, const Json& target)
+	{
+		const Json lanes = ofTheBus ? run(client, "automationLane.list", {{"bus", owner}}).at("lanes")
+									: run(client, "automationLane.list", {{"track", owner}}).at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("target") == target)
+				return each;
+		return Json(nullptr);
+	}
+
+	// Whether a lane's write pass goes on, as automation.get's writingLanes says.
+	bool writingLane(Client& client, const Json& lane)
+	{
+		const Json ids = run(client, "automation.get").at("writingLanes");
+		return lane != Json(nullptr) && std::find(ids.begin(), ids.end(), lane.at("id")) != ids.end();
+	}
+
+	// A lane's point, in the order of the positions.
+	struct WrittenPoint
+	{
+		int64_t position = 0;
+		double value = 0.0;
+	};
+
+	std::vector<WrittenPoint> pointsOf(const Json& lane)
+	{
+		std::vector<WrittenPoint> points;
+		if (lane == Json(nullptr))
+			return points;
+		for (const Json& point : lane.at("points"))
+			points.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>()});
+		std::sort(points.begin(), points.end(),
+			[](const WrittenPoint& a, const WrittenPoint& b) { return a.position < b.position; });
+		return points;
+	}
+
 	int addDevice(Client& client, const std::string& input = "", const std::string& output = "")
 	{
 		return run(client, "mackieControl.add", {{"input", input}, {"output", output}})
@@ -2530,4 +2567,255 @@ TEST_CASE("the Mackie Control's faders write touch automation while they are tou
 	CHECK(list(client).at("selected") == 0);
 	input(client, Json::array({message(0x80, 0, 104, 0)}));
 	run(client, "transport.stop");
+}
+
+TEST_CASE("a Mackie Control fader's release keeps what its punch out wrote in the lane", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId main = mainMixBus(client);
+	addDevice(client);
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	const ObjectId fader = run(client, "automationLane.add", {{"track", track}, {"target", volume}, {"write", true}})
+							   .at("lane")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId mix = run(client, "automationLane.add", {{"bus", main}, {"target", volume}, {"write", true}})
+							 .at("lane")
+							 .at("id")
+							 .get<ObjectId>();
+	// The curves before: the old value from the start, and another one well behind where the faders are let go,
+	// which the pass replaces while it writes. A track's lane is in its time base, a bus's in ticks.
+	const auto oldCurve = [](Client& client, ObjectId lane, int64_t behind)
+	{
+		run(client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+						{{"position", behind}, {"value", -18.0}}}}});
+	};
+	const auto hasPoint = [](const std::vector<WrittenPoint>& points, int64_t position, double value)
+	{
+		return std::any_of(points.begin(), points.end(), [position, value](const WrittenPoint& point)
+			{ return point.position == position && point.value == Approx(value); });
+	};
+	oldCurve(client, fader, 96000);
+	oldCurve(client, mix, 10000000);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// A release on its own, as touch mode nearly always has it: the fader writes while it is held and then lets
+	// go, and what its punch out wrote stays, though nothing of that call set a value.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	const int64_t letGo = run(client, "transport.get").at("position").get<int64_t>();
+	REQUIRE(writingLane(client, laneOf(client, track, false, volume)));
+	const size_t step = run(client, "history.get").at("position").get<size_t>();
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, track, false, volume)));
+	// The point past the punch out comes back, and the curve returns to the old value from where the fader was let
+	// go, as touch mode asks (pp. 885, 894).
+	const std::vector<WrittenPoint> after = pointsOf(laneOf(client, track, false, volume));
+	CHECK(hasPoint(after, 96000, -18.0));
+	CHECK(std::any_of(after.begin(), after.end(),
+		[letGo](const WrittenPoint& point) { return point.position >= letGo && point.value == Approx(-6.0); }));
+	CHECK(std::none_of(after.begin(), after.end(),
+		[letGo](const WrittenPoint& point) { return point.position > letGo && point.value > -1.0; }));
+	// The fader stood still for longer than a movement's pause before it was let go: its release still joins the
+	// step of the drag, so that one Undo takes back both.
+	CHECK(run(client, "history.get").at("position").get<size_t>() == step);
+
+	// The same for the master fader, whose release is a bus's lane.
+	inputAt(client, 4000.0, Json::array({message(0x90, 0, 112, 127)}));
+	inputAt(client, 4000.0, Json::array({message(0xE0, 8, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(writingLane(client, laneOf(client, main, true, volume)));
+	inputAt(client, 5000.0, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writingLane(client, laneOf(client, main, true, volume)));
+	const std::vector<WrittenPoint> mixAfter = pointsOf(laneOf(client, main, true, volume));
+	CHECK(hasPoint(mixAfter, 10000000, -18.0));
+	CHECK(std::any_of(mixAfter.begin(), mixAfter.end(),
+		[](const WrittenPoint& point) { return point.position > 0 && point.value == Approx(-6.0); }));
+
+	// A release that ends no pass makes no undo step: neither a fader's, which wrote nothing, nor a change of a
+	// control that has no running pass.
+	run(client, "transport.stop");
+	const size_t idle = run(client, "history.get").at("position").get<size_t>();
+	inputAt(client, 6000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 6000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(run(client, "history.get").at("position").get<size_t>() == idle);
+	const Json release = {{"changes",
+		Json::array({{{"channel", added.at("channel").at("id")}, {"target", volume}, {"released", true}}})}};
+	CHECK(run(client, "mackieControl.setChannels", release).at("applied") == 0);
+	CHECK(run(client, "history.get").at("position").get<size_t>() == idle);
+}
+
+TEST_CASE("a Mackie Control release names the control that it lets go of", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	addDevice(client);
+	const std::string needed = "release with a channel and a target or a bus";
+	// A release needs its channel with the target, or its bus: the description says so, and the lane that it lets
+	// go of can't be found without them.
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"released", true}}})}}),
+		ContainsSubstring(needed));
+	// released false is no release, and a change with nothing else is refused too.
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"released", false}}})}}),
+		ContainsSubstring(needed));
+	// A release of a control that no pass runs for applies nothing and changes nothing.
+	const Json release = {
+		{"changes", Json::array({{{"channel", track.channel}, {"target", {{"type", "volume"}}}, {"released", true}}})}};
+	CHECK(run(client, "mackieControl.setChannels", release).at("applied") == 0);
+}
+
+TEST_CASE("the Mackie Control's FLIP fader lets go of the send that it wrote", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	addDevice(client);
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	// The send has a curve before, which the pass replaces while the fader writes it.
+	const Json level = sendOf("sendLevel", 1);
+	const ObjectId send = run(client, "automationLane.add", {{"track", track}, {"target", level}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", send},
+			{"points",
+				{{{"position", 0}, {"value", -20.0}, {"shape", "step"}}, {{"position", 96000}, {"value", -40.0}}}}});
+	run(client, "mackieControl.select", {{"track", track}});
+	// LAST: the selected channel's sends; FLIP: they are on the faders.
+	inputAt(client, 0.0,
+		Json::array(
+			{message(0x90, 0, 41, 127), message(0x80, 0, 41, 0), message(0x90, 0, 50, 127), message(0x80, 0, 50, 0)}));
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// The fader writes the send's level while it is held, and its release lets go of that level: no pass of the
+	// strip's volume runs, and the send's pass is the one that punches out.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(writingLane(client, laneOf(client, track, false, level)));
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, track, false, level)));
+	const std::vector<WrittenPoint> sendPoints = pointsOf(laneOf(client, track, false, level));
+	CHECK(std::any_of(sendPoints.begin(), sendPoints.end(),
+		[](const WrittenPoint& point) { return point.position == 96000 && point.value == Approx(-40.0); }));
+	CHECK(std::any_of(sendPoints.begin(), sendPoints.end(),
+		[](const WrittenPoint& point) { return point.position > 0 && point.value == Approx(-20.0); }));
+}
+
+TEST_CASE("a Mackie Control fader keeps the other strip's pass when the bank shifts while it is held", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 16; ++index)
+		tracks.push_back(addTrack(client));
+	addDevice(client);
+	const TestTrack first = tracks[0];
+	const TestTrack other = tracks[8]; // what strip 0 shows after BANK RIGHT
+	const Json volume = {{"type", "volume"}};
+	for (const TestTrack& track : {first, other})
+	{
+		run(client, "track.set", {{"track", track.track}, {"writeAutomation", true}});
+		run(client, "automationLane.add", {{"track", track.track}, {"target", volume}, {"write", true}});
+	}
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	// The other channel's pass comes from the mouse, whose control is held.
+	run(client, "channel.set", {{"channel", other.channel}, {"volume", -6.0}});
+	REQUIRE(writingLane(client, laneOf(client, other.track, false, volume)));
+	// The fader of strip 0 writes its channel's volume while it is held.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 32)}));
+	run(client, "audio.render", {{"frames", 1024}});
+	REQUIRE(writingLane(client, laneOf(client, first.track, false, volume)));
+	// BANK RIGHT: strip 0 shows the other channel now, and the release lets go of the channel that the fader
+	// wrote, not of the one that the strip shows.
+	inputAt(client, 1500.0, Json::array({message(0x90, 0, 47, 127), message(0x80, 0, 47, 0)}));
+	CHECK(list(client).at("bank") == 8);
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, first.track, false, volume)));
+	CHECK(writingLane(client, laneOf(client, other.track, false, volume)));
+}
+
+TEST_CASE("a Mackie Control fader whose device went away writes unheld", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	addDevice(client, "dummy/in/Keys");
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	run(client, "transport.set", {{"left", 0}, {"right", 1920}, {"cycle", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+
+	// The fader is held, and its device gets no input any more: it counts as let go, so that its lane is not
+	// blocked when playback jumps.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	run(client, "mackieControl.set", {{"device", 1}, {"input", ""}});
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 32)}));
+	run(client, "audio.render", {{"frames", 1024}}); // the cycle jumped back
+	REQUIRE(run(client, "transport.get").at("position").get<int64_t>() < 1920);
+	inputAt(client, 1500.0, Json::array({message(0xE0, 0, 0, 64)}));
+	CHECK(writingLane(client, laneOf(client, track, false, volume)));
+	CHECK(!pointsOf(laneOf(client, track, false, volume)).empty());
+}
+
+TEST_CASE("only the first Mackie Control device's master fader has a touch", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId main = mainMixBus(client);
+	addTrack(client);
+	addDevice(client, "dummy/in/Keys");
+	addDevice(client, "dummy/in/Second");
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	run(client, "automationLane.add", {{"bus", main}, {"target", volume}, {"write", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	// The main mix's pass comes from the mouse.
+	run(client, "bus.set", {{"bus", main}, {"volume", -6.0}});
+	REQUIRE(writingLane(client, laneOf(client, main, true, volume)));
+
+	// Note 112 of the second device is nothing: only the first device's fader 9 moves the main mix, so its touch
+	// and its release let go of nothing.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 112, 127, "dummy/in/Second")}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 8, 0, 96, "dummy/in/Second")}));
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 112, 0, "dummy/in/Second")}));
+	CHECK(writingLane(client, laneOf(client, main, true, volume)));
+
+	// The first device's master fader writes while it is held, and its release punches that pass out.
+	inputAt(client, 3000.0, Json::array({message(0x90, 0, 112, 127)}));
+	inputAt(client, 3000.0, Json::array({message(0xE0, 8, 0, 96)}));
+	run(client, "audio.render", {{"frames", 1024}});
+	inputAt(client, 4000.0, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writingLane(client, laneOf(client, main, true, volume)));
 }

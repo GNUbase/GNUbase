@@ -335,9 +335,10 @@ namespace gnubase::engine
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
-		// movement, a new one after a pause. Only on the command thread, for each call that changed something or turned
-		// a control by less than a step.
-		std::string remoteMovement(const Json& parameters);
+		// movement, a new one after a pause. joinsRunning keeps the movement that ran before, for a call that only
+		// lets go of controls, which then joins the step of the drag that wrote them. Only on the command thread, for
+		// each call that changed something or turned a control by less than a step.
+		std::string remoteMovement(const Json& parameters, bool joinsRunning = false);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.

@@ -9293,7 +9293,7 @@ namespace gnubase::engine
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
 				"channel.set, and with held false (default true) a change comes from a control that can't tell when "
-				"it is let go, as channel.set's held has it. "
+				"it is let go, as parameter.set's held has it. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
