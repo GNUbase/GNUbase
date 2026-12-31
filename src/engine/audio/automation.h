@@ -617,11 +617,13 @@ namespace gnubase::engine
 		// Two gains per send number, so that a send that moves to another destination glides out of the old one while
 		// it glides into the new one. gain: the send node's gain after the last block (SendStrip), -1 before the
 		// first, written by the audio thread; the command thread keeps a node that went on gliding out while it is
-		// above 0. destination and preFader: the command thread's, what the node of the last graph had, 0 if none.
+		// above 0. destination, sideChainInput and preFader: the command thread's, what the node of the last graph had,
+		// 0 if none.
 		struct SendGain
 		{
 			std::atomic<float> gain{-1.0f};
 			ObjectId destination = 0;
+			uint32_t sideChainInput = 0; // and which of the destination's side-chain inputs, when it is a plugin (#74)
 			bool preFader = false;
 			bool on = false;     // audio thread: whether the last processed block's send was switched on
 			bool preTap = false; // audio thread: the last audible tap, retained while this destination fades out

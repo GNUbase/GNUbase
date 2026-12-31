@@ -46,21 +46,22 @@ namespace gnubase::engine
 		void writePoints(
 			pugi::xml_node parent, const Note& note, const std::vector<const ExpressionPoint*>& points, const char* id)
 		{
-			const NoteExpression expression = points.front()->type;
-			ExpressionType type{expression, g_controllerType, "normalized"};
+			const uint32_t expression = points.front()->type;
+			ExpressionType type{NoteExpression::Volume, g_controllerType, "normalized"};
 			for (const ExpressionType& candidate : g_types)
-				if (candidate.expression == expression)
+				if (plugin::expressionId(candidate.expression) == expression)
 					type = candidate;
 			pugi::xml_node lane = parent.append_child("Points");
 			lane.append_attribute("id") = id;
 			lane.append_attribute("unit") = type.unit;
 			pugi::xml_node target = lane.append_child("Target");
 			target.append_attribute("expression") = type.name;
-			if (expression >= NoteExpression::MidiPitchBend) // a MIDI message, on the note's channel
+			if (expression >=
+				plugin::expressionId(NoteExpression::MidiPitchBend)) // a MIDI message, on the note's channel
 				target.append_attribute("channel") = note.channel;
-			if (expression == NoteExpression::MidiPolyPressure)
+			if (expression == plugin::expressionId(NoteExpression::MidiPolyPressure))
 				target.append_attribute("key") = note.pitch;
-			if (expression >= NoteExpression::MidiControlFirst)
+			if (expression >= plugin::expressionId(NoteExpression::MidiControlFirst))
 				target.append_attribute("controller") =
 					static_cast<int>(expression) - static_cast<int>(NoteExpression::MidiControlFirst);
 			for (const ExpressionPoint* point : points)
@@ -146,7 +147,7 @@ namespace gnubase::engine
 				const double last = next != nullptr ? valueIn(timeline.unit, expression, next->value) : first;
 				if (next == nullptr || !point.linear || clamped(first) == clamped(last))
 				{
-					points.push_back({expression, from, clamped(first)});
+					points.push_back({plugin::expressionId(expression), from, clamped(first)});
 					continue;
 				}
 				// The file's unit is what a ramp is linear in, but from or to -inf dB it is linear in gain.
@@ -159,13 +160,13 @@ namespace gnubase::engine
 					return clamped(finite ? valueIn(timeline.unit, expression, between(point.value, next->value))
 										  : between(first, last));
 				};
-				points.push_back({expression, from, valueAt(from)});
+				points.push_back({plugin::expressionId(expression), from, valueAt(from)});
 				const auto span = static_cast<double>(std::min(next->position, length) - from);
 				const double steps = std::min(std::ceil(span / static_cast<double>(g_rampStep)), g_maxRampSteps);
 				for (int step = 1; step < steps && ++rampPoints <= g_maxRampPoints; ++step)
 				{
 					const time::Ticks at = from + std::llround(span * step / steps);
-					points.push_back({expression, at, valueAt(at)});
+					points.push_back({plugin::expressionId(expression), at, valueAt(at)});
 				}
 			}
 		}
@@ -173,10 +174,11 @@ namespace gnubase::engine
 
 	void writeNoteExpressions(pugi::xml_node element, const Note& note, const std::string& id)
 	{
-		std::map<NoteExpression, std::vector<const ExpressionPoint*>> lanes;
+		std::map<uint32_t, std::vector<const ExpressionPoint*>> lanes;
 		for (const ExpressionPoint& point : note.expressions)
-			if (point.position < note.length + note.releaseLength && point.type != NoteExpression::Vibrato &&
-				point.type != NoteExpression::Expression)
+			if (point.position < note.length + note.releaseLength &&
+				point.type != plugin::expressionId(NoteExpression::Vibrato) &&
+				point.type != plugin::expressionId(NoteExpression::Expression) && isKnownExpression(point.type))
 				lanes[point.type].push_back(&point);
 		if (lanes.empty())
 			return;
@@ -186,7 +188,7 @@ namespace gnubase::engine
 			element.append_attribute("id") = id.c_str();
 		}
 		for (const auto& [expression, points] : lanes)
-			writePoints(element, note, points, (id + "-" + std::to_string(static_cast<int>(expression))).c_str());
+			writePoints(element, note, points, (id + "-" + std::to_string(expression)).c_str());
 	}
 
 	time::Ticks ticksAfter(const time::TempoMap& tempo, double start, double time, bool seconds)

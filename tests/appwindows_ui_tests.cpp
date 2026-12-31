@@ -52,7 +52,34 @@ TEST_CASE("the app's windows without saved bounds open at their size in dp at th
 	{ return ui::centred({coordinates(width), coordinates(height)}, primary).size(); };
 
 	app.appUi().toggleMixer(1);
-	CHECK(app.shell().bounds(app.appUi().mixerWindow(1)).size() == expected(1000, 560));
+	const ui::WindowId mixer = app.appUi().mixerWindow(1);
+	CHECK(app.shell().bounds(mixer).size() == expected(1040, 560));
+
+	// A mixer window opens wide enough for its toolbar, whose controls take 994 dp at their smallest, the right
+	// zone's button among them: at 1000 dp the number field beside the zoom buttons kept 8 dp of room, too narrow
+	// to show a value (#191). The boxes ui::Automation shows are in the window's pixels.
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto elementBox = [&app, mixer](const std::string& selector)
+	{ return app.ui().dom(mixer, selector, 0).at("elements").at(0).at("box"); };
+	const float ratio = app.shell().find(mixer)->dpRatio();
+	const auto dp = [ratio](const Json& bounds, const char* side)
+	{ return static_cast<int>(std::lround(static_cast<float>(bounds.at(side).get<int>()) / ratio)); };
+	const Json toolbar = elementBox(".mixer-toolbar");
+	const Json controls = app.ui().dom(mixer, ".mixer-toolbar > *", 0).at("elements");
+	REQUIRE(controls.size() > 10);
+	// The toolbar's padding, which the first control starts after.
+	const int padding = dp(controls.at(0).at("box"), "x") - dp(toolbar, "x");
+	const int left = dp(toolbar, "x") + padding;
+	const int right = dp(toolbar, "x") + dp(toolbar, "width") - padding;
+	for (const Json& control : controls)
+	{
+		INFO(control.value("id", control.value("tag", std::string())));
+		const Json& each = control.at("box");
+		CHECK(dp(each, "x") >= left);
+		CHECK(dp(each, "x") + dp(each, "width") <= right);
+	}
+	// The number field keeps the room its value needs, next to the zoom buttons.
+	CHECK(dp(elementBox("#mixer-channel-count"), "width") >= 40);
 
 	const std::size_t before = app.shell().windows().size();
 	app.appUi().toggleMarkers();

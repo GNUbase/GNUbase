@@ -2075,7 +2075,7 @@ TEST_CASE("dynamics as note volume become the volume expression of notes without
 					{"levels", {{"p", {{"volume", 0}}}, {"f", {{"volume", 127}}}}}}}});
 	std::vector<std::pair<int64_t, double>> points;
 	for (const engine::RenderExpression& point : f.engine.renderSnapshots().acquire().channels.at(0).expressions)
-		if (point.type == plugin::NoteExpression::Volume)
+		if (point.type == plugin::expressionId(plugin::NoteExpression::Volume))
 			points.emplace_back(point.position, point.value);
 	std::sort(points.begin(), points.end());
 	CHECK(points == std::vector<std::pair<int64_t, double>>{{0, 0.0}, {12000, 1.0}, {48000, 0.3}});

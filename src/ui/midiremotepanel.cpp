@@ -22,6 +22,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -58,6 +59,7 @@ namespace gnubase::ui
 		constexpr double g_gap = 4.0;
 		constexpr double g_minControl = 12.0;
 		constexpr double g_padding = 4.0;
+		constexpr double g_gridCell = 36.0;
 		constexpr double g_fallbackUnit = 56.0;
 		constexpr double g_minZoom = 0.25;
 		constexpr double g_maxZoom = 8.0;
@@ -104,6 +106,12 @@ namespace gnubase::ui
 				element->RemoveAttribute("checked");
 		}
 
+		bool textField(const Rml::Element* element)
+		{
+			return element != nullptr && element->GetTagName() == "input" &&
+				element->GetAttribute<Rml::String>("type", "text") != "checkbox";
+		}
+
 		Rml::Property dp(double value)
 		{
 			return {static_cast<float>(value), Rml::Unit::DP};
@@ -128,6 +136,84 @@ namespace gnubase::ui
 			double width = 1.0;
 			double height = 1.0;
 		};
+
+		// The control types of the MIDI Controller Surface Editor (reference manual pp. 1029-1030). An X/Y pad, an X/Y
+		// joystick and a push encoder add two controls.
+		struct PaletteType
+		{
+			const char* id;
+			const char* labelId;
+			const char* engineType;
+			const char* secondType;
+			const char* baseName;
+			const char* secondBaseName;
+
+			bool learnable() const
+			{
+				return secondType == nullptr && std::string_view(engineType) != "keys" &&
+					std::string_view(engineType) != "panel";
+			}
+		};
+		constexpr PaletteType g_palette[] = {
+			{"knob", "midiRemote.type.knob", "knob", nullptr, "Knob", nullptr},
+			{"fader", "midiRemote.type.fader", "fader", nullptr, "Fader", nullptr},
+			{"button", "midiRemote.type.button", "button", nullptr, "Button", nullptr},
+			{"pad", "midiRemote.type.pad", "pad", nullptr, "Trigger Pad", nullptr},
+			{"pitchbend", "midiRemote.type.pitchbend", "pitchbend", nullptr, "Pitchbend", nullptr},
+			{"modulation", "midiRemote.type.modulation", "modulation", nullptr, "Modulation", nullptr},
+			{"xyPad", "midiRemote.type.xyPad", "knob", "knob", "XY Pad X", "XY Pad Y"},
+			{"joystick", "midiRemote.type.joystick", "knob", "knob", "Joystick X", "Joystick Y"},
+			{"pushEncoder", "midiRemote.type.pushEncoder", "encoder", "button", "Push Encoder", "Push Encoder Push"},
+			{"keys", "midiRemote.type.keys", "keys", nullptr, "Keys", nullptr},
+			{"lamp", "midiRemote.type.lamp", "lamp", nullptr, "Lamp", nullptr},
+			{"panel", "midiRemote.type.panel", "panel", nullptr, "Blind Panel", nullptr},
+		};
+
+		const PaletteType* paletteType(const std::string& id)
+		{
+			for (const PaletteType& type : g_palette)
+				if (id == type.id)
+					return &type;
+			return nullptr;
+		}
+
+		bool drawnOnly(const std::string& type)
+		{
+			return type == "keys" || type == "panel";
+		}
+
+		Place placeOf(const Json& control)
+		{
+			Place place;
+			place.x = control.value("x", 0.0);
+			place.y = control.value("y", 0.0);
+			place.width = control.value("width", 1.0);
+			place.height = control.value("height", 1.0);
+			if (place.width <= 0.0)
+				place.width = 1.0;
+			if (place.height <= 0.0)
+				place.height = 1.0;
+			return place;
+		}
+
+		std::string uniqueName(const Json& controls, const std::string& base)
+		{
+			for (int number = 1;; ++number)
+			{
+				const std::string name = base + " " + std::to_string(number);
+				const bool taken = std::any_of(controls.begin(), controls.end(),
+					[&name](const Json& control) { return control.value("name", std::string()) == name; });
+				if (!taken)
+					return name;
+			}
+		}
+
+		Json defaultMessage(const std::string& engineType)
+		{
+			const bool bend = engineType == "pitchbend";
+			return {{"status", bend ? "pitchBend" : "cc"}, {"channel", 0}, {"number", 0}, {"valueMode", "absolute"},
+				{"minimum", 0}, {"maximum", bend ? 16383 : 127}};
+		}
 
 		struct Layout
 		{
@@ -208,6 +294,12 @@ namespace gnubase::ui
 			<span class="midi-controller-name text-label" data-i18n-user=""></span>
 			<span class="midi-incoming" data-i18n-title="midiRemote.incoming"><svg class="icon" src="../icons/general-rhombus.svg"/></span>
 			<button action="nextController" data-i18n-title="midiRemote.nextController">&gt;</button>
+			<button action="editSurface" data-i18n-title="midiRemote.editSurface" data-i18n="midiRemote.editShort" data-i18n-help="help.midiRemote.editSurface"></button>
+			<div class="midi-controller-editor-tools hidden">
+				<button action="undoEdit" data-i18n-title="midiRemote.undo" data-i18n="midiRemote.undo" data-i18n-help="help.midiRemote.undoEdit"></button>
+				<button action="redoEdit" data-i18n-title="midiRemote.redo" data-i18n="midiRemote.redo" data-i18n-help="help.midiRemote.redoEdit"></button>
+				<button action="closeEditor" data-i18n-title="midiRemote.closeEditor" data-i18n="midiRemote.closeEditor" data-i18n-help="help.midiRemote.closeEditor"></button>
+			</div>
 		</div>
 		<div class="midi-remote-section midi-remote-group" section="page" data-i18n-label="midiRemote.section.page" data-i18n-help="help.midiRemote.page">
 			<button action="previousPage" data-i18n-title="midiRemote.previousPage">&lt;</button>
@@ -239,11 +331,37 @@ namespace gnubase::ui
 	<div class="midi-remote-body">
 		<div class="midi-remote-overview hidden">
 			<div class="midi-overview-title text-small" data-i18n="midiRemote.overviewTitle"></div>
+			<div class="midi-overview-actions">
+				<button class="midi-overview-add" action="addSurface" data-i18n="midiRemote.addSurface" data-i18n-help="help.midiRemote.addSurface"></button>
+			</div>
 			<div class="midi-overview-list" data-i18n-help="help.midiRemote.overview" help-link="controller-surfaces.md"></div>
 		</div>
 		<div class="midi-remote-surface">
 			<div class="midi-surface-canvas hidden" data-i18n-help="help.midiRemote.surface" help-link="controller-surfaces.md"></div>
 			<div class="midi-empty" data-i18n="midiRemote.noSurfaces"></div>
+		</div>
+		<div class="midi-controller-editor hidden">
+			<div class="midi-controller-editor-message text-small" data-i18n-help="help.midiRemote.editor.messageBoard"></div>
+			<div class="midi-controller-editor-toolbar">
+				<div class="midi-controller-editor-palette" data-i18n-help="help.midiRemote.editor.palette">
+					<div class="midi-controller-editor-label text-small" data-i18n="midiRemote.editor.controls"></div>
+					<div class="midi-controller-editor-types"></div>
+				</div>
+				<div class="midi-controller-editor-actions" data-i18n-help="help.midiRemote.editor.actions">
+					<button action="addControl" data-i18n="midiRemote.editor.addControl" data-i18n-help="help.midiRemote.editor.actions"></button>
+					<button action="learnPlace" data-i18n="midiRemote.editor.learn" data-i18n-help="help.midiRemote.editor.actions"></button>
+					<button action="removeControl" data-i18n="midiRemote.editor.removeControl" data-i18n-help="help.midiRemote.editor.actions"></button>
+				</div>
+			</div>
+			<div class="midi-controller-editor-main">
+				<div class="midi-controller-editor-display" data-i18n-help="help.midiRemote.editor.display">
+					<div class="midi-controller-editor-grid"></div>
+				</div>
+				<div class="midi-controller-editor-properties" data-i18n-help="help.midiRemote.editor.properties">
+					<div class="midi-controller-editor-label text-small" data-i18n="midiRemote.editor.properties"></div>
+					<div class="midi-controller-editor-fields"></div>
+				</div>
+			</div>
 		</div>
 	</div>
 </midi-remoteframe>)";
@@ -252,9 +370,9 @@ namespace gnubase::ui
 
 	MidiRemotePanel::MidiRemotePanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
 		Rml::Element& root, const KeyCommands& keys, std::function<void(const std::string& folder)> openFolder,
-		std::function<void()> separateWindow)
+		std::function<void()> separateWindow, std::function<void()> openAdd)
 		: m_binding(binding), m_reads(reads), m_strings(strings), m_keys(keys), m_openFolder(std::move(openFolder)),
-		  m_separateWindow(std::move(separateWindow))
+		  m_separateWindow(std::move(separateWindow)), m_openAdd(std::move(openAdd))
 	{
 		root.SetInnerRML(panelRml());
 		localize(root, m_strings);
@@ -264,6 +382,7 @@ namespace gnubase::ui
 		{
 			m_root->AddEventListener(Rml::EventId::Click, this);
 			m_root->AddEventListener(Rml::EventId::Change, this);
+			m_root->AddEventListener(Rml::EventId::Blur, this, true); // blur doesn't bubble
 			m_root->AddEventListener(Rml::EventId::Mouseover, this);
 			m_root->AddEventListener(Rml::EventId::Keydown, this);
 		}
@@ -305,6 +424,21 @@ namespace gnubase::ui
 			}));
 		m_subscriptions.push_back(
 			m_binding.on("channel.changed", [this](const engine::Event& event) { channelChanged(event); }));
+		// A hosted instrument may tell its parameters only after it loaded: ask for their names again, so that a
+		// control mapped to one shows its name at once (modulatorspanel.cpp does the same).
+		m_subscriptions.push_back(m_binding.on("instrument.parametersChanged",
+			[this](const engine::Event& event)
+			{
+				if (!event.data.value("metadata", false))
+					return;
+				const auto channel = event.data.find("channel");
+				if (channel == event.data.end() || !channel->is_number())
+					return;
+				if (m_parametersAsked.erase(channel->get<uint64_t>()) == 0)
+					return;
+				if (isShown())
+					render();
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestProject(); }));
 		// A layout change can show the tab again after updates skipped while it was hidden.
 		m_subscriptions.push_back(m_binding.on("settings.changed",
@@ -322,6 +456,7 @@ namespace gnubase::ui
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);
 			root->RemoveEventListener(Rml::EventId::Change, this);
+			root->RemoveEventListener(Rml::EventId::Blur, this, true);
 			root->RemoveEventListener(Rml::EventId::Mouseover, this);
 			root->RemoveEventListener(Rml::EventId::Keydown, this);
 		}
@@ -333,6 +468,23 @@ namespace gnubase::ui
 		if (Rml::Element* pane = m_setupPane.get())
 			if (Rml::Element* parent = pane->GetParentNode())
 				parent->RemoveChild(pane);
+	}
+
+	void MidiRemotePanel::editSurface(const std::string& id)
+	{
+		if (id.empty())
+			return;
+		if (id != m_selected)
+			cancelLearn();
+		m_pendingEditor = id;
+		m_selected = id;
+		m_overview = false;
+		m_editing = true;
+		m_edit = EditorState();
+		clearIncoming();
+		render();
+		if (m_listStale)
+			refresh();
 	}
 
 	Rml::Element* MidiRemotePanel::find(const char* selector) const
@@ -412,14 +564,57 @@ namespace gnubase::ui
 			return std::any_of(surfaces.begin(), surfaces.end(),
 				[&id](const Json& each) { return each.value("surface", std::string()) == id; });
 		};
+		if (!m_pendingEditor.empty() && exists(m_pendingEditor))
+		{
+			const bool changed = m_selected != m_pendingEditor || !m_editing;
+			m_selected = m_pendingEditor;
+			m_pendingEditor.clear();
+			m_overview = false;
+			m_editing = true;
+			if (changed)
+				m_edit = EditorState();
+		}
 		if (surfaces.empty())
 		{
 			m_selected.clear();
-			m_overview = false;
+			if (m_pendingEditor.empty())
+				m_editing = false;
 		}
 		else if (m_selected.empty() || !exists(m_selected))
 		{
 			m_selected = surfaces.front().at("surface").get<std::string>();
+		}
+		if (m_editing)
+		{
+			const Json* shown = surface();
+			if (shown != nullptr && !shown->value("editor", false))
+			{
+				m_editing = false;
+				m_edit = EditorState();
+			}
+			else if (shown != nullptr && !m_edit.selected.empty() &&
+				std::none_of(shown->at("controls").begin(), shown->at("controls").end(),
+					[this](const Json& control) { return control.value("name", std::string()) == m_edit.selected; }))
+			{
+				m_edit.selected.clear();
+			}
+		}
+		if (m_edit.placed)
+		{
+			const Json* shown = surface();
+			const Json* control = selectedControl();
+			if (shown == nullptr || control == nullptr || m_selected != m_edit.placedSurface ||
+				m_edit.selected != m_edit.placedControl)
+			{
+				m_edit.placed = false;
+			}
+			else
+			{
+				const Place place = placeOf(*control);
+				if (place.x == m_edit.placedX && place.y == m_edit.placedY && place.width == m_edit.placedWidth &&
+					place.height == m_edit.placedHeight)
+					m_edit.placed = false;
+			}
 		}
 		render();
 	}
@@ -481,6 +676,17 @@ namespace gnubase::ui
 		for (const Json& each : m_list.at("surfaces"))
 			if (each.value("surface", std::string()) == m_selected)
 				return &each;
+		return nullptr;
+	}
+
+	const Json* MidiRemotePanel::selectedControl() const
+	{
+		const Json* shown = surface();
+		if (shown == nullptr || m_edit.selected.empty())
+			return nullptr;
+		for (const Json& control : shown->at("controls"))
+			if (control.value("name", std::string()) == m_edit.selected)
+				return &control;
 		return nullptr;
 	}
 
@@ -590,6 +796,7 @@ namespace gnubase::ui
 		renderInfo();
 		renderOverview();
 		renderSurface();
+		renderEditor();
 	}
 
 	void MidiRemotePanel::renderInfo()
@@ -621,6 +828,13 @@ namespace gnubase::ui
 		setDisabled(find("[action=zoomIn]"), !hasSurface);
 		setDisabled(find("[action=zoomFit]"), !hasSurface);
 		fillPages(hasSurface ? shown : nullptr);
+		const bool editable = hasSurface && shown != nullptr && shown->value("editor", false);
+		if (m_editing && shown != nullptr && !shown->value("editor", false))
+			m_editing = false;
+		setDisabled(find("[action=editSurface]"), !editable || m_editing);
+		setClass(find(".midi-controller-editor-tools"), "hidden", !m_editing);
+		setDisabled(find("[action=undoEdit]"), !hasSurface || shown == nullptr || !shown->value("canUndo", false));
+		setDisabled(find("[action=redoEdit]"), !hasSurface || shown == nullptr || !shown->value("canRedo", false));
 		showLastTouched();
 		showLastHovered();
 	}
@@ -745,7 +959,7 @@ namespace gnubase::ui
 		Rml::Element* list = find(".midi-overview-list");
 		if (overview == nullptr || list == nullptr)
 			return;
-		const bool show = m_overview && !m_list.at("surfaces").empty();
+		const bool show = m_overview && !m_editing;
 		setClass(overview, "hidden", !show);
 		if (!show)
 			return;
@@ -772,7 +986,7 @@ namespace gnubase::ui
 		Rml::Element* empty = find(".midi-empty");
 		if (area == nullptr || canvas == nullptr || empty == nullptr)
 			return;
-		const bool overview = m_overview && !m_list.at("surfaces").empty();
+		const bool overview = m_overview || m_editing;
 		setClass(area, "hidden", overview);
 		const Json* shown = surface();
 		const bool visible = !overview && shown != nullptr;
@@ -804,6 +1018,8 @@ namespace gnubase::ui
 			const std::string type = control.value("type", std::string());
 			const Json* mapping = mappingOf(*shown, name);
 			std::string classes = "midi-control type-" + type;
+			if (control.value("shape", std::string("rectangular")) == "circular")
+				classes += " shape-circular";
 			if (mapping != nullptr)
 				classes += " mapped";
 			if (touched.is_object() && touched.value("control", std::string()) == name)
@@ -852,6 +1068,426 @@ namespace gnubase::ui
 		}
 	}
 
+	void MidiRemotePanel::renderEditor()
+	{
+		Rml::Element* editor = find(".midi-controller-editor");
+		if (editor == nullptr)
+			return;
+		const Json* shown = surface();
+		if (m_editing && shown != nullptr && !shown->value("editor", false))
+			m_editing = false;
+		const bool active = m_editing && shown != nullptr && shown->value("editor", false);
+		setClass(editor, "hidden", !active);
+		if (!active)
+			return;
+		const Json learn = shown->value("learn", Json());
+		const char* messageId =
+			m_edit.placement ? "midiRemote.editor.messagePlacement" : "midiRemote.editor.messageEdit";
+		if (!learn.is_null() && learn.is_string() && !learn.get<std::string>().empty())
+			messageId = "midiRemote.editor.learning";
+		setText(find(".midi-controller-editor-message"), m_strings.text(messageId));
+
+		std::string palette;
+		for (const PaletteType& type : g_palette)
+			palette += R"(<button class="midi-type type-)" + std::string(type.id) +
+				(m_edit.type == type.id ? " selected" : "") + R"(" action="selectType" type=")" + type.id + R"(">)" +
+				encode(m_strings.text(type.labelId)) + "</button>";
+		if (Rml::Element* types = find(".midi-controller-editor-types"))
+		{
+			if (types->GetInnerRML() != palette)
+				types->SetInnerRML(palette);
+		}
+		const PaletteType* type = paletteType(m_edit.type);
+		setDisabled(find("[action=addControl]"), !m_edit.placement);
+		setDisabled(find("[action=learnPlace]"), !m_edit.placement || type == nullptr || !type->learnable());
+		setDisabled(find("[action=removeControl]"), m_edit.placement || selectedControl() == nullptr);
+
+		const Json& controls = shown->at("controls");
+		int columns = 8;
+		int rows = 4;
+		const auto extend = [&](double x, double y, double width, double height)
+		{
+			columns = std::max(columns, static_cast<int>(std::ceil(x + width)) + 1);
+			rows = std::max(rows, static_cast<int>(std::ceil(y + height)) + 1);
+		};
+		for (const Json& control : controls)
+		{
+			const Place place = placeOf(control);
+			extend(place.x, place.y, place.width, place.height);
+		}
+		if (m_edit.placement)
+			extend(m_edit.cursorX, m_edit.cursorY, m_edit.cursorWidth, m_edit.cursorHeight);
+		Rml::Element* grid = find(".midi-controller-editor-grid");
+		if (grid == nullptr)
+			return;
+		m_edit.gridColumns = columns;
+		m_edit.gridRows = rows;
+		// The cells are the repeating background of the grid: no element per cell, however far a control lies.
+		std::string rml;
+		for (const Json& control : controls)
+		{
+			const std::string name = control.value("name", std::string());
+			const std::string controlType = control.value("type", std::string());
+			std::string classes = "midi-controller-editor-control midi-control type-" + controlType;
+			if (control.value("shape", std::string("rectangular")) == "circular")
+				classes += " shape-circular";
+			if (name == m_edit.selected)
+				classes += " selected mapped";
+			const std::string typeId = "midiRemote.type." + controlType;
+			const auto typeLabel = m_strings.text(typeId);
+			rml += R"(<div class=")" + classes + R"(" control=")" + encode(name) + R"(" data-i18n-user="">)" +
+				R"(<div class="midi-control-name text-label">)" + encode(name) + R"(</div>)" +
+				R"(<div class="midi-control-function text-small">)" + encode(typeLabel) + "</div></div>";
+		}
+		if (m_edit.placement)
+			rml += R"(<div class="midi-controller-editor-cursor midi-control touched"></div>)";
+		grid->SetInnerRML(rml);
+		grid->SetProperty(Rml::PropertyId::Width, dp(columns * g_gridCell));
+		grid->SetProperty(Rml::PropertyId::Height, dp(rows * g_gridCell));
+		std::map<std::string, Place> byName;
+		for (const Json& control : controls)
+			byName[control.value("name", std::string())] = placeOf(control);
+		Rml::ElementList elements;
+		grid->QuerySelectorAll(elements, ".midi-controller-editor-control");
+		for (Rml::Element* element : elements)
+		{
+			const auto found = byName.find(std::string(element->GetAttribute<Rml::String>("control", "")));
+			if (found == byName.end())
+				continue;
+			const Place& place = found->second;
+			element->SetProperty(Rml::PropertyId::Left, dp(place.x * g_gridCell));
+			element->SetProperty(Rml::PropertyId::Top, dp(place.y * g_gridCell));
+			element->SetProperty(Rml::PropertyId::Width, dp(std::max(8.0, (place.width * g_gridCell) - 2.0)));
+			element->SetProperty(Rml::PropertyId::Height, dp(std::max(8.0, (place.height * g_gridCell) - 2.0)));
+		}
+		if (Rml::Element* cursor = grid->QuerySelector(".midi-controller-editor-cursor"))
+		{
+			cursor->SetProperty(Rml::PropertyId::Left, dp(m_edit.cursorX * g_gridCell));
+			cursor->SetProperty(Rml::PropertyId::Top, dp(m_edit.cursorY * g_gridCell));
+			cursor->SetProperty(Rml::PropertyId::Width, dp(m_edit.cursorWidth * g_gridCell));
+			cursor->SetProperty(Rml::PropertyId::Height, dp(m_edit.cursorHeight * g_gridCell));
+		}
+		Rml::Element* fields = find(".midi-controller-editor-fields");
+		if (fields == nullptr)
+			return;
+		if (const Json* control = selectedControl(); control != nullptr)
+		{
+			renderProperties(fields, *control);
+		}
+		else if (m_edit.propertiesKey != "<none>")
+		{
+			fields->SetInnerRML(encode(m_strings.text("midiRemote.editor.noSelection")));
+			m_edit.propertiesKey = "<none>";
+		}
+	}
+
+	void MidiRemotePanel::renderProperties(Rml::Element* fields, const Json& control)
+	{
+		const std::string key = m_selected + "\n" + control.dump();
+		const std::string type = control.value("type", std::string());
+		if (m_edit.propertiesKey != key)
+		{
+			m_edit.propertiesKey = key;
+			renderPropertiesMarkup(fields, control);
+		}
+		setDisabled(find("#midi-prop-learn"), drawnOnly(type));
+	}
+
+	void MidiRemotePanel::renderPropertiesMarkup(Rml::Element* fields, const Json& control)
+	{
+		const std::string type = control.value("type", std::string());
+		m_edit.propertyValues.clear();
+		const auto label = [this](const char* id) { return encode(m_strings.text(id)); };
+		const auto row = [&label](const char* labelId, const std::string& element)
+		{
+			return R"(<div class="midi-prop-row"><label class="midi-prop-label">)" + label(labelId) + "</label>" +
+				element + "</div>";
+		};
+		const auto textInput = [this, &row](
+								   const char* labelId, const char* id, const char* field, const std::string& value)
+		{
+			m_edit.propertyValues[field] = value;
+			return row(labelId,
+				R"(<input type="text" class="text midi-prop-input" id=")" + std::string(id) + R"(" data-field=")" +
+					field + R"(" value=")" + encode(value) + R"("/>)");
+		};
+		const auto select = [&row](const char* labelId, const char* id, const char* field,
+								const std::vector<std::pair<std::string, std::string>>& options,
+								const std::string& current)
+		{
+			std::string element =
+				R"(<select class="midi-prop-select" id=")" + std::string(id) + R"(" data-field=")" + field + R"(">)";
+			for (const auto& [value, text] : options)
+				element += R"(<option value=")" + encode(value) + R"(")" + (value == current ? " selected" : "") + ">" +
+					encode(text) + "</option>";
+			element += "</select>";
+			return row(labelId, element);
+		};
+		const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
+		std::string rml = R"(<div class="midi-prop-row"><span class="midi-prop-label">)" +
+			label("midiRemote.editor.name") + R"(</span><span class="midi-prop-name" data-i18n-user="">)" +
+			encode(control.value("name", std::string())) + "</span></div>";
+		const Place place = placeOf(control);
+		rml += textInput("midiRemote.editor.x", "midi-prop-x", "x", number(place.x));
+		rml += textInput("midiRemote.editor.y", "midi-prop-y", "y", number(place.y));
+		rml += textInput("midiRemote.editor.width", "midi-prop-width", "width", number(place.width));
+		rml += textInput("midiRemote.editor.height", "midi-prop-height", "height", number(place.height));
+		if (!drawnOnly(type))
+		{
+			const Json message = control.value("message", Json::object());
+			const std::string status = message.value("status", std::string("cc"));
+			const std::string messageChoice = status == "cc14" || status == "nrpn" ? "cc" : status;
+			std::vector<std::pair<std::string, std::string>> messages;
+			for (const char* choice : {"note", "cc", "pitchBend", "channelPressure", "polyPressure"})
+				messages.emplace_back(choice, m_strings.text(std::string("midiRemote.message.") + choice));
+			rml += select("midiRemote.editor.message", "midi-prop-message", "message", messages, messageChoice);
+			if (messageChoice == "cc")
+			{
+				std::vector<std::pair<std::string, std::string>> resolutions;
+				for (const char* resolution : {"standard", "cc14", "nrpn"})
+					resolutions.emplace_back(resolution == std::string("standard") ? "cc" : resolution,
+						m_strings.text(std::string("midiRemote.resolution.") + resolution));
+				rml +=
+					select("midiRemote.editor.resolution", "midi-prop-resolution", "resolution", resolutions, status);
+			}
+			rml += textInput("midiRemote.editor.channel", "midi-prop-channel", "channel",
+				std::to_string(message.value("channel", 0) + 1));
+			if (status != "pitchBend" && status != "channelPressure")
+				rml += textInput("midiRemote.editor.number", "midi-prop-number", "number",
+					std::to_string(message.value("number", 0)));
+			if (status == "cc")
+			{
+				std::vector<std::pair<std::string, std::string>> modes;
+				for (const char* mode :
+					{"absolute", "relativeSignedBit", "relativeBinaryOffset", "relativeTwosComplement"})
+					modes.emplace_back(mode, m_strings.text(std::string("midiRemote.valueMode.") + mode));
+				rml += select("midiRemote.editor.valueMode", "midi-prop-valueMode", "valueMode", modes,
+					message.value("valueMode", std::string("absolute")));
+			}
+			rml += textInput("midiRemote.editor.minimum", "midi-prop-minimum", "minimum",
+				std::to_string(message.value("minimum", 0)));
+			rml += textInput("midiRemote.editor.maximum", "midi-prop-maximum", "maximum",
+				std::to_string(message.value("maximum", 127)));
+			rml +=
+				R"(<label class="midi-prop-check"><input type="checkbox" id="midi-prop-transmit" data-field="transmit")" +
+				std::string(control.value("transmit", true) ? " checked" : "") + "/><span>" +
+				label("midiRemote.editor.transmit") + "</span></label>";
+		}
+		if (type == "lamp" || type == "panel")
+		{
+			std::vector<std::pair<std::string, std::string>> shapes;
+			for (const char* shape : {"rectangular", "circular"})
+				shapes.emplace_back(shape, m_strings.text(std::string("midiRemote.shape.") + shape));
+			rml += select("midiRemote.editor.shape", "midi-prop-shape", "shape", shapes,
+				control.value("shape", std::string("rectangular")));
+		}
+		if (type == "keys")
+		{
+			rml += textInput("midiRemote.editor.firstKey", "midi-prop-firstKey", "firstKey",
+				std::to_string(control.value("firstKey", 0)));
+			rml += textInput("midiRemote.editor.lastKey", "midi-prop-lastKey", "lastKey",
+				std::to_string(control.value("lastKey", 127)));
+		}
+		rml += R"(<button action="learnControl" id="midi-prop-learn">)" + label("midiRemote.editor.midiMonitor") +
+			"</button>";
+		// Filling the lists selects their values, which announces changes that aren't the user's.
+		m_showing = true;
+		fields->SetInnerRML(rml);
+		m_showing = false;
+	}
+
+	void MidiRemotePanel::selectControl(const std::string& name)
+	{
+		if (name.empty())
+			return;
+		if (m_edit.selected != name)
+		{
+			cancelLearn();
+			m_edit.placed = false;
+		}
+		m_edit.selected = name;
+		m_edit.placement = false;
+		if (Rml::Element* root = m_root.get())
+			root->Focus();
+		renderEditor();
+	}
+
+	void MidiRemotePanel::addEditorControl()
+	{
+		const Json* shown = surface();
+		const PaletteType* type = paletteType(m_edit.type);
+		if (shown == nullptr || !shown->value("editor", false) || type == nullptr)
+			return;
+		const Json& controls = shown->at("controls");
+		Json list = Json::array();
+		const auto add = [&](const char* controlType, const char* baseName, double x)
+		{
+			const std::string name = uniqueName(controls, baseName);
+			Json control = {{"name", name}, {"type", controlType}, {"x", x}, {"y", m_edit.cursorY},
+				{"width", m_edit.cursorWidth}, {"height", m_edit.cursorHeight}};
+			if (!drawnOnly(controlType))
+				control["message"] = defaultMessage(controlType);
+			list.push_back(std::move(control));
+		};
+		add(type->engineType, type->baseName, m_edit.cursorX);
+		if (type->secondType != nullptr)
+			add(type->secondType, type->secondBaseName, m_edit.cursorX + m_edit.cursorWidth);
+		m_binding.send("controllerSurface.addControl", {{"surface", m_selected}, {"controls", std::move(list)}});
+	}
+
+	void MidiRemotePanel::learnPlacementControl()
+	{
+		const Json* shown = surface();
+		const PaletteType* type = paletteType(m_edit.type);
+		if (shown == nullptr || !shown->value("editor", false) || type == nullptr || !type->learnable())
+			return;
+		if (isLearning())
+		{
+			cancelLearn();
+			return;
+		}
+		const std::string name = uniqueName(shown->at("controls"), type->baseName);
+		m_binding.send("controllerSurface.learn",
+			{{"surface", m_selected}, {"control", name}, {"type", type->engineType}, {"x", m_edit.cursorX},
+				{"y", m_edit.cursorY}, {"width", m_edit.cursorWidth}, {"height", m_edit.cursorHeight}});
+	}
+
+	bool MidiRemotePanel::isLearning() const
+	{
+		const Json* shown = surface();
+		if (shown == nullptr)
+			return false;
+		const Json learn = shown->value("learn", Json());
+		return learn.is_string() && !learn.get<std::string>().empty();
+	}
+
+	void MidiRemotePanel::cancelLearn()
+	{
+		if (!isLearning())
+			return;
+		m_binding.send("controllerSurface.learn", {{"surface", m_selected}});
+	}
+
+	void MidiRemotePanel::sendPropertyChange()
+	{
+		const Json* shown = surface();
+		const Json* control = selectedControl();
+		if (shown == nullptr || control == nullptr)
+			return;
+		const std::string type = control->value("type", std::string());
+		const auto value = [this](const char* selector, const std::string& fallback) -> std::string
+		{
+			const Rml::Element* element = find(selector);
+			return element != nullptr ? element->GetAttribute<Rml::String>("value", fallback) : fallback;
+		};
+		const auto parsed = [&value](const char* selector, double fallback) -> double
+		{
+			const std::optional<float> number = widgets::parse(value(selector, ""));
+			return number ? static_cast<double>(*number) : fallback;
+		};
+		const Place place = placeOf(*control);
+		const double x = std::max(0.0, parsed("#midi-prop-x", place.x));
+		const double y = std::max(0.0, parsed("#midi-prop-y", place.y));
+		const double width = std::max(1.0, parsed("#midi-prop-width", place.width));
+		const double height = std::max(1.0, parsed("#midi-prop-height", place.height));
+		Json changes = {{"x", x}, {"y", y}, {"width", width}, {"height", height}};
+		bool different = x != place.x || y != place.y || width != place.width || height != place.height;
+		const Json currentMessage = control->value("message", Json::object());
+		const std::string currentStatus = currentMessage.value("status", std::string("cc"));
+		if (drawnOnly(type))
+		{
+			if (type == "keys")
+			{
+				auto first = static_cast<int64_t>(std::lround(parsed("#midi-prop-firstKey", 0)));
+				auto last = static_cast<int64_t>(std::lround(parsed("#midi-prop-lastKey", 127)));
+				first = std::clamp<int64_t>(first, 0, 127);
+				last = std::clamp<int64_t>(last, 0, 127);
+				if (first > last)
+					std::swap(first, last);
+				if (first != control->value("firstKey", 0) || last != control->value("lastKey", 127))
+				{
+					changes["firstKey"] = first;
+					changes["lastKey"] = last;
+					different = true;
+				}
+			}
+		}
+		else
+		{
+			const std::string choice = value("#midi-prop-message", "cc");
+			const std::string status = choice == "cc" ? value("#midi-prop-resolution", "cc") : choice;
+			const bool wide = status == "pitchBend" || status == "nrpn" || status == "cc14";
+			const bool oldWide = currentStatus == "pitchBend" || currentStatus == "nrpn" || currentStatus == "cc14";
+			const int64_t limit = wide ? 16383 : 127;
+			int64_t numberLimit = 127;
+			if (status == "cc14")
+				numberLimit = 31;
+			else if (status == "nrpn")
+				numberLimit = 16383;
+			else if (status == "pitchBend" || status == "channelPressure")
+				numberLimit = 0;
+			const auto oldChannel = currentMessage.value("channel", 0);
+			auto channel = static_cast<int64_t>(std::lround(parsed("#midi-prop-channel", oldChannel + 1))) - 1;
+			channel = std::clamp<int64_t>(channel, 0, 15);
+			auto number = static_cast<int64_t>(std::lround(parsed("#midi-prop-number", 0)));
+			number = std::clamp<int64_t>(number, 0, numberLimit);
+			int64_t minimum = 0;
+			int64_t maximum = limit;
+			if (oldWide == wide)
+			{
+				minimum = static_cast<int64_t>(std::lround(parsed("#midi-prop-minimum", 0)));
+				maximum = static_cast<int64_t>(std::lround(parsed("#midi-prop-maximum", 127)));
+				minimum = std::clamp<int64_t>(minimum, 0, limit);
+				maximum = std::clamp<int64_t>(maximum, 0, limit);
+				if (maximum <= minimum)
+				{
+					if (minimum < limit)
+					{
+						maximum = minimum + 1;
+					}
+					else
+					{
+						minimum = limit - 1;
+						maximum = limit;
+					}
+				}
+			}
+			const Json message = {{"status", status}, {"channel", channel}, {"number", number},
+				{"valueMode", status == "cc" ? value("#midi-prop-valueMode", "absolute") : std::string("absolute")},
+				{"minimum", minimum}, {"maximum", maximum}};
+			const Json oldMessage = {{"status", currentStatus}, {"channel", currentMessage.value("channel", 0)},
+				{"number", currentMessage.value("number", 0)},
+				{"valueMode", currentMessage.value("valueMode", std::string("absolute"))},
+				{"minimum", currentMessage.value("minimum", 0)}, {"maximum", currentMessage.value("maximum", 127)}};
+			if (message != oldMessage)
+			{
+				changes["message"] = message;
+				different = true;
+			}
+			const Rml::Element* transmit = find("#midi-prop-transmit");
+			const bool checked = transmit != nullptr && transmit->HasAttribute("checked");
+			if (checked != control->value("transmit", true))
+			{
+				changes["transmit"] = checked;
+				different = true;
+			}
+		}
+		if (type == "lamp" || type == "panel")
+		{
+			const std::string shape = value("#midi-prop-shape", control->value("shape", std::string("rectangular")));
+			if (shape != control->value("shape", std::string("rectangular")))
+			{
+				changes["shape"] = shape;
+				different = true;
+			}
+		}
+		if (!different)
+			return;
+		m_edit.placed = false;
+		m_binding.send("controllerSurface.updateControl",
+			{{"surface", m_selected}, {"control", m_edit.selected}, {"changes", changes}});
+	}
+
 	void MidiRemotePanel::markTouched(const std::string& surfaceId, const std::string& control)
 	{
 		if (surfaceId != m_selected || m_overview)
@@ -869,6 +1505,8 @@ namespace gnubase::ui
 	{
 		if (m_selected != id)
 		{
+			cancelLearn();
+			m_edit.placed = false;
 			m_hoveredSurface.clear();
 			m_hoveredControl.clear();
 			m_hoveredFunction.clear();
@@ -1074,6 +1712,41 @@ namespace gnubase::ui
 			return;
 		case Rml::EventId::Click:
 		{
+			if (m_editing)
+				for (Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
+				{
+					if (const auto controlName = up->GetAttribute<Rml::String>("control", ""); !controlName.empty())
+					{
+						selectControl(std::string(controlName));
+						return;
+					}
+					if (up->IsClassSet("midi-controller-editor-grid"))
+					{
+						const Rml::Vector2f origin = up->GetAbsoluteOffset(Rml::BoxArea::Border);
+						const Rml::Vector2f size = up->GetBox().GetSize(Rml::BoxArea::Border);
+						const int columns = std::max(1, m_edit.gridColumns);
+						const int rows = std::max(1, m_edit.gridRows);
+						const double fx =
+							size.x > 0.0F ? (event.GetParameter<float>("mouse_x", 0.0F) - origin.x) / size.x : 0.0;
+						const double fy =
+							size.y > 0.0F ? (event.GetParameter<float>("mouse_y", 0.0F) - origin.y) / size.y : 0.0;
+						const int column = std::clamp(static_cast<int>(std::floor(fx * columns)), 0, columns - 1);
+						const int row = std::clamp(static_cast<int>(std::floor(fy * rows)), 0, rows - 1);
+						if (m_edit.placement)
+						{
+							m_edit.cursorX = column;
+							m_edit.cursorY = row;
+						}
+						else
+						{
+							m_edit.selected.clear();
+						}
+						if (Rml::Element* root = m_root.get())
+							root->Focus();
+						renderEditor();
+						return;
+					}
+				}
 			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
 			{
 				if (const auto surfaceId = up->GetAttribute<Rml::String>("surface", ""); !surfaceId.empty())
@@ -1087,7 +1760,80 @@ namespace gnubase::ui
 					if (action == "overview")
 					{
 						m_overview = !m_overview;
+						if (m_overview)
+						{
+							cancelLearn();
+							m_editing = false;
+							m_edit = EditorState();
+						}
 						render();
+					}
+					else if (action == "editSurface")
+					{
+						const Json* shown = surface();
+						if (shown != nullptr && shown->value("editor", false))
+						{
+							m_overview = false;
+							m_editing = true;
+							m_edit = EditorState();
+							render();
+						}
+					}
+					else if (action == "closeEditor")
+					{
+						cancelLearn();
+						m_editing = false;
+						m_edit = EditorState();
+						render();
+					}
+					else if (action == "undoEdit")
+					{
+						m_edit.placed = false;
+						m_binding.send("controllerSurface.undo", {{"surface", m_selected}});
+					}
+					else if (action == "redoEdit")
+					{
+						m_edit.placed = false;
+						m_binding.send("controllerSurface.redo", {{"surface", m_selected}});
+					}
+					else if (action == "addSurface" && m_openAdd)
+					{
+						m_openAdd();
+					}
+					else if (action == "selectType")
+					{
+						const auto type = up->GetAttribute<Rml::String>("type", "");
+						if (paletteType(type) != nullptr)
+						{
+							m_edit.type = type;
+							m_edit.placement = true;
+							renderEditor();
+						}
+					}
+					else if (action == "addControl")
+					{
+						addEditorControl();
+					}
+					else if (action == "learnPlace")
+					{
+						learnPlacementControl();
+					}
+					else if (action == "removeControl")
+					{
+						if (!m_edit.selected.empty())
+							m_binding.send("controllerSurface.removeControl",
+								{{"surface", m_selected}, {"control", m_edit.selected}});
+					}
+					else if (action == "learnControl")
+					{
+						if (!m_edit.selected.empty())
+						{
+							if (isLearning())
+								cancelLearn();
+							else
+								m_binding.send(
+									"controllerSurface.learn", {{"surface", m_selected}, {"control", m_edit.selected}});
+						}
 					}
 					else if (action == "previousController")
 					{
@@ -1145,8 +1891,56 @@ namespace gnubase::ui
 		{
 			if (m_showing)
 				return;
+			bool property = false;
+			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
+				if (up->HasAttribute("data-field"))
+				{
+					property = true;
+					break;
+				}
+			if (property)
+			{
+				if (!textField(target))
+				{
+					sendPropertyChange();
+					return;
+				}
+				if (!event.GetParameter<bool>("linebreak", false))
+					return;
+				target->Blur();
+				return;
+			}
 			if (target->GetAttribute<Rml::String>("action", "") == "page")
 				setPage(event.GetParameter<Rml::String>("value", ""));
+			return;
+		}
+		case Rml::EventId::Blur:
+		{
+			if (m_showing)
+				return;
+			bool property = false;
+			for (const Rml::Element* up = target; up != nullptr && up != m_root.get(); up = up->GetParentNode())
+				if (up->HasAttribute("data-field"))
+				{
+					property = true;
+					break;
+				}
+			if (property)
+			{
+				sendPropertyChange();
+				if (textField(target))
+				{
+					const auto field = target->GetAttribute<Rml::String>("data-field", "");
+					const auto found = m_edit.propertyValues.find(field);
+					if (found != m_edit.propertyValues.end() &&
+						target->GetAttribute<Rml::String>("value", "") != found->second)
+					{
+						m_showing = true;
+						target->SetAttribute("value", found->second);
+						m_showing = false;
+					}
+				}
+			}
 			return;
 		}
 		case Rml::EventId::Mouseover:
@@ -1158,8 +1952,89 @@ namespace gnubase::ui
 			if (tag == "input" || tag == "textarea" || tag == "select" || tag == "valuefield")
 				return;
 			const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
-			const bool modified = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("shift_key", 0) != 0 ||
+			const bool shift = event.GetParameter("shift_key", 0) != 0;
+			const bool modified = event.GetParameter("ctrl_key", 0) != 0 || shift ||
 				event.GetParameter("alt_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			if (m_editing && !m_overview && surface() != nullptr)
+			{
+				if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("alt_key", 0) != 0 ||
+					event.GetParameter("meta_key", 0) != 0)
+					return;
+				if (key == Rml::Input::KI_ESCAPE)
+				{
+					cancelLearn();
+					m_editing = false;
+					m_edit = EditorState();
+					render();
+					event.StopPropagation();
+					return;
+				}
+				int stepX = 0;
+				int stepY = 0;
+				if (key == Rml::Input::KI_LEFT)
+					stepX = -1;
+				else if (key == Rml::Input::KI_RIGHT)
+					stepX = 1;
+				else if (key == Rml::Input::KI_UP)
+					stepY = -1;
+				else if (key == Rml::Input::KI_DOWN)
+					stepY = 1;
+				else
+					return;
+				if (m_edit.placement)
+				{
+					if (shift)
+					{
+						m_edit.cursorWidth = std::max(1.0, m_edit.cursorWidth + stepX);
+						m_edit.cursorHeight = std::max(1.0, m_edit.cursorHeight + stepY);
+					}
+					else
+					{
+						m_edit.cursorX = std::max(0.0, m_edit.cursorX + stepX);
+						m_edit.cursorY = std::max(0.0, m_edit.cursorY + stepY);
+					}
+					renderEditor();
+				}
+				else if (const Json* control = selectedControl())
+				{
+					Place place = placeOf(*control);
+					if (m_edit.placed && m_edit.placedSurface == m_selected && m_edit.placedControl == m_edit.selected)
+						place = {m_edit.placedX, m_edit.placedY, m_edit.placedWidth, m_edit.placedHeight};
+					double x = place.x;
+					double y = place.y;
+					double width = place.width;
+					double height = place.height;
+					if (shift)
+					{
+						width = std::max(1.0, width + stepX);
+						height = std::max(1.0, height + stepY);
+					}
+					else
+					{
+						x = std::max(0.0, x + stepX);
+						y = std::max(0.0, y + stepY);
+					}
+					m_edit.placed = true;
+					m_edit.placedSurface = m_selected;
+					m_edit.placedControl = m_edit.selected;
+					m_edit.placedX = x;
+					m_edit.placedY = y;
+					m_edit.placedWidth = width;
+					m_edit.placedHeight = height;
+					const uint64_t sequence = ++m_edit.placeSequence;
+					m_binding.send("controllerSurface.updateControl",
+						{{"surface", m_selected}, {"control", m_edit.selected},
+							{"changes", {{"x", x}, {"y", y}, {"width", width}, {"height", height}}}},
+						[this, alive = std::weak_ptr<bool>(m_alive), sequence](const engine::Result& result)
+						{
+							if (alive.expired() || result.ok() || sequence != m_edit.placeSequence)
+								return;
+							m_edit.placed = false;
+						});
+				}
+				event.StopPropagation();
+				return;
+			}
 			if (modified || m_overview || surface() == nullptr)
 				return;
 			if (key == Rml::Input::KI_G)

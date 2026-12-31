@@ -273,7 +273,7 @@ namespace gnubase::engine
 						Note& note = notes.try_emplace(id, part.notes.at(id)).first->second;
 						const time::Ticks at = event.position - note.position;
 						for (const auto& [type, input] : assigned)
-							note.expressions.push_back({type, at,
+							note.expressions.push_back({plugin::expressionId(type), at,
 								input.min + ((input.max - input.min) * (event.value / g_maxControllerValue))});
 						if (!sounding)
 							note.releaseLength = std::max(note.releaseLength, at - note.length + 1);
@@ -310,7 +310,9 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			MidiPart& part = findPart(project, parameters);
-			const auto type = parameters.at("type").get<std::string>();
+			const auto typeName = parameters.at("type").get<std::string>();
+			const std::optional<uint32_t> type = expressionFromName(typeName);
+			require(type.has_value(), "there is no expression " + typeName);
 			const Json& items = parameters.at("notes");
 			std::map<ObjectId, Note> notes; // as the changes so far leave them, also a note named twice
 			std::vector<ObjectId> order;
@@ -330,7 +332,7 @@ namespace gnubase::engine
 					require(position >= from && position <= to,
 						name + ".points[" + std::to_string(j) + "].position must be from " + std::to_string(from) +
 							" to " + std::to_string(to));
-					points.push_back({{"type", type}, {"position", position}, {"value", each.at("value")}});
+					points.push_back({{"type", typeName}, {"position", position}, {"value", each.at("value")}});
 				}
 				const std::vector<ExpressionPoint> added =
 					expressionsFromJson(points, name + ".points", longestProjectTicks(project));
@@ -338,12 +340,9 @@ namespace gnubase::engine
 				if (inserted)
 					order.push_back(current.id);
 				std::vector<ExpressionPoint>& expressions = found->second.expressions;
-				expressions.erase(std::remove_if(expressions.begin(), expressions.end(),
-									  [&](const ExpressionPoint& point)
-									  {
-										  return g_pointExpressionNames.at(static_cast<size_t>(point.type)) == type &&
-											  point.position >= from && point.position <= to;
-									  }),
+				expressions.erase(
+					std::remove_if(expressions.begin(), expressions.end(), [&](const ExpressionPoint& point)
+						{ return point.type == *type && point.position >= from && point.position <= to; }),
 					expressions.end());
 				expressions.insert(expressions.end(), added.begin(), added.end());
 				std::stable_sort(expressions.begin(), expressions.end(),
@@ -410,27 +409,26 @@ namespace gnubase::engine
 			time::Ticks cut, const std::vector<ExpressionPoint>& from, time::Ticks at, AtStart atStart)
 		{
 			std::vector<ExpressionPoint> result;
-			std::array<std::optional<double>, g_pointExpressionNames.size()> playing{}; // by type, at the join
+			std::map<uint32_t, std::optional<double>> playing; // by type, at the join
 			for (const ExpressionPoint& point : points)
 				if (point.position < cut)
 				{
 					result.push_back(point);
-					playing.at(static_cast<size_t>(point.type)) = point.value;
+					playing[point.type] = point.value;
 				}
-			std::array<bool, g_pointExpressionNames.size()> starts{};
+			std::set<uint32_t> starts;
 			for (const ExpressionPoint& point : from)
 				if (atStart(point.position))
-					starts.at(static_cast<size_t>(point.type)) = true;
-			for (size_t type = 0; type < playing.size(); ++type)
+					starts.insert(point.type);
+			for (const auto& [type, value] : playing)
 			{
-				const auto expression = static_cast<plugin::NoteExpression>(type);
-				const std::optional<double> value = defaultExpression(expression);
-				if (playing.at(type).has_value() && !starts.at(type) && value.has_value() && value != playing.at(type))
-					result.push_back({expression, at, *value});
+				const std::optional<double> initial = defaultExpression(type);
+				if (value.has_value() && starts.count(type) == 0 && initial.has_value() && initial != value)
+					result.push_back({type, at, *initial});
 			}
 			for (const ExpressionPoint& point : from)
 			{
-				std::optional<double>& value = playing.at(static_cast<size_t>(point.type));
+				std::optional<double>& value = playing[point.type];
 				if (atStart(point.position) && value == point.value)
 					continue;
 				result.push_back({point.type, point.position + at, point.value});
@@ -986,7 +984,7 @@ namespace gnubase::engine
 				"Returns the notes whose points changed.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "type", "notes"}},
 					{"properties",
-						{{"part", integer}, {"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}},
+						{{"part", integer}, {"type", expressionTypeSchema()},
 							{"notes", {{"type", "array"}, {"items", span}}}}}},
 				resultSchema("notes"), false},
 			replaceExpression);

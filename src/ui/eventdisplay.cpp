@@ -328,6 +328,9 @@ namespace gnubase::ui
 				m_recordingEventIds.clear();
 				m_nextRecordingEventId = uint64_t{1} << 62;
 			}));
+		// The routing lists of the inspector offer each side-chain input of a loaded plugin (#74).
+		m_subscriptions.push_back(
+			m_binding.on("plugin.sideChainInputsChanged", [this](const engine::Event&) { requestProject(); }));
 		m_subscriptions.push_back(
 			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { m_copied = true; }));
 		// The ruler follows snap.changed; keep the cached primary format without another project.get, and the nudge
