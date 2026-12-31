@@ -7,6 +7,7 @@
 #include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
+#include "ui/controlroompanel.h"
 #include "ui/displays.h"
 #include "ui/fonts.h"
 #include "ui/historypanel.h"
@@ -261,7 +262,7 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
 			{"channel", "panel.channel", "channel"},
 			{"inspector", "panel.inspector", "left"},
 			{"visibility", "panel.visibility", "left"},
@@ -269,6 +270,7 @@ namespace gnubase::app
 			{"editor", "panel.editor", "lower"},
 			{"meter", "panel.meter", "right"},
 			{"automation", "panel.automation", "right"},
+			{"controlRoomPanel", "panel.controlRoom", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -283,8 +285,10 @@ namespace gnubase::app
 		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
-			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
-			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
+			{"zoom.inVertically", "Makes the project window's tracks or the focused audio part editor's lanes taller.",
+				"Shift+H"},
+			{"zoom.outVertically", "Makes the project window's tracks or the focused audio part editor's lanes lower.",
+				"Shift+G"},
 			{"zoom.full",
 				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
 				"part or sample editor.",
@@ -483,8 +487,9 @@ namespace gnubase::app
 				"8"},
 			{"tool.play", "Chooses the play tool in the project window or the audio part editor.", "9"},
 			{"tool.line", "Chooses the line tool in the project window or the focused key or drum editor.", nullptr},
-			{"tool.comp", "Chooses the comp tool in the project window.", nullptr},
-			{"tool.timeWarp", "Chooses the time warp tool in the project window or the focused key or drum editor.",
+			{"tool.comp", "Chooses the comp tool in the project window or the focused audio part editor.", nullptr},
+			{"tool.timeWarp",
+				"Chooses the time warp tool in the project window or the focused key, drum or audio part editor.",
 				nullptr},
 			{"tool.color", "Chooses the color tool in the project window.", nullptr},
 			{"tool.previous", "Chooses the previous tool of the project window or the focused key or drum editor.",
@@ -1229,6 +1234,12 @@ namespace gnubase::app
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
+						  // So does the Remote Control Editor's window: ids start again in every project, so its
+						  // slot may hold another plug-in now, and Apply would save the layouts it shows for
+						  // that one.
+						  if (m_shell.find(m_remoteControlEditorWindow) != nullptr)
+							  m_shell.close(m_remoteControlEditorWindow);
+						  m_remoteEditor.reset();
 						  for (const ui::WindowId header : headers)
 							  if (m_shell.find(header) != nullptr)
 								  m_shell.close(header);
@@ -1605,6 +1616,11 @@ namespace gnubase::app
 			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
+		m_keys.add({"window.headTracking",
+			"Opens or closes the Head Tracking window (reference manual pp. 862-863), which sets the tracking device, "
+			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleHeadTracking(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -1778,6 +1794,10 @@ namespace gnubase::app
 				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, m_strings, element); };
 			else if (added.id == "automation")
 				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
+			// The control room in the right zone (reference manual p. 520, docs/features/control-room.md).
+			else if (added.id == "controlRoomPanel")
+				added.create = [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); };
 			m_docking.add(std::move(added));
 		}
 		addInstruments();
@@ -1916,6 +1936,18 @@ namespace gnubase::app
 				m_modulators = modulators;
 				return modulators;
 			}});
+		// The MIDI Remote tab (reference manual pp. 1014-1018, docs/features/controller-surfaces.md) in the lower zone.
+		m_docking.add({"midiRemote", "panel.midiRemote", "project", "lower", [this](Rml::Element& element)
+			{
+				return std::make_shared<ui::MidiRemotePanel>(
+					m_binding, m_projectReads, m_strings, element, m_keys,
+					[this](const std::string& folder)
+					{
+						if (m_openExternally && !folder.empty())
+							m_openExternally(std::filesystem::u8path(folder), false);
+					},
+					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); });
+			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
 		// it: its window comes to the front if it is in one of its own.
@@ -1969,6 +2001,10 @@ namespace gnubase::app
 		m_keys.add({"window.automation", "Shows the automation panel.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("automation"); }});
 		m_keys.bind({"F6", "window.automation"});
+		m_keys.add({"window.controlRoomPanel",
+			"Shows the control room in the project window's right zone: its channels' switches, sources and levels, "
+			"and the speakers of the main mix.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("controlRoomPanel"); }});
 		m_keys.add({"window.pool", "Shows the pool, the project's clips and media files.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("pool"); }});
 		m_keys.bind({"Mod+P", "window.pool"});
@@ -2365,6 +2401,9 @@ namespace gnubase::app
 		// file chosen in the OS's file dialog.
 		m_keys.add({"file.exportMixdown", "Opens the Export Audio Mixdown dialog.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-mixdown.rml"); }});
+		m_keys.add({"file.exportVideo", "Opens the Export Video dialog, which replaces the audio in video files.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-video.rml"); }});
+		m_keys.enableWhen("file.exportVideo", [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		m_keys.add({"file.quickExport", "Exports the main mix of the whole project into a WAV file.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -2762,7 +2801,7 @@ namespace gnubase::app
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
-					std::string(command.id) == "edit.snap")
+					ui::AudioPartEditor::zoomVerticalAction(command.id) || std::string(command.id) == "edit.snap")
 					m_keys.bind({command.keys, command.id, engine::Json::object(), "audioPartEditor"});
 				// The tools' keys choose them in the audio part editor too (pp. 65, 694-695).
 				if (std::string_view(command.id).rfind("tool.", 0) == 0)
@@ -4370,6 +4409,24 @@ namespace gnubase::app
 		return m_markers.get();
 	}
 
+	void AppUi::openRemoteControlEditor(uint64_t slot)
+	{
+		ui::RemoteControlEditorWindow* editor = remoteControlEditor();
+		if (editor == nullptr)
+		{
+			Rml::ElementDocument& document = openWindow(m_remoteControlEditorWindow, "remoteControlEditor",
+				m_strings.text("remoteControlEditor.title"), {760, 480}, "remote-control-editor.rml");
+			document.Show();
+			m_remoteEditor =
+				std::make_unique<ui::RemoteControlEditorWindow>(m_binding, m_strings, m_contextHelp, document);
+			editor = m_remoteEditor.get();
+			m_docking.saveWindows();
+		}
+		// The plug-in that the window shows, and the window in front of the others.
+		editor->show(slot);
+		m_shell.raise(m_remoteControlEditorWindow);
+	}
+
 	ui::VideoPlayer* AppUi::toggleVideoPlayer()
 	{
 		const bool open = m_videoPlayer != nullptr && m_shell.find(m_videoPlayerWindow) != nullptr;
@@ -4599,6 +4656,17 @@ namespace gnubase::app
 		m_docking.saveWindows();
 	}
 
+	void AppUi::toggleHeadTracking()
+	{
+		if (m_shell.find(m_headTrackingWindow) != nullptr)
+			m_shell.close(m_headTrackingWindow);
+		else
+			openWindow(m_headTrackingWindow, "headTracking", m_strings.text("headTracking.title"), {320, 240},
+				"head-tracking.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
 	Rml::ElementDocument& AppUi::openWindow(
 		ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document)
 	{
@@ -4727,6 +4795,10 @@ namespace gnubase::app
 						found->showZones(element);
 					return std::shared_ptr<void>();
 				}});
+			// The control room in the window's right zone (reference manual p. 520, docs/features/control-room.md),
+			// which Show/Hide Right Zone shows there.
+			m_docking.add({name + "ControlRoom", "panel.controlRoom", name, "right", [this](Rml::Element& element)
+				{ return std::make_shared<ui::ControlRoomPanel>(m_binding, m_strings, element); }});
 			m_keys.add({number == 1 ? std::string("window.mixer") : "window.mixer" + std::to_string(number),
 				number == 1 ? std::string("Opens or closes the mixer window.")
 							: "Opens or closes mixer window " + std::to_string(number) + ".",
@@ -4763,6 +4835,12 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("window.channelSettings",
 			[this](ui::Window&, Rml::Element*) { return m_trackList != nullptr && !m_trackList->selection().empty(); });
+		// The Mackie Control's EDIT: a second press closes the window (reference manual p. 50).
+		m_keys.add({"window.channelSettingsToggle",
+			"Opens the channel settings window for the first selected track's channel, or closes it.",
+			[this](ui::Window&, Rml::Element*) { toggleChannelSettings(); }});
+		m_keys.enableWhen("window.channelSettingsToggle", [this](ui::Window&, Rml::Element*)
+			{ return channelSettings() != nullptr || (m_trackList != nullptr && !m_trackList->selection().empty()); });
 		// Edit Channel Settings for a track named by a control outside the track list, such as a side-chain source in
 		// the Side-Chain Routing panel (#74).
 		m_lua.addFunction("ui.editChannel",
@@ -4799,8 +4877,11 @@ namespace gnubase::app
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
 		// A double click on a strip's panner miniature (reference manual p. 815).
 		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
-		actions.openDevicePanel = [this](const std::string& device)
-		{ m_shell.post([this, device] { openDevicePanel(device); }); };
+		// Remote Control Editor in a plug-in panel's context menu (reference manual p. 1083), later in the step.
+		actions.openRemoteControlEditor = [this](uint64_t slot)
+		{ m_shell.post([this, slot] { openRemoteControlEditor(slot); }); };
+		actions.openDevicePanel = [this](const std::string& device, const std::string& panel)
+		{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
 		// window, later in the step.
 		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
@@ -4907,8 +4988,16 @@ namespace gnubase::app
 			{
 				std::vector<ui::SystemMenuItem> items;
 				if (m_menu)
-					items = m_menu->systemItems(
-						menu, [this](std::function<void()> chosen) { m_shell.post(std::move(chosen)); });
+					items = m_menu->systemItems(menu,
+						[this](std::function<void()> chosen)
+						{
+							m_shell.post(
+								[this, chosen = std::move(chosen)]
+								{
+									if (m_shell.fileDialogs().empty()) // one may have opened while the menu was open
+										chosen();
+								});
+						});
 				// The OS's file dialogs leave its menu bar to the mouse: nothing may run on the project behind them.
 				if (!m_shell.fileDialogs().empty())
 					disable(items);
@@ -4980,6 +5069,25 @@ namespace gnubase::app
 				if (!tracks.empty() && settings->track() != tracks.front())
 					settings->showTrack(tracks.front());
 		}
+	}
+
+	void AppUi::toggleChannelSettings()
+	{
+		// Later in the step: the key may be the channel settings window's own, which closing it would destroy.
+		m_shell.post(
+			[this]
+			{
+				if (channelSettings() != nullptr)
+				{
+					m_channelSettings.mixer.reset();
+					m_shell.close(m_channelSettings.window);
+					m_channelSettings.window = 0;
+					m_docking.saveWindows();
+					return;
+				}
+				if (m_trackList && !m_trackList->selection().empty())
+					openChannelSettings(m_trackList->selection().front());
+			});
 	}
 
 	ui::Mixer* AppUi::openChannelSettings(uint64_t track)
@@ -5711,7 +5819,7 @@ namespace gnubase::app
 		ui::WindowSpec spec;
 		spec.title = number == 1 ? m_strings.text("mixer.title")
 								 : m_strings.text("mixer.titleNumbered", {{"number", std::to_string(number)}});
-		spec.size = {1000, 560};
+		spec.size = {1040, 560}; // wide enough for the toolbar's controls, which 1000 dp left no room for (#191)
 		spec.bounds = m_docking.bounds("mixer" + std::to_string(number));
 		spec.hidden = m_hidden;
 		ui::Window& window = m_shell.open(spec);
@@ -6111,12 +6219,14 @@ namespace gnubase::app
 							});
 			});
 		inspector->setModulatorActions(modulatorActions());
-		inspector->setOpenDevicePanel(
-			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
+		inspector->setOpenDevicePanel([this](const std::string& device, const std::string& panel)
+			{ m_shell.post([this, device, panel] { openDevicePanel(device, panel); }); });
 		inspector->setExtension(
 			[this](uint64_t track, const std::string& choice) { chooseTrackExtension(track, choice); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
+		inspector->setRemoteControlEditor(
+			[this](uint64_t slot) { m_shell.post([this, slot] { openRemoteControlEditor(slot); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(
@@ -6340,8 +6450,9 @@ namespace gnubase::app
 					{
 						const uint64_t channel = track.at("channel").get<uint64_t>();
 						engine::Json options = engine::Json::array();
-						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
-							if (!ui::routesTo(project, std::stoull(value), channel))
+						for (const auto& [value, text] : ui::outputChoices(project, "group", channel, m_strings))
+							if (!ui::routesTo(
+									project, ui::routeFields(value).at("destination").get<uint64_t>(), channel))
 							{
 								const bool fixed = value == "0";
 								options.push_back({{"value", value},
@@ -6500,7 +6611,7 @@ namespace gnubase::app
 
 	void AppUi::askExtensionBounce()
 	{
-		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}};
+		ProcessTarget events{std::exchange(m_leftExtension, {}), {}, {}, {}};
 		Rml::ElementDocument& dialog = openOnce(m_main, "bounce-extension.rml", m_bounceQuestion);
 		m_bounceYes = std::make_unique<DialogAnswer>(
 			dialog, "yes", [this, events] { makeExtensionsPermanent(m_main.id(), events); });
@@ -6624,6 +6735,13 @@ namespace gnubase::app
 				audio->nudge(*action);
 				return;
 			}
+		// The vertical zoom commands make the focused audio part editor's lanes taller or lower.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->zoom(*action);
+				return;
+			}
 		// The zoom commands zoom the focused sample editor's or audio part editor's time axis.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
@@ -6688,6 +6806,9 @@ namespace gnubase::app
 		if (ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canNudge();
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
+			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+				return audio->canZoom(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id))
 		{
 			if (window.id() == m_sampleEditor.window && m_sampleEditor.editor)
@@ -6873,15 +6994,16 @@ namespace gnubase::app
 			const ui::Window* shown = m_docking.windowOf(panel);
 			return shown != nullptr && shown->id() == window.id();
 		};
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		if (window.id() == m_main.id())
 			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
 				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
-					!floatsIn("sampler"));
+					!floatsIn("sampler")) ||
+				(media && !floatsIn("media") && media->dragging());
 		if (window.id() == m_sampleEditor.window)
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
-		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
 			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());

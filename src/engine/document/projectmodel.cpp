@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/projectmodel.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
@@ -225,9 +226,15 @@ namespace gnubase::engine
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
 				{
-					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
-					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+					const SurroundField* field = findSurroundField(info.id);
+					if (field != nullptr)
+						surround[field->key] = field->flag ? on : range(info.minimum, info.maximum);
 				}
+			Json zones = arraySchema(enumSchema({"front", "rear", "left", "right"}));
+			zones["minItems"] = 1;
+			surround["objectZones"] = std::move(zones);
+			surround["speakerSnap"] = on;
+			surround["objectSize"] = range(0.0, 100.0);
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
 				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}),
@@ -504,6 +511,31 @@ namespace gnubase::engine
 			reroute(project, outputs, context);
 			if (changed)
 				paint(project, id, folderColor(project, parent, context), true, context);
+		}
+
+		// The side-chain input (#74) of a send or direct route that a command's item changes, going to destination
+		// after it: the item's, a plugin's first one for a new destination without it, or the one it has now. The names
+		// are those of the item's fields.
+		uint32_t routeSideChainInput(const Project& project, ObjectId destination, uint32_t now, const Json& item,
+			const char* destinationName = "destination", const char* inputName = "sideChainInput")
+		{
+			if (!item.contains(inputName))
+				return item.contains(destinationName) ? 0 : now;
+			const auto input = item.at(inputName).get<int64_t>();
+			require(input >= 0 && input < static_cast<int64_t>(g_maxSideChainInputs),
+				std::string(inputName) + " must be from 0 to " + std::to_string(g_maxSideChainInputs - 1));
+			require(input == 0 || isSideChainDestination(project, destination),
+				"only a route to a plugin's side-chain input has a " + std::string(inputName));
+			return static_cast<uint32_t>(input);
+		}
+
+		// The same for a channel's output, by channel.set's output and outputSideChainInput.
+		void setOutputSideChainInput(const Project& project, Channel& channel, const Json& parameters)
+		{
+			uint32_t& input = channel.directRouting.sideChainInputs[0];
+			input = routeSideChainInput(project, channel.output, input, parameters, "output", "outputSideChainInput");
+			require(
+				input == 0 || channel.format != ChannelFormat::None, "a MIDI channel plays into no side-chain input");
 		}
 
 		void checkOutput(
@@ -1070,6 +1102,13 @@ namespace gnubase::engine
 		AutomationTarget busAutomationTarget(const Project& project, const Bus& bus, const Json& json)
 		{
 			AutomationTarget target;
+			if (json.at("type") == "volume")
+			{
+				for (const auto& [key, value] : json.items())
+					require(key == "type", "target." + key + " doesn't apply to a bus's lane");
+				target.type = AutomationTargetType::Volume;
+				return target;
+			}
 			if (json.at("type") == "plugin")
 			{
 				const ConstInsertChain chain = insertChain(project, bus.id);
@@ -1089,8 +1128,8 @@ namespace gnubase::engine
 				return target;
 			}
 			require(json.at("type") == "strip",
-				"a bus has lanes of strip parameters, its plugins' parameters and direct routing switches only: "
-				"target.type must be strip, plugin or directRoute");
+				"a bus has lanes of volume, strip parameters, its plugins' parameters and direct routing switches "
+				"only: target.type must be volume, strip, plugin or directRoute");
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
@@ -1503,6 +1542,7 @@ namespace gnubase::engine
 			{
 				// The trim curve, edited in stop mode (reference manual p. 888): changes of at most the whole range.
 				require(lane.target.type == AutomationTargetType::Volume, "only volume lanes have a trim curve");
+				require(lane.bus == 0, "only a track's lane has a trim curve");
 				const std::pair<double, double> range = automationRange(project, lane);
 				const double span = range.second - range.first;
 				const Track& track = project.trackById.at(lane.track);
@@ -1853,6 +1893,7 @@ namespace gnubase::engine
 					: laneOrAdded(project, owner, owned, context);
 				require(!copied.trim || lane.target.type == AutomationTargetType::Volume,
 					"the points are a trim curve's, and only volume lanes have a trim curve");
+				require(!copied.trim || lane.bus == 0, "the points are a trim curve's, and a bus's lane has none");
 				const bool stepped = !copied.trim && stepCurve(project, lane);
 				require(stepped == copied.stepped,
 					stepped ? "the points are a ramp curve's, and the lane has a step curve"
@@ -1967,6 +2008,25 @@ namespace gnubase::engine
 			require(manager.inActiveCollection(id), id + " is not in the active collection");
 		}
 
+		// An instrument a track can play: a built-in one, an external instrument that is set up, or a plugin
+		// instrument the selectors offer (#73, #1867).
+		void requireInstrument(const Engine& engine, const plugins::PluginManager& manager,
+			const plugins::HostManager& hosts, const std::string& id)
+		{
+			if (const processors::BuiltinInfo* info = processors::findBuiltin(id))
+			{
+				require(info->instrument, id + " is not an instrument");
+				return;
+			}
+			if (const std::optional<std::string> external = externalInstrumentName(id))
+			{
+				require(engine.setting("audio.externalInstruments").contains(*external),
+					"there is no external instrument " + *external);
+				return;
+			}
+			requireInstrumentPlugin(manager, hosts, id);
+		}
+
 		// The input, output and instrument in the parameters, if any, for channel.set and track.add.
 		void route(const Project& project, const Channel& channel, Channel& changed, const Json& parameters)
 		{
@@ -2005,6 +2065,7 @@ namespace gnubase::engine
 				if (!changed.midiPort.empty())
 					changed.output = 0;
 			}
+			setOutputSideChainInput(project, changed, parameters);
 			if (parameters.contains("instrument"))
 			{
 				changed.instrument = parameters.at("instrument").get<std::string>();
@@ -2112,6 +2173,7 @@ namespace gnubase::engine
 				{
 					checkOutput(project, channel, added.id);
 					channel.output = added.id;
+					channel.directRouting.sideChainInputs[0] = 0;
 				}
 				else
 				{
@@ -2226,13 +2288,14 @@ namespace gnubase::engine
 			const bool hasAudio = hasChannel && type != TrackType::Midi && type != TrackType::Vca;
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
-						!parameters.contains("instrument")),
+						!parameters.contains("outputSideChainInput") && !parameters.contains("instrument")),
 				"a VCA track has no input, output or instrument");
 			require(hasAudio || (!parameters.contains("channels") && !parameters.contains("format")),
 				"this track has no audio channels");
 			require(hasChannel ||
 					(!parameters.contains("input") && !parameters.contains("inputChannel") &&
-						!parameters.contains("output") && !parameters.contains("instrument")),
+						!parameters.contains("output") && !parameters.contains("outputSideChainInput") &&
+						!parameters.contains("instrument")),
 				"this track has no channel");
 			requireRuler(type, parameters);
 			const ChannelFormat format =
@@ -2336,19 +2399,24 @@ namespace gnubase::engine
 			return result;
 		}
 
-		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context,
+		Json createRackInstrument(ProjectModel& model, Project& project, CommandContext& context, const Engine& engine,
 			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
 			const std::string instrument = parameters.at("instrument").get<std::string>();
+			requireInstrument(engine, manager, hosts, instrument);
 			const processors::BuiltinInfo* info = processors::findBuiltin(instrument);
-			if (info != nullptr)
-				require(info->instrument, instrument + " is not an instrument");
-			else
-				requireInstrumentPlugin(manager, hosts, instrument);
+			const std::optional<std::string> external = externalInstrumentName(instrument);
 			std::string title = parameters.value("name", std::string());
 			if (title.empty())
-				title = info != nullptr ? std::string(info->name) : manager.entry(instrument).value("name", instrument);
+			{
+				if (info != nullptr)
+					title = info->name;
+				else if (external)
+					title = *external;
+				else
+					title = manager.entry(instrument).value("name", instrument);
+			}
 			const auto make = [&](const Json& arguments)
 			{
 				CommandContext inner(arguments, &context);
@@ -3220,13 +3288,14 @@ namespace gnubase::engine
 						"sending channel " + idText(changed.id) + " to " + idText(send.destination) +
 							" would make a loop");
 				}
+				send.sideChainInput = routeSideChainInput(project, send.destination, send.sideChainInput, item);
 				send.on = item.value("on", send.on);
 				// Like the fader, the level stops at its ends.
 				if (item.contains("level"))
 					send.level = std::clamp(item.at("level").get<double>(), g_minChannelVolume, project.maxVolume);
 				send.preFader = item.value("preFader", send.preFader);
 				const bool panEdit = item.contains("pan") || item.contains("panLeft") || item.contains("panRight") ||
-					item.contains("panner");
+					item.contains("panner") || item.contains("surround");
 				require(!item.value("linkPan", send.linkPan) || !panEdit,
 					"a linked send panner cannot be edited; unlink it first");
 				Json settings = toJson(send);
@@ -3256,6 +3325,15 @@ namespace gnubase::engine
 					require(send.pan >= -1.0 && send.pan <= 1.0, "pan must be from -1 to 1");
 				}
 				send.preFader = item.value("preFader", send.preFader);
+				if (item.contains("surround"))
+					try
+					{
+						readPannerSurround(item.at("surround"), send.surround, "cue send surround");
+					}
+					catch (const std::invalid_argument& error)
+					{
+						throw CommandError(error.what());
+					}
 			}
 		}
 
@@ -3282,9 +3360,13 @@ namespace gnubase::engine
 				require(item.is_object(), "a direct routing route must be an object");
 				const auto number = item.at("slot").get<int64_t>();
 				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
-				if (!item.contains("destination"))
-					continue;
 				const auto slot = static_cast<size_t>(number - 1);
+				uint32_t& input = changed.directRouting.sideChainInputs[slot];
+				if (!item.contains("destination"))
+				{
+					input = routeSideChainInput(project, destination(slot), input, item);
+					continue;
+				}
 				const ObjectId target = item.at("destination").get<ObjectId>();
 				if (slot == 0)
 				{
@@ -3300,6 +3382,7 @@ namespace gnubase::engine
 						"plugin's side-chain input");
 					changed.directRouting.destinations[slot - 1] = target;
 				}
+				input = routeSideChainInput(project, target, input, item);
 				if (target == 0)
 					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 				checkActive(slot);
@@ -3373,6 +3456,7 @@ namespace gnubase::engine
 					require(send.destination == 0 || !routingLoops(project, to.id, send.destination),
 						"sending channel " + idText(to.id) + " to " + idText(send.destination) + " would make a loop");
 				}
+				send.sideChainInput = routeSideChainInput(project, send.destination, send.sideChainInput, item);
 				send.on = item.value("on", send.on);
 				if (item.contains("level"))
 				{
@@ -3401,6 +3485,9 @@ namespace gnubase::engine
 					settings["panner"] = item.at("panner");
 				if (item.contains("linkPan"))
 					settings["linkPan"] = item.at("linkPan");
+				if (item.contains("surround") && !followsPan)
+					settings["surround"] =
+						absolute ? pannerSurroundToJson(after.sends[index].surround) : item.at("surround");
 				readSendPanning(send, settings);
 			}
 		}
@@ -3530,11 +3617,22 @@ namespace gnubase::engine
 													g_minChannelVolume, project.maxVolume);
 					if (item.contains("pan"))
 						send.pan = absolute ? now.pan : std::clamp(send.pan + now.pan - then.pan, -1.0, 1.0);
+					if (item.contains("surround"))
+					{
+						Json settings = pannerSurroundToJson(send.surround);
+						const Json& given = item.at("surround");
+						if (!given.is_object())
+							throw CommandError("cue send surround must be an object");
+						for (const auto& [key, value] : given.items())
+							settings[key] = value;
+						readPannerSurround(settings, send.surround, "cue send surround");
+					}
 				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
 			{
-				if (!parameters.contains(key) && (key != std::string("input") || !parameters.contains("inputChannel")))
+				const char* detail = key == std::string("input") ? "inputChannel" : "outputSideChainInput";
+				if (!parameters.contains(key) && !parameters.contains(detail))
 					continue;
 				for (const ObjectId other : targets("routing"))
 				{
@@ -3570,7 +3668,8 @@ namespace gnubase::engine
 						}
 						else
 						{
-							trial.output = parameters.at("output").get<ObjectId>();
+							trial.output = parameters.value("output", trial.output);
+							setOutputSideChainInput(project, trial, parameters);
 							checkOutput(project, trial, trial.output, &trial);
 							if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
 								throw CommandError(directRoutingRepeatText(other, *repeat));
@@ -6460,12 +6559,19 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
-		const ChannelSections& sections, uint8_t actives)
+		const Bus& before, const ChannelSections& sections, uint8_t actives)
 	{
 		if (!writesAutomation(project))
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
 		const Json transport = context.call("transport.get");
+		if (parameters.contains("volume"))
+		{
+			AutomationWrite write;
+			write.before = before.volume;
+			writeAutomationPoint(project, context, id, {AutomationTargetType::Volume, 0, 0, 0, 0},
+				findBus(project, id).volume, transport, write);
+		}
 		writeChangedSections(project, context, id, sections, findBus(project, id).sections, transport);
 		if (!parameters.contains("directRouting"))
 			return;
@@ -6487,7 +6593,10 @@ namespace gnubase::engine
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
 		for (const auto& [laneId, lane] : project.automation)
-			if (lane.bus == id && parameters.contains(stripKey(lane.target.parameter)))
+			if (lane.bus == id &&
+				(lane.target.type == AutomationTargetType::Volume
+						? parameters.contains("volume")
+						: parameters.contains(stripKey(lane.target.parameter))))
 				releaseAutomationLane(project, context, id, lane.target);
 	}
 
@@ -6626,6 +6735,7 @@ namespace gnubase::engine
 		static const Track busTrack;
 		const Track& track = onBus ? busTrack : project.trackById.at(trackId);
 		const bool writesAll = onBus ? busWrites(project, trackId) : track.writeAutomation;
+		const bool trimMode = !onBus && inTrimMode(track);
 		// A queued write carries what playback had when it happened; a later state mustn't judge it (#70).
 		const TransportStamp* stamp = write.stamp ? &*write.stamp : nullptr;
 		if (stamp != nullptr && isStaleStamp(*stamp, transport))
@@ -6635,8 +6745,7 @@ namespace gnubase::engine
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
 		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane. What
 		// can't be automated, such as a VCA fader's mute, gets none.
-		if (lane == nullptr && writesAll && playing &&
-			(!inTrimMode(track) || target.type != AutomationTargetType::Volume) &&
+		if (lane == nullptr && writesAll && playing && (!trimMode || target.type != AutomationTargetType::Volume) &&
 			canAutomate(project, trackId, target))
 		{
 			AutomationLane added;
@@ -6704,8 +6813,7 @@ namespace gnubase::engine
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
-		const bool trims =
-			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
+		const bool trims = pass.active ? pass.trim : trimMode && lane->target.type == AutomationTargetType::Volume;
 		const std::pair<double, double> range = automationRange(project, *lane);
 		// The first write on a lane without points: the lane plays its first point's value before it, so the value
 		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
@@ -8753,8 +8861,12 @@ namespace gnubase::engine
 							"The clip's definition tempo in BPM: its own, or without one the project's at "
 							"the start of the first event that plays it on the active track versions, or on an "
 							"inactive version."}}}}}};
-		const Json projectResultSchema = {
-			{"type", "object"}, {"properties", {{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}}}}};
+		const Json sideChainInputsSchema =
+			arraySchema(objectSchema({{"slot", idSchema}, {"inputs", arraySchema(stringSchema)}}, {"slot", "inputs"}));
+		const Json projectResultSchema = {{"type", "object"},
+			{"properties",
+				{{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}},
+					{"sideChainInputs", sideChainInputsSchema}}}};
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -8766,9 +8878,13 @@ namespace gnubase::engine
 				"clip has definitionTempo too, its definition tempo in BPM: its own, or without one the project's at "
 				"the start of the first event that plays it on the active track versions, or on an inactive version. "
 				"Each marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in "
-				"the project's samples (null for position markers), as marker.list gives them.",
+				"the project's samples (null for position markers), as marker.list gives them. sideChainInputs, absent "
+				"when empty, has the loaded plugins with several side-chain inputs: each one's slot (a hosted "
+				"instrument's is its "
+				"channel's id) and the names of its inputs, in the order of sideChainInput (channel.set); "
+				"plugin.sideChainInputsChanged tells when they change.",
 				objectSchema({}), projectResultSchema, true},
-			[](Project& project, CommandContext&)
+			[this](Project& project, CommandContext&)
 			{
 				Json json = toJson(project);
 				// Derived, so not in the project file.
@@ -8800,6 +8916,22 @@ namespace gnubase::engine
 							? Json(time::toSamples(found->second.end, project.tempo, project.sampleRate))
 							: Json(nullptr);
 					}
+				const auto addInputs = [this, &json](ObjectId slot)
+				{
+					const std::vector<plugin::AudioPortInfo> ports =
+						m_slotSideChainInputs ? m_slotSideChainInputs(slot) : std::vector<plugin::AudioPortInfo>{};
+					if (ports.size() < 2)
+						return;
+					Json names = Json::array();
+					for (const plugin::AudioPortInfo& port : ports)
+						names.push_back(port.name);
+					json["sideChainInputs"].push_back({{"slot", slot}, {"inputs", std::move(names)}});
+				};
+				for (const auto& [id, slot] : project.slots)
+					addInputs(id);
+				for (const auto& [id, channel] : project.channels)
+					if (isPluginId(channel.instrument))
+						addInputs(id);
 				return json;
 			});
 		add(engine,
@@ -9117,11 +9249,22 @@ namespace gnubase::engine
 			{"description",
 				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
 				"change. Not automatable."}};
-		const Json sendsSchema =
-			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
-										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
-										 {"panLeft", numberSchema}, {"panRight", numberSchema},
-										 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})}},
+		Json pannerSurroundFields = Json::object();
+		for (const processors::ParameterInfo& info : stripParameters())
+			if (isSurroundPan(info.id) &&
+				static_cast<size_t>(info.id - StripParameter::SurroundFront) < g_pannerFieldCount)
+			{
+				const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
+				pannerSurroundFields[field.key] =
+					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
+			}
+		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
+		const Json sendsSchema = arraySchema(
+			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
+							 {"pan", numberSchema}, {"panLeft", numberSchema}, {"panRight", numberSchema},
+							 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
+							 {"surround", pannerSurroundSchema}},
 				{"send"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
@@ -9135,9 +9278,9 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter, every "
-				"parameter of the plugins in its slots and every switch of directRouting writes while playback runs as "
-				"the lane's write does, one without a "
+				"writeAutomation is the bus's Write Automation (W): while it is on, its volume, every section "
+				"parameter, every parameter of the plugins in its slots and every switch of directRouting writes "
+				"while playback runs as the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
 				"channel.set. "
@@ -9164,10 +9307,11 @@ namespace gnubase::engine
 				const Bus& before = findBus(project, id);
 				const ChannelSections sections = before.sections;
 				const uint8_t actives = before.directRouting.actives;
+				const Bus beforeBus = before;
 				Json result = setBus(project, context);
-				// A section parameter changed while playback runs is written as a point of its lane's write pass,
-				// as channel.set does, and the control released ends the pass in touch mode (#2339).
-				writeChangedBusAutomation(project, context, parameters, sections, actives);
+				// A section parameter or the volume changed while playback runs is written as a point of its lane's
+				// write pass, as channel.set does, and the control released ends the pass in touch mode (#2339).
+				writeChangedBusAutomation(project, context, parameters, beforeBus, sections, actives);
 				if (parameters.value("released", false))
 					releaseChangedBusAutomation(project, context, parameters);
 				// Write turned off punches out the passes it wrote.
@@ -9348,8 +9492,8 @@ namespace gnubase::engine
 								 {"midiTrack", idSchema}},
 					{"track", "channel", "folder", "midiTrack"}),
 				false},
-			"Add Rack Instrument", [this, &manager, &hosts](Project& project, CommandContext& context)
-			{ return createRackInstrument(*this, project, context, manager, hosts); });
+			"Add Rack Instrument", [this, &engine, &manager, &hosts](Project& project, CommandContext& context)
+			{ return createRackInstrument(*this, project, context, engine, manager, hosts); });
 		add(engine,
 			{"track.add", 1,
 				"Adds a track and its channel. Tracks go into a folder with parent, at index among its tracks "
@@ -9363,8 +9507,8 @@ namespace gnubase::engine
 				"editing.defaultTimeBase decides. "
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
-				"from the first input bus; input, inputChannel, output and instrument set them as channel.set does, "
-				"and an "
+				"from the first input bus; input, inputChannel, output, outputSideChainInput and instrument set "
+				"them as channel.set does, and an "
 				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
 				"plays "
 				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
@@ -9401,26 +9545,26 @@ namespace gnubase::engine
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
 				"(see track.set).",
-				objectSchema(
-					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
-						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema},
-						{"eventType", eventTypes}},
+				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+								 {"inputChannel", inputChannelSchema}, {"output", idSchema},
+								 {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
+								 {"timeFormat", timeFormats}, {"timeOffset", positionSchema},
+								 {"timeOffsetOn", booleanSchema}, {"tracks", arraySchema(idSchema)},
+								 {"send", integerSchema}, {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
 					{"required", {"track", "channel"}}},
 				false},
-			[this, &manager, &hosts](Project& project, CommandContext& context)
+			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
-						requireInstrumentPlugin(manager, hosts, instrument);
+						requireInstrument(engine, manager, hosts, instrument);
 				return addTrack(*this, project, context);
 			});
 		add(engine,
@@ -9621,8 +9765,9 @@ namespace gnubase::engine
 				"connect, the others are mixed down (5.1 to stereo: C and LFE into L and R at -3 dB, Ls into L and Rs "
 				"into R at -6 dB; 7.1 to 5.1: Sl and Sr into the front and surround sides at -3 dB) or up (mono to C, "
 				"or to L and R at the pan law's center). instrument is the instrument an instrument track or rack "
-				"return plays: a built-in instrument (see processor.list) or a plugin id (\"<format>:<id>\", as "
-				"plugins.get lists), or empty for none. "
+				"return plays: a built-in instrument (see processor.list), a plugin id (\"<format>:<id>\", as "
+				"plugins.get lists) or an external instrument (\"externalInstrument:<name>\", see "
+				"externalInstrument.add), or empty for none. "
 				"Loading a different nonempty instrument activates it and resets its parameters and A/B banks; "
 				"reselecting the same instrument or unloading preserves its activation. volume "
 				"is the fader in "
@@ -9637,7 +9782,13 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. speakerStates (audio channels only) changes the "
+				"sourceSize how diffuse the source is in Ambisonics. For an ADM object's source track, the Object "
+				"Mode (reference manual p. 854) has objectZones, the active speaker zones (at least one of front, "
+				"rear, left and right, default all), speakerSnap (default false), which plays the channel on the "
+				"closest active speaker, and objectSize (0 to 100 %, default 0), which spreads it over the active "
+				"speakers and is off while speakerSnap is on. They apply only while the track is an object's source "
+				"track; otherwise the saved values stay and the channel plays without them. speakerStates (audio "
+				"channels only) changes the "
 				"panner window's speaker states (reference manual p. 829), keyed by speaker name (\"L\", \"LFE\", "
 				"\"ACN0\" and so on): each speaker's solo, mute and disabled, of which only the flags given change; a "
 				"disabled speaker's share goes to the other speakers at constant power, and while any speaker is "
@@ -9645,8 +9796,9 @@ namespace gnubase::engine
 				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
 				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
 				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
-				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
-				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"decoded sound, decoderHeadTracking turns the field by the head tracking orientation and decoderYaw, "
+				"decoderPitch and decoderRoll turn it by those degrees instead, and decoderHeadphones decodes "
+				"binaurally with the built-in HRTF set on a stereo destination instead of the two speakers (see "
 				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
@@ -9691,7 +9843,11 @@ namespace gnubase::engine
 				"mute silences a channel; with the user setting "
 				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
 				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
-				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
+				"in the same undo step and with channel.changed for each; mute automation is unaffected. On a MIDI "
+				"track, a mute drops the controllers, program, pitch bend and channel pressure of its parts and input "
+				"and unmuting sends the latest of each, a kept bank select before the track's own later program "
+				"change; a later program change of another track on that MIDI channel isn't sent after the bank "
+				"select, so the instrument keeps that program and takes the bank with its next program change. "
 				"while any channel is "
 				"soloed (solo), only the soloed ones, the channels they play through (groups, instruments) and the "
 				"channels that play into them are heard; exclusive with solo true turns every other channel's solo "
@@ -9749,15 +9905,22 @@ namespace gnubase::engine
 				"maxVolume, stopping there, default 0) and preFader (before the fader and the mute button, after the "
 				"strip's sections; default after the fader). Post-fader sends tap immediately after the fader, "
 				"before the channel panner and post-fader inserts. Each send has pan (-1 to 1), panner (balance or "
-				"combined), panLeft/panRight (-1 to 1) and linkPan (default false). Linked panners follow the "
-				"channel's "
-				"pan values and mode; setting pan, panLeft, panRight or panner while linked fails: unlink first. "
+				"combined), panLeft/panRight (-1 to 1), linkPan (default false) and, for a destination wider than "
+				"stereo, its own surround panner settings in surround (front, height, width, rotation, "
+				"centerDistribution, the divergences, lfe and sourceSize, as channel.set's surround; project.get "
+				"leaves "
+				"surround out while they are the defaults). Linked panners follow the channel's pan values, mode, "
+				"surround settings and bypass; setting pan, panLeft, panRight, panner or surround while linked fails: "
+				"unlink first. "
 				"A send pan edit never changes the dry signal. A send starts off and without a destination. "
 				"cueSends (audio channels only) changes the channel's sends to the cue mixes, each by its cue slot (1 "
 				"to 8) "
-				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1) and preFader (before "
+				"and only in what it has: on, level (dB, clamped like the fader), pan (-1 to 1), preFader (before "
 				"the "
-				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
+				"fader and the mute button, after the strip's sections, default after the fader) and, for a surround "
+				"cue mix, its own surround panner settings in surround (as a send's; project.get leaves surround out "
+				"while "
+				"they are the defaults). A cue send starts "
 				"off, "
 				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
 				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
@@ -9770,9 +9933,13 @@ namespace gnubase::engine
 				"used by only one slot of the "
 				"channel, so a slot refusing one another already uses fails with an error), active (default false "
 				"except slot 1; activating a slot switches to it unless summing; a slot without a destination can't "
-				"be active)}]. An output, a direct route or a send of a channel with audio reaches a plugin's first "
+				"be active)}]. An output, a direct route or a send of a channel with audio reaches a plugin's "
 				"side-chain input (reference manual pp. 559, 996-997) with the plugin's slot id as its destination, or "
-				"for a hosted plugin instrument its channel id; it is cleared when that plugin goes, moves to another "
+				"for a hosted plugin instrument its channel id. It goes to the plugin's first side-chain input, or to "
+				"the one that outputSideChainInput, or sideChainInput beside a send's or direct route's destination, "
+				"gives (0 for the first, which project.get leaves out; plugin.sideChainRouting lists them); "
+				"two inputs of a plugin count as two destinations. The route is cleared when that plugin goes, moves "
+				"to another "
 				"channel or, for an instrument, is replaced. Unless summing, "
 				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
 				"an output, a direct route, a send nor an input may lead back to the channel through other "
@@ -9816,7 +9983,8 @@ namespace gnubase::engine
 				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
+						{"inputChannel", inputChannelSchema}, {"output", idSchema},
+						{"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
 						{"panRight", numberSchema}, {"panBypass", booleanSchema},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
@@ -9852,7 +10020,8 @@ namespace gnubase::engine
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
-												 {"pan", numberSchema}, {"preFader", booleanSchema}},
+												 {"pan", numberSchema}, {"preFader", booleanSchema},
+												 {"surround", pannerSurroundSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
@@ -9868,22 +10037,28 @@ namespace gnubase::engine
 																"Slot 1 mirrors the channel's output; a non-zero "
 																"destination can be used by only one slot of the "
 																"channel."}}},
-													{"active", booleanSchema}},
+													{"sideChainInput", integerSchema}, {"active", booleanSchema}},
 												{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},
-			[this, &manager, &hosts](Project& project, CommandContext& context)
+			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				// A plugin instrument must be one the selectors offer (#73); a built-in one is checked in route.
 				if (context.parameters().contains("instrument"))
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
-						requireInstrumentPlugin(manager, hosts, instrument);
+						requireInstrument(engine, manager, hosts, instrument);
 				const ObjectId channel = context.parameters().at("channel").get<ObjectId>();
-				std::optional<Channel> before; // for the automation it writes
-				if (const auto found = project.channels.find(channel);
-					found != project.channels.end() && writesAutomation(project))
-					before = found->second;
+				std::optional<Channel> before;                 // for the automation it writes
+				std::optional<ChannelSections> sectionsBefore; // for automation.touched
+				if (const auto found = project.channels.find(channel); found != project.channels.end())
+				{
+					if (writesAutomation(project))
+						before = found->second;
+					const Json& given = context.parameters();
+					if (given.contains("pre") || given.contains("eq") || given.contains("strip"))
+						sectionsBefore = found->second.sections;
+				}
 				// The Record Enable button decides: the track no longer follows the selection (#2887), nor do those
 				// that a link group, a VCA fader or quickLink passes the button on to.
 				std::set<ObjectId> decided;
@@ -9938,6 +10113,20 @@ namespace gnubase::engine
 								project, channel, {{"type", "directRoute"}, {"number", route.at("slot")}});
 							touched = true;
 						}
+				if (sectionsBefore)
+				{
+					const auto changed = project.channels.find(channel);
+					if (changed != project.channels.end())
+						for (const processors::ParameterInfo& info : stripParameters())
+						{
+							if (info.id >= StripParameter::SurroundFront)
+								continue; // pre, eq and dynamics
+							if (stripValue(*sectionsBefore, info.id) == stripValue(changed->second.sections, info.id))
+								continue;
+							recordTouchedParameter(project, channel, {{"type", "strip"}, {"parameter", info.id}});
+							touched = true;
+						}
+				}
 				if (touched)
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
@@ -10407,7 +10596,8 @@ namespace gnubase::engine
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
-				"of strip parameters, of the parameters of the plugins in its slots (target.type plugin, target.slot "
+				"of its fader's volume (target.type volume, in dB), of strip parameters, of the parameters of the "
+				"plugins in its slots (target.type plugin, target.slot "
 				"and target.parameter, as parameter.list names them; a top-level bus has slots, #3045) and, on a "
 				"top-level output bus, of its direct routing switches (directRoute): its pre, equalizer and strip "
 				"sections (target.type strip and target.parameter); the lane has track 0 and bus set, and plays on "
@@ -10472,9 +10662,11 @@ namespace gnubase::engine
 			const AutomationLane& lane =
 				find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const bool volume = lane.target.type == AutomationTargetType::Volume;
-			const bool trim = parameters.contains("trim") ? parameters.at("trim").get<bool>()
-														  : volume && inTrimMode(project.trackById.at(lane.track));
+			const bool trim = parameters.contains("trim")
+				? parameters.at("trim").get<bool>()
+				: volume && lane.bus == 0 && inTrimMode(project.trackById.at(lane.track));
 			require(!trim || volume, "only volume lanes have a trim curve");
+			require(!trim || lane.bus == 0, "only a track's lane has a trim curve");
 			return trim;
 		};
 		const Json point = objectSchema({{"position", idSchema}, {"value", numberSchema}, {"shape", shape},
@@ -10800,7 +10992,7 @@ namespace gnubase::engine
 				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
 				Json leaving = Json::array();
 				for (const auto& [id, lane] : m_project.automation)
-					if (!lane.trim.empty() && !m_project.trackById.at(lane.track).trimAutomation)
+					if (!lane.trim.empty() && lane.bus == 0 && !m_project.trackById.at(lane.track).trimAutomation)
 						leaving.push_back(lane.track);
 				if (trim && !m_automationSettings.trim &&
 					m_project.automationSettings.freezeTrim == "onLeavingTrimMode" && !leaving.empty())

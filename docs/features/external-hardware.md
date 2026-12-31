@@ -1,7 +1,7 @@
 # External hardware
 
-Hardware effects used like plugins, routed through the audio device's outputs and inputs (#1867, reference manual
-pp. 45–53, 563). External instruments and one view for each piece of hardware come later.
+Hardware effects and instruments used like plugins, routed through the audio device's outputs and inputs (#1867,
+reference manual pp. 45–53, 563, 998). One view for each piece of hardware comes later.
 
 - **Setup** (pp. 46–47). An external effect has a name, a send and a return with one device port per channel (1 for
   mono, 2 for stereo, up to 25), a delay in milliseconds, a send and a return gain in dB, and `midiDevice`, the
@@ -11,6 +11,19 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   before it load with none. `externalEffect.list` lists them with `used` (a slot of the project has it) and
   `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive (p. 53): effects and
   busses may share them, and outputs that share a port add up there.
+- **External instruments** (pp. 48–50, 998). An external instrument has a name, a return with one device input port per
+  channel (1 for mono, 2 for stereo, up to 16), a delay in milliseconds, a return gain in dB, and `midiDevice`, the
+  installed MIDI device whose output port plays the track's MIDI (empty for none). They belong to the computer, not to a
+  project (p. 51): the user setting `audio.externalInstruments`, by name, which `externalInstrument.add`,
+  `externalInstrument.set` and `externalInstrument.remove` change. `externalInstrument.list` lists them with `used` (the
+  instrument of a track of the project is it) and `missingPorts` (return ports the open device doesn't have, which stay
+  silent), and `missing` names the ones tracks play but that aren't set up. The instrument track plays one with
+  `channel.set instrument` `externalInstrument:<name>`: the track's MIDI goes to the MIDI device's output port, and what
+  comes in on the return ports becomes the track's audio, converted like an external effect's return. Two tracks that
+  play the same external instrument each get the whole return, so it sounds twice. Its latency is the device's round
+  trip plus its delay, so delay compensation lines it up with the other tracks, and the gain glides. A project whose
+  instrument isn't set up keeps it: the track's instrument is `unavailable` and silent, `plugin.problems` gives the
+  reason `externalInstrument`, and setting one up with that name connects it again.
 - **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51, [routing.md](routing.md))
   sets them up: Add External Effect asks for a name, the send and return configurations and the MIDI device to associate
   (pp. 46, 48), and each effect's row has a Device Port selector per send and return channel, value fields for the delay
@@ -36,11 +49,12 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   Delay, Send Gain and Return Gain instead of presets and A/B settings: they are the effect's, for every slot that uses
   it, and apply while playing. The slot's own switches bypass and activate it, and its edit button opens the panel, as
   there is no other editor. While a drag changes a value, the newest one waits for the command before, as each writes
-  the settings file, and the field shows it meanwhile. The safe mode doesn't refuse external effects, as they load no code.
-- **Delay compensation** (pp. 45, 994). A slot reports the device's input and output latency plus the effect's `delay` as
-  its latency, so the graph delays the other paths by as much, a bypassed slot too, and `channel.latency` shows it. The
-  reference compensates only effects with a MIDI device; GNUbase always does. When the device's latency, the delay or a
-  port changes, the slot is made again with the new one; gains glide.
+  the settings file, and the field shows it meanwhile. The safe mode doesn't refuse external effects, as they load no
+  code.
+- **Delay compensation** (pp. 45, 994). A slot reports the device's input and output latency plus the effect's `delay`
+  as its latency, so the graph delays the other paths by as much, a bypassed slot too, and `channel.latency` shows it.
+  The reference compensates only effects with a MIDI device; GNUbase always does. When the device's latency, the delay
+  or a port changes, the slot is made again with the new one; gains glide.
 - **Measure Delay** (p. 48). `externalEffect.measureDelay` is a job that sends one click to the effect, listens for a
   second after the device's round trip, and sets `delay` to how much later than that round trip the loudest return came.
   A tenth of a second of silence goes before the click, and all external effects are silent meanwhile. A device that
@@ -48,10 +62,26 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   comes back or the device stops. When the measurement starts, the command emits `externalEffect.measuring` with the
   effect's name and its `midiDevice`; the app opens that MIDI device's panel window (p. 48), from the page and from the
   effect's control panel, unless the device isn't installed.
-- **Missing effects** (p. 51). A project names its external effects. Where one isn't set up, its slot is kept, its status
-  is `unavailable` and it passes the audio on; `externalEffect.list` names it in `missing`, and its control panel says
-  so. The External Effects page lists it as "(Missing)", and Connect External Effect in its context menu opens Add
+- **Missing effects** (p. 51). A project names its external effects. Where one isn't set up, its slot is kept, its
+  status is `unavailable` and it passes the audio on; `externalEffect.list` names it in `missing`, and its control panel
+  says so. The External Effects page lists it as "(Missing)", and Connect External Effect in its context menu opens Add
   External Effect with its name. Setting up an effect of that name connects it again at once.
+
+- **Rendering through the hardware** (p. 51). Exports, render in place and freeze play through the external effects and
+  instruments that their files hold, in real time and with the plugins in real-time mode, so the files have what the
+  hardware returned, in line with the rest. A render has the hardware to itself: the project's external effects and the
+  MIDI of its external instruments are silent meanwhile, while the rest of it plays on, and several renders take turns.
+  What else plays to a send's device port, such as an output bus on the same port, goes to the hardware too. A render
+  takes as long as its range, its tail and a second for each external effect or instrument on the way after another. For
+  what still sounds into its range, an export plays from at most 30 seconds before it, not from the project's start. The device
+  must run (the dummy device, which `audio.render` drives, may stand), else the command is refused and names the effect
+  or instrument. The job fails if the device stops, changes, reports another latency or a dropout, or if the computer
+  falls more than a second behind, rather than leave a gap in the file; cancelling it ends the notes that it plays.
+  Each file is checked on its own: an effect on the rendered channel itself may come after the point it renders from
+  (any slot for `source`, post-fader slots for `inserts`, `strip` and `panner`) and then isn't needed, but one on
+  another channel that plays into it is. An external instrument is the track's source, so any render of it or of what
+  it plays into needs it. A render that needs no hardware runs offline as ever, so a track with an external effect after
+  the fader freezes without it, and still plays through it.
 
 ## In the engine
 
@@ -63,16 +93,38 @@ adds the sends to the device's outputs in the order of the slots (`addSends`), s
 threads. Audio sent in a block leaves with it, and what the device brings in the same block was sent a round trip
 earlier, which is the latency it reports.
 
+`ExternalInstrument` (`src/engine/audio/externalinstruments.h`) is the same for an instrument track: its
+`InstrumentChannel` writes the events its instrument gets to the node's output events when the instrument is an external
+instrument, and the audio engine attaches that node to the MIDI output port of the instrument's MIDI device
+(`midiOutputPort`), so the port gets the notes, controllers and program changes at their frames' times. The plugin
+itself outputs the device's return inputs with its return gain, and reports the setup's latency.
+
+`HardwareRender` (`src/engine/audio/hardwarerender.h`) connects a render's private engine to the live one. The render
+runs behind the device by up to a second, its buffer: once the device has brought a block's inputs, the job renders that
+block with them, and its sends leave with the device's block a buffer later. So an external effect's or instrument's
+latency in the render is the live one plus the buffer, which delay compensation and the files' skipped latency cover,
+and Constrain Delay Compensation leaves out. The audio thread copies its inputs into a ring and adds the due sends from
+another one, without waiting: what isn't rendered in time fails the render. The private engine's MIDI ports are the
+instruments' ports by the same keys (`HardwareRender::midiBackends`), and pass their messages, timed in the render's
+frames, to the audio thread, which keeps them and sends each at the live ports when it is due, as they come track by
+track, not in time order. It resets those ports before the render's first block and after its last one. The job connects
+right before the first block, between two blocks of the device, and the audio thread lets go of the render at the block
+after it finished; stopping the device does it at once. Before an offline block (`audio.render`), the live engine waits
+for the render instead, so tests don't depend on how fast either is.
+
 ## Not yet
 
-- Rendering through the hardware (p. 51): exports, render in place and freeze run on an engine of their own without the
-  device, and the project preview with the device stopped, so they are refused if a file or the preview would lack an
-  external effect that isn't bypassed. The reference creates the preview in real time then (p. 133). Each file is
-  checked on its own: an effect on the rendered channel itself may come after the point it renders from (any slot for
-  `source`, post-fader slots for `inserts`, `strip` and `panner`), but one on another channel that plays into it counts,
-  also when that channel gets a file too. So a track with an external effect after the fader can be frozen, and still
-  plays through it. Rendering in real time over the device is left.
-- External instruments (pp. 48–50): return busses with a MIDI device, on instrument tracks.
+- The project preview through the hardware: it is made with the device stopped, so it is refused if it would lack an
+  external effect that isn't bypassed or an active external instrument. The reference creates the preview in real time
+  then (p. 133).
+- MIDI tracks that play into an external instrument's MIDI device themselves (p. 50) aren't part of any render, neither
+  of the instrument track's nor of an export of the whole mix: renders play only what is routed to the instrument track,
+  so the files lack those notes.
+- The External Instruments page of the Audio Connections, its favorites, and choosing an external instrument in the
+  instrument selectors; MIDI device patches for an external instrument track.
+- Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
+- Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
+  own.
 - One view for each piece of hardware with its ports and sync.
 - The MIDI Device pop-up's Create Device and MIDI Device Manager commands (p. 38), and creating a device from Add
   External Effect (p. 46).
@@ -83,11 +135,19 @@ earlier, which is the latency it reports.
 with another track, with one and with four threads, and bypassed; delay, gains and a new device latency while in use; a
 mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
 same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
-that stops; the MIDI device association in the settings, favorites and measuring event; the commands, the user setting
-and a project whose effect isn't set up; and the refused exports, previews, freezes and renders in place, those that
-don't need the effect, and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector listing external effects,
-also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with its errors, and an effect
-that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI device association and
-missing device, favorites, connecting a missing effect, Measure Delay opening the device's window only while the device
-is installed, and the page not reading the MIDI devices on each refresh. `tests/localizeddialogs_ui_tests.cpp` audits
-the page and the add dialog in pseudo mode.
+that stops, an export that waits for a measurement, and the measurement refused during one; the MIDI device association
+in the settings, favorites and measuring event; the commands, the user setting and a project whose effect isn't set up;
+exports sample by sample, also of a later range, while the project plays through the same effect, through two effects
+after one another, cancelled, with a dropout, the device closed or a new latency meanwhile and two at once; freezes and
+renders in place; those that don't need the effect; the refused previews, and exports with a device that stands, and one
+with a device that runs by its own clock; and favorites. `tests/inserts_ui_tests.cpp`: the insert effect selector
+listing external effects, also as favorites, and inserting one; the control panel's values, a drag, Measure Delay with
+its errors, and an effect that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External Effects page, its MIDI
+device association and missing device, favorites, connecting a missing effect, Measure Delay opening the device's window
+only while the device is installed, and the page not reading the MIDI devices on each refresh.
+`tests/localizeddialogs_ui_tests.cpp` audits the page and the add dialog in pseudo mode.
+`tests/externalinstruments_tests.cpp`: the track's MIDI arriving at the MIDI device's output port, the return sample by
+sample in line with another track, delay, return gain and a new device latency while in use; the settings, the user
+setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
+one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
+refused preview.

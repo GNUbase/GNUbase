@@ -53,7 +53,9 @@ undo step.
   run of consecutive positions, through the same lock-free queue as the audio chunks, so the disk thread sees MIDI and
   audio in the order they happened. Chunks come from a pool of 256 allocated when the device opens, each with room for
   256 events; a block with more input for a run goes on in further chunks with the same frames. Input that finds no free
-  chunk is lost and counted (`Recorder::droppedMidi`). A chunk goes only where input comes, where a recording starts or
+  chunk is lost; what a recording loses is counted (`Recorder::droppedMidi`) and announced as it ends
+  (`recording.inputLost`, [recording.md](recording.md)). A start, a lap or an end that finds none is sent again with the
+  next block. A chunk goes only where input comes, where a recording starts or
   ends and where its positions jump (a cycle lap); the disk thread counts the device frames in between, so even an
   offline render, which runs far ahead of the disk thread, doesn't run out of chunks. The disk thread pairs each note-on
   with the next note-off of its pitch and channel into a note (`MidiTakeBuilder`); a note-on of a pitch that sounds ends

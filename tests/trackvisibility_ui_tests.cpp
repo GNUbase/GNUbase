@@ -196,6 +196,17 @@ TEST_CASE("Track Visibility Configurations add, apply, update, rename and delete
 	// Add Configuration: the tracks hidden now, under the name typed (reference manual p. 455).
 	choose("menuitem[visibility-configuration=add]");
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#visibility-configuration-name").size() == 1; }));
+	const auto control = [&app](const std::string& id, const char* name)
+	{
+		const Json found = elements(app, std::nullopt, id);
+		REQUIRE(found.size() == 1);
+		return found[0].value("attributes", Json::object()).value(name, std::string());
+	};
+	CHECK(control("#visibility-configuration-name", "title") == "Name");
+	CHECK(control("#visibility-configuration-name", "help") ==
+		app.appUi().strings().text("help.dialog.visibilityConfiguration.name"));
+	CHECK(control("#visibility-configuration-ok", "help") ==
+		app.appUi().strings().text("help.dialog.visibilityConfiguration.ok"));
 	app.ui().text(std::nullopt, "No Bass");
 	app.ui().key(std::nullopt, "Enter");
 	REQUIRE(app.waitUntil([&] { return configurations().size() == 1; }));
@@ -222,6 +233,18 @@ TEST_CASE("Track Visibility Configurations add, apply, update, rename and delete
 	REQUIRE(app.waitUntil([&] { return text() == "No Bass *"; }));
 	choose("menuitem[visibility-configuration=rename]");
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#visibility-configuration-name").size() == 1; }));
+	CHECK(elements(app, std::nullopt, "#visibility-configuration-title").at(0).value("text", "") ==
+		"Rename Configuration");
+	CHECK(control("#visibility-configuration-name", "help") ==
+		app.appUi().strings().text("help.dialog.renameConfiguration.name"));
+	CHECK(control("#visibility-configuration-name", "help") !=
+		app.appUi().strings().text("help.dialog.visibilityConfiguration.name"));
+	CHECK(control("#visibility-configuration-ok", "help") ==
+		app.appUi().strings().text("help.dialog.renameConfiguration.ok"));
+	CHECK(control("#visibility-configuration-ok", "help") !=
+		app.appUi().strings().text("help.dialog.visibilityConfiguration.ok"));
+	CHECK(control("#visibility-configuration-cancel", "help") ==
+		app.appUi().strings().text("help.dialog.renameConfiguration.cancel"));
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().text(std::nullopt, "Nothing");
 	app.ui().key(std::nullopt, "Enter");

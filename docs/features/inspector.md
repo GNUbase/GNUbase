@@ -340,7 +340,8 @@ no editor is displayed in the lower zone.
   parameters are read with `quickControl.list` and `parameter.list` whenever the track shown or the project read
   changes.
 - **Chords** (pp. 1338-1340, [chord-track.md](chord-track.md)): MIDI and instrument tracks' Follow Chord Track
-  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, while the
+  (`chord.follow` `mode`), with Single Voice its voice and master, This Track's Voicings and Live Input, and audio
+  tracks' Follow Chord Track, which is Off or Single Voice with its voice, This Track's Voicings and master, while the
   project has a chord track.
 - **Chord Track** (pp. 1329, 1333-1335): the chord track's Adaptive Voicings, Automatic Scales, Acoustic Feedback,
   voicing library and subset, Octave Offset, the piano's Custom Voicing options and range, and Shift Chords
@@ -385,9 +386,9 @@ no editor is displayed in the lower zone.
   controls (p. 1009, [quick-controls.md](quick-controls.md)). A loaded slot's split row (#638,
   [plugin-slots.md](plugin-slots.md)) has the Split switch and the L and R destination lists: the switch sends
   `plugin.set` `split` with the two mono tracks the lists show (the first two of the offered ones while the split was
-  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` for its side, keeping the other; the lists
-  are disabled while the split is off and offer the project's mono tracks except the slot's own channel and the ones
-  whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
+  off) or `split: null` to turn it off, and a list sends `plugin.set` `split` with its side alone, which keeps the
+  other; the lists are disabled while the split is off and offer the project's mono tracks except the slot's own
+  channel and the ones whose audio comes back to it, which would close a loop. At the top of a loaded slot's control panel, the Preset
   Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
@@ -531,3 +532,17 @@ The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an aud
 Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
 solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
 track.
+
+The pseudo-mode audit in `tests/inspector_tests.cpp` opens the inspector on a track of every kind: an audio track that
+plays into a 5.1 output bus, has two versions and sends to an effect channel, a MIDI track, a layered instrument, and
+the chord, arranger and signature tracks. It shows every section in Set up Sections, expands each one, and checks that
+no visible text, tooltip, drop-down list's fixed entry or menu item is untranslated: the sections and their rows, the
+channel strip's bands and dynamics with their tooltips, the sends' rows, the note expression list, the quick controls,
+the arranger's lists, and the menus for the sends, the expression functions, retrospective recording and the quick
+controls. The audio track's Chords section shows, since the project has a chord track, and lists the two modes that an
+audio track follows in, Off and Single Voice (reference manual p. 1340), the MIDI track's the whole list.
+
+A second test checks the lists the inspector builds again as the project changes, which come after the document's own
+localize pass: the arranger's events and chain, the signature events, a layer's Delete, and the quick controls' Presets
+and targets menus. Each one's tooltip or menu item has text from the table, which in pseudo mode means it is translated
+and not empty.

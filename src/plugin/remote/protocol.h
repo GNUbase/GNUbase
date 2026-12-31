@@ -71,8 +71,9 @@ namespace gnubase::plugin::remote
 		OpenAudioSource = 39,     // AudioSource; Reply: 1 if the plugin took it, 0 if not. Only while inactive
 		HostMenuClosed = 40,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
 		GuiDock = 41,             // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
-		GuiSetAllowWindowResize = 42, // allow; Reply: 1 if the plugin process took it, 0 if not
-		GuiFrameBounds = 43, // Reply: 1 if there is a frame window, then x (i32), y (i32), width, height; else 0
+		SetMusicalContent = 42,   // MusicalContent; Reply: 1 if the plugin took it, 0 if not
+		GuiSetAllowWindowResize = 43, // allow; Reply: 1 if the plugin process took it, 0 if not
+		GuiFrameBounds = 44, // Reply: 1 if there is a frame window, then x (i32), y (i32), width, height; else 0
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns
@@ -134,7 +135,8 @@ namespace gnubase::plugin::remote
 		GuiKeyUnhandled = 13,  // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
 		ParamFlush = 14,       // HostParams::requestParamFlush while the plugin doesn't process
 		NoteNamesChanged = 15, // HostNoteNames::noteNamesChanged
-		GuiFrameBounds = 16,   // HostGui::guiFrameMoved; detail: x (i32), extra: y (i32), more: width, height
+		Playback = 16,         // HostPlayback::playbackRequest; payload: PlaybackRequest
+		GuiFrameBounds = 17,   // HostGui::guiFrameMoved; detail: x (i32), extra: y (i32), payload: width, height
 	};
 
 	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiFrameBounds);
@@ -234,6 +236,9 @@ namespace gnubase::plugin::remote
 
 	// The most audio ports a remote plugin has per direction.
 	inline constexpr uint32_t g_maxPorts = 64;
+	// The most audio channels a remote plugin has per direction, all its ports together: as many as an audio
+	// connection has room for (ipc::Config::maxChannels).
+	inline constexpr uint32_t g_maxPluginChannels = 256;
 	// The most note ports a remote plugin has per direction.
 	inline constexpr uint32_t g_maxNotePorts = 64;
 	// Capacities of the event lists on both sides of the audio path.
@@ -251,6 +256,12 @@ namespace gnubase::plugin::remote
 
 	// The control connection of a host process.
 	ipc::Config controlConfig();
+
+	// The longest text of a plugin that the engine takes, in bytes, such as a name; the rest of a longer one is left
+	// off.
+	inline constexpr size_t g_maxText = 1024;
+	// The longest error message of a host process that the engine takes, in bytes. It may name a file.
+	inline constexpr size_t g_maxErrorText = 8192;
 
 	// Little-endian encoding of control message bodies.
 	class Writer
@@ -287,7 +298,11 @@ namespace gnubase::plugin::remote
 		uint64_t u64();
 		int64_t i64();
 		double f64();
+		// The bytes as they are: for what the engine sends and for ids and paths that must stay the same.
 		std::string string();
+		// A text that a plugin gave its host process, as valid UTF-8 of at most maxBytes (text::validUtf8). The plugin
+		// may have sent any bytes, and the engine keeps and sends its texts as JSON, which takes only UTF-8.
+		std::string text(size_t maxBytes = g_maxText);
 		std::vector<uint8_t> bytes();
 		bool raw(void* data, size_t size);
 
@@ -342,10 +357,18 @@ namespace gnubase::plugin::remote
 	// [main] Collects a plugin's info through its extensions. `active` reads the latency, which is only valid then.
 	PluginInfo describe(Plugin& plugin, bool active);
 
+	// The channels of the ports together. Added in 64 bits, so that no counts a plugin or a host process reports wrap
+	// the sum around to a small number.
+	uint64_t channelsOf(const std::vector<AudioPortInfo>& ports);
+
+	// read() refuses an info the engine can't size its buffers by: a port or a direction with more than
+	// g_maxPluginChannels channels, or a latency above g_maxPluginLatency. The tail is a time and never a size, so
+	// every value of it is taken (g_infiniteTail is the largest).
 	void write(Writer& writer, const PluginInfo& info);
 	bool read(Reader& reader, PluginInfo& info);
 
-	// Audio ports the host asks for, menu entries and track info, as the control messages carry them.
+	// Audio ports the host asks for, menu entries and track info, as the control messages carry them. A preset's
+	// location and key are read as they are, since they tell the plugin which preset to load.
 	void write(Writer& writer, const std::vector<AudioPortRequest>& requests);
 	bool read(Reader& reader, std::vector<AudioPortRequest>& requests);
 	void write(Writer& writer, const std::vector<MenuItem>& items);
@@ -358,6 +381,10 @@ namespace gnubase::plugin::remote
 	bool read(Reader& reader, std::vector<RemoteControlsPage>& pages);
 	void write(Writer& writer, const AudioSource& source);
 	bool read(Reader& reader, AudioSource& source);
+	void write(Writer& writer, const MusicalContent& content);
+	bool read(Reader& reader, MusicalContent& content);
+	void write(Writer& writer, const PlaybackRequest& request);
+	bool read(Reader& reader, PlaybackRequest& request);
 	void write(Writer& writer, const WindowHandle& handle);
 	bool read(Reader& reader, WindowHandle& handle);
 
@@ -373,6 +400,10 @@ namespace gnubase::plugin::remote
 	bool validMenu(const std::vector<MenuItem>& items);
 	// The most remote control pages a plugin may have.
 	inline constexpr uint32_t g_maxRemoteControlsPages = 1024;
+	// The most entries a musical context may have in one list, from a host process.
+	inline constexpr uint32_t g_maxMusicalEntries = 1 << 20;
+	// The most playback requests a host or proxy keeps for the next pass over the notifications.
+	inline constexpr size_t g_maxPendingPlaybacks = 64;
 
 	void write(Writer& writer, const EventList& events);
 	// Appends the events to the list; false if they don't fit or are invalid.

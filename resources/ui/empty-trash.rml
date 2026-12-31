@@ -42,8 +42,8 @@
 		<div class="row" id="empty-trash-message"></div>
 		<div class="row" id="empty-trash-files"></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" result="ok" data-i18n="pool.erase"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.emptyTrash.cancel"/>
+			<button class="primary" result="ok" data-i18n="pool.erase" data-i18n-help="help.dialog.emptyTrash.erase"/>
 		</div>
 	</dialog>
 </body>

@@ -121,6 +121,20 @@ transport's record state and the record mode setting.
   recording belongs to the project it was started in (`project.revision`'s `project`, which `recording.add` gets as
   `project`): if another project was opened meanwhile, nothing is added and `recording.failed` says so, and a track
   removed while it recorded is skipped with `recording.failed` while the other tracks' takes are added.
+- **Ending a recording first.** `recording.finish` stops the transport if it records, counts in or will punch in, waits
+  until the input still on its way has come in and the files are closed, and returns with `recording.add` queued, so the
+  client's next command finds the takes in the project. While the device stands, no more input comes: the recording ends
+  with what did. It gives up after ten seconds (`finished` false), and a locked recording needs `confirmed`. The UI sends
+  it before everything that asks about unsaved changes and before a signal's auto save, so that quitting, closing or
+  replacing the project doesn't lose the running take (#3289, [project-files.md](project-files.md)); the reference manual
+  doesn't say what the reference does then.
+- **Lost input** (#3288). A block that finds no free chunk, as the disk thread fell behind by more than the pool holds
+  (over a second), is lost: silence takes its place if the recording goes on. Once the recording ended,
+  `recording.inputLost` tells how much its tracks lost (`frames` and their `seconds` of audio, `midiEvents`), and the log
+  has it too. Input that comes while nothing records isn't counted; `midiEvents` does include the input of MIDI and
+  instrument tracks that only monitor, as the audio thread hands over the input of them all. The UI shows it, and every
+  `recording.failed`'s reason, in the main window (`ProjectFiles::recordingProblem`): one message, which what follows
+  joins until the user closed it.
 - **Losing the audio device**, or its input to another one, as when the system's default input changes, ends a
   recording: the take up to then is kept, and nothing records from the new input, the fallback device or once the device
   returns until recording starts again ([audio-devices.md](audio-devices.md), #2952). Tests: `tests/audio_tests.cpp`,
@@ -206,4 +220,6 @@ processed input/output bus pre-record history, and that a recording of an unsave
 closes without saving (#611). The capture-limit regression arms 24 mono input busses, with lowered faders or changed Pre
 gain, and checks that every track records audio: processing for the 16 sources that fit and raw device input for the
 rest. They also check that a recording's growing takes and peaks can be read through `recording.get` and `media.peaks`
-while it records, and that `recording.changed` reports cycle and punch-in takes.
+while it records, that `recording.changed` reports cycle and punch-in takes, that `recording.finish` returns with the
+takes in the project, with the device running, standing and with Lock Record on, and, with a disk thread that is held,
+what `recording.inputLost` tells and that a MIDI recording whose end found no free chunk ends where it ended.

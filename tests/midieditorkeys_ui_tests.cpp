@@ -392,84 +392,124 @@ TEST_CASE("the Edit menus of both windows select, duplicate and delete the focus
 	f.projectUntouched();
 }
 
-TEST_CASE("after a menu command chosen with the mouse, Delete acts on the focused MIDI editor", "[ui]")
+namespace
 {
 	// Not on the project window's selected part (#3048).
-	const Place place =
-		GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"window", "list"}, Place{"lower", "list"});
-	const ui::Size size = GENERATE(ui::Size{1200, 900}, ui::Size{1024, 600});
-	INFO(place.where << " " << place.content << " at " << size.width << "x" << size.height);
-	Fixture f(place, size);
-	const std::string zone = f.list ? "listEditor" : "keyEditor";
-	const auto zoneName = [&f]
+	void deleteAfterMenuCommand(const char* content)
 	{
-		const Rml::Element* found = f.zone();
-		return found != nullptr ? found->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
-	};
-	f.chooseEdit("#select-submenu", "edit.selectAll");
-	REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.b, f.c}; }));
-	CHECK(zoneName() == zone);
-	f.select({f.a});
+		const Place place = GENERATE_COPY(Place{"window", content}, Place{"lower", content});
+		const ui::Size size = GENERATE(ui::Size{1200, 900}, ui::Size{1024, 600});
+		INFO(place.where << " " << place.content << " at " << size.width << "x" << size.height);
+		Fixture f(place, size);
+		const std::string zone = f.list ? "listEditor" : "keyEditor";
+		const auto zoneName = [&f]
+		{
+			const Rml::Element* found = f.zone();
+			return found != nullptr ? found->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
+		};
+		f.chooseEdit("#select-submenu", "edit.selectAll");
+		REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.b, f.c}; }));
+		CHECK(zoneName() == zone);
+		f.select({f.a});
 
-	// The same after a mode of the toolbar's Solo Editor Mode menu, chosen or left with Escape.
-	const std::string button = f.root + (f.list ? "#list-solo-mode" : ".key-solo-mode");
-	const std::string item =
-		std::string(f.list ? "#list-solo-menu" : "#key-solo-menu") + " menuitem[solo-mode=editingMode]";
-	f.click(of(button));
-	REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
-	f.click(of(item));
-	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditorMode") == "editingMode"; }));
-	CHECK(zoneName() == zone);
-	f.key("Delete");
-	CHECK(f.becomes({{g_quarter, 64}, {2 * g_quarter, 62}}));
-	f.settle();
-	f.select({f.b});
-	f.click(of(button));
-	REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
-	f.key("Escape");
-	CHECK(!f.visible(item));
-	f.key("Delete");
-	CHECK(f.becomes({{2 * g_quarter, 62}}));
-	f.settle();
+		// The same after a mode of the toolbar's Solo Editor Mode menu, chosen or left with Escape.
+		const std::string button = f.root + (f.list ? "#list-solo-mode" : ".key-solo-mode");
+		const std::string item =
+			std::string(f.list ? "#list-solo-menu" : "#key-solo-menu") + " menuitem[solo-mode=editingMode]";
+		f.click(of(button));
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.click(of(item));
+		REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditorMode") == "editingMode"; }));
+		CHECK(zoneName() == zone);
+		f.key("Delete");
+		CHECK(f.becomes({{g_quarter, 64}, {2 * g_quarter, 62}}));
+		f.settle();
+		f.select({f.b});
+		f.click(of(button));
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.key("Escape");
+		CHECK(!f.visible(item));
+		f.key("Delete");
+		CHECK(f.becomes({{2 * g_quarter, 62}}));
+		f.settle();
 
-	f.chooseEdit("#select-submenu", "edit.selectAll");
-	REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.c}; }));
-	f.key("Delete");
-	CHECK(f.becomes({}));
-	f.settle();
-	f.projectUntouched();
+		f.chooseEdit("#select-submenu", "edit.selectAll");
+		REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.c}; }));
+		f.key("Delete");
+		CHECK(f.becomes({}));
+		f.settle();
+		f.projectUntouched();
+	}
 }
 
-TEST_CASE("after the Repeat dialog that the Edit menu opened, Delete acts on the focused key editor", "[ui]")
+// A test for each editor, as each starts the app four times: together they took a sanitizer build four minutes.
+TEST_CASE("after a menu command chosen with the mouse, Delete acts on the focused key editor", "[ui]")
+{
+	deleteAfterMenuCommand("key");
+}
+
+TEST_CASE("after a menu command chosen with the mouse, Delete acts on the focused list editor", "[ui]")
+{
+	deleteAfterMenuCommand("list");
+}
+
+namespace
 {
 	// #3048: the dialog's count has the focus, or the button clicked.
-	const auto [where, closing] =
-		GENERATE(table<const char*, const char*>({{"lower", "#repeat-events-dialog [result=ok]"}, {"lower", "Enter"},
-			{"lower", "#repeat-events-dialog [result=cancel]"}, {"lower", "Escape"}, {"window", "Enter"}}));
-	Fixture f(Place{where, "key"});
-	const std::string closedBy = closing;
-	INFO(f.editor << ", closed by " << closedBy);
-	f.select({f.c});
-	f.chooseEdit(f.editor == "window" ? "" : "#functions-submenu", "edit.repeat");
-	REQUIRE(f.app.waitUntil([&] { return f.visible("#repeat-events-dialog"); }));
-	if (closedBy.front() == '#')
-		f.click(of(closedBy));
-	else
-		f.key(closedBy);
-	REQUIRE(f.app.waitUntil([&] { return !f.visible("#repeat-events-dialog"); }));
-	const bool repeated = closedBy == "#repeat-events-dialog [result=ok]" || closedBy == "Enter";
-	if (repeated)
-		CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
-	f.settle();
-	REQUIRE(f.zone() != nullptr);
-	CHECK(f.zone()->GetAttribute<Rml::String>("focuszone", "") == "keyEditor");
-	f.select({f.a});
-	f.key("Delete");
-	std::vector<std::pair<int64_t, int>> left{{g_quarter, 64}, {2 * g_quarter, 62}};
-	if (repeated)
-		left.emplace_back(3 * g_quarter, 62);
-	CHECK(f.becomes(left));
-	f.projectUntouched();
+	void repeatThenDelete(const char* where, const char* closing)
+	{
+		Fixture f(Place{where, "key"});
+		const std::string closedBy = closing;
+		INFO(f.editor << ", closed by " << closedBy);
+		f.select({f.c});
+		f.chooseEdit(f.editor == "window" ? "" : "#functions-submenu", "edit.repeat");
+		REQUIRE(f.app.waitUntil([&] { return f.visible("#repeat-events-dialog"); }));
+		if (closedBy.front() == '#')
+			f.click(of(closedBy));
+		else
+			f.key(closedBy);
+		REQUIRE(f.app.waitUntil([&] { return !f.visible("#repeat-events-dialog"); }));
+		const bool repeated = closedBy == "#repeat-events-dialog [result=ok]" || closedBy == "Enter";
+		if (repeated)
+			CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+		f.settle();
+		REQUIRE(f.zone() != nullptr);
+		CHECK(f.zone()->GetAttribute<Rml::String>("focuszone", "") == "keyEditor");
+		f.select({f.a});
+		f.key("Delete");
+		std::vector<std::pair<int64_t, int>> left{{g_quarter, 64}, {2 * g_quarter, 62}};
+		if (repeated)
+			left.emplace_back(3 * g_quarter, 62);
+		CHECK(f.becomes(left));
+		f.projectUntouched();
+	}
+}
+
+// A test for each way of closing the Edit menu's Repeat dialog, as each starts the app: together they took a sanitizer
+// build 2m32s.
+TEST_CASE("in the lower zone, the Repeat dialog closed by OK, Delete acts on the focused key editor", "[ui]")
+{
+	repeatThenDelete("lower", "#repeat-events-dialog [result=ok]");
+}
+
+TEST_CASE("in the lower zone, the Repeat dialog closed by Enter, Delete acts on the focused key editor", "[ui]")
+{
+	repeatThenDelete("lower", "Enter");
+}
+
+TEST_CASE("in the lower zone, the Repeat dialog closed by Cancel, Delete acts on the focused key editor", "[ui]")
+{
+	repeatThenDelete("lower", "#repeat-events-dialog [result=cancel]");
+}
+
+TEST_CASE("in the lower zone, the Repeat dialog closed by Escape, Delete acts on the focused key editor", "[ui]")
+{
+	repeatThenDelete("lower", "Escape");
+}
+
+TEST_CASE("in the editor window, the Repeat dialog closed by Enter, Delete acts on the focused key editor", "[ui]")
+{
+	repeatThenDelete("window", "Enter");
 }
 
 TEST_CASE("a menu command that hides the lower zone or its tab takes the focus out of the editor in it", "[ui]")

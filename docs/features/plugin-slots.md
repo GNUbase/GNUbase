@@ -172,10 +172,11 @@ channel's strip doesn't count for the returns.
 
 Some plugins offer a stereo output only. `plugin.set` `split` treats such a pair as two mono outputs: `split` gives
 `left` and `right`, the mono channels the slot's left and right side are routed to, and `split: null` turns it off
-(off by default). While it is set, the slot's own channel gets no audio from it; each side reaches its destination
-through a channel-mapped connection into that channel's first graph node, before its inserts, so the destination
-track has its own effects, routing and pan for that side. Both sides may go to the same channel, which then carries
-their sum. Any plugin in a slot works this way, instruments and effects alike.
+(off by default). While it is set, `left` or `right` alone changes that side and keeps the other, so that a list that
+still shows an older choice can't undo it. The slot's own channel gets no audio from a split output; each side reaches
+its destination through a channel-mapped connection into that channel's first graph node, before its inserts, so the
+destination track has its own effects, routing and pan for that side. Both sides may go to the same channel, which then
+carries their sum. Any plugin in a slot works this way, instruments and effects alike.
 
 The destinations must be mono channels with audio, and routing to them must not close a loop: `routingLoops` follows
 the split edges like a send's, so `plugin.set` refuses a split that would make a loop, and so does the routing that
@@ -217,6 +218,12 @@ Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. 
 processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
 instrument outputs, so their main signal can briefly pass through an insert unchanged or be silent on an instrument.
 
+Built-in effects that detect their input have side-chain inputs too: the compressor and the gate each have one, which
+`BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
+`sideChainInputs`). The slot feeds it like any plugin's side-chain input and switches the port with
+`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the effect's detection and the
+main signal gets its gain; off, which is the default, the detector follows the main input.
+
 In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
 its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
 whichever channel the slot or instrument is on: a post-fader source receives the source channel's output in its output
@@ -239,24 +246,32 @@ and side-chain signals line up and the output stays bit-identical for any number
 A source copies a channel's audio into the side-chain. To play a channel only through the plugin, or a share of it, its
 routing goes there instead (reference manual pp. 559, 996-997): `channel.set` `output`, a `directRouting` slot or a
 send's `destination` takes the plugin's slot id, or the channel id of a hosted plugin instrument, whose slot has that
-id (`isSideChainDestination`; a built-in instrument has no side-chain input). The audio goes to the plugin's first
-side-chain input and adds to its sources. If a channel sends to an input as a side-chain source and also routes its
-output to that input, both connections play. With both at 0 dB and carrying the same signal, the sum is twice the
-signal's amplitude. Audio for an input the plugin lacks goes nowhere. A route counts in the loop check as one to the
-plugin's channel, on or off, solo keeps the two heard together, and a direct routing slot can't repeat it.
+id (`isSideChainDestination`; a built-in instrument has no side-chain input). The audio adds to the sources of the
+plugin's first side-chain input, or of the one that `outputSideChainInput` (for `output`) or `sideChainInput` (beside a
+send's or slot's `destination`) gives, 0 for the first, which `project.get` leaves out. A new destination without it
+goes to the first input, linked channels take it with the destination, and it goes with the destination when that is
+cleared. If a channel sends to an input as a side-chain source and also routes its output to that input, both
+connections play. With both at 0 dB and carrying the same signal, the sum is twice the signal's amplitude. Audio for an
+input the plugin lacks goes nowhere. A route counts in the loop check as one to the plugin's channel, on or off, solo
+keeps the two heard together, and a direct routing slot can't repeat it: two routes to different side-chain inputs of
+the same plugin are different destinations, while two routes to the same input repeat. A send that moves to another
+input of its plugin glides out of the one while it glides into the other.
 
 As the side-chain sources do (p. 558), routes stay while the plugin moves within its channel and are cleared, in the
 same undo step, when it is removed or replaced or moves to another channel, when another instrument loads and when its
 track goes (`disconnectSideChain`, `dropDestinations`). A hand-edited route to a plugin that isn't there or that would
 close a loop is dropped on load. Tracks imported from another project and those in a duplicated folder keep their routes
 to plugins that came along, as routes to the copies. `mixer.loadChannels` keeps a send to a plugin that is still in its
-slot. The routes are in GNUbase's entry alone: `project.xml` leaves the `destination` out, since DAWproject routes to channels
-only.
+slot. The routes are in GNUbase's entry alone: `project.xml` leaves the `destination` out, since DAWproject routes to
+channels only.
 
-In the render snapshot such a route is `RenderTarget::Kind::SideChain` or `RenderSend::sideChain`. `graph::describe`
-connects the channel's last node, or the send's node, to the node that runs the plugin with `port` 0; a plugin that
-doesn't run, as on a frozen track, takes nothing. The channel is as wide as the plugin's channel for the panner. A send
-glides out of one plugin and into another as between channels.
+`project.get`'s `sideChainInputs` has the loaded plugins with several side-chain inputs and the names of those, for the
+lists that offer them (`ui::addSideChainChoices`); `plugin.sideChainInputsChanged` tells when they change.
+
+In the render snapshot such a route is `RenderTarget::Kind::SideChain` or `RenderSend::sideChain`, each with its
+`sideChainInput`. `graph::describe` connects the channel's last node, or the send's node, to the node that runs the
+plugin with `port` that input's index; a plugin that doesn't run, as on a frozen track, takes nothing. The channel is as
+wide as the plugin's channel for the panner. A send glides out of one plugin and into another as between channels.
 
 ## Presets (#72)
 
@@ -387,10 +402,11 @@ assigns it to a modulator ([modulators.md](modulators.md)).
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
 Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
 labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,
-`.insert-menu-paste`). The Inserts header, the inspector section's and the one on top of the section in a mixer strip
-and in the channel settings window (`.mixer-inserts-header`, p. 478), has a context menu, `#inspector-chain-menu` or
-`#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset (pp. 570-571)
-and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+`.insert-menu-paste`) and Remote Control Editor (`.insert-menu-remote-editor`, which opens the editor's window for the
+plug-in, [remote-control-editor.md](remote-control-editor.md)). The Inserts header, the inspector section's and the one
+on top of the section in a mixer strip and in the channel settings window (`.mixer-inserts-header`, p. 478), has a
+context menu, `#inspector-chain-menu` or `#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name
+dialog), Load FX Chain Preset (pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
 
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
@@ -834,6 +850,13 @@ again only when tracks, channels or routes change, and closes when its plugin go
   plugin, whose output is what its side-chain input got, plays the source channel's signal and falls silent when the
   side-chain is turned off; the audio engine renders a project whose side-chain comes from another channel without
   closing a cycle.
+- `tests/plugincommands_tests.cpp` (`a built-in effect's side-chain input takes its signal from another channel`): a
+  built-in compressor and gate report their side-chain input through `plugin.sideChainRouting`; the compressor
+  compresses a quiet destination by a loud side-chain source and not with its switch off, and the gate opens by the
+  side-chain and stays closed with its switch off. `tests/effects_tests.cpp` (`a side-chain input drives the
+  compressor's and gate's detection`) checks the cores' detection by the side-chain signal alone, and
+  `tests/plugin_api_tests.cpp` (`a built-in effect's side-chain input is a port its plugin switches and uses`) checks
+  the port, its `AudioPortsActivation` and the detector's switch while processing.
 - `tests/plugincommands_tests.cpp` (`instrument.setSideChain routes side-chain sources into a hosted instrument`,
   `a side-chain source reaches a hosted instrument's side-chain input`): a hosted instrument's side-chain source is
   set, announced, undone and redone, saved in the project and in a DAWproject file and loaded back; `graph.get` shows
@@ -846,7 +869,16 @@ again only when tracks, channels or routes change, and closes when its plugin go
   to inserts and instruments. It checks the input names, the separate rows for connections to the same input, summing
   an output and a source at unity, source and plugin switches, and how the switches survive undo, save, load and
   moves within a channel. It verifies audio at the routed level with one and four threads and in a mixdown.
-  `tests/mixerwindow_tests.cpp` picks side-chain destinations in the mixer's lists.
+  `tests/mixerwindow_tests.cpp` picks side-chain destinations in the mixer's lists, and each input of a plugin with
+  several in the mixer's and the inspector's lists; `tests/audioconnections_ui_tests.cpp` checks the same entries in
+  the Group/Effect output lists, picking another input, following another client's change and the side-chain switch of
+  an insert or hosted instrument.
+- `tests/sidechainroutes_tests.cpp` (`an output, a direct route and a send choose a plugin's side-chain input`, `a route
+  plays into the side-chain input it chooses`): the graph edges, `plugin.sideChainRouting`, refused inputs and repeats,
+  undo, save and load, linked channels and what clears the choice; and the level through a plugin that plays its two
+  inputs at different gains, by an output, a direct route, an automated one and a send that moves between them. Its
+  channel settings and snapshot round trips keep a send's input, and render in place and track import without settings
+  copy an output's input.
 - `tests/pluginhost_tests.cpp` verifies automatic activation of ports that default to off, switching with a restart and
   while processing, undo, and the constant mask a disabled side-chain receives. It checks that a refused request is
   retried and that a switch missed by a failed host is applied after reload.
@@ -940,8 +972,7 @@ again only when tracks, channels or routes change, and closes when its plugin go
   [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
-- A route goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in
-  instruments and effects are also still to come.
+- Side-chains of built-in instruments and of the other built-in effects are still to come.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

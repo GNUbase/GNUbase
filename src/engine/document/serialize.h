@@ -95,10 +95,18 @@ namespace gnubase::engine
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
+	// Which side-chain input of a plugin a send's or direct route's JSON names (#74), 0 without one or for one no
+	// plugin has.
+	uint32_t sideChainInputFromJson(const Json& route);
 	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
 	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
+	// The surround panner's settings of a send or cue send: its eleven panner fields (front to sourceSize), as
+	// channel.set's surround objects have them, and back; readPannerSurround changes the fields the JSON has and throws
+	// std::invalid_argument for values out of range.
+	Json pannerSurroundToJson(const SurroundPan& settings);
+	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name);
 	Json toJson(const CueMix& cue);
 	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
 	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of

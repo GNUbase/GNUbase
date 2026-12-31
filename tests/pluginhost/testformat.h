@@ -36,8 +36,14 @@
 // value of its parameters 1 to 8 only once it processed a block with it, whose Hold (id 8) holds calls on its main
 // thread or a block, and whose state can name a file that holds its loading; test:reorder, whose parameters are not
 // in id order and whose state load changes that list to another such order; test:toowide, whose ports have more
-// channels than the engine takes; and test:switchcrash, an instrument with further outputs (test:multioutput) that
-// crashes when one is switched while its Latency (id 1) is 1.
+// channels than the engine takes; test:wrapports, an instrument whose outputs have 0xffffffff, 2 and 1 channels, 2 for
+// a host that adds them in 32 bits; test:wrapactiveports, whose outputs have 2, 2 and 1 channels until it is
+// activated and 0xffffffff, 2 and 4 then, 5 both times in 32 bits; test:reportedlatency, an effect that reports
+// whatever latency its Latency (id 1, up to 0xffffffff) had when it was activated and delays nothing; test:flood,
+// whose Stall (id 1) is test:stall's and whose Flood (id 2), set to 1 on the audio thread, writes late answers to the
+// engine's shared memory for as long as the engine keeps the connection; test:switchcrash, an instrument with further
+// outputs (test:multioutput) that crashes when one is switched while its Latency (id 1) is 1; and test:notutf8, an
+// instrument whose texts are Latin-1 and so no valid UTF-8.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

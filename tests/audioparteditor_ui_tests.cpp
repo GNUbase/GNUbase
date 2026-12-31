@@ -2758,96 +2758,117 @@ TEST_CASE("a Ctrl drag of the audio part editor along its event's lane moves not
 	CHECK(f.event(f.second).at("lane") == 0);
 }
 
-// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole dp
-// its top row may read as the lane above, and its last row is next to the display's next lane: a press on either is on
-// the event's lane all the same, and the drag goes from there (#1226).
-TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the event's lane", "[ui]")
+namespace
 {
-	const std::string edge = GENERATE("bottom", "bottom, dragged a pixel up", "top");
-	const bool ctrl = GENERATE(false, true);
-	const double scale = GENERATE(1.0, 1.2);
-	CAPTURE(edge, ctrl, scale);
-	Fixture f;
-	// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
-	int lane = 1;
-	f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
-	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
-	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
-	f.open();
-	// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
-	// lanes at the larger scale.
-	if (f.elements("#menu-bar.hidden").empty())
-		f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
-	REQUIRE(f.app.waitUntil(
-		[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
-	f.settle();
-	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
-	// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM tool
-	// rounds it.
-	const auto row = [&]
+	// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole
+	// dp its top row may read as the lane above, and its last row is next to the display's next lane: a press on either
+	// is on the event's lane all the same, and the drag goes from there (#1226).
+	void moveFromEdge(const std::string& edge)
 	{
-		Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
-		REQUIRE(shown != nullptr);
-		const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
-		const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
-		return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
-	};
-	if (edge == "top" && scale != 1.0)
-	{
-		// The lane a row reads as by the editor's rule for the mouse, in float as it has it (AudioPartEditor::at()).
-		Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
-		REQUIRE(display != nullptr);
-		// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
-		// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
-		const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
-		display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
-		f.app.shell().step(std::chrono::milliseconds(0));
-		const auto readAs = [&](int y)
+		const bool ctrl = GENERATE(false, true);
+		const double scale = GENERATE(1.0, 1.2);
+		CAPTURE(edge, ctrl, scale);
+		Fixture f;
+		// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
+		int lane = 1;
+		f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
+		const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
+		f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+		f.open();
+		// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
+		// lanes at the larger scale.
+		if (f.elements("#menu-bar.hidden").empty())
+			f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
+		REQUIRE(f.app.waitUntil(
+			[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
+		f.settle();
+		const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
+		// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM
+		// tool rounds it.
+		const auto row = [&]
 		{
-			const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
-				f.context().GetDensityIndependentPixelRatio();
-			return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
+			REQUIRE(shown != nullptr);
+			const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+			const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
+			return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
 		};
-		// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its number
-		// add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top row as the
-		// lane above: the event goes onto such a lane.
-		while (readAs(row()) == lane && lane < 5)
+		if (edge == "top" && scale != 1.0)
 		{
-			f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
-			f.settle();
+			// The lane a row reads as by the editor's rule for the mouse, in float as it has it
+			// (AudioPartEditor::at()).
+			Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
+			REQUIRE(display != nullptr);
+			// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
+			// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
+			const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+			display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
+			f.app.shell().step(std::chrono::milliseconds(0));
+			const auto readAs = [&](int y)
+			{
+				const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
+					f.context().GetDensityIndependentPixelRatio();
+				return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			};
+			// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its
+			// number add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top
+			// row as the lane above: the event goes onto such a lane.
+			while (readAs(row()) == lane && lane < 5)
+			{
+				f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
+				f.settle();
+			}
+			REQUIRE(readAs(row()) == lane - 1);
 		}
-		REQUIRE(readAs(row()) == lane - 1);
+		const int pressed = row();
+		const auto onRow = [&](double seconds, int y)
+		{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
+		f.press(onRow(0.25, pressed), modifiers);
+		const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		if (!ctrl)
+			CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
+		// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event
+		// there.
+		const int beyond = edge == "top" ? lane - 1 : lane + 1;
+		f.moveTo(f.at(0.77, beyond), modifiers);
+		CHECK(f.onLane(f.first, beyond));
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		const size_t before = f.steps();
+		f.release(modifiers);
+		if (ctrl)
+		{
+			// Along the lane, a Ctrl drag moves nothing.
+			CHECK(f.steps() == before);
+			CHECK(f.event(f.first).at("position") == 0);
+		}
+		else
+		{
+			REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+			CHECK(f.event(f.first).at("position") == g_second / 2);
+		}
+		CHECK(f.event(f.first).at("lane") == lane);
+		f.settle();
 	}
-	const int pressed = row();
-	const auto onRow = [&](double seconds, int y)
-	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
-	f.press(onRow(0.25, pressed), modifiers);
-	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	if (!ctrl)
-		CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
-	// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event there.
-	const int beyond = edge == "top" ? lane - 1 : lane + 1;
-	f.moveTo(f.at(0.77, beyond), modifiers);
-	CHECK(f.onLane(f.first, beyond));
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	const size_t before = f.steps();
-	f.release(modifiers);
-	if (ctrl)
-	{
-		// Along the lane, a Ctrl drag moves nothing.
-		CHECK(f.steps() == before);
-		CHECK(f.event(f.first).at("position") == 0);
-	}
-	else
-	{
-		REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
-		CHECK(f.event(f.first).at("position") == g_second / 2);
-	}
-	CHECK(f.event(f.first).at("lane") == lane);
-	f.settle();
+}
+
+// A test for each edge, as each starts the app four times: together they took a sanitizer build five minutes.
+TEST_CASE("a move of the audio part editor pressed on its event's bottom edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("bottom");
+}
+
+TEST_CASE(
+	"a move of the audio part editor pressed on its event's bottom edge and dragged a pixel up keeps the lane", "[ui]")
+{
+	moveFromEdge("bottom, dragged a pixel up");
+}
+
+TEST_CASE("a move of the audio part editor pressed on its event's top edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("top");
 }
 
 // Until the editor shows the engine's answer to a move, the moved events' elements stay where the move took them: a
@@ -3341,6 +3362,393 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
 }
 
+TEST_CASE("the audio part editor's lanes zoom vertically with the wheel, the keys and the zoom history", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto laneHeight = [&]() { return f.box(".ape-lane[lane=\"0\"]").at("height").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	const double initial = laneHeight();
+	REQUIRE(initial > 0.0);
+	const auto heightIs = [&](double factor) { return std::abs((laneHeight() / initial) - factor) < 0.01; };
+	// Ctrl (Cmd) - Shift and the wheel zoom the lanes by 1.25 per line (p. 101); the stretch across stays.
+	f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, -1.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.25); }));
+	CHECK(shows(0.0, 2.0));
+	f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, 1.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.0); }));
+	// The wheel's two steps are in the zoom history too: undo them until there is none left.
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.25); }));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.0); }));
+	// Shift+H and Shift+G zoom the lanes by 1.25, each a step of the zoom history.
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.app.ui().key(f.window, "Shift+H");
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.25); }));
+	f.app.ui().key(f.window, "Shift+H");
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.5625); }));
+	f.app.ui().key(f.window, "Shift+G");
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.25); }));
+	// Undo and Redo Zoom go through them.
+	CHECK(f.app.keys().canRun("zoom.undo", *window, zone));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.5625); }));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.25); }));
+	f.app.keys().run("zoom.redo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.5625); }));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return heightIs(1.0); }));
+	CHECK(!f.app.keys().canRun("zoom.undo", *window, zone));
+	// The lanes stop at eight times their height and at a quarter of it.
+	for (int i = 0; i < 12; ++i)
+		f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, -10.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil([&] { return heightIs(8.0); }));
+	for (int i = 0; i < 16; ++i)
+		f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, 10.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil([&] { return heightIs(0.25); }));
+}
+
+TEST_CASE("with Zoom Tool Standard Mode off, the audio part editor's zoom tool zooms its lanes too", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 30}});
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto laneHeight = [&](int lane)
+	{ return f.box(".ape-lane[lane=\"" + std::to_string(lane) + "\"]").at("height").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	const double initial = laneHeight(2);
+	REQUIRE(initial > 0.0);
+	f.tool("zoom");
+
+	// On by default (Zoom Tool Standard Mode: Horizontal Zooming Only), the rectangle zooms across only.
+	f.press(f.atFraction(1.0, 2, 0.2));
+	f.moveTo(f.atFraction(0.5, 3, 0.8));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.0); }));
+	CHECK(std::abs(laneHeight(2) - initial) < initial * 0.01);
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+
+	// Off, the rectangle zooms the lanes it spans to fill the display, scrolled to its top, with the time across.
+	f.app.call("settings.set", {{"key", "ui.zoomToolHorizontalOnly"}, {"value", false}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const ui::AudioPartEditor* editor = f.audioPartEditor();
+			return editor != nullptr && !editor->zoomToolHorizontalOnly();
+		}));
+	const ui::Target from = f.atFraction(1.0, 2, 0.2);
+	const ui::Target to = f.atFraction(0.5, 3, 0.8);
+	const double rect = static_cast<double>(pointOf(to).y - pointOf(from).y);
+	Rml::Element* body = f.context().GetDocument(0)->QuerySelector(".ape-body");
+	REQUIRE(body != nullptr);
+	const double client = body->GetClientHeight();
+	REQUIRE(rect > 0.0);
+	const double factor = std::min(std::max(client / rect, 0.25), 8.0);
+	const double bodyTop = f.box(".ape-body").at("y").get<double>();
+	const double laneTop = f.box(".ape-lane[lane=\"2\"]").at("y").get<double>();
+	const double rectTopOffset = static_cast<double>(pointOf(from).y) - laneTop;
+	f.press(from);
+	f.moveTo(to);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.0); }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(laneHeight(2) - (initial * factor)) < (initial * factor * 0.04); }));
+	CHECK(std::abs(laneHeight(4) - (initial * factor)) < (initial * factor * 0.04));
+	// The rectangle's top is at the top of the body, the lane's top as far above it as the rectangle started in it.
+	CHECK(std::abs((f.box(".ape-lane[lane=\"2\"]").at("y").get<double>() - bodyTop) + (rectTopOffset * factor)) <= 4.0);
+	// Both axes zoom in one step of the zoom history.
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(laneHeight(2) - initial) < initial * 0.01; }));
+	CHECK(std::abs(f.box(".ape-lane[lane=\"2\"]").at("y").get<double>() - laneTop) <= 3.0);
+	f.app.keys().run("zoom.redo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.0); }));
+	REQUIRE(f.app.waitUntil([&] { return std::abs(laneHeight(2) - (initial * factor)) < (initial * factor * 0.04); }));
+}
+
+TEST_CASE("at eight times, the audio part editor's zoom tool scrolls its lanes to the rectangle's top", "[ui]")
+{
+	Fixture f({1024, 600});
+	f.app.call("event.set", {{"events", {f.second}}, {"lane", 30}});
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto laneHeight = [&](int lane)
+	{ return f.box(".ape-lane[lane=\"" + std::to_string(lane) + "\"]").at("height").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	const double initial = laneHeight(0);
+	REQUIRE(initial > 0.0);
+	const auto eightTimes = [&]() { return std::abs((laneHeight(0) / initial) - 8.0) < 0.01; };
+	f.app.call("settings.set", {{"key", "ui.zoomToolHorizontalOnly"}, {"value", false}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const ui::AudioPartEditor* editor = f.audioPartEditor();
+			return editor != nullptr && !editor->zoomToolHorizontalOnly();
+		}));
+	// Zoom the lanes to eight times their height, their limit.
+	for (int i = 0; i < 12; ++i)
+		f.app.ui().wheel(f.window, f.atFraction(0.5, 0, 0.05), 0.0F, -10.0F, {"ctrl", "shift"});
+	REQUIRE(f.app.waitUntil(eightTimes));
+	f.tool("zoom");
+	Rml::Element* body = f.context().GetDocument(0)->QuerySelector(".ape-body");
+	REQUIRE(body != nullptr);
+	const Json bodyBox = f.box(".ape-body");
+	const Json displayBox = f.box(".ape-display");
+	const double bodyTop = bodyBox.at("y").get<double>();
+	const double bodyHeight = bodyBox.at("height").get<double>();
+	const double x = displayBox.at("x").get<double>() + (displayBox.at("width").get<double>() * 0.75);
+	const double startY = bodyTop + (bodyHeight * 0.6);
+	int lane = -1;
+	double laneTop = 0.0;
+	for (int each = 0; each <= 30; ++each)
+	{
+		const double top = f.box(".ape-lane[lane=\"" + std::to_string(each) + "\"]").at("y").get<double>();
+		if (startY >= top && startY < top + laneHeight(each))
+		{
+			lane = each;
+			laneTop = top;
+			break;
+		}
+	}
+	REQUIRE(lane >= 0);
+	const double rectTopOffset = startY - laneTop;
+	const std::string laneSelector = ".ape-lane[lane=\"" + std::to_string(lane) + "\"]";
+	const ui::Target from{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(startY))}};
+	const ui::Target to{"", 0,
+		ui::Point{static_cast<int>(
+					  std::lround(displayBox.at("x").get<double>() + (displayBox.at("width").get<double>() * 0.25))),
+			static_cast<int>(std::lround(bodyTop + (bodyHeight * 0.85)))}};
+	f.press(from);
+	f.moveTo(to);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	// The rectangle starts in the lower half of the view: its top scrolls to the top of the body, although the lanes
+	// keep their height.
+	REQUIRE(f.app.waitUntil([&] { return body->GetScrollTop() > 0.0F; }));
+	CHECK(std::abs((f.box(laneSelector).at("y").get<double>() - bodyTop) + rectTopOffset) <= 4.0);
+	CHECK(std::abs(static_cast<double>(body->GetScrollTop()) - (startY - displayBox.at("y").get<double>())) <= 4.0);
+	// Undo Zoom goes back to where the lanes were.
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	REQUIRE(f.app.waitUntil(eightTimes));
+	REQUIRE(f.app.waitUntil([&] { return body->GetScrollTop() == 0.0F; }));
+	CHECK(std::abs(f.box(laneSelector).at("y").get<double>() - laneTop) <= 3.0);
+}
+
+TEST_CASE("the audio part editor's zoom presets menu adds, applies and organizes presets", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto shows = [&](double start, double end)
+	{
+		const Json found = f.elements(".ape-ruler");
+		if (found.empty())
+			return false;
+		const Json& attributes = found.at(0).at("attributes");
+		return std::abs(std::stod(attributes.value("start", "nan")) - start) < 0.02 &&
+			std::abs(std::stod(attributes.value("end", "nan")) - end) < 0.02;
+	};
+	const auto presets = [&] { return f.app.call("settings.get", {{"key", "ui.zoomPresets"}}).at("value"); };
+	const std::string menu = "#ape-zoom-presets-menu-window";
+	const auto choose = [&](const std::string& item)
+	{
+		f.app.ui().click(f.window, of(".ape-zoom-presets"), ui::MouseButton::Left, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json found = f.elements(item);
+				return !found.empty() && found.at(0).value("visible", false);
+			}));
+		f.click(of(item));
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json found = f.elements(menu);
+				return found.empty() || !found.at(0).value("visible", true);
+			}));
+	};
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+
+	// Add ... names the stretch shown in a dialog; Escape cancels it, Enter saves it.
+	choose(menu + " menuitem[ape-zoom-action=add]");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#zoom-preset-name").empty(); }));
+	f.app.ui().text(f.window, "Detail");
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-preset-name").empty(); }));
+	CHECK(presets() == Json::array());
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.app.ui().key(f.window, "H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.5, 1.5); }));
+	choose(menu + " menuitem[ape-zoom-action=add]");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#zoom-preset-name").empty(); }));
+	f.app.ui().text(f.window, "Detail");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return presets() == Json::array({{{"name", "Detail"}, {"seconds", 1.0}}}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(menu + " menuitem[ape-zoom-preset=\"Detail\"]").size() == 1; }));
+
+	// The preset applies keeping the left edge; Zoom Full shows the parts' whole range.
+	f.click(of(eventSelector(f.first)));
+	f.selects({f.first});
+	f.app.ui().key(f.window, "Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	choose(menu + " menuitem[ape-zoom-preset=\"Detail\"]");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.0); }));
+	choose(menu + " menuitem[ape-zoom-action=full]");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+
+	// Presets changed from another client show in the menu.
+	f.app.call("settings.set",
+		{{"key", "ui.zoomPresets"},
+			{"value",
+				Json::array({{{"name", "Detail"}, {"seconds", 1.0}}, {{"name", "Overview"}, {"seconds", 2.0}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(menu + " menuitem[ape-zoom-preset]").size() == 2; }));
+	const Json overview = f.elements(menu + " menuitem[ape-zoom-preset=\"Overview\"]");
+	REQUIRE(overview.size() == 1);
+	CHECK(overview.at(0).value("text", std::string()) == "Overview");
+
+	// Organize ... renames and deletes the presets in one command.
+	choose(menu + " menuitem[ape-zoom-action=organize]");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog .preset").size() == 2; }));
+	f.click(of("#zoom-presets-dialog .preset input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Close-up");
+	f.app.ui().click(f.window, {"#zoom-presets-dialog .preset button", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of("#zoom-presets-dialog button.primary"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return presets() == Json::array({{{"name", "Close-up"}, {"seconds", 1.0}}}); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(menu + " menuitem[ape-zoom-preset]").size() == 1; }));
+	choose(menu + " menuitem[ape-zoom-preset=\"Close-up\"]");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.0); }));
+}
+
+TEST_CASE("a refused Organize in the audio part editor says why, in its window and the lower zone", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const auto presets = [&] { return f.app.call("settings.get", {{"key", "ui.zoomPresets"}}).at("value"); };
+	const Json initial =
+		Json::array({{{"name", "Detail"}, {"seconds", 1.0}}, {{"name", "Overview"}, {"seconds", 2.0}}});
+	f.app.call("settings.set", {{"key", "ui.zoomPresets"}, {"value", initial}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#ape-zoom-presets-menu-window menuitem[ape-zoom-preset]").size() == 2; }));
+
+	// The editor window's Organize dialog renames Detail to the name Overview that is in use: the engine refuses the
+	// whole change, the dialog closes and the window says why.
+	const std::string menu = "#ape-zoom-presets-menu-window";
+	f.app.ui().click(f.window, of(".ape-zoom-presets"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements(menu + " menuitem[ape-zoom-action=organize]");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	f.click(of(menu + " menuitem[ape-zoom-action=organize]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog .preset").size() == 2; }));
+	f.click(of("#zoom-presets-dialog .preset input"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Overview");
+	f.click(of("#zoom-presets-dialog button.primary"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements("#ape-refused");
+			return found.size() == 1 && found.at(0).value("visible", false) &&
+				found.at(0).value("text", std::string()).find("Overview") != std::string::npos;
+		}));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#zoom-presets-dialog").empty(); }));
+	CHECK(presets() == initial);
+
+	// The lower zone's audio part editor shows the reason too.
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#lower-zone .ape-zoom-presets", 0).at("elements").size() == 1; }));
+	const std::string lowerMenu = "#ape-zoom-presets-menu-lower";
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.ui().dom(std::nullopt, lowerMenu + " menuitem[ape-zoom-preset]", 0).at("elements").size() == 2;
+		}));
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-zoom-presets"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found =
+				f.app.ui().dom(std::nullopt, lowerMenu + " menuitem[ape-zoom-action=organize]", 0).at("elements");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	f.app.ui().click(std::nullopt, of(lowerMenu + " menuitem[ape-zoom-action=organize]"), ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#zoom-presets-dialog .preset", 0).at("elements").size() == 2; }));
+	f.app.ui().click(std::nullopt, of("#zoom-presets-dialog .preset input"), ui::MouseButton::Left, 1, {});
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().text(std::nullopt, "Overview");
+	f.app.ui().click(std::nullopt, of("#zoom-presets-dialog button.primary"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.app.ui().dom(std::nullopt, "#lower-zone #ape-refused", 0).at("elements");
+			return found.size() == 1 && found.at(0).value("visible", false) &&
+				found.at(0).value("text", std::string()).find("Overview") != std::string::npos;
+		}));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.ui().dom(std::nullopt, "#zoom-presets-dialog", 0).at("elements").empty(); }));
+	CHECK(presets() == initial);
+}
+
 TEST_CASE("a right click in the audio part editor's display opens the toolbox, by the setting and modifiers", "[ui]")
 {
 	Fixture f;
@@ -3358,7 +3766,7 @@ TEST_CASE("a right click in the audio part editor's display opens the toolbox, b
 	CHECK(!toolbox());
 	rightClick(f.at(0.25, 0), {"shift"});
 	REQUIRE(toolbox());
-	CHECK(f.elements("#ape-toolbox > menuitem").size() == 10);
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 12);
 	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
 	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
 	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
@@ -4609,8 +5017,8 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	const ui::Docking& docking = f.app.appUi().docking();
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "audioPartEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "audioPartEditorToolbar") ==
-		std::vector<std::string>{
-			"solo", "autoScroll", "tools", "color", "nudge", "snap", "partBorders", "quantize", "audition"});
+		std::vector<std::string>{"solo", "autoScroll", "zoomPresets", "tools", "color", "nudge", "snap", "partBorders",
+			"quantize", "audition"});
 	CHECK(docking.sections("editorWindow", "audioPartEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "volume"});
 	const auto rightClick = [&](const std::string& selector)
@@ -4622,7 +5030,7 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	// The toolbar's pane hides Color, and its tools still work.
 	rightClick(".ape-colors");
 	REQUIRE(f.app.waitUntil([&] { return f.has("#ape-toolbar-setup-window", "open"); }));
-	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 9);
+	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 10);
 	f.click(of("#ape-toolbar-setup-window [setup-section=color]"));
 	const std::string editor = "#audio-part-editor-window ";
 	REQUIRE(f.app.waitUntil([&] { return f.has(editor + "[section=color]", "hidden"); }));
@@ -4915,23 +5323,164 @@ TEST_CASE("the audio part editor disables the tools it doesn't have", "[ui]")
 	REQUIRE(window != nullptr);
 	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
 	REQUIRE(zone != nullptr);
-	for (const char* command :
-		{"tool.objectSelection", "tool.rangeSelection", "tool.draw", "tool.erase", "tool.split", "tool.glue",
-			"tool.mute", "tool.zoom", "tool.play", "tool.previous", "tool.next", "tool.combineSelectionTools"})
+	for (const char* command : {"tool.objectSelection", "tool.rangeSelection", "tool.comp", "tool.draw", "tool.erase",
+			 "tool.split", "tool.glue", "tool.mute", "tool.zoom", "tool.play", "tool.timeWarp", "tool.previous",
+			 "tool.next", "tool.combineSelectionTools"})
 	{
 		INFO(command);
 		CHECK(f.app.keys().canRun(command, *window, zone));
 	}
-	// Comp, Line, Time Warp and Color aren't tools of this editor (p. 694), so their commands are disabled here.
-	for (const char* command : {"tool.comp", "tool.line", "tool.timeWarp", "tool.color"})
+	// Line and Color aren't tools of this editor (p. 694), so their commands are disabled here.
+	for (const char* command : {"tool.line", "tool.color"})
 	{
 		INFO(command);
 		CHECK(!f.app.keys().canRun(command, *window, zone));
 	}
 	const ui::AudioPartTool before = f.audioPartEditor()->tool();
-	f.app.keys().run("tool.comp", Json::object(), *window, zone);
+	f.app.keys().run("tool.line", Json::object(), *window, zone);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.audioPartEditor()->tool() == before);
+}
+
+TEST_CASE("the audio part editor's comp tool brings takes to the front and comps a range in the part", "[ui]")
+{
+	Fixture f;
+	const uint64_t take = f.app
+							  .call("audioEvent.add",
+								  {{"track", f.track}, {"clip", f.clip}, {"position", 0}, {"offset", g_second},
+									  {"length", g_second / 2}, {"lane", 1}, {"part", f.part}})
+							  .at("event")
+							  .at("id")
+							  .get<uint64_t>();
+	f.open();
+	f.tool("comp");
+	CHECK(f.has(".ape-tool[ape-tool=comp]", "checked"));
+	// A click brings the take pressed to the front.
+	f.click(of(eventSelector(take)));
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front").get<uint64_t>() > 0; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "To Front");
+
+	// A drag on a lane comps its range: the part's takes split there and the lane's take comes to the front.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front") == 0; }));
+	const size_t positionBefore = f.app.call("history.get").at("position").get<size_t>();
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 5; }));
+	CHECK(f.app.call("history.get").at("position").get<size_t>() == positionBefore + 1);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Comp");
+	CHECK(f.app.call("project.get").at("audioParts").size() == 1);
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.event(f.first).at("length") == g_second / 4);
+	Json piece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			piece = each;
+	REQUIRE(piece.is_object());
+	CHECK(piece.at("length") == g_second / 4);
+	CHECK(piece.at("front").get<uint64_t>() > 0);
+	CHECK(piece.at("part") == f.part);
+
+	// One undo step takes the comp back, the part staying whole.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.event(f.first).at("length") == g_second / 2);
+	CHECK(f.event(f.first).at("position") == 0);
+
+	// With Snap on, the rectangle's moving edge snaps too: released off the grid, it ends where the split lands.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.33, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	const Json display = f.box(".ape-display");
+	const Json rectangle = f.box(".ape-rectangle");
+	const double edge =
+		(rectangle.at("x").get<double>() + rectangle.at("width").get<double>() - display.at("x").get<double>()) /
+		display.at("width").get<double>() * 2.0;
+	CHECK(std::abs(edge - 0.375) <= 2.0 * (2.0 / display.at("width").get<double>()));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 7; }));
+	Json snappedPiece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			snappedPiece = each;
+	REQUIRE(snappedPiece.is_object());
+	CHECK(snappedPiece.at("position").get<double>() + snappedPiece.at("length").get<double>() == g_second * 3 / 8);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+
+	// Escape ends a comp drag without its effect.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.events().size() == 3);
+}
+
+TEST_CASE("the audio part editor's time warp tool warps the grid and adds warp markers by its modes", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	f.open();
+	f.tool("timeWarp");
+	CHECK(f.has(".ape-tool[ape-tool=timeWarp]", "checked"));
+	const std::string button = ".ape-tool[ape-tool=timeWarp]";
+	CHECK(f.elements(button).at(0).at("attributes").at("menu") == "ape-time-warp-menu-window");
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGrid]", "checked"); }));
+
+	// Warp Grid: the musical position pressed plays where the mouse is released, in one undo step.
+	f.drag(f.at(1.0, 0), f.at(1.5, 0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() < 90.0; }));
+	CHECK(std::abs(f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() - 80.0) < 1.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Time Warp");
+	CHECK(f.ran("tempo.warp").at(0).at("parameters").at("follow") == false);
+
+	// A click warps nothing.
+	const size_t afterWarp = f.steps();
+	f.click(f.at(0.625, 0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == afterWarp);
+
+	// The button opens the modes on a second click; Warp Grid (musical events follow) sends follow.
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-warp-mode=warpGridFollow]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=warpGridFollow]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGridFollow]", "checked"); }));
+	f.drag(f.at(0.25, 0), f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("tempo.warp").size() == 2; }));
+	CHECK(f.ran("tempo.warp").at(1).at("parameters").at("follow") == true);
+
+	// Free Warp: a drag on an audio event inserts a warp marker on its clip.
+	f.click(of(button));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements("menuitem[ape-warp-mode=freeWarp]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=freeWarp]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=freeWarp]", "checked"); }));
+	const uint64_t warpClip = f.event(f.first).at("clip").get<uint64_t>();
+	const auto markers = [&]
+	{
+		const Json clips = f.app.call("project.get").at("clips");
+		for (const Json& clip : clips)
+			if (clip.at("id") == warpClip)
+				return clip.at("warp").at("markers");
+		return Json::array();
+	};
+	f.drag(f.at(0.25, 0), f.at(0.375, 0));
+	REQUIRE(f.app.waitUntil([&] { return markers().size() == 1; }));
+	const Json marker = markers().at(0);
+	const double width = f.box(".ape-display").at("width").get<double>();
+	const double tolerance = 4.0 * (2.0 / width) * g_second;
+	CHECK(std::abs(marker.at("position").get<double>() - 12000.0) <= tolerance);
+	CHECK(std::abs(marker.at("target").get<double>() - 18000.0) <= tolerance);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Insert warp marker");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return markers().empty(); }));
 }
 
 TEST_CASE("the audio part editor's draw tool adds and moves volume curve points and draws a curve", "[ui]")
@@ -5033,4 +5582,31 @@ TEST_CASE(
 		}));
 	const Json point = f.event(f.first).at("volumeCurve").at(0);
 	CHECK(std::abs(point.at("volume").get<double>() - 6.0) < 0.05);
+}
+
+TEST_CASE("a selection range in the audio part editor processes the range of each event it touches", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.tool("rangeSelection");
+	f.drag(f.at(0.25, 0), f.at(1.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	const ui::AudioPartEditor* editor = f.audioPartEditor();
+	REQUIRE(editor != nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("audio.processReverse", f.app.main(), editor->zone()); }));
+	f.app.keys().run("audio.processReverse", Json::object(), f.app.main(), editor->zone());
+	const auto stack = [&]() -> Json
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == f.clip)
+				return clip.at("processes");
+		return Json::array();
+	};
+	REQUIRE(f.app.waitUntil([&] { return stack().size() == 2; }));
+	const Json processes = stack();
+	CHECK(processes.at(0).at("start") == 12000);
+	CHECK(processes.at(0).at("end") == 24000);
+	CHECK(processes.at(1).at("start") == 48000);
+	CHECK(processes.at(1).at("end") == 60000);
 }

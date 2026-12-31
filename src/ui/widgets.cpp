@@ -3,6 +3,7 @@
 
 #include "ui/elementinfo.h"
 #include "ui/eqdisplay.h"
+#include "ui/midiremotepanel.h"
 #include "ui/pannerview.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
@@ -291,7 +292,8 @@ namespace gnubase::ui
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
-		registerEqDisplay(rmlui);
+		registerEqDisplay(rmlui, strings);
 		registerPannerView(rmlui);
+		registerMidiRemotePanel(rmlui);
 	}
 }

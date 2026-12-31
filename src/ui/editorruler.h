@@ -20,6 +20,11 @@ namespace Rml
 	class Element;
 }
 
+namespace gnubase::ui
+{
+	class StringTable;
+}
+
 // The ruler over the key and drum editors' note display (#2883, reference manual pp. 313-315, 1132-1133):
 // docs/features/key-editor.md describes it.
 namespace gnubase::ui
@@ -53,7 +58,7 @@ namespace gnubase::ui
 		EditorRuler& operator=(EditorRuler&&) = delete;
 
 		// The time format menu's items (p. 69), with the format in the attribute ruler-time-format.
-		static std::string formatItems();
+		static std::string formatItems(const StringTable& strings);
 
 		void show(TimeFormat format, const TimeContext& time);
 		// The stretch it shows, in project ticks.

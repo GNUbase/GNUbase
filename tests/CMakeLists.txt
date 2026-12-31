@@ -128,6 +128,7 @@ add_executable(gnubase-tests
 	exportqueue_tests.cpp
 	expressionchase_tests.cpp
 	externaleffects_tests.cpp
+	externalinstruments_tests.cpp
 	fade_tests.cpp
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
@@ -141,6 +142,7 @@ add_executable(gnubase-tests
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
 	headtracking_tests.cpp
+	headtracking_ui_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
@@ -209,6 +211,7 @@ add_executable(gnubase-tests
 	midioutput_tests.cpp
 	midipatches_tests.cpp
 	midirecording_tests.cpp
+	midiremote_ui_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
 	missingfiles_ui_tests.cpp
@@ -286,6 +289,7 @@ add_executable(gnubase-tests
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	remotecontroleditor_tests.cpp
+	remotecontroleditor_ui_tests.cpp
 	renderinplace_tests.cpp
 	rexfile_tests.cpp
 	rmlui_tests.cpp
@@ -359,12 +363,14 @@ add_executable(gnubase-tests
 	uisettings_tests.cpp
 	uithemes_tests.cpp
 	uitools_tests.cpp
+	videoexport_tests.cpp
 	videotrack_tests.cpp
 	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp
 	window_tests.cpp
+	windowloops_tests.cpp
 	workspaces_tests.cpp
 	workspaces_ui_tests.cpp)
 target_link_libraries(gnubase-tests PRIVATE
@@ -429,6 +435,11 @@ if(GNUBASE_TEST_PLUGINS)
 	add_library(gnubase-testformat STATIC pluginhost/testformat.cpp pluginhost/testformat.h)
 	target_include_directories(gnubase-testformat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 	target_link_libraries(gnubase-testformat PUBLIC gnubase-pluginhost-core PRIVATE gnubase-test-plugins-static)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		find_package(X11 REQUIRED)
+		target_link_libraries(gnubase-testformat PUBLIC X11::X11)
+		target_link_libraries(gnubase-tests PRIVATE X11::Xtst)
+	endif()
 	gnubase_target_defaults(gnubase-testformat)
 	add_executable(gnubase-testpluginhost pluginhost/main.cpp)
 	target_link_libraries(gnubase-testpluginhost PRIVATE gnubase-testformat)
@@ -449,6 +460,9 @@ if(GNUBASE_TEST_PLUGINS)
 		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
 	endif()
 	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		target_sources(gnubase-tests PRIVATE editorframesx11_tests.cpp)
+	endif()
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
@@ -472,7 +486,7 @@ if(GNUBASE_TEST_PLUGINS)
 		add_subdirectory(lv2adapter)
 		target_sources(gnubase-tests PRIVATE lv2_adapter_tests.cpp)
 		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-lv2)
-		set_property(SOURCE lv2_adapter_tests.cpp PROPERTY COMPILE_DEFINITIONS
+		set_property(SOURCE editorframesx11_tests.cpp lv2_adapter_tests.cpp PROPERTY COMPILE_DEFINITIONS
 			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
 		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
 	endif()
@@ -525,7 +539,8 @@ endif()
 # Every tests/lua/*.lua is a ctest test that the app runs headless; its test cases use gnubase.test (the Lua API
 # reference, docs/api-reference.md). They run in the source folder, so a failure names tests/lua/<file>.lua and the
 # line. Sanitizer builds run them too, with the app built under the same sanitizers, so building gnubase-tests builds
-# the app. As in gnubase-tests (testutils.cpp), the machine's installed plugins are never scanned.
+# the app. As in gnubase-tests (testutils.cpp), the machine's installed plugins are never scanned and its MIDI ports
+# never used.
 add_dependencies(gnubase-tests gnubase)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/output")
 file(GLOB luaTests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lua/*.lua")
@@ -533,7 +548,7 @@ foreach(luaTest IN LISTS luaTests)
 	file(RELATIVE_PATH script "${PROJECT_SOURCE_DIR}" "${luaTest}")
 	add_test(NAME "${script}" COMMAND gnubase --headless --script "${script}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 	set_tests_properties("${script}" PROPERTIES LABELS "integration;lua" TIMEOUT 300 ENVIRONMENT
-		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1;${settingsEnvironment}")
+		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1;GNUBASE_NO_SYSTEM_MIDI=1;${settingsEnvironment}")
 endforeach()
 
 # Every tests/lua/ui/*.lua is a UI test in Lua (#208), which gnubase-tests runs in the app's UI (tests/uiapp_tests.cpp),

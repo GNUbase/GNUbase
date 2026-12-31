@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The frames on Windows. macOS' are in editorframes.mm, Linux' in editorframesx11.cpp.
 #include "pluginhost/editorframes.h"
-
-#ifdef _WIN32
 
 #include "platform/log.h"
 #include "platform/winutf8.h"
+#include "pluginhost/keyusages.h"
 
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -35,8 +35,9 @@ namespace gnubase::pluginhost
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
 		constexpr UINT_PTR g_floatingSubclass = 1;
 		constexpr UINT_PTR g_serveTimer = 1;
-		constexpr UINT g_servePeriod = 20;      // ms, as often as the host's main loop
-		constexpr UINT g_renderFullContent = 2; // PW_RENDERFULLCONTENT, which older SDK headers lack
+		constexpr UINT g_servePeriod = 20;           // ms, as often as the host's main loop
+		constexpr UINT g_renderFullContent = 2;      // PW_RENDERFULLCONTENT, which older SDK headers lack
+		constexpr ULONGLONG g_blackPictureMs = 1000; // how long a black picture of an editor is taken again
 		constexpr int g_nowhere = -32000; // left of and above every monitor, where Windows also puts minimized windows
 		constexpr int g_maxMessages =
 			1000; // per pump, so a window that floods the queue can't keep the host from serving
@@ -273,20 +274,7 @@ namespace gnubase::pluginhost
 					return 0;
 				}
 			}
-			// By scan code; 0 for the modifiers and for codes no key has.
-			// clang-format off: a row for 16 codes
-			static constexpr std::array<uint8_t, 0x77> usages = {
-				0, 41, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 42, 43, // Escape, 1 to 0, -, =, Backspace, Tab
-				20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 47, 48, 40, 0, 4, 22, // Q to P, [, ], Enter, A, S
-				7, 9, 10, 11, 13, 14, 15, 51, 52, 53, 0, 49, 29, 27, 6, 25, // D to L, ;, ', `, \, Z to V
-				5, 17, 16, 54, 55, 56, 0, 85, 0, 44, 57, 58, 59, 60, 61, 62, // B to /, keypad *, Space, Caps, F1 to F5
-				63, 64, 65, 66, 67, 72, 71, 95, 96, 97, 86, 92, 93, 94, 87, 89, // F6 to F10, Pause, the keypad's 7 to 1
-				90, 91, 98, 99, 70, 0, 100, 68, 69, 0, 0, 0, 0, 0, 0, 0, // its 2, 3, 0 and ., Print Screen, F11, F12
-				0, 0, 0, 0, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 0, // F13 to F23
-				0, 0, 0, 0, 0, 0, 115 // F24
-			};
-			// clang-format on
-			return code < usages.size() ? usages[code] : 0;
+			return usageOfScanCode(code);
 		}
 
 		bool isKey(UINT message)
@@ -509,12 +497,26 @@ namespace gnubase::pluginhost
 				{
 					// The window and the views in it paint now, also outside every monitor, and the compositor
 					// takes that and what they present with the GPU before it gives the picture: until it has,
-					// the picture of a new window is black. Without a compositor, Windows has them paint into it.
+					// the picture of a new window is black. On a busy machine that takes more than the one frame
+					// DwmFlush waits for, so a black picture is taken again for a while. Without a compositor,
+					// Windows has them paint into it.
 					RedrawWindow(m_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-					const UINT content = SUCCEEDED(DwmFlush()) ? g_renderFullContent : 0;
 					const HGDIOBJ before = SelectObject(context, bitmap);
-					captured = PrintWindow(m_window, context, PW_CLIENTONLY | content) != FALSE;
-					GdiFlush();
+					const auto* const pixels = static_cast<const uint32_t*>(bits);
+					const size_t count = static_cast<size_t>(area.right) * static_cast<size_t>(area.bottom);
+					const auto black = [pixels, count]
+					{
+						return std::all_of(
+							pixels, pixels + count, [](uint32_t pixel) { return (pixel & 0xFFFFFFU) == 0; });
+					};
+					const ULONGLONG start = GetTickCount64();
+					UINT content = 0;
+					do
+					{
+						content = SUCCEEDED(DwmFlush()) ? g_renderFullContent : 0;
+						captured = PrintWindow(m_window, context, PW_CLIENTONLY | content) != FALSE;
+						GdiFlush();
+					} while (captured && content != 0 && black() && GetTickCount64() - start < g_blackPictureMs);
 					if (captured)
 					{
 						image.width = static_cast<uint32_t>(area.right);
@@ -989,19 +991,3 @@ namespace gnubase::pluginhost
 		serve();
 	}
 }
-
-#else // macOS has its own in editorframes.mm
-
-namespace gnubase::pluginhost
-{
-	EditorFrames::EditorFrames(bool /*visible*/, uint32_t /*engine*/, const std::function<void()>& /*serve*/)
-	{
-	}
-	EditorFrames::~EditorFrames() = default;
-	void EditorFrames::pump(const std::function<void()>& serve)
-	{
-		serve();
-	}
-}
-
-#endif

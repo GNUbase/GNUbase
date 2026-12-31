@@ -25,6 +25,7 @@
 namespace gnubase::engine
 {
 	struct ExternalEffectSetup;
+	struct ExternalInstrumentSetup;
 }
 
 namespace gnubase::engine::plugins
@@ -59,6 +60,8 @@ namespace gnubase::engine::plugins
 			// For a slot with an external effect (#1867) that is set up: how it meets the device; a change makes a new
 			// instance. Without it such a slot is unavailable.
 			std::shared_ptr<const ExternalEffectSetup> external = nullptr;
+			// The same for an instrument track whose instrument is an external instrument that is set up.
+			std::shared_ptr<const ExternalInstrumentSetup> externalInstrument = nullptr;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is
@@ -80,7 +83,8 @@ namespace gnubase::engine::plugins
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
 			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
 			rt::MpmcQueue<ParameterChange>* changes = nullptr,
-			std::function<bool(const std::string& plugin)> known = {});
+			std::function<bool(const std::string& plugin)> known = {},
+			std::function<void(const plugin::PlaybackRequest&)> playback = {});
 		// Destroys the plugins on the job thread and waits for it; no graph may process them any more.
 		~SlotInstances();
 		SlotInstances(const SlotInstances&) = delete;
@@ -262,6 +266,8 @@ namespace gnubase::engine::plugins
 		};
 		// [command thread] Starts taking it on the plugin job thread.
 		std::future<EditorCapture> captureEditor(uint64_t slot) const;
+		// [command thread] Gives the slot's plugin the project's musical context on the plugin job thread.
+		void setMusicalContent(uint64_t slot, plugin::MusicalContent content);
 		// [command thread] Starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
 		// With an area, a new editor opens docked over it (plugin::GuiDock) if it can.

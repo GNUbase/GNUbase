@@ -1031,9 +1031,20 @@ namespace gnubase::engine
 
 	Json toJson(const Send& send)
 	{
-		return {{"destination", send.destination}, {"on", send.on}, {"level", send.level}, {"preFader", send.preFader},
-			{"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
+		Json json = {{"destination", send.destination}, {"on", send.on}, {"level", send.level},
+			{"preFader", send.preFader}, {"pan", send.pan}, {"panLeft", send.panLeft}, {"panRight", send.panRight},
 			{"panner", send.panner == StereoPanner::Combined ? "combined" : "balance"}, {"linkPan", send.linkPan}};
+		if (!(send.surround == SurroundPan{}))
+			json["surround"] = pannerSurroundToJson(send.surround);
+		if (send.destination != 0 && send.sideChainInput != 0)
+			json["sideChainInput"] = send.sideChainInput;
+		return json;
+	}
+
+	uint32_t sideChainInputFromJson(const Json& route)
+	{
+		const auto input = route.value("sideChainInput", uint32_t{0}); // files from before it had only the first
+		return input < g_maxSideChainInputs ? input : 0;
 	}
 
 	Json toJson(const CueMix& cue)
@@ -1047,9 +1058,13 @@ namespace gnubase::engine
 		Json routes = Json::array();
 		if (channel.format != ChannelFormat::None)
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-				routes.push_back(
-					{{"destination", slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]},
-						{"active", ((actives >> slot) & 1) != 0}});
+			{
+				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+				Json route = {{"destination", destination}, {"active", ((actives >> slot) & 1) != 0}};
+				if (const uint32_t input = channel.directRouting.sideChainInputs[slot]; destination != 0 && input != 0)
+					route["sideChainInput"] = input;
+				routes.push_back(std::move(route));
+			}
 		return {{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing},
 			{"routes", std::move(routes)}};
 	}
@@ -1101,12 +1116,17 @@ namespace gnubase::engine
 			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
 			{
 				const CueSend& send = channel.cueSends[slot];
-				cueSends.push_back({{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
-					{"preFader", send.preFader}});
+				Json item = {{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
+					{"preFader", send.preFader}};
+				if (!(send.surround == SurroundPan{}))
+					item["surround"] = pannerSurroundToJson(send.surround);
+				cueSends.push_back(std::move(item));
 			}
 		}
 		json["cueSends"] = std::move(cueSends);
 		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
+		if (const uint32_t input = channel.directRouting.sideChainInputs[0]; channel.output != 0 && input != 0)
+			json["outputSideChainInput"] = input; // directRouting's first slot has it too, as it has the output
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -2545,6 +2565,7 @@ namespace gnubase::engine
 								name + " send level"),
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
+						saved.sends[s].sideChainInput = sideChainInputFromJson(sends[s]);
 					}
 					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
@@ -2584,11 +2605,11 @@ namespace gnubase::engine
 					[&lane](const Bus& each) { return each.id == lane.bus; });
 				if (bus == project.busses.end())
 					throw std::invalid_argument(name + " is on no bus");
-				if (const Json& type = item.at("target").at("type");
-					type != "strip" && type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
+				if (const Json& type = item.at("target").at("type"); type != "volume" && type != "strip" &&
+					type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
 					throw std::invalid_argument(name +
-						" is on a bus but its target isn't a strip parameter, a plugin parameter or one of its "
-						"direct routing switches");
+						" is on a bus but its target isn't the bus's volume, a strip parameter, a plugin parameter or "
+						"one of its direct routing switches");
 			}
 			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
 			{
@@ -2633,8 +2654,8 @@ namespace gnubase::engine
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
-				// A VCA fader has a volume without audio, as automationLane.add allows.
-				fits = project.channels.at(track.channel).format != ChannelFormat::None ||
+				// A VCA fader has a volume without audio, as automationLane.add allows; a bus has its volume.
+				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None ||
 					(track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume);
 				minimum = lane.target.type == AutomationTargetType::Volume ? g_minChannelVolume : -1.0;
 				maximum = lane.target.type == AutomationTargetType::Volume ? project.maxVolume : 1.0;
@@ -2729,6 +2750,8 @@ namespace gnubase::engine
 			const Json& trim = item.contains("trim") ? item.at("trim") : noTrim;
 			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
 				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
+			if (!trim.empty() && onBus)
+				throw std::invalid_argument(name + " is on a bus, which has no trim curve");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);
 			if (limited && warnings != nullptr)
 				warnings->push_back(name + " had levels beyond the faders' limits, which were set to them");
@@ -2962,6 +2985,34 @@ namespace gnubase::engine
 		}
 	}
 
+	Json pannerSurroundToJson(const SurroundPan& settings)
+	{
+		Json json = Json::object();
+		for (size_t i = 0; i < g_pannerFieldCount; ++i)
+		{
+			const SurroundField& field = g_surroundFields[i];
+			json[field.key] = settings.*field.member;
+		}
+		return json;
+	}
+
+	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name)
+	{
+		if (!json.is_object())
+			throw std::invalid_argument(name + " must be an object");
+		for (size_t i = 0; i < g_pannerFieldCount; ++i)
+		{
+			const SurroundField& field = g_surroundFields[i];
+			if (!json.contains(field.key))
+				continue;
+			const processors::ParameterInfo* info =
+				findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i));
+			const double low = info != nullptr ? info->minimum : -180.0;
+			const double high = info != nullptr ? info->maximum : 180.0;
+			settings.*field.member = checkedNumber(json.at(field.key), low, high, name + "." + field.key);
+		}
+	}
+
 	void readSendPanning(Send& send, const Json& json)
 	{
 		send.pan = checkedNumber(json.value("pan", Json(0.0)), -1.0, 1.0, "send pan");
@@ -2975,6 +3026,8 @@ namespace gnubase::engine
 		const bool hasPan =
 			json.contains("pan") || json.contains("panLeft") || json.contains("panRight") || json.contains("panner");
 		send.linkPan = json.value("linkPan", !hasPan && !send.preFader);
+		if (json.contains("surround"))
+			readPannerSurround(json.at("surround"), send.surround, "send surround");
 	}
 
 	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count)
@@ -3021,6 +3074,13 @@ namespace gnubase::engine
 				const double value = sections.surround.*field.member;
 				json["surround"][field.key] = field.flag ? Json(value >= 0.5) : Json(value);
 			}
+			Json objectZones = Json::array();
+			for (const ObjectZone zone : {ObjectZone::Front, ObjectZone::Rear, ObjectZone::Left, ObjectZone::Right})
+				if ((sections.surround.objectZones & static_cast<uint8_t>(zone)) != 0)
+					objectZones.push_back(objectZoneName(zone));
+			json["surround"]["objectZones"] = std::move(objectZones);
+			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
+			json["surround"]["objectSize"] = sections.surround.objectSize;
 			Json speakers = Json::object();
 			for (size_t i = 0; i < g_speakerCount; ++i)
 			{
@@ -3245,11 +3305,9 @@ namespace gnubase::engine
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
 		const Json surround = section(json, "surround", "surround");
-		for (size_t i = 0; i < g_surroundFields.size(); ++i)
-			if (const processors::ParameterInfo* info =
-					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
+		for (const SurroundField& field : g_surroundFields)
+			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
 			{
-				const SurroundField& field = g_surroundFields[i];
 				if (!field.flag)
 				{
 					read(
@@ -3268,6 +3326,34 @@ namespace gnubase::engine
 					on = value.get<double>() >= 0.5;
 				sections.surround.*field.member = on ? 1.0 : 0.0;
 			}
+		if (surround.contains("objectZones"))
+		{
+			const Json& list = surround.at("objectZones");
+			if (!list.is_array())
+				throw std::invalid_argument("surround.objectZones must be an array");
+			if (list.empty())
+				throw std::invalid_argument("surround.objectZones must name at least one zone");
+			uint8_t mask = 0;
+			for (const Json& item : list)
+			{
+				if (!item.is_string())
+					throw std::invalid_argument("surround.objectZones must be an array of strings");
+				const std::string name = item.get<std::string>();
+				const std::optional<ObjectZone> zone = objectZoneFromName(name);
+				if (!zone.has_value())
+					throw std::invalid_argument("surround.objectZones has no zone named \"" + name + "\"");
+				mask |= static_cast<uint8_t>(*zone);
+			}
+			sections.surround.objectZones = mask;
+		}
+		if (surround.contains("speakerSnap"))
+		{
+			const Json& value = surround.at("speakerSnap");
+			if (!value.is_boolean())
+				throw std::invalid_argument("surround.speakerSnap must be true or false");
+			sections.surround.speakerSnap = value.get<bool>();
+		}
+		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		const Json speakers = section(json, "speakerStates", "speakerStates");
 		for (const auto& [name, state] : speakers.items())
 		{
@@ -3519,6 +3605,23 @@ namespace gnubase::engine
 			modulatorsFromJson(project, json.value("modulators", Json::array())); // before #187: none, after them too
 		}
 
+		// Only a route to a plugin's side-chain input has one (#74); a hand-edited one of another route is left out.
+		void cleanSideChainInputs(Project& project)
+		{
+			for (auto& [id, channel] : project.channels)
+			{
+				const bool audio = channel.format != ChannelFormat::None;
+				for (Send& send : channel.sends)
+					if (!audio || !isSideChainDestination(project, send.destination))
+						send.sideChainInput = 0;
+				DirectRouting& routing = channel.directRouting;
+				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+					if (!audio ||
+						!isSideChainDestination(project, slot == 0 ? channel.output : routing.destinations[slot - 1]))
+						routing.sideChainInputs[slot] = 0;
+			}
+		}
+
 		void disconnectBadOutputs(Project& project)
 		{
 			// A hand-edited output of a channel with audio may go to an object that isn't there or can't take it. One
@@ -3559,14 +3662,15 @@ namespace gnubase::engine
 						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 					}
 				}
-				std::map<ObjectId, size_t> seen;
+				std::map<std::pair<ObjectId, uint32_t>, size_t> seen;
 				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 				{
 					const ObjectId destination =
 						slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
 					if (destination == 0)
 						continue;
-					if (const auto earlier = seen.find(destination); earlier != seen.end())
+					const std::pair target{destination, channel.directRouting.sideChainInputs[slot]};
+					if (const auto earlier = seen.find(target); earlier != seen.end())
 					{
 						channel.directRouting.destinations[slot - 1] = 0;
 						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
@@ -3576,7 +3680,7 @@ namespace gnubase::engine
 								" already uses destination " + std::to_string(destination));
 						continue;
 					}
-					seen[destination] = slot + 1;
+					seen[target] = slot + 1;
 				}
 				normalizeDirectRouting(channel.directRouting);
 			}
@@ -3781,6 +3885,9 @@ namespace gnubase::engine
 					name + " cue send " + std::to_string(cue) + " level", warnings);
 				parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
 				parsed.preFader = send.value("preFader", false);
+				if (send.contains("surround"))
+					readPannerSurround(
+						send.at("surround"), parsed.surround, name + " cue send " + std::to_string(cue) + " surround");
 			}
 		}
 
@@ -4251,6 +4358,7 @@ namespace gnubase::engine
 						name + " send " + std::to_string(s + 1) + " level", warnings),
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
+				channel.sends[s].sideChainInput = sideChainInputFromJson(send);
 			}
 			linkSendPannersLikeTheFile(channel.sends, sends.size());
 			readCueSends(item, channel, project.maxVolume, name, warnings);
@@ -4271,6 +4379,7 @@ namespace gnubase::engine
 							continue;
 						if (slot > 0)
 							channel.directRouting.destinations[slot - 1] = route.value("destination", ObjectId{0});
+						channel.directRouting.sideChainInputs[slot] = sideChainInputFromJson(route);
 						const ObjectId destination =
 							slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
 						if (route.value("active", false) && destination != 0)
@@ -4324,6 +4433,7 @@ namespace gnubase::engine
 			throw std::invalid_argument("a slot is in no channel's or bus's list");
 		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
 		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
+		cleanSideChainInputs(project);
 		disconnectBadOutputs(project);
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.

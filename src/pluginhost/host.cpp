@@ -126,8 +126,7 @@ namespace gnubase::pluginhost
 					body.u32(static_cast<uint32_t>(notification.notification));
 					body.u32(notification.detail);
 					body.u32(notification.extra);
-					body.u32(notification.extra2);
-					body.u32(notification.extra3);
+					body.raw(notification.payload.data(), notification.payload.size());
 					send(Message::Notify, ControlHeader{0, instance}, body.data());
 				}
 			}

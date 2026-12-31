@@ -263,6 +263,19 @@ namespace gnubase::engine
 			return bytes;
 		}
 
+		// Moves a finished temporary file over the one at path, which a failure leaves as it was.
+		void moveOver(const std::string& temporary, const std::string& path)
+		{
+			try
+			{
+				files::replaceDurably(pathOf(temporary), pathOf(path));
+			}
+			catch (const std::system_error& error)
+			{
+				throw DawProjectError("can't save " + path + ": " + error.code().message());
+			}
+		}
+
 		class ZipWriter
 		{
 		public:
@@ -300,9 +313,8 @@ namespace gnubase::engine
 				const bool done = mz_zip_writer_finalize_archive(&m_zip) != MZ_FALSE;
 				mz_zip_writer_end(&m_zip);
 				m_open = false;
-				if (!done || std::fflush(m_file.get()) != 0)
+				if (!detail::closeFile(m_file) || !done)
 					throw DawProjectError("can't complete " + m_path);
-				m_file.reset();
 			}
 
 		private:
@@ -1600,14 +1612,20 @@ namespace gnubase::engine
 				}
 				else
 				{
-					// Only plain relative paths inside the file: nothing may be extracted outside the media folder.
+					// Only plain relative paths inside the file: nothing may be extracted outside the media folder. A
+					// path with a root directory is none, with or without a drive: on Windows "/Users/x" is not
+					// absolute and has no root name, and a folder with it appended is that path on the folder's drive.
 					const std::filesystem::path inside = pathOf(xmlPath).lexically_normal();
-					if (inside.empty() || inside.is_absolute() || inside.has_root_name() ||
-						*inside.begin() == std::filesystem::path(".."))
+					if (inside.empty() || inside.has_root_path() || *inside.begin() == std::filesystem::path(".."))
 						throw DawProjectError("unsafe media path in the file: " + xmlPath);
 					if (m_mediaFolder.empty()) // not extracted: the entry's name in the file
 						return m_resolved[xmlPath] = inside.u8string();
-					target = freeTarget(m_mediaFolder / inside, xmlPath);
+					// And whatever a name is made of, what it leads to is in the media folder, or nothing is looked at
+					// or written there.
+					const std::filesystem::path wanted = m_mediaFolder / inside;
+					if (!isInside(wanted.u8string(), m_mediaFolder))
+						throw DawProjectError("unsafe media path in the file: " + xmlPath);
+					target = freeTarget(wanted, xmlPath);
 					std::error_code error;
 					std::filesystem::create_directories(target.parent_path(), error);
 					if (!std::filesystem::exists(target, error))
@@ -2855,6 +2873,7 @@ namespace gnubase::engine
 				zip.add(entry, bytes.data(), bytes.size(), false);
 			}
 			zip.finish();
+			moveOver(temporary, path);
 		}
 		catch (...)
 		{
@@ -2862,14 +2881,6 @@ namespace gnubase::engine
 			std::error_code ignored;
 			std::filesystem::remove(pathOf(temporary), ignored);
 			throw;
-		}
-		std::error_code error;
-		std::filesystem::rename(pathOf(temporary), pathOf(path), error);
-		if (error)
-		{
-			std::error_code ignored;
-			std::filesystem::remove(pathOf(temporary), ignored);
-			throw DawProjectError("can't save " + path + ": " + error.message());
 		}
 		std::vector<std::string> missing = exporter.missing();
 		missing.insert(missing.end(), missingFreezes.begin(), missingFreezes.end());
@@ -3054,26 +3065,21 @@ namespace gnubase::engine
 		// Written next to the file and then moved over it, as saveDawProject does, so a failed export leaves the
 		// earlier file as it was (#771).
 		const std::string temporary = path + ".saving";
-		std::string failure;
+		detail::File out = detail::openFile(temporary, "wb");
+		if (!out)
+			throw DawProjectError("can't write " + path + ": " + detail::lastError());
+		try
 		{
-			const detail::File out = detail::openFile(temporary, "wb");
-			if (!out)
+			if (std::fwrite(text.data(), 1, text.size(), out.get()) != text.size() || !detail::closeFile(out))
 				throw DawProjectError("can't write " + path + ": " + detail::lastError());
-			if (std::fwrite(text.data(), 1, text.size(), out.get()) != text.size() || std::fflush(out.get()) != 0)
-				failure = detail::lastError();
+			moveOver(temporary, path);
 		}
-		if (failure.empty())
+		catch (...)
 		{
-			std::error_code error;
-			std::filesystem::rename(pathOf(temporary), pathOf(path), error);
-			if (error)
-				failure = error.message();
-		}
-		if (!failure.empty())
-		{
+			out.reset(); // Windows doesn't remove an open file
 			std::error_code ignored;
 			std::filesystem::remove(pathOf(temporary), ignored);
-			throw DawProjectError("can't write " + path + ": " + failure);
+			throw;
 		}
 	}
 

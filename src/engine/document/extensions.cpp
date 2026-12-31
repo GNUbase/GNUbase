@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
+#include "engine/midi/harmony.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "platform/log.h"
@@ -119,6 +120,132 @@ namespace gnubase::engine
 				: 0;
 		}
 
+		int circleOfFifths(int pitchClass)
+		{
+			const int pc = ((pitchClass % 12) + 12) % 12;
+			const int index = (7 * pc) % 12;
+			return index > 7 ? index - 12 : index;
+		}
+	}
+
+	// The project time in seconds where the clip's first frame plays: the start of the event the editor is for, or
+	// of the first event that plays the clip, less the event's offset into the clip. 0 without an event.
+	double clipStartSeconds(const Project& project, ObjectId clip, ObjectId eventId)
+	{
+		const AudioEvent* chosen = nullptr;
+		if (eventId != 0)
+		{
+			const auto found = project.audioEvents.find(eventId);
+			if (found != project.audioEvents.end() && found->second.clip == clip)
+				chosen = &found->second;
+		}
+		if (chosen == nullptr)
+		{
+			time::Samples earliest = 0;
+			for (const auto& entry : project.audioEvents)
+			{
+				const AudioEvent& event = entry.second;
+				if (event.clip != clip)
+					continue;
+				const time::Samples start = time::toSamples(event.position, project.tempo, project.sampleRate);
+				if (chosen == nullptr || start < earliest)
+				{
+					chosen = &event;
+					earliest = start;
+				}
+			}
+		}
+		if (chosen == nullptr)
+			return 0.0;
+		const double samples =
+			static_cast<double>(time::toSamples(chosen->position, project.tempo, project.sampleRate)) +
+			eventSamples(project, *chosen, -static_cast<double>(chosen->offset));
+		return samples / project.sampleRate;
+	}
+
+	plugin::MusicalContent musicalContentOf(const Project& project, double startSeconds)
+	{
+		plugin::MusicalContent content;
+		content.startSeconds = startSeconds;
+		const std::vector<time::TempoPoint>& points = project.tempo.points();
+		const auto addTempo = [&content, &project](double tick)
+		{ content.tempo.push_back({project.tempo.toSecondsExact(tick), tick / time::g_ticksPerQuarter}); };
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			const time::TempoPoint& point = points[i];
+			if (i > 0 && point.ramp)
+			{
+				const time::TempoPoint& previous = points[i - 1];
+				const auto start = static_cast<double>(previous.position);
+				const auto end = static_cast<double>(point.position);
+				const double beats = (end - start) / static_cast<double>(time::g_ticksPerQuarter);
+				const int steps = std::clamp(static_cast<int>(std::ceil(std::abs(beats))), 1, 64);
+				for (int k = 1; k <= steps; ++k)
+					addTempo(start + ((end - start) * static_cast<double>(k) / static_cast<double>(steps)));
+			}
+			else
+			{
+				addTempo(static_cast<double>(point.position));
+			}
+		}
+		// ARA takes the tempo after the last point from the last two entries: add one a quarter note after the last
+		// point, at its tempo.
+		const time::TempoPoint& last = points.back();
+		const double nextTick = static_cast<double>(last.position) + static_cast<double>(time::g_ticksPerQuarter);
+		content.tempo.push_back({project.tempo.toSecondsExact(nextTick), nextTick / time::g_ticksPerQuarter});
+		for (const time::SignatureChange& change : project.signatures.changes())
+		{
+			const double quarters =
+				static_cast<double>(project.signatures.barStart(change.bar)) / time::g_ticksPerQuarter;
+			content.bars.push_back({change.signature.numerator, change.signature.denominator, quarters});
+		}
+		if (project.rootKey >= 0)
+		{
+			plugin::MusicalKeySignature key;
+			key.root = circleOfFifths(project.rootKey);
+			for (const int interval : {0, 2, 4, 5, 7, 9, 11})
+				key.intervals[static_cast<size_t>(interval)] = 0xFF;
+			key.quarters = 0.0;
+			content.keys.push_back(key);
+		}
+		if (!project.chords.mute)
+		{
+			for (const ChordEvent& event : project.chords.events)
+			{
+				const time::Ticks shifted =
+					time::toTicks(event.position, project.tempo, project.sampleRate) + project.chords.shiftChords;
+				const time::Ticks ticks = std::max<time::Ticks>(0, shifted);
+				plugin::MusicalChord chord;
+				chord.name = event.text;
+				chord.quarters = static_cast<double>(ticks) / time::g_ticksPerQuarter;
+				if (const std::optional<midi::ChordSymbol> parsed = midi::parseChord(event.text);
+					parsed && parsed->root >= 0)
+				{
+					chord.root = circleOfFifths(parsed->root);
+					chord.bass = parsed->bass >= 0 ? circleOfFifths(parsed->bass) : chord.root;
+					for (const int interval : midi::chordIntervals(*parsed))
+						if (interval >= 0 && interval < 12)
+							chord.intervals[static_cast<size_t>(interval)] = 0xFF;
+				}
+				// Several chords shifted before the project's start all start at 0; the last one counts.
+				if (!content.chords.empty() && content.chords.back().quarters == chord.quarters)
+					content.chords.back() = std::move(chord);
+				else
+					content.chords.push_back(std::move(chord));
+			}
+			// ARA lets the first chord apply before it too; before a first chord not at 0 there is an undefined one.
+			if (!content.chords.empty() && content.chords.front().quarters > 0.0)
+			{
+				plugin::MusicalChord undefined;
+				undefined.name = "X";
+				content.chords.insert(content.chords.begin(), std::move(undefined));
+			}
+		}
+		return content;
+	}
+
+	namespace
+	{
 		// The buffers of a plugin's audio ports, as blocks pass them.
 		struct Ports
 		{
@@ -174,7 +301,7 @@ namespace gnubase::engine
 	}
 
 	std::vector<uint8_t> playExtension(Engine& engine, const Json& settings, const MediaFile& input,
-		const std::function<void(const float* frames, size_t count)>& write)
+		const std::function<void(const float* frames, size_t count)>& write, const plugin::MusicalContent* musical)
 	{
 		plugins::HostManager& hosts = engine.pluginHosts();
 		SilentHost host;
@@ -220,6 +347,9 @@ namespace gnubase::engine
 				[&]
 				{
 					openSource(plugin, input);
+					if (musical != nullptr)
+						if (auto* access = plugin::extension<plugin::RandomAccess>(plugin); access != nullptr)
+							static_cast<void>(access->setMusicalContent(*musical));
 					loadEdits(plugin, edits);
 					if (auto* state = plugin::extension<plugin::State>(plugin); edits.empty() && state != nullptr)
 						static_cast<void>(state->saveState(edits, plugin::StateContext::Project));
@@ -286,6 +416,7 @@ namespace gnubase::engine
 
 			Json settings;
 			MediaFile source;
+			plugin::MusicalContent musical;
 			std::vector<OfflineProcess> before; // the clip's processes before the extension
 			OfflineMediaMap media;              // the files of the paste processes among them
 			std::vector<std::string> temporary; // what they render, while the instance lives
@@ -303,9 +434,11 @@ namespace gnubase::engine
 		std::unique_ptr<plugin::Plugin> make(Engine& engine, const std::string& id, plugin::Host& host)
 		{
 			std::shared_ptr<Input> input;
+			plugin::MusicalContent musical;
 			{
 				const std::scoped_lock lock(mutex);
 				input = inputs.at(id);
+				musical = input->musical;
 			}
 			MediaFile file = input->source;
 			if (!input->before.empty())
@@ -317,6 +450,8 @@ namespace gnubase::engine
 			std::unique_ptr<plugin::remote::RemotePlugin> plugin =
 				engine.pluginHosts().loadHere(pluginOf(engine, input->settings), &host);
 			openSource(*plugin, file);
+			if (auto* access = plugin::extension<plugin::RandomAccess>(*plugin); access != nullptr)
+				static_cast<void>(access->setMusicalContent(musical));
 			// Before the edits, as an undo can take them all away while the editor is open.
 			if (auto* state = plugin::extension<plugin::State>(*plugin); state != nullptr && input->unedited->empty())
 				if (!state->saveState(*input->unedited, plugin::StateContext::Project))
@@ -337,7 +472,9 @@ namespace gnubase::engine
 
 		RenderSlot slot;    // its id is the clip's
 		std::string plugin; // the extension's
-		std::shared_ptr<const Inputs::Input> input;
+		std::shared_ptr<Inputs::Input> input;
+		ObjectId event = 0; // the event the editor was opened for, or 0 for the first one that plays the clip
+		plugin::MusicalContent musical;
 		std::string stored; // the edits the project has, as base64
 		std::shared_ptr<Saved> saved = std::make_shared<Saved>();
 		bool saving = false;  // a job is on its edits
@@ -357,35 +494,78 @@ namespace gnubase::engine
 			},
 			[](uint64_t) { return true; }, plugins::SlotInstances::Factory{},
 			[&engine, inputs = m_inputs](const std::string& id, plugin::Host& host)
-			{ return inputs->make(engine, id, host); });
+			{ return inputs->make(engine, id, host); }, nullptr, std::function<bool(const std::string&)>{},
+			[&engine](const plugin::PlaybackRequest& request)
+			{
+				Json parameters;
+				switch (request.action)
+				{
+				case plugin::PlaybackAction::Start:
+					parameters = {{"action", "start"}};
+					break;
+				case plugin::PlaybackAction::Stop:
+					parameters = {{"action", "stop"}};
+					break;
+				case plugin::PlaybackAction::SetPosition:
+					parameters = {{"action", "setPosition"}, {"seconds", request.position}};
+					break;
+				case plugin::PlaybackAction::SetCycleRange:
+					parameters = {
+						{"action", "setCycleRange"}, {"seconds", request.position}, {"duration", request.duration}};
+					break;
+				case plugin::PlaybackAction::EnableCycle:
+					parameters = {{"action", "enableCycle"}, {"enable", request.enable}};
+					break;
+				}
+				engine.post("extension.playback", std::move(parameters));
+			});
 	}
 
 	ExtensionEditors::~ExtensionEditors() = default;
 
 	plugins::SlotInstances::PendingEditor ExtensionEditors::open(
-		const Clip& clip, double scale, const std::optional<plugin::EditorArea>& area)
+		const Clip& clip, ObjectId event, double scale, const std::optional<plugin::EditorArea>& area)
 	{
 		m_opened = m_model.openedRevision();
+		const Project& project = m_model.project();
 		std::shared_ptr<Session>& session = m_sessions[clip.id];
 		if (!session)
 		{
 			const Json settings = Json::parse(extensionOf(clip)->settings);
 			auto input = std::make_shared<Inputs::Input>();
 			input->settings = settings;
-			input->source = m_model.project().media.at(clip.sourceMedia);
+			input->source = project.media.at(clip.sourceMedia);
+			input->musical = musicalContentOf(project, clipStartSeconds(project, clip.id, event));
 			for (const OfflineProcess& process : clip.processes)
 				if (!process.bypass && process.type != g_extensionProcess)
 					input->before.push_back(process);
-			input->media = offlineMedia(m_model.project(), input->before);
+			input->media = offlineMedia(project, input->before);
 			session = std::make_shared<Session>();
 			session->plugin = settings.at("plugin").get<std::string>();
 			session->stored = settings.at("state").get<std::string>();
 			session->slot.id = clip.id;
 			session->slot.active = false; // it only shows the editor: the clip plays the rendered file
+			session->event = event;
+			session->musical = input->musical;
 			session->slot.plugin = "extension:" + std::to_string(clip.id) + ":" + std::to_string(m_generation);
 			session->input = input;
 			const std::scoped_lock lock(m_inputs->mutex);
 			m_inputs->inputs[session->slot.plugin] = std::move(input);
+		}
+		else if (event != 0 && event != session->event)
+		{
+			session->event = event;
+			const plugin::MusicalContent musical = musicalContentOf(project, clipStartSeconds(project, clip.id, event));
+			if (session->musical != musical)
+			{
+				session->musical = musical;
+				{
+					const std::scoped_lock lock(m_inputs->mutex);
+					if (const auto found = m_inputs->inputs.find(session->slot.plugin); found != m_inputs->inputs.end())
+						found->second->musical = musical;
+				}
+				m_instances->setMusicalContent(session->slot.id, musical);
+			}
 		}
 		session->closing = false;
 		updateInstances();
@@ -443,7 +623,7 @@ namespace gnubase::engine
 				id = session.slot.id, instance = pending.generation, media = clip->second.media,
 				referenced = offlineMedia(m_model.project(), clip->second.processes),
 				source = m_model.project().media.at(clip->second.sourceMedia), stack = clip->second.processes,
-				folder = m_model.writeFolder()](JobContext& job) mutable
+				folder = m_model.writeFolder(), musical = session.musical](JobContext& job) mutable
 			{
 				const auto finish = [&job, id, instance]
 				{ job.command("extension.finishEdit", {{"clip", id}, {"instance", instance}}); };
@@ -465,7 +645,7 @@ namespace gnubase::engine
 						settings["state"] = text;
 						stack.back().settings = settings.dump();
 						result = renderClip(engine, job, source, std::move(stack), folder,
-							{{"clip", id}, {"expectedMedia", media}}, referenced);
+							{{"clip", id}, {"expectedMedia", media}}, referenced, nullptr, &musical);
 					}
 				}
 				catch (...)
@@ -548,6 +728,18 @@ namespace gnubase::engine
 				each = m_sessions.erase(each);
 				ended = true;
 				continue;
+			}
+			const plugin::MusicalContent musical =
+				musicalContentOf(project, clipStartSeconds(project, each->first, session.event));
+			if (session.musical != musical)
+			{
+				session.musical = musical;
+				{
+					const std::scoped_lock lock(m_inputs->mutex);
+					if (const auto found = m_inputs->inputs.find(session.slot.plugin); found != m_inputs->inputs.end())
+						found->second->musical = musical;
+				}
+				m_instances->setMusicalContent(session.slot.id, musical);
 			}
 			++each;
 			const auto state = settings.at("state").get<std::string>();
@@ -651,7 +843,9 @@ namespace gnubase::engine
 			{"extension.openEditor", 1,
 				"Opens the editor of a clip's extension (reference manual pp. 707-708) in a window of its own as a "
 				"job. "
-				"Give the clip or an audio event that plays it; scale is the UI scale (1 by default). What the user "
+				"Give the clip or an audio event that plays it; with an event, its place in the project positions the "
+				"musical context that the plug-in sees, else the first event that plays the clip does. scale is the UI "
+				"scale (1 by default). What the user "
 				"edits there is saved with the project and rendered into a new file that the clip plays, each time as "
 				"a "
 				"job extension.edit and an undo step; undo and redo give the plugin the edits back that the project "
@@ -675,8 +869,9 @@ namespace gnubase::engine
 				require(std::isfinite(scale), "scale must be positive");
 				// First what happened to the last editor, such as a crash just now.
 				model.extensionEditors().announceClosed(context);
+				const ObjectId event = context.parameters().value("event", ObjectId{0});
 				plugins::SlotInstances::PendingEditor pending =
-					model.extensionEditors().open(clip, scale, areaOf(context.parameters()));
+					model.extensionEditors().open(clip, event, scale, areaOf(context.parameters()));
 				auto opening =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("extension.openEditor",
@@ -764,6 +959,57 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				model.extensionEditors().finish(
 					parameters.at("clip").get<ObjectId>(), parameters.at("instance").get<uint64_t>());
+				return Json::object();
+			});
+
+		engine.registerCommand(
+			{"extension.playback", 1,
+				"Internal: carries a playback request from an open extension editor to the transport (reference manual "
+				"p. 708): start playback, stop, set the playback position (seconds), set the cycle range (seconds and "
+				"duration) or enable the cycle. Engine-posted work only.",
+				objectSchema({{"action",
+								  {{"type", "string"},
+									  {"enum", {"start", "stop", "setPosition", "setCycleRange", "enableCycle"}}}},
+								 {"seconds", {{"type", "number"}}}, {"duration", {{"type", "number"}}},
+								 {"enable", {{"type", "boolean"}}}},
+					{"action"}),
+				{{"type", "object"}}, false},
+			[&model](CommandContext& context)
+			{
+				require(context.internal(), "only the engine can carry an extension's playback request");
+				const Json& parameters = context.parameters();
+				const std::string action = parameters.at("action").get<std::string>();
+				const double sampleRate = model.project().sampleRate;
+				const auto samplesOf = [sampleRate](double seconds)
+				{
+					require(std::isfinite(seconds), "a playback position must be a finite number of seconds");
+					return std::clamp<int64_t>(
+						static_cast<int64_t>(std::llround(seconds * sampleRate)), 0, time::g_maxPosition);
+				};
+				if (action == "start")
+				{
+					context.call("transport.play");
+				}
+				else if (action == "stop")
+				{
+					context.call("transport.stop");
+				}
+				else if (action == "setPosition")
+				{
+					context.call("transport.locate", {{"position", samplesOf(parameters.at("seconds").get<double>())}});
+				}
+				else if (action == "setCycleRange")
+				{
+					const double start = parameters.at("seconds").get<double>();
+					const double duration = parameters.at("duration").get<double>();
+					const int64_t left = samplesOf(start);
+					const int64_t right = samplesOf(start + duration);
+					context.call("transport.set", {{"left", left}, {"right", right}});
+				}
+				else if (action == "enableCycle")
+				{
+					context.call("transport.set", {{"cycle", parameters.at("enable").get<bool>()}});
+				}
 				return Json::object();
 			});
 

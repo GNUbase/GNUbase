@@ -265,6 +265,8 @@ add_library(gnubase-audiofile STATIC
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
 	audiofile/moviecontainer.h
+	audiofile/movieexport.cpp
+	audiofile/movieexport.h
 	audiofile/moviereader.cpp
 	audiofile/moviereader.h
 	audiofile/reader.cpp
@@ -302,9 +304,12 @@ add_library(gnubase-engine STATIC
 	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
+	audio/externalinstruments.cpp audio/externalinstruments.h
 	audio/fades.cpp audio/fades.h
+	audio/hardwarerender.cpp audio/hardwarerender.h
 	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
+	audio/hrtf.cpp audio/hrtf.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
 	audio/ltcreader.cpp audio/ltcreader.h
@@ -332,6 +337,7 @@ add_library(gnubase-engine STATIC
 	audio/transport.cpp audio/transport.h
 	audio/transporthistory.h
 	audio/transportjumps.h
+	audio/videoexport.cpp
 	audio/warploader.cpp audio/warploader.h
 	automationstamp.h
 	clock.cpp clock.h
@@ -512,6 +518,7 @@ add_library(gnubase-engine STATIC
 	time/tempomap.cpp time/tempomap.h
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}"
+	GNUBASE_SOURCE_RESOURCES_DIR="${PROJECT_SOURCE_DIR}/resources")
 target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz $<$<PLATFORM_ID:Windows>:ws2_32>)
 gnubase_target_defaults(gnubase-engine)

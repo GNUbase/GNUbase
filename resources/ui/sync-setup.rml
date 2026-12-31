@@ -83,6 +83,8 @@
 		local checks = {
 			["sync-external"] = {"sources", "externalSync"}, ["sync-detect"] = {"sources", "detectFrameRateChanges"},
 			["sync-always-start"] = {"midiClock", "alwaysSendStart"}, ["sync-in-stop"] = {"midiClock", "sendInStop"},
+			["sync-follows-position"] = {"midiClock", "followsProjectPosition"},
+			["sync-follows-time"] = {"mtc", "followsProjectTime"},
 			["sync-mmc-slave"] = {"machineControlInput", "active"}, ["sync-mmc-master"] = {"machineControl", "active"}}
 		local numbers = {
 			["sync-lock"] = {"sources", "lockFrames"}, ["sync-drop-out"] = {"sources", "dropOutFrames"},
@@ -265,10 +267,13 @@
 				<div class="section" data-i18n="syncSetup.clockDestinations"/>
 				<div id="sync-midiClock-ports"/>
 				<div class="section" data-i18n="syncSetup.clockPreferences"/>
+				<label class="field"><input type="checkbox" id="sync-follows-position" data-i18n-help="help.dialog.syncSetup" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.midiClockFollowsPosition"/></label>
 				<label class="field"><input type="checkbox" id="sync-always-start" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.alwaysSendStart"/></label>
 				<label class="field"><input type="checkbox" id="sync-in-stop" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.sendInStop"/></label>
 				<div class="section" data-i18n="syncSetup.mtcDestinations"/>
 				<div id="sync-mtc-ports"/>
+				<div class="section" data-i18n="syncSetup.mtcPreferences"/>
+				<label class="field"><input type="checkbox" id="sync-follows-time" data-i18n-help="help.dialog.syncSetup" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.midiTimecodeFollowsProjectTime"/></label>
 			</panel>
 			<tab id="sync-machine-tab" data-i18n="syncSetup.machineControl"/>
 			<panel>

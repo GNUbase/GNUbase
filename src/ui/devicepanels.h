@@ -16,6 +16,7 @@
 namespace Rml
 {
 	class Element;
+	class ElementDocument;
 }
 
 // The Device Panel sections of the inspector and the mixer (#877, reference manual pp. 1115-1117,
@@ -25,14 +26,16 @@ namespace gnubase::ui
 	class StringTable;
 
 	// Fills sections with the panels of MIDI devices: a list of the device's panels, of which the user setting
-	// ui.devicePanels names the one shown (none at first), a button that opens the device's panel window, and the
-	// panel's controls, whose moves send midiDevice.sendControl. The sections of one device show the same panel and the
-	// same values, also those that another client sends. Use it on the UI thread; the binding must outlive it.
+	// ui.devicePanels names the one shown (none at first), a button that opens the device's panel window
+	// (Ctrl/Cmd-click opens a browser menu of all its panels, grouped by node), and the panel's controls, whose moves
+	// send midiDevice.sendControl. The sections of one device show the same panel and the same values, also those that
+	// another client sends. Use it on the UI thread; the binding must outlive it.
 	class DevicePanels final : private Rml::EventListener
 	{
 	public:
-		// open opens the panel window of the device by its name.
-		DevicePanels(EngineBinding& binding, const StringTable& strings, std::function<void(const std::string&)> open);
+		// open opens the panel window of the device by its name, showing that panel (empty for the one it shows now).
+		DevicePanels(EngineBinding& binding, const StringTable& strings,
+			std::function<void(const std::string& device, const std::string& panel)> open);
 		~DevicePanels() override;
 		DevicePanels(const DevicePanels&) = delete;
 		DevicePanels& operator=(const DevicePanels&) = delete;
@@ -44,16 +47,40 @@ namespace gnubase::ui
 		void show(Rml::Element& element, const std::string& device);
 
 	private:
+		// An object on the panel a section shows: the panel that it belongs to (in Section::panels, which starts with
+		// the panel shown), its control there and its place on the panel shown, a subpanel's objects moved by the
+		// subpanel's own place.
+		struct Object
+		{
+			size_t panel = 0;
+			size_t control = 0;
+			int x = 0;
+			int y = 0;
+		};
+
 		struct Section
 		{
 			Rml::ObserverPtr<Rml::Element> element;
 			std::string device;
-			engine::Json panel; // whose controls the element has, null for none
+			engine::Json panel;               // whose objects the element has, null for none
+			std::vector<engine::Json> panels; // the panel shown, resolved, and the panels that its subpanels embed
+			std::vector<Object> objects;      // its objects, by the index in their control attribute
+		};
+
+		struct Browser
+		{
+			Rml::ObserverPtr<Rml::Element> document;
+			Rml::ObserverPtr<Rml::Element> menu;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
+		void openBrowser(Rml::Element& button, const std::string& device);
 		void takeSettings(const engine::Json& values);
 		void readValues(const std::string& device);
+		std::string objectsRml(const engine::Json& device, engine::Json panel, Section& section,
+			std::vector<std::string>& path, int x, int y);
+		void collectPanels(const engine::Json& device, engine::Json panel, std::vector<engine::Json>& panels,
+			std::vector<std::string>& path);
 		void fill(Section& section);
 		void fillValues(const Section& section);
 		void fillAll(const std::string& device = {}); // of every device when empty
@@ -61,8 +88,9 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
-		std::function<void(const std::string&)> m_open;
+		std::function<void(const std::string& device, const std::string& panel)> m_open;
 		std::vector<Section> m_sections;
+		std::vector<Browser> m_browsers;
 		engine::Json m_devices = engine::Json::object(); // midi.devices
 		engine::Json m_shown = engine::Json::object();   // ui.devicePanels
 		std::map<std::string, engine::Json> m_values;    // midiDevice.panelValues by device

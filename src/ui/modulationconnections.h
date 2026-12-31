@@ -51,8 +51,12 @@ namespace gnubase::ui
 		void request();
 		void requestParameters();
 		void show();
-		void click(const Rml::Element& control);
-		void learn(bool on);
+		void click(Rml::Element& control);
+		void openDestinations(Rml::Element& anchor, uint64_t modulator, uint64_t connection);
+		void fillOffered(uint64_t modulator);
+		void fillDestinationMenu(Rml::Element& menu) const;
+		void learn(bool on, uint64_t connection = 0);
+		void assigned(uint64_t connection, const engine::Json& target);
 		void connect(const engine::Json& target); // the chosen modulator to it
 		std::string rowRml(const engine::Json& modulator, const engine::Json& connection) const;
 		bool mine(const engine::Json& target) const; // a parameter of the panel
@@ -64,20 +68,26 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_menu; // the destination list, in the document's body
 		ModulatorActions m_actions;
 		uint64_t m_track;
 		uint64_t m_channel;
 		engine::Json m_target;
 		bool m_open;
-		std::string m_steps;                               // the prefix of this view's sendStep whats
-		std::string m_source;                              // the modulator to connect: its id, or "+" and a type
-		engine::Json m_types = engine::Json::array();      // modulator.types
-		engine::Json m_modulators = engine::Json::array(); // modulator.list of the track
-		engine::Json m_parameters = engine::Json::array(); // the panel's
-		bool m_parametersStale = true;                     // m_parameters are to be read, once the connections show
-		std::string m_instrument; // the channel's, on an instrument's panel, once a change told it
-		std::string m_shown;      // the connections and modulators the rows show
+		std::string m_steps;                                 // the prefix of this view's sendStep whats
+		std::string m_source;                                // the modulator to connect: its id, or "+" and a type
+		engine::Json m_types = engine::Json::array();        // modulator.types
+		engine::Json m_modulators = engine::Json::array();   // modulator.list of the track
+		engine::Json m_parameters = engine::Json::array();   // the panel's
+		engine::Json m_destinations = engine::Json::array(); // the track's parameters that modulator.connect takes
+		engine::Json m_offered = engine::Json::array();      // what the destination list opened lists
+		bool m_parametersStale = true;                       // m_parameters are to be read, once the connections show
+		std::string m_instrument;      // the channel's, on an instrument's panel, once a change told it
+		std::string m_shown;           // the connections and modulators the rows show
+		uint64_t m_menuConnection = 0; // the connection whose destination list is open
+		uint64_t m_menuModulator = 0;  // its modulator
 		ModulationLearn m_learn;
+		uint64_t m_learnConnection = 0; // its connection that gets another destination, 0 for a new one
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		Subscription m_changed;
 		std::vector<Subscription> m_instrumentChanged;

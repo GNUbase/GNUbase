@@ -29,7 +29,8 @@ permissions:
 
 env:
   # SDL's documented Ubuntu build dependencies (ext/SDL/docs/README-linux.md) without the optional extras, and Mesa's
-  # software Vulkan driver (lavapipe), which the window tests draw through (tests/window_tests.cpp).
+  # software Vulkan driver (lavapipe), which the window tests draw through (tests/window_tests.cpp). Xvfb is the X server
+  # of the tests of plugin editors' windows (tests/editorframesx11_tests.cpp), which fail without it here.
   LINUX_PACKAGES: >-
     ninja-build ccache
     libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-jackd2-dev
@@ -38,6 +39,8 @@ env:
     libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev
     libdbus-1-dev libibus-1.0-dev libudev-dev libfribidi-dev libthai-dev
     libvulkan1 mesa-vulkan-drivers
+    xvfb libxcomposite1
+  GNUBASE_REQUIRE_XVFB: 1
   # Compiler caches: only pushes to main save them, and pull requests restore main's latest. A pull request's own would
   # only push main's out of the repository's 10 GB of Actions cache, as no other pull request can restore them. Each job
   # caps its cache (CCACHE_MAXSIZE, SCCACHE_CACHE_SIZE) at what one of its builds fills, or a little more, so that one
@@ -116,7 +119,7 @@ jobs:
 
       # Only what the tests read (test data, golden files and the fonts), not every image in Git LFS.
       - name: Fetch test data and fonts
-        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**"
+        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**"
 
       - name: Install packages (Linux)
         timeout-minutes: 15
@@ -426,7 +429,7 @@ jobs:
           git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
 
       - name: Fetch test data and fonts
-        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**"
+        run: git lfs pull --include "tests/data/**,tests/golden/**,resources/fonts/**,resources/icon/**,resources/hrtf/**"
 
       - name: Install packages
         timeout-minutes: 15

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/slotinstances.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -94,7 +95,7 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
-		bool sameSetup(const ExternalEffectSetup* one, const ExternalEffectSetup* other)
+		template <typename Setup> bool sameSetup(const Setup* one, const Setup* other)
 		{
 			return one == other || (one != nullptr && other != nullptr && *one == *other);
 		}
@@ -150,13 +151,24 @@ namespace gnubase::engine::plugins
 		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active.
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
 			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
-			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes, const ExternalEffectSetup* external)
+			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes, const ExternalEffectSetup* external,
+			const ExternalInstrumentSetup* externalInstrument)
 		{
 			Created created;
-			if (const std::optional<std::string> effect = externalEffectName(wanted.plugin); !effect)
+			if (const std::optional<std::string> effect = externalEffectName(wanted.plugin); effect)
+			{
+				if (external != nullptr)
+					created = initialized(std::make_unique<ExternalEffect>(*effect, *external, channels));
+			}
+			else if (const std::optional<std::string> name = externalInstrumentName(wanted.plugin); name)
+			{
+				if (externalInstrument != nullptr)
+					created = initialized(std::make_unique<ExternalInstrument>(*name, *externalInstrument, channels));
+			}
+			else
+			{
 				created = create(factory, remote, wanted.plugin, channels, host);
-			else if (external != nullptr)
-				created = initialized(std::make_unique<ExternalEffect>(*effect, *external, channels));
+			}
 			if (created.failed)
 			{
 				logging::warning("Plugin slot {}: {} doesn't initialize", wanted.id, wanted.plugin);
@@ -191,6 +203,7 @@ namespace gnubase::engine::plugins
 		Factory factory;
 		RemoteFactory remote;
 		std::function<bool(const std::string& plugin)> known;
+		std::function<void(const plugin::PlaybackRequest&)> playback;
 		rt::MpmcQueue<ParameterChange>* changes = nullptr; // where the plugins report their parameter changes
 		std::atomic<bool> closing{false};
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
@@ -216,9 +229,11 @@ namespace gnubase::engine::plugins
 
 		Shared(HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired,
 			Factory make, RemoteFactory remotePlugin, rt::MpmcQueue<ParameterChange>* changeQueue,
-			std::function<bool(const std::string&)> isKnown)
+			std::function<bool(const std::string&)> isKnown,
+			std::function<void(const plugin::PlaybackRequest&)> onPlayback)
 			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)), factory(std::move(make)),
-			  remote(std::move(remotePlugin)), known(std::move(isKnown)), changes(changeQueue)
+			  remote(std::move(remotePlugin)), known(std::move(isKnown)), playback(std::move(onPlayback)),
+			  changes(changeQueue)
 		{
 		}
 
@@ -238,6 +253,7 @@ namespace gnubase::engine::plugins
 		bool instrument = false; // an instrument track's instrument (#73), not an insert effect
 		std::shared_ptr<const std::vector<uint8_t>> state; // what it was made with
 		std::shared_ptr<const ExternalEffectSetup> external;
+		std::shared_ptr<const ExternalInstrumentSetup> externalInstrument;
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
 		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
@@ -450,7 +466,8 @@ namespace gnubase::engine::plugins
 											public plugin::HostParams,
 											public plugin::HostNoteNames,
 											public plugin::HostState,
-											public plugin::HostGui
+											public plugin::HostGui,
+											public plugin::HostPlayback
 	{
 	public:
 		EngineHost(std::shared_ptr<Shared> shared, std::shared_ptr<std::atomic<bool>> restart,
@@ -471,8 +488,8 @@ namespace gnubase::engine::plugins
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui>(
-				this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui,
+				plugin::HostPlayback>(this, id);
 		}
 
 		void markStateDirty() override
@@ -483,6 +500,20 @@ namespace gnubase::engine::plugins
 			{
 				instance->dirty = true;
 				m_shared->changed();
+			}
+		}
+
+		void playbackRequest(const plugin::PlaybackRequest& request) override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing || !m_shared->playback)
+				return;
+			try
+			{
+				m_shared->playback(request);
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("A plugin's playback request failed: {}", error.what());
 			}
 		}
 
@@ -669,9 +700,10 @@ namespace gnubase::engine::plugins
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
 		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote,
-		rt::MpmcQueue<ParameterChange>* changes, std::function<bool(const std::string& plugin)> known)
+		rt::MpmcQueue<ParameterChange>* changes, std::function<bool(const std::string& plugin)> known,
+		std::function<void(const plugin::PlaybackRequest&)> playback)
 		: m_shared(std::make_shared<Shared>(jobs, std::move(changed), std::move(retired), std::move(factory),
-			  std::move(remote), changes, std::move(known))),
+			  std::move(remote), changes, std::move(known), std::move(playback))),
 		  m_retirer([shared = m_shared] { retireWhenDue(*shared); })
 	{
 	}
@@ -723,7 +755,7 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				external = wanted.external, sampleRate, maxFrames]
+				external = wanted.external, externalInstrument = wanted.externalInstrument, sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
@@ -731,7 +763,7 @@ namespace gnubase::engine::plugins
 				{
 					const auto [factory, remote] = shared->factories();
 					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
-						shared->mode.load(), shared->changes, external.get()));
+						shared->mode.load(), shared->changes, external.get(), externalInstrument.get()));
 					instance->readNoteNames();
 				}
 				catch (const std::exception& error)
@@ -764,10 +796,11 @@ namespace gnubase::engine::plugins
 			if (instance &&
 				(instance->plugin != slot.plugin || instance->channels != want.channels ||
 					instance->instrument != want.instrument || instance->state != slot.state ||
-					!sameSetup(instance->external.get(), want.external.get())))
+					!sameSetup(instance->external.get(), want.external.get()) ||
+					!sameSetup(instance->externalInstrument.get(), want.externalInstrument.get())))
 			{
-				// Another plugin, the channel's format changed, another state, e.g. from another file, or an external
-				// effect that is connected in another way: a new instance.
+				// Another plugin, the channel's format changed, another state, e.g. from another file, or external
+				// hardware connected in another way: a new instance.
 				if (instance->clearEditor())
 					recordClosed(m_closedEditors, slot.id);
 				instance->action = Action::Destroy;
@@ -784,6 +817,7 @@ namespace gnubase::engine::plugins
 				instance->instrument = want.instrument;
 				instance->state = slot.state;
 				instance->external = want.external;
+				instance->externalInstrument = want.externalInstrument;
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
@@ -1528,6 +1562,22 @@ namespace gnubase::engine::plugins
 			promise->set_exception(std::current_exception());
 		}
 		return {generation, std::move(future)};
+	}
+
+	void SlotInstances::setMusicalContent(uint64_t slot, plugin::MusicalContent content)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		static_cast<void>(m_shared->jobs.run(
+			[shared = m_shared, instance = found->second, content = std::move(content)]
+			{
+				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
+				if (!processor || processor->failed())
+					return;
+				if (auto* access = plugin::extension<plugin::RandomAccess>(processor->plugin()); access != nullptr)
+					static_cast<void>(access->setMusicalContent(content));
+			}));
 	}
 
 	std::future<SlotInstances::EditorCapture> SlotInstances::captureEditor(uint64_t slot) const

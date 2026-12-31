@@ -1338,6 +1338,17 @@
 		border-color: #ffffff;
 		opacity: .6;
 	}
+	panner .panner-zone
+	{
+		background-color: #0d0d0d;
+		border-color: #ffffff;
+		border-radius: 2dp;
+	}
+	panner .panner-zone.active
+	{
+		background-color: #ffff00;
+		border-color: #ffff00;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
@@ -2126,6 +2137,93 @@
 	.modulators-message.error
 	{
 		color: #ff8c8c;
+	}
+	.room-panel-speaker
+	{
+		color: #c8c8c8;
+		background-color: #000000;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
+	{
+		color: #ff8c8c;
+	}
+	.midi-remote-info-line
+	{
+		background-color: #000000;
+		border-color: #ffffff;
+	}
+	.midi-controller-name, .midi-field-description, .midi-field-value
+	{
+		color: #ffffff;
+	}
+	.midi-field-label, .midi-overview-title, .midi-empty
+	{
+		color: #c8c8c8;
+	}
+	.midi-incoming svg.icon
+	{
+		image-color: #c8c8c8;
+	}
+	.midi-incoming.active svg.icon
+	{
+		image-color: #ffff00;
+	}
+	.midi-surface-canvas
+	{
+		background-color: #000000;
+	}
+	.midi-control
+	{
+		color: #c8c8c8;
+		background-color: #000000;
+		border-color: #ffffff;
+		border-radius: 2dp;
+	}
+	.midi-control.mapped
+	{
+		color: #ffffff;
+		background-color: #0d0d0d;
+	}
+	.midi-control .midi-control-function
+	{
+		color: #c8c8c8;
+	}
+	.midi-control .midi-control-place
+	{
+		color: #c8c8c8;
+	}
+	.midi-remote-panel.rectangles .midi-control
+	{
+		border-color: #ffb000;
+	}
+	.midi-control.touched
+	{
+		border-color: #ffff00;
+	}
+	.midi-control.hovered
+	{
+		border-color: #00ffff;
+	}
+	.midi-overview-item
+	{
+		color: #ffffff;
+		background-color: #000000;
+		border-color: #ffffff;
+		border-radius: 2dp;
+	}
+	.midi-overview-item.selected
+	{
+		background-color: #0d0d0d;
+		border-color: #ffff00;
+	}
+	.midi-overview-status
+	{
+		color: #c8c8c8;
+	}
+	.midi-overview-status.connected
+	{
+		color: #40ff80;
 	}
 	.ds-display, .sa-graph
 	{

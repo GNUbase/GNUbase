@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/audioengine.h"
 
+#include "engine/audio/hrtf.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -36,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -57,6 +59,7 @@ namespace gnubase::engine
 		constexpr auto g_startWait = std::chrono::seconds(2); // for the streams before playback starts or locates
 		constexpr const char* g_gaveUpReading = "the render gave up waiting for audio files to be read: ";
 		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
+		constexpr auto g_finishWait = std::chrono::seconds(10);  // recording.finish, for the takes
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
@@ -342,6 +345,7 @@ namespace gnubase::engine
 		m_deviceRunning = false;
 		stopPrefetching();
 		abortMeasurement();
+		abortHardware();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
 		stopCueing();
@@ -487,16 +491,22 @@ namespace gnubase::engine
 						if (m_playsAutomation() && free("automation.syncValues"))
 							m_engine->post("automation.syncValues");
 					}
-					// The Mackie Control devices' displays follow the cursor (#194), as often.
+					// The Mackie Control devices' displays follow the cursor (#194), as often. At most one refresh
+					// waits on the command thread (#3243): one run brings the display up to date, and winding goes by
+					// the time that has passed, so what runs left out loses nothing. The position shown is noted
+					// only when the command is posted, so that the last position still shows after the cursor stops.
 					if (const midi::RemoteDisplay display = m_remoteDisplay.load(std::memory_order_relaxed);
 						m_engine != nullptr && display != midi::RemoteDisplay::Off)
 						if (const auto now = std::chrono::steady_clock::now(); now - displayTaken >= g_valuesInterval)
 						{
 							displayTaken = now;
 							const time::Samples position = m_transport.position();
-							if (display == midi::RemoteDisplay::Always || position != displayed)
+							if ((display == midi::RemoteDisplay::Always || position != displayed) &&
+								free("mackieControl.refresh"))
+							{
 								m_engine->post("mackieControl.refresh");
-							displayed = position;
+								displayed = position;
+							}
 						}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
@@ -668,6 +678,12 @@ namespace gnubase::engine
 		m_link.restartClock();
 		applyPrefetch(true);
 		startCueing();
+		const auto runs = [this](bool running)
+		{
+			const std::scoped_lock lock(m_hardwareAccess.mutex);
+			m_hardwareAccess.running = running;
+		};
+		runs(true); // before the first block
 		try
 		{
 			m_device->start(*this);
@@ -675,6 +691,7 @@ namespace gnubase::engine
 		}
 		catch (...)
 		{
+			runs(false);
 			stopCueing(); // a later start would start a second cue thread
 			m_prefetchThreads.reset();
 			throw;
@@ -1090,15 +1107,23 @@ namespace gnubase::engine
 		for (auto& entry : m_instruments)
 			if (entry.second.player)
 				entry.second.player->takePlayed(); // likewise for the samples notes played before this render
+		// External hardware plays from here on, as nothing but the disk streams is waited for now.
+		const std::unique_ptr<AudioEngine, void (*)(AudioEngine*)> connection(m_hardware ? this : nullptr,
+			[](AudioEngine* renderer) { renderer->m_hardwareEngine->disconnectHardware(*renderer->m_hardware); });
+		if (m_hardware)
+			m_hardwareEngine->connectHardware(m_hardware, *m_renderJob);
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
+			// With external hardware as far ahead as in real time, so that no block waits for many files to open.
+			const auto window =
+				m_hardware ? static_cast<time::Samples>(g_cueSeconds * format.sampleRate) : time::Samples{block};
 			m_sync.poll(); // as the cue thread does while the device runs: announce a lock or a frame rate change
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
 			if (prefetches && countInStart < 0 && m_transport.rolling())
 				cue(m_transport.position(), true, static_cast<time::Samples>(g_cueSeconds * format.sampleRate), false);
 			else
-				cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
+				cue(countInStart >= 0 ? countInStart : m_transport.position(), false, window, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
 			const auto [chaseTarget, chaseSequence] = m_sync.chase().target();
@@ -1107,13 +1132,23 @@ namespace gnubase::engine
 			m_audition.cue(block, false);
 			waitForStreams(m_playback);
 			waitForStreams(m_audition);
+			// The block takes the voices of that cue only while no prefetch thread is at work. A device plays on with
+			// the old ones, as the cue looks seconds ahead, but these blocks may come faster than a stalled thread gets
+			// on.
+			while (prefetches && m_playback.stale() && !m_prefetch->pause())
+				std::this_thread::sleep_for(std::chrono::microseconds(50));
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
 			if (!m_recorder.waitForChunks(g_offlineWait))
 				logging::warning("The render didn't wait any longer for the recorder: input to record may be lost");
+			if (m_hardware)
+				m_hardware->begin(block, *m_renderJob);
+			else
+				waitForHardware(block);
 			if (m_dummy != nullptr)
 			{
+				const std::scoped_lock lock(m_hardwareAccess.mutex); // render jobs connect between the blocks
 				m_dummy->render(*this, block);
 			}
 			else
@@ -1124,6 +1159,11 @@ namespace gnubase::engine
 				process({buffers.data(), buffers.data() + format.inputChannels, block, position, hostTime(), midiIn,
 					midiOut});
 				position += block;
+			}
+			if (m_hardware)
+			{
+				m_midi.flush(); // so that the block's MIDI is there before its audio
+				m_hardware->end(block);
 			}
 			done += block;
 			postAuditionEnd(); // runs when the render is done
@@ -1194,9 +1234,10 @@ namespace gnubase::engine
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
+				m_settings.value("audio.externalInstruments") != m_externalInstruments ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
-				(prefetching && !hadPrefetch) ||
+				(prefetching != hadPrefetch) ||
 				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
 				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
@@ -1528,11 +1569,13 @@ namespace gnubase::engine
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)
 	{
+		m_graphBuilds.fetch_add(1, std::memory_order_relaxed);
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
 		m_deviceOutputs = deviceOutputs();
 		m_externalEffects = m_settings.value("audio.externalEffects");
+		m_externalInstruments = m_settings.value("audio.externalInstruments");
 		m_externalRoundTrip = deviceRoundTrip();
 		m_mutePreSends = m_settings.get(settings::g_audioMutePreSends);
 		m_meterPosition = meterPosition();
@@ -1542,6 +1585,13 @@ namespace gnubase::engine
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
 		const std::set<ObjectId> queued = queuedChains();
+		// Instrument tracks run ahead too: with prefetching on, their source node is kept apart from the fader so
+		// that the instrument and its pre-fader inserts can be processed ahead of the device (#3209).
+		std::set<ObjectId> sources = queued;
+		if (prefetchLevel().has_value())
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.type == TrackType::Instrument)
+					sources.insert(channel.id);
 		// Channels that stopped listening stay on the listen bus until their listen node glided them out.
 		std::vector<ObjectId> fading;
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1557,7 +1607,7 @@ namespace gnubase::engine
 			fadingSends.push_back(send.node);
 		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
 		const bool listenPreFader = m_controlRoom.listenPreFader();
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, queued);
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, sources);
 		if (!going.empty())
 			try
 			{
@@ -1566,7 +1616,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading, {}, listenPreFader, queued);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader, sources);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1648,8 +1698,8 @@ namespace gnubase::engine
 		attachSlots(snapshot, desc);
 		std::vector<ExternalEffect*> external = externalSlots(desc); // before attachStrips wraps the slots
 		attachMidi(snapshot, desc, generation);
+		std::vector<ExternalInstrument*> externalInstruments = externalInstrumentSlots();
 		attachStrips(snapshot, desc, going);
-		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -1706,12 +1756,17 @@ namespace gnubase::engine
 				hardware[b].push_back(std::move(link));
 			}
 		}
+		attachPrefetch(snapshot, desc, queued);
 
 		// The graph this one replaces keeps playing until the swap; the new one takes over its delay lines (#2510).
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		for (const graph::PrefetchChainDesc& chain : desc.chains)
+			if (chain.ahead)
+				program->aheadChannels.insert(chain.channel);
 		program->externalSlots = std::move(external);
+		program->externalInstruments = std::move(externalInstruments);
 		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
 		program->signatures = snapshot.signatures;
@@ -1789,10 +1844,6 @@ namespace gnubase::engine
 			const int player = pads && found->padPlayer >= 0 ? found->padPlayer : snapshot.chordPadKeys.selected;
 			for (size_t i = 0; i < program->padThru.size(); ++i)
 				program->padThru.at(i).push_back(static_cast<uint8_t>(pads && static_cast<int>(i) == player));
-			const auto transformer = m_inputTransformers.find(channel);
-			program->inputTransformers.push_back(
-				{transformer != m_inputTransformers.end() ? transformer->second : nullptr,
-					found != snapshot.channels.end() ? found->inputTransformer : std::vector<midi::LogicalRules>()});
 			Program::ControllerInput controllerInput;
 			if (found != snapshot.channels.end())
 			{
@@ -1801,6 +1852,22 @@ namespace gnubase::engine
 				controllerInput.latencyCompensation = found->latencyCompensation;
 			}
 			program->controllerInput.push_back(controllerInput);
+		}
+		// What the audio thread may read after the graph: tracks that run ahead have their sequencers and instruments
+		// on the prefetch threads, and never record input; their played events come with the audio for midi.capture.
+		for (const auto& entry : program->sequencers)
+			if (program->aheadChannels.count(entry.first) == 0)
+				program->recordingSequencers.push_back(entry);
+		for (const auto& [channel, instrument] : program->instruments)
+		{
+			const graph::EventBuffer* played = &instrument->played();
+			for (const graph::PrefetchChainDesc& chain : desc.chains)
+				if (chain.channel == channel && chain.instrumentPlayed != nullptr)
+				{
+					played = chain.instrumentPlayed.get();
+					break;
+				}
+			program->capturedInstruments.emplace_back(channel, played);
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
@@ -1919,6 +1986,20 @@ namespace gnubase::engine
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
 	{
+		if (channel.type == TrackType::Instrument)
+		{
+			const std::optional<std::string> name = externalInstrumentName(channel.instrument);
+			if (!name)
+				return {};
+			const auto instrument = m_externalInstruments.find(*name);
+			if (instrument == m_externalInstruments.end())
+				return {};
+			const std::string port = instrument->value("midiDevice", std::string());
+			if (port.empty())
+				return {};
+			const auto output = m_deviceOutputs.find(port);
+			return output == m_deviceOutputs.end() ? std::string() : output->second;
+		}
 		const auto device = m_deviceOutputs.find(channel.device);
 		if (!channel.midiOutputPort.empty() || channel.type != TrackType::Midi ||
 			channel.output.kind != RenderTarget::Kind::None || device == m_deviceOutputs.end())
@@ -1976,7 +2057,8 @@ namespace gnubase::engine
 		};
 		for (const RenderChannel& channel : snapshot.channels)
 		{
-			const int node = program.graph.find(channel.id);
+			const int sourceNodeIndex = sourceNode(channel.id);
+			const int node = sourceNodeIndex >= 0 ? sourceNodeIndex : program.graph.find(channel.id);
 			const std::string own = midiOutputPort(channel);
 			attach(channel.id, node, own, nullptr, {});
 			if (const auto sounds = m_soundPorts.find(channel.id); sounds != m_soundPorts.end())
@@ -2061,7 +2143,32 @@ namespace gnubase::engine
 			});
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+		announceSideChainInputs(context);
 		announceProblems(context);
+	}
+
+	void AudioEngine::announceSideChainInputs(CommandContext* context)
+	{
+		std::map<ObjectId, std::vector<std::string>> inputs;
+		const auto add = [&](ObjectId slot)
+		{
+			const std::vector<plugin::AudioPortInfo> ports = slotSideChainInputs(slot);
+			if (ports.size() > 1)
+				for (const plugin::AudioPortInfo& port : ports)
+					inputs[slot].push_back(port.name);
+		};
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		forEachSlot(snapshot, [&](ObjectId /*owner*/, const RenderSlot& slot) { add(slot.id); });
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.instrumentSlot)
+				add(channel.instrumentSlot->id);
+		if (inputs == m_sideChainInputs)
+			return;
+		m_sideChainInputs = std::move(inputs);
+		if (context != nullptr)
+			context->emit("plugin.sideChainInputsChanged", Json::object());
+		else if (m_engine != nullptr)
+			m_engine->broadcast("plugin.sideChainInputsChanged", Json::object());
 	}
 
 	Json AudioEngine::pluginProblems()
@@ -2081,6 +2188,8 @@ namespace gnubase::engine
 				std::string reason = "failed";
 				if (externalEffectName(slot.plugin))
 					reason = "externalEffect";
+				else if (externalInstrumentName(slot.plugin))
+					reason = "externalInstrument";
 				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
 					reason = "safeMode";
 				else if (problem.unknown || status == "unavailable")
@@ -2255,7 +2364,9 @@ namespace gnubase::engine
 		if (m_slots)
 			return m_slots->captureEditor(slot);
 		std::promise<plugins::SlotInstances::EditorCapture> promise;
-		promise.set_value({{}, "the audio engine is not ready"});
+		plugins::SlotInstances::EditorCapture failed;
+		failed.error = "the audio engine is not ready";
+		promise.set_value(std::move(failed));
 		return promise.get_future();
 	}
 
@@ -2388,7 +2499,8 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			if (channel.instrumentSlot)
-				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true});
+				wanted.push_back({&*channel.instrumentSlot, static_cast<uint32_t>(channelCount(channel.format)), true,
+					nullptr, externalInstrumentSetup(channel.instrumentSlot->plugin)});
 			const ChannelFormat output = channelOutputFormat(channel);
 			for (const RenderSlot& slot : channel.slots)
 			{
@@ -2449,8 +2561,11 @@ namespace gnubase::engine
 					!m_slots->refusedLowLatency(node.object);
 				// A plugin already in its low-latency mode keeps playing even if that still reports more than the
 				// threshold: the decision below answers Keep for it, so the graph doesn't drop it for good.
-				switch (constrainDecision(
-					slot->latency(), m_constrainThreshold, hasLowLatency, m_slots->lowLatency(node.object)))
+				// A render through external hardware buffers more than the live engine does: that doesn't count.
+				const uint32_t buffered =
+					m_hardware && externalEffectName(slot->plugin().descriptor().id) ? m_hardware->buffered() : 0;
+				switch (constrainDecision(slot->latency() - std::min(slot->latency(), buffered), m_constrainThreshold,
+					hasLowLatency, m_slots->lowLatency(node.object)))
 				{
 				case Constrained::Keep:
 					// One that refused to leave the mode is wanted in it again, so the next release asks it again.
@@ -2629,14 +2744,20 @@ namespace gnubase::engine
 				if (sequence->layerSource)
 					sequence->liveSources.push_back({sequence->layerSource->liveControls(), false});
 			}
-			sequencer->setSequence(std::move(sequence), m_blocks);
-			sequencer->setChase(m_chase);
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
+			// The sequencer runs it on the input it takes from its queue, on whichever thread processes its chain.
 			if (const auto old = m_inputTransformers.find(channel.id); old != m_inputTransformers.end())
 				transformers[channel.id] = old->second;
 			else if (!channel.inputTransformer.empty())
 				transformers[channel.id] =
 					std::make_shared<processors::InputTransformerProcessor>(sequencer->input().capacity());
+			if (const auto found = transformers.find(channel.id); found != transformers.end())
+			{
+				sequence->inputTransformer = found->second;
+				sequence->inputTransformerRules = channel.inputTransformer;
+			}
+			sequencer->setSequence(std::move(sequence), m_blocks);
+			sequencer->setChase(m_chase);
 
 			std::shared_ptr<graph::Processor> processor = sequencer;
 			if (channel.type == TrackType::Instrument)
@@ -2731,6 +2852,7 @@ namespace gnubase::engine
 					sampler->setModulationValues(channel.instrumentParameters, tempo);
 				}
 				instrument.sources = from;
+				instrument.channel->playsToPort(!midiOutputPort(channel).empty());
 				processor = instrument.channel;
 				// Its drum sounds on an output of their own leave for it before its instrument gets them.
 				if (const auto sounds = soundEvents.find(channel.id); sounds != soundEvents.end())
@@ -3045,23 +3167,30 @@ namespace gnubase::engine
 				continue;
 			for (size_t number = 0; number < g_maxSends; ++number)
 			{
-				ObjectId destination = 0; // where the send goes now
+				std::pair<ObjectId, uint32_t> destination{0, 0}; // where the send goes now, with its side-chain input
 				for (const RenderSend& send : channel.sends)
 					if (static_cast<size_t>(send.number) == number)
-						destination = sendDestination(snapshot, send);
+						destination = {sendDestination(snapshot, send), send.sideChainInput};
 				const auto& gains = state->second->sends[number];
 				std::vector<GoingSend> sends;
 				for (size_t slot = 0; slot < gains.size(); ++slot)
 				{
 					const auto to = indices.find(gains[slot].destination);
-					if (to != indices.end() && gains[slot].destination != destination &&
+					if (to != indices.end() &&
+						std::pair{gains[slot].destination, gains[slot].sideChainInput} != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
+					{
+						const ChannelFormat target = to->second.bus >= 0
+							? snapshot.busses[static_cast<size_t>(to->second.bus)].format
+							: snapshot.channels[static_cast<size_t>(to->second.channel)].format;
 						sends.push_back(
 							{{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
-								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain},
+								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain,
+								 sendPannerFor(channel.format, target), gains[slot].sideChainInput},
 								number, slot});
+					}
 				}
-				if (sends.size() == gains.size() && destination != 0)
+				if (sends.size() == gains.size() && destination.first != 0)
 				{
 					const auto load = [&gains](const GoingSend& send)
 					{ return gains[send.slot].gain.load(std::memory_order_relaxed); };
@@ -3233,8 +3362,30 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
+			std::shared_ptr<const BinauralFilters> binaural;
+			std::shared_ptr<BinauralState> binauralState;
+			if (channel.panner == Panner::Decoder && channel.panned == ChannelFormat::Stereo)
+			{
+				binaural = binauralFilters(ambisonicsOrder(channel.format), snapshot.sampleRate);
+				if (binaural)
+				{
+					const size_t needed = binaural->components * binaural->taps * 2;
+					if (!state->binauralState || state->binauralState->components != binaural->components ||
+						state->binauralState->taps != binaural->taps || state->binauralState->delay.size() != needed)
+					{
+						state->binauralState = std::make_shared<BinauralState>();
+						state->binauralState->components = binaural->components;
+						state->binauralState->taps = binaural->taps;
+						state->binauralState->delay.assign(needed, 0.0f);
+					}
+					binauralState = state->binauralState;
+				}
+			}
+			if (!binauralState)
+				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
-				channel.panned, decodeGains, &m_headTracking, channel.sections.speakers};
+				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
+				channel.objectMode};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3338,7 +3489,8 @@ namespace gnubase::engine
 					if (gate.kind == graph::NodeKind::DirectRoute && gate.object == channel.id)
 						gate.processor = std::make_shared<DirectRouteSwitch>(controls(), gate.identity);
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
-									 bool on = false, const RenderSend* settings = nullptr)
+									 bool on = false, const RenderSend* settings = nullptr,
+									 ChannelFormat target = ChannelFormat::None)
 			{
 				if (!tap)
 				{
@@ -3349,7 +3501,7 @@ namespace gnubase::engine
 					post = fader->tapPostFader(channelCount(channel.format));
 				if (!positions)
 				{
-					positions = std::make_shared<PreFaderTap>(3);
+					positions = std::make_shared<PreFaderTap>(static_cast<int>(g_pannerPositionChannels));
 					fader->tapSendPans(positions);
 				}
 				controls();
@@ -3363,36 +3515,47 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}},
+						saved.linkPan && channel.panBypass, snapshot.panLaw,
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
 			// A send keeps the gain slot that has its destination. A new destination takes the other slot, which
 			// isn't gliding out, and the send glides into it from silence once the channel played.
-			std::array<std::array<std::pair<ObjectId, bool>, 2>, g_maxSends> next{}; // each slot's destination, pre
+			struct NextSend
+			{
+				ObjectId destination = 0;
+				uint32_t sideChainInput = 0;
+				bool preFader = false;
+			};
+			std::array<std::array<NextSend, 2>, g_maxSends> next{}; // each slot's
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
 				{
 					const ChannelState::SendGain& gain = state->sends[send.number][send.slot];
-					next[send.number][send.slot] = {gain.destination, gain.preFader};
+					next[send.number][send.slot] = {gain.destination, gain.sideChainInput, gain.preFader};
 				}
 			const bool sameProject = state->sendsProject == snapshot.opened;
 			for (const RenderSend& send : channel.sends)
 			{
 				const auto number = static_cast<size_t>(send.number);
 				const ObjectId destination = sendDestination(snapshot, send);
-				size_t slot = next[number][0].first != 0 ? 1 : 0;
+				size_t slot = next[number][0].destination != 0 ? 1 : 0;
 				bool fromSilence = state->played.load(std::memory_order_relaxed);
 				for (size_t candidate = 0; candidate < 2; ++candidate)
-					if (sameProject && state->sends[number][candidate].destination == destination)
+					if (sameProject && state->sends[number][candidate].destination == destination &&
+						state->sends[number][candidate].sideChainInput == send.sideChainInput)
 					{
 						slot = candidate;
 						fromSilence = false;
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send);
-				next[number][slot] = {destination, send.preFader};
+				const ChannelFormat target = send.bus >= 0
+					? snapshot.busses[static_cast<size_t>(send.bus)].format
+					: snapshot.channels[static_cast<size_t>(send.destination)].format;
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send, target);
+				next[number][slot] = {destination, send.sideChainInput, send.preFader};
 			}
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
@@ -3400,8 +3563,8 @@ namespace gnubase::engine
 					const ChannelFormat target = send.node.bus >= 0
 						? snapshot.busses[static_cast<size_t>(send.node.bus)].format
 						: snapshot.channels[static_cast<size_t>(send.node.destination)].format;
-					state->sendPanners[send.number][send.slot].settings.panner = sendPannerFor(channel.format, target);
-					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+					state->sendPanners[send.number][send.slot].settings.panner = send.node.panner;
+					addSend(send.number, send.slot, 0.0f, send.node.preFader, false, false, nullptr, target);
 				}
 			for (const RenderCueSend& cue : channel.cueSends)
 			{
@@ -3416,8 +3579,10 @@ namespace gnubase::engine
 					++sendNode;
 				if (sendNode >= desc.nodes.size())
 					break;
+				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
-					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan);
+					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
+					cue.panner == Panner::Surround ? target : ChannelFormat::None);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
@@ -3501,8 +3666,12 @@ namespace gnubase::engine
 			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
-					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
-						next[number][slot];
+				{
+					ChannelState::SendGain& gain = state->sends[number][slot];
+					gain.destination = next[number][slot].destination;
+					gain.sideChainInput = next[number][slot].sideChainInput;
+					gain.preFader = next[number][slot].preFader;
+				}
 			state->sendsProject = snapshot.opened;
 		}
 		// The input and output busses' faders and meters (reference manual pp. 440, 468), with the VCA faders'
@@ -3541,7 +3710,7 @@ namespace gnubase::engine
 				// turn it on.
 				const RenderBus none;
 				const RenderBus& renderBus = bus != snapshot.busses.end() ? *bus : none;
-				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus);
+				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus, snapshot.maxVolume);
 				if (kept != m_channelStates.end())
 					for (PlayedLane& lane : automation->lanes)
 						for (const PlayedLane& old : state->automation.latest().lanes)
@@ -3563,7 +3732,7 @@ namespace gnubase::engine
 				const auto source = busSources.find(node.object);
 				if (source == busSources.end())
 				{
-					node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
+					node.processor = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition);
 					continue;
 				}
 				// Plugin slots (#2911), as on a channel: the source node plays the automation, the slot nodes give
@@ -3579,10 +3748,9 @@ namespace gnubase::engine
 						slot.processor =
 							std::make_shared<SlotStrip>(state, slot.processor, static_cast<uint8_t>(index));
 				}
-				source->second->processor = std::make_shared<BusStrip>(state, renderBus.volume, false, m_meterPosition,
-					StripPart::Source, std::move(plugins), std::move(slotIds));
-				const auto strip =
-					std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition, StripPart::Fader);
+				source->second->processor = std::make_shared<BusStrip>(
+					state, false, m_meterPosition, StripPart::Source, std::move(plugins), std::move(slotIds));
+				const auto strip = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition, StripPart::Fader);
 				const auto fader = busFaders.find(node.object);
 				(fader != busFaders.end() ? *fader->second : node).processor = strip;
 				// The meter shows the bus's output, after the post-fader slots too.
@@ -3906,13 +4074,16 @@ namespace gnubase::engine
 		return result;
 	}
 
-	void AudioEngine::sendToPorts(
-		const Program& program, const graph::TransportBlock& transport, HostTime portTime, double sampleRate) noexcept
+	void AudioEngine::sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+		double sampleRate, const HardwareRender* hardware) noexcept
 	{
+		const auto taken = [hardware](int slot) noexcept { return hardware != nullptr && hardware->plays(slot); };
 		const auto eventsOf = [&program](const PortOutput& port) noexcept -> const graph::EventBuffer&
 		{ return port.sounds ? port.sounds->events : program.graph.eventsOut(port.node); };
 		for (const PortControls& port : program.portControls)
 		{
+			if (taken(port.slot))
+				continue;
 			if (port.mpe->takeSetup())
 			{
 				MidiPorts::HeldNotes none; // the resets are no notes
@@ -3956,7 +4127,7 @@ namespace gnubase::engine
 		// The ports with an MPE zone get all that plays to them at once, as its notes share the zone's channels.
 		for (const PortControls& port : program.portControls)
 		{
-			if (!port.mpe->on())
+			if (!port.mpe->on() || taken(port.slot))
 				continue;
 			std::vector<midi::MpeOutput::Source>& sources = *port.mpeSources;
 			sources.clear(); // room for them all is reserved
@@ -3976,7 +4147,7 @@ namespace gnubase::engine
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
 			const PortOutput& output = program.midiOutputs[i];
-			if (output.mpe->on())
+			if (output.mpe->on() || taken(output.slot))
 				continue;
 			const graph::EventBuffer* events = &eventsOf(output);
 			for (const PortControls& port : program.portControls)
@@ -4006,9 +4177,13 @@ namespace gnubase::engine
 		if (m_programTaken) // a test's (renderAcrossNextGraph)
 			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
-		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
-		const HostTime portTime = block.time +
+		// MIDI output goes out one output latency ahead, to sound with the audio of its frames. The one of a render
+		// through external hardware leaves with the live device's blocks, which add it then.
+		const auto ahead =
 			static_cast<HostTime>(std::llround(m_outputLatency.load(std::memory_order_relaxed) * 1e9 / deviceRate));
+		const HostTime portTime = m_hardware ? m_hardware->timeOf(block.position) : block.time + ahead;
+		// A render has the external hardware: the project's is silent meanwhile.
+		HardwareRender* const hardware = m_hardwareAccess.render.load(std::memory_order_acquire);
 		if (program.generation != m_running)
 		{
 			m_running = program.generation;
@@ -4084,9 +4259,15 @@ namespace gnubase::engine
 		if (reset || stopped)
 		{
 			if (stopped)
-				m_midi.queueReset(portTime);
+				m_midi.queueReset(portTime, hardware != nullptr ? &hardware->midiSlots() : nullptr);
+			// Chains apply the reset when they restart in the device's block and are claimed, as a prefetch thread
+			// may take the flags here on a block that is thrown away (#3209).
+			program.graph.requestMidiReset();
 			for (const auto& entry : program.sequencers)
-				(*entry.second).reset();
+				if (program.aheadChannels.count(entry.first) != 0)
+					entry.second->requestReset(); // the prefetch thread resets it in its next block
+				else
+					(*entry.second).reset();
 			for (const auto& entry : program.instruments)
 				(*entry.second).reset();
 			for (const auto& tap : program.midiSendTaps)
@@ -4112,10 +4293,23 @@ namespace gnubase::engine
 				port.mpe->midiReset();
 			}
 		}
+		if (hardware != nullptr && !hardware->started())
+		{
+			hardware->resetMidi(m_midi, portTime);
+			for (const PortOutput& port : program.midiOutputs)
+				if (hardware->plays(port.slot))
+					m_midi.release(port.slot, *port.held, {}, portTime);
+			for (const PortControls& port : program.portControls)
+				if (hardware->plays(port.slot))
+				{
+					port.reset->clear();
+					port.mpe->midiReset();
+				}
+		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
-		m_tap.deliver(block.position, block.frames, program.sequencers);
-		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru);
+		m_tap.deliver(block.position, block.frames, transport.position, program.sequencers);
+		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru, transport.position);
 		// Snap Playback to Musical Grid: the pads' note-ons wait for the next grid position while playing (#1089).
 		const int64_t snap = program.chordPadKeys.snapTicks;
 		// The pattern player mode plays the pattern at the tempo where the transport is (#1089).
@@ -4137,16 +4331,19 @@ namespace gnubase::engine
 				});
 			m_padPattern.at(player).process(
 				m_padOutput.at(player), program.chordPadKeys.pattern, block.frames, ticksPerFrame);
-			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player));
+			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player), transport.position);
 		}
-		for (size_t i = 0; i < program.sequencers.size() && i < program.inputTransformers.size(); ++i)
-			if (const InputTransform& transform = program.inputTransformers[i]; transform.processor)
-				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
 		transport.generation = program.generation;
+		const float* const* const returns = m_hardware ? m_hardware->inputs() : block.inputs;
+		int returnPorts = m_hardware ? static_cast<int>(m_hardware->setup().inputPorts.size()) : format.inputChannels;
+		if (hardware != nullptr)
+			returnPorts = 0;
 		for (ExternalEffect* effect : program.externalSlots)
-			effect->setInputs(block.inputs, format.inputChannels);
+			effect->setInputs(returns, returnPorts);
+		for (ExternalInstrument* instrument : program.externalInstruments)
+			instrument->setInputs(returns, returnPorts);
 		m_prefetch->begin(program.graph, transport, block.frames, program.sampleRate);
 		program.graph.process(block.frames, transport, m_workers.get());
 		// Where external sync or Ableton Link may move playback, nothing runs ahead.
@@ -4154,7 +4351,7 @@ namespace gnubase::engine
 		m_prefetch->end(program.graph, block.frames, transport, m_transport.positionNow(),
 			followed ? 0 : m_transport.steadyFrames(arranger), renew || !news);
 		captureControllerAutomation(block, program, transport);
-		sendToPorts(program, transport, portTime, format.sampleRate);
+		sendToPorts(program, transport, portTime, format.sampleRate, hardware);
 		m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate, program.startTime,
 			m_midi, portTime, format.sampleRate);
 		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
@@ -4168,13 +4365,16 @@ namespace gnubase::engine
 		}
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
-		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
+		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.recordingSequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
 			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
-		m_tap.capture(block.position, program.instruments);
+		m_tap.capture(block.position, program.capturedInstruments);
 		m_playback.endBlock(m_prefetch->attached());
 		output(block, program);
-		processExternalSends(block, program);
+		if (hardware != nullptr)
+			processHardware(*hardware, block, portTime);
+		else
+			processExternalSends(block, program);
 		outputMonitoring(block, program);
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
@@ -4382,7 +4582,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
 		{
 			const Program::ControllerInput& target = program.controllerInput[i];
-			if (target.track == 0 || target.controllers.none())
+			if (target.track == 0 || target.controllers.none() ||
+				program.aheadChannels.count(program.sequencers[i].first) != 0)
 				continue;
 			for (const graph::ProcessEvent& event : program.sequencers[i].second->input())
 			{
@@ -4456,6 +4657,10 @@ namespace gnubase::engine
 		if (m_device && m_device->workgroup() != nullptr)
 			m_workers.reset(); // the workers are in the device's workgroup, which ends with it
 		m_device.reset();
+		{
+			const std::scoped_lock lock(m_hardwareAccess.mutex);
+			++m_hardwareAccess.device;
+		}
 		clearPerformance(); // the old device's numbers would stay up until the new one processes a block
 		m_dummy = nullptr;
 		m_inputPorts.clear();
@@ -4471,6 +4676,8 @@ namespace gnubase::engine
 		m_recorder.prepare(0, 0); // ends a recording
 		m_capturedInput.clear();
 		m_tap.clear(); // the next device starts at position 0
+		for (auto& entry : m_sequencers)
+			entry.second->discardQueued();
 		m_lost.reset();
 		m_waitingForDevice = false;
 	}
@@ -4687,9 +4894,7 @@ namespace gnubase::engine
 		m_silenceReason = m_device->silenceReason();
 		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
-		m_played =
-			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
-		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
+		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
@@ -4980,13 +5185,18 @@ namespace gnubase::engine
 		const bool silence = silenceReason != m_silenceReason;
 		m_silenceReason = std::move(silenceReason);
 		// The audio thread takes it at its next block, for the MIDI output.
-		m_inputLatency.store(m_device->latency().input, std::memory_order_relaxed);
+		const uint32_t inputLatency = m_device->latency().input;
+		const bool inputChanged = inputLatency != m_inputLatency.exchange(inputLatency, std::memory_order_relaxed);
 		const uint32_t outputLatency = m_device->latency().output;
 		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
+		if (inputChanged || outputChanged)
+			failHardware("the audio device's latency changed");
 		m_midiLatency.store(
 			std::clamp<int64_t>(static_cast<int64_t>(outputLatency) + m_recordLatency, 0, g_maxRecordOffset),
 			std::memory_order_relaxed);
-		if (m_programs && !m_programs->latest().externalSlots.empty() && deviceRoundTrip() != m_externalRoundTrip)
+		if (m_programs &&
+			(!m_programs->latest().externalSlots.empty() || !m_programs->latest().externalInstruments.empty()) &&
+			deviceRoundTrip() != m_externalRoundTrip)
 			rebuild();
 		const int64_t offset = recordOffset();
 		if (offset == m_recordOffset.load(std::memory_order_relaxed))
@@ -5732,12 +5942,15 @@ namespace gnubase::engine
 				"its name "
 				"while it was open, the reason it can't be opened and whether it ran and restarts), while the engine "
 				"waits for it to return (see audio.reset); otherwise null. While a device is lost, device is the "
-				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how audio "
-				"tracks' inserts are processed ahead of the device: level (the user setting audio.prefetch), latency "
-				"(how many frames ahead that is, 0 with off, and so how much later changes of these tracks are "
-				"heard), latencies (that of each level on this device), channels (on how many channels inserts may "
-				"run ahead now) and dropouts (the blocks of a channel that played silence because processing it "
-				"ahead took too long).",
+				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how "
+				"tracks', "
+				"groups', effect channels' and busses' strips are processed ahead of the device: level (the user "
+				"setting "
+				"audio.prefetch), latency (how many frames ahead that is, 0 with off, and so how much later changes of "
+				"these strips are heard), latencies (that of each level on this device), channels (on how many "
+				"channels "
+				"and busses strips may run ahead now) and dropouts (the blocks of a chain that played silence because "
+				"processing it ahead took too long).",
 				noParameters(), statusSchema(), true},
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(
@@ -5827,11 +6040,11 @@ namespace gnubase::engine
 				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
-				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
-				"then "
-				"gets carries the generation of the slot's plugin instance it came from. Left out of "
-				"engine.commandLog.",
+				"plugin.changed for the slots whose plugin's status changed, plugin.sideChainInputsChanged when the "
+				"loaded plugins with several side-chain inputs or their names changed, and plugin.problemsChanged when "
+				"other plugins couldn't be loaded than before or all plugins have been tried. Each list "
+				"plugin.parameters then gets carries the generation of the slot's plugin instance it came from. "
+				"Left out of engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
@@ -6184,6 +6397,7 @@ namespace gnubase::engine
 			});
 		registerAnalysisCommands(engine);
 		registerMixdownCommands(engine);
+		registerVideoExportCommands(engine);
 		registerAdmCommands(engine);
 		registerMeterCommands(engine);
 		registerTransportCommands(engine);
@@ -6196,6 +6410,7 @@ namespace gnubase::engine
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
 		registerExternalEffectCommands(engine);
+		registerExternalInstrumentCommands(engine);
 	}
 
 	void AudioEngine::sent(bool accepted)
@@ -6545,6 +6760,27 @@ namespace gnubase::engine
 			restartCountIn();
 	}
 
+	void AudioEngine::prepareRecorder()
+	{
+		m_played =
+			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
+		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
+	}
+
+	bool AudioEngine::finishRecording()
+	{
+		const auto deadline = std::chrono::steady_clock::now() + g_finishWait;
+		while (m_device && m_device->running() && m_recorder.busy())
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (m_device && m_recorder.busy())
+			prepareRecorder(); // it stands, so no more input comes: the recording ends with what did
+		return true;
+	}
+
 	Json AudioEngine::recordingState() const
 	{
 		Json state = m_recorder.state();
@@ -6806,7 +7042,7 @@ namespace gnubase::engine
 			"the device runs at " + std::to_string(std::lround(m_device->format().sampleRate)) +
 				" Hz, not at the project's sample rate of " + std::to_string(std::lround(snapshot.sampleRate)) +
 				" Hz; set the device to the project's sample rate");
-		requireNoExternalEffects(snapshot, project, {bus->id}, "output");
+		requireHardware(snapshot, project, {bus->id}, "output", true);
 		const audio::DeviceFormat& format = m_device->format();
 		PreviewAudio preview;
 		preview.sampleRate = snapshot.sampleRate;
@@ -7308,8 +7544,10 @@ namespace gnubase::engine
 			"last located to. While lockRecord is on (see transport.set), a recording stops only with confirmed: the "
 			"user confirmed it. A recording's takes come into the project later, not with this command: once the "
 			"input still on its way has come in and the files are closed, the engine runs recording.add, which "
-			"announces recording.added; a file that can't be created or written is announced with recording.failed. "
-			"Wait for recording.added before project.save, or the project is saved without the takes; it follows "
+			"announces recording.added; a file that can't be created or written is announced with recording.failed, "
+			"and input that was lost as the disk didn't keep up with recording.inputLost (see recording.get). "
+			"Wait for recording.added before project.save, or send recording.finish instead of this command, or the "
+			"project is saved without the takes; recording.added follows "
 			"unless no file could be written, which only recording.failed reports. project.load, project.new, "
 			"project.revert or project.close before it drop them with recording.failed, and their files stay in the "
 			"old project's media folder.",
@@ -7318,6 +7556,30 @@ namespace gnubase::engine
 			{
 				unlocked(parameters, false);
 				stop();
+			});
+		engine.registerCommand(
+			{"recording.finish", 1,
+				"Ends a recording before what would lose its takes, such as project.save, project.load, project.close "
+				"or quitting, and returns with recording.add on its way: the next command finds them in the project. "
+				"Stops the transport as transport.stop does if it records or will record on its own (a count-in, a "
+				"punch in), also with confirmed while lockRecord is on, and waits until the input still on its way has "
+				"come in and the files are closed. While the audio device stands, no more input comes, and the "
+				"recording ends with what did. Without a recording it does nothing. finished is false if that took "
+				"longer than 10 seconds, as with a disk that doesn't answer: the takes still come with "
+				"recording.added, unless another project is open by then or the engine has ended.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+					"confirmed": {"type": "boolean"}}})"),
+				Json::parse(R"({"type": "object", "properties": {"finished": {"type": "boolean"}},
+					"required": ["finished"]})"),
+				false},
+			[this](CommandContext& context)
+			{
+				const bool stops = m_transport.recordsOrWill() || m_recordWhenLocked;
+				if (stops)
+					context.call("transport.stop", context.parameters());
+				else if (!m_recorder.busy())
+					context.leaveOutOfLog();
+				return Json{{"finished", finishRecording()}};
 			});
 		command("transport.record",
 			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "

@@ -38,6 +38,8 @@ add_library(gnubase-ui STATIC
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
+	controlroompanel.cpp
+	controlroompanel.h
 	controllerlanes.cpp
 	controllerlanes.h
 	controllernames.cpp
@@ -135,6 +137,8 @@ add_library(gnubase-ui STATIC
 	midievents.h
 	midipatches.cpp
 	midipatches.h
+	midiremotepanel.cpp
+	midiremotepanel.h
 	modulation.cpp
 	modulation.h
 	modulationconnections.cpp
@@ -158,6 +162,8 @@ add_library(gnubase-ui STATIC
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp
+	presetdialog.cpp
+	presetdialog.h
 	projectfiles.cpp
 	projectfiles.h
 	pseudolocale.cpp
@@ -166,6 +172,8 @@ add_library(gnubase-ui STATIC
 	quantizepanel.h
 	recentprojectsmenu.cpp
 	recentprojectsmenu.h
+	remotecontroleditor.cpp
+	remotecontroleditor.h
 	renderer.h
 	rmlui.cpp
 	rmlui.h

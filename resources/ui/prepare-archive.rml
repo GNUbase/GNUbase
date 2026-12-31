@@ -33,8 +33,8 @@
 		<div class="dialog-titlebar" data-i18n="pool.archiveTitle"/>
 		<div class="row" id="prepare-archive-message"></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" result="ok" data-i18n="common.proceed"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.prepareArchive.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.proceed" data-i18n-help="help.dialog.prepareArchive.proceed"/>
 		</div>
 	</dialog>
 </body>

@@ -6,11 +6,13 @@
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -163,32 +165,70 @@ namespace gnubase::app
 	{
 		if (!m_eventDisplay)
 			return;
-		Rml::Vector2f at{x, y};
-		const auto outside = [](const ui::Window& window, Rml::Vector2f point)
-		{
-			const ui::Size size = window.pixelSize();
-			return point.x < 0.0F || point.y < 0.0F || point.x >= static_cast<float>(size.width) ||
-				point.y >= static_cast<float>(size.height);
-		};
-		if (const ui::Window* floating = m_docking.windowOf("media");
-			floating != nullptr && floating->id() != m_main.id())
-		{
-			const std::optional<Rml::Vector2f> point = m_shell.windowPoint(floating->id(), m_main.id(), x, y);
-			if (!outside(*floating, at) || !point)
-				return;
-			at = *point;
-		}
-		if (outside(m_main, at))
+		const ui::Window* rack = m_docking.windowOf("media");
+		const std::optional<std::pair<ui::WindowId, ui::Point>> dropped =
+			m_shell.dropTarget(rack != nullptr ? rack->id() : m_main.id(), x, y);
+		if (!dropped)
+			return;
+		ui::Window* window = m_shell.find(dropped->first);
+		if (window == nullptr)
+			return;
+		const Rml::Vector2f at{static_cast<float>(dropped->second.x), static_cast<float>(dropped->second.y)};
+		const Rml::Element* target = window->context().GetElementAtPoint(at);
+		if (target == nullptr)
 			return;
 		// Files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so on.
 		if (const std::vector<std::filesystem::path> files = filesOf(items); !files.empty())
-			ui::dropFiles(m_main, {static_cast<int>(at.x), static_cast<int>(at.y)}, files);
+			ui::dropFiles(*window, dropped->second, files);
 
-		// What the rest is dropped on: the track list or the event display, and a track there if any.
+		// What the rest is dropped on: the inspector, a mixer strip, or the track list or event display.
+		const Rml::Element* const inspectorRoot = target->Closest(".inspector");
+		const Rml::Element* strip = inspectorRoot == nullptr ? target->Closest(".mixer-channel") : nullptr;
+		const std::shared_ptr<ui::Inspector> inspector = inspectorRoot != nullptr ? m_inspector.lock() : nullptr;
+		if (inspectorRoot != nullptr && !inspector)
+			return;
+		uint64_t targetChannel = 0;
+		if (inspector != nullptr)
+		{
+			targetChannel = inspector->shownChannel();
+		}
+		else if (strip != nullptr)
+		{
+			const auto channelText = strip->GetAttribute<Rml::String>("channel", "");
+			targetChannel = std::strtoull(channelText.c_str(), nullptr, 10);
+		}
+		if (inspector != nullptr || strip != nullptr)
+		{
+			const Rml::Element* section = target->Closest("[section]");
+			const std::string sectionName =
+				section != nullptr ? section->GetAttribute<Rml::String>("section", "") : std::string();
+			const bool inserts = sectionName == "inserts";
+			const bool sends = sectionName == "sends";
+			const bool effectTarget = inserts || sends;
+			const uint64_t track = inspector != nullptr ? inspector->shownTrack() : 0;
+			for (const ui::MediaItem& item : items)
+			{
+				if (item.kind == Kind::Instrument && inspector != nullptr && targetChannel != 0 &&
+					inspector->shownInstrumentTrack())
+					m_binding.send("channel.set", {{"channel", targetChannel}, {"instrument", item.id}}, mediaDone());
+				else if (item.kind == Kind::TrackPreset && inspector != nullptr && track != 0)
+					m_binding.send(
+						"track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
+				else if (item.kind == Kind::Effect && targetChannel != 0 && effectTarget)
+					m_binding.send("plugin.insert", {{"channel", targetChannel}, {"plugin", item.id}}, mediaDone());
+				else if (item.kind == Kind::FxChainPreset && targetChannel != 0 && inserts)
+					m_binding.send(
+						"channel.loadFxChainPreset", {{"channel", targetChannel}, {"name", item.id}}, mediaDone());
+			}
+			return;
+		}
+		// The track list and the event display are in the project window.
+		if (window->id() != m_main.id())
+			return;
 		bool list = false;
 		bool display = false;
 		uint64_t track = 0;
-		for (const Rml::Element* on = m_main.context().GetElementAtPoint(at); on != nullptr; on = on->GetParentNode())
+		for (const Rml::Element* on = target; on != nullptr; on = on->GetParentNode())
 		{
 			list = list || on->GetId() == "track-list";
 			display = display || on->GetId() == "event-display";
@@ -245,17 +285,26 @@ namespace gnubase::app
 		}
 		// The values that all the files share, and the names of those that differ. The prefix keeps them apart from the
 		// dialog's own attributes: a style would change how it looks.
+		const auto text = [](const Json& value) -> std::string
+		{
+			if (value.is_string())
+				return value.get<std::string>();
+			if (value.is_boolean())
+				return value.get<bool>() ? "yes" : "no";
+			return ui::widgets::format(value.get<float>());
+		};
 		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
+		// One name per line, as the files come: a name may have commas, and the dialog's names have no line breaks
+		// (mediaLibrary.addUserAttribute takes none).
 		std::string different;
 		for (const std::string& name : names)
 		{
 			const Json first = items.front().attributes.value(name, Json());
 			if (std::any_of(items.begin(), items.end(),
 					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
-				different += (different.empty() ? "" : ",") + name;
+				different += (different.empty() ? "" : "\n") + name;
 			else
-				attributes.emplace_back("value-" + name,
-					first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
+				attributes.emplace_back("value-" + name, text(first));
 		}
 		attributes.emplace_back("different", different);
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaAttributes.get());

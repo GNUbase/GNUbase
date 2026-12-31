@@ -951,9 +951,19 @@ TEST_CASE("a hosted plugin's menu request that is too late, or whose host proces
 	CHECK(engine.populated == 0);
 	CHECK(menuResult(remote) == "no menu");
 
-	// The host process dies while its question waits.
+	// The host process dies while its question waits. The plugin asks until a question gets through: the one before has
+	// used up the time to wait, which the host's main loop gives back only once it has found no other waiting.
 	asked = false;
-	trigger = std::thread([&] { triggerMenu(remote); });
+	trigger = std::thread(
+		[&]
+		{
+			static_cast<void>(eventually(
+				[&]
+				{
+					triggerMenu(remote);
+					return asked.load();
+				}));
+		});
 	arrived = eventually([&] { return asked.load(); });
 	other->kill();
 	const bool exited = other->exited();
@@ -974,8 +984,8 @@ TEST_CASE("a plugin's questions in one request share the time to wait for the en
 	std::atomic<uint32_t> last{0};
 	host->listen(
 		instance,
-		[](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/, uint32_t /*extra2*/,
-			uint32_t /*extra3*/) {},
+		[](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/,
+			const std::vector<uint8_t>& /*payload*/) {},
 		[&](plugin::remote::Message /*type*/, uint32_t question, const std::vector<uint8_t>& /*body*/)
 		{
 			last = question;

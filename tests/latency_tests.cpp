@@ -767,7 +767,6 @@ TEST_CASE("direct monitoring needs a driver that can do it", "[integration]")
 		20);
 }
 
-// The loopback tests record through hardware this way (checkRoundTrip in tests/device_tests.cpp).
 TEST_CASE("any device keeps what its inputs record for captureSeconds", "[integration]")
 {
 	std::vector<std::unique_ptr<Backend>> backends;

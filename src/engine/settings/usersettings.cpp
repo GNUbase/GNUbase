@@ -3,6 +3,7 @@
 
 #include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -541,8 +542,9 @@ namespace gnubase::engine::settings
 				});
 		}
 
-		// zoom.*: one preset of the event display's horizontal zoom presets (ui.zoomPresets) at a time, changed from
-		// the settings file as it is now, so that presets another GNUbase process added meanwhile stay (#526).
+		// zoom.*: one preset of the horizontal zoom presets (ui.zoomPresets) that the event display and the audio part
+		// editor share, at a time, changed from the settings file as it is now, so that presets another GNUbase process
+		// added meanwhile stay (#526).
 		void registerZoomPresetCommands(Engine& engine, Store& store)
 		{
 			const Json name = {{"type", "string"}, {"description", "The preset's name."}};
@@ -564,9 +566,9 @@ namespace gnubase::engine::settings
 			};
 			engine.registerCommand(
 				{"zoom.savePreset", 1,
-					"Saves a horizontal zoom preset of the event display (the user setting ui.zoomPresets), replacing "
-					"one of the same name: name, and seconds, the length of time the view shows. Changes the setting "
-					"from the settings file, so presets another GNUbase process saved stay.",
+					"Saves a horizontal zoom preset of the event display or the audio part editor (the user setting "
+					"ui.zoomPresets), replacing one of the same name: name, and seconds, the length of time the view "
+					"shows. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"seconds", seconds}}},
 						{"required", Json::array({"name", "seconds"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -592,8 +594,10 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.renamePreset", 1,
-					"Renames one of the event display's horizontal zoom presets (the user setting ui.zoomPresets). "
-					"Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Renames one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets). Changes the setting from the settings file, so presets another GNUbase "
+					"process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}, {"newName", name}}},
 						{"required", Json::array({"name", "newName"})}, {"additionalProperties", false}},
 					noResult, false},
@@ -619,10 +623,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.removePreset", 1,
-					"Removes one of the event display's horizontal zoom presets (the user setting ui.zoomPresets), "
-					"also "
-					"one that another GNUbase process removed already: then this one takes the presets of the settings "
-					"file. Changes the setting from the settings file, so presets another GNUbase process saved stay.",
+					"Removes one of the horizontal zoom presets of the event display or the audio part editor (the "
+					"user "
+					"setting ui.zoomPresets), also one that another GNUbase process removed already: then this one "
+					"takes "
+					"the presets of the settings file. Changes the setting from the settings file, so presets another "
+					"GNUbase process saved stay.",
 					{{"type", "object"}, {"properties", {{"name", name}}}, {"required", Json::array({"name"})},
 						{"additionalProperties", false}},
 					noResult, false},
@@ -647,10 +653,12 @@ namespace gnubase::engine::settings
 				});
 			engine.registerCommand(
 				{"zoom.applyPresets", 1,
-					"Organizes the event display's horizontal zoom presets (the user setting ui.zoomPresets): removes "
-					"the presets named in remove and renames those in rename, old name to new name, together and "
-					"all or nothing. A swap or a chain of renames applies at once. Changes the setting from the "
-					"settings file, so presets another GNUbase process saved stay; a refusal changes nothing.",
+					"Organizes the horizontal zoom presets of the event display and the audio part editor (the user "
+					"setting ui.zoomPresets): removes the presets named in remove and renames those in rename, old "
+					"name "
+					"to new name, together and all or nothing. A swap or a chain of renames applies at once. Changes "
+					"the setting from the settings file, so presets another GNUbase process saved stay; a refusal "
+					"changes nothing.",
 					{{"type", "object"},
 						{"properties",
 							{{"remove",
@@ -767,6 +775,18 @@ namespace gnubase::engine::settings
 						{"controllers", {{"type", "array"}, {"items", ccController}, {"uniqueBy", "controller"}}}}},
 				{"required", Json::array({"recordDestinationOnConflict", "globalMergeMode", "controllers"})},
 				{"additionalProperties", false}};
+			const Json favoriteProcess = {{"type", "object"},
+				{"properties",
+					{{"type", {{"type", "string"}, {"minLength", 1}}}, {"settings", {{"type", "object"}}},
+						{"sampleRate", {{"type", "number"}, {"exclusiveMinimum", 0}}}}},
+				{"required", Json::array({"type", "settings"})}, {"additionalProperties", false}};
+			const Json offlineFavorite = {{"type", "object"},
+				{"properties",
+					{{"id", {{"type", "integer"}, {"minimum", 1}}},
+						{"bank", {{"type", "integer"}, {"minimum", 0}, {"maximum", 3}}},
+						{"name", {{"type", "string"}, {"minLength", 1}}},
+						{"processes", {{"type", "array"}, {"minItems", 1}, {"items", favoriteProcess}}}}},
+				{"required", Json::array({"id", "bank", "name", "processes"})}, {"additionalProperties", false}};
 			Format result;
 			result.name = "settings";
 			result.version = 4;
@@ -894,6 +914,14 @@ namespace gnubase::engine::settings
 					"externalEffect.applyFavorite "
 					"sets up again.",
 					externalEffectsSchema(), Json::object()},
+				{"audio.externalInstruments",
+					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
+					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
+					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
+					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
+					"externalInstrument.remove change them.",
+					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
@@ -1083,6 +1111,21 @@ namespace gnubase::engine::settings
 					"Stretch, -1 to 1: 0 is linear, above 0 a ritardando, the notes coming gradually further apart, "
 					"below 0 an accelerando.",
 					Json{{"type", "number"}, {"minimum", -1}, {"maximum", 1}}, 0.0, true},
+				{"editing.offlineProcessingFavorites",
+					"The favorites of the offline processing window (reference manual pp. 578, 583-585), saved "
+					"globally: up to 36 single processes or process batches on 4 banks (0 to 3), each with its name, "
+					"the settings it keeps and, for an envelope's points, the sample rate they are relative to. "
+					"clip.favorites, clip.saveFavorite, clip.renameFavorite and clip.removeFavorite change them.",
+					Json{{"type", "array"}, {"maxItems", 36}, {"items", offlineFavorite}}, Json::array()},
+				{"editing.onProcessingSharedClips",
+					"On Processing Shared Clips (reference manual pp. 1597-1598): what applying offline processing to "
+					"an audio event whose clip another event, sampler track or drum pad uses does. openOptionsDialog "
+					"asks whether the selected events get new versions of the clip or all its users change; "
+					"createNewVersion and processExistingClip choose without asking. The dialogs pass the choice as "
+					"sharedCopies newVersion or all.",
+					Json{
+						{"type", "string"}, {"enum", {"openOptionsDialog", "createNewVersion", "processExistingClip"}}},
+					"openOptionsDialog", true},
 				{"editing.onImportAudio",
 					"What importing audio files in the project window does (reference manual p. 357): "
 					"openOptionsDialog opens the Import Options dialog, useSettings imports at once with the "
@@ -2329,8 +2372,9 @@ namespace gnubase::engine::settings
 								{"required", Json::array({"name", "layout"})}}}},
 					Json::array()},
 				{"ui.zoomPresets",
-					"The horizontal zoom presets of the event display, for every project: each a name and the "
-					"seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
+					"The horizontal zoom presets of the event display and the audio part editor, for every project: "
+					"each "
+					"a name and the seconds the view shows (zoom.savePreset, zoom.renamePreset, zoom.removePreset, "
 					"zoom.applyPresets).",
 					Json{{"type", "array"},
 						{"items",
@@ -2342,7 +2386,8 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"ui.zoomToolHorizontalOnly",
 					"Zoom Tool Standard Mode: Horizontal Zooming Only: whether the zoom tool's rectangle zooms the "
-					"event display across only; when off, it zooms the track heights too (docs/features/tools.md).",
+					"event display or the audio part editor across only; when off, it zooms the track heights or the "
+					"lanes' heights too (docs/features/tools.md).",
 					Json{{"type", "boolean"}}, true, true},
 			};
 			// A measurement preset holds only the meter display's thresholds, each as its setting takes it.

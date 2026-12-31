@@ -2067,8 +2067,8 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 	};
-	for (const char* page :
-		{"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote", "#devices-generic-remote"})
+	for (const char* page : {"#devices-device", "#devices-video", "#devices-midi", "#devices-mpe", "#devices-remote",
+			 "#devices-generic-remote"})
 	{
 		INFO(page);
 		click(app, window, page);
@@ -2289,6 +2289,13 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	auditIn(app, window, "#control-room-menus");
 	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
 	auditAndCancel(app, "cue-value");
+
+	// The Control Room panel in the project window's right zone, which its key command shows there (p. 520), shows no
+	// untranslated text either.
+	run(app, "window.controlRoomPanel");
+	waitForElement(app, std::nullopt, "[room=cue1]");
+	waitForElement(app, std::nullopt, "[room=speakers] [speaker=\"L\"]");
+	auditIn(app, std::nullopt, "#control-room-panel");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")
@@ -2798,4 +2805,12 @@ TEST_CASE("the Spectrum Analyzer has no untranslated text in pseudo mode", "[ui]
 
 	click(app, window, "#sa-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "spectrum-analyzer"); }));
+}
+
+TEST_CASE("the Export Video dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "file.exportVideo");
+	audit(app, "export-video");
 }

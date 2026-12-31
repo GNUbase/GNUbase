@@ -733,6 +733,17 @@ TEST_CASE("track.splitToMono and track.mergeToMultiChannel refuse what they can'
 	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("pitch edits"));
 	run(song.client, "history.undo");
 
+	// Clips whose track follows the chord track in Single Voice mode and moves their notes.
+	run(song.client, "clip.setPitchSegments",
+		{{"clip", clip}, {"segments", {{{"start", 100}, {"end", 600}, {"pitch", 62}}}}});
+	run(song.client, "chord.add", {{"position", 0}, {"chord", "C"}});
+	run(song.client, "chord.follow",
+		{{"track", right.at("track").at("id")}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("pitch edits"));
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
+
 	// Files of different sample rates at one position.
 	run(song.client, "audioEvent.set", {{"event", event}, {"clip", song.clip("slow", 1, 44100.0)}});
 	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("sample rate"));

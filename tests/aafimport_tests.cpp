@@ -671,7 +671,9 @@ namespace
 				const size_t padding = m_sectorSize - (size % m_sectorSize);
 				if (padding < m_sectorSize && size % m_sectorSize != 0)
 				{
-					static const std::vector<uint8_t> zeros(m_sectorSize, 0);
+					// As many as this writer's sectors need: a buffer shared by all writers would have the first
+					// one's sector size, too few for a later writer with larger sectors.
+					const std::vector<uint8_t> zeros(padding, 0);
 					out.write(reinterpret_cast<const char*>(zeros.data()), static_cast<std::streamsize>(padding));
 				}
 			};
@@ -1704,6 +1706,105 @@ TEST_CASE("the AAF container reads a stream of many sectors and ends a directory
 		CHECK(file.child(file.root(), u"A") != nullptr);
 		CHECK(file.child(file.root(), u"nope") == nullptr);
 	}
+}
+
+TEST_CASE(
+	"the AAF container refuses directory links that lead out of the directory, in unused entries too", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path plain = dir.path() / "plain.aaf";
+	{
+		AafWriter w;
+		const uint32_t rootId = w.root();
+		w.storage(rootId, "A", g_clsHeader);
+		w.storage(rootId, "B", g_clsHeader);
+		w.save(plain);
+	}
+	const std::vector<uint8_t> bytes = fileBytes(plain);
+	// The directory is the first two sectors, right after the header: eight entries of 128 bytes, the root first.
+	// Six are in use, for the root, the two storages and the properties stream of each, and the rest of the second
+	// sector is two unused entries, all zeros.
+	constexpr size_t directory = 512;
+	constexpr size_t entrySize = 128;
+	constexpr size_t entries = 8;
+	constexpr size_t typeAt = 0x42;
+	constexpr size_t leftAt = 0x44;
+	constexpr size_t rightAt = 0x48;
+	constexpr size_t childAt = 0x4c;
+	constexpr uint32_t none = 0xffffffff; // the format's "no entry"
+	REQUIRE(bytes.size() >= directory + (entries * entrySize));
+	size_t used = 0;
+	size_t unused = 0;
+	for (size_t entry = 1; entry < entries; ++entry)
+	{
+		if (bytes[directory + (entry * entrySize) + typeAt] == 0)
+			unused = entry;
+		else
+			used = entry;
+	}
+	REQUIRE(used != 0);
+	REQUIRE(unused != 0);
+
+	int files = 0;
+	// The file with one link of an entry changed, and with the root's child link leading to that entry if asked.
+	const auto changed = [&](size_t entry, size_t field, uint32_t link, bool rootLeadsThere = false)
+	{
+		std::vector<uint8_t> copy = bytes;
+		const auto put = [&copy](size_t at, uint32_t value)
+		{
+			for (size_t b = 0; b < 4; ++b)
+				copy[at + b] = static_cast<uint8_t>(value >> (8 * b));
+		};
+		put(directory + (entry * entrySize) + field, link);
+		if (rootLeadsThere)
+			put(directory + childAt, static_cast<uint32_t>(entry));
+		const fs::path path = dir.path() / ("links" + std::to_string(++files) + ".aaf");
+		std::ofstream out(path, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<const char*>(copy.data()), static_cast<std::streamsize>(copy.size()));
+		out.close();
+		REQUIRE(static_cast<bool>(out));
+		return path;
+	};
+	const auto opens = [](const fs::path& path)
+	{
+		try
+		{
+			const aaf::cfb::File file(path);
+			return true;
+		}
+		catch (const aaf::cfb::Error&)
+		{
+			return false;
+		}
+	};
+
+	// The root's child is an unused entry whose left link is far beyond the directory: the walk for a child of the
+	// root would go there. The file is refused when it opens, before anything walks its directory.
+	const fs::path crafted = changed(unused, leftAt, 0x7fffff00, true);
+	REQUIRE(!opens(crafted));
+	// An unused entry's links are checked like any other's, whichever link it is, and so is the first entry that
+	// isn't there.
+	CHECK(!opens(changed(unused, rightAt, static_cast<uint32_t>(entries))));
+	CHECK(!opens(changed(unused, childAt, 0x10000000)));
+	// A negative link that isn't "no entry" is none either: in an unused entry and in one in use.
+	CHECK(!opens(changed(unused, leftAt, 0x80000000)));
+	CHECK(!opens(changed(unused, childAt, 0xfffffffe)));
+	CHECK(!opens(changed(used, rightAt, 0x80000004)));
+	CHECK(!opens(changed(used, leftAt, 0xfffffffe)));
+	// "No entry" and an entry of the directory stay what they are, as in the zero-filled entry above.
+	CHECK(opens(plain));
+	CHECK(opens(changed(unused, leftAt, none)));
+	CHECK(opens(changed(unused, rightAt, static_cast<uint32_t>(entries - 1))));
+	{
+		// The root's child is an unused entry that leads on to an entry in use: the walk passes it and stays inside.
+		const aaf::cfb::File file(changed(unused, leftAt, static_cast<uint32_t>(used), true));
+		CHECK(file.child(file.root(), u"nope") == nullptr);
+	}
+
+	// The import dialog reads a file's tracks as soon as it is chosen.
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	CHECK_THAT(reject(client, "aafFile.tracks", {{"file", utf8(crafted)}}), ContainsSubstring("directory"));
 }
 
 namespace

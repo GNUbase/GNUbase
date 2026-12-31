@@ -87,8 +87,9 @@ namespace gnubase::ui
 		// What the basics section's Freeze Channel button (reference manual pp. 220, 991-993) runs for the track
 		// shown, the active one of the selected tracks (p. 220): opens the freeze or unfreeze options.
 		void setFreezeChannel(std::function<void(uint64_t track)> freeze) { m_freezeChannel = std::move(freeze); }
-		// What Open Device Panels of the Device Panel section (reference manual p. 1116) runs with the device's name.
-		void setOpenDevicePanel(std::function<void(const std::string& device)> open)
+		// What Open Device Panels of the Device Panel section (reference manual p. 1116) runs with the device's name
+		// and the panel to show (empty for the one its window shows now).
+		void setOpenDevicePanel(std::function<void(const std::string& device, const std::string& panel)> open)
 		{
 			m_openDevicePanel = std::move(open);
 		}
@@ -102,6 +103,9 @@ namespace gnubase::ui
 		void setEditInstrument(std::function<void(uint64_t channel)> edit) { m_editInstrument = std::move(edit); }
 		// What the modulation connections of effects' control panels open (reference manual pp. 1073-1074).
 		void setModulatorActions(ModulatorActions actions);
+		// What Remote Control Editor in a loaded slot's context menu (reference manual p. 1083) opens: the editor's
+		// window with the plug-in in the slot.
+		void setRemoteControlEditor(std::function<void(uint64_t slot)> open);
 		// Opens Add Effect Track to Send for the selected tracks, in the element's window.
 		void setAddEffectTrack(std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> add)
 		{
@@ -113,6 +117,15 @@ namespace gnubase::ui
 		{
 			m_showAutomation = std::move(show);
 		}
+
+		// The track and channel the inspector shows, 0 without them, and whether the track hosts an instrument: what a
+		// media rack item dropped on the inspector changes (reference manual pp. 769-770, 802-803).
+		uint64_t shownTrack() const { return m_track; }
+		uint64_t shownChannel() const
+		{
+			return m_channel.is_object() ? m_channel.value("id", uint64_t{0}) : uint64_t{0};
+		}
+		bool shownInstrumentTrack() const { return m_trackType == "instrument" || m_trackType == "rackInstrument"; }
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -279,7 +292,7 @@ namespace gnubase::ui
 		std::function<void()> m_openArranger;
 		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
 		std::function<void(uint64_t track)> m_freezeChannel;
-		std::function<void(const std::string&)> m_openDevicePanel;
+		std::function<void(const std::string& device, const std::string& panel)> m_openDevicePanel;
 		std::function<void(uint64_t channel)> m_editInstrument;
 		std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> m_addEffectTrack;
 		double m_defaultSendLevel = 0.0;
@@ -289,6 +302,7 @@ namespace gnubase::ui
 		bool m_sendPre = false; // the explicit position named by the open context menu
 		std::vector<uint64_t> m_sendTracks;
 		uint64_t m_track = 0;
+		std::string m_trackType;          // the track's, as track.add names it
 		std::vector<uint64_t> m_selected; // the tracks the inspector shows, the first one's details
 		uint64_t m_loads = 0;
 		uint64_t m_read = 0;
@@ -352,6 +366,7 @@ namespace gnubase::ui
 		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected
 		engine::Json m_quickLearned;                        // the target it assigned last, since the slot was selected
 		std::function<void(uint64_t, const std::vector<engine::Json>&)> m_showAutomation;
+		std::function<void(uint64_t slot)> m_openRemoteControlEditor;
 		Rml::ObserverPtr<Rml::Element> m_sendMenu;
 		bool m_onlyUsed = false;                 // its Show only used Expressions is on (#2120)
 		std::set<std::string> m_usedExpressions; // the expressions the track's notes have points of
@@ -381,10 +396,10 @@ namespace gnubase::ui
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_modulatedControls; // those controls
 		std::unique_ptr<ModulatorMenu> m_modulatorMenu;                  // in m_parameterMenu
 		std::unique_ptr<ModulatorMenu> m_sendModulatorMenu;              // in m_sendMenu
-		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
 			{
 				if (m_openDevicePanel)
-					m_openDevicePanel(device);
+					m_openDevicePanel(device, panel);
 			}};
 		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
 		ExtensionChoices m_extensions{m_binding, [this] { m_stale = true; }};   // an audio track's Select Extension

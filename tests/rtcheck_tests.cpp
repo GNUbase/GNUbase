@@ -820,7 +820,8 @@ TEST_CASE("the built-in plugins process, flush parameters and reset without allo
 		REQUIRE(instance->init());
 		REQUIRE(instance->activate(48000.0, 1, frames));
 		auto* params = extension<Params>(*instance);
-		const bool instrument = extension<AudioPorts>(*instance)->audioPortCount(true) == 0;
+		const uint32_t inputCount = extension<AudioPorts>(*instance)->audioPortCount(true);
+		const std::vector<AudioBuffer> inputBuffers(inputCount, AudioBuffer{inputs, 2, 0});
 		REQUIRE(instance->startProcessing());
 		for (int block = 0; block < 4; ++block)
 		{
@@ -836,14 +837,13 @@ TEST_CASE("the built-in plugins process, flush parameters and reset without allo
 					event.value = block % 2 == 0 ? info.maximum : info.defaultValue;
 					eventsIn.push(event);
 				}
-			const AudioBuffer input{inputs, 2, 0};
 			AudioBuffer output{outputs, 2, 0};
 			// The event lists are references, so they come first; the rest is set by name.
 			Process process{0, -1, ProcessMode::Realtime, nullptr, 0, nullptr, 0, eventsIn, eventsOut, nullptr, 0};
 			process.frames = frames;
 			process.steadyTime = int64_t{block} * frames;
-			process.audioInputs = &input;
-			process.audioInputCount = instrument ? 0U : 1U;
+			process.audioInputs = inputBuffers.data();
+			process.audioInputCount = inputCount;
 			process.audioOutputs = &output;
 			process.audioOutputCount = 1;
 			process.transport = &segment;

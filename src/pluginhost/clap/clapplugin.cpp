@@ -120,11 +120,11 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
-		// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far
+		// Embedded editors need a frame window of the host process, which it doesn't have on Wayland so far
 		// (pluginhost/editorframes.h, #69).
 		bool hasFrame(plugin::WindowApi api) noexcept
 		{
-			return api == plugin::WindowApi::Win32 || api == plugin::WindowApi::Cocoa;
+			return api != plugin::WindowApi::Wayland;
 		}
 
 		const char* clapWindowApi(plugin::WindowApi api) noexcept
@@ -708,6 +708,7 @@ namespace gnubase::pluginhost::clap
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_hostMenuPopup = plugin::extension<plugin::HostMenuPopup>(m_host);
+		m_hostPlayback = plugin::extension<plugin::HostPlayback>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
@@ -1579,9 +1580,19 @@ namespace gnubase::pluginhost::clap
 		m_araDocument = ara::Document::open(
 			*factory, source, [this](auto controller, auto known, auto assigned)
 			{ return m_ara->bind_to_document_controller(m_plugin, controller, known, assigned); },
-			[this] { markStateDirty(); });
+			[this] { markStateDirty(); },
+			[this](const plugin::PlaybackRequest& request)
+			{
+				if (m_hostPlayback != nullptr)
+					m_hostPlayback->playbackRequest(request);
+			});
 		m_host.requestCallback();
 		return m_araDocument != nullptr;
+	}
+
+	bool ClapPlugin::setMusicalContent(const plugin::MusicalContent& content)
+	{
+		return m_araDocument != nullptr && m_araDocument->setMusicalContent(content);
 	}
 #endif
 

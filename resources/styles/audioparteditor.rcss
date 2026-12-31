@@ -5,10 +5,23 @@
    .selected, .muted and .inactive (outside the part editing mode), the tools .checked; the themes color them. */
 .audio-part-editor
 {
+	position: relative;
 	flex: 1 1 0;
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
+}
+
+/* Why the engine refused an edit, as the event display's #edit-refused (docs/features/audio-part-editor.md). */
+.audio-part-editor .ape-refused
+{
+	position: absolute;
+	z-index: 10;
+	top: 64dp;
+	left: 50%;
+	width: 480dp;
+	margin-left: -240dp;
+	text-align: center;
 }
 
 .toolbar.audio-part-editor-toolbar
@@ -227,11 +240,18 @@
 	cursor: tool-play;
 }
 
+.audio-part-editor[tool=timeWarp] .ape-display
+{
+	cursor: tool-timewarp;
+}
+
 /* A drag element where a press starts a gesture, whose drag then ends wherever the button goes up, also outside the
    window. Only there: a finger pan doesn't scroll while the press has a drag element. */
 .audio-part-editor[tool=objectSelection] .ape-event:not(.inactive),
 .audio-part-editor[tool=rangeSelection] .ape-display,
 .audio-part-editor[tool=draw] .ape-display,
+.audio-part-editor[tool=comp] .ape-display,
+.audio-part-editor[tool=timeWarp] .ape-display,
 .audio-part-editor[tool=play] .ape-display,
 .audio-part-editor[tool=scrub] .ape-display
 {

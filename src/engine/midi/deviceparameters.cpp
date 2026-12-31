@@ -356,6 +356,22 @@ namespace gnubase::engine::midi
 		for (const Json& node : listOf(device, "nodes"))
 			checkNode(device, node, paths);
 		for (const Json& panel : listOf(device, "panels"))
+		{
+			if (const auto node = panel.find("node");
+				node != panel.end() && !node->get<std::string>().empty() && paths.count(node->get<std::string>()) == 0)
+			{
+				const auto panelName = panel.at("name").get<std::string>();
+				const auto nodePath = node->get<std::string>();
+				throw CommandError(std::string("the panel ")
+						.append(panelName)
+						.append(" of ")
+						.append(name)
+						.append(" is assigned to node ")
+						.append(nodePath)
+						.append(", which ")
+						.append(name)
+						.append(" doesn't have"));
+			}
 			for (const Json& control : panel.at("controls"))
 				if (control.contains("parameter"))
 				{
@@ -366,6 +382,7 @@ namespace gnubase::engine::midi
 							panel.at("name").get<std::string>() + " is assigned to " + titleOf(parameter, node) +
 							", which " + name + " doesn't have");
 				}
+		}
 	}
 
 	const Json& deviceParameters(const Json& device, const std::string& node)
@@ -380,6 +397,11 @@ namespace gnubase::engine::midi
 	const Json* deviceParameter(const Json& device, const std::string& node, const std::string& name)
 	{
 		return find(deviceParameters(device, node), "name", name);
+	}
+
+	const Json* devicePanel(const Json& device, const std::string& name)
+	{
+		return find(listOf(device, "panels"), "name", name);
 	}
 
 	Json resolvedPanel(const Json& device, Json panel)

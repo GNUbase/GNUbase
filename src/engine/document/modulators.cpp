@@ -255,27 +255,42 @@ namespace gnubase::engine
 				{"bipolar", connection.bipolar}, {"bypass", connection.bypass}};
 		}
 
-		Json toJson(const Project& project, const Modulator& modulator)
+		Json parametersJson(const Modulator& modulator, const std::map<uint32_t, double>& values)
 		{
 			Json parameters = Json::object();
 			for (const processors::ParameterInfo& each : infoOf(modulator).parameters)
 			{
-				const auto set = modulator.parameters.find(each.id);
-				parameters[parameterKey(each)] = set == modulator.parameters.end() ? each.defaultValue : set->second;
+				const auto set = values.find(each.id);
+				parameters[parameterKey(each)] = set == values.end() ? each.defaultValue : set->second;
 			}
+			return parameters;
+		}
+
+		Json nodesJson(const std::vector<ModulatorNode>& list)
+		{
+			Json nodes = Json::array();
+			for (const ModulatorNode& node : list)
+				nodes.push_back({{"position", node.position}, {"value", node.value}, {"curve", node.curve}});
+			return nodes;
+		}
+
+		Json toJson(const Project& project, const Modulator& modulator)
+		{
 			Json connections = Json::array();
 			for (const ModulatorConnection& each : modulator.connections)
 				connections.push_back(toJson(project, each));
 			Json json = {{"id", modulator.id}, {"track", modulator.track}, {"type", modulator.type},
-				{"name", modulator.name}, {"bypass", modulator.bypass}, {"parameters", std::move(parameters)},
-				{"trigger", modulator.trigger}, {"sideChain", sideChainJson(modulator)},
-				{"connections", std::move(connections)}};
+				{"name", modulator.name}, {"bypass", modulator.bypass},
+				{"parameters", parametersJson(modulator, modulator.parameters)}, {"trigger", modulator.trigger},
+				{"sideChain", sideChainJson(modulator)}, {"connections", std::move(connections)},
+				{"settingsB", modulator.settingsB}};
 			if (modulator.type == "shaper")
+				json["nodes"] = nodesJson(modulator.nodes);
+			if (modulator.otherParameters)
 			{
-				Json nodes = Json::array();
-				for (const ModulatorNode& node : modulator.nodes)
-					nodes.push_back({{"position", node.position}, {"value", node.value}, {"curve", node.curve}});
-				json["nodes"] = std::move(nodes);
+				json["otherParameters"] = parametersJson(modulator, *modulator.otherParameters);
+				if (modulator.type == "shaper")
+					json["otherNodes"] = nodesJson(modulator.otherNodes);
 			}
 			return json;
 		}
@@ -460,7 +475,8 @@ namespace gnubase::engine
 		Json presetContents(const Project& project, const Modulator& modulator)
 		{
 			Json json = toJson(project, modulator);
-			for (const char* own : {"id", "track", "name", "bypass", "trigger", "sideChain", "connections"})
+			for (const char* own : {"id", "track", "name", "bypass", "trigger", "sideChain", "connections", "settingsB",
+					 "otherParameters", "otherNodes"})
 				json.erase(own);
 			return json;
 		}
@@ -596,6 +612,27 @@ namespace gnubase::engine
 				setParameters(modulator, item.value("parameters", Json::object()));
 				if (item.contains("nodes"))
 					setNodes(modulator, item.at("nodes"));
+				if (item.contains("otherParameters"))
+				{
+					try
+					{
+						Modulator bank = modulator;
+						bank.parameters.clear();
+						setParameters(bank, item.at("otherParameters"));
+						if (modulator.type == "shaper" && item.contains("otherNodes"))
+							setNodes(bank, item.at("otherNodes"));
+						modulator.otherParameters = std::move(bank.parameters);
+						modulator.otherNodes = std::move(bank.nodes);
+						modulator.settingsB = item.value("settingsB", false);
+					}
+					catch (const std::exception&)
+					{
+						// A bank that doesn't fit is left out; the modulator and its active settings stay.
+						modulator.otherParameters.reset();
+						modulator.otherNodes.clear();
+						modulator.settingsB = false;
+					}
+				}
 				setTrigger(project, modulator, item.value("trigger", ObjectId{0}));
 				if (item.contains("sideChain") && hasSideChainInput(modulator.type))
 					modulator.sideChain = sideChainOf(project, modulator, item.at("sideChain"), true);
@@ -746,6 +783,12 @@ namespace gnubase::engine
 				connections.push_back(connection);
 			}
 			copy.connections = std::move(connections);
+			const auto copied = to.trackById.find(copy.track);
+			const ObjectId own = copied == to.trackById.end() ? 0 : copied->second.channel;
+			const auto looping =
+				std::remove_if(copy.sideChain.begin(), copy.sideChain.end(), [&to, own](const SideChainSource& source)
+					{ return source.channel != 0 && own != 0 && routingLoops(to, source.channel, own); });
+			copy.sideChain.erase(looping, copy.sideChain.end());
 			to.modulators.push_back(copy);
 		}
 		return !copies.empty();
@@ -986,8 +1029,9 @@ namespace gnubase::engine
 			{"modulator.list", 1,
 				"The modulators of a track in the order they run, or of all tracks: each with its id, track, type, "
 				"name, "
-				"bypass, parameters by key, trigger, a shaper's nodes, and its connections with id, target, depth, "
-				"bipolar and bypass.",
+				"bypass, parameters by key, trigger, a shaper's nodes, its connections with id, target, depth, "
+				"bipolar and bypass, and settingsB (true while setting B is active); once it has two A/B settings, "
+				"otherParameters and, for a shaper, otherNodes hold the other bank.",
 				schema({{"track", integer}}), schema({{"modulators", {{"type", "array"}}}}, {"modulators"}), true},
 			"List modulators",
 			[](Project& project, CommandContext& context)
@@ -1085,7 +1129,8 @@ namespace gnubase::engine
 				"1077), or 0, the default, for the modulator's own track. sideChain gives the sources of an Envelope "
 				"Follower's or Sample & Hold's side-chain input (pp. 1075-1076): each a send from a channel, at a "
 				"level "
-				"in dB, before or after that channel's fader; null or an empty array turns side-chaining off. Emits "
+				"in dB, before or after that channel's fader; null or an empty array turns side-chaining off. "
+				"parameters and nodes change the active A/B settings bank (modulator.compare). Emits "
 				"modulators.changed. Returns the modulator.",
 				schema(
 					{{"modulator", integer}, {"name", text}, {"bypass", boolean}, {"index", integer},
@@ -1114,6 +1159,49 @@ namespace gnubase::engine
 				if (parameters.contains("index"))
 					place(project, id, parameters.at("index").get<int64_t>());
 				return resultOf(project, context, modulatorOf(project, id));
+			});
+
+		model.addEdit(engine,
+			{"modulator.compare", 1,
+				"Switches a modulator between its A and B settings (Switch to A Setting/Switch to B Setting, reference "
+				"manual pp. 1066, 1069). On the first switch B starts as a copy of A and becomes active, so its "
+				"settings stay the same; each later switch saves the active bank and makes the other one active. "
+				"settingsB says which bank is active; parameters and nodes are the active bank's, otherParameters and "
+				"a shaper's otherNodes the other's. Emits modulators.changed and returns the modulator.",
+				schema({{"modulator", integer}}, {"modulator"}), modulatorResult, false},
+			"Switch modulator A/B settings",
+			[](Project& project, CommandContext& context)
+			{
+				Modulator& modulator = modulatorOf(project, context.parameters().at("modulator").get<ObjectId>());
+				if (!modulator.otherParameters)
+				{
+					modulator.otherParameters = modulator.parameters;
+					modulator.otherNodes = modulator.nodes;
+					modulator.settingsB = true;
+				}
+				else
+				{
+					std::swap(modulator.parameters, *modulator.otherParameters);
+					std::swap(modulator.nodes, modulator.otherNodes);
+					modulator.settingsB = !modulator.settingsB;
+				}
+				return resultOf(project, context, modulator);
+			});
+
+		model.addEdit(engine,
+			{"modulator.applyCompare", 1,
+				"Applies a modulator's current settings to both of its A and B settings (Apply Current Settings to A "
+				"and B, reference manual pp. 1066, 1069): copies the active bank's parameters and a shaper's nodes to "
+				"the other bank, creating it if the modulator has none yet, and keeps the active bank active. Emits "
+				"modulators.changed and returns the modulator.",
+				schema({{"modulator", integer}}, {"modulator"}), modulatorResult, false},
+			"Apply modulator settings to A and B",
+			[](Project& project, CommandContext& context)
+			{
+				Modulator& modulator = modulatorOf(project, context.parameters().at("modulator").get<ObjectId>());
+				modulator.otherParameters = modulator.parameters;
+				modulator.otherNodes = modulator.nodes;
+				return resultOf(project, context, modulator);
 			});
 
 		model.addEdit(engine,

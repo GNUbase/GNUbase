@@ -4,6 +4,7 @@
 // (ProjectModel::add); plugin.list and plugin.get read them. The engine makes and runs the plugins from the render
 // snapshot.
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -458,20 +459,22 @@ namespace gnubase::engine
 			{
 				if (channel.format == ChannelFormat::None)
 					continue;
-				const auto add = [&routes, sourceId = id](const char* type, size_t index, bool enabled)
+				const auto add = [&routes, sourceId = id](const char* type, uint32_t input, size_t index, bool enabled)
 				{
-					routes.push_back(
-						{{"type", type}, {"input", 0}, {"channel", sourceId}, {"index", index}, {"enabled", enabled}});
+					routes.push_back({{"type", type}, {"input", input}, {"channel", sourceId}, {"index", index},
+						{"enabled", enabled}});
 				};
+				const std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
 				if (channel.output == slot)
-					add("output", 0, (channel.directRouting.actives & 1u) != 0);
+					add("output", inputs[0], 0, (channel.directRouting.actives & 1u) != 0);
 				for (size_t i = 0; i < channel.directRouting.destinations.size(); ++i)
 					if (channel.directRouting.destinations[i] == slot)
-						add("directRoute", i + 1, (channel.directRouting.actives & (1u << (i + 1))) != 0);
+						add("directRoute", inputs[i + 1], i + 1,
+							(channel.directRouting.actives & (1u << (i + 1))) != 0);
 				for (size_t i = 0; i < channel.sends.size(); ++i)
 					if (const Send& send = channel.sends[i]; send.destination == slot)
 					{
-						add("send", i, send.on);
+						add("send", send.sideChainInput, i, send.on);
 						routes.back().update({{"level", send.level}, {"preFader", send.preFader}});
 					}
 			}
@@ -508,8 +511,11 @@ namespace gnubase::engine
 				else
 				{
 					require(!isBus(project, slot.channel), "a slot on a bus can't split its output");
-					const ObjectId left = split.at("left").get<ObjectId>();
-					const ObjectId right = split.at("right").get<ObjectId>();
+					require(split.contains("left") || split.contains("right"), "split needs left, right or both");
+					require(slot.splitLeft != 0 || (split.contains("left") && split.contains("right")),
+						"slot " + std::to_string(slot.id) + "'s output isn't split: give both left and right");
+					const ObjectId left = split.value("left", slot.splitLeft);
+					const ObjectId right = split.value("right", slot.splitRight);
 					requireSplitDestination(project, left, slot.channel);
 					requireSplitDestination(project, right, slot.channel);
 					slot.splitLeft = left;
@@ -1216,25 +1222,27 @@ namespace gnubase::engine
 				"name, whether it is the track's instrument, its status as the plugin.* commands report it "
 				"(\"failed\" or \"unavailable\") and the reason: \"missing\" (this computer doesn't have it, or no "
 				"plugin scan found it), \"safeMode\" (GNUbase started without third-party plugins), "
-				"\"externalEffect\" (no external effect of that name is set up) or \"failed\" (it couldn't be made or "
-				"activated), with the error if there is one. The project keeps such a plugin with its id, state and "
+				"\"externalEffect\" (no external effect of that name is set up), \"externalInstrument\" (no external "
+				"instrument of that name is set up) or \"failed\" (it couldn't be made or activated), with the error "
+				"if there is one. The project keeps such a plugin with its id, state and "
 				"automation. settled is false while plugins are still being loaded, a plugin scan may still find one "
 				"or the project has plugins but no audio device is open, as plugins load for a device. "
 				"plugin.problemsChanged tells when to ask "
 				"again: other plugins couldn't be loaded, or all have been tried (settled).",
 				objectSchema(Json::object()),
-				objectSchema(
-					{{"settled", {{"type", "boolean"}}},
-						{"plugins",
-							arraySchema(objectSchema(
-								{{"slot", idSchema}, {"channel", idSchema}, {"track", idSchema},
-									{"trackName", {{"type", "string"}}}, {"plugin", {{"type", "string"}}},
-									{"name", {{"type", "string"}}}, {"instrument", {{"type", "boolean"}}},
-									{"status", enumSchema({"failed", "unavailable"})},
-									{"reason", enumSchema({"missing", "safeMode", "externalEffect", "failed"})},
-									{"error", {{"type", "string"}}}},
-								{"slot", "channel", "track", "trackName", "plugin", "name", "instrument", "status",
-									"reason", "error"}))}},
+				objectSchema({{"settled", {{"type", "boolean"}}},
+								 {"plugins",
+									 arraySchema(objectSchema(
+										 {{"slot", idSchema}, {"channel", idSchema}, {"track", idSchema},
+											 {"trackName", {{"type", "string"}}}, {"plugin", {{"type", "string"}}},
+											 {"name", {{"type", "string"}}}, {"instrument", {{"type", "boolean"}}},
+											 {"status", enumSchema({"failed", "unavailable"})},
+											 {"reason",
+												 enumSchema({"missing", "safeMode", "externalEffect",
+													 "externalInstrument", "failed"})},
+											 {"error", {{"type", "string"}}}},
+										 {"slot", "channel", "track", "trackName", "plugin", "name", "instrument",
+											 "status", "reason", "error"}))}},
 					{"settled", "plugins"}),
 				true},
 			[this](Project& project, CommandContext&)
@@ -1269,9 +1277,16 @@ namespace gnubase::engine
 					each["track"] = track;
 					each["trackName"] = trackName;
 					if (instrument)
-						each["name"] = instrumentName(plugin);
+					{
+						if (const std::optional<std::string> external = externalInstrumentName(plugin))
+							each["name"] = *external;
+						else
+							each["name"] = instrumentName(plugin);
+					}
 					else
+					{
 						each["name"] = slot->second.name.empty() ? plugin : slot->second.name;
+					}
 					each["instrument"] = instrument;
 					known.push_back(std::move(each));
 				}
@@ -1343,7 +1358,8 @@ namespace gnubase::engine
 				"mono channels its left and right side are routed to, each through a channel-mapped connection into "
 				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
 				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
-				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
+				"the same channel, which then carries their sum. While it is set, left or right alone changes that "
+				"side and keeps the other. The destinations must be mono channels with audio, "
 				"and routing to them must not close a loop; a slot on a bus has no split. split null turns it "
 				"off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
@@ -1364,7 +1380,7 @@ namespace gnubase::engine
 						{"linked", {{"type", "boolean"}}},
 						{"split",
 							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
-								{"required", {"left", "right"}}, {"additionalProperties", false}}},
+								{"additionalProperties", false}}},
 						{"sideChain", sideChainSchema}, {"sideChainEnabled", booleanSchema}},
 					{"slot"}),
 				slotResult, false},
@@ -1425,7 +1441,8 @@ namespace gnubase::engine
 				"Describes the side-chain routing of an insert or hosted instrument (use its channel id as slot). "
 				"Inputs are in side-chain order and empty while the plugin isn't loaded. Routes include every "
 				"configured source, output, direct route and send, with zero-based input and source or routing index. "
-				"Output, direct route and send connections go to input 0; output is direct routing slot 0. "
+				"Output is direct routing slot 0; channel.set's outputSideChainInput gives an output's input, and "
+				"sideChainInput the input of a direct route or a send. "
 				"The enabled field gives the plugin's side-chain switch, or whether any route is configured when "
 				"no explicit switch was saved. Each route also has its own enabled state, independent of the switch.",
 				objectSchema({{"slot", idSchema}}, {"slot"}),
@@ -3012,10 +3029,9 @@ namespace gnubase::engine
 				"job, whose result has the slot, the path, and the picture's width and height in the editor's pixels. "
 				"The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id (#73). Its "
 				"editor must be open and shown in a frame window of its host process, not floating "
-				"(plugin.openEditor), which GNUbase has on Windows; the picture shows the plugin's own part of the "
-				"window, also while other windows cover it or no monitor shows it. The job fails without such an "
-				"editor and where the file can't be written. Over MCP, the tool plugin_editorScreenshot returns the "
-				"picture itself.",
+				"(plugin.openEditor); the picture shows the plugin's own part of the window, also while other windows "
+				"cover it or no monitor shows it. The job fails without such an editor and where the file can't be "
+				"written. Over MCP, the tool plugin_editorScreenshot returns the picture itself.",
 				objectSchema({{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
 				jobResult, false},
 			[this, &engine, takeTurn](CommandContext& context)

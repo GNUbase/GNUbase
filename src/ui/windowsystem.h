@@ -275,6 +275,13 @@ namespace gnubase::ui
 		// delivered to the window's input target before they are reported.
 		virtual std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) = 0;
 
+		// Runs handler about once a frame while nextEvent waits in an event loop of the OS's own, which returns only
+		// when the user is done: on macOS while a menu of the menu bar is open or a window is moved or resized, on
+		// Windows while a window is moved or resized or its title bar's menu is open. The handler runs on the UI
+		// thread, never inside itself or while nextEvent hands input to a context, and must not throw, as the OS calls
+		// it. nextEvent returns soon after the loop ends, with a Wake event if there is no other.
+		virtual void onWaiting(std::function<void()> handler) = 0;
+
 		// Makes nextEvent return a Wake event soon, also while it waits. Safe to call from any thread.
 		virtual void wake() = 0;
 	};

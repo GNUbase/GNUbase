@@ -74,10 +74,12 @@ namespace gnubase::ui
 
 	Shell::Shell(WindowSystem& windows, Renderer& renderer) : m_windows(windows), m_renderer(renderer)
 	{
+		m_windows.onWaiting([this] { frame(); });
 	}
 
 	Shell::~Shell()
 	{
+		m_windows.onWaiting({});
 		quit();
 	}
 
@@ -127,6 +129,7 @@ namespace gnubase::ui
 
 		Window& opened = *window;
 		m_open.emplace(opened.m_id, std::move(window));
+		focus(opened.m_id);
 		logging::info("Window {} opened: {}x{} pixels, dp ratio {}", opened.m_id, opened.m_pixelSize.width,
 			opened.m_pixelSize.height, opened.m_dpRatio);
 		return opened;
@@ -158,6 +161,7 @@ namespace gnubase::ui
 		m_renderer.detach(id);
 		m_windows.destroyWindow(id);
 		m_open.erase(it);
+		m_focusOrder.erase(std::remove(m_focusOrder.begin(), m_focusOrder.end(), id), m_focusOrder.end());
 		logging::info("Window {} closed", id);
 	}
 
@@ -192,6 +196,61 @@ namespace gnubase::ui
 			static_cast<float>((screenY - toRect.y) * toPixels.height / toRect.height));
 	}
 
+	std::optional<std::pair<WindowId, Point>> Shell::dropTarget(WindowId source, float x, float y) const
+	{
+		const auto inside = [this](WindowId id, Point at)
+		{
+			const auto found = m_open.find(id);
+			if (found == m_open.end())
+				return false;
+			const Size size = found->second->pixelSize();
+			return at.x >= 0 && at.y >= 0 && at.x < size.width && at.y < size.height;
+		};
+		if (!m_windows.windowPositionsKnown())
+		{
+			if (m_drag && m_drag->source == source)
+			{
+				if (m_drag->target == 0 || !inside(m_drag->target, m_drag->dropped))
+					return std::nullopt;
+				return std::make_pair(m_drag->target, m_drag->dropped);
+			}
+			const Point at{static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))};
+			if (!inside(source, at))
+				return std::nullopt;
+			return std::make_pair(source, at);
+		}
+		std::optional<Rect> dropArea;
+		const auto sourceWindow = m_open.find(source);
+		if (sourceWindow != m_open.end())
+		{
+			const Rect bounds = m_windows.bounds(source);
+			const Size pixels = sourceWindow->second->pixelSize();
+			if (bounds.width > 0 && bounds.height > 0 && pixels.width > 0 && pixels.height > 0)
+			{
+				const double screenX = bounds.x + (static_cast<double>(x) * bounds.width / pixels.width);
+				const double screenY = bounds.y + (static_cast<double>(y) * bounds.height / pixels.height);
+				dropArea = Rect{static_cast<int>(std::floor(screenX)), static_cast<int>(std::floor(screenY)), 1, 1};
+			}
+		}
+		for (auto it = m_focusOrder.rbegin(); it != m_focusOrder.rend(); ++it)
+		{
+			const auto found = m_open.find(*it);
+			if (found == m_open.end())
+				continue;
+			const Size size = found->second->pixelSize();
+			if (size.width <= 0 || size.height <= 0)
+				continue;
+			const std::optional<Rml::Vector2f> point = windowPoint(source, *it, x, y);
+			if (!point || point->x < 0.0F || point->y < 0.0F || point->x >= static_cast<float>(size.width) ||
+				point->y >= static_cast<float>(size.height))
+				continue;
+			if (dropArea && m_windows.covered(*it, *dropArea))
+				continue;
+			return std::make_pair(*it, Point{static_cast<int>(point->x), static_cast<int>(point->y)});
+		}
+		return std::nullopt;
+	}
+
 	std::vector<Window*> Shell::windows()
 	{
 		std::vector<Window*> result;
@@ -210,6 +269,12 @@ namespace gnubase::ui
 		refresh(*window);
 	}
 
+	void Shell::focus(WindowId id)
+	{
+		m_focusOrder.erase(std::remove(m_focusOrder.begin(), m_focusOrder.end(), id), m_focusOrder.end());
+		m_focusOrder.push_back(id);
+	}
+
 	void Shell::raise(WindowId id)
 	{
 		if (find(id) == nullptr)
@@ -217,6 +282,7 @@ namespace gnubase::ui
 		if (m_raise)
 			m_raise(id);
 		m_windows.raise(id);
+		focus(id);
 	}
 
 	void Shell::minimize(WindowId id)
@@ -341,6 +407,8 @@ namespace gnubase::ui
 
 	void Shell::handle(const WindowEvent& event)
 	{
+		if (const WindowId focused = m_windows.focusedWindow(); find(focused) != nullptr)
+			focus(focused);
 		switch (event.kind)
 		{
 		case WindowEventKind::Quit:
@@ -537,6 +605,32 @@ namespace gnubase::ui
 		return delay ? std::min(window.m_nextUpdate, now + *delay) : window.m_nextUpdate;
 	}
 
+	std::optional<WindowEvent> Shell::nextEvent(std::optional<std::chrono::milliseconds> timeout)
+	{
+		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		if (m_frameFailed)
+			std::rethrow_exception(std::exchange(m_frameFailed, nullptr));
+		return event;
+	}
+
+	void Shell::frame()
+	{
+		if (!m_stepping || !m_running || m_frameFailed)
+			return;
+		try
+		{
+			const Clock::time_point begin = Clock::now();
+			// The events that say so wait until the OS's loop ends.
+			for (auto& [id, window] : m_open)
+				refresh(*window);
+			work(begin);
+		}
+		catch (...) // the OS called this, and can't take an exception
+		{
+			m_frameFailed = std::current_exception();
+		}
+	}
+
 	void Shell::step(std::optional<std::chrono::milliseconds> timeout)
 	{
 		if (m_stepping)
@@ -548,14 +642,18 @@ namespace gnubase::ui
 			~Stepped() { stepping = false; }
 		} stepped{m_stepping};
 
-		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		std::optional<WindowEvent> event = nextEvent(timeout);
 		const Clock::time_point begin = Clock::now();
 		while (event && m_running)
 		{
 			handle(*event);
-			event = m_windows.nextEvent(std::chrono::milliseconds(0));
+			event = nextEvent(std::chrono::milliseconds(0));
 		}
+		work(begin);
+	}
 
+	void Shell::work(Clock::time_point begin)
+	{
 		const Clock::time_point handled = Clock::now();
 
 		std::vector<Posted> posted;

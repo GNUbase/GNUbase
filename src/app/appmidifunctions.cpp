@@ -491,14 +491,19 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
-		// The manager's Open Device (p. 1115): the device's panels in a window of their own.
+		// The manager's Open Device (p. 1115): the device's panels in a window of their own, showing the panel
+		// that panel names when it does.
 		m_lua.addFunction("ui.openDevicePanel",
 			[this](const Json& parameters)
 			{
-				const auto device = parameters.find("device");
-				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
-					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
-				m_shell.post([this, name = device->get<std::string>()] { openDevicePanel(name); });
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				const auto panel = parameters.is_object() ? parameters.find("panel") : parameters.end();
+				if (device == parameters.end() || !device->is_string() ||
+					(panel != parameters.end() && !panel->is_string()))
+					throw std::invalid_argument(
+						"ui.openDevicePanel needs a table with a device, its name, and optionally a panel");
+				const std::string chosen = panel != parameters.end() ? panel->get<std::string>() : std::string();
+				m_shell.post([this, name = device->get<std::string>(), chosen] { openDevicePanel(name, chosen); });
 				return Json::object();
 			});
 		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
@@ -903,12 +908,13 @@ namespace gnubase::app
 		return nullptr;
 	}
 
-	void AppUi::openDevicePanel(const std::string& device)
+	void AppUi::openDevicePanel(const std::string& device, const std::string& panel)
 	{
 		auto* document = dynamic_cast<Rml::ElementDocument*>(m_devicePanel.get());
 		if (m_shell.find(m_devicePanelWindow) != nullptr && document != nullptr)
 		{
 			document->SetAttribute("device", device);
+			document->SetAttribute("panel", panel);
 			document->Show(); // its show event loads the device
 			m_shell.raise(m_devicePanelWindow);
 			return;
@@ -918,6 +924,7 @@ namespace gnubase::app
 			"midi-device-panel.rml");
 		m_devicePanel = document->GetObserverPtr();
 		document->SetAttribute("device", device);
+		document->SetAttribute("panel", panel);
 		document->Show();
 		m_docking.saveWindows();
 	}

@@ -281,6 +281,51 @@ namespace gnubase::engine::adm
 					addCoordinate(block, "X", each.position.x, 6);
 					addCoordinate(block, "Y", each.position.y, 6);
 					addCoordinate(block, "Z", each.position.z, 6);
+					// Object Mode (p. 854): Object Size is the object's width, height and depth; Speaker Snap is a
+					// channel lock to the closest speaker; active zones exclude the zones that are turned off.
+					const Object& settings = scene.objects[object];
+					if (!settings.speakerSnap && settings.objectSize > 0.0)
+					{
+						const std::string size = fixed(settings.objectSize / 100.0, 3);
+						add(block, "width", size);
+						add(block, "height", size);
+						add(block, "depth", size);
+					}
+					if (settings.speakerSnap)
+					{
+						pugi::xml_node lock = block.append_child("channelLock");
+						lock.append_attribute("maxDistance") = fixed(2.0, 3).c_str();
+						lock.text().set("1");
+					}
+					if (settings.objectZones != g_objectZonesAll)
+					{
+						pugi::xml_node exclusion = block.append_child("zoneExclusion");
+						struct Area
+						{
+							const char* name;
+							ObjectZone zone;
+							double minX, maxX, minY, maxY;
+						};
+						constexpr Area areas[] = {
+							{"Front", ObjectZone::Front, -1.0, 1.0, 0.5, 1.0},
+							{"Rear", ObjectZone::Rear, -1.0, 1.0, -1.0, -0.5},
+							{"Left", ObjectZone::Left, -1.0, -0.5, -0.5, 0.5},
+							{"Right", ObjectZone::Right, 0.5, 1.0, -0.5, 0.5},
+						};
+						for (const Area& area : areas)
+						{
+							if ((settings.objectZones & static_cast<uint8_t>(area.zone)) != 0)
+								continue;
+							pugi::xml_node zone = exclusion.append_child("zone");
+							zone.append_attribute("minX") = fixed(area.minX, 3).c_str();
+							zone.append_attribute("maxX") = fixed(area.maxX, 3).c_str();
+							zone.append_attribute("minY") = fixed(area.minY, 3).c_str();
+							zone.append_attribute("maxY") = fixed(area.maxY, 3).c_str();
+							zone.append_attribute("minZ") = fixed(-1.0, 3).c_str();
+							zone.append_attribute("maxZ") = fixed(1.0, 3).c_str();
+							zone.text().set(area.name);
+						}
+					}
 				}
 			}
 

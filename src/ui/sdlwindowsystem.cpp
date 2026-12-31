@@ -31,6 +31,8 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 namespace gnubase::ui
@@ -321,6 +323,21 @@ namespace gnubase::ui
 		m_dialogEvent = SDL_RegisterEvents(1);
 		m_wakeEvent = SDL_RegisterEvents(1);
 		m_menuBarEvent = SDL_RegisterEvents(1);
+#ifdef __APPLE__
+		// AppKit runs the main run loop in this mode (NSEventTrackingRunLoopMode) while a menu is open or the user
+		// moves or resizes a window, and SDL never does: the timer costs nothing otherwise.
+		CFRunLoopTimerContext context{0, this, nullptr, nullptr, nullptr};
+		CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+			nullptr, CFAbsoluteTimeGetCurrent(), 1.0 / 60.0, 0, 0, [](CFRunLoopTimerRef /*timer*/, void* self)
+			{ static_cast<SdlWindowSystem*>(self)->waitInside(); }, &context);
+		CFRunLoopAddTimer(CFRunLoopGetMain(), timer, CFSTR("NSEventTrackingRunLoopMode"));
+		m_trackingTimer = std::shared_ptr<void>(timer,
+			[](CFRunLoopTimerRef added)
+			{
+				CFRunLoopTimerInvalidate(added);
+				CFRelease(added);
+			});
+#endif
 	}
 
 	SdlWindowSystem::~SdlWindowSystem()
@@ -330,6 +347,7 @@ namespace gnubase::ui
 		SDL_Event event;
 		while (m_dialogEvent != 0 && SDL_PeepEvents(&event, 1, SDL_GETEVENT, m_dialogEvent, m_dialogEvent) == 1)
 			const std::unique_ptr<DialogResult> unused(static_cast<DialogResult*>(event.user.data1));
+		m_trackingTimer.reset();
 		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
@@ -437,6 +455,43 @@ namespace gnubase::ui
 		return result;
 	}
 
+#ifdef _WIN32
+	namespace
+	{
+		constexpr UINT_PTR g_waitTimer = 0x4D20; // a timer of GNUbase's windows, beside SDL's
+
+		// While the user moves or resizes a window or has its system menu open, DefWindowProc runs a message loop of
+		// its own, which still sends the window its timers. SDL's expose events for that come to event watches, but SDL
+		// holds a lock while it runs them, which another thread's SDL_PushEvent (wake) then waits for.
+		LRESULT CALLBACK waitingProc(
+			HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR windows)
+		{
+			switch (message)
+			{
+			case WM_ENTERSIZEMOVE:
+			case WM_ENTERMENULOOP:
+				SetTimer(hwnd, g_waitTimer, USER_TIMER_MINIMUM, nullptr);
+				break;
+			case WM_EXITSIZEMOVE:
+			case WM_EXITMENULOOP:
+				KillTimer(hwnd, g_waitTimer);
+				break;
+			case WM_TIMER:
+				if (wParam != g_waitTimer)
+					break;
+				reinterpret_cast<SdlWindowSystem*>(windows)->waitInside(); // which may destroy the window
+				return 0;
+			case WM_NCDESTROY:
+				RemoveWindowSubclass(hwnd, waitingProc, id);
+				break;
+			default:
+				break;
+			}
+			return DefSubclassProc(hwnd, message, wParam, lParam);
+		}
+	}
+#endif
+
 	WindowId SdlWindowSystem::createWindow(const WindowSpec& spec)
 	{
 		const Rect bounds = spec.bounds.value_or(Rect{0, 0, spec.size.width, spec.size.height});
@@ -464,6 +519,10 @@ namespace gnubase::ui
 			throw sdlError("SDL cannot open a window");
 		const WindowId id = SDL_GetWindowID(window);
 		m_textInputs[id] = std::make_unique<SdlTextInput>(window);
+#ifdef _WIN32
+		if (HWND hwnd = nativeWindow(window); hwnd != nullptr)
+			SetWindowSubclass(hwnd, waitingProc, 0, reinterpret_cast<DWORD_PTR>(this));
+#endif
 		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
 			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		return id;
@@ -881,9 +940,31 @@ namespace gnubase::ui
 		SDL_Window* sdl = sdlWindow(window);
 		if (sdl == nullptr)
 			return;
+		const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);
 		// Only a minimized one: restoring a maximized window would make it smaller.
-		if ((SDL_GetWindowFlags(sdl) & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
+		if ((flags & SDL_WINDOW_MINIMIZED) != 0 && !SDL_RestoreWindow(sdl))
 			logging::warning("SDL cannot restore a window: {}", SDL_GetError());
+#ifdef _WIN32
+		// SDL doesn't raise a hidden window, as the UI tests', but covered() reads the order they are in too.
+		if ((flags & SDL_WINDOW_HIDDEN) != 0)
+		{
+			if (HWND hwnd = nativeWindow(sdl); hwnd != nullptr)
+			{
+				// Behind another program's foreground window, HWND_TOP doesn't put this one in front of it, so put
+				// our other hidden windows directly behind this one instead: their order is what covered() reads.
+				int count = 0;
+				SDL_Window** windows = SDL_GetWindows(&count);
+				for (int i = 0; i < count; ++i)
+				{
+					if (windows[i] == sdl || (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_HIDDEN) == 0)
+						continue;
+					if (HWND other = nativeWindow(windows[i]); other != nullptr)
+						SetWindowPos(other, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+				}
+				SDL_free(windows);
+			}
+		}
+#endif
 		SDL_RaiseWindow(sdl);
 	}
 
@@ -1022,20 +1103,39 @@ namespace gnubase::ui
 					std::clamp<std::chrono::milliseconds::rep>(left.count(), 0, checkSignal.count()));
 			}
 			SDL_Event event;
-			if (!SDL_WaitEventTimeout(&event, wait))
+			m_waitedInside = false;
+			m_waitingForEvent = true;
+			const bool arrived = SDL_WaitEventTimeout(&event, wait);
+			m_waitingForEvent = false;
+			if (!arrived)
 			{
 				if (g_signalQuit != 0)
 				{
 					g_signalQuit = 0;
 					return WindowEvent{WindowEventKind::SignalQuit};
 				}
+				if (m_waitedInside) // what the handler did may need the caller before the timeout
+					return WindowEvent{WindowEventKind::Wake};
 				if (timeout && Clock::now() >= deadline)
 					return std::nullopt;
 				continue;
 			}
 			if (std::optional<WindowEvent> translated = translate(event))
 				return translated;
+			if (m_waitedInside)
+				return WindowEvent{WindowEventKind::Wake};
 		}
+	}
+
+	void SdlWindowSystem::waitInside()
+	{
+		if (!m_waitingForEvent || !m_onWaiting)
+			return;
+		m_waitingForEvent = false; // the handler doesn't run inside itself
+		m_waitedInside = true;
+		SDL_FlushEvent(m_wakeEvent); // they pile up as long as the loop runs, and the handler does what they are for
+		m_onWaiting();
+		m_waitingForEvent = true;
 	}
 
 	void SdlWindowSystem::wake()

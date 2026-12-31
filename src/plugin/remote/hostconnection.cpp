@@ -244,7 +244,7 @@ namespace gnubase::plugin::remote
 			{
 				Reader replyReader(message.body);
 				reply.ok = replyReader.u8() != 0;
-				reply.error = replyReader.string();
+				reply.error = replyReader.text(g_maxErrorText);
 				if (!replyReader.ok())
 					reply = {false, "the plugin host sent an invalid reply", {}, false};
 				else
@@ -266,14 +266,15 @@ namespace gnubase::plugin::remote
 			const uint32_t notification = notifyReader.u32();
 			const uint32_t detail = notifyReader.u32();
 			const uint32_t extra = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
-			const uint32_t extra2 = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
-			const uint32_t extra3 = notifyReader.ok() && notifyReader.remaining() >= 4 ? notifyReader.u32() : 0;
 			// Notifications of a newer minor version are ignored.
 			if (!notifyReader.ok() || notification < 1 || notification > g_lastNotification)
 				return;
+			const std::vector<uint8_t> payload = message.body.size() > 12
+				? std::vector<uint8_t>(message.body.begin() + 12, message.body.end())
+				: std::vector<uint8_t>();
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
-				found->second.first(static_cast<Notification>(notification), detail, extra, extra2, extra3);
+				found->second.first(static_cast<Notification>(notification), detail, extra, payload);
 		}
 		else if (isQuestion(message.type) && !message.tooLarge && message.body.size() <= g_maxQuestion)
 		{

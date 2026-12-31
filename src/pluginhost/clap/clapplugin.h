@@ -152,7 +152,7 @@ namespace gnubase::pluginhost::clap
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
 		// MenuPopup: the plugin's entries in the popup are those of its ContextMenu. guiDestroy drops an open popup.
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
-		// Gui: floating editors only; embedded windows and parenting wait for #69.
+		// Gui: floating editors, and embedded ones where the host process has frame windows for them (not on Wayland).
 		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;
 		bool guiCreate(plugin::WindowApi api, bool floating) override;
 		void guiDestroy() override;
@@ -168,6 +168,7 @@ namespace gnubase::pluginhost::clap
 #ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the plugin's ARA extension
 		bool openAudioSource(const plugin::AudioSource& source) override;
+		bool setMusicalContent(const plugin::MusicalContent& content) override;
 #endif
 
 		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
@@ -285,6 +286,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;
+		plugin::HostPlayback* m_hostPlayback = nullptr;
 		uint32_t m_popup = 0;                      // the open popup (popUpHostMenu); 0: none
 		uint32_t m_popupParam = plugin::g_noParam; // what it is for
 		plugin::HostTimers* m_hostTimers = nullptr;

@@ -59,6 +59,9 @@ namespace gnubase::app
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(
+			"headTracking", [this] { return m_headTrackingWindow; },
+			opener([this] { return m_shell.find(m_headTrackingWindow) != nullptr; }, [this] { toggleHeadTracking(); }));
+		m_docking.addWindow(
 			"videoPlayer", [this] { return m_videoPlayerWindow; },
 			opener([this] { return videoPlayer() != nullptr; }, [this] { toggleVideoPlayer(); }));
 		m_docking.addWindow(
@@ -92,6 +95,7 @@ namespace gnubase::app
 		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
+		m_docking.addWindow("remoteControlEditor", [this] { return m_remoteControlEditorWindow; });
 
 		m_keys.add({"window.addWorkspace",
 			"Opens the New Workspace dialog, which adds a global or project workspace with the window layout as it "

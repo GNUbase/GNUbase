@@ -89,4 +89,24 @@ namespace gnubase::text
 		}
 		return true;
 	}
+
+	// U+FFFD, which stands for a byte that isn't valid UTF-8.
+	inline constexpr std::string_view g_replacementCharacter = "\xEF\xBF\xBD";
+
+	// text as valid UTF-8: every byte that isn't becomes g_replacementCharacter, and what would make it longer than
+	// maxBytes is left off, after a whole character. Valid text within the limit stays as it is.
+	inline std::string validUtf8(std::string_view text, size_t maxBytes = std::string_view::npos)
+	{
+		std::string valid;
+		for (size_t at = 0; at < text.size();)
+		{
+			const size_t length = utf8Length(text, at);
+			const std::string_view next = length > 0 ? text.substr(at, length) : g_replacementCharacter;
+			if (next.size() > maxBytes - valid.size())
+				break;
+			valid += next;
+			at += std::max<size_t>(length, 1);
+		}
+		return valid;
+	}
 }

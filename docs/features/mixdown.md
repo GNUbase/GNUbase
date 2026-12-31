@@ -233,8 +233,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   processors the audio is that of an offline export. What is before the range renders in real time from 30 s before it,
   and as fast as it can before that (`realTimeDue` in `mixdown.cpp`): there plugins are in real-time mode but get their
   blocks faster than real time, so one that needs time to settle has only those 30 s for it, and its audio can differ
-  from an offline export's and from playback's. Cancelling ends the wait at once. Quick export stays offline. No
-  external devices are involved in the private render yet, so nothing else changes.
+  from an offline export's and from playback's. Cancelling ends the wait at once. Quick export stays offline.
+- **External effects and instruments** (p. 51). An export through one that isn't bypassed or inactive renders in real
+  time through the audio device, with or without `realTime`, also a quick export (`external-hardware.md`).
 - **Two passes per file.** As it renders, each file is written at 32-bit float, after the sample rate conversion, into a
   part file next to it (`<file>.part`), which measures its peak and where its last audible sample is. Then the part file
   is copied into the file's format, with the gain and the dither, and removed. A failed export removes its part files
@@ -460,8 +461,6 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## Not yet
 
 - 8-bit files.
-- External effects and instruments, which a private render doesn't reach: an export through an external effect that isn't
-  bypassed is refused (`external-hardware.md`).
 - Tempo changes within a file in its iXML chunk.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 

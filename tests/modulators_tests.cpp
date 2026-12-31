@@ -11,6 +11,7 @@
 #include "engine/graph/graph.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/testsynth.h"
+#include "platform/files.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -1197,6 +1198,138 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 	CHECK(announced == 3 * (static_cast<int>(states.size()) - 1));
 }
 
+TEST_CASE("a modulator's A/B settings switch, apply, keep their banks on load and in presets", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId lfo = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	const ObjectId shaper = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "shaper"}})
+								.at("modulator")
+								.at("id")
+								.get<ObjectId>();
+	const auto list = [&](ObjectId id)
+	{
+		const Json modulators = run(client, "modulator.list").at("modulators");
+		for (const Json& each : modulators)
+			if (each.at("id") == id)
+				return each;
+		return Json::object();
+	};
+	const auto frequency = [&](ObjectId id) { return list(id).at("parameters").at("frequency").get<double>(); };
+	const auto nodes = [&](ObjectId id) { return list(id).at("nodes"); };
+	std::atomic<int> announced = 0;
+	const Listener listener(
+		engine, [&announced](const Event& event) { announced += event.name == "modulators.changed" ? 1 : 0; });
+	run(client, "modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 4.5}}}});
+	std::vector<Json> states = {run(client, "modulator.list").at("modulators")};
+	const auto step = [&](const std::string& command, const Json& parameters)
+	{
+		const int before = run(client, "history.get").at("position").get<int>();
+		const Json result = run(client, command, parameters);
+		CHECK(run(client, "history.get").at("position") == before + 1);
+		states.push_back(run(client, "modulator.list").at("modulators"));
+		return result;
+	};
+
+	// A starts without B; the first switch copies A into B and makes B active (the settings stay the same).
+	CHECK(list(lfo).value("settingsB", false) == false);
+	const Json first = step("modulator.compare", {{"modulator", lfo}});
+	CHECK(first.at("modulator").at("settingsB") == true);
+	CHECK(first.at("modulator").at("parameters").at("frequency") == 4.5);
+	// Changes go to the active bank B; switching back restores A and switches again restores B.
+	step("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 9.0}}}});
+	CHECK(frequency(lfo) == 9.0);
+	const Json back = step("modulator.compare", {{"modulator", lfo}});
+	CHECK(back.at("modulator").at("settingsB") == false);
+	CHECK(back.at("modulator").at("parameters").at("frequency") == 4.5);
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(list(lfo).at("settingsB") == true);
+	CHECK(frequency(lfo) == 9.0);
+	// Apply Current Settings to A and B copies the active bank to the other one and stays on it.
+	const Json applied = step("modulator.applyCompare", {{"modulator", lfo}});
+	CHECK(applied.at("modulator").at("settingsB") == true);
+	CHECK(applied.at("modulator").at("parameters").at("frequency") == 9.0);
+	step("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 3.0}}}});
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 9.0);
+	step("modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 3.0);
+
+	// A shaper's nodes are part of its settings as well.
+	const Json nodesA = Json::array({{{"position", 0.0}, {"value", 0.2}}, {{"position", 0.5}, {"value", 0.8}},
+		{{"position", 1.0}, {"value", 0.2}}});
+	const Json nodesB = Json::array({{{"position", 0.0}, {"value", 0.6}}, {{"position", 0.5}, {"value", 0.1}},
+		{{"position", 1.0}, {"value", 0.6}}});
+	step("modulator.set", {{"modulator", shaper}, {"nodes", nodesA}});
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.2);
+	step("modulator.set", {{"modulator", shaper}, {"nodes", nodesB}});
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.2);
+	CHECK(nodes(shaper).at(1).at("value") == 0.8);
+	step("modulator.compare", {{"modulator", shaper}});
+	CHECK(nodes(shaper).at(0).at("value") == 0.6);
+
+	// Undo and redo walk through every state.
+	for (size_t i = states.size() - 1; i > 0; --i)
+	{
+		run(client, "history.undo");
+		CHECK(run(client, "modulator.list").at("modulators") == states[i - 1]);
+	}
+	for (size_t i = 1; i < states.size(); ++i)
+	{
+		run(client, "history.redo");
+		CHECK(run(client, "modulator.list").at("modulators") == states[i]);
+	}
+
+	// Both banks go into the project file, and the active bank is what a duplicate starts with.
+	const Json before = run(client, "modulator.list").at("modulators");
+	const std::string file = (dir.path() / "ab.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	CHECK(run(client, "modulator.list").at("modulators").empty());
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "modulator.list").at("modulators") == before);
+	CHECK(list(lfo).at("settingsB") == true);
+	CHECK(frequency(lfo) == 3.0);
+	run(client, "modulator.compare", {{"modulator", lfo}});
+	CHECK(frequency(lfo) == 9.0); // the other bank came back too
+	run(client, "modulator.compare", {{"modulator", lfo}});
+	const Json copy = run(client, "modulator.add", {{"copy", lfo}}).at("modulator");
+	CHECK(copy.at("settingsB") == true);
+	CHECK(copy.at("parameters").at("frequency") == 3.0);
+	run(client, "modulator.compare", {{"modulator", copy.at("id")}});
+	CHECK(frequency(copy.at("id").get<ObjectId>()) == 9.0);
+
+	// A preset keeps the active settings only: loading it leaves the other bank and the active bank's side alone.
+	const Json saved = run(client, "modulator.savePreset", {{"modulator", lfo}, {"name", "Bank"}});
+	const std::string text = gnubase::files::readFile(saved.at("file").get<std::string>()).value_or("");
+	const Json preset = Json::parse(text, nullptr, false);
+	REQUIRE(preset.is_object());
+	CHECK(preset.at("parameters").at("frequency") == 3.0);
+	CHECK(!preset.contains("settingsB"));
+	CHECK(!preset.contains("otherParameters"));
+	CHECK(!preset.contains("otherNodes"));
+	const ObjectId other = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+							   .at("modulator")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "modulator.set", {{"modulator", other}, {"parameters", {{"frequency", 2.0}}}});
+	run(client, "modulator.compare", {{"modulator", other}});
+	run(client, "modulator.loadPreset", {{"modulator", other}, {"name", "Bank"}});
+	CHECK(list(other).at("settingsB") == true);
+	CHECK(frequency(other) == 3.0);
+	run(client, "modulator.compare", {{"modulator", other}});
+	CHECK(list(other).at("settingsB") == false);
+	CHECK(frequency(other) == 2.0);
+	CHECK(announced > 0);
+}
+
 TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with it", "[unit]")
 {
 	Modulated track("envelopeFollower");
@@ -1442,6 +1575,189 @@ TEST_CASE("modulators are saved, loaded and copied with their tracks", "[integra
 	CHECK(track.list().empty());
 	run(track.client, "history.undo");
 	CHECK(track.list() == before);
+}
+
+TEST_CASE(
+	"track.loadPreset gives tracks the preset's modulators, with their connections and sources remapped", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json source = run(client, "track.add", {{"type", "audio"}, {"name", "Source"}}).at("track");
+	const ObjectId sourceTrack = source.at("id").get<ObjectId>();
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	const Json side = run(client, "track.add", {{"type", "audio"}, {"name", "Side"}}).at("track");
+	const ObjectId sideTrack = side.at("id").get<ObjectId>();
+	const ObjectId sideChannel = side.at("channel").get<ObjectId>();
+	const Json trigger = run(client, "track.add", {{"type", "midi"}, {"name", "Trigger"}}).at("track");
+	const ObjectId triggerTrack = trigger.at("id").get<ObjectId>();
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", sourceChannel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const ObjectId lfo = run(client, "modulator.add",
+		{{"track", sourceTrack}, {"type", "lfo"}, {"name", "Wobble"},
+			{"parameters", {{"frequency", 4.5}, {"retriggerMode", 2}}}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	run(client, "modulator.set", {{"modulator", lfo}, {"trigger", triggerTrack}});
+	run(client, "modulator.connect",
+		{{"modulator", lfo}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"depth", 0.5}});
+	run(client, "modulator.connect", {{"modulator", lfo}, {"target", {{"type", "volume"}}}, {"depth", 0.25}});
+	const ObjectId macro = run(client, "modulator.add", {{"track", sourceTrack}, {"type", "macro"}, {"name", "Knob"}})
+							   .at("modulator")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "modulator.connect",
+		{{"modulator", macro}, {"target", {{"type", "modulator"}, {"modulator", lfo}, {"parameter", "frequency"}}},
+			{"depth", 0.5}});
+	const ObjectId follower = run(client, "modulator.add", {{"track", sourceTrack}, {"type", "envelopeFollower"}})
+								  .at("modulator")
+								  .at("id")
+								  .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", follower}, {"sideChain", {{{"channel", sideChannel}, {"level", 3.0}}}}});
+	run(client, "track.savePreset", {{"tracks", {sourceTrack, sideTrack, triggerTrack}}, {"name", "Modulated"}});
+
+	const Json target = run(client, "track.add", {{"type", "audio"}, {"name", "Target"}}).at("track");
+	const ObjectId targetTrack = target.at("id").get<ObjectId>();
+	const ObjectId targetChannel = target.at("channel").get<ObjectId>();
+	const Json targetSide = run(client, "track.add", {{"type", "audio"}, {"name", "Target Side"}}).at("track");
+	const ObjectId targetSideTrack = targetSide.at("id").get<ObjectId>();
+	const ObjectId targetSideChannel = targetSide.at("channel").get<ObjectId>();
+	const Json targetTrigger = run(client, "track.add", {{"type", "midi"}, {"name", "Target Trigger"}}).at("track");
+	const ObjectId targetTriggerTrack = targetTrigger.at("id").get<ObjectId>();
+	const ObjectId old = run(client, "modulator.add", {{"track", targetTrack}, {"type", "random"}})
+							 .at("modulator")
+							 .at("id")
+							 .get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", old}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	const Json before = run(client, "modulator.list", {{"track", targetTrack}}).at("modulators");
+	const size_t steps = run(client, "history.get").at("steps").size();
+	run(client, "track.loadPreset",
+		{{"tracks", {targetTrack, targetSideTrack, targetTriggerTrack}}, {"name", "Modulated"}});
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+
+	Json modulators = run(client, "modulator.list", {{"track", targetTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 3);
+	CHECK(modulators.at(0).at("type") == "lfo");
+	CHECK(modulators.at(0).at("name") == "Wobble");
+	CHECK(modulators.at(0).at("parameters").at("frequency") == 4.5);
+	CHECK(modulators.at(0).at("trigger") == targetTriggerTrack);
+	const ObjectId targetSlot =
+		run(client, "plugin.list", {{"channel", targetChannel}}).at("slots").at(0).at("id").get<ObjectId>();
+	REQUIRE(modulators.at(0).at("connections").size() == 2);
+	CHECK(modulators.at(0).at("connections").at(0).at("target") ==
+		Json{{"type", "plugin"}, {"slot", targetSlot}, {"parameter", 0}});
+	CHECK(modulators.at(0).at("connections").at(1).at("target") == Json{{"type", "volume"}});
+	CHECK(modulators.at(1).at("type") == "macro");
+	CHECK(modulators.at(1).at("connections").at(0).at("target") ==
+		Json{{"type", "modulator"}, {"modulator", modulators.at(0).at("id")}, {"parameter", "frequency"}});
+	CHECK(modulators.at(2).at("type") == "envelopeFollower");
+	REQUIRE(modulators.at(2).at("sideChain").size() == 1);
+	CHECK(modulators.at(2).at("sideChain").at(0).at("channel") == targetSideChannel);
+	CHECK(modulators.at(2).at("sideChain").at(0).at("level") == 3.0);
+	CHECK(run(client, "modulator.list", {{"track", targetSideTrack}}).at("modulators").empty());
+
+	// One undo step takes the preset's modulators back off and gives the track its own again.
+	run(client, "history.undo");
+	CHECK(run(client, "modulator.list", {{"track", targetTrack}}).at("modulators") == before);
+}
+
+TEST_CASE("track.loadPreset leaves out a side-chain source that would close a routing loop", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json first = run(client, "track.add", {{"type", "group"}, {"name", "First"}}).at("track");
+	const ObjectId firstTrack = first.at("id").get<ObjectId>();
+	const Json second = run(client, "track.add", {{"type", "group"}, {"name", "Second"}}).at("track");
+	const ObjectId secondTrack = second.at("id").get<ObjectId>();
+	const ObjectId secondChannel = second.at("channel").get<ObjectId>();
+	const ObjectId follower = run(client, "modulator.add", {{"track", firstTrack}, {"type", "envelopeFollower"}})
+								  .at("modulator")
+								  .at("id")
+								  .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", follower}, {"sideChain", {{{"channel", secondChannel}, {"level", 0.0}}}}});
+	run(client, "track.savePreset", {{"tracks", {firstTrack, secondTrack}}, {"name", "Groups"}});
+
+	// The first group plays into the second: a side-chain from the second's channel would close a loop.
+	const Json a = run(client, "track.add", {{"type", "group"}, {"name", "A"}}).at("track");
+	const ObjectId aTrack = a.at("id").get<ObjectId>();
+	const ObjectId aChannel = a.at("channel").get<ObjectId>();
+	const Json b = run(client, "track.add", {{"type", "group"}, {"name", "B"}}).at("track");
+	const ObjectId bTrack = b.at("id").get<ObjectId>();
+	const ObjectId bChannel = b.at("channel").get<ObjectId>();
+	run(client, "channel.set", {{"channel", aChannel}, {"output", bChannel}});
+	run(client, "track.loadPreset", {{"tracks", {aTrack, bTrack}}, {"name", "Groups"}});
+	Json modulators = run(client, "modulator.list", {{"track", aTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	CHECK(modulators.at(0).at("type") == "envelopeFollower");
+	CHECK(modulators.at(0).at("sideChain").empty());
+
+	// The other way around, the source comes along.
+	const Json c = run(client, "track.add", {{"type", "group"}, {"name", "C"}}).at("track");
+	const ObjectId cTrack = c.at("id").get<ObjectId>();
+	const ObjectId cChannel = c.at("channel").get<ObjectId>();
+	const Json d = run(client, "track.add", {{"type", "group"}, {"name", "D"}}).at("track");
+	const ObjectId dTrack = d.at("id").get<ObjectId>();
+	const ObjectId dChannel = d.at("channel").get<ObjectId>();
+	run(client, "channel.set", {{"channel", dChannel}, {"output", cChannel}});
+	run(client, "track.loadPreset", {{"tracks", {cTrack, dTrack}}, {"name", "Groups"}});
+	modulators = run(client, "modulator.list", {{"track", cTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	REQUIRE(modulators.at(0).at("sideChain").size() == 1);
+	CHECK(modulators.at(0).at("sideChain").at(0).at("channel") == dChannel);
+}
+
+TEST_CASE("track.loadPreset leaves out a side-chain source that loops together with another of the preset", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json first = run(client, "track.add", {{"type", "group"}, {"name", "First"}}).at("track");
+	const ObjectId firstTrack = first.at("id").get<ObjectId>();
+	const ObjectId firstChannel = first.at("channel").get<ObjectId>();
+	const Json second = run(client, "track.add", {{"type", "group"}, {"name", "Second"}}).at("track");
+	const ObjectId secondTrack = second.at("id").get<ObjectId>();
+	const ObjectId secondChannel = second.at("channel").get<ObjectId>();
+	const Json third = run(client, "track.add", {{"type", "group"}, {"name", "Third"}}).at("track");
+	const ObjectId thirdTrack = third.at("id").get<ObjectId>();
+	const ObjectId firstFollower = run(client, "modulator.add", {{"track", firstTrack}, {"type", "envelopeFollower"}})
+									   .at("modulator")
+									   .at("id")
+									   .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", firstFollower}, {"sideChain", {{{"channel", secondChannel}, {"level", 0.0}}}}});
+	const ObjectId thirdFollower = run(client, "modulator.add", {{"track", thirdTrack}, {"type", "envelopeFollower"}})
+									   .at("modulator")
+									   .at("id")
+									   .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", thirdFollower}, {"sideChain", {{{"channel", firstChannel}, {"level", 0.0}}}}});
+	run(client, "track.savePreset", {{"tracks", {firstTrack, secondTrack, thirdTrack}}, {"name", "Groups"}});
+
+	// The third group plays into the second: the first group's side-chain from the second makes the second feed
+	// the first, and then the third's side-chain from the first closes the loop through the third group.
+	const Json a = run(client, "track.add", {{"type", "group"}, {"name", "A"}}).at("track");
+	const ObjectId aTrack = a.at("id").get<ObjectId>();
+	const Json b = run(client, "track.add", {{"type", "group"}, {"name", "B"}}).at("track");
+	const ObjectId bTrack = b.at("id").get<ObjectId>();
+	const ObjectId bChannel = b.at("channel").get<ObjectId>();
+	const Json c = run(client, "track.add", {{"type", "group"}, {"name", "C"}}).at("track");
+	const ObjectId cTrack = c.at("id").get<ObjectId>();
+	const ObjectId cChannel = c.at("channel").get<ObjectId>();
+	run(client, "channel.set", {{"channel", cChannel}, {"output", bChannel}});
+	run(client, "track.loadPreset", {{"tracks", {aTrack, bTrack, cTrack}}, {"name", "Groups"}});
+	Json modulators = run(client, "modulator.list", {{"track", aTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	REQUIRE(modulators.at(0).at("sideChain").size() == 1);
+	CHECK(modulators.at(0).at("sideChain").at(0).at("channel") == bChannel);
+	modulators = run(client, "modulator.list", {{"track", cTrack}}).at("modulators");
+	REQUIRE(modulators.size() == 1);
+	CHECK(modulators.at(0).at("sideChain").empty());
 }
 
 TEST_CASE("a folder's modulators go with its group channel", "[integration]")

@@ -17,6 +17,10 @@ MCP and Lua scripts can do all it does.
     [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples, multi-processing
     (`audio.setProcessing`) and Anticipative Processing, off or a level with its latency (the user setting
     `audio.prefetch`, [prefetch.md](prefetch.md)).
+  - *Video Player* (#198, reference manual pp. 1531–1532, [video.md](video.md)): the video output device and settings
+    from `video.get` and `video.set`: the Device and Format rows show the Onscreen Window and its fixed format, Active
+    is checked and disabled, and Color Space, Offset (ms), Show Timecode, Position and Video Files Color Space are
+    edited with Apply and OK, while Cancel drops them and the settings window applies and follows them.
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
     none; Open Config App for a CoreAudio device, [coreaudio.md](coreaudio.md)), the latencies, the sample rate, buffer
     size and clock source the driver offers, Externally Clocked (`externallyClocked`,
@@ -62,23 +66,23 @@ MCP and Lua scripts can do all it does.
   - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
     banks of assignments ([generic-remote.md](generic-remote.md)).
   - *Mackie Control* (#194, Remote Control Devices pp. 5–8, reference manual pp. 1079–1081): the Mackie Control
-    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select and the user commands of
-    their buttons (p. 1082: a button, a category and a command), with Add Device, Remove Device and Reset
-    ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
+    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select, Relay Click (p. 46),
+    Smart Switch Delay (p. 1081) and the user commands of their buttons (p. 1082: a button, a category and a command),
+    with Add Device, Remove Device and Reset ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
     `mackieControl.add`, `mackieControl.set` and `mackieControl.remove`, and Reset sends `mackieControl.reset`.
   - *Joysticks* (#194, reference manual p. 1087): the connected joysticks that the app reported, each with its Enabled
     check box ([joystick.md](joystick.md)); Apply and OK send the switches that changed with `joystick.set`, and Cancel
     drops them. With none connected the page says so.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
-  Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
-  one, so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and
-  running if the old one ran ([audio-devices.md](audio-devices.md), #712), the device's settings with `audio.set`, ports with `audio.setPort`
-  and `midi.setPort`. Multi-processing changes while the device stands, so the dialog stops a running device for it
-  and starts it again. Apply reads everything again from the engine and shows the errors of commands that failed; OK
-  closes the dialog unless one failed. A Generic Remote page that the engine doesn't have yet, e.g. because of a wrong
-  number, stays as the user left it. While a fallback plays because the device chosen last couldn't be used, at
-  startup or when another driver was picked (`failed` in `audio.get`), the message line says which, why and what plays
-  instead: the dummy device, or the backend's default device with the fallback device `default`
+  Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new one,
+  so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and running if
+  the old one ran ([audio-devices.md](audio-devices.md), #712), the device's settings with `audio.set`, ports with
+  `audio.setPort` and `midi.setPort`. Multi-processing changes while the device stands, so the dialog stops a running
+  device for it and starts it again. Apply reads everything again from the engine and shows the errors of commands that
+  failed; OK closes the dialog unless one failed. A Generic Remote page that the engine doesn't have yet, e.g. because
+  of a wrong number, stays as the user left it. While a fallback plays because the device chosen last couldn't be used,
+  at startup or when another driver was picked (`failed` in `audio.get`), the message line says which, why and what
+  plays instead: the dummy device, or the backend's default device with the fallback device `default`
   ([audio-devices.md](audio-devices.md)). The driver list then shows the fallback's driver. Apply or OK with that
   driver picked in the list makes the fallback the user's choice: `audio.setDevice` with `remember`, then `audio.set`
   with what the pages changed. Only once the list was touched, though: an OK only to read the message leaves the
@@ -123,32 +127,33 @@ MCP and Lua scripts can do all it does.
   in the background, processing precision, the extra processing buffer and power scheme options, disk preload and the
   MIDI input and output monitors.
 - **Tests:** `tests/studiosetup_tests.cpp` opens the dialog through its UI command on the dummy device and a dummy MIDI
-  keyboard and drives it with `ui::Automation`: it shows the driver, the device's settings and its ports; a new sample
-  rate, a renamed and a hidden port and a renamed MIDI input that leaves all MIDI inputs reach the engine with OK,
-  Adjust for Record Latency toggled through the engine, the Note Expression Input page sets up the keyboard's channel
-  rotation, and an invalid pitch range keeps it open; it sets each dimension's MIDI Message and Note Expression
-  Assignment, with Use for Tuning and X's Tuning following each other and X's own assignment coming back with Use for
-  Tuning off; it sets up both zones with Upper Zone Channels, only for both zones, and shows the lower zone's Used
-  Channels after Apply; MIDI PolyPressure is a Note Expression Assignment; a detected LinnStrument has its page, which
-  shows its input with the preset, and the MIDI Activity display shows the device's messages, and none of them on
-  another input's fields, and no activity once the dialog is closed; with two keyboards, switching between them keeps
-  each one's edits, and after Apply the page still shows the second; Cancel drops a change, Apply changes
-  multi-processing and the level of anticipative processing while the device runs, a bad record shift keeps the dialog
-  open with the message, and Reset reopens the device. The Joysticks page deactivates a connected joystick with Apply,
-  follows a joystick that connects after Apply, keeps a switch changed elsewhere on OK, keeps it deactivated with
-  Cancel, and says when none is connected; the project window's selection focuses the track for the joystick. With a
-  fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches to its device's
-  driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source until the user
-  picks one. The message line says why the device chosen last can't be used and names the fallback that plays instead,
-  the dummy device or the backend's default device; Apply and OK leave the fallback alone until the driver list is
-  touched, and then Apply saves it as the user's choice at the block size it plays with. Outside the open dialog a
-  fallback shows as an Audio Device notice. Running the command again keeps the one open dialog. `tests/audio_tests.cpp`
-  checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with the same settings
-  folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`; that two engines
-  on one settings folder each change a port and the file keeps both; that a later GNUbase's members of an entry stay,
-  and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`, `midi.setPort`,
-  `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`, `audio.portsChanged` or
-  `midi.changed`; that `settings.set` and `settings.reset` on the port settings send `audio.portsChanged` and
-  `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy MIDI backend; that port
-  settings changed before the ports are listed send no `midi.changed`; and that a port plugged in before a settings
-  change reaches the clients with the `midi.refresh` after it.
+  keyboard and drives it with `ui::Automation`: its Video Player page shows the video settings, refuses a bad offset
+  with a message, and sends the changed settings with Apply and OK while Cancel drops them; it shows the driver, the
+  device's settings and its ports; a new sample rate, a renamed and a hidden port and a renamed MIDI input that leaves
+  all MIDI inputs reach the engine with OK, Adjust for Record Latency toggled through the engine, the Note Expression
+  Input page sets up the keyboard's channel rotation, and an invalid pitch range keeps it open; it sets each dimension's
+  MIDI Message and Note Expression Assignment, with Use for Tuning and X's Tuning following each other and X's own
+  assignment coming back with Use for Tuning off; it sets up both zones with Upper Zone Channels, only for both zones,
+  and shows the lower zone's Used Channels after Apply; MIDI PolyPressure is a Note Expression Assignment; a detected
+  LinnStrument has its page, which shows its input with the preset, and the MIDI Activity display shows the device's
+  messages, and none of them on another input's fields, and no activity once the dialog is closed; with two keyboards,
+  switching between them keeps each one's edits, and after Apply the page still shows the second; Cancel drops a change,
+  Apply changes multi-processing and the level of anticipative processing while the device runs, a bad record shift
+  keeps the dialog open with the message, and Reset reopens the device. The Joysticks page deactivates a connected
+  joystick with Apply, follows a joystick that connects after Apply, keeps a switch changed elsewhere on OK, keeps it
+  deactivated with Cancel, and says when none is connected; the project window's selection focuses the track for the
+  joystick. With a fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches to
+  its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source
+  until the user picks one. The message line says why the device chosen last can't be used and names the fallback that
+  plays instead, the dummy device or the backend's default device; Apply and OK leave the fallback alone until the
+  driver list is touched, and then Apply saves it as the user's choice at the block size it plays with. Outside the open
+  dialog a fallback shows as an Audio Device notice. Running the command again keeps the one open dialog.
+  `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with
+  the same settings folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`;
+  that two engines on one settings folder each change a port and the file keeps both; that a later GNUbase's members of
+  an entry stay, and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`,
+  `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
+  `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
+  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy
+  MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a port plugged
+  in before a settings change reaches the clients with the `midi.refresh` after it.

@@ -24,6 +24,17 @@ project window. What it shows of files comes from the [media library](media-libr
   and Key filter them; each list has the values that the files have, with how many have them, and Reset Filter clears
   them. At most 500 rows show, and the message line says of how many. The rack follows what other clients change in the
   library.
+- **Logical filter** (pp. 791-793). Logical in the Filters section replaces the attribute lists by filter lines, of
+  which there is at least one and at most seven: each names what it looks at (Any Attribute by default, or one of the
+  attributes that `mediaLibrary.get` lists, the user's own too), how it compares it and the value, with a second field
+  for in range; + adds a line after it and - takes it away, and at seven lines + and at one line - are switched off,
+  where they would do nothing. A yes-and-no attribute's value is a list of Yes and No, which the line sends as true or
+  false, as the dialog has it (p. 800); any other attribute's value is a field. The engine's `mediaLibrary.search`
+  takes the lines as its `logical`, and a file must fit every one of them; a line with nothing typed in it yet doesn't
+  count. Any Attribute looks at the name and the attributes of the file, as the text search does, and not at the length,
+  size, sample rate and channels that its row shows: a line names one of those to compare it. The attribute lists don't
+  filter while Logical is on, though they keep what was chosen for when it goes off again. The reference has it in its
+  browser window only (p. 791), where our browser window is the same rack.
 - **Favorites and folders.** Add Favorite takes a folder from the system's dialog, or in the File Browser the selected
   folder or else the one shown; a favorite is a tile that opens its files, and Remove Favorite is in its context menu.
   In the File Browser a double click opens a folder, Up the one around it, and Scan Folder turns the scan of the
@@ -32,7 +43,10 @@ project window. What it shows of files comes from the [media library](media-libr
   again.
 - **Context menu.** It works on the selected rows; a right click on a row that isn't selected selects it alone.
 - **Attributes.** Edit Attributes in the rows' context menu opens `resources/ui/media-attributes.rml` for the selected
-  files that the library knows, with the values they share. OK sets those that the user changed.
+  files that the library knows, with the values they share. OK sets those that the user changed. The user's own
+  attributes have a row each below the others (p. 800), a text field, a number field or Yes and No, and their names as
+  the user gave them: the dialog reads them from the library (`mediaLibrary.get`), so a name may hold any text, a colon
+  or a comma too. What they are and what their values are is in [media-library.md](media-library.md).
 - **Previewer** (pp. 783-785). Preview plays the selected audio file with `audition.start` and its `file` parameter
   ([audition.md](audition.md)), without adding it to the project, and the waveform above the controls shows the file
   from a background `audioFile.peaks` job, whose answer comes with `job.finished`; a request for a file that is no
@@ -58,20 +72,27 @@ project window. What it shows of files comes from the [media library](media-libr
   and drum pads take them. Files the media library tags as drums or effects start with Global Transpose Independent
   (p. 421, [transpose.md](transpose.md)). An instrument dropped on the track list or the event display makes a track;
   an effect makes an effect track on the track list or below the tracks, and an insert on a track's lane; a track
-  preset dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect track with its effect is
-  one undo step. Why the engine refused something shows in the dialog of failed imports.
+  preset dropped on a track gives that track its sound, elsewhere it adds its tracks. On the inspector, an instrument
+  dropped on an instrument track exchanges the track's instrument (`channel.set` `instrument`), a track preset gives
+  the shown track its sound (`track.loadPreset`), and an effect dropped on the Inserts or Sends section becomes an
+  insert (`plugin.insert`). A mixer strip's Inserts and Sends sections take effects as inserts too, in the lower zone's
+  mixer, in a mixer window and in the channel settings window; an FX chain preset dropped on the Inserts section of the
+  inspector or a mixer strip replaces the channel's inserts (`channel.loadFxChainPreset`, p. 803). An effect track with
+  its effect is one undo step. Why the engine refused something shows in the dialog of failed imports.
 
 ## Not yet
 
 In #196: pausing the preview, Link to Transpose Track, Transpose to Root Key, Tapemachine Style, a preview that starts
 in sync with the project, Musical Mode for a file inserted with Link to Project Tempo on, and inserting only the
 selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and patterns (pp. 785-790), which need an
-instrument to play them through; dropping onto the inspector's and the mixer's insert slots and onto an instrument
-track's inspector to exchange its instrument (pp. 769-770); pictures of plugins (pp. 771-772); sorting by collection
+instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
+inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
 folder, category or vendor (p. 766); result columns, shuffling, showing a file in the system's file manager, moving and
 deleting files (pp. 778-780); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a folder's
-context menu (p. 771); taking single subfolders out of a scan (p. 776); the browser window's own layout with the
-logical filter, the rating filter and the attribute inspector (pp. 772-800).
+context menu (p. 771); taking single subfolders out of a scan (p. 776); filter lines that name several attributes at
+once, where a line of ours takes one and the reference's Select Filter Attributes takes more (p. 792); is empty with
+Any Attribute, which finds no file, since a file always has a name; the browser window's own layout with the rating
+filter and the attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800).
 
 ## Checks
 
@@ -79,10 +100,17 @@ logical filter, the rating filter and the attribute inspector (pp. 772-800).
 dialog, the context menu's selection, the file browser, its search and its scans, previews by hand, with Space and on
 selection, the previewer's waveform, selection range, its handles at any UI scale and a drag released outside it, its
 speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
-selected, the Presets and User Presets pages with their files and the FX chain preset loaded from one, the Loops &
-Samples page's types, inserting MIDI loops and refusing the other types, inserting and dropping files, instruments,
-effects and track presets with their undo steps, the window that F5 opens and a drag from it into the project, and the
-pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that a loop of slices previews as its
-slices at its own tempo, and the previewer's speed with and without kept pitch, transpose, tempo link at the cursor,
-and live level ramp on other files; `tests/peaks_tests.cpp` checks `audioFile.peaks`, including long files and a
-cancelled job.
+selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
+and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
+defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once
+a text attribute takes the line, the Presets and User
+Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types, inserting
+MIDI loops and refusing the other types, inserting and dropping files, instruments,
+effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto
+the inspector, effects and FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings
+window and the lower zone's mixer, across windows with known window positions and as on native Wayland, from a docked
+and a floating rack, a mixer window overlapping the track list or minimized over it, the window that F5 opens and a drag
+from it into the project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that
+a loop of slices previews as its slices at its own tempo, and the previewer's speed with and without kept pitch,
+transpose, tempo link at the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks
+`audioFile.peaks`, including long files and a cancelled job.

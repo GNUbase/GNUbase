@@ -67,6 +67,9 @@ are still there and in the folders that the startup scan searches (#2939). Wheth
 startup scan to find out: it confirms the plugins that are the same, and forgets those that the file no longer has or
 that no longer load.
 
+A plugin's name, vendor, version, features and id are valid UTF-8 of at most 1024 bytes each, whatever bytes the plugin
+gives ([plugin-api.md](../plugin-api.md#a-plugins-texts)), so one odd name doesn't keep the scan from being saved.
+
 A file that failed the scan is kept in the `plugins.scanFailures` user setting with its modification time and size. The
 scan at startup leaves it out, and so doesn't report it, while it is unchanged and on the blocklist, so a file that
 hangs costs its timeout once and not at every start. It is tried again when it changed, when `plugins.scan` or

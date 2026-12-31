@@ -268,7 +268,9 @@ namespace gnubase::ui
 				R"(</menuitem><menuitem class="insert-menu-last-pre">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.lastPreFader")) +
 				R"(</menuitem><menuitem class="insert-menu-remove">)" +
-				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) + "</menuitem>" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.removeInsert")) +
+				R"(</menuitem><menuitem class="insert-menu-remote-editor">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.remoteControlEditor")) + "</menuitem>" +
 				R"(<menuitem class="insert-menu-copy"><span class="qc-label"/></menuitem>)"
 				R"(<menuitem class="insert-menu-paste"><span class="qc-label"/></menuitem>)" +
 				quickSlotsMenuRml() + R"(</menu><menu id=")" + m_presetMenuId + R"("></menu><menu id=")" +
@@ -1117,7 +1119,6 @@ namespace gnubase::ui
 		}
 		if (field == "split")
 		{
-			const Json* current = slotAt(*channel, static_cast<int>(index));
 			const std::string base = path[0] + "-" + path[1];
 			const auto selectValue = [box, &base](const char* side) -> std::string
 			{
@@ -1158,15 +1159,9 @@ namespace gnubase::ui
 			}
 			if (path.size() == 4 && (path[3] == "left" || path[3] == "right"))
 			{
-				const char* otherSide = path[3] == "left" ? "right" : "left";
-				std::string other = selectValue(otherSide);
-				if (other.empty() && current != nullptr && current->contains("split"))
-					other = current->at("split").at(otherSide).dump();
-				if (other.empty())
-					return;
+				// This side only: the other list may still show an older choice, and sending it would undo the newer.
 				Json split = Json::object();
 				split[path[3]] = std::stoull(event.GetParameter<Rml::String>("value", "0"));
-				split[otherSide] = std::stoull(other);
 				m_binding.send("plugin.set", {{"slot", slot}, {"split", std::move(split)}}, whenRefused());
 			}
 			return;
@@ -1711,6 +1706,18 @@ namespace gnubase::ui
 			loadDialog("insert-preset.rml", chainChannel != 0 ? "inserts.chainSaveTitle" : title);
 		if (dialog == nullptr)
 			return;
+		const char* help = nullptr;
+		if (chainChannel != 0)
+			help = "help.dialog.insertFxChainPreset";
+		else if (asDefault)
+			help = "help.dialog.insertDefaultPreset";
+		if (help != nullptr)
+		{
+			const std::string prefix(help);
+			dialog->SetAttribute("help", m_strings.text(prefix));
+			if (Rml::Element* ok = dialog->GetElementById("insert-preset-ok"))
+				ok->SetAttribute("help", m_strings.text(prefix + ".ok"));
+		}
 		m_presetDialogSlot = slot;
 		m_presetDialogDefault = asDefault;
 		m_chainDialogChannel = chainChannel;
@@ -1773,6 +1780,7 @@ namespace gnubase::ui
 		enable(".insert-menu-select", select);
 		enable(".insert-menu-last-pre", lastPre);
 		enable(".insert-menu-remove", remove);
+		enable(".insert-menu-remote-editor", remove); // a loaded slot, as Remove has
 		const bool has = !m_menuParameter.is_null();
 		const std::string argument = has && !m_menuName.empty() ? "\"" + m_menuName + "\"" : std::string();
 		const auto label = [&](const char* selector, const char* id)
@@ -1848,6 +1856,15 @@ namespace gnubase::ui
 
 	void InsertRack::insertMenuClick(Rml::Element& target)
 	{
+		if (target.IsClassSet("insert-menu-remote-editor") || target.Closest(".insert-menu-remote-editor") != nullptr)
+		{
+			// Remote Control Editor (reference manual p. 1083): the window edits the plug-in's layouts.
+			const Json* channel = projectChannel(m_menuChannel);
+			const Json* slot = channel != nullptr ? slotAt(*channel, m_menuSlot) : nullptr;
+			if (slot != nullptr && m_openRemoteControlEditor)
+				m_openRemoteControlEditor(slot->at("id").get<uint64_t>());
+			return;
+		}
 		if (target.IsClassSet("insert-menu-add-qc") || target.Closest(".insert-menu-add-qc") != nullptr)
 		{
 			assignQuickControl(-1);

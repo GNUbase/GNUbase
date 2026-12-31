@@ -6,8 +6,10 @@
      controlRoom commands, a drag's steps without saving them, and follows controlRoom.changed. The control room
      channel's section also has the metronome click's switch, level and pan, the AFL/PFL listen mode and its signal
      meter; every source select has its signal indicator, lit from controlRoom.meters. The Talk button latches on a
-     click and is momentary when held (ui.talkHold). A cue channel's section opens, on a right click, the cue mix
-     context menu (pp. 530-532), whose functions cue.applyToSends applies to the channels selected in the mixers;
+     click and is momentary when held (ui.talkHold). The Downmix Presets section has the selected monitor's presets, by
+     number, with Add and Remove, its output configuration and the center, LFE, surround, side and top levels of the main
+     mix (pp. 527-528, 834-835). A cue channel's section opens, on a right click, the cue mix context menu
+     (pp. 530-532), whose functions cue.applyToSends applies to the channels selected in the mixers;
      Change Cue Sends Levels asks for its level and Relative Mode in the cue value dialog (cue-value.rml) first. -->
 <rml>
 <head>
@@ -97,7 +99,7 @@
 	<script>
 		ControlRoom = {}
 		local events = {"controlRoom.changed", "controlRoom.meters", "cue.added", "cue.changed", "cue.removed",
-			"project.reset", "settings.changed"}
+			"bus.added", "bus.changed", "bus.removed", "project.reset", "settings.changed"}
 		-- The markup shown, and whether the controls are being set, whose changes then aren't the user's.
 		local shown = nil
 		local shownMenus = nil
@@ -111,19 +113,44 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
-		local function text(name)
+		local function text(name, arguments)
 			local id = "controlRoom." .. name
-			return escape(gnubase.ui.translate{id = id})
+			return escape(gnubase.ui.translate{id = id, arguments = arguments})
 		end
 
-		-- What a control's handlers read: the channel's type and number and the field.
-		local function target(type, number, field)
-			return ' room-type="' .. type .. '" room-number="' .. number .. '" room-field="' .. field .. '"'
+		local function formatLabel(name)
+			local labels = {
+				mono = gnubase.ui.translate{id="format.mono"},
+				stereo = gnubase.ui.translate{id="format.stereo"},
+				LRC = gnubase.ui.translate{id="format.lrc"},
+				LRS = gnubase.ui.translate{id="format.lrs"},
+				["LRC+LFE"] = gnubase.ui.translate{id="format.lrcLfe"},
+				["LRS+LFE"] = gnubase.ui.translate{id="format.lrsLfe"},
+				LRCS = gnubase.ui.translate{id="format.lrcs"},
+				["LRCS+LFE"] = gnubase.ui.translate{id="format.lrcsLfe"},
+				quadro = gnubase.ui.translate{id="format.quadro"},
+				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
+				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
+				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
+				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
+				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
+				["4OA"] = gnubase.ui.translate{id="format.ambisonics4"},
+			}
+			return labels[name] or name
 		end
 
-		local function toggle(type, number, field, label, tip)
-			return '<button type="toggle" class="toggle text"' .. target(type, number, field) .. ' title="' ..
-				text(tip or label) .. '" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
+		-- What a control's handlers read: the channel's type and number and the field. selected marks the Downmix
+		-- Presets section's controls, which follow the monitor selected in the Monitors section.
+		local function target(type, number, field, selected)
+			return ' room-type="' .. type .. '" room-number="' .. number .. '" room-field="' .. field .. '"' ..
+				(selected and ' room-selected=""' or "")
+		end
+
+		local function toggle(type, number, field, label, tip, disabled)
+			return '<button type="toggle" class="toggle text"' .. target(type, number, field) ..
+				(disabled and ' disabled=""' or "") .. ' title="' .. text(tip or label) ..
+				'" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
 		end
 
 		-- The Talk button: a click latches the talkback on or off, holding it down makes it momentary (p. 528), so it
@@ -137,8 +164,9 @@
 
 		-- default is what Ctrl-click sets: 0 dB without it. The levels in atReference go to the reference level instead
 		-- (refresh sets it, as a new default here would replace the controls during its drag).
-		local function level(type, number, field, label, min, max, default, step, decimals, unit)
-			return '<div class="room-row"><span>' .. text(label) .. "</span><valuefield" .. target(type, number, field) ..
+		local function level(type, number, field, label, min, max, default, step, decimals, unit, selected)
+			return '<div class="room-row"><span>' .. text(label) .. "</span><valuefield" ..
+				target(type, number, field, selected) ..
 				' min="' .. min .. '" max="' .. max .. '" default="' .. (default or 0) .. '" step="' .. (step or 0.5) ..
 				'" decimals="' .. (decimals or 1) .. '" unit="' .. (unit or text("decibels")) .. '" title="' ..
 				text(label) .. '" onchange="ControlRoom.change(document, event)" ongestureend="ControlRoom.save(document)"/></div>'
@@ -200,7 +228,15 @@
 					title("controlRoom.allCuesSelectedChannels") .. "<menu>" .. items(true) .. "</menu></menuitem></menu>"
 		end
 
-		local function markup(room, cues)
+		-- The speakers of the main mix bus, which the Channels section's solos follow (reference manual p. 524).
+		local function mainMixSpeakers(project)
+			for _, bus in ipairs(project.busses or {}) do
+				if bus.mainMix then return bus.speakers or {} end
+			end
+			return {"L", "R"}
+		end
+
+		local function markup(room, cues, speakers)
 			local sources = {option("mix", text("mix"))}
 			for _, cue in ipairs(cues) do
 				sources[#sources + 1] = option("cue" .. cue.slot, escape(cue.name), true)
@@ -236,6 +272,63 @@
 				level("room", 0, "clickLevel", "clickLevel", -144, 6) ..
 				pan("room", 0, "clickPan", "clickPan") ..
 				'<meter class="room-meter" min="-60" max="6" value="-60" peak="-60" rms="-60" room-meter=""/>')
+			-- The Channels section's speaker solos (reference manual pp. 524-525): only the switches for speakers the
+			-- main mix has are enabled.
+			local function has(names)
+				for _, name in ipairs(speakers) do
+					if names[name] then return true end
+				end
+				return false
+			end
+			local leftRight = has({L = true, R = true})
+			local front = has({M = true, L = true, R = true, C = true})
+			local surround = has({Ls = true, Rs = true, Cs = true, Sl = true, Sr = true, Tfl = true, Tfr = true,
+				Tbl = true, Tbr = true, Tsl = true, Tsr = true})
+			local lfe = has({LFE = true})
+			rows[#rows + 1] = section("channels", text("channels"), false, '<div class="room-row">' ..
+				toggle("room", 0, "soloLeftRight", "soloLeftRight", "soloLeftRightTip", not leftRight) ..
+				toggle("room", 0, "soloFront", "soloFront", "soloFrontTip", not front) ..
+				toggle("room", 0, "soloSurround", "soloSurround", "soloSurroundTip", not surround) .. "</div>" ..
+				'<div class="room-row">' ..
+				toggle("room", 0, "soloCenter", "soloCenter", "soloCenterTip", not front) ..
+				toggle("room", 0, "soloSurroundFront", "soloSurroundFront", "soloSurroundFrontTip", not surround) ..
+				toggle("room", 0, "soloLfe", "soloLfe", "soloLfeTip", not lfe) .. "</div>")
+			-- The Downmix Presets section (reference manual pp. 525-526): the selected monitor's output configuration
+			-- and the levels of the channels it downmixes (pp. 834-835).
+			if #room.monitors > 0 then
+				-- The controls carry room-selected and follow the monitor selected in the Monitors section; refresh
+				-- sets the number they act on from it every time.
+				local formats = {}
+				for _, name in ipairs(ControlRoom.formats or {"mono", "stereo"}) do
+					formats[#formats + 1] = option(name, formatLabel(name))
+				end
+				-- The selected monitor's downmix presets, by number, which Add and Remove change (pp. 527-528).
+				local chosen = room.monitors[room.monitor] or room.monitors[1]
+				local presets = {}
+				for preset = 1, #chosen.downmixPresets do
+					presets[preset] = option(preset, text("downmixPresetName", {number = tostring(preset)}))
+				end
+				local keep = #chosen.downmixPresets > 1 -- a monitor keeps one preset
+				rows[#rows + 1] = section("downmix", text("downmixPresets"), false,
+					'<div class="room-row"><span>' .. text("downmixPreset") .. "</span><select" ..
+					target("monitor", 0, "downmixPreset", true) .. ' title="' .. text("downmixPresetTip") ..
+					'" onchange="ControlRoom.change(document, event)">' .. table.concat(presets) .. "</select>" ..
+					'<button id="downmix-add" title="' .. text("addDownmixPresetTip") ..
+					'" onclick="ControlRoom.addDownmixPreset(document)">' .. text("addDownmixPreset") .. "</button>" ..
+					'<button id="downmix-remove" title="' .. text("removeDownmixPresetTip") ..
+					'" onclick="ControlRoom.removeDownmixPreset(document)"' .. (keep and "" or ' disabled=""') .. ">" ..
+					text("removeDownmixPreset") .. "</button></div>" ..
+					'<div class="room-row"><span>' .. text("outputConfiguration") .. "</span><select" ..
+					target("monitor", 0, "downmix.format", true) .. ' title="' .. text("outputConfiguration") ..
+					'" onchange="ControlRoom.change(document, event)">' .. table.concat(formats) .. "</select></div>" ..
+					level("monitor", 0, "downmix.centerLevel", "centerLevel", -144, 12, nil, nil, nil, nil, true) ..
+					level("monitor", 0, "downmix.lfeLevel", "lfeLevel", -144, 12, nil, nil, nil, nil, true) ..
+					level("monitor", 0, "downmix.surroundLevel", "surroundLevel", -144, 12, nil, nil, nil, nil,
+						true) ..
+					level("monitor", 0, "downmix.sideLevel", "sideLevel", -144, 12, nil, nil, nil, nil, true) ..
+					level("monitor", 0, "downmix.topLevel", "topLevel", -144, 12, nil, nil, nil, nil, true) ..
+					level("monitor", 0, "downmix.gain", "downmixGain", -144, 12, nil, nil, nil, nil, true))
+			end
 			if #room.phones > 0 then
 				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
 					toggle("phones", 1, "on", "on") .. toggle("phones", 1, "listen", "listen", "listenTip") .. "</div>" ..
@@ -281,9 +374,10 @@
 
 		function ControlRoom.refresh(document)
 			local room = gnubase.controlRoom.get()
-			local cues = gnubase.project.get().cueMixes
+			local project = gnubase.project.get()
+			local cues = project.cueMixes
 			document:SetClass("disabled", not room.enabled)
-			local rml, menuRml = markup(room, cues)
+			local rml, menuRml = markup(room, cues, mainMixSpeakers(project))
 			filling = true
 			if rml ~= shown then
 				document:GetElementById("control-room-sections").inner_rml = rml
@@ -296,13 +390,27 @@
 			for _, control in ipairs(document:QuerySelectorAll("[room-field]")) do
 				local type, number = control:GetAttribute("room-type"), tonumber(control:GetAttribute("room-number"))
 				local field = control:GetAttribute("room-field")
+				if control:HasAttribute("room-selected") then
+					-- The Downmix Presets section's controls follow the monitor selected in the Monitors section.
+					number = room.monitor
+					control:SetAttribute("room-number", tostring(number))
+				end
 				local value
 				if type == "setting" then
 					value = gnubase.settings.get{key = field}.value
 				elseif type == "cue" then
 					value = room.cues[tostring(number)][field]
 				else
-					value = (type == "room" and room or room[lists[type]][number])[field]
+					local channel = type == "room" and room or room[lists[type]][number]
+					local sub = field:match("^downmix%.(.+)$")
+					local preset = channel.downmixPresets and channel.downmixPresets[channel.downmixPreset or 1]
+					value = channel[field]
+					if sub and preset then
+						value = preset[sub]
+						if sub == "format" and preset[sub] == nil then
+							value = channel.format -- the preset follows the monitor's format until one is chosen
+						end
+					end
 				end
 				if control.tag_name ~= "button" then
 					control:SetAttribute("given", tostring(value))
@@ -368,6 +476,10 @@
 				return
 			end
 			local type, field = control:GetAttribute("room-type"), control:GetAttribute("room-field")
+			local number = math.floor(tonumber(control:GetAttribute("room-number")) or 0)
+			if control:HasAttribute("room-selected") then
+				number = gnubase.controlRoom.get().monitor
+			end
 			local value = event.parameters.value
 			if field == "talk" then
 				return -- the Talk button sends the talkback on its own presses, click and hold
@@ -378,7 +490,7 @@
 				value = tonumber(value)
 			elseif tostring(value) == control:GetAttribute("given") then
 				return -- a new select tells its value once more in the next update, which nobody chose
-			elseif field == "monitor" then
+			elseif field == "monitor" or field == "downmixPreset" then
 				value = math.floor(tonumber(value))
 			end
 			if type == "setting" then
@@ -386,10 +498,16 @@
 				return
 			end
 			-- ControlRoom.save writes a value field's change once it is let go.
-			local parameters = {[field] = value, save = control.tag_name ~= "valuefield"}
+			local parameters = {save = control.tag_name ~= "valuefield"}
+			local sub = field:match("^downmix%.(.+)$")
+			if sub then
+				parameters.downmix = {[sub] = value}
+			else
+				parameters[field] = value
+			end
 			if type ~= "room" then
 				parameters.type = type
-				parameters.number = math.floor(tonumber(control:GetAttribute("room-number")))
+				parameters.number = number
 			end
 			local command = type == "room" and gnubase.controlRoom.set or gnubase.controlRoom.setChannel
 			local given = control:GetAttribute("given")
@@ -401,6 +519,23 @@
 
 		function ControlRoom.save(document)
 			send(document, gnubase.controlRoom.set, {save = true})
+		end
+
+		-- The Downmix Presets section's Add and Remove (pp. 527-528): a new preset after the ones the selected monitor
+		-- has, which plays at once, or the selected one removed, which stays selected, the next one if it is the one
+		-- removed, or the last; a monitor keeps one preset.
+		function ControlRoom.addDownmixPreset(document)
+			send(document, gnubase.controlRoom.addDownmixPreset, {number = gnubase.controlRoom.get().monitor})
+		end
+
+		function ControlRoom.removeDownmixPreset(document)
+			local room = gnubase.controlRoom.get()
+			local monitor = room.monitors[room.monitor]
+			if monitor == nil or #monitor.downmixPresets < 2 then
+				return -- a monitor keeps one preset
+			end
+			send(document, gnubase.controlRoom.removeDownmixPreset,
+				{number = room.monitor, preset = monitor.downmixPreset})
 		end
 
 		function ControlRoom.reference(document)
@@ -499,6 +634,12 @@
 			ControlRoom.document = document
 			shown = nil
 			shownMenus = nil
+			ControlRoom.formats = nil
+			for _, command in ipairs(gnubase.engine.commands().commands) do
+				if command.name == "controlRoom.addChannel" then
+					ControlRoom.formats = command.parameters.properties.format.enum
+				end
+			end
 			ControlRoom.refresh(document)
 			for _, name in ipairs(events) do gnubase.on(name, ControlRoom.follow) end
 		end

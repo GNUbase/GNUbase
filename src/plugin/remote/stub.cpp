@@ -91,8 +91,10 @@ namespace gnubase::plugin::remote
 			{
 				pending.detail = static_cast<uint32_t>(m_frameX.load(std::memory_order_relaxed));
 				pending.extra = static_cast<uint32_t>(m_frameY.load(std::memory_order_relaxed));
-				pending.extra2 = m_frameWidth.load(std::memory_order_relaxed);
-				pending.extra3 = m_frameHeight.load(std::memory_order_relaxed);
+				Writer size;
+				size.u32(m_frameWidth.load(std::memory_order_relaxed));
+				size.u32(m_frameHeight.load(std::memory_order_relaxed));
+				pending.payload = size.data();
 			}
 			notifications.push_back(pending);
 		}
@@ -124,7 +126,31 @@ namespace gnubase::plugin::remote
 			pending.extra = packKey(key);
 			notifications.push_back(pending);
 		}
+		std::vector<PlaybackRequest> playbacks;
+		{
+			const std::scoped_lock lock(m_playbackMutex);
+			playbacks.swap(m_playbacks);
+		}
+		for (const PlaybackRequest& play : playbacks)
+		{
+			PluginNotification pending;
+			pending.notification = Notification::Playback;
+			Writer payload;
+			write(payload, play);
+			pending.payload = payload.data();
+			notifications.push_back(std::move(pending));
+		}
 		return notifications;
+	}
+
+	void PluginStub::playbackRequest(const PlaybackRequest& request)
+	{
+		const std::scoped_lock lock(m_playbackMutex);
+		if (m_playbacks.size() < g_maxPendingPlaybacks)
+		{
+			m_playbacks.push_back(request);
+			notify(Notification::Playback);
+		}
 	}
 
 	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
@@ -184,6 +210,8 @@ namespace gnubase::plugin::remote
 			m_floating->created();
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
+#elif defined(__linux__)
+		constexpr WindowApi own = WindowApi::X11;
 #else
 		constexpr WindowApi own = WindowApi::Win32;
 #endif
@@ -200,15 +228,23 @@ namespace gnubase::plugin::remote
 		if (m_frame && !m_framed)
 		{
 			// As late as this, so that the editor knows its scale before it gets its window, which has its size.
+			const bool resizable = gui.guiCanResize();
 			if (!m_docked)
-				m_frame->setResizable(gui.guiCanResize());
+				m_frame->setResizable(resizable);
 			fitFrame(gui);
 			if (!gui.guiSetParent(m_frame->window()))
 				return false;
 			m_framed = true;
+			// An LV2 editor, which is made in its parent, says it only now.
+			if (const bool now = gui.guiCanResize(); !m_docked && now != resizable)
+				m_frame->setResizable(now);
 		}
 		if (m_floating)
+		{
 			m_floating->beforeShow();
+			if (const WindowHandle owner = m_floating->owner(); owner.handle != 0)
+				static_cast<void>(gui.guiSetTransient(owner));
+		}
 		if (!gui.guiShow())
 			return false;
 		if (m_floating)
@@ -238,6 +274,33 @@ namespace gnubase::plugin::remote
 		gui.guiDestroy();
 		const std::shared_ptr<void> context = editorContext();
 		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(given);
+	}
+
+	bool PluginStub::captureEditor(EditorImage& image)
+	{
+#ifdef __linux__
+		// Nothing makes an X11 view paint in this call: it learns from its file descriptor or a timer that it has to,
+		// and those wait for this thread. The window manager may also not have shown the frame yet. So a picture that
+		// fails for that or has nothing in it is taken again for a while.
+		const auto deadline = std::chrono::steady_clock::now() + 1s;
+		bool taken = false;
+		do
+		{
+			serveTimers();
+			serveFileDescriptors();
+			const bool appears = m_frame->appears(); // asked first, as it may be there right after the picture failed
+			taken = m_frame->capture(image);
+			if (!taken && !appears)
+				return false;
+			for (size_t i = 0; i < image.pixels.size(); ++i)
+				if (i % 4 != 3 && image.pixels[i] != 0)
+					return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return taken;
+#else
+		return m_frame->capture(image);
+#endif
 	}
 
 	void PluginStub::fitFrame(const Gui& gui)
@@ -859,7 +922,7 @@ namespace gnubase::plugin::remote
 				error = "the plugin's editor has no frame window to take a picture of";
 				return false;
 			}
-			if (!m_frame->capture(image))
+			if (!captureEditor(image))
 			{
 				error = "the plugin's editor is hidden or can't be captured";
 				return false;
@@ -967,6 +1030,18 @@ namespace gnubase::plugin::remote
 				return false;
 			}
 			reply.u8(access->openAudioSource(source) ? 1 : 0);
+			return true;
+		}
+		case Message::SetMusicalContent:
+		{
+			auto* access = gnubase::plugin::extension<RandomAccess>(plugin);
+			MusicalContent content;
+			if (access == nullptr || !gnubase::plugin::remote::read(request, content))
+			{
+				error = access == nullptr ? "the plugin has no random access to audio" : "invalid request";
+				return false;
+			}
+			reply.u8(access->setMusicalContent(content) ? 1 : 0);
 			return true;
 		}
 		case Message::NoteNames:
@@ -1138,19 +1213,19 @@ namespace gnubase::plugin::remote
 			m_inputPorts.push_back(port.channelCount);
 		for (const AudioPortInfo& port : info.outputs)
 			m_outputPorts.push_back(port.channelCount);
-		m_inputChannels = 0;
-		for (const uint32_t channels : m_inputPorts)
-			m_inputChannels += channels;
-		m_outputChannels = 0;
-		for (const uint32_t channels : m_outputPorts)
-			m_outputChannels += channels;
-		if (m_inputChannels > m_audio.config().maxChannels || m_outputChannels > m_audio.config().maxChannels)
+		// Added in 64 bits: counts that wrap around in 32 would pass as few, and the blocks' channels be written far
+		// past the connection's end.
+		const uint64_t inputChannels = channelsOf(info.inputs);
+		const uint64_t outputChannels = channelsOf(info.outputs);
+		if (inputChannels > m_audio.config().maxChannels || outputChannels > m_audio.config().maxChannels)
 		{
 			m_audio = ipc::Connection();
 			m_plugin->deactivate();
 			error = "the audio connection is too small for the plugin's ports";
 			return false;
 		}
+		m_inputChannels = static_cast<uint32_t>(inputChannels);
+		m_outputChannels = static_cast<uint32_t>(outputChannels);
 		m_minFrames = minFrames;
 		m_maxFrames = maxFrames;
 		m_inputs.assign(m_inputPorts.size(), AudioBuffer{});

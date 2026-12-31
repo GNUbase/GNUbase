@@ -93,7 +93,8 @@ namespace gnubase::engine
 
 		Kind kind = Kind::None;
 		int index = -1;
-		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
+		ObjectId plugin = 0;         // SideChain: the plugin's slot, or the channel for its hosted instrument
+		uint32_t sideChainInput = 0; // SideChain: which of the plugin's side-chain inputs
 	};
 
 	// Where an audio event plays, in the project's samples, and its clip's frame at start, at the project's rate.
@@ -324,6 +325,8 @@ namespace gnubase::engine
 		Panner panner = Panner::None;
 		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
 		ObjectId sideChain = 0;
+		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
+		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs sideChain means
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,
@@ -336,6 +339,7 @@ namespace gnubase::engine
 		bool preFader = false;
 		double pan = 0.0;
 		Panner panner = Panner::None;
+		SurroundPan surround = {}; // its surround panner settings, when panner is Panner::Surround
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for
@@ -377,6 +381,8 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
+		// Its track is the source track of an ADM object (p. 853): the Object Mode settings apply to the audio.
+		bool objectMode = false;
 		TrackType type = TrackType::Audio;
 		ChannelFormat format = ChannelFormat::Stereo;
 		int input = -1;      // the index of an input bus into RenderSnapshot::busses, or -1

@@ -1184,6 +1184,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                           "border-color": c["warning"]}),
         ("panner .panner-speaker.disabled", {"color": c["textMuted"], "background-color": c["surfaceRaised"],
                                              "border-color": c["border"], "opacity": ".6"}),
+        # The speaker zones of the Object Mode (p. 854): small squares around the room, active ones in the accent.
+        ("panner .panner-zone", {"background-color": c["surfaceRaised"], "border-color": c["border"],
+                                 "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner .panner-zone.active", {"background-color": c["accent"], "border-color": c["accent"]}),
         # The faders' and the meter scales' marks, small enough that each fits between its neighbors
         (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
          {"font-size": f"{sizes['micro']}dp"}),
@@ -1474,6 +1478,35 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".drum-group.selected, .drum-page-tab.selected", {"color": c["accent"]}),
         (".drum-message.error", {"color": c["danger"]}),
         (".modulators-message.error", {"color": c["danger"]}),
+        # The Control Room panel (docs/features/control-room.md): the speakers of the main mix it displays as
+        # chips and its message line
+        (".room-panel-speaker", {"color": c["textMuted"], "background-color": c["surface"],
+                                 "font-size": f"{sizes['small']}dp"}),
+        (".room-panel-message.error", {"color": c["danger"]}),
+        # The MIDI Remote tab (docs/features/controller-surfaces.md): the info line, the controls of the surface with
+        # the touched one in the accent and the hovered one in the second accent, the element places shown while
+        # developing a script, and the controllers overview with the connected ones lit
+        (".midi-remote-info-line", {"background-color": c["surface"], "border-color": c["border"]}),
+        (".midi-controller-name, .midi-field-description, .midi-field-value", {"color": c["text"]}),
+        (".midi-field-label, .midi-overview-title, .midi-empty", {"color": c["textMuted"]}),
+        (".midi-incoming svg.icon", {"image-color": c["textMuted"]}),
+        (".midi-incoming.active svg.icon", {"image-color": c["accent"]}),
+        (".midi-surface-canvas", {"background-color": c["background"]}),
+        (".midi-control", {"color": c["textMuted"], "background-color": c["surface"],
+                           "border-color": c["border"], "border-radius": f"{theme['radii']['small']}dp"}),
+        (".midi-control.mapped", {"color": c["text"], "background-color": c["surfaceRaised"]}),
+        (".midi-control .midi-control-function", {"color": c["textMuted"]}),
+        (".midi-control .midi-control-place", {"color": c["textMuted"]}),
+        (".midi-remote-panel.rectangles .midi-control", {"border-color": c["warning"]}),
+        (".midi-control.touched", {"border-color": c["accent"]}),
+        (".midi-control.hovered", {"border-color": c["accent2"]}),
+        (".midi-overview-item", {"color": c["text"], "background-color": c["surface"],
+                                 "border-color": c["border"],
+                                 "border-radius": f"{theme['radii']['small']}dp"}),
+        (".midi-overview-item.selected", {"background-color": c["surfaceRaised"],
+                                          "border-color": c["accent"]}),
+        (".midi-overview-status", {"color": c["textMuted"]}),
+        (".midi-overview-status.connected", {"color": c["success"]}),
         # The audio functions (docs/features/audio-functions.md): Detect Silence's sections along the event, the
         # Spectrum Analyzer's bars with the one D is measured from in the second accent, the Statistics' headings
         (".ds-display, .sa-graph", {"background-color": c["surface"]}),

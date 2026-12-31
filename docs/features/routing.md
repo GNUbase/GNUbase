@@ -18,25 +18,31 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   changes, like the equalizer's bands. The level stops at its ends, like the fader; a lower maximum volume
   (`project.set` `maxVolume`) brings send levels above it down in the same undo step. Every change is an undo step.
 - **Send panners** (pp. 556–557). Each send has pan (-1 to 1, center 0), panner (balance or combined), panLeft and
-  panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). channel.set sends changes these fields. A linked
-  send follows the channel pan values and stereo panner mode, including its pan automation and bypass; its own settings
-  are retained for unlinking. Setting pan, panLeft, panRight or panner while the send remains linked fails with a clear
-  error: unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they
-  moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner and linkPan as they are (a
-  send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings); the send's
-  level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never change the dry
-  channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML exports
-  normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML imports
-  send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native entry. The
-  Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially false): it
-  defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing tracks. Older
-  native files without send pan fields load post-fader sends linked, retaining their channel pan, and pre-fader sends
-  unlinked.
+  panRight (-1 to 1, initially -1 and 1) and linkPan (initially false). A send whose destination is wider than stereo
+  has the surround panner instead of the stereo one: its left-right position is the send's `pan`, and its own `surround`
+  object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe and
+  sourceSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a mono
+  send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
+  while they are their defaults. A linked send follows the channel's pan values, stereo panner mode, surround settings
+  and bypass, including their automation; its own settings, including its surround settings, are retained for unlinking.
+  Setting pan, panLeft, panRight, panner or surround while the send remains linked fails with a clear error: unlink
+  first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they moved,
+  stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan and surround settings as
+  they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings);
+  the send's level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never
+  change the dry channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML
+  exports normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML
+  imports send Pan unlinked, or centered if absent; link state and combined left/right settings stay in the native
+  entry. The Audio preferences page exposes Activate Link Panners for New Tracks (audio.linkSendPanners, initially
+  false): it defaults all sixteen links of new audio, instrument, group and effect tracks without changing existing
+  tracks. Older native files without send pan fields load post-fader sends linked, retaining their channel pan, and
+  pre-fader sends unlinked.
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
 - **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
-  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id. With
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id, and
+  `sideChainInput` (`outputSideChainInput` for the output) chooses one of several inputs, the first by default. With
   its output there, a channel plays completely through the plugin and isn't heard dry
   ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
@@ -154,11 +160,13 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   carries its path latency. Pre-fader sends tap after the strip sections, before volume and mute. Post-fader sends tap
   immediately after volume and mute, before the channel panner and post-fader inserts (reference manual p. 556). This
   changes older projects with post-fader inserts: those inserts no longer feed their sends. The dry path is unchanged.
-  Each send applies its own panner and gain; linked panners read the channel pan values from a separate buffer written
-  by the fader every block, without re-sending automation or instrument events. Mono panning produces stereo; stereo
-  offers balance or combined panning. Sends to wider destinations have no panner yet: their audio is converted. Conversion into the destination
-  format occurs when the destination sums its inputs, in fixed node order. Independent pan changes glide over 5 ms,
-  retaining their ramps across graph rebuilds.
+  Each send applies its own panner and gain; linked panners read the channel pan and surround values from a separate
+  buffer written by the fader every block, without re-sending automation or instrument events. Mono panning produces
+  stereo; stereo offers balance or combined panning; a mono or stereo send into a wider destination has the surround
+  panner, whose node puts out the destination's format, so the destination adds it directly. Sends whose formats differ
+  without the surround panner are converted when the destination sums its inputs, in fixed node order. Independent pan
+  and surround changes glide over 5 ms, retaining their ramps across graph rebuilds; cue send pan and surround changes
+  glide the same way.
 - **Gains.** `SendStrip` scales the audio by the send's gain from the render snapshot (0 while it is off), gliding from
   the gain of the last block over one block, so switching a send on or changing its level doesn't click; the channel's
   state keeps the gain across graph rebuilds. Each send number has two gains there, so that a send that gets another
@@ -252,9 +260,10 @@ the same engine commands and open Add Effect Track to Send in the floating windo
 add no project undo steps. See [docking.md](docking.md).
 
 The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
-Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with a side-chain source
-or a route already, as in the reference, where side-chaining is activated on the plugin first (p. 559). Those on
-channels whose audio would come back are left out.
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with Side-Chaining
+switched on, and those with a side-chain source or a route already, as in the reference, where side-chaining is
+activated on the plugin first (p. 559). A loaded plugin with several side-chain inputs has an entry for each, "Track /
+Plugin Side-Chain: Input". Those on channels whose audio would come back are left out.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
@@ -324,9 +333,11 @@ The Group/Effect page (pp. 36–37, 44) lists group and effect tracks with their
 Group and Add Effect open the existing Add Track dialog on their respective pages. Return commits a name with
 `track.set`; Remove uses `track.remove`. The output lists reuse the mixer's routing helpers, offering output busses,
 group, effect and folder channels, and leaving out every destination that would close a loop, including through sends
-that are off or an audio track recording an output bus. Track and routing events update the page. A cached routing
-signature ignores changes confined to levels, pan, switches and processing, so channel faders, send levels and bus
-faders cause no whole-project reads here.
+that are off or an audio track recording an output bus. They also offer the plugins with side-chaining on, with an
+entry for each side-chain input of a loaded plugin, and follow `plugin.changed`, `plugin.sideChainInputsChanged` and
+the side-chain switch of a hosted instrument. Track and routing events update the page. A cached routing signature
+ignores changes confined to levels, pan and processing, so channel faders, send levels and bus faders cause no
+whole-project reads here.
 
 Add Child Bus on a surround input/output bus or group/effect channel opens Add Bus with that parent (pp. 43, 811–813).
 Configuration offers smaller formats; each child channel chooses a parent channel, starting with the parent's first
@@ -482,8 +493,9 @@ release and belong to milestone M19.
   applying, undoing and removing presets, with input and output configurations kept separate; keeping the refresh helper
   out of the key-command list; expanding and collapsing busses while the first port stays visible, reporting command
   errors and following presets saved by another client. The Group/Effect page's Add Track dialogs, names, removal and
-  loop-safe output lists, including off sends and recording from output busses; no project reads for channel, send or
-  bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
+  loop-safe output lists, including off sends and recording from output busses, and each side-chain input of a loaded
+  plugin, its switch and another client's change; no project reads for channel, send or bus levels; mapped child
+  creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
   its five pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
@@ -551,4 +563,6 @@ release and belong to milestone M19.
   Channel Settings window switching a slot.
 - `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel, the pans by as much as they moved,
   stopping at 1, or as they are with `absolute`, a linked send panner keeping its settings until the command unlinks it,
-  one undo step and `linked` false.
+  one undo step and `linked` false. `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination placing a
+  mono send at C, Ls and L as its pan and front change, saved, loaded and refused out of range, and `sendPannerFor`'s
+  choices for room destinations and Ambisonics.

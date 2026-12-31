@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "ui/autoscroll.h"
 #include "ui/enginebinding.h"
+#include "ui/eventdisplay.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
@@ -47,8 +48,10 @@ namespace gnubase::ui
 		Glue,
 		Mute,
 		Zoom,
-		Play,
+		Comp,
 		Scrub,
+		TimeWarp,
+		Play,
 	};
 
 	// Fills an element of a MidiEditor with the audio part editor: its toolbar's tools, the info line of the first
@@ -82,6 +85,9 @@ namespace gnubase::ui
 		void setTool(AudioPartTool tool);
 		// The tool a key command names (tool.rangeSelection, tool.draw, ...) and tool.next and tool.previous.
 		void chooseTool(const std::string& name);
+		// The time warp tool's modes (pp. 1465-1466): Warp Grid, Warp Grid (musical events follow) and Free Warp.
+		void setWarpMode(WarpMode mode);
+		WarpMode warpMode() const { return m_warpMode; }
 		// Combine Selection Tools (p. 253): the object selection tool selects ranges in the upper half of a lane and
 		// events in its lower half.
 		void toggleCombineSelection();
@@ -90,6 +96,10 @@ namespace gnubase::ui
 		Rml::Element* zone() const { return m_root.get(); }
 		// The selected events, by id.
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// Whether the range selection tool has a range with a length, and the clip frames of the editable events it
+		// touches, by event id (reference manual p. 575).
+		bool hasRangeSelection() const { return m_range && m_range->end > m_range->start; }
+		std::map<uint64_t, std::pair<int64_t, int64_t>> rangedSelection() const;
 		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected
@@ -97,8 +107,14 @@ namespace gnubase::ui
 		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
 		// or none; zoom() zooms the editor's time axis, canZoom() is false for an undo or redo with no step to take.
 		static std::optional<std::string> zoomAction(const std::string& command);
+		// The Zoom category's vertical zoom commands (zoom.inVertically, zoom.outVertically) as actions of zoom(), or
+		// none (p. 101).
+		static std::optional<std::string> zoomVerticalAction(const std::string& command);
 		bool canZoom(const std::string& action) const;
 		void zoom(const std::string& action);
+		// Whether the zoom tool's rectangle zooms the lanes too (the user setting ui.zoomToolHorizontalOnly, Zoom Tool
+		// Standard Mode: Horizontal Zooming Only).
+		bool zoomToolHorizontalOnly() const { return m_zoomHorizontalOnly; }
 		// How the project cursor follows playback while it goes on (AudioPartEditor::followTransport).
 		void setPlaybackPosition(std::function<int64_t()> read);
 		// Auto-Scroll (view.autoScroll in the editor's zone, and its toolbar's button, pp. 316-317, 693-694): switches
@@ -163,6 +179,15 @@ namespace gnubase::ui
 			bool locked = false;
 		};
 
+		// A step of the zoom history: the time axis, the lanes' height scale and the lanes' scroll.
+		struct ZoomState
+		{
+			double from = 0.0;
+			double length = 0.0;
+			double laneZoom = 1.0;
+			double scrollTop = 0.0;
+		};
+
 		// What a press in the part display started.
 		enum class Gesture : uint8_t
 		{
@@ -177,6 +202,8 @@ namespace gnubase::ui
 			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
 			Range,         // the Range Selection tool's drag
 			Curve,         // the Draw tool's curve point, curve or click
+			Comp,          // the Comp tool: a click brings a take to the front, a drag comps a lane's range
+			TimeWarp,      // the Time Warp tool: warps the grid or inserts a warp marker
 			Zoom,          // a drag in the ruler
 			PartStart,     // a part border in the ruler
 			PartEnd,
@@ -225,6 +252,10 @@ namespace gnubase::ui
 		void curveDown(const Event& pressed, bool ctrl);
 		void curveMove(Rml::Vector2f mouse);
 		void curveUp(Rml::Vector2f mouse);
+		void compUp(Rml::Vector2f mouse, bool moved);
+		void timeWarpUp(Rml::Vector2f mouse, bool moved);
+		void makeWarpMenu();
+		std::pair<Rml::Vector2f, Rml::Vector2f> compBounds() const;
 		void releaseZoomRectangle(Rml::Event& event);
 		bool resizing() const;
 		void clearResize();
@@ -249,6 +280,25 @@ namespace gnubase::ui
 		bool showRange(double at, double fraction, double length);
 		void zoomAround(double factor, double at, double fraction);
 		void zoomStep(double at, double fraction, double length);
+		// The lanes' height with the vertical zoom, and the body's vertical scroll.
+		double laneHeight() const;
+		double lanesScroll() const;
+		void setLanesScroll(double top);
+		ZoomState zoomState() const;
+		void zoomVertically(double factor);
+		void setZoomToolHorizontalOnly(bool horizontalOnly);
+		// Horizontal zoom presets (p. 103): the user setting ui.zoomPresets shared with the project window, the menu
+		// with Zoom Full, Add... and Organize..., and their dialogs.
+		void makeZoomPresetsMenu();
+		void requestZoomPresets();
+		void showZoomPresets();
+		bool applyZoomPreset(const std::string& name);
+		void addZoomPreset(const std::string& name);
+		void openZoomPresetDialog(const char* file);
+		void zoomPresetMenuClick(Rml::Element& target);
+		void zoomPresetDialogClick(Rml::Event& event);
+		// Why the engine refused an edit, in #ape-refused for a moment (as EventDisplay::showRefusal).
+		void showRefusal(const std::string& error);
 		// Ctrl (Cmd) and the wheel over the display or the ruler zoom, Shift and the wheel scroll (p. 101).
 		void wheel(Rml::Event& event);
 		TimeFormat rulerFormat() const;
@@ -335,6 +385,11 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_gridTypeMenu;
 		std::optional<engine::GridFormat> m_gridMenuFormat; // the grid type menu's format
 		Rml::ObserverPtr<Rml::Element> m_soloMenu;
+		Rml::ObserverPtr<Rml::Element> m_warpMenu;
+		WarpMode m_warpMode = WarpMode::Grid;
+		double m_warpPress = 0.0;     // seconds where the Time Warp tool was pressed
+		double m_compStart = 0.0;     // seconds where the Comp tool was pressed
+		int m_compLane = 0;           // the lane the Comp tool drags on
 		double m_auditionLevel = 1.0; // Audition Volume (p. 694), linear: the next auditions play at it
 		std::optional<engine::NudgeSettings> m_nudge;
 		std::optional<engine::SnapSettings> m_nudgeSnap;
@@ -365,9 +420,19 @@ namespace gnubase::ui
 		float m_zoomPressY = 0.0F;
 		double m_zoomAnchor = 0.0; // seconds at the ruler drag's press, which stays at the fraction of the width
 		double m_zoomLength = 1.0; // seconds the display showed at the press
-		std::pair<double, double> m_zoomBefore;            // from and length before a drag in the ruler
-		std::vector<std::pair<double, double>> m_zoomUndo; // the zoom history: from and length of each step
-		std::vector<std::pair<double, double>> m_zoomRedo;
+		ZoomState m_zoomBefore;    // the time axis and lane height before a drag in the ruler
+		std::vector<ZoomState> m_zoomUndo; // the zoom history
+		std::vector<ZoomState> m_zoomRedo;
+		double m_laneZoom = 1.0;          // the lanes' height scale: vertical zoom
+		bool m_zoomHorizontalOnly = true; // ui.zoomToolHorizontalOnly
+		bool m_zoomHorizontalOnlyKnown = false;
+		engine::Json m_zoomPresets = engine::Json::array(); // ui.zoomPresets
+		bool m_zoomPresetsKnown = false;
+		engine::Json m_organizedPresets = engine::Json::array(); // the presets the organize dialog lists, by index
+		Rml::ObserverPtr<Rml::Element> m_zoomPresetsMenu;
+		Rml::ObserverPtr<Rml::Element> m_zoomPresetDialog;
+		Rml::ObserverPtr<Rml::Element> m_refusal; // #ape-refused
+		std::optional<Subscription> m_settingsSubscription;
 		float m_intoEvent = 0.0F; // px that bring the press into its event's element (movedAt())
 		// Seconds and lanes the pressed event's element shows on from the event in the project shown, by a move the
 		// editor sent and doesn't show the engine's answer to yet; none once it does (updateMove()).

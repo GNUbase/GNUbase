@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -129,6 +130,12 @@ namespace gnubase::ui
 		// window that isn't open or has no size. There, while a drag that onDragOut handed to the window system is
 		// dropped, the point is where it was dropped on the other window, whatever x and y; null for other windows.
 		std::optional<Rml::Vector2f> windowPoint(WindowId from, WindowId to, float x, float y) const;
+		// Where a drag from the source window released at x, y in its pixels lands: the window it was dropped on and
+		// the point there, in that window's pixels. On a window system that doesn't know where its windows are (native
+		// Wayland), the window the window system handed the drop to, or the source window; elsewhere the topmost open
+		// window that contains the release, mapped with windowPoint, leaving out a window whose point is covered
+		// (WindowSystem::covered). Null if no such window contains it.
+		std::optional<std::pair<WindowId, Point>> dropTarget(WindowId source, float x, float y) const;
 
 		// Where the window system doesn't know window positions, asks handler whether the drag that just left the
 		// window with the mouse may end in another window. If so, the window system's drag-and-drop goes on with it
@@ -185,7 +192,9 @@ namespace gnubase::ui
 		void postQuietly(std::function<void()> task);
 
 		// Handles the events that arrive within timeout (all that are waiting, without timeout), then updates and
-		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler.
+		// draws every window that needs it. Throws std::logic_error inside a step, e.g. from an event handler. While
+		// the OS has the events, e.g. with a menu of the macOS menu bar open, the step doesn't return, but goes on with
+		// the posted work, the tasks and the drawing (WindowSystem::onWaiting).
 		void step(std::optional<std::chrono::milliseconds> timeout);
 
 		// Steps until the shell quits, sleeping while no window needs drawing. Returns the exit code, 0.
@@ -314,6 +323,15 @@ namespace gnubase::ui
 		};
 
 		void handle(const WindowEvent& event);
+		// The next event from the window system, with what failed in frame while it waited thrown here.
+		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout);
+		// What a step does after the events: runs posted work and the tasks that are due, then updates and draws every
+		// window that needs it. begin is when the frame began, for its times.
+		void work(Clock::time_point begin);
+		// A step's work while its window system waits in an event loop of the OS's own (WindowSystem::onWaiting).
+		void frame();
+		// Puts the window last in m_focusOrder, the most recently focused.
+		void focus(WindowId id);
 		// Hands a drag that left the window to the window system, if onDragOut's handler wants that.
 		void dragOut(Window& window, Point at);
 		// Ends the drag in the context it started in, dropped where event says, or nowhere.
@@ -328,11 +346,15 @@ namespace gnubase::ui
 		WindowSystem& m_windows;
 		Renderer& m_renderer;
 		std::map<WindowId, std::unique_ptr<Window>> m_open;
+		// The open windows in the order they last had the keyboard focus, the most recent last: the order dropTarget
+		// takes for the topmost window.
+		std::vector<WindowId> m_focusOrder;
 		float m_uiScale = 1.0F;
 		std::string m_theme;
 		std::function<std::string(const std::string& own, bool main)> m_composeTitle;
 		bool m_running = true;
 		bool m_stepping = false;
+		std::exception_ptr m_frameFailed; // what frame threw, for the step around it
 		struct OpenFileDialog
 		{
 			FileDialog dialog;

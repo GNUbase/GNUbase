@@ -64,6 +64,11 @@ namespace gnubase::engine::graph
 	// it steady for a node that stays. A node whose place can change under a rebuild names one itself, as a send does.
 	inline constexpr uint32_t g_autoIdentity = UINT32_MAX;
 
+	// The longest path latency a graph has, in samples: about six hours at 48 kHz. The latencies along a path are
+	// added in 64 bits and stop here, so no number of processors wraps a path latency around to a short one, and a
+	// path latency plus a block or a device latency, or a difference of two, fits a 32-bit number, signed or not.
+	inline constexpr uint32_t g_maxPathLatency = uint32_t{1} << 30;
+
 	struct NodeDesc
 	{
 		NodeKind kind = NodeKind::Channel;
@@ -156,10 +161,12 @@ namespace gnubase::engine::graph
 		int channel = 0;
 		int destination = 0;
 		bool preFader = false;
-		int bus = -1;           // a child bus destination instead of the channel
-		uint32_t number = 0;    // the send's number on its channel, 0 to 15
-		uint32_t slot = 0;      // which of the send's two gain slots glides out
-		ObjectId sideChain = 0; // RenderSend::sideChain
+		int bus = -1;                 // a child bus destination instead of the channel
+		uint32_t number = 0;          // the send's number on its channel, 0 to 15
+		uint32_t slot = 0;            // which of the send's two gain slots glides out
+		ObjectId sideChain = 0;       // RenderSend::sideChain
+		Panner panner = Panner::None; // RenderSend::panner
+		uint32_t sideChainInput = 0;  // RenderSend::sideChainInput
 	};
 
 	struct GraphDesc
@@ -274,7 +281,7 @@ namespace gnubase::engine::graph
 
 		// Samples of delay on the longest path from the graph's sources to the node's output. Every output bus that
 		// plays on the device (NodeDesc::toDevice) has the longest of them, so the device's outputs line up with each
-		// other; a child bus feeds its parent and keeps its own path latency.
+		// other; a child bus feeds its parent and keeps its own path latency. g_maxPathLatency at most.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
 		// How late the node's inputs are, which its processor delays further: the longest path into it.
@@ -321,6 +328,14 @@ namespace gnubase::engine::graph
 
 		// The chains of GraphDesc::chains.
 		size_t prefetchChains() const { return m_chains.size(); }
+		// Audio thread, before process: a MIDI reset or a stop with Reset on Stop applies to each chain when it
+		// restarts in the device's block and is claimed, not when a prefetch thread takes the flags on a block that
+		// is thrown away (#3209).
+		void requestMidiReset() const noexcept
+		{
+			for (Chain& chain : m_chains)
+				chain.resetOnRestart = true;
+		}
 		// The stream frame up to which any of them has run ahead for the stream's epoch, or 0. Real-time safe.
 		uint64_t prefetchHead() const noexcept;
 		// A prefetch thread, through PrefetchStream::work: processes the next block, of maxFrames frames, of the chain
@@ -488,22 +503,43 @@ namespace gnubase::engine::graph
 			bool deviceInput = false; // device input is written into this node's buffer before it processes
 			bool live = true;         // processed in the device's block; otherwise prefetched
 			int chain = -1;           // into m_chains
-			// Where its receivers read its audio: firstChannel, but channels of their own for a chain's last node, as a
+			int chainPrevious = -1;   // the node of its chain before it, which must be done first
+			// A chain node that other nodes read: the ring its frames go to, and the buffer its receivers read them
+			// from.
+			PrefetchRing* ring = nullptr;
+			// Where its receivers read its audio: firstChannel, but channels of their own for a node with a ring, as a
 			// prefetch thread may be writing its buffers.
 			size_t firstSent = 0;
 		};
 
-		// An insert chain, and the audio thread's side of it in the block that plays: which thread processes a node of
-		// it changes, but each comes after the one before.
+		struct ChainOutput
+		{
+			int node = 0;
+			PrefetchRing* ring = nullptr;
+		};
+
+		// A chain of nodes that run ahead together, and the audio thread's side of it in the block that plays: which
+		// thread processes the nodes changes, but each comes after the one before and all of one chain run in order.
 		struct Chain
 		{
 			PrefetchChainDesc desc;
-			uint32_t frames = 0; // to process in this block: those that didn't run ahead
+			std::vector<ChainOutput> outputs;
+			std::vector<int> upstream; // chains whose output nodes this chain reads
+			uint32_t ringCapacity = 0; // the smallest output ring's capacity
+			uint64_t next = 0;         // the stream frame of this block's start
+			uint64_t head = 0;         // the ring head at the start of this block
+			uint32_t ahead = 0;        // frames of the block the chain processed ahead
+			uint32_t fade = 0;         // frames a restart crossfades from what ran ahead
+			uint32_t frames = 0;       // to process in this block: those that didn't run ahead
 			TransportBlock transport{};
 			std::array<TransportSegment, g_partSegments> segments{};
 			bool claimed = false;
 			bool restarts = false; // at this block, whatever ran ahead
 			bool silent = false;
+			bool resetOnRestart = false; // requestMidiReset: reset the MIDI state when restarting
+			// For reading another chain's rings into a node (prefetch thread only), and how many channels it needs.
+			mutable std::vector<float> scratch;
+			int scratchChannels = 0;
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its
@@ -531,22 +567,21 @@ namespace gnubase::engine::graph
 		};
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
-		// Processes the node itself; without its audio inputs, it starts from silence.
-		void runNode(
-			size_t index, uint32_t frames, const TransportBlock& transport, bool withInputs = true) const noexcept;
+		// Processes the node itself; without its audio inputs, it starts from silence. ahead: a prefetch thread
+		// processing a block that starts at frame frame, reading inputs from other chains' rings.
+		void runNode(size_t index, uint32_t frames, const TransportBlock& transport, bool ahead = false,
+			uint64_t frame = 0) const noexcept;
 		void compileChains(const GraphDesc& graph, size_t& channels);
 		// What the block needs of the chain beyond what ran ahead, before its first node; and what it plays, after the
 		// last one.
 		void beginChain(Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
 		void endChain(Chain& chain, uint32_t frames) const noexcept;
-		// Adds a processed block to what ran ahead.
-		void push(const Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
+		// Adds the events a processed part of a block made to the chain's event ring.
+		static void pushEvents(const Chain& chain, uint64_t head) noexcept;
 		// Audio thread: fills the prefetched nodes' buffers and events from their links for the next frames frames.
 		void pullLinks(uint32_t frames) const noexcept;
-		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
-			uint32_t frames) const noexcept;
-		void mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, float* const* target,
-			uint32_t frames) const noexcept;
+		static void mixInto(const float* const* source, int sourceChannels, const std::vector<Tap>& taps,
+			const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) noexcept;
 		// Finds the delay line of a previous graph for the same node and input, if it has one. Command thread.
 		std::shared_ptr<const DelayState> findDelay(const DelayKey& key) const;
 		void assignIdentities();

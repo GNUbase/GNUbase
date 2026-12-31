@@ -7,11 +7,11 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/mixer.h"
+#include "ui/presetdialog.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -47,22 +47,6 @@ namespace gnubase::ui
 			while (element != nullptr && element->GetTagName() != tag)
 				element = element->GetParentNode();
 			return element;
-		}
-
-		// The result that a click on the element closes a dialog with: its own, or its nearest ancestor's.
-		std::string resultOf(Rml::Element* element)
-		{
-			while (element != nullptr && !element->HasAttribute("result"))
-				element = element->GetParentNode();
-			return element != nullptr && !element->HasAttribute("disabled")
-				? element->GetAttribute<Rml::String>("result", "")
-				: std::string();
-		}
-
-		std::string valueOf(Rml::Element* field)
-		{
-			auto* control = dynamic_cast<Rml::ElementFormControl*>(field);
-			return control != nullptr ? control->GetValue() : std::string();
 		}
 
 		// An element for a menu, with the text and the attribute that says what it stands for.
@@ -464,12 +448,7 @@ namespace gnubase::ui
 		{
 			// The organize dialog: a row per preset, with its name to edit and a button that deletes it.
 			m_organized = m_presets;
-			std::string rows;
-			for (size_t i = 0; i < m_organized.size(); ++i)
-				rows += R"(<div class="preset" index=")" + std::to_string(i) + R"("><input type="text" value=")" +
-					Rml::StringUtilities::EncodeRml(m_organized[i].at("name").get<std::string>()) + R"("/><button>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("common.delete")) + "</button></div>";
-			list->SetInnerRML(rows);
+			list->SetInnerRML(presetdialog::rows(m_organized, m_strings.text("common.delete")));
 		}
 		dialog->AddEventListener(Rml::EventId::Click, this);
 		dialog->Show(Rml::ModalFlag::Modal);
@@ -494,7 +473,7 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (dialog->GetElementById("bounce-selection-dialog") != nullptr)
 		{
-			const std::string result = resultOf(target);
+			const std::string result = presetdialog::resultOf(target);
 			if (result != "ok" && result != "no")
 				return;
 			std::vector<uint64_t> events = selectedAudio();
@@ -504,7 +483,7 @@ namespace gnubase::ui
 				edit("event.bounce", {{"events", events}, {"replace", result == "ok"}});
 			return;
 		}
-		if (resultOf(target) != "ok")
+		if (presetdialog::resultOf(target) != "ok")
 		{
 			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
 			if (const Rml::Element* button = closest(target, "button"))
@@ -522,7 +501,7 @@ namespace gnubase::ui
 		{
 			const Rml::Element* barStart = dialog->GetElementById("calculate-tempo-bar-start");
 			edit("tempo.fromMidi",
-				{{"parts", m_tempoParts}, {"distance", std::stoll(valueOf(distance))},
+				{{"parts", m_tempoParts}, {"distance", std::stoll(presetdialog::valueOf(distance))},
 					{"beginAtBarStart", barStart != nullptr && barStart->HasAttribute("checked")}});
 		}
 		else if (dialog->GetElementById("import-copy") != nullptr)
@@ -531,7 +510,7 @@ namespace gnubase::ui
 		}
 		else if (Rml::Element* name = dialog->GetElementById("zoom-preset-name"))
 		{
-			if (const std::string text = valueOf(name); !text.empty())
+			if (const std::string text = presetdialog::valueOf(name); !text.empty())
 				addZoomPreset(text);
 		}
 		else if (Rml::Element* list = dialog->GetElementById("zoom-presets-list"))
@@ -539,41 +518,17 @@ namespace gnubase::ui
 			// The presets that weren't deleted, renamed as typed, from the presets the dialog listed. One command
 			// applies them to the settings file together: a swap or a chain works, and a refusal changes nothing,
 			// re-reads the presets and says why.
-			Json presets = Json::array();
-			std::vector<std::string> removed;
-			std::vector<std::pair<std::string, std::string>> renamed;
-			Rml::ElementList rows;
-			list->QuerySelectorAll(rows, ".preset");
-			for (Rml::Element* row : rows)
-			{
-				const int index = row->GetAttribute<int>("index", -1);
-				if (index < 0 || index >= static_cast<int>(m_organized.size()))
-					continue;
-				Json preset = m_organized[static_cast<size_t>(index)];
-				const std::string from = preset.at("name").get<std::string>();
-				if (row->IsClassSet("deleted"))
-				{
-					removed.push_back(from);
-					continue;
-				}
-				const std::string text = valueOf(row->QuerySelector("input"));
-				if (!text.empty() && text != from)
-				{
-					renamed.emplace_back(from, text);
-					preset["name"] = text;
-				}
-				presets.push_back(std::move(preset));
-			}
-			if (removed.empty() && renamed.empty())
+			presetdialog::Changes changes = presetdialog::read(*list, m_organized);
+			if (!changes.any())
 				return;
-			m_presets = std::move(presets);
+			m_presets = std::move(changes.presets);
 			m_presetsKnown = true;
 			showPresets();
 			Json removeJson = Json::array();
-			for (const std::string& presetName : removed)
+			for (const std::string& presetName : changes.removed)
 				removeJson.push_back(presetName);
 			Json renameJson = Json::object();
-			for (const auto& [from, to] : renamed)
+			for (const auto& [from, to] : changes.renamed)
 				renameJson[from] = to;
 			m_binding.send("zoom.applyPresets", {{"remove", std::move(removeJson)}, {"rename", std::move(renameJson)}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)

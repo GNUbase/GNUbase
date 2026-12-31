@@ -735,6 +735,9 @@ namespace gnubase::engine
 		// project stays as saved and auto saved. Only on the command thread.
 		void beginSelectionSolo(const std::vector<ObjectId>& tracks, CommandContext& context);
 		void restoreSelectionSolo(CommandContext& context);
+		// Makes what project uses no new files (project.newFiles), as a file that refers to them where they are is
+		// saved, such as a track archive. Only on the command thread.
+		void keepUsedFiles(const Project& project);
 
 	private:
 		// Makes a copy of the project what asSaved returns.
@@ -869,7 +872,6 @@ namespace gnubase::engine
 		void resetNewFiles();
 		// Makes what the project uses now no new files, as a template that refers to them is saved.
 		void keepUsedFiles() { keepUsedFiles(m_project); }
-		void keepUsedFiles(const Project& project);
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
@@ -1126,10 +1128,10 @@ namespace gnubase::engine
 		};
 		void writeRouteSwitches(Project& project, CommandContext& context, ObjectId owner,
 			const RouteSwitches& switches, const Json& transport);
-		// The same for bus.set's pre, eq, strip and directRouting keys (#2339, #108): sections and actives are the
-		// bus's before the command.
+		// The same for bus.set's volume, pre, eq, strip and directRouting keys (#2339, #108): before and its sections
+		// and actives are the bus's before the command.
 		void writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
-			const ChannelSections& sections, uint8_t actives);
+			const Bus& before, const ChannelSections& sections, uint8_t actives);
 		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
 		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the

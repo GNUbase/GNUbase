@@ -118,6 +118,11 @@ namespace gnubase::engine::detail
 #endif
 	}
 
+	bool closeFile(File& file)
+	{
+		return std::fclose(file.release()) == 0;
+	}
+
 	bool replaceFile(const std::string& from, const std::string& to)
 	{
 		const auto fromPath = std::filesystem::u8path(from);

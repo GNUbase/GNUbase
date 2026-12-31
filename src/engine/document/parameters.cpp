@@ -2340,7 +2340,7 @@ namespace gnubase::engine
 	std::optional<double> ProjectModel::playedValue(ObjectId channel, const Json& target) const
 	{
 		for (const Json& played : m_announcedValues)
-			if (played.value("channel", ObjectId{0}) == channel)
+			if (played.value("channel", played.value("bus", ObjectId{0})) == channel)
 				for (const Json& each : played.at("values"))
 					if (each.at("target") == target)
 						return each.at("value").get<double>();

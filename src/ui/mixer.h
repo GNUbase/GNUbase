@@ -85,17 +85,33 @@ namespace gnubase::ui
 	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
 	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
+	// The same with the fixed entries from the string table, as the mixer strips and the channel settings window list
+	// them (#52).
+	widgets::Options outputChoices(
+		const engine::Json& project, const std::string& type, uint64_t channel, const StringTable& strings);
 	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+	widgets::Options inputChoices(const engine::Json& project, uint64_t channel, const StringTable& strings);
+	// outputChoices' value for where a send or direct route (project.get's JSON) goes, the destination's id or for
+	// another side-chain input of a plugin than its first "id:input" (#74), and such a value as channel.set's
+	// destination and sideChainInput.
+	std::string routeChoice(const engine::Json& route);
+	engine::Json routeFields(const std::string& choice);
+	// The same for a channel's output, and as the parameters of channel.set that route it there.
+	std::string outputChoice(const engine::Json& channel);
+	engine::Json outputRoute(const std::string& choice);
 	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
 	// bus "id:channel", and such a value as channel.set's input and inputChannel.
 	std::string inputChoice(const engine::Json& channel);
 	engine::Json inputRoute(const std::string& choice);
 
 	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
-	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
-	// or a route already, on channels whose audio doesn't come back to it.
+	// 997), as routeChoice values of their slot's id or their hosted instrument's channel's: those with side-chaining
+	// switched on, or with a source or a route already, on channels whose audio doesn't come back to it. A loaded
+	// plugin with several side-chain inputs has an entry for each.
 	void addSideChainChoices(widgets::Options& choices, const engine::Json& project, uint64_t channel);
+	void addSideChainChoices(
+		widgets::Options& choices, const engine::Json& project, uint64_t channel, const StringTable& strings);
 
 	// The MIDI output ports of a midi.ports answer, as a chooser of them lists them (the inspector's Output
 	// routing, the drum sound list's and the Drum Map Setup's Output): each visible, present output port with its
@@ -105,9 +121,10 @@ namespace gnubase::ui
 
 	// The choices of a drum sound's Output pop-up (p. 1238): Default for the track's output, the instrument tracks
 	// by their channel as a decimal id, as the Output Routing chooser lists them, and the MIDI output ports as
-	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable.
-	widgets::Options soundOutputChoices(
-		const engine::Json& project, const engine::Json& ports, const std::string& selected);
+	// midiOutputPortChoices does. selected, when it is in neither list, is added last as unavailable. The fixed
+	// entries take their text from strings.
+	widgets::Options soundOutputChoices(const engine::Json& project, const engine::Json& ports,
+		const std::string& selected, const StringTable& strings);
 
 	// Click and hold on a solo button switches solo defeat, as Alt-click does (p. 466): a view tells it where the mouse
 	// went down, and asks at the click on a solo button (control="solo") whether the press there was that long.
@@ -147,14 +164,18 @@ namespace gnubase::ui
 		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
 		// channel.
 		std::function<void(uint64_t channel)> openPanner;
+		// Remote Control Editor in a loaded slot's context menu (reference manual p. 1083): opens its window with
+		// the plug-in in the slot.
+		std::function<void(uint64_t slot)> openRemoteControlEditor;
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
-		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name.
-		std::function<void(const std::string& device)> openDevicePanel;
+		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name and the
+		// panel to show (empty for the one its window shows now).
+		std::function<void(const std::string& device, const std::string& panel)> openDevicePanel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
@@ -645,10 +666,10 @@ namespace gnubase::ui
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
 		std::map<std::string, std::unique_ptr<ModulatorMenu>> m_modulatorMenus; // by the context menu they are in
-		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device, const std::string& panel)
 			{
 				if (m_actions.openDevicePanel)
-					m_actions.openDevicePanel(device);
+					m_actions.openDevicePanel(device, panel);
 			}};
 	};
 

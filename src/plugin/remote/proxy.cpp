@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,14 +19,6 @@ namespace gnubase::plugin::remote
 		// The audio thread waits for an answer in slices this long, so a host that crashed or was marked hung
 		// meanwhile fails the block at once instead of at its deadline.
 		constexpr std::chrono::nanoseconds g_slice = std::chrono::milliseconds(1);
-
-		uint32_t channelsOf(const std::vector<AudioPortInfo>& ports)
-		{
-			uint32_t channels = 0;
-			for (const AudioPortInfo& port : ports)
-				channels += port.channelCount;
-			return channels;
-		}
 
 		std::vector<uint32_t> channelsPerPort(const std::vector<AudioPortInfo>& ports)
 		{
@@ -119,6 +112,7 @@ namespace gnubase::plugin::remote
 			m_hostGui = plugin::extension<HostGui>(*m_host);
 			m_hostContextMenu = plugin::extension<HostContextMenu>(*m_host);
 			m_hostMenuPopup = plugin::extension<HostMenuPopup>(*m_host);
+			m_hostPlayback = plugin::extension<HostPlayback>(*m_host);
 		}
 	}
 
@@ -177,8 +171,8 @@ namespace gnubase::plugin::remote
 		// The listener keeps no reference to the connection, which owns it.
 		binding.host->listen(
 			binding.instance,
-			[this](Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3)
-			{ notified(notification, detail, extra, extra2, extra3); },
+			[this](Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
+			{ notified(notification, detail, extra, payload); },
 			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
 				Message type, uint32_t id, std::vector<uint8_t> body)
 			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
@@ -216,7 +210,24 @@ namespace gnubase::plugin::remote
 			release(binding, false);
 			return false;
 		}
+		if (m_musicalContent && !sendMusicalContent(binding, *m_musicalContent, error))
+		{
+			release(binding, false);
+			return false;
+		}
 		return true;
+	}
+
+	bool RemotePlugin::sendMusicalContent(Binding& binding, const MusicalContent& content, std::string& error) const
+	{
+		Writer writer;
+		write(writer, content);
+		const HostConnection::Reply reply = call(binding, Message::SetMusicalContent, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (reply.ok && reader.u8() != 0 && reader.ok())
+			return true;
+		error = "the plugin cannot take the musical context: " + (reply.ok ? std::string("refused") : reply.error);
+		return false;
 	}
 
 	bool RemotePlugin::openIn(Binding& binding, const AudioSource& source, std::string& error) const
@@ -240,6 +251,18 @@ namespace gnubase::plugin::remote
 		if (!current->created || current->active || m_audioSource || !openIn(*current, source, error))
 			return false;
 		m_audioSource = source;
+		return true;
+	}
+
+	bool RemotePlugin::setMusicalContent(const MusicalContent& content)
+	{
+		rt::assertNotRealtime("RemotePlugin::setMusicalContent");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		std::string error;
+		if (!current->created || !sendMusicalContent(*current, content, error))
+			return false;
+		m_musicalContent = content;
 		return true;
 	}
 
@@ -327,8 +350,9 @@ namespace gnubase::plugin::remote
 		PluginInfo current;
 		if (!describeIn(binding, current, error))
 			return false;
-		const uint32_t inputChannels = channelsOf(current.inputs);
-		const uint32_t outputChannels = channelsOf(current.outputs);
+		// Read from the host, so g_maxPluginChannels at most in each direction: the audio connection has room for all.
+		const auto inputChannels = static_cast<uint32_t>(channelsOf(current.inputs));
+		const auto outputChannels = static_cast<uint32_t>(channelsOf(current.outputs));
 		try
 		{
 			binding.audio = ipc::Connection::create(audioConfig(inputChannels, outputChannels, m_maxFrames));
@@ -349,6 +373,8 @@ namespace gnubase::plugin::remote
 		{
 			if (reply.late) // it may still activate: deactivate it again
 				binding.host->post(Message::Deactivate, binding.instance, {}, m_deadlines.query);
+			else if (reply.ok) // active there, with ports or a latency that no plugin can have: deactivate it again
+				call(binding, Message::Deactivate, {}, m_deadlines.job);
 			error = reply.ok ? "the plugin host sent invalid plugin info" : reply.error;
 			binding.audio = ipc::Connection();
 			return false;
@@ -496,7 +522,7 @@ namespace gnubase::plugin::remote
 	}
 
 	void RemotePlugin::notified(
-		Notification notification, uint32_t detail, uint32_t extra, uint32_t extra2, uint32_t extra3)
+		Notification notification, uint32_t detail, uint32_t extra, const std::vector<uint8_t>& payload)
 	{
 		m_textSerial.fetch_add(1, std::memory_order_acq_rel); // whatever changed, a text may show it
 		if (notification == Notification::RequestRestart)
@@ -524,16 +550,33 @@ namespace gnubase::plugin::remote
 		}
 		else if (notification == Notification::GuiFrameBounds)
 		{
-			m_frameX.store(static_cast<int32_t>(detail), std::memory_order_relaxed);
-			m_frameY.store(static_cast<int32_t>(extra), std::memory_order_relaxed);
-			m_frameWidth.store(extra2, std::memory_order_relaxed);
-			m_frameHeight.store(extra3, std::memory_order_relaxed);
+			Reader size(payload);
+			const uint32_t width = size.u32();
+			const uint32_t height = size.ok() ? size.u32() : 0;
+			if (width != 0 && height != 0)
+			{
+				m_frameX.store(static_cast<int32_t>(detail), std::memory_order_relaxed);
+				m_frameY.store(static_cast<int32_t>(extra), std::memory_order_relaxed);
+				m_frameWidth.store(width, std::memory_order_relaxed);
+				m_frameHeight.store(height, std::memory_order_relaxed);
+			}
 		}
 		else if (notification == Notification::GuiKeyUnhandled)
 		{
 			const std::scoped_lock lock(m_mutex);
 			if (m_keys.size() < g_maxPendingKeys)
 				m_keys.push_back(unpackKey(detail, extra));
+		}
+		else if (notification == Notification::Playback)
+		{
+			PlaybackRequest request;
+			Reader reader(payload);
+			if (read(reader, request))
+			{
+				const std::scoped_lock lock(m_mutex);
+				if (m_playbacks.size() < g_maxPendingPlaybacks)
+					m_playbacks.push_back(request);
+			}
 		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
 		wake();
@@ -777,6 +820,17 @@ namespace gnubase::plugin::remote
 			if (m_hostGui != nullptr)
 				for (const KeyEvent& key : keys)
 					m_hostGui->guiKeyUnhandled(key);
+		}
+		if (has(Notification::Playback))
+		{
+			std::vector<PlaybackRequest> playbacks;
+			{
+				const std::scoped_lock lock(m_mutex);
+				playbacks.swap(m_playbacks);
+			}
+			if (m_hostPlayback != nullptr)
+				for (const PlaybackRequest& request : playbacks)
+					m_hostPlayback->playbackRequest(request);
 		}
 		return ok;
 	}
@@ -1281,9 +1335,13 @@ namespace gnubase::plugin::remote
 	ipc::WaitResult RemotePlugin::waitForAnswer(
 		ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept
 	{
+		// One deadline for all of it, however many late answers come first.
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto remaining = [deadline]
+		{ return std::max(deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero()); };
 		while (m_late)
 		{
-			const ipc::WaitResult wait = audio.waitForBlock(timeout);
+			const ipc::WaitResult wait = audio.waitForBlock(remaining());
 			if (wait != ipc::WaitResult::Ready)
 				return wait;
 			ipc::AudioBlock answer;
@@ -1297,11 +1355,15 @@ namespace gnubase::plugin::remote
 			}
 			audio.releaseBlock();
 		}
-		return audio.waitForAnswer(sequence, timeout);
+		return audio.waitForAnswer(sequence, remaining());
 	}
 
 	bool RemotePlugin::keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept
 	{
+		// At most the two blocks before are unanswered when a block goes out: a host with more late answers than its
+		// ring holds makes them up, and could go on for ever.
+		if (++m_lateAnswers > audio.config().blockSlots)
+			return false;
 		// Its audio and notes belong to a block that was silence. But the plugin's own parameter changes and gestures
 		// still hold: without a gesture's end, touch automation would go on recording. A value that changed since that
 		// block went out is newer than the plugin's then, and stays.
@@ -1397,6 +1459,7 @@ namespace gnubase::plugin::remote
 		}
 		if (std::exchange(binding.reloaded, false))
 			dropCrashed();
+		m_lateAnswers = 0;
 		const auto sentAt = std::chrono::steady_clock::now();
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
@@ -1513,14 +1576,16 @@ namespace gnubase::plugin::remote
 			return result;
 		}
 
-		// The inputs, port after port, each with the channels the instance was activated with.
+		// The inputs, port after port, each with the channels the instance was activated with: never more than the
+		// block has, whatever the ports say.
 		const uint32_t frames = process != nullptr ? process->frames : 0;
+		const uint32_t room = audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.inputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer =
 				process != nullptr && port < process->audioInputCount ? &process->audioInputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.inputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.inputPorts[port] && channel < room; ++c, ++channel)
 			{
 				float* samples = block.channel(channel);
 				if (buffer != nullptr && c < buffer->channelCount)
@@ -1685,11 +1750,12 @@ namespace gnubase::plugin::remote
 		// The outputs, port after port, as the inputs.
 		if (reply.frames != process->frames || reply.channels != binding.outputChannels)
 			return false;
+		const uint32_t room = binding.audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.outputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer = port < process->audioOutputCount ? &process->audioOutputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.outputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.outputPorts[port] && channel < room; ++c, ++channel)
 			{
 				if (buffer != nullptr && c < buffer->channelCount)
 					std::memcpy(buffer->channels[c], reply.channel(channel), process->frames * sizeof(float));
@@ -2357,7 +2423,7 @@ namespace gnubase::plugin::remote
 		Reader reader(reply.body);
 		if (!reply.ok)
 			return false;
-		text = reader.string();
+		text = reader.text();
 		if (!reader.ok())
 			return false;
 		const std::scoped_lock lock(m_textMutex);
@@ -2382,7 +2448,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			KeySwitch each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.key = static_cast<int16_t>(reader.u16());
 			list.push_back(std::move(each));
 		}
@@ -2407,9 +2473,9 @@ namespace gnubase::plugin::remote
 		{
 			NoteExpressionInfo each;
 			each.id = reader.u32();
-			each.name = reader.string();
-			each.shortName = reader.string();
-			each.unit = reader.string();
+			each.name = reader.text();
+			each.shortName = reader.text();
+			each.unit = reader.text();
 			each.minValue = reader.f64();
 			each.maxValue = reader.f64();
 			each.defaultValue = reader.f64();
@@ -2438,7 +2504,7 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			NoteName each;
-			each.name = reader.string();
+			each.name = reader.text();
 			each.port = static_cast<int16_t>(reader.u16());
 			each.channel = static_cast<int16_t>(reader.u16());
 			each.key = static_cast<int16_t>(reader.u16());
@@ -2558,8 +2624,14 @@ namespace gnubase::plugin::remote
 		for (uint32_t i = 0; i < count && reader.ok(); ++i)
 		{
 			PresetInfo preset;
-			if (read(reader, preset))
+			if (!read(reader, preset))
+				break;
+			// The engine names a preset to the plugin by these, and it can't keep them if they aren't UTF-8.
+			if (text::isUtf8(preset.location) && text::isUtf8(preset.key))
 				list.push_back(std::move(preset));
+			else
+				logging::warning(
+					"The preset {} of {} is left out: its location or key isn't valid UTF-8", preset.name, m_id);
 		}
 		if (!reader.ok())
 			list.clear();

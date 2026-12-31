@@ -10,6 +10,7 @@ GNUbase is licensed under the GPL-3.0-or-later, so everything that goes into it 
 | [RmlUi](https://github.com/mikke89/RmlUi) | `ext/RmlUi` (GNUbase fork) | user interface (core, debugger and Lua plugin), and from its `Backends` folder the SDL input code and the SDL_GPU renderer | yes, linked statically | MIT | `ext/RmlUi/LICENSE.txt` |
 | [FreeType](https://freetype.org) | `ext/freetype` (2.15.0) | rendering text for RmlUi's font engine | yes, linked statically | FreeType License or GPL-2.0-or-later, at the user's choice | `ext/freetype/LICENSE.TXT`, `ext/freetype/docs/FTL.TXT` and `ext/freetype/docs/GPLv2.TXT` |
 | [LunaSVG](https://github.com/sammycage/lunasvg) | `ext/lunasvg` (3.5.0 and later fixes) | rasterizing SVG icons and graphics for RmlUi's SVG plugin ([features/svg.md](features/svg.md)) | yes, linked statically | MIT | `ext/lunasvg/LICENSE` |
+| [SADIE II Database](https://www.york.ac.uk/sadie-project/database.html) (KU100 subject), version 2-2, Zenodo record [12092466](https://doi.org/10.5281/zenodo.12092466) | `resources/hrtf/sadie-ii-ku100.hrtf`, derived from its 48 kHz HRIRs with `tools/hrtf/make_sadie_hrtf.py` | the built-in HRTF filters of the Ambisonics decoder's Headphones mode ([features/surround.md](features/surround.md)) | yes, as a binary data file | Apache-2.0 | `resources/hrtf/LICENSE.txt` |
 | [Inter](https://github.com/rsms/inter) 4.1 | `resources/fonts/Inter` | the user interface's text | yes, as font files | SIL Open Font License 1.1 | `resources/fonts/Inter/OFL.txt` |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 | `resources/fonts/JetBrainsMono` | time and counter displays | yes, as font files | SIL Open Font License 1.1 | `resources/fonts/JetBrainsMono/OFL.txt` |
 | [Noto Sans Symbols](https://github.com/notofonts/symbols) 2.003 | `resources/fonts/NotoSansSymbols` | symbols the other fonts lack, such as ♯ and ♭ | yes, as font files | SIL Open Font License 1.1 | `resources/fonts/NotoSansSymbols/OFL.txt` |
@@ -42,6 +43,15 @@ GNUbase is licensed under the GPL-3.0-or-later, so everything that goes into it 
 The Windows MIDI Services API is a part of Windows that GNUbase loads at run time where it is there ([features/windows-midi-services.md](features/windows-midi-services.md)); GNUbase ships nothing of it. `src/platform/midi/wmsabi.h` declares the interfaces it calls after the API's definitions in [microsoft/MIDI](https://github.com/microsoft/MIDI) (tag `inbox-preview-15`), which are under the MIT license, copyright (c) Microsoft Corporation.
 
 The ASIO SDK is licensed under the GPL version 3 only, without "or later", so Windows builds of GNUbase, which include it, can be distributed under the GPLv3 only. The rest of GNUbase stays GPL-3.0-or-later.
+
+The SADIE II filters in `resources/hrtf` are derived from measurements copyright 2018 The University of York, developed
+at The Audio Lab, University of York, UK by Cal Armstrong, Lewis Thresh and Gavin Kearney as part of the SADIE Project,
+licensed under the Apache License 2.0 and reduced to first- to fourth-order binaural filters for the 26-point Lebedev
+grid. The measurements are from the SADIE II Database, version 2-2, Zenodo record 12092466
+(https://doi.org/10.5281/zenodo.12092466). Binary releases must include its copyright notice and license text
+(`resources/hrtf/README.md` and `resources/hrtf/LICENSE.txt`) and refer to the original dataset, as its license asks: C.
+Armstrong, L. Thresh and G. Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of
+the SADIE II Database", Applied Sciences 8(11), 2029, https://doi.org/10.3390/app8112029.
 
 Some of these bundle code from other projects under its own license:
 
@@ -79,7 +89,7 @@ Binary releases must include the copyright notices and license texts of the MIT,
 
 ## Not part of GNUbase
 
-- **System libraries:** SDL uses the operating system's audio, graphics and input libraries (for example ALSA, PulseAudio, PipeWire, X11 and Wayland on Linux). On Linux, GNUbase links libdbus (AFL-2.1 or GPL-2.0-or-later) to ask rtkit for real-time priority. They come with the operating system and are not shipped with GNUbase.
+- **System libraries:** SDL uses the operating system's audio, graphics and input libraries (for example ALSA, PulseAudio, PipeWire, X11 and Wayland on Linux). On Linux, GNUbase links libdbus (AFL-2.1 or GPL-2.0-or-later) to ask rtkit for real-time priority. For plug-in editors on Linux, the plug-in host process loads the system's libX11 and libXcomposite (MIT and similar licenses). They come with the operating system and are not shipped with GNUbase.
 - **Build and CI tools:** CMake, Ninja, compilers, clang-format, clang-tidy, ccache and Git LFS are used to build and check GNUbase, not included in it.
 - **Shader compilers:** SDL_shadercross, with DXC and SPIRV-Cross, compiles the shaders of RmlUi's SDL_GPU renderer when one changes ([render-backend.md](render-backend.md#effects-in-sdl_gpu-285)). Only their output, the compiled shaders in RmlUi's `ShadersCompiledSPV.h`, is in the repository.
 

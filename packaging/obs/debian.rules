@@ -30,6 +30,10 @@ override_dh_auto_build:
 override_dh_shlibdeps:
 	if [ "$$DEB_HOST_ARCH" = amd64 ]; then 		dh_shlibdeps -X gnubase-pluginhost-x86; 	else 		dh_shlibdeps; 	fi
 
+# dwz only shrinks debug info, and it fails here: the program has too many DIEs for it and the 32-bit plugin host
+# has no debug info, which leaves too few files for its multifile mode.
+override_dh_dwz:
+
 override_dh_auto_test:
 	build/bin/gnubase --version
 	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
