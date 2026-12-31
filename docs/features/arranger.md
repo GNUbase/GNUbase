@@ -105,6 +105,8 @@ project itself when it has none, with `useChainName` after its chain, with `appe
 appended, and with `addNumber` with the next free number
 after its name - also when the plain name is taken, so that the project's own file is never overwritten. The open
 project stays as it is: opening a new file goes through the UI's open path, which asks about unsaved changes first.
+Without `embedMedia`, the new projects play the open project's media and freeze files where they are, so those stay when
+it closes without saving ([project-files.md](project-files.md), #3318).
 The result lists the new files as `projects` ({file, name, chain}), empty for `destination` `current`.
 
 ## UI

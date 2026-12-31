@@ -5979,6 +5979,10 @@ namespace gnubase::engine
 					{
 						throw CommandError(problem.what());
 					}
+					// The new project plays this project's media and freeze files where they are: closing this one
+					// without saving must not delete them while it needs them (#3318).
+					if (!options.embedMedia)
+						keepUsedFiles(copy);
 					projects.push_back({{"file", file.u8string()}, {"name", copy.name}, {"chain", chain->id}});
 					if (first.empty())
 						first = range;

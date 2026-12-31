@@ -375,6 +375,29 @@ TEST_CASE("searching the library by text, folder, type and attributes", "[integr
 		library.client.call("mediaLibrary.setAttributes", {{"files", {drums}}, {"attributes", {{"rating", 6}}}}).ok());
 }
 
+TEST_CASE("the rating filter leaves the files rated at least as many stars", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	const std::string drums = library.path("Drums 01.wav");
+	const std::string snare = library.path("Snare-Rim.wav");
+	const std::string bass = library.path(fs::path("deep") / "Bass.wav");
+	library.tag({drums, snare}, {{"rating", 4}});
+	library.tag({bass}, {{"rating", 2}});
+
+	// Bass.wav, Drums 01.wav, Groove.mid and Snare-Rim.wav; the MIDI file has no rating.
+	CHECK(library.names() == Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 1}}) == Names{"Bass.wav", "Drums 01.wav", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 3}}) == Names{"Drums 01.wav", "Snare-Rim.wav"});
+	CHECK(library.names({{"rating", 5}}).empty());
+	// The other filters and the counts leave what it leaves, as the attribute filters do.
+	const Json found = run(library.client, "mediaLibrary.search", {{"rating", 2}, {"count", {"rating"}}});
+	CHECK(found.at("total") == 3);
+	CHECK(found.at("counts").at("rating") == Json::array({{{"value", 2}, {"count", 1}}, {{"value", 4}, {"count", 2}}}));
+	CHECK(library.names({{"rating", 2}, {"text", "drum"}}) == Names{"Drums 01.wav"});
+	CHECK(!library.client.call("mediaLibrary.search", {{"rating", 0}}).ok());
+}
+
 TEST_CASE("the logical filter compares attributes with its operators, and a file must fit every line", "[integration]")
 {
 	Library library;
