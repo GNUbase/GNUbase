@@ -179,7 +179,7 @@ namespace gnubase::ui
 			{
 				const int64_t at = marker.at("position").get<int64_t>();
 				if (at != position)
-					others.push_back({at, marker.at("target").get<int64_t>()});
+					others.emplace_back(at, marker.at("target").get<int64_t>());
 			}
 			const auto addAnchor = [&](int64_t at)
 			{
@@ -189,7 +189,7 @@ namespace gnubase::ui
 					return;
 				const int64_t target = targetAt(at);
 				if (target > 0 && target < length)
-					others.push_back({at, target});
+					others.emplace_back(at, target);
 			};
 			if (edge == "start")
 			{
@@ -217,8 +217,8 @@ namespace gnubase::ui
 					.value_or(engine::dsp::StretchPreset::Quality),
 				engine::dsp::StretchMode::RealTime);
 			const double stretch = warp.value("stretch", 1.0);
-			const double before = static_cast<double>(position - lower.first);
-			const double after = static_cast<double>(upper.first - position);
+			const auto before = static_cast<double>(position - lower.first);
+			const auto after = static_cast<double>(upper.first - position);
 			const double least = std::max({1.0, static_cast<double>(lower.second + 1),
 				static_cast<double>(lower.second) + (limits.minRatio * before / stretch),
 				static_cast<double>(upper.second) - (limits.maxRatio * after / stretch)});

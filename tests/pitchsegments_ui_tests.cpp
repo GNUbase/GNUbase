@@ -864,7 +864,13 @@ TEST_CASE("a pitch warp stops at the neighbour's outer end and a refused warp sa
 		1, static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
 	f.app.ui().drag(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"", 0, before}, {"alt"});
 	f.app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("start").get<int64_t>() == 0; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.segments().at(0).at("start").get<int64_t>() == 0 &&
+				f.elements(".se-pitch-segment").at(0).at("box").at("x").get<double>() <
+				display.at("x").get<double>() + 8.0;
+		}));
 	const Json edged = f.elements(".se-pitch-resize[edge=start]").at(0).at("box");
 	const ui::Point edgeFrom = inBox(edged, 0.5, 0.5);
 	f.app.ui().drag(f.window, of(".se-pitch-resize[edge=start]"), {"", 0, ui::Point{edgeFrom.x + 20, edgeFrom.y}});
