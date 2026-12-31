@@ -25,7 +25,7 @@ namespace gnubase::pluginhost
 {
 	namespace
 	{
-		using plugin::EditorBounds;
+		using plugin::EditorArea;
 		using plugin::WindowApi;
 		using plugin::WindowHandle;
 		using plugin::remote::EditorFrame;
@@ -384,7 +384,7 @@ namespace gnubase::pluginhost
 				return {WindowApi::Win32, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_window)), {}};
 			}
 
-			bool bounds(EditorBounds& result) const override
+			bool bounds(EditorArea& result) const override
 			{
 				if (m_docked)
 					return false;

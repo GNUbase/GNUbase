@@ -206,7 +206,7 @@ namespace gnubase::plugin::remote
 		bool guiDock(const EditorArea* area) override;
 		// GuiFrame: Allow Window to be Resized, and the frame window's outer rectangle on the desktop.
 		bool guiSetAllowWindowResize(bool allow) override;
-		bool guiFrameBounds(EditorBounds& bounds) const override;
+		bool guiFrameBounds(EditorArea& bounds) const override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;

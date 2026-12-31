@@ -50,7 +50,7 @@ namespace gnubase::plugin::remote
 		// The parent for the editor's view.
 		virtual WindowHandle window() const = 0;
 		// The frame window's outer rectangle on the desktop, in its pixels; false where the host has no frames.
-		virtual bool bounds(EditorBounds& /*bounds*/) const { return false; }
+		virtual bool bounds(EditorArea& /*bounds*/) const { return false; }
 		// Tells the listener nothing: only the user's changes are reported.
 		virtual void setSize(uint32_t width, uint32_t height) = 0;
 		// Whether the user can drag its border.

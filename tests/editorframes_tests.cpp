@@ -1077,7 +1077,7 @@ TEST_CASE("an editor's frame reports where it is on the desktop and follows a mo
 	Fixture f;
 	auto* frame = plugin::extension<plugin::GuiFrame>(*f.remote);
 	REQUIRE(frame != nullptr);
-	plugin::EditorBounds bounds;
+	plugin::EditorArea bounds;
 	CHECK(!frame->guiFrameBounds(bounds)); // no editor is open
 
 	HWND window = f.open();

@@ -2180,7 +2180,7 @@ namespace gnubase::plugin::remote
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
 
-	bool RemotePlugin::guiFrameBounds(EditorBounds& bounds) const
+	bool RemotePlugin::guiFrameBounds(EditorArea& bounds) const
 	{
 		rt::assertNotRealtime("RemotePlugin::guiFrameBounds");
 		if (!has(Gui::extensionId()))

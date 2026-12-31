@@ -266,7 +266,7 @@ namespace gnubase::plugin::remote
 		std::atomic<int32_t> m_frameY{0};
 		std::atomic<uint32_t> m_frameWidth{0};
 		std::atomic<uint32_t> m_frameHeight{0};
-		std::optional<EditorBounds> m_sentFrame; // the bounds last sent, main thread only
+		std::optional<EditorArea> m_sentFrame; // the bounds last sent, main thread only
 		std::mutex m_keysMutex; // guards m_keys: keys the editor didn't handle, in order, until idle() sends them
 		std::vector<KeyEvent> m_keys;
 		std::mutex m_playbackMutex;

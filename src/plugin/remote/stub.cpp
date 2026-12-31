@@ -24,6 +24,14 @@ namespace gnubase::plugin::remote
 		constexpr double g_maxSampleRate = 10'000'000.0;
 		// The host process's main loop wakes every 20 ms, so a shorter timer period would only burn time.
 		constexpr uint32_t g_minTimerPeriod = 10;
+		// Whether the OS scales a frame as a whole for an editor that runs without per-monitor DPI awareness, as
+		// Windows does: macOS and X11 draw it at its own size, so an editor there gets no scale rather than one the OS
+		// then applies again.
+#ifdef _WIN32
+		constexpr bool g_osScalesFrames = true;
+#else
+		constexpr bool g_osScalesFrames = false;
+#endif
 
 		bool isCoreEvent(const Event& event)
 		{
@@ -261,9 +269,14 @@ namespace gnubase::plugin::remote
 	{
 		m_scale = scale;
 		const double whole = m_frame ? scale * m_frame->scale() : scale;
-		// Allow Window to be Resized runs the editor without per-monitor DPI awareness, so the OS scales its frame as a
-		// whole, also when the editor would take a scale (reference manual p. 565).
-		const double given = m_allowWindowResize ? 1.0 : whole;
+		// Allow Window to be Resized runs the editor without per-monitor DPI awareness, so that the OS scales its frame
+		// as a whole, also when the editor would take a scale (reference manual p. 565). On Windows the editor
+		// therefore gets the scale 1.0, which the OS then multiplies; where nothing scales the frame, it gets no scale
+		// at all, 0, which the adapters refuse as no scale, so that it keeps the size it asks for instead of drawing
+		// small. The answer is ignored there: a refused scale is what the frame needs. Otherwise the frame follows the
+		// scales itself, and the editor gets the whole one.
+		const double resized = g_osScalesFrames ? 1.0 : 0.0;
+		const double given = m_allowWindowResize ? resized : whole;
 		const bool took = gui.guiSetScale(given);
 		const bool taken = took && !m_allowWindowResize;
 		m_scales = taken;
@@ -315,7 +328,7 @@ namespace gnubase::plugin::remote
 	{
 		if (!m_frame || !m_framed || m_docked)
 			return;
-		EditorBounds bounds;
+		EditorArea bounds;
 		if (m_frame->bounds(bounds))
 			notifyFrameBounds(bounds.x, bounds.y, bounds.width, bounds.height);
 	}
@@ -324,7 +337,7 @@ namespace gnubase::plugin::remote
 	{
 		if (!m_frame || !m_framed || m_docked || width == 0 || height == 0)
 			return;
-		const EditorBounds bounds{x, y, width, height};
+		const EditorArea bounds{x, y, width, height};
 		if (m_sentFrame && *m_sentFrame == bounds)
 			return;
 		m_sentFrame = bounds;
@@ -905,7 +918,7 @@ namespace gnubase::plugin::remote
 		}
 		case Message::GuiFrameBounds:
 		{
-			EditorBounds bounds;
+			EditorArea bounds;
 			const bool framed = m_frame && m_framed && !m_docked && m_frame->bounds(bounds);
 			reply.u8(framed ? 1 : 0);
 			reply.u32(static_cast<uint32_t>(bounds.x));

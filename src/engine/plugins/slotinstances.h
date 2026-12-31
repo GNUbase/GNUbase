@@ -162,8 +162,8 @@ namespace gnubase::engine::plugins
 			bool shown = true;
 			bool changed = false;
 			std::string error;
-			bool docked = false;                       // its frame covers the area it was opened with or docked to
-			std::optional<plugin::EditorBounds> frame; // its frame window's outer rectangle, when it has one
+			bool docked = false;                     // its frame covers the area it was opened with or docked to
+			std::optional<plugin::EditorArea> frame; // its frame window's outer rectangle, when it has one
 		};
 		struct PendingEditor
 		{

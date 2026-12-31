@@ -636,7 +636,8 @@ namespace gnubase::plugin
 		~GuiCapture() = default;
 	};
 
-	// An area of the desktop, in its pixels.
+	// An area of the desktop, in its pixels: where an editor's frame window shows, its outer rectangle, or the area it
+	// is docked over.
 	struct EditorArea
 	{
 		int32_t x = 0;
@@ -644,20 +645,6 @@ namespace gnubase::plugin
 		uint32_t width = 0;
 		uint32_t height = 0;
 	};
-
-	// The outer rectangle of an editor's frame window on the desktop, in its pixels.
-	struct EditorBounds
-	{
-		int32_t x = 0;
-		int32_t y = 0;
-		uint32_t width = 0;
-		uint32_t height = 0;
-	};
-
-	inline bool operator==(const EditorBounds& a, const EditorBounds& b)
-	{
-		return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-	}
 
 	inline bool operator==(const EditorArea& a, const EditorArea& b)
 	{
@@ -689,13 +676,13 @@ namespace gnubase::plugin
 	public:
 		static constexpr std::string_view extensionId() { return "gnubase.gui-frame"; }
 
-		// [main] Allows or disallows resizing the editor's window by the user, before the editor is created or shown.
-		// While it is on, the host process runs the editor without per-monitor DPI awareness, so the OS scales its
-		// frame as a whole, also when the editor would take a scale. False if the plugin process can't.
+		// [main] Runs the editor without per-monitor DPI awareness, so that the OS scales its frame as a whole, also
+		// when the editor would take a scale: Allow Window to be Resized (reference manual p. 565), before the editor
+		// is created or shown. False if the plugin process can't.
 		virtual bool guiSetAllowWindowResize(bool allow) = 0;
 		// [main] The frame window's outer rectangle on the desktop, in its pixels. False without a frame window: a
 		// floating editor, or a system without frames.
-		virtual bool guiFrameBounds(EditorBounds& bounds) const = 0;
+		virtual bool guiFrameBounds(EditorArea& bounds) const = 0;
 
 	protected:
 		~GuiFrame() = default;

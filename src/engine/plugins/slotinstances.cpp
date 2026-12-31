@@ -649,7 +649,7 @@ namespace gnubase::engine::plugins
 				const std::scoped_lock lock(instance->mutex);
 				if (!instance->editor || !instance->guiOpen || instance->editor->floating || instance->editor->docked)
 					return;
-				const plugin::EditorBounds bounds{x, y, width, height};
+				const plugin::EditorArea bounds{x, y, width, height};
 				if (!instance->editor->frame || !(*instance->editor->frame == bounds))
 				{
 					instance->editor->frame = bounds;
@@ -1380,7 +1380,7 @@ namespace gnubase::engine::plugins
 										result.changed = true;
 										if (frame != nullptr && !floating && !result.docked)
 										{
-											plugin::EditorBounds bounds;
+											plugin::EditorArea bounds;
 											if (frame->guiFrameBounds(bounds))
 												result.frame = bounds;
 										}
