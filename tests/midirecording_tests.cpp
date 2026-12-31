@@ -1051,7 +1051,7 @@ TEST_CASE("recording.add puts a recording into the edited part, whatever the rec
 	run(client, "note.add", {{"part", part}, {"notes", {note(0, g_beatTicks, 48)}}});
 	run(client, "controller.add",
 		{{"part", part}, {"controllers", {{{"type", "controller"}, {"number", 1}, {"value", 0.5}, {"position", 0}}}}});
-	const auto add = [&](const std::string& mode, Json changes = Json::object())
+	const auto add = [&](const std::string& mode, const Json& changes = Json::object())
 	{
 		Json track = {{"track", setup.track}, {"part", part},
 			{"takes", {{{"position", 0}, {"length", g_beat}}, {{"position", 0}, {"length", g_beat}}}},
