@@ -60,8 +60,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   soloed, muted and disabled on their own, in its `speakerStates` (p. 829). A linked send panner follows the channel's
   pan values, surround settings, speaker states and bypass; a channel without the surround panner gives its linked sends
   only its pan and bypass. The reference has no panner on a cue send: where the formats differ it puts its format
-  converter in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. The pan and the
-  surround settings glide over 5 ms, kept across graph rebuilds.
+  converter in place of the cue send panner (p. 831), so the panner there is Kuhbeat's own addition. The pan, the
+  surround settings and a change of the speakers' states glide over 5 ms, kept across graph rebuilds.
 - **Object Mode** (pp. 853-854). A channel whose track is the source track of an ADM object has the Object Mode's
   settings in the same `surround` object: `objectZones`, the active speaker zones (at least one of `front`, `rear`,
   `left` and `right`; all by default), which name the four walls of the room as seen from above; `speakerSnap` (default
@@ -195,8 +195,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
   Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click
   changes. They cannot be automated. A disabled speaker is left out of the panning, so its share goes to the others at
-  constant power without a jump; solo and mute only silence the other speakers. Bypass leaves out the panner's states
-  too, and Ambisonics has no speaker buttons and ignores the states.
+  constant power; solo and mute only silence the other speakers. A click glides the gains it changes over 5 ms, on the
+  channel's panner as on a send's or a cue send's and on a linked send that takes its channel's change, kept across the
+  graph rebuild that it builds, so nothing clicks while audio plays. Bypass leaves out the panner's states too, and
+  Ambisonics has no speaker buttons and ignores the states.
 - **Object Mode panel** (pp. 853-854). While the channel's track is the source track of an ADM object, the panner window
   shows Select Object Zone with a toggle for each speaker zone, Speaker Snap and Object Size, which is disabled while
   Speaker Snap is on. The last active zone can't be switched off. The top view and the inspector's miniature show the
@@ -231,7 +233,8 @@ the Object Mode's settings (the manual does not exclude it).
   rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass, which leaves out the speaker states
   too; its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; the
   speaker states through `channel.set`, undone, saved, linked with the pan by the flags given and refused where there is
-  no panner; the Object Mode's speaker zones, Speaker Snap and Object Size on the gains, through `channel.set`, undone,
+  no panner, and gliding the gains over 5 ms when they change while it plays; the Object Mode's speaker zones, Speaker
+  Snap and Object Size on the gains, through `channel.set`, undone,
   saved, refused as an empty list and shaping the output only on an object's source track, also after the object is
   removed and undone, and their gains gliding over 5 ms while Object Size is dragged and a snapped position moves;
   interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics
@@ -276,9 +279,10 @@ the Object Mode's settings (the manual does not exclude it).
   refused out of range, unknown surround fields refused by the schema, and `sendPannerFor`'s choices; linked sends
   following the channel's room position, front automation and bypass, a channel without the surround panner giving them
   the default surround settings after its output changes and in a new session, also with speaker states saved on the
-  channel, the send schemas taking only the panner fields, a send's surround change gliding over 5 ms, and a send's own
-  soloed, muted and disabled speakers, saved, undone and refused while linked, when it has its channel's.
+  channel, the send schemas taking only the panner fields, a send's surround change gliding over 5 ms, a send's speaker
+  states gliding there as well as its channel's for a linked one, and a send's own soloed, muted and disabled speakers,
+  saved, undone and refused while linked, when it has its channel's.
   `tests/cuemixes_tests.cpp`: a mono cue send into a 5.1 cue mix at Ls then L with its own surround settings, the
   project round-trip, undo and refused values, unknown surround fields refused, pan and surround changes gliding over 5
-  ms, and a muted speaker. `tests/linkgroups_tests.cpp`: a send's speaker states going on to a linked channel's send, or
-  the whole state with `absolute`.
+  ms, and a muted speaker that glides its gain. `tests/linkgroups_tests.cpp`: a send's speaker states going on to a
+  linked channel's send, or the whole state with `absolute`.

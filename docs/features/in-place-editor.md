@@ -165,7 +165,8 @@ toolbar and the info line ([key-editor.md](key-editor.md)).
   drawn, and nothing with it off; Indicate Transpositions from the toolbar showing the notes of a part that follows
   the project root key on the rows they play at; the toolbar's and the info line's setup panes, with the sets of the
   in-place editors (Multiple Part Controls first) and not the key editor's, hiding Event Colors and the velocity, which
-  an editor that opens again keeps hidden.
+  an editor that opens again keeps hidden. A pseudo-mode audit of the multiple part controls and both of their menus
+  finds no untranslated text, the parts' names staying user data.
 - `tests/midiedit_tests.cpp`: `note.move` moving notes to another part as one undo step, keeping every field, a quantize
   origin included, and their ids, two notes keeping their distance, with its `note.removed` and `note.added` events,
   undo and redo; ticks counting on the project's timeline, so that parts starting at different places and a part on a
