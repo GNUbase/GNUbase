@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <locale>
@@ -26,6 +27,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
@@ -420,9 +422,24 @@ namespace gnubase::engine
 			}
 		}
 
+		// Whether a file starts like a MIDI file: "MThd", or "RIFF" for one that a RIFF (RMID) container holds.
+		// midifile::load reads the whole file, which for a disk image or a video of many gigabytes is more than a scan
+		// can hold, so a scan looks at the first four bytes first (reference manual p. 807).
+		bool startsLikeMidi(const fs::path& file)
+		{
+			std::ifstream in(file, std::ios::binary);
+			char tag[4] = {};
+			if (!in.read(tag, sizeof tag))
+				return false;
+			const std::string_view start(tag, sizeof tag);
+			return start == "MThd" || start == "RIFF";
+		}
+
 		// The same as a MIDI file.
 		bool readsAsMidi(const fs::path& file)
 		{
+			if (!startsLikeMidi(file))
+				return false;
 			try
 			{
 				return !midifile::load(file.u8string()).tracks.empty();
@@ -443,13 +460,29 @@ namespace gnubase::engine
 		// Looks through the folders for media files, on a job's thread: "files" has those that are new or changed
 		// since known was made, "removed" those of known that are gone. unreadable counts those that can't be read or
 		// whose paths aren't valid text. With unknownTypes, a file whose extension names no media type is tried as
-		// audio and then as MIDI, and one that can't be recognized is left out without counting as unreadable.
-		Json scan(const std::vector<std::string>& folders, const Json& known, JobContext& job, int& unreadable,
-			bool unknownTypes)
+		// audio and then as MIDI, and one that can't be recognized is left out without counting as unreadable. The
+		// scan never reads the disk while the transport plays, counts in or records (reference manual p. 807): it asks
+		// before each file, while it walks the folders and while it reads them, and says with waiting that it waits
+		// until the transport stops.
+		Json scan(const std::vector<std::string>& folders, const Json& known, JobContext& job, const Engine& engine,
+			int& unreadable, bool unknownTypes)
 		{
 			Json files = Json::object();
 			Json removed = Json::array();
 			const Paths paths(known);
+			// A scan stops before the file it would read while the transport runs, and goes on once it stopped.
+			const auto waitForTransport = [&engine, &job]
+			{
+				if (!engine.transportRunning())
+					return;
+				job.waiting(true, "playback or recording");
+				while (engine.transportRunning())
+				{
+					job.checkCancelled();
+					std::this_thread::sleep_for(g_waitForTransport);
+				}
+				job.waiting(false, std::string());
+			};
 			size_t done = 0;
 			for (const std::string& folder : folders)
 			{
@@ -463,6 +496,7 @@ namespace gnubase::engine
 				for (; !error && entry != fs::recursive_directory_iterator(); entry.increment(error))
 				{
 					job.checkCancelled();
+					waitForTransport();
 					std::error_code ignored;
 					if (hidden(entry->path()))
 					{
@@ -482,6 +516,7 @@ namespace gnubase::engine
 				{
 					const auto& [file, path, extensionType] = found[i];
 					job.checkCancelled();
+					waitForTransport();
 					job.progress(
 						(static_cast<double>(done) + (static_cast<double>(i) / static_cast<double>(found.size()))) /
 							static_cast<double>(folders.size()),
@@ -606,9 +641,10 @@ namespace gnubase::engine
 
 		Json folderSchema()
 		{
-			return object({{"name", {{"type", "string"}}}, {"path", {{"type", "string"}}},
-							  {"scanned", {{"type", "boolean"}}}, {"within", {{"type", "boolean"}}}},
-				{"name", "path", "scanned", "within"});
+			return object(
+				{{"name", {{"type", "string"}}}, {"path", {{"type", "string"}}}, {"scanned", {{"type", "boolean"}}},
+					{"within", {{"type", "boolean"}}}, {"containsScanned", {{"type", "boolean"}}}},
+				{"name", "path", "scanned", "within", "containsScanned"});
 		}
 
 		Json attributeTypeSchema()
@@ -705,6 +741,19 @@ namespace gnubase::engine
 			// Whether a folder is in one of the library's, and so scanned with it.
 			bool within(const std::string& folder) const { return insideAny(folders(), folder); }
 
+			// Whether one of the library's folders is this one or in it: a folder around a scanned one leads to it in
+			// the File Browser, and a scan of the folder would cover the scanned one.
+			bool containsScanned(const std::string& folder) const
+			{
+				const Inside inside(folder);
+				return std::any_of(folders().begin(), folders().end(),
+					[&folder, &inside](const Json& each)
+					{
+						const auto scanned = each.get<std::string>();
+						return same(scanned, folder) || inside(scanned);
+					});
+			}
+
 			// Adds a folder to those scanned, unless it is in one of them; it takes the place of those inside it.
 			void addFolder(const std::string& folder)
 			{
@@ -722,35 +771,29 @@ namespace gnubase::engine
 					});
 			}
 
-			// Starts a scan of the folders, or returns the job that already runs one of the same. A scan waits while
-			// the transport plays or records, as the reference never scans then (reference manual p. 807): it says so
-			// with job.get's waiting and detail until it goes on.
+			// Starts a scan of the folders, or returns the job that already runs one of the same folders with the
+			// same Scan Unknown File Types setting. A scan waits before each file while the transport plays or
+			// records, as the reference never scans then (reference manual p. 807): it says so with job.get's waiting
+			// and detail until it goes on.
 			static Json startScan(const Library& library, Jobs& jobs, const Engine& engine,
 				const std::vector<std::string>& folders, bool unknownTypes)
 			{
-				if (const std::optional<Json> running = jobs.running("mediaLibrary.scan", folders))
+				// What the scan works on: the folders, and whether it tries the files whose extension names no
+				// media type, so that a scan of the same folders with the other setting is a job of its own.
+				const Json subject = {{"folders", folders}, {"unknownTypes", unknownTypes}};
+				if (const std::optional<Json> running = jobs.running("mediaLibrary.scan", subject))
 					return *running;
 				return jobs.start(
 					"mediaLibrary.scan",
 					[folders, known = library.files(), unknownTypes, &engine](JobContext& job)
 					{
-						if (engine.transportRunning())
-						{
-							job.waiting(true, "playback or recording");
-							while (engine.transportRunning())
-							{
-								job.checkCancelled();
-								std::this_thread::sleep_for(g_waitForTransport);
-							}
-							job.waiting(false, std::string());
-						}
 						int unreadable = 0;
-						Json result =
-							job.command("mediaLibrary.finishScan", scan(folders, known, job, unreadable, unknownTypes));
+						Json result = job.command(
+							"mediaLibrary.finishScan", scan(folders, known, job, engine, unreadable, unknownTypes));
 						result["unreadable"] = unreadable;
 						return result;
 					},
-					{}, folders);
+					{}, subject);
 			}
 
 		private:
@@ -1104,7 +1147,7 @@ namespace gnubase::engine
 					name = folder.has_filename() ? folder.filename().u8string() : *path;
 				if (text.matches(text::asciiLower(name)))
 					folders.push_back({{"name", std::move(name)}, {"path", *path}, {"scanned", library.scans(*path)},
-						{"within", library.within(*path)}});
+						{"within", library.within(*path)}, {"containsScanned", library.containsScanned(*path)}});
 			};
 			const auto given = parameters.find("folder");
 			if (given == parameters.end())
@@ -1460,8 +1503,10 @@ namespace gnubase::engine
 				"that isn't there now stay too. Hidden files, files that can't be read and those whose names aren't "
 				"valid text are left out. A file whose extension names no media type is left out unless unknownTypes "
 				"is set (Scan Unknown File Types, p. 807), which tries it as audio and then as MIDI and keeps it only "
-				"if it can be read. The scan waits while the transport plays, counts in or records, as the reference "
-				"never scans then (p. 807): the job says so with waiting and detail until the transport stops. Returns "
+				"if it can be read. The scan waits before each file while the transport plays, counts in or records, "
+				"and while it reads the folders as while it walks them, as the reference never scans then (p. 807): "
+				"the "
+				"job says so with waiting and detail each time until the transport stops. Returns "
 				"the job, whose result counts the files added, changed, removed and unreadable; the library changes, "
 				"with mediaLibrary.changed, once it is done.",
 				object({{"folder", path}, {"unknownTypes", {{"type", "boolean"}}}}, {}), jobResult, false},
@@ -1690,9 +1735,11 @@ namespace gnubase::engine
 				"files, at most limit (default 1000) of total, sorted by name, with what the library knows of them if "
 				"they are inLibrary. text leaves only the folders whose names, and the files whose names or "
 				"attributes, have it, as in mediaLibrary.search. scanned says of the folder and those in it whether "
-				"the library scans them, within whether it does so because one around them is scanned. Without folder, "
-				"the folders to start from: the favorites, the user's own one and the drives, or the root folder. "
-				"Hidden ones and those whose names aren't valid text are left out.",
+				"the library scans them, within whether it does so because one around them is scanned, and "
+				"containsScanned whether a folder that the library scans is this one or in it, which is the way to a "
+				"scanned folder that isn't a favorite. Without folder, the folders to start from: the favorites, the "
+				"user's own one and the drives, or the root folder. Hidden ones and those whose names aren't valid "
+				"text are left out.",
 				object({{"folder", path}, {"text", {{"type", "string"}, {"maxLength", 1000}}}, {"limit", limit}}),
 				object({{"folder", {{"type", {"string", "null"}}}}, {"parent", {{"type", {"string", "null"}}}},
 						   {"scanned", {{"type", "boolean"}}}, {"within", {{"type", "boolean"}}},
