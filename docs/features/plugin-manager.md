@@ -68,7 +68,10 @@ startup scan to find out: it confirms the plugins that are the same, and forgets
 that no longer load.
 
 A plugin's name, vendor, version, features and id are valid UTF-8 of at most 1024 bytes each, whatever bytes the plugin
-gives ([plugin-api.md](../plugin-api.md#a-plugins-texts)), so one odd name doesn't keep the scan from being saved.
+gives ([plugin-api.md](../plugin-api.md#a-plugins-texts)), so one odd name doesn't keep the scan from being saved. A
+plugin file whose path can't be written in UTF-8, as a name with a Latin-1 byte on Linux, is left out of a scan of
+folders, with a warning in the log: its path would keep the cache, the failures and the blocklist from being saved
+(#3311).
 
 A file that failed the scan is kept in the `plugins.scanFailures` user setting with its modification time and size. The
 scan at startup leaves it out, and so doesn't report it, while it is unchanged and on the blocklist, so a file that
@@ -90,6 +93,11 @@ scan is done with all files, `plugins.check` emits `plugins.scanned` with `plugi
 `format`, the ids of its `plugins` and whether the cache answered it, and `blocklisted`, the entries it put on the list
 with their `id`, `path` and `reason`, and returns the scans that finished in `scans`. A client therefore waits for
 `plugins.scanned` after `plugins.scan` returns.
+
+A write of the settings that fails, as on a full disk, in a folder without write access or while another GNUbase holds
+the settings' lock for longer than `Store::update` waits, ends neither the scan nor what it found (#3311): the files
+that wait are applied all the same, so the plugins work in this run, every scan still reports `plugins.scanned`, and
+the report's `warnings` say what couldn't be saved (the cache, the failures or the blocklist), as the log does.
 
 ## Hiding and the blocklist
 
@@ -245,7 +253,9 @@ show, and there is nothing to scan again. The engine side is `src/engine/plugins
   parameter values, while the scan still waits for a hanging file, and also when the scan's last file and its end are
   applied together; a scan that the engine's end interrupts leaves the
   files it was done with in the cache; and the cache's plugins are known when the engine starts, until a scan finds
-  their file changed, but not those of a file that is gone or outside the folders. Tests set the isolation switch so none scans the machine's installed plugins.
+  their file changed, but not those of a file that is gone or outside the folders. Tests set the isolation switch so none scans the machine's installed plugins. A scan whose
+  settings can't be written applies every file all the same and says in `warnings` what it couldn't save (#3311); on
+  Linux, a plugin file whose name isn't UTF-8 stays out of a scan of folders, and the others are found and saved.
 - `tests/pluginmanager_ui_tests.cpp`: Studio > Plug-in Manager lists the effects, the search narrows them, a row's
   selection fills the information, Hide hides and shows the plugin; the collections pane makes a collection, adds the
   selected plugin, a folder and a separator, removes an entry, renames and deletes it, with the Default one left
