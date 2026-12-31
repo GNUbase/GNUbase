@@ -1462,6 +1462,7 @@
 	"help.midiEditor.globalTracks": "The editor's global tracks, above the chord editing.",
 	"help.midiEditor.menu": "A menu of the editor: its items change the setting they name.",
 	"help.midiEditor.toolbar": "The editor's toolbar: whether it keeps its contents, its editing mode and the active part, and where it opens.",
+	"help.midiEditor.zoom": "Zooms the editor: in, out, to the whole range of its parts, and back through its zoom history.",
 	"help.transportAutoQuantize": "Switches MIDI auto quantize on or off: with it on, MIDI that you record is quantized with the quantize setting as it is recorded.",
 	"help.transportClick": "The metronome click: switch it on or off, set the count-in before recording starts, and open the metronome setup.",
 	"help.transportClickPattern": "The click pattern of the metronome at the project cursor. Click it to edit the pattern.",

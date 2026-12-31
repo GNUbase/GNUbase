@@ -812,23 +812,9 @@ namespace gnubase::ui
 		// one.
 		if (m_selectionsOut == 0)
 			m_selection = viewSelection();
-		int64_t partsFrom = 0;
-		int64_t partsTo = 1;
-		if (!m_parts.empty())
-		{
-			partsFrom = m_parts.front().start;
-			partsTo = m_parts.front().end;
-			for (const Part& part : m_parts)
-			{
-				partsFrom = std::min(partsFrom, part.start);
-				partsTo = std::max(partsTo, part.end);
-			}
-		}
 		// Show Part Borders (p. 1143): with room after the last part, so that its end can be dragged to the right.
-		const bool borders = m_view.value("showPartBorders", false);
-		m_borders->show(m_project, m_view, borders);
-		if (borders)
-			partsTo += PartBorders::room(partsFrom, partsTo);
+		m_borders->show(m_project, m_view, m_view.value("showPartBorders", false));
+		const auto [partsFrom, partsTo] = partsRange();
 		m_zoom.setRange(partsFrom, partsTo, g_minView);
 		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
 		// view's time format are the real times at their positions, so that they follow the project's tempo
@@ -1359,9 +1345,90 @@ namespace gnubase::ui
 			context->RequestNextUpdate(0);
 	}
 
+	std::pair<int64_t, int64_t> ListEditor::partsRange() const
+	{
+		int64_t from = 0;
+		int64_t to = 1;
+		if (!m_parts.empty())
+		{
+			from = m_parts.front().start;
+			to = m_parts.front().end;
+			for (const Part& part : m_parts)
+			{
+				from = std::min(from, part.start);
+				to = std::max(to, part.end);
+			}
+		}
+		if (m_view.value("showPartBorders", false))
+			to += PartBorders::room(from, to);
+		return {from, to};
+	}
+
 	void ListEditor::zoomAround(double factor, double ticks, double fraction)
 	{
+		const std::pair<int64_t, int64_t> before{m_zoom.from(), m_zoom.length()};
 		showRange(ticks, fraction, static_cast<double>(m_zoom.length()) * factor);
+		recordZoom(before);
+	}
+
+	void ListEditor::zoomTo(double ticks, double to)
+	{
+		const std::pair<int64_t, int64_t> before{m_zoom.from(), m_zoom.length()};
+		showRange(ticks, 0.0, to - ticks);
+		recordZoom(before);
+	}
+
+	void ListEditor::recordZoom(const std::pair<int64_t, int64_t>& before)
+	{
+		if (before == std::pair<int64_t, int64_t>{m_zoom.from(), m_zoom.length()})
+			return;
+		m_zoomUndo.push_back(before);
+		m_zoomRedo.clear();
+	}
+
+	std::optional<std::string> ListEditor::zoomAction(const std::string& command)
+	{
+		for (const char* action : {"in", "out", "full", "undo", "redo"})
+			if (command == std::string("zoom.") + action)
+				return action;
+		return std::nullopt;
+	}
+
+	bool ListEditor::canZoom(const std::string& action) const
+	{
+		if (action == "undo" || action == "redo")
+			return !(action == "undo" ? m_zoomUndo : m_zoomRedo).empty();
+		return !m_parts.empty();
+	}
+
+	void ListEditor::zoom(const std::string& action)
+	{
+		if (!canZoom(action))
+			return;
+		if (action == "undo" || action == "redo")
+		{
+			auto& from = action == "undo" ? m_zoomUndo : m_zoomRedo;
+			auto& to = action == "undo" ? m_zoomRedo : m_zoomUndo;
+			const std::pair<int64_t, int64_t> shown = from.back();
+			from.pop_back();
+			to.emplace_back(m_zoom.from(), m_zoom.length());
+			showRange(static_cast<double>(shown.first), 0.0, static_cast<double>(shown.second));
+			return;
+		}
+		if (action == "full")
+		{
+			const auto [from, to] = partsRange();
+			zoomTo(static_cast<double>(from), static_cast<double>(to));
+			return;
+		}
+		// In or out by 2, around the project cursor, or around the middle of what shows while the cursor is outside it
+		// (p. 101).
+		const int64_t cursor = m_time.tempo.toTicks(m_cursor, m_time.sampleRate);
+		const bool inside = cursor >= m_zoom.from() && cursor <= m_zoom.to();
+		const auto from = static_cast<double>(m_zoom.from());
+		const double at = inside ? static_cast<double>(cursor) : from + (static_cast<double>(m_zoom.length()) / 2.0);
+		const double fraction = inside ? (at - from) / static_cast<double>(m_zoom.length()) : 0.5;
+		zoomAround(action == "in" ? 0.5 : 2.0, at, fraction);
 	}
 
 	void ListEditor::wheel(Rml::Event& event)
@@ -2511,6 +2578,20 @@ namespace gnubase::ui
 			{
 				m_binding.send("transport.toggle");
 				m_doubleClicked = true;
+				break;
+			}
+			// A double click with the zoom tool undoes the last zoom before it, and with Alt (Opt) redoes the last one
+			// undone (p. 104). Its own clicks leave the zoom history and the stretch as they found them: the first
+			// click's zoom goes and the second zooms nothing.
+			if (m_tool == "zoom" && closest(target, "list-event-lane", m_root.get()) != nullptr)
+			{
+				m_gesture = Gesture::None;
+				if (Rml::Element* rect = m_rectangle.get())
+					rect->SetClass("shown", false);
+				m_zoomUndo.resize(std::min(m_zoomUndo.size(), m_clickUndo));
+				m_zoomRedo = m_clickRedo;
+				showRange(static_cast<double>(m_clickView.first), 0.0, static_cast<double>(m_clickView.second));
+				zoom(event.GetParameter("alt_key", 0) != 0 ? "redo" : "undo");
 			}
 			break;
 		case Rml::EventId::Change:
@@ -2622,6 +2703,7 @@ namespace gnubase::ui
 			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
 			m_pressY = event.GetParameter("mouse_y", 0.0F);
 			m_zoomLength = m_zoom.length();
+			m_zoomBefore = {m_zoom.from(), m_zoom.length()};
 			return;
 		}
 		if (closest(target, "list-editor-body", root) == nullptr || closest(target, "list-audition", root) != nullptr)
@@ -2637,10 +2719,15 @@ namespace gnubase::ui
 		Rml::Element* lane = closest(target, "list-event-lane", root);
 		if (m_tool == "zoom" && lane != nullptr)
 		{
-			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out (p. 101).
-			const double at = ticksAt(event, *lane);
-			zoomAround(event.GetParameter("alt_key", 0) != 0 ? 2.0 : 0.5, at,
-				(at - static_cast<double>(m_zoom.from())) / static_cast<double>(m_zoom.length()));
+			// The zoom tool: a click zooms in by 2 around it, with Alt (Opt) out, and a drag across the event display
+			// zooms the stretch it spans, in one step of the zoom history (p. 101).
+			m_gesture = Gesture::ZoomBox;
+			m_laneLeft = lane->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+			m_laneWidth = std::max(lane->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F);
+			m_pressedAt = ticksAt(event, m_laneLeft, m_laneWidth);
+			m_pressX = event.GetParameter("mouse_x", 0.0F);
+			m_pressY = event.GetParameter("mouse_y", 0.0F);
+			m_pressAlt = event.GetParameter("alt_key", 0) != 0;
 			return;
 		}
 		if (m_tool == "draw")
@@ -2760,6 +2847,11 @@ namespace gnubase::ui
 			dragSelect(event);
 			return;
 		}
+		if (m_gesture == Gesture::ZoomBox)
+		{
+			dragZoomBox(event);
+			return;
+		}
 		if (m_gesture == Gesture::Trim)
 		{
 			dragTrim(event);
@@ -2789,15 +2881,6 @@ namespace gnubase::ui
 		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
 		if (rows == nullptr)
 			return;
-		if (const Rml::Element* rect = m_rectangle.get(); rect == nullptr || rect->GetParentNode() == nullptr)
-		{
-			// render() rebuilds the rows' elements when the events change: the rectangle went with them, and comes
-			// back here.
-			Rml::ElementPtr made = rows->GetOwnerDocument()->CreateElement("div");
-			made->SetClassNames("tool-rectangle");
-			m_rectangle = rows->AppendChild(std::move(made))->GetObserverPtr();
-		}
-		Rml::Element* rect = m_rectangle.get();
 		const float ratio =
 			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
 		const Rml::Vector2f offset = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -2808,11 +2891,47 @@ namespace gnubase::ui
 			std::clamp((event.GetParameter("mouse_x", 0.0F) - offset.x) / ratio, laneLeft, laneLeft + laneWidth);
 		const float y0 = (m_pressY - offset.y) / ratio;
 		const float y1 = (event.GetParameter("mouse_y", 0.0F) - offset.y) / ratio;
+		showRectangle(*rows, std::min(x0, x1), std::min(y0, y1), std::abs(x1 - x0), std::abs(y1 - y0));
+	}
+
+	// The zoom tool's rectangle while it is dragged across the event display (p. 101), as the selection rectangle's:
+	// over the rows' event display, from the press to the mouse.
+	void ListEditor::dragZoomBox(Rml::Event& event)
+	{
+		Rml::Element* root = m_root.get();
+		Rml::Element* rows = root != nullptr ? root->QuerySelector(".list-editor-rows") : nullptr;
+		if (rows == nullptr)
+			return;
+		const float ratio =
+			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+		const Rml::Vector2f offset = rows->GetAbsoluteOffset(Rml::BoxArea::Border);
+		const float laneLeft = (m_laneLeft - offset.x) / ratio;
+		const float laneWidth = m_laneWidth / ratio;
+		const float x0 = std::clamp((m_pressX - offset.x) / ratio, laneLeft, laneLeft + laneWidth);
+		const float x1 =
+			std::clamp((event.GetParameter("mouse_x", 0.0F) - offset.x) / ratio, laneLeft, laneLeft + laneWidth);
+		const float y0 = (m_pressY - offset.y) / ratio;
+		const float y1 = (event.GetParameter("mouse_y", 0.0F) - offset.y) / ratio;
+		showRectangle(*rows, std::min(x0, x1), std::min(y0, y1), std::abs(x1 - x0), std::abs(y1 - y0));
+	}
+
+	// The .tool-rectangle in the rows, in dp from their top left corner, .shown while it is dragged.
+	void ListEditor::showRectangle(Rml::Element& rows, float left, float top, float width, float height)
+	{
+		if (const Rml::Element* rect = m_rectangle.get(); rect == nullptr || rect->GetParentNode() == nullptr)
+		{
+			// render() rebuilds the rows' elements when the events change: the rectangle went with them, and comes
+			// back here.
+			Rml::ElementPtr made = rows.GetOwnerDocument()->CreateElement("div");
+			made->SetClassNames("tool-rectangle");
+			m_rectangle = rows.AppendChild(std::move(made))->GetObserverPtr();
+		}
+		Rml::Element* rect = m_rectangle.get();
 		rect->SetClass("shown", true);
-		rect->SetProperty(Rml::PropertyId::Left, dp(std::min(x0, x1)));
-		rect->SetProperty(Rml::PropertyId::Top, dp(std::min(y0, y1)));
-		rect->SetProperty(Rml::PropertyId::Width, dp(std::abs(x1 - x0)));
-		rect->SetProperty(Rml::PropertyId::Height, dp(std::abs(y1 - y0)));
+		rect->SetProperty(Rml::PropertyId::Left, dp(left));
+		rect->SetProperty(Rml::PropertyId::Top, dp(top));
+		rect->SetProperty(Rml::PropertyId::Width, dp(width));
+		rect->SetProperty(Rml::PropertyId::Height, dp(height));
 	}
 
 	// The trim tool's line from the press to the mouse while it is dragged (p. 1215), with Ctrl (Cmd) vertical at the
@@ -3046,6 +3165,32 @@ namespace gnubase::ui
 		else if (gesture == Gesture::Trim)
 		{
 			trim(event);
+		}
+		else if (gesture == Gesture::Zoom)
+		{
+			// A drag in the ruler is one step of the zoom history, however far it went (p. 101).
+			recordZoom(m_zoomBefore);
+		}
+		else if (gesture == Gesture::ZoomBox)
+		{
+			if (Rml::Element* rect = m_rectangle.get())
+				rect->SetClass("shown", false);
+			if (m_dragged)
+			{
+				// The rectangle's stretch of time across, in one step of the zoom history (p. 101).
+				const double at = ticksAt(event, m_laneLeft, m_laneWidth);
+				zoomTo(std::min(m_pressedAt, at), std::max(m_pressedAt, at));
+			}
+			else
+			{
+				// A click without a drag zooms in by 2 around it, with Alt (Opt) out, in one step of the zoom
+				// history (p. 101); a double click takes that step back again.
+				m_clickView = {m_zoom.from(), m_zoom.length()};
+				m_clickRedo = m_zoomRedo;
+				m_clickUndo = m_zoomUndo.size();
+				zoomAround(m_pressAlt ? 2.0 : 0.5, m_pressedAt,
+					(m_pressedAt - static_cast<double>(m_zoom.from())) / static_cast<double>(m_zoom.length()));
+			}
 		}
 		else if (gesture == Gesture::Values)
 		{

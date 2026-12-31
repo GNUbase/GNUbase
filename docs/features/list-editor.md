@@ -207,14 +207,22 @@ doesn't have (#1580).
   axis is linear in ticks (a `<ruler>` with `start` and `end`, [canvas.md](canvas.md)); its marks in a time format are
   the real times at their positions, so that they follow the project's tempo (p. 70). The event display shows the
   editor's parts' whole range at first, and zooms and scrolls as the project window does
-  ([event-display.md](event-display.md)): the zoom tool zooms in by 2 around a click in it, with Alt (Opt) out; Ctrl
-  (Cmd) and the wheel over it or the ruler zoom around the mouse, 1.25 per line, and Shift and the wheel scroll a tenth
-  of what shows per line; a drag down in the ruler's lower half zooms in, up out, 2 per 40 dp, around where it started,
-  which stays under the mouse as it goes across, so that a drag sideways scrolls. It shows at least a sixteenth note and
-  at most the parts' range, and stays within it as the parts change. A zoom or scroll step only moves the events and
-  sets the ruler; the rows stay. The zoom is the editor's own, like the project window's: no engine state, and the MCP
-  UI tools reach it with the mouse. The body always shows its vertical scrollbar, and the header keeps the scrollbar's
-  room without showing one, so that the ruler lies exactly over the rows' event display.
+  ([event-display.md](event-display.md)): the zoom tool zooms in by 2 around a click in it, with Alt (Opt) out, and
+  zooms onto the stretch that a drag across the event display draws, from the press to the mouse; Ctrl (Cmd) and the
+  wheel over it or the ruler zoom around the mouse, 1.25 per line, and Shift and the wheel scroll a tenth of what shows
+  per line; a drag down in the ruler's lower half zooms in, up out, 2 per 40 dp, around where it started, which stays
+  under the mouse as it goes across, so that a drag sideways scrolls. H and G (`zoom.in`, `zoom.out`) zoom by 2 around
+  the project cursor, or around the middle of what shows while the cursor is outside it, and Shift+F (`zoom.full`) shows
+  the whole range of the parts, as in the other MIDI editors; the editor window's Edit > Zoom menu has them too
+  (pp. 102-104, 1133, [midi-editors.md](midi-editors.md)). Each of these zooms is one step of the editor's own zoom
+  history, which `zoom.undo` and `zoom.redo` go back and forward through, a drag in the ruler and the zoom tool's
+  rectangle as one step each however far they went; scrolling is none. A double click with the zoom tool undoes the last
+  zoom before it, and with Alt (Opt) redoes the last one undone, and neither leaves a step of its own (p. 104). It shows
+  at least a sixteenth note and at most the parts' range, and stays within it as the parts change. A zoom or scroll step
+  only moves the events and sets the ruler; the rows stay. The zoom and its history are the editor's own, like the
+  project window's: no engine state, and the MCP UI tools reach them with the mouse and the keys. The body always shows
+  its vertical scrollbar, and the header keeps the scrollbar's room without showing one, so that the ruler lies exactly
+  over the rows' event display.
 - **Value display** (pp. 1252, 1255): a press and a drag set the value of every event they cross from the mouse's
   place in the bar, in one undo step; a velocity is at least 1. While the drag goes on only the bars change, and the
   rows are built once per project and view the editor is given, with the project's time context read once for them.
@@ -274,8 +282,7 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which the project window and the other editors have
-([docking.md](docking.md)); zooming with H and G; the zoom tool's rectangle and the zoom history; windows of their own
-for the key and list editors, which share the editor window.
+([docking.md](docking.md)); windows of their own for the key and list editors, which share the editor window.
 
 ## Checks
 
@@ -350,7 +357,12 @@ for the key and list editors, which share the editor window.
   parts' range, Ctrl and the wheel zooming around the mouse, Shift and the wheel scrolling as far as the parts' end, a
   drag in the ruler's lower half zooming in and out around where it started and one in its upper half not, zooming in at
   the least stretch keeping it in place, the stretch keeping its length inside the parts' range as a part shortens and
-  the whole range following a part that grows, and the draw tool drawing in the stretch shown; the toolbar's Nudge
+  the whole range following a part that grows, and the draw tool drawing in the stretch shown; H, G and Shift+F zooming
+  the focused list editor around the project cursor or the middle of what shows and onto the whole range, each zoom a
+  step of its zoom history that Undo Zoom and Redo Zoom go through and a new zoom dropping what could be redone,
+  scrolling no step, and the editor window's Edit > Zoom menu reaching them; the zoom tool's rectangle zooming onto
+  the stretch it spans, and a double click with the tool undoing the zoom before it and with Alt redoing the last one
+  undone, neither leaving a step of its own; the toolbar's Nudge
   Settings menu setting the links, the own time format and the step of the format the nudge grid follows through
   `nudge.set`, showing an engine change again, the points beside it showing the six buttons, and the buttons moving and
   resizing the selected note and moving the selected controller event by a step of the nudge grid; the toolbar's Snap

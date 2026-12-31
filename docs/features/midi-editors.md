@@ -195,6 +195,10 @@ sends `editor.*` commands.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
   the project window has selected. The audio part editor has no Delete, so the item is disabled there.
+- **Edit > Zoom** in the editor window (pp. 102-104, 1133): Zoom In, Zoom Out and Zoom Full, and under them Undo Zoom
+  and Redo Zoom, run in the editor's zone as the keys do. The key, drum and list editors zoom their time axis with
+  them, each through its own zoom history ([key-editor.md](key-editor.md), [list-editor.md](list-editor.md)); an
+  item is disabled while it would change nothing, such as Undo Zoom with no step to take.
 - **Its window comes to the front.** When the user opens parts in the editor window with any of these, or with Open in
   Separate Window, and the window is open already, it is raised with the keyboard focus, restored if it is minimized
   (`Shell::raise`, #2962). Following the project window's selection, or another client's `editor.open`, changes what it

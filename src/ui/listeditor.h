@@ -87,6 +87,12 @@ namespace gnubase::ui
 		void stopSound();
 		void repeatSelected(int64_t count);
 		void nudge(const std::string& action);
+		// The Zoom category's key command (zoom.in, zoom.out, zoom.full, zoom.undo, zoom.redo) as an action of zoom(),
+		// or none; zoom() zooms the event display's time axis, canZoom() is false for an undo or redo with no step to
+		// take (pp. 101-104).
+		static std::optional<std::string> zoomAction(const std::string& command);
+		bool canZoom(const std::string& action) const;
+		void zoom(const std::string& action);
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -135,9 +141,10 @@ namespace gnubase::ui
 			Resize, // a note's end
 			Draw,
 			Values,
-			Select, // the selection rectangle in the event display
-			Trim,   // the trim tool's click on a note or drag across rows (p. 1215)
-			Zoom,   // a drag in the ruler
+			Select,  // the selection rectangle in the event display
+			Trim,    // the trim tool's click on a note or drag across rows (p. 1215)
+			Zoom,    // a drag in the ruler
+			ZoomBox, // the zoom tool's rectangle across the event display (p. 101)
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -232,6 +239,20 @@ namespace gnubase::ui
 		void placeEvents();
 		// Zooms by the factor, above 1 out, so that the ticks stay at the fraction of the event display's width.
 		void zoomAround(double factor, double ticks, double fraction);
+		// Shows the stretch from ticks to to, as the zoom tool's rectangle does, and as one step of the zoom history.
+		void zoomTo(double ticks, double to);
+		// Adds the stretch shown before a zoom to the zoom history, if another one shows now: a drag in the ruler is
+		// one step, however far it went, and scrolling is none (p. 104).
+		void recordZoom(const std::pair<int64_t, int64_t>& before);
+		// The stretch the parts span, from the first one's start to the last one's end, with the room Show Part
+		// Borders adds after it.
+		std::pair<int64_t, int64_t> partsRange() const;
+		// The zoom tool's rectangle across the event display, from the press to the mouse: .tool-rectangle in the
+		// rows, over the event display's part of their width.
+		void dragZoomBox(Rml::Event& event);
+		// The .tool-rectangle in the rows, in dp from their top left corner, .shown while it is dragged: the
+		// selection rectangle's and the zoom tool's.
+		void showRectangle(Rml::Element& rows, float left, float top, float width, float height);
 		// Ctrl (Cmd) and the wheel over the event display or the ruler zoom, Shift and the wheel scroll (p. 101).
 		void wheel(Rml::Event& event);
 		double ticksAt(const Rml::Event& event, Rml::Element& lane) const;
@@ -308,8 +329,18 @@ namespace gnubase::ui
 		int m_selectionsOut = 0;      // select()'s editor.set commands not answered yet: show() keeps m_selection then
 		TimelineZoom<int64_t> m_zoom; // the event display's time axis, project ticks: what it shows
 		int64_t m_zoomLength = 0;     // what the event display showed at the press of a drag in the ruler
-		std::unique_ptr<PartBorders> m_borders; // Show Part Borders (#2900)
-		std::string m_rowsRml;                  // the rows' elements as last set
+		// The zoom history: the stretch shown before each zoom, from where and how long, and the stretch before each
+		// step undone. It is view state, as the zoom is: no undo step of the project's (p. 104).
+		std::vector<std::pair<int64_t, int64_t>> m_zoomUndo;
+		std::vector<std::pair<int64_t, int64_t>> m_zoomRedo;
+		// The stretch, the redo history and the undo history's size before the zoom tool's last click, which a double
+		// click with the tool takes back again (p. 104).
+		std::pair<int64_t, int64_t> m_clickView;
+		std::vector<std::pair<int64_t, int64_t>> m_clickRedo;
+		size_t m_clickUndo = 0;
+		std::pair<int64_t, int64_t> m_zoomBefore; // the stretch at the press of a drag in the ruler
+		std::unique_ptr<PartBorders> m_borders;   // Show Part Borders (#2900)
+		std::string m_rowsRml;                    // the rows' elements as last set
 		bool m_ctrl = false; // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
 
 		Gesture m_gesture = Gesture::None;
@@ -327,6 +358,7 @@ namespace gnubase::ui
 		float m_pressY = 0.0F;
 		bool m_pressCtrl = false;
 		bool m_pressShift = false;
+		bool m_pressAlt = false; // the zoom tool's click zooms out with it (p. 101)
 		bool m_pressFiller = false;
 		Rml::ObserverPtr<Rml::Element> m_rectangle; // .tool-rectangle in the rows, while a rectangle is dragged
 		Rml::ObserverPtr<Rml::Element>

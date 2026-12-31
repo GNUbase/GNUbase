@@ -858,6 +858,18 @@ namespace gnubase::app
 			const bool moves = *action == "left" || *action == "right";
 			return EditorCommand{selection && moves, [=] { keys->nudge(*action == "left"); }};
 		}
+		// The list editor's own zoom and its zoom history (pp. 101-104): its time axis is the event display's. From a
+		// menu, whose zone isn't the list editor's, the editor window's or the lower zone's acts while it shows the
+		// list editor.
+		if (const std::optional<std::string> action = ui::ListEditor::zoomAction(id))
+		{
+			ui::ListEditor* zooms = list;
+			if (zooms == nullptr)
+				if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+					zooms = editor->listEditor();
+			if (zooms != nullptr)
+				return EditorCommand{zooms->canZoom(*action), [zooms, action = *action] { zooms->zoom(action); }};
+		}
 		if (keys == nullptr)
 			return std::nullopt;
 		// The key and drum editor's own Snap; an in-place editor has none in its toolbar, so J there is the project

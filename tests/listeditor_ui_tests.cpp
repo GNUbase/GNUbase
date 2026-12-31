@@ -11,6 +11,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
+#include "ui/rmlui.h"
 #include "ui/timeformat.h"
 #include "uiapp.h"
 
@@ -161,6 +162,14 @@ namespace
 			const double x = shown.at("x").get<double>() + (fraction * shown.at("width").get<double>());
 			const double y = shown.at("y").get<double>() + (std::min(shown.at("height").get<double>(), 20.0) / 2.0);
 			return {"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+		}
+
+		// Time past a double click, so that the next click makes none with the one before it.
+		void apart()
+		{
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->advance(1.0);
 		}
 
 		void tool(const std::string& name)
@@ -2469,6 +2478,7 @@ TEST_CASE(
 		f.box(filler).at("width").get<double>();
 	f.tool("zoom");
 	f.click(f.at(filler, 0.75));
+	f.apart();
 	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	CHECK(std::abs(eventWidth(f.high) - 0.5) < 0.01);
 	f.click(f.at(filler, 0.75), 1, {"alt"});
@@ -2544,16 +2554,21 @@ TEST_CASE("the event display's stretch stays in place at the least zoom and with
 	const double three = static_cast<double>(std::lround(0.75 * width)) / width;
 	f.tool("zoom");
 	for (int i = 0; i < 4; ++i)
+	{
 		f.click(f.at(filler, 0.75));
+		f.apart();
+	}
 	const double start = 3.75 * three; // the click stays at 4 * three, three of the sixteenth's width after the start
 	REQUIRE(f.app.waitUntil([&] { return shows(start, start + 0.25); }));
 	f.click(f.at(filler, 0.75));
+	f.apart();
 	CHECK(shows(start, start + 0.25));
 
 	// Zoomed in near the part's end, the stretch keeps its length inside the part as it shortens.
 	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 20.0F, {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
 	f.click(f.at(filler, 0.75));
+	f.apart();
 	REQUIRE(f.app.waitUntil([&] { return shows(2.0 * three, (2.0 * three) + 2.0); }));
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 3 * g_quarter}});
 	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
@@ -2850,4 +2865,136 @@ TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and 
 	REQUIRE(f.app.waitUntil([&] { return disabled(); }));
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
 	REQUIRE(f.app.waitUntil([&] { return !f.elements(".list-editor-status").empty() && status("loopStart").empty(); }));
+}
+
+TEST_CASE("H, G and Shift+F zoom the list editor, and its zoom history takes every zoom back and forward", "[ui]")
+{
+	// #719, reference manual pp. 101-104, 1133: the MIDI editors zoom with the Zoom submenu of the Edit menu and the
+	// keys that the Zoom category has, and go back and forward through the zooms they made.
+	Fixture f;
+	const std::string filler = ".list-filler .list-event-lane";
+	// What the ruler shows, in quarter notes: the event display's stretch.
+	const auto shown = [&]
+	{
+		const Json ruler = f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes");
+		return std::pair{std::stod(ruler.value("start", "nan")), std::stod(ruler.value("end", "nan"))};
+	};
+	const auto shows = [&](double start, double end)
+	{
+		const auto [from, to] = shown();
+		return std::abs(from - start) < 0.02 && std::abs(to - end) < 0.02;
+	};
+	ui::Window* window = f.app.shell().find(*f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->QuerySelector("[focuszone=listEditor]");
+	REQUIRE(zone != nullptr);
+	const auto key = [&](const char* name) { f.app.ui().key(f.window, name); };
+	const auto can = [&](const char* command) { return f.app.keys().canRun(command, *window, zone); };
+	const auto run = [&](const char* command)
+	{
+		REQUIRE(can(command));
+		f.app.keys().run(command, Json::object(), *window, zone);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	CHECK(shows(0.0, 4.0));
+	// Nothing to undo or redo yet.
+	CHECK(!can("zoom.undo"));
+	CHECK(!can("zoom.redo"));
+	// A click in the list gives its editor the keyboard focus, whose zone the keys act on.
+	f.settle(f.low);
+	// The project cursor is at the project's start: H keeps it there and halves the stretch, G goes back.
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 1.0); }));
+	key("G");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	// Shift+F shows the whole range of the parts.
+	key("Shift+F");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+
+	// Every zoom is a step of the history, which Undo Zoom and Redo Zoom go through.
+	REQUIRE(can("zoom.undo"));
+	run("zoom.undo");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	REQUIRE(can("zoom.redo"));
+	run("zoom.redo");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+	// A new zoom drops what could be redone.
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	CHECK(!can("zoom.redo"));
+	// Scrolling is no step: the undo goes back to the stretch before the last zoom.
+	f.app.ui().wheel(f.window, f.at(filler, 0.5), 0.0F, 2.0F, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return shows(0.4, 2.4); }));
+	run("zoom.undo");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+
+	// The editor window's Edit > Zoom menu reaches them too (p. 1133).
+	key("H");
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 2.0); }));
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).value("visible", false) == true;
+	};
+	REQUIRE(f.app.waitUntil([&] { return visible("#menu-bar button[menu=edit-menu]"); }));
+	f.click(of("#menu-bar button[menu=edit-menu]"));
+	REQUIRE(f.app.waitUntil([&] { return visible("#edit-zoom-submenu"); }));
+	f.app.ui().move(f.window, of("#edit-zoom-submenu"));
+	REQUIRE(f.app.waitUntil([&] { return visible("#edit-menu menuitem[command=\"zoom.undo\"]"); }));
+	f.click(of("#edit-menu menuitem[command=\"zoom.undo\"]"));
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+}
+
+TEST_CASE(
+	"the zoom tool's rectangle in the list editor zooms its stretch, and a double click goes back and forward", "[ui]")
+{
+	// #719, reference manual pp. 101, 104.
+	Fixture f;
+	const std::string filler = ".list-filler .list-event-lane";
+	const auto shown = [&]
+	{
+		const Json ruler = f.elements(".list-editor-header ruler.list-ruler").at(0).at("attributes");
+		return std::pair{std::stod(ruler.value("start", "nan")), std::stod(ruler.value("end", "nan"))};
+	};
+	const auto shows = [&](double start, double end)
+	{
+		const auto [from, to] = shown();
+		return std::abs(from - start) < 0.02 && std::abs(to - end) < 0.02;
+	};
+	ui::Window* window = f.app.shell().find(*f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->QuerySelector("[focuszone=listEditor]");
+	REQUIRE(zone != nullptr);
+	const auto can = [&](const char* command) { return f.app.keys().canRun(command, *window, zone); };
+
+	// The rectangle from a quarter to three quarters of the event display shows that stretch of the part, in one step
+	// of the zoom history.
+	f.tool("zoom");
+	f.app.ui().drag(f.window, f.at(filler, 0.25), f.at(filler, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
+	REQUIRE(can("zoom.undo"));
+	f.app.keys().run("zoom.undo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+	f.app.keys().run("zoom.redo", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
+
+	// A click zooms in by 2 around it, with Alt (Opt) out again.
+	f.click(f.at(filler, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return shows(1.5, 2.5); }));
+	f.click(f.at(filler, 0.5), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
+
+	// A double click undoes the last zoom before it, and its own clicks leave no step of their own: the two clicks
+	// before it zoomed in twice, and it is the rectangle's stretch that is left to redo.
+	f.click(f.at(filler, 0.5), 2);
+	REQUIRE(f.app.waitUntil([&] { return shows(0.0, 4.0); }));
+	CHECK(!can("zoom.undo"));
+	REQUIRE(can("zoom.redo"));
+	// Alt and a double click redoes it (p. 104).
+	f.click(f.at(filler, 0.5), 2, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return shows(1.0, 3.0); }));
 }

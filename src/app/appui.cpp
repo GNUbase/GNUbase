@@ -267,23 +267,26 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
-			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
-			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
+			{"zoom.in", "Zooms the project window, or the focused key, drum, list, audio part or sample editor, in.",
+				"H"},
+			{"zoom.out", "Zooms the project window, or the focused key, drum, list, audio part or sample editor, out.",
+				"G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
 			{"zoom.full",
-				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
-				"part or sample editor.",
+				"Shows the whole project in the project window, or the whole range of the focused key, drum, list, "
+				"audio part or sample editor.",
 				"Shift+F"},
 			{"zoom.toSelection", "Zooms the project window so that the selection fills it, across and down.", "Alt+S"},
 			{"zoom.toSelectionHorizontally", "Zooms the project window so that the selection fills it across.",
 				nullptr},
 			{"zoom.undo",
-				"Undoes the last zoom of the project window or the focused key, drum, audio part or sample editor.",
+				"Undoes the last zoom of the project window or the focused key, drum, list, audio part or sample "
+				"editor.",
 				nullptr},
 			{"zoom.redo",
-				"Redoes the last undone zoom of the project window or the focused key, drum, audio part or sample "
-				"editor.",
+				"Redoes the last undone zoom of the project window or the focused key, drum, list, audio part or "
+				"sample editor.",
 				nullptr},
 			{"view.autoScroll",
 				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
@@ -482,12 +485,12 @@ namespace gnubase::app
 
 		// Whether a project command's keys work in the zone of a key editor (also drum and in-place) or of a list
 		// editor too, where the command acts on the editor (AppUi::editorCommand, #2896, #2897, #2898): Left and Right
-		// in a key editor are the step input's, and the list editor has its zoom and tools in its toolbar only.
+		// in a key editor are the step input's, and the list editor has its tools in its toolbar only.
 		bool bindInEditor(const std::string& id, bool list)
 		{
 			if (id == "edit.selectAll" || id == "edit.selectNone" || id == "edit.invertSelection" ||
 				id == "edit.duplicate" || id == "edit.repeat" || id == "edit.snap" ||
-				ui::AudioPartEditor::nudgeAction(id))
+				ui::AudioPartEditor::nudgeAction(id) || ui::AudioPartEditor::zoomAction(id))
 				return true;
 			if (list)
 				return id == "edit.selectPrevious" || id == "edit.selectNext";

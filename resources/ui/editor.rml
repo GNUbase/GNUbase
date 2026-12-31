@@ -78,6 +78,18 @@
 		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
 		<menuitem command="edit.resetQuantize" data-i18n="menu.edit.resetQuantize">Reset Quantize</menuitem>
 		<menuitem command="window.quantizePanel" data-i18n="menu.edit.quantizePanel">Quantize Panel</menuitem>
+		<menuseparator/>
+		<!-- The Zoom submenu of the MIDI editors (reference manual pp. 101-104, 1133) -->
+		<menuitem data-i18n-help="help.midiEditor.zoom" help-link="midi-editors.md" id="edit-zoom-submenu"><span data-i18n="menu.edit.zoom">Zoom</span>
+			<menu>
+				<menuitem id="edit-zoom-in" command="zoom.in" data-i18n="menu.edit.zoomIn">Zoom In</menuitem>
+				<menuitem id="edit-zoom-out" command="zoom.out" data-i18n="menu.edit.zoomOut">Zoom Out</menuitem>
+				<menuitem id="edit-zoom-full" command="zoom.full" data-i18n="menu.edit.zoomFull">Zoom Full</menuitem>
+				<menuseparator/>
+				<menuitem id="edit-zoom-undo" command="zoom.undo" data-i18n="menu.edit.undoZoom">Undo Zoom</menuitem>
+				<menuitem id="edit-zoom-redo" command="zoom.redo" data-i18n="menu.edit.redoZoom">Redo Zoom</menuitem>
+			</menu>
+		</menuitem>
 	</menu>
 	<!-- The project window's MIDI menu's items for the notes and parts edited here (#2899) -->
 	<menu id="midi-menu">
