@@ -253,9 +253,18 @@ namespace gnubase::engine::midi
 					return;
 				// As channel.set takes it: an input bus, an output bus, a group, an effect or a folder channel (p.
 				// 458).
-				model.runEdit("channel.set", project,
-					{{"channel", change.at("channel")}, {route, change.value("destination", ObjectId{0})}}, context);
-				++applied;
+				try
+				{
+					model.runEdit("channel.set", project,
+						{{"channel", change.at("channel")}, {route, change.value("destination", ObjectId{0})}},
+						context);
+					++applied;
+				}
+				catch (const CommandError&) // NOLINT(bugprone-empty-catch): the channel or the destination is gone
+				{
+					// A channel that went away, a destination that did, or two routes of one call that together
+					// make a loop: skip it, so that the rest of the batch still applies.
+				}
 				return;
 			}
 			if (change.contains("send"))
@@ -285,9 +294,17 @@ namespace gnubase::engine::midi
 				{
 					return;
 				}
-				model.runEdit(
-					"channel.set", project, {{"channel", channelId}, {"sends", Json::array({item})}}, context);
-				++applied;
+				try
+				{
+					model.runEdit(
+						"channel.set", project, {{"channel", channelId}, {"sends", Json::array({item})}}, context);
+					++applied;
+				}
+				catch (const CommandError&) // NOLINT(bugprone-empty-catch): a linked panner, a loop, a gone channel
+				{
+					// A send whose panner follows its channel's, a destination that would make a loop, or one that
+					// went away: skip it, so that the rest of the batch still applies.
+				}
 				return;
 			}
 			if (change.contains("target"))
@@ -333,6 +350,27 @@ namespace gnubase::engine::midi
 				// Record arm on a group or effect channel, listen on a MIDI channel: skip it, as a parameter that
 				// is gone, so that the rest of the batch still applies.
 			}
+		}
+
+		// Whether a change sets one of a channel's sends, and has what its setting needs: a panning its mode and
+		// amount, a destination the destination, which a change without one would silently disconnect.
+		bool sendChange(const Json& change)
+		{
+			if (!change.contains("channel") || !change.contains("send") || !change.contains("setting"))
+				return false;
+			const std::string setting = change.at("setting").get<std::string>();
+			if (setting == "pan")
+				return change.contains("mode") && change.contains("amount");
+			if (setting == "destination")
+				return change.contains("destination");
+			return false;
+		}
+
+		// And whether it sets where a channel records from or plays, with the destination: without one, the change
+		// would silently disconnect the channel.
+		bool routeChange(const Json& change)
+		{
+			return change.contains("channel") && change.contains("route") && change.contains("destination");
 		}
 
 		const char* cueSettingName(CueSetting setting)
@@ -400,8 +438,10 @@ namespace gnubase::engine::midi
 			for (size_t i = 0; i < cell.choices.size(); ++i)
 				if (cell.choices[i].id == cell.choice)
 					from = i;
+			// A place that isn't a choice, such as a bus's child or a plugin's side-chain input: a click to the right
+			// goes on to the first destination, and one to the left back to none.
 			if (from == cell.choices.size())
-				return from;
+				return clicks < 0 ? 0 : 1;
 			if (clicks < 0)
 				return from == 0 ? 0 : from - 1;
 			return std::min(from + 1, cell.choices.size() - 1);
@@ -729,7 +769,13 @@ namespace gnubase::engine::midi
 				changeVolume(at, "clicks", clicks);
 				return;
 			}
-			const Page page = pageOf(m_model, m_surface);
+			Page page = pageOf(m_model, m_surface);
+			if (page.cells[at].kind == Cell::Kind::Choice)
+			{
+				// A turn of a choice counts from the project as the turns before it in this call left it.
+				flush();
+				page = pageOf(m_model, m_surface);
+			}
 			const Cell& cell = page.cells[at];
 			switch (cell.kind)
 			{
@@ -1537,10 +1583,13 @@ namespace gnubase::engine::midi
 				"cue send; send (1 to 16) with channel and setting (pan with mode and amount, or destination with "
 				"destination, the id of the group, effect or folder channel that it goes to, or 0), the same of "
 				"one send; route (input or output) with channel and destination, where the channel records from "
-				"or plays, an input bus, an output bus, a group, an effect or a folder channel, or 0. Changes of "
-				"channels that don't exist, of parameters that no longer exist, of states the "
+				"or plays, an input bus, an output bus, a group, an effect or a folder channel, or 0. A send's "
+				"panning needs its mode and amount, and its destination the destination, as a route needs its own: "
+				"a change without them is refused, not taken as 'none'. Changes of channels that don't exist, of "
+				"parameters that no longer exist, of states the "
 				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) and of cue "
-				"sends without a cue mix are skipped. "
+				"sends without a cue mix are skipped, so are routes and sends that the channel refuses, such as one "
+				"that would make a loop. "
 				"Each is a parameter.set, channel.set or bus.set. Returns how many it applied. " +
 					std::string(g_remoteMovementText),
 				objectSchema(
@@ -1584,12 +1633,11 @@ namespace gnubase::engine::midi
 						change.contains("channel") && change.contains("cue") && change.contains("value");
 					const bool cueTurn = change.contains("channel") && change.contains("cue") &&
 						change.contains("mode") && change.contains("amount");
-					const bool send =
-						change.contains("channel") && change.contains("send") && change.contains("setting");
-					const bool route = change.contains("channel") && change.contains("route");
+					const bool send = sendChange(change);
+					const bool route = routeChange(change);
 					require(parameter || state || bus || allSends || cueSwitch || cueTurn || send || route,
 						"a change has a channel with a target, mode and amount, a state and value, a cue send, a "
-						"send's setting, a route, or a bus with an amount");
+						"send's setting with what it needs, a route and its destination, or a bus with an amount");
 				}
 				for (const Json& change : context.parameters().at("changes"))
 					applyChange(model, project, context, change, applied);

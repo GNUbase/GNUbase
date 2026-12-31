@@ -875,6 +875,251 @@ TEST_CASE("a refused button on a Mackie Control strip loses none of the batch", 
 	CHECK(list(client).at("bank") == 3);
 }
 
+TEST_CASE("a refused route on a Mackie Control strip loses none of the batch", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	// Strip 0 is a group's channel, which has no input; strip 1 an audio track's, and strip 2 another group's.
+	run(client, "track.add", {{"type", "group"}});
+	const TestTrack track = addTrack(client);
+	run(client, "track.add", {{"type", "group"}});
+	addDevice(client);
+
+	// FIRST and twice CHANNEL RIGHT: the input bus page. A turn on the group's V-pot there, a fader move and the
+	// audio track's MUTE in one call: the turn changes nothing, and neither of the other two is lost.
+	input(client, Json::array({message(0x90, 0, 40, 127), message(0x90, 0, 49, 127), message(0x90, 0, 49, 127)}));
+	input(client, Json::array({message(0xE0, 1, 127, 127), message(0xB0, 0, 16, 8), message(0x90, 0, 17, 127)}));
+	CHECK(volumeOf(client, track) == Approx(volumeMax(client, track)));
+	CHECK(channelOf(client, 1).at("mute") == true);
+	CHECK(channelOf(client, 0).at("input") == 0);
+
+	// A channel that went away, and two routes that together make a loop, are skipped as the description says, and
+	// the MUTE after them still applies.
+	const ObjectId first = channelOf(client, 0).at("id").get<ObjectId>();
+	const ObjectId second = channelOf(client, 2).at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", first}, {"output", second}});
+	const Json applied = run(client, "mackieControl.setChannels",
+		{{"changes",
+			Json::array({{{"channel", 999999}, {"route", "output"}, {"destination", 0}},
+				{{"channel", second}, {"route", "output"}, {"destination", first}},
+				{{"channel", track.channel}, {"state", "mute"}, {"value", false}}})}});
+	CHECK(applied.at("applied") == 1);
+	CHECK(channelOf(client, 1).at("mute") == false);
+	CHECK(channelOf(client, 2).at("output") != first);
+}
+
+TEST_CASE("a linked send's pan on a Mackie Control strip loses none of the batch", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack first = addTrack(client);
+	const TestTrack second = addTrack(client);
+	addDevice(client);
+	// Its first send follows its channel's pan, as audio.linkSendPanners gives new tracks.
+	run(client, "channel.set",
+		{{"channel", second.channel}, {"sends", Json::array({{{"send", 1}, {"linkPan", true}}})}});
+	REQUIRE(channelOf(client, 1).at("sends").at(0).at("linkPan") == true);
+
+	// SHIFT and LAST, then three times CHANNEL RIGHT: the pan of a send of each channel. Its V-pot does nothing
+	// there, and the fader move and the other strip's MUTE of the same call still apply.
+	input(client,
+		Json::array({message(0x90, 0, g_shift, 127), message(0x90, 0, 41, 127), message(0x80, 0, g_shift, 0),
+			message(0x90, 0, 49, 127), message(0x90, 0, 49, 127), message(0x90, 0, 49, 127)}));
+	REQUIRE(list(client).at("page") == 3);
+	input(client, Json::array({message(0xE0, 1, 127, 127), message(0xB0, 1, 17, 8), message(0x90, 0, 16, 127)}));
+	CHECK(volumeOf(client, second) == Approx(volumeMax(client, second)));
+	CHECK(channelOf(client, 0).at("mute") == true);
+	CHECK(channelOf(client, 1).at("sends").at(0).at("pan") == 0.0);
+}
+
+TEST_CASE("a Mackie Control V-pot steps past a destination that a direct routing slot has", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const Json taken = run(client, "track.add", {{"type", "group"}});
+	const ObjectId takenChannel = taken.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", taken.at("track").at("id")}, {"name", "Taken"}});
+	const Json free = run(client, "track.add", {{"type", "group"}});
+	const ObjectId freeChannel = free.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", free.at("track").at("id")}, {"name", "Free"}});
+	// The second direct routing slot already plays into the first group, which channel.set refuses to repeat.
+	run(client, "channel.set",
+		{{"channel", track.channel},
+			{"directRouting", {{"routes", Json::array({{{"slot", 2}, {"destination", takenChannel}}})}}}});
+	addDevice(client);
+
+	// FIRST: the output busses. Three clicks to the right reach the second group: the one a slot has is no choice,
+	// so that the V-pot goes past it.
+	input(client,
+		Json::array(
+			{message(0x90, 0, 40, 127), message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1)}));
+	CHECK(channelOf(client, 0).at("output") == freeChannel);
+	// And the output it plays into now is one of the choices, which holds.
+	CHECK(channelOf(client, 0).at("directRouting").at("routes").at(1).at("destination") == takenChannel);
+	CHECK(list(client).at("page") == 0);
+}
+
+TEST_CASE("with FLIP, a Mackie Control fader stands at a send's pan and at its destination", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "cue.add", {{"name", "Cue A"}});
+	std::vector<ObjectId> groups;
+	for (const char* name : {"Group 01", "Group 02"})
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", name}});
+		groups.push_back(group.at("channel").at("id").get<ObjectId>());
+	}
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+	const auto send = [&](size_t track) { return channelOf(client, track).at("sends").at(0); };
+
+	// SHIFT and LAST, then three times CHANNEL RIGHT: the pan of a send of each channel. With FLIP the fader
+	// controls it, and stands where the pan is.
+	unit.press({g_shift, 41});
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	unit.press({50});
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 0)})); // the bottom: the pan to the left
+	CHECK(send(0).at("pan") == Approx(-1.0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 0, 0}});
+
+	// The bus destination is the next page: the middle of the fader is the first of the two groups, and the fader
+	// stands there, half way between none and the last group.
+	unit.press({49});
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 64)}));
+	CHECK(send(0).at("destination") == groups.at(0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 0, 0x40}});
+
+	// SHIFT and SENDS: a cue send of each channel, whose level and panning the fader controls with FLIP too.
+	unit.press({g_shift, 76});
+	CHECK(list(client).at("mode") == "cueSends");
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 64)}));
+	const double level = channelOf(client, 0).at("cueSends").at(0).at("level").get<double>();
+	constexpr int range = 16383; // the faders' 14-bit range
+	const int at = static_cast<int>(std::lround(volumePosition(level, maximum) * range));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, at & 0x7F, at >> 7}});
+	unit.press({49});
+	unit.press({49});
+	unit.press({49}); // the pan
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 127, 127)}));
+	CHECK(channelOf(client, 0).at("cueSends").at(0).at("pan") == Approx(1.0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 127, 127}});
+}
+
+TEST_CASE("two V-pot clicks of a Mackie Control choice in one call move two places", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	std::vector<ObjectId> groups;
+	for (const char* name : {"Group 01", "Group 02"})
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", name}});
+		groups.push_back(group.at("channel").at("id").get<ObjectId>());
+	}
+
+	// FIRST: the output busses, of which the channel plays into the main mix. Two clicks to the right in one call
+	// pass both groups, so that the second counts from where the first left the choice.
+	unit.press({40});
+	const ObjectId before = channelOf(client, 0).at("output").get<ObjectId>();
+	REQUIRE(before != groups.at(0));
+	inputAt(client, 0.0, Json::array({message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1)}));
+	CHECK(channelOf(client, 0).at("output") == groups.at(1));
+	// And back the same way in one call.
+	inputAt(client, 0.0, Json::array({message(0xB0, 0, 16, 0x40 | 2), message(0xB0, 0, 16, 0x40 | 1)}));
+	CHECK(channelOf(client, 0).at("output") == before);
+}
+
+TEST_CASE("the Mackie Control's input bus page offers the output busses", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId input = busses[0].at("id").get<ObjectId>();
+	const ObjectId output = busses[1].at("id").get<ObjectId>();
+	const ObjectId channel = unit.channels[0].channel;
+	const auto recorded = [&] { return channelOf(client, 0).at("input").get<ObjectId>(); };
+
+	// A track that records what an output bus plays (reference manual pp. 472-473): its V-pot turns on from there,
+	// and its ring shows where it is.
+	run(client, "channel.set", {{"channel", channel}, {"output", 0}, {"input", output}});
+	unit.press({40});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().rings.at(0) != 0);
+	unit.turn(0, -1);
+	CHECK(recorded() == input);
+	unit.turn(0, 1);
+	CHECK(recorded() == output);
+	CHECK_THAT(unit.look().upperCell(0), ContainsSubstring("Stereo"));
+
+	// A destination that the choices don't have, such as a child bus, shows its name; a click to the right goes on
+	// to the first destination and one to the left back to none.
+	const ObjectId child = run(client, "bus.add",
+		{{"direction", "input"}, {"name", "Child 01"}, {"channels", 1}, {"parent", input},
+			{"parentChannels", Json::array({0})}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"input", child}});
+	CHECK(unit.look().upperCell(0) == "Child01");
+	CHECK(unit.look().rings.at(0) == 0);
+	unit.turn(0, 1);
+	CHECK(recorded() == input);
+	run(client, "channel.set", {{"channel", channel}, {"input", child}});
+	unit.turn(0, -1);
+	CHECK(recorded() == 0);
+}
+
+TEST_CASE("mackieControl.setChannels refuses a change without what its setting needs", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", track.channel}, {"sends", Json::array({{{"send", 1}, {"destination", groupChannel}}})}});
+
+	// A send's panning needs its mode and amount, and its destination the destination; a route needs its own, so
+	// that a forgotten one doesn't silently disconnect the channel.
+	const std::string refused = "a change has";
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(
+		reject(client, "mackieControl.setChannels",
+			{{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}, {"amount", 4}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "destination"}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"route", "output"}}})}}),
+		ContainsSubstring(refused));
+	CHECK(channelOf(client, 0).at("sends").at(0).at("destination") == groupChannel);
+	// With what they need, they apply.
+	CHECK(run(client, "mackieControl.setChannels",
+			  {{"changes",
+				  Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}, {"mode", "absolute"},
+								   {"amount", 0.75}},
+					  {{"channel", track.channel}, {"route", "output"}, {"destination", 0}}})}})
+			  .at("applied") == 2);
+	CHECK(channelOf(client, 0).at("sends").at(0).at("pan") == Approx(0.5));
+	CHECK(channelOf(client, 0).at("output") == 0);
+}
+
 TEST_CASE("the Mackie Control's displays show the page, the channels and a moved V-pot's value", "[integration]")
 {
 	Unit unit(2);
