@@ -31,9 +31,10 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   which its clips are lined up; or while meters measure the input (`meter.position`). A PFL listen node or an event
   connection out of a chain keeps its channel in the device's block too. Fader, send and strip changes are heard as
   late as the chain is ahead, and its fader's automation events, also those of a moved fader or the mute button,
-  travel with the audio. A chain's meters measure it when it processes it, up to the latency early. Automation in a
-  write mode doesn't keep a channel there yet, so moves that a plugin makes itself while its editor is closed are
-  recorded early by what the chain is ahead. `midi.inject`'s notes, MIDI thru
+  travel with the audio. A chain's meters, its gain reduction and its MIDI activity are measured with the block and
+  published when its frames play, so they show what is heard as the others do; a chain that restarts starts its
+  meters' windows over. Automation in a write mode doesn't keep a channel there yet, so moves that a plugin makes
+  itself while its editor is closed are recorded early by what the chain is ahead. `midi.inject`'s notes, MIDI thru
   and the keys and pedals MIDI thru holds reach a sequencer through a lock-free queue that the thread processing its
   block empties at the start, after clearing its input; an injected note into a track that runs ahead is heard as
   late as the chain is ahead while playback runs, on time while it stands, and the keys and pedals MIDI thru holds
@@ -97,10 +98,11 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   a locate, MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks which chains run
   ahead and that a channel whose decoder follows the head and a track playing an external instrument stay in the
   device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
-  the machine's load); `tests/midioutput_tests.cpp` checks that the MIDI click to a port and an instrument track's
-  drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of two device blocks into one
-  processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead: Extra has fewer
-  dropouts.
+  the machine's load), and that the meters of a track and its group show the same levels, gain reduction and maxima as
+  without prefetching at the same played position; `tests/midioutput_tests.cpp` checks that the MIDI click to a port
+  and an instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of
+  two device blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than
+  High's lead: Extra has fewer dropouts.
 
 ## Prefetch links
 

@@ -568,9 +568,10 @@ namespace gnubase::engine::graph
 
 		void processNode(size_t index, uint32_t frames, const TransportBlock& transport) const noexcept;
 		// Processes the node itself; without its audio inputs, it starts from silence. ahead: a prefetch thread
-		// processing a block that starts at frame frame, reading inputs from other chains' rings.
+		// processing a block that starts at frame frame, reading inputs from other chains' rings, with its meters'
+		// measurements kept in meters to publish when the block plays (#3209).
 		void runNode(size_t index, uint32_t frames, const TransportBlock& transport, bool ahead = false,
-			uint64_t frame = 0) const noexcept;
+			uint64_t frame = 0, MeterPublication* meters = nullptr) const noexcept;
 		void compileChains(const GraphDesc& graph, size_t& channels);
 		// What the block needs of the chain beyond what ran ahead, before its first node; and what it plays, after the
 		// last one.

@@ -677,6 +677,7 @@ namespace gnubase::engine
 	void AudioEngine::startDevice()
 	{
 		m_midi.clear(); // input that waited while no device ran is stale
+		m_meter.stopped();
 		m_link.restartClock();
 		applyPrefetch(true);
 		startCueing();
@@ -999,6 +1000,7 @@ namespace gnubase::engine
 		// blocks nothing reads the streams, so the cue is as for a stopped transport: exactly at the cursor.
 		m_offline = true;
 		const std::unique_ptr<bool, void (*)(bool*)> online(&m_offline, [](bool* offline) { *offline = false; });
+		m_meter.stopped();
 		// For tests. Otherwise the chains are processed in the blocks, so that the output doesn't depend on how far
 		// ahead of a stop or a locate a thread got.
 		const bool prefetches = m_waitForPrefetch && prefetchLevel().has_value();
@@ -2315,7 +2317,7 @@ namespace gnubase::engine
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(
-		ObjectId slot, bool floating, std::optional<double> scale)
+		ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)
 	{
 		if (!m_slots)
 		{
@@ -2326,7 +2328,8 @@ namespace gnubase::engine
 			promise.set_value(std::move(failed));
 			return {0, std::move(result)};
 		}
-		return m_slots->openEditor(slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale));
+		return m_slots->openEditor(
+			slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale), std::nullopt, allowWindowResize);
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
@@ -4190,6 +4193,9 @@ namespace gnubase::engine
 		const auto start = std::chrono::steady_clock::now();
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
+		const double blockSeconds = block.frames / m_device->format().sampleRate;
+		const double jitter =
+			m_meter.started(std::chrono::duration<double>(start.time_since_epoch()).count(), blockSeconds);
 		// While prefetch threads have the graph, a new one, and the voices of a new cue, wait for a moment when none of
 		// them is at work: the block plays on with the old ones otherwise.
 		const bool shared = m_prefetch->attached();
@@ -4416,8 +4422,12 @@ namespace gnubase::engine
 		const size_t count = std::min(m_workers ? m_workers->workers() + 1 : size_t{1}, threads.size());
 		for (size_t t = 0; t < count; ++t)
 			threads[t] = static_cast<double>(program.graph.busyNanoseconds(t)) * 1e-9;
-		m_meter.cycle(busy.count(), block.frames / format.sampleRate, threads.data(), count);
+		m_meter.cycle(busy.count(), blockSeconds, threads.data(), count);
 		publishPerformance(m_meter.data());
+		const uint64_t dropouts = m_device->overloads();
+		m_performanceHistory.add(busy.count(), blockSeconds, jitter,
+			static_cast<uint32_t>(dropouts - m_overloadsSeen) + (busy.count() > blockSeconds ? 1 : 0));
+		m_overloadsSeen = dropouts;
 		if (!m_prefetch->attached())
 			m_programs->release();
 	}
@@ -4922,6 +4932,8 @@ namespace gnubase::engine
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
+		if (m_slots && !keepMeasurement)
+			m_slots->resetPeakLoads();
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
@@ -4958,6 +4970,7 @@ namespace gnubase::engine
 		// p. 1589), and backends report that dropout before they ask for the reset; the restart itself adds nothing.
 		std::optional<PerformanceData> measured;
 		uint64_t dropouts = 0;
+		uint64_t missed = 0; // dropouts that no block has put into the history yet
 		if (m_device)
 		{
 			stopDevice(); // the audio thread leaves the meter
@@ -4965,6 +4978,7 @@ namespace gnubase::engine
 				m_meter.reset();
 			measured = m_meter.data();
 			dropouts = m_deviceOverloadsKept + (m_device->overloads() - m_deviceOverloadsBefore);
+			missed = m_device->overloads() - m_overloadsSeen;
 		}
 		const std::string fallbackBefore = fellBack ? deviceIdentity() : std::string();
 		try
@@ -4976,6 +4990,7 @@ namespace gnubase::engine
 			{
 				m_meter.resume(*measured);
 				m_deviceOverloadsKept = dropouts;
+				m_overloadsSeen -= missed;
 				publishPerformance(m_meter.data());
 			}
 			// Some ASIO drivers open without their hardware and only fail to start: that is lost too (#472).
@@ -4986,6 +5001,8 @@ namespace gnubase::engine
 		{
 			// E.g. unplugged: the engine goes on without it, or on the fallback, and tries again until it returns.
 			closeDevice();
+			if (m_slots)
+				m_slots->resetPeakLoads(); // the measurement ends with the device
 			if (!lost)
 			{
 				logging::warning(
@@ -5451,7 +5468,9 @@ namespace gnubase::engine
 		m_multiProcessing = multiProcessing;
 		m_threads = static_cast<size_t>(threads);
 		clearPerformance(); // threads that are dropped and added again would resume their old averages
-		m_workers.reset();  // a new try at real-time priority
+		if (m_slots)
+			m_slots->resetPeakLoads();
+		m_workers.reset(); // a new try at real-time priority
 		if (!m_device)
 			return;
 		try
@@ -5602,6 +5621,7 @@ namespace gnubase::engine
 		m_resetPerformance.store(false, std::memory_order_release);
 		m_deviceOverloadsBefore = m_device ? m_device->overloads() : 0;
 		m_deviceOverloadsKept = 0;
+		m_overloadsSeen = m_deviceOverloadsBefore;
 		publishPerformance(PerformanceData{});
 	}
 
@@ -5612,6 +5632,8 @@ namespace gnubase::engine
 		Json ended = performance(deviceOverloads);
 		m_deviceOverloadsBefore = deviceOverloads;
 		m_deviceOverloadsKept = 0;
+		if (m_slots)
+			m_slots->resetPeakLoads();
 		if (m_device && m_device->running())
 		{
 			m_resetPerformance.store(true, std::memory_order_release); // the audio thread owns the meter
@@ -5638,10 +5660,33 @@ namespace gnubase::engine
 		for (size_t t = 0; t < data.threads; ++t)
 			threads.push_back(data.threadLoad[t]);
 		const uint64_t dropouts = m_deviceOverloadsKept + (deviceOverloads - m_deviceOverloadsBefore);
-		return {{"load", data.load}, {"peak", data.peak}, {"overloads", data.overloads + dropouts},
-			{"deviceOverloads", dropouts}, {"cycles", data.cycles}, {"threads", threads},
-			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts()},
-			{"blockSize", m_device ? m_device->format().blockSize : 0}};
+		const audio::DeviceFormat format = m_device ? m_device->format() : audio::DeviceFormat{};
+		const uint32_t blockSize = m_device ? format.blockSize : 0;
+		return {{"load", data.load}, {"average", data.average()}, {"peak", data.peak},
+			{"overloads", data.overloads + dropouts}, {"deviceOverloads", dropouts}, {"cycles", data.cycles},
+			{"threads", threads}, {"jitter", data.jitter}, {"maxJitter", data.maxJitter},
+			{"diskLoad", m_playback.diskLoad()}, {"diskDropouts", m_playback.dropouts()}, {"blockSize", blockSize},
+			{"deadline", m_device ? blockSize / format.sampleRate : 0.0}};
+	}
+
+	Json AudioEngine::performanceHistory(const Json& parameters) const
+	{
+		const uint64_t end = m_performanceHistory.end();
+		Json slices = Json::array();
+		for (const PerformanceSlice& slice : m_performanceHistory.since(parameters.value("since", uint64_t{0}), end))
+			slices.push_back({{"seconds", slice.seconds}, {"load", slice.load}, {"peak", slice.peak},
+				{"jitter", slice.jitter}, {"overloads", slice.overloads}});
+		return {{"next", end}, {"slices", std::move(slices)}};
+	}
+
+	std::optional<Json> AudioEngine::slotLoad(ObjectId slot) const
+	{
+		const std::shared_ptr<plugins::PluginSlot> processor =
+			m_device && m_slots && m_constrainedOff.count(slot) == 0 ? m_slots->processor(slot) : nullptr;
+		if (processor == nullptr)
+			return std::nullopt;
+		const PluginLoad& load = processor->processingLoad();
+		return Json{{"load", load.load()}, {"peak", load.peak()}};
 	}
 
 	void AudioEngine::registerCommands(Engine& engine)
@@ -5903,24 +5948,49 @@ namespace gnubase::engine
 		const Json performanceSchema = Json::parse(R"({"type": "object", "properties": {"load": {"type": "number"},
 				"peak": {"type": "number"}, "overloads": {"type": "integer"}, "deviceOverloads": {"type": "integer"},
 				"cycles": {"type": "integer"}, "threads": {"type": "array", "items": {"type": "number"}},
-				"diskLoad": {"type": "number"}, "diskDropouts": {"type": "integer"}, "blockSize": {"type": "integer"}},
-				"required": ["load", "peak", "overloads", "deviceOverloads", "cycles", "threads", "diskLoad",
-					"diskDropouts", "blockSize"]})");
+				"average": {"type": "number"}, "jitter": {"type": "number"}, "maxJitter": {"type": "number"},
+				"diskLoad": {"type": "number"}, "diskDropouts": {"type": "integer"}, "blockSize": {"type": "integer"},
+				"deadline": {"type": "number"}},
+				"required": ["load", "average", "peak", "overloads", "deviceOverloads", "cycles", "threads", "jitter",
+					"maxJitter", "diskLoad", "diskDropouts", "blockSize", "deadline"]})");
 		engine.registerCommand(
 			{"audio.performance", 1,
 				"Performance data for the performance monitor. Loads are the share of a block's duration spent "
-				"processing it, so above 1 the device drops out. load: averaged over about 0.3 s; peak: the highest "
-				"block; overloads: blocks above 1 plus deviceOverloads, the dropouts the driver reported, also those "
+				"processing it, so above 1 the device drops out. load: averaged over about 0.3 s; average: that of all "
+				"blocks together; peak: the highest block; overloads: blocks above 1 plus deviceOverloads, the "
+				"dropouts the driver reported, also those "
 				"it recovers from with a reset (a block that was both counts twice; a reset after a settings change "
 				"counts nothing); cycles: blocks measured; "
-				"threads: the load of each processing thread, the audio thread first. Peak, overloads and cycles "
-				"count since the last audio.resetPerformance, also across audio.reset; everything starts over with "
+				"threads: the load of each processing thread, the audio thread first; jitter: how far the time "
+				"between two blocks' starts is off the block's duration, in seconds, averaged over about 0.3 s, and "
+				"maxJitter: the most. Average, peak, overloads, cycles and maxJitter count since the last "
+				"audio.resetPerformance, also across audio.reset; everything starts over with "
 				"a new device or new processing threads. "
 				"diskLoad: how far the disk stream furthest behind has run empty, 0 to 1; diskDropouts: frames of "
 				"audio track playback that were silent because a disk stream was late. blockSize: the device's "
-				"block size in frames, 0 without a device.",
+				"block size in frames and deadline: how long it plays, in seconds, which processing it may take; 0 "
+				"without a device.",
 				noParameters(), performanceSchema, true},
 			[this](CommandContext&) { return performance(); });
+		engine.registerCommand(
+			{"audio.performanceHistory", 1,
+				"The processing load over time, for the performance monitor's graph: slices of about 0.05 s of "
+				"blocks, or a longer block, from the oldest to the newest, of the last minute of processing or "
+				"more, as slices are longer where blocks don't fit into them evenly. "
+				"Each has seconds: how long its blocks play; load: their load together; peak: the highest of a "
+				"block; jitter: the highest period jitter, in seconds; overloads: the dropouts in it, as "
+				"audio.performance counts them. Slices are counted from 0 on, across resets and devices: next is the "
+				"number of the one after the newest, to pass as since the next time for those that came meanwhile.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+					"since": {"type": "integer", "minimum": 0}}})"),
+				Json::parse(R"({"type": "object", "required": ["next", "slices"], "properties": {
+					"next": {"type": "integer"},
+					"slices": {"type": "array", "items": {"type": "object",
+						"required": ["seconds", "load", "peak", "jitter", "overloads"], "properties": {
+						"seconds": {"type": "number"}, "load": {"type": "number"}, "peak": {"type": "number"},
+						"jitter": {"type": "number"}, "overloads": {"type": "integer"}}}}}})"),
+				true},
+			[this](CommandContext& context) { return performanceHistory(context.parameters()); });
 		engine.registerCommand(
 			{"audio.simulateOverload", 1,
 				"Only the dummy device: simulates its driver reporting a dropout, which audio.performance counts in "
@@ -5936,7 +6006,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.resetPerformance", 1,
 				"Starts a new performance measurement, like clicking the overload indicator: clears the peak, the "
-				"overloads and the cycles; the averaged loads go on. Immediately while the device is stopped, "
+				"average, the overloads, the cycles, maxJitter and the peaks of plugin.performance; the averaged loads "
+				"and the history go on. Immediately while the device is stopped, "
 				"otherwise with its next block. Returns the measurement that ended, as audio.performance does, and "
 				"sends it as the event audio.performanceReset.",
 				noParameters(), performanceSchema, false},

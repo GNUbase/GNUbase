@@ -89,7 +89,7 @@ namespace gnubase::ui
 		WindowSpec placed = spec;
 		if (spec.bounds)
 		{
-			placed.bounds = place(*spec.bounds, displays);
+			placed.bounds = spec.place ? place(*spec.bounds, displays) : *spec.bounds;
 		}
 		else
 		{
@@ -99,6 +99,7 @@ namespace gnubase::ui
 
 		auto window = std::make_unique<Window>();
 		window->m_main = m_open.empty();
+		window->m_utility = spec.utility;
 		window->m_ownTitle = spec.title;
 		window->m_title = m_composeTitle ? m_composeTitle(spec.title, window->m_main) : spec.title;
 		placed.title = window->m_title;
@@ -260,12 +261,12 @@ namespace gnubase::ui
 		return result;
 	}
 
-	void Shell::setBounds(WindowId id, const Rect& bounds)
+	void Shell::setBounds(WindowId id, const Rect& bounds, bool reachable)
 	{
 		Window* window = find(id);
 		if (window == nullptr)
 			return;
-		m_windows.setBounds(id, place(bounds, m_windows.displays()));
+		m_windows.setBounds(id, reachable ? place(bounds, m_windows.displays()) : bounds);
 		refresh(*window);
 	}
 
@@ -496,6 +497,8 @@ namespace gnubase::ui
 			break;
 		case WindowEventKind::Input:
 			window->m_renderRequested = true;
+			if (event.buttonDown) // a press, not a move or a key: what an open menu elsewhere closes with (#69)
+				input(*window);
 			if (event.buttonUp) // the user's: what the automation held is let go too
 				window->releaseButton(*event.buttonUp);
 			if (event.key)
@@ -730,6 +733,12 @@ namespace gnubase::ui
 	{
 		if (m_keyReleased)
 			m_keyReleased(window, keys);
+	}
+
+	void Shell::input(Window& window)
+	{
+		if (m_input)
+			m_input(window);
 	}
 
 	void Shell::inputHandled()

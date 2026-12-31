@@ -326,7 +326,8 @@ namespace gnubase::engine
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, std::optional<double> scale);
+		plugins::SlotInstances::PendingEditor openSlotEditor(
+			ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
@@ -346,6 +347,9 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: the load of the slot's plugin and its peak since the last reset, for plugin.performance; none
+		// while the graph has no such plugin or latency constraining turned it off.
+		std::optional<Json> slotLoad(ObjectId slot) const;
 		// Command thread: a scan found plugins that were not known, starts or is done; makes those that slots wait for,
 		// or announces that they are loading again or weren't found.
 		void pluginsFound();
@@ -702,6 +706,7 @@ namespace gnubase::engine
 		// Command thread, while no block runs: the next measurement starts from nothing.
 		void clearPerformance();
 		void publishPerformance(const PerformanceData& data);
+		Json performanceHistory(const Json& parameters) const;
 		audio::DummyDevice& requireDummy();
 		void registerTransportCommands(Engine& engine);
 		void registerArrangerCommands(Engine& engine); // arranger.goToStep and arranger.trigger (#167)
@@ -1234,7 +1239,9 @@ namespace gnubase::engine
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
-			bool ahead = false; // the newest graph lets it run ahead
+			std::shared_ptr<graph::MeterSink> meters; // what ran ahead measured, kept with the chain
+			std::shared_ptr<ChannelState> meterState; // whose meters they are
+			bool ahead = false;                       // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;
 		size_t m_prefetchedChannels = 0;
@@ -1357,7 +1364,9 @@ namespace gnubase::engine
 		HeadTracking m_headTracking{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
-		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		PerformanceHistory m_performanceHistory; // written like m_meter
+		uint64_t m_overloadsSeen = 0;            // like m_meter: the device's overloads() that m_performanceHistory has
+		std::atomic<bool> m_midiReset{false};    // manual reset requested by the command thread
 		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
 		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
