@@ -1826,7 +1826,7 @@ namespace gnubase::ui
 		}
 		else if (found != segments.end())
 		{
-			const double span = static_cast<double>(found->end - found->start);
+			const auto span = static_cast<double>(found->end - found->start);
 			m_pitchHandleValue =
 				span > 0.0 ? std::clamp((frameAt(event) - static_cast<double>(found->start)) / span, 0.0, 1.0) : 0.0;
 		}
