@@ -54,15 +54,15 @@ namespace gnubase::engine::processors::modulation
 			void prepare(double sampleRate) noexcept;
 			void reset() noexcept;
 			void setRate(double hz, bool sync, int note) noexcept;
-			void setFactor(int factor) noexcept;
-			void setTransport(int64_t position, bool playing, double tempo) noexcept;
+			void setFactor(int factorValue) noexcept;
+			void setTransport(int64_t positionFrames, bool isPlaying, double bpm) noexcept;
 			double periodFrames() const noexcept;
 			// The cycles of the current sample, at this frame offset in the block.
 			double next(uint32_t offset) noexcept;
 		};
 
 		// Waveforms for lfoValue: bipolar -1 to 1.
-		enum class Waveform : int
+		enum class Waveform : uint8_t
 		{
 			Sine,
 			Triangle,

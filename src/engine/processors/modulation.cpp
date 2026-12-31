@@ -61,9 +61,9 @@ namespace gnubase::engine::processors::modulation
 			note = noteValue;
 		}
 
-		void Lfo::setFactor(int multiplier) noexcept
+		void Lfo::setFactor(int factorValue) noexcept
 		{
-			factor = std::max(multiplier, 1);
+			factor = std::max(factorValue, 1);
 		}
 
 		void Lfo::setTransport(int64_t positionFrames, bool isPlaying, double bpm) noexcept
@@ -355,12 +355,11 @@ namespace gnubase::engine::processors::modulation
 					const double delayed = line.read(frames);
 					line.push(static_cast<float>(signal));
 					if constexpr (Stages == 1)
-						wet = delayed;
+						signal = delayed;
 					else
 						signal = 0.5 * (signal + delayed);
 				}
-				if constexpr (Stages > 1)
-					wet = signal;
+				wet = signal;
 				const double filtered = m_filter.process(c, wet);
 				audio[c][i] = static_cast<float>((dry * audio[c][i]) + (mix * filtered));
 			}
@@ -1075,7 +1074,9 @@ namespace gnubase::engine::processors::modulation
 				m_smoothedInit = true;
 			}
 			else
+			{
 				m_smoothed += (u - m_smoothed) * m_smoothCoefficient;
+			}
 			u = m_smoothed;
 			double widthScale = 1.0;
 			for (int c = 0; c < count; ++c)

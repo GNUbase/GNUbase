@@ -257,10 +257,11 @@ namespace
 	};
 
 	// The preset's values, as the plugin wrapper loads them.
-	Values presetValues(const std::string& id, const std::string& name)
+	Values presetValues(const char* id, const std::string& name)
 	{
 		NullHost host;
-		const std::unique_ptr<gnubase::plugin::Plugin> plugin = BuiltinFactory(1).create("builtin:" + id, host);
+		const std::unique_ptr<gnubase::plugin::Plugin> plugin =
+			BuiltinFactory(1).create(std::string("builtin:") + id, host);
 		REQUIRE(plugin);
 		REQUIRE(plugin->init());
 		auto* presets = gnubase::plugin::extension<gnubase::plugin::Presets>(*plugin);
@@ -323,9 +324,19 @@ namespace
 		REQUIRE(gnubase::test::waitForJob(client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
 	}
 
-	Signal presetSignal(const std::string& id, const Values& extra = {})
+	std::vector<ProgramInfo> programsOf(const char* id)
 	{
-		const Values values = withValues(presetValues(id, builtinPrograms(id).front().name), extra);
+		return builtinPrograms(id);
+	}
+
+	std::string firstProgram(const char* id)
+	{
+		return builtinPrograms(id).front().name;
+	}
+
+	Signal presetSignal(const char* id, const Values& extra = {})
+	{
+		const Values values = withValues(presetValues(id, firstProgram(id)), extra);
 		const std::shared_ptr<Processor> processor = createBuiltin(id);
 		Runner runner(*processor);
 		runner.set(values);
@@ -356,8 +367,8 @@ TEST_CASE("every preset of the modulation effects sets parameters in their range
 	{
 		const BuiltinInfo* info = findBuiltin(id);
 		REQUIRE(info != nullptr);
-		CHECK(!builtinPrograms(id).empty());
-		for (const ProgramInfo& program : builtinPrograms(id))
+		CHECK(!programsOf(id).empty());
+		for (const ProgramInfo& program : programsOf(id))
 			for (const auto& [parameter, value] : program.values)
 			{
 				INFO(id << ", " << program.name << ", parameter " << parameter);
@@ -374,7 +385,7 @@ TEST_CASE("every modulation effect changes the sound deterministically", "[unit]
 	for (const char* id : modulationIds())
 	{
 		INFO(id);
-		const Values values = presetValues(id, builtinPrograms(id).front().name);
+		const Values values = presetValues(id, firstProgram(id));
 		const Signal output = runEffect(id, values, input);
 		CHECK(output != input);
 		CHECK(runEffect(id, values, input) == output);
@@ -565,7 +576,7 @@ TEST_CASE("a side-chain input drives the modulation by its envelope above the th
 		INFO(id);
 		const auto render = [&](double rate, bool routed)
 		{
-			const Values values = withValues(presetValues(id, builtinPrograms(id).front().name),
+			const Values values = withValues(presetValues(id, firstProgram(id)),
 				{{parameterId(id, "Rate"), rate}, {parameterId(id, "Threshold"), -40.0}});
 			return runEffect(id, values, notes, routed ? &sideChain : nullptr);
 		};
@@ -597,7 +608,7 @@ TEST_CASE("the modulation effects with a side-chain signal sound as their golden
 	const Signal sideChain = sine(2, 24000, 2.0, 0.5);
 	for (const char* id : sideChainIds())
 	{
-		const Values values = presetValues(id, builtinPrograms(id).front().name);
+		const Values values = presetValues(id, firstProgram(id));
 		checkGolden(
 			std::string("modulation-") + id + "-sidechain", runEffect(id, values, noise(2, 24000, 0.25), &sideChain));
 	}
@@ -657,7 +668,7 @@ TEST_CASE("the modulation effects are inserted, loaded from presets and saved wi
 							  .at("id");
 		gnubase::test::waitForPlugin(client, slot);
 		const Json presets = factoryPresets(client, slot);
-		REQUIRE(presets.size() == builtinPrograms(id).size());
+		REQUIRE(presets.size() == programsOf(id).size());
 		loadPreset(client, slot, presets.at(0));
 		const ParameterInfo& parameter = findBuiltin(id)->parameters.front();
 		const auto target = Json{{"type", "plugin"}, {"slot", slot}, {"parameter", parameter.id}};
