@@ -4918,6 +4918,8 @@ namespace gnubase::engine
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		prepareRecorder();
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
+		if (m_slots && !keepMeasurement)
+			m_slots->resetPeakLoads();
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
 		m_capturedInput.assign(static_cast<size_t>(m_device->format().inputChannels),
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
@@ -4985,6 +4987,8 @@ namespace gnubase::engine
 		{
 			// E.g. unplugged: the engine goes on without it, or on the fallback, and tries again until it returns.
 			closeDevice();
+			if (m_slots)
+				m_slots->resetPeakLoads(); // the measurement ends with the device
 			if (!lost)
 			{
 				logging::warning(
@@ -5450,7 +5454,9 @@ namespace gnubase::engine
 		m_multiProcessing = multiProcessing;
 		m_threads = static_cast<size_t>(threads);
 		clearPerformance(); // threads that are dropped and added again would resume their old averages
-		m_workers.reset();  // a new try at real-time priority
+		if (m_slots)
+			m_slots->resetPeakLoads();
+		m_workers.reset(); // a new try at real-time priority
 		if (!m_device)
 			return;
 		try
@@ -5602,8 +5608,6 @@ namespace gnubase::engine
 		m_deviceOverloadsBefore = m_device ? m_device->overloads() : 0;
 		m_deviceOverloadsKept = 0;
 		m_overloadsSeen = m_deviceOverloadsBefore;
-		if (m_slots)
-			m_slots->resetPeakLoads();
 		publishPerformance(PerformanceData{});
 	}
 
@@ -5957,8 +5961,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.performanceHistory", 1,
 				"The processing load over time, for the performance monitor's graph: slices of about 0.05 s of "
-				"blocks, or a longer block, from the oldest to the newest, of the last minute of processing, or more "
-				"with blocks longer than that. "
+				"blocks, or a longer block, from the oldest to the newest, of the last minute of processing or "
+				"more, as slices are longer where blocks don't fit into them evenly. "
 				"Each has seconds: how long its blocks play; load: their load together; peak: the highest of a "
 				"block; jitter: the highest period jitter, in seconds; overloads: the dropouts in it, as "
 				"audio.performance counts them. Slices are counted from 0 on, across resets and devices: next is the "

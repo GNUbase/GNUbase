@@ -558,7 +558,21 @@ TEST_CASE("plugin.performance leaves out plugins that don't process, and a reset
 	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
 	CHECK(plugins().size() == 1);
 
-	// A new device starts everything over.
+	// The driver's reset goes on with the measurement, so the plugin that a dropout came from still shows.
+	render();
+	const Json before = plugins();
+	REQUIRE(before.size() == 1);
+	CHECK(before.at(0).at("peak").get<double>() >= 0.1);
+	run(client, "audio.reset");
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(plugins().size() == 1);
+	CHECK(plugins().at(0).at("peak") == before.at(0).at("peak"));
+
+	// New processing threads and a new device start everything over.
+	run(client, "audio.setProcessing", {{"threads", 1}});
+	CHECK(plugins().at(0).at("peak") == 0.0);
+	render();
+	CHECK(plugins().at(0).at("peak").get<double>() >= 0.1);
 	setDevice(960);
 	gnubase::test::waitForPlugin(client, slot);
 	REQUIRE(plugins().size() == 1);

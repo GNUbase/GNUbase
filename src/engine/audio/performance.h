@@ -69,7 +69,7 @@ namespace gnubase::engine
 		uint32_t overloads = 0;
 	};
 
-	// The load over the last minute, or more with blocks longer than a slice, which the audio thread writes and one or
+	// The load over the last minute or more, as slices take whole blocks, which the audio thread writes and one or
 	// more other threads read. Slices are counted from 0 on, across resets and devices, so that a reader takes only
 	// those it doesn't have yet.
 	class PerformanceHistory

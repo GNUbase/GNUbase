@@ -20,7 +20,8 @@ namespace gnubase::engine
 				"channel, track and trackName (for a bus the bus as channel, track 0 and the bus's name), plugin id, "
 				"name, whether it is the track's instrument, its load and its peak: as in audio.performance, the share "
 				"of a block's duration that a thread spent on it, averaged over about 0.3 s, and the highest of a "
-				"block since the last audio.resetPerformance or a new device. Plugins that are inactive or turned "
+				"block since the last audio.resetPerformance, new device or new processing threads, also across "
+				"audio.reset. Plugins that are inactive or turned "
 				"off by latency constraining aren't listed. For a plugin in a host process that includes the wait "
 				"for the process. Plugins run on several threads at once, so their loads can add up to more than the "
 				"block's. GNUbase's own instruments aren't listed: they are part of their channel.",
