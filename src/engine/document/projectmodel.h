@@ -753,6 +753,9 @@ namespace gnubase::engine
 		// Makes what project uses no new files (project.newFiles), as a file that refers to them where they are is
 		// saved, such as a track archive. Only on the command thread.
 		void keepUsedFiles(const Project& project);
+		// Makes these files no new files, as a file that refers to them where they are was written, such as an
+		// exchange file that exported some of the project's media. Only on the command thread.
+		void keepFiles(const std::vector<std::string>& files);
 
 	private:
 		// Makes a copy of the project what asSaved returns.

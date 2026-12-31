@@ -31,28 +31,56 @@ namespace gnubase::ui
 	class RmlUi;
 
 	// The MIDI Remote tab in the project window's lower zone (#193, docs/features/controller-surfaces.md, reference
-	// manual pp. 1014-1018): the surfaces that the scripts in the controllers folder define, and the MIDI Remote info
+	// manual pp. 1014-1032): the surfaces that the scripts in the controllers folder define, and the MIDI Remote info
 	// line with the controllers overview and selection, the mapping page, zoom, the last touched and hovered controls
-	// and the scripting tools. The panel follows controllerSurface.list and the controllerSurface.* events. Use it on
-	// the UI thread; the binding, the reads, the strings and the keys must outlive it.
+	// and the scripting tools, and the MIDI Controller Surface Editor for the surfaces made by the surface editor. The
+	// panel follows controllerSurface.list and the controllerSurface.* events. Use it on the UI thread; the binding,
+	// the reads, the strings and the keys must outlive it.
 	class MidiRemotePanel final : private Rml::EventListener
 	{
 	public:
-		// openFolder opens the controllers folder with the OS; separateWindow opens the panel in a window of its own.
+		// openFolder opens the controllers folder with the OS; separateWindow opens the panel in a window of its own;
+		// openAdd opens the Add MIDI Controller Surface dialog.
 		MidiRemotePanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root,
 			const KeyCommands& keys, std::function<void(const std::string& folder)> openFolder,
-			std::function<void()> separateWindow);
+			std::function<void()> separateWindow, std::function<void()> openAdd);
 		~MidiRemotePanel() override;
 		MidiRemotePanel(const MidiRemotePanel&) = delete;
 		MidiRemotePanel& operator=(const MidiRemotePanel&) = delete;
 		MidiRemotePanel(MidiRemotePanel&&) = delete;
 		MidiRemotePanel& operator=(MidiRemotePanel&&) = delete;
 
+		// Shows a surface in the MIDI Controller Surface Editor, or opens the surface of another id.
+		void editSurface(const std::string& id);
+
 	private:
 		struct Channel
 		{
 			uint64_t id = 0;
 			std::string instrument;
+		};
+
+		struct EditorState
+		{
+			bool placement = true;
+			std::string type = "knob";
+			double cursorX = 0.0;
+			double cursorY = 0.0;
+			double cursorWidth = 1.0;
+			double cursorHeight = 1.0;
+			std::string selected;
+			std::string propertiesKey;
+			std::map<std::string, std::string> propertyValues;
+			int gridColumns = 8;
+			int gridRows = 4;
+			bool placed = false;
+			std::string placedSurface;
+			std::string placedControl;
+			double placedX = 0.0;
+			double placedY = 0.0;
+			double placedWidth = 1.0;
+			double placedHeight = 1.0;
+			uint64_t placeSequence = 0;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -65,6 +93,7 @@ namespace gnubase::ui
 		void showProject(const engine::Json& project);
 		void ensureParameters(uint64_t channel);
 		const engine::Json* surface() const;
+		const engine::Json* selectedControl() const;
 		static const engine::Json* pageOf(const engine::Json& shown);
 		static const engine::Json* mappingOf(const engine::Json& shown, const std::string& control);
 		std::string describeMapping(const engine::Json* mapping);
@@ -74,6 +103,9 @@ namespace gnubase::ui
 		void renderInfo();
 		void renderOverview();
 		void renderSurface();
+		void renderEditor();
+		void renderProperties(Rml::Element* fields, const engine::Json& control);
+		void renderPropertiesMarkup(Rml::Element* fields, const engine::Json& control);
 		void fillPages(const engine::Json* shown);
 		void showLastTouched();
 		void showLastHovered();
@@ -84,6 +116,12 @@ namespace gnubase::ui
 		void requestSurfaceFit();
 		std::pair<double, double> availableSize() const;
 		void selectSurface(const std::string& id);
+		void selectControl(const std::string& name);
+		void addEditorControl();
+		void learnPlacementControl();
+		bool isLearning() const;
+		void cancelLearn();
+		void sendPropertyChange();
 		void stepController(int step);
 		void stepPage(int step);
 		void setPage(const std::string& page);
@@ -101,6 +139,7 @@ namespace gnubase::ui
 		const KeyCommands& m_keys;
 		std::function<void(const std::string& folder)> m_openFolder;
 		std::function<void()> m_separateWindow;
+		std::function<void()> m_openAdd;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		Rml::ObserverPtr<Rml::Element> m_setupPane;
@@ -126,6 +165,9 @@ namespace gnubase::ui
 		bool m_showing = false;
 		bool m_listStale = true;
 		bool m_projectStale = true;
+		bool m_editing = false;
+		std::string m_pendingEditor;
+		EditorState m_edit;
 		std::vector<Channel> m_channels;
 		std::map<uint64_t, engine::Json> m_parameters;
 		std::set<uint64_t> m_parametersAsked;

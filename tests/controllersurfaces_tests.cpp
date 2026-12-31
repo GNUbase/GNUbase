@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -685,4 +686,434 @@ TEST_CASE("the scripts in the controllers folder define the controller surfaces"
 	REQUIRE(reloaded.at("surfaces").size() == 2);
 	CHECK(reloaded.at("surfaces")[0].at("script") == "b same");
 	CHECK(reloaded.at("surfaces")[1].at("model") == "By hand");
+}
+
+TEST_CASE("the surface editor makes controller surfaces, edits their controls and undoes it", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json created = run(client, "controllerSurface.create",
+		{{"vendor", "Acme"}, {"model", "Editor"}, {"creator", "Me"}, {"input", "dummy/in/Keys"}});
+	CHECK(created.at("surface") == "Acme/Editor");
+	CHECK(created.at("editor") == true);
+	CHECK(created.at("script") == "Acme Editor");
+	CHECK(created.at("input") == "dummy/in/Keys");
+	CHECK(created.at("controls").empty());
+	CHECK(created.at("canUndo") == false);
+	CHECK(created.at("learn").is_null());
+	const std::filesystem::path script = dir.path() / "controllers" / "Acme Editor.lua";
+	REQUIRE(std::filesystem::exists(script));
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("gnubase.controllerSurface.define"));
+	CHECK_THAT(reject(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Editor"}}),
+		ContainsSubstring("already"));
+	CHECK_THAT(reject(client, "controllerSurface.create", {{"vendor", "Acme!"}, {"model", "Other"}}),
+		ContainsSubstring("special characters"));
+
+	// A knob is added manually, placed on the surface, and its place and message change.
+	Json knob = control("Knob", "knob", "cc", 7);
+	knob["x"] = 1.0;
+	knob["y"] = 2.0;
+	knob["width"] = 1.0;
+	knob["height"] = 2.0;
+	Json added = run(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", knob}});
+	REQUIRE(added.at("controls").size() == 1);
+	CHECK(added.at("controls")[0].at("x") == 1.0);
+	CHECK(added.at("controls")[0].at("shape") == "rectangular");
+	CHECK(added.at("canUndo") == true);
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("Knob"));
+	CHECK_THAT(reject(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", knob}}),
+		ContainsSubstring("already"));
+	const Json changes = {{"x", 3.0}, {"transmit", false},
+		{"message",
+			{{"status", "cc"}, {"channel", 2}, {"number", 8}, {"valueMode", "absolute"}, {"minimum", 0},
+				{"maximum", 127}}}};
+	Json updated = run(client, "controllerSurface.updateControl",
+		{{"surface", "Acme/Editor"}, {"control", "Knob"}, {"changes", changes}});
+	CHECK(updated.at("controls")[0].at("x") == 3.0);
+	CHECK(updated.at("controls")[0].at("transmit") == false);
+	CHECK(updated.at("controls")[0].at("message").at("number") == 8);
+	CHECK(updated.at("controls")[0].at("message").at("channel") == 2);
+
+	// Piano keys have a key range, and the first key can't be past the last.
+	Json keys = {{"name", "Keys"}, {"type", "keys"}, {"firstKey", 36}, {"lastKey", 60}};
+	added = run(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", keys}});
+	REQUIRE(added.at("controls").size() == 2);
+	CHECK(added.at("controls")[1].at("firstKey") == 36);
+	CHECK(added.at("controls")[1].at("lastKey") == 60);
+	keys["name"] = "Backwards";
+	keys["firstKey"] = 60;
+	keys["lastKey"] = 36;
+	CHECK_THAT(reject(client, "controllerSurface.addControl", {{"surface", "Acme/Editor"}, {"control", keys}}),
+		ContainsSubstring("first key"));
+
+	// A mapping of the user waits while its control is gone and comes back with it.
+	run(client, "controllerSurface.map",
+		{{"surface", "Acme/Editor"}, {"control", "Knob"},
+			{"target", {{"type", "command"}, {"command", "transport.play"}}}});
+	Json removed = run(client, "controllerSurface.removeControl", {{"surface", "Acme/Editor"}, {"control", "Knob"}});
+	REQUIRE(removed.at("controls").size() == 1);
+	CHECK(removed.at("pages")[0].at("mappings").empty());
+	Json restored = run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}});
+	REQUIRE(restored.at("controls").size() == 2);
+	CHECK(restored.at("pages")[0].at("mappings").at("Knob").at("user") == true);
+
+	// Undo goes back through the changes, and redo forward again.
+	CHECK(run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	CHECK(run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	Json undone = run(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}});
+	CHECK(undone.at("controls").empty());
+	CHECK(undone.at("canUndo") == false);
+	CHECK(undone.at("canRedo") == true);
+	CHECK_THAT(
+		reject(client, "controllerSurface.undo", {{"surface", "Acme/Editor"}}), ContainsSubstring("nothing to undo"));
+	CHECK(run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	CHECK(run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}).at("controls").size() == 1);
+	Json redone = run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}});
+	CHECK(redone.at("controls").size() == 2);
+	CHECK(redone.at("canRedo") == true);
+	redone = run(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}});
+	CHECK(redone.at("controls").size() == 1); // Knob was removed again
+	CHECK(redone.at("canRedo") == false);
+	CHECK_THAT(
+		reject(client, "controllerSurface.redo", {{"surface", "Acme/Editor"}}), ContainsSubstring("nothing to redo"));
+
+	// The editor's surface is a script, which runs again on the next start with the controls it has.
+	CHECK_THAT(gnubase::test::readText(script), ContainsSubstring("Keys"));
+	// A surface from a script is not the editor's to change.
+	run(client, "controllerSurface.define", surface({control("Value", "knob", "cc", 1)}));
+	CHECK_THAT(reject(client, "controllerSurface.addControl",
+				   {{"surface", g_surface}, {"control", control("Another", "knob", "cc", 2)}}),
+		ContainsSubstring("surface editor"));
+
+	// Removing the surface takes its script and its saved settings with it.
+	CHECK(run(client, "controllerSurface.remove", {{"surface", "Acme/Editor"}}).is_object());
+	CHECK(run(client, "controllerSurface.list").at("surfaces").size() == 1);
+	CHECK(!std::filesystem::exists(script));
+	CHECK_THAT(reject(client, "controllerSurface.remove", {{"surface", "Acme/Editor"}}),
+		ContainsSubstring("no controller surface"));
+	const Json again = run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Editor"}});
+	CHECK(again.at("input").is_null());
+	CHECK(again.at("controls").empty());
+	CHECK(again.at("canUndo") == false);
+}
+
+TEST_CASE("the surface editor learns a control's message from the surface's input", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Learn"}});
+	const auto input = [&client](const std::vector<Json>& messages)
+	{
+		Json events = Json::array();
+		for (const Json& message : messages)
+			events.push_back(message);
+		return run(client, "controllerSurface.remoteInput", {{"surface", "Acme/Learn"}, {"events", events}});
+	};
+	run(client, "controllerSurface.addControl",
+		{{"surface", "Acme/Learn"}, {"control", {{"name", "Knob"}, {"type", "knob"}, {"x", 0.0}, {"y", 0.0}}}});
+	Json state = run(client, "controllerSurface.list").at("surfaces")[0];
+	REQUIRE(state.at("controls").size() == 1);
+	CHECK(!state.at("controls")[0].contains("message"));
+
+	// A note-off is no message to learn; the next controller message is.
+	CHECK(
+		run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}}).at("learn") == "Knob");
+	input({message(0x80, 3, 40, 0)});
+	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("learn") == "Knob");
+	input({message(0xB0, 3, 21, 5)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(state.at("learn").is_null());
+	CHECK(state.at("controls")[0].at("message") ==
+		Json{{"status", "cc"}, {"channel", 3}, {"number", 21}, {"valueMode", "absolute"}, {"minimum", 0},
+			{"maximum", 127}});
+	CHECK(!run(client, "controllerSurface.undo", {{"surface", "Acme/Learn"}}).at("controls")[0].contains("message"));
+
+	// MIDI Learn in Placement Mode adds the control that the message came for.
+	CHECK(run(client, "controllerSurface.learn",
+			  {{"surface", "Acme/Learn"}, {"control", "Mute"}, {"type", "button"}, {"x", 1.0}, {"y", 0.0},
+				  {"width", 1.0}, {"height", 1.0}})
+			  .at("learn") == "Mute");
+	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("controls").size() == 1);
+	input({message(0x90, 5, 36, 100)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	REQUIRE(state.at("controls").size() == 2);
+	CHECK(state.at("controls")[1].at("name") == "Mute");
+	CHECK(state.at("controls")[1].at("x") == 1.0);
+	CHECK(state.at("controls")[1].at("message") ==
+		Json{{"status", "note"}, {"channel", 5}, {"number", 36}, {"valueMode", "absolute"}, {"minimum", 0},
+			{"maximum", 127}});
+
+	// A pitch bend is 14 bits wide.
+	run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}});
+	input({message(0xE0, 0, 0, 64)});
+	state = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(state.at("controls")[0].at("message").at("status") == "pitchBend");
+	CHECK(state.at("controls")[0].at("message").at("maximum") == 16383);
+
+	// A control that is only drawn can't learn a message, and a learn is cancelled without a control.
+	run(client, "controllerSurface.addControl",
+		{{"surface", "Acme/Learn"}, {"control", {{"name", "Keys"}, {"type", "keys"}}}});
+	CHECK_THAT(reject(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Keys"}}),
+		ContainsSubstring("only drawn"));
+	run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}, {"control", "Knob"}});
+	CHECK(run(client, "controllerSurface.learn", {{"surface", "Acme/Learn"}}).at("learn").is_null());
+}
+
+TEST_CASE("controller scripts can be imported, exported and deleted", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const gnubase::test::TempDir outside;
+	const std::filesystem::path source = outside.path() / "Acme Pad.lua";
+	std::ofstream(source, std::ios::binary)
+		<< "gnubase.controllerSurface.define{vendor = \"Acme\", model = \"Pad\", controls = {}}\n";
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json imported = run(client, "controllerSurface.importScript", {{"path", source.u8string()}});
+	CHECK(imported.at("script") == "Acme Pad");
+	const std::filesystem::path importedFile = dir.path() / "controllers" / "Acme Pad.lua";
+	REQUIRE(std::filesystem::exists(importedFile));
+	CHECK(gnubase::test::readText(importedFile) == gnubase::test::readText(source));
+	CHECK_THAT(
+		reject(client, "controllerSurface.importScript", {{"path", source.u8string()}}), ContainsSubstring("already"));
+	CHECK_THAT(
+		reject(client, "controllerSurface.importScript", {{"path", (outside.path() / "missing.lua").u8string()}}),
+		ContainsSubstring("read"));
+
+	const std::filesystem::path exported = outside.path() / "Copy.lua";
+	run(client, "controllerSurface.exportScript", {{"script", "Acme Pad"}, {"path", exported.u8string()}});
+	CHECK(gnubase::test::readText(exported) == gnubase::test::readText(source));
+	CHECK_THAT(reject(client, "controllerSurface.exportScript", {{"script", "None"}, {"path", exported.u8string()}}),
+		ContainsSubstring("no controller script"));
+
+	// Deleting the script removes its surfaces and their saved settings.
+	const Json definition = {{"vendor", "Acme"}, {"model", "Pad"}, {"script", "Acme Pad"}, {"controls", Json::array()}};
+	run(client, "controllerSurface.define", definition);
+	run(client, "controllerSurface.set", {{"surface", "Acme/Pad"}, {"input", "dummy/in/Keys"}});
+	CHECK(run(client, "controllerSurface.list").at("surfaces").size() == 1);
+	run(client, "controllerSurface.deleteScript", {{"script", "Acme Pad"}});
+	CHECK(!std::filesystem::exists(importedFile));
+	CHECK(run(client, "controllerSurface.list").at("surfaces").empty());
+	CHECK_THAT(reject(client, "controllerSurface.deleteScript", {{"script", "Acme Pad"}}),
+		ContainsSubstring("no controller script"));
+	CHECK(run(client, "controllerSurface.define", definition).at("input").is_null());
+}
+
+TEST_CASE("controllerSurface.addControl adds several controls in one undo step", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Multi"}});
+	const Json first = {{"name", "X"}, {"type", "knob"}, {"x", 0.0}, {"y", 1.0}, {"width", 2.0}, {"height", 1.0},
+		{"message", {{"status", "cc"}, {"number", 10}}}};
+	const Json second = {{"name", "Y"}, {"type", "knob"}, {"x", 2.0}, {"y", 1.0}, {"width", 2.0}, {"height", 1.0},
+		{"message", {{"status", "cc"}, {"number", 11}}}};
+	const Json added = run(client, "controllerSurface.addControl",
+		{{"surface", "Acme/Multi"}, {"controls", Json::array({first, second})}});
+	REQUIRE(added.at("controls").size() == 2);
+	CHECK(added.at("controls")[0].at("name") == "X");
+	CHECK(added.at("controls")[1].at("name") == "Y");
+	CHECK(added.at("canUndo") == true);
+	const Json undone = run(client, "controllerSurface.undo", {{"surface", "Acme/Multi"}});
+	CHECK(undone.at("controls").empty());
+	CHECK(undone.at("canUndo") == false);
+	CHECK(undone.at("canRedo") == true);
+	CHECK(run(client, "controllerSurface.redo", {{"surface", "Acme/Multi"}}).at("controls").size() == 2);
+	// Duplicates in the same call are refused, as is an empty list.
+	CHECK_THAT(reject(client, "controllerSurface.addControl",
+				   {{"surface", "Acme/Multi"}, {"controls", Json::array({first, first})}}),
+		ContainsSubstring("already"));
+	CHECK_THAT(reject(client, "controllerSurface.addControl", {{"surface", "Acme/Multi"}, {"controls", Json::array()}}),
+		ContainsSubstring("at least one control"));
+	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("controls").size() == 2);
+}
+
+TEST_CASE("the surface editor's surface keeps its history and learn when the scripts run again", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Device device(dir.path());
+	Client& client = *device.client;
+	auto runs = std::make_shared<std::atomic<int>>(0);
+	device.engine->setCommandRanHook(
+		[runs](const std::string& command)
+		{
+			if (command == "controllerSurface.setScripts")
+				++*runs;
+		});
+	const gnubase::scripting::ControllerScripts scripts(*device.engine);
+	const auto initialDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (*runs < 2 && std::chrono::steady_clock::now() < initialDeadline)
+		client.wait(std::chrono::milliseconds(10));
+	REQUIRE(*runs >= 2);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "History"}, {"creator", "Me"}});
+	// Creating the surface lists its script without running the scripts again.
+	Json list = run(client, "controllerSurface.list");
+	CHECK(*runs == 2);
+	REQUIRE(list.at("scripts").size() == 1);
+	CHECK(list.at("scripts")[0].at("name") == "Acme History");
+	CHECK(list.at("scripts")[0].at("error") == "");
+	Json knob = control("Knob", "knob", "cc", 7);
+	knob["x"] = 1.0;
+	knob["y"] = 2.0;
+	run(client, "controllerSurface.addControl", {{"surface", "Acme/History"}, {"control", knob}});
+	knob["name"] = "Knob 2";
+	run(client, "controllerSurface.addControl", {{"surface", "Acme/History"}, {"control", knob}});
+	const Json undone = run(client, "controllerSurface.undo", {{"surface", "Acme/History"}});
+	CHECK(undone.at("controls").size() == 1);
+	CHECK(undone.at("canUndo") == true);
+	CHECK(undone.at("canRedo") == true);
+	run(client, "controllerSurface.learn", {{"surface", "Acme/History"}, {"control", "Knob"}});
+	runs->store(0);
+	run(client, "controllerSurface.reload");
+	const auto reloadDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (*runs < 2 && std::chrono::steady_clock::now() < reloadDeadline)
+		client.wait(std::chrono::milliseconds(10));
+	REQUIRE(*runs >= 2);
+	device.engine->setCommandRanHook({});
+	list = run(client, "controllerSurface.list");
+	REQUIRE(list.at("surfaces").size() == 1);
+	const Json& after = list.at("surfaces")[0];
+	CHECK(after.at("controls").size() == 1);
+	CHECK(after.at("canUndo") == true);
+	CHECK(after.at("canRedo") == true);
+	CHECK(after.at("learn") == "Knob");
+	CHECK(list.at("scripts")[0].at("error") == "");
+	// Removing the surface takes its script from the list, also without running the scripts.
+	run(client, "controllerSurface.remove", {{"surface", "Acme/History"}});
+	list = run(client, "controllerSurface.list");
+	CHECK(list.at("scripts").empty());
+	CHECK(*runs == 2);
+}
+
+TEST_CASE("a reload does not overwrite a surface edited since the scripts began to run", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Device device(dir.path());
+	Client& client = *device.client;
+	auto runs = std::make_shared<std::atomic<int>>(0);
+	auto ready = std::make_shared<std::atomic<bool>>(false);
+	device.engine->setCommandRanHook(
+		[runs, ready](const std::string& command)
+		{
+			if (command == "controllerSurface.setScripts")
+				++*runs;
+			if (command == "transport.get")
+				ready->store(true);
+		});
+	const gnubase::scripting::ControllerScripts scripts(*device.engine);
+	const auto initialDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (*runs < 2 && std::chrono::steady_clock::now() < initialDeadline)
+		client.wait(std::chrono::milliseconds(10));
+	REQUIRE(*runs >= 2);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Race"}});
+	const std::filesystem::path file = dir.path() / "controllers" / "Acme Race.lua";
+	std::ofstream(file, std::ios::binary)
+		<< "gnubase.transport.get{}\ngnubase.waitFor(\"test.continue\", 10)\n"
+		   "gnubase.controllerSurface.define{vendor = \"Acme\", model = \"Race\", controls = {}}\n";
+	runs->store(0);
+	run(client, "controllerSurface.reload");
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (!ready->load() && std::chrono::steady_clock::now() < deadline)
+		client.wait(std::chrono::milliseconds(10));
+	REQUIRE(ready->load());
+	// The edit comes after the script was read and before its define arrives.
+	Json knob = control("Knob", "knob", "cc", 7);
+	knob["x"] = 3.0;
+	knob["y"] = 4.0;
+	run(client, "controllerSurface.addControl", {{"surface", "Acme/Race"}, {"control", knob}});
+	device.engine->broadcast("test.continue");
+	const auto finishDeadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (*runs < 2 && std::chrono::steady_clock::now() < finishDeadline)
+		client.wait(std::chrono::milliseconds(10));
+	REQUIRE(*runs >= 2);
+	device.engine->setCommandRanHook({});
+	const Json list = run(client, "controllerSurface.list");
+	REQUIRE(list.at("surfaces").size() == 1);
+	const Json& after = list.at("surfaces")[0];
+	REQUIRE(after.at("controls").size() == 1);
+	CHECK(after.at("controls")[0].at("name") == "Knob");
+	CHECK(after.at("controls")[0].at("x") == 3.0);
+	CHECK(after.at("controls")[0].at("y") == 4.0);
+	CHECK_THAT(gnubase::test::readText(file), ContainsSubstring("Knob"));
+	CHECK_THAT(gnubase::test::readText(file), ContainsSubstring("number"));
+}
+
+TEST_CASE("an edit whose script can't be saved changes nothing", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "ReadOnly"}});
+	Json knob = control("Knob", "knob", "cc", 7);
+	knob["x"] = 1.0;
+	run(client, "controllerSurface.addControl", {{"surface", "Acme/ReadOnly"}, {"control", knob}});
+	const Json before = run(client, "controllerSurface.list").at("surfaces")[0];
+	const std::filesystem::path file = dir.path() / "controllers" / "Acme ReadOnly.lua";
+	std::filesystem::remove(file);
+	std::filesystem::create_directory(file);
+	CHECK_THAT(reject(client, "controllerSurface.updateControl",
+				   {{"surface", "Acme/ReadOnly"}, {"control", "Knob"}, {"changes", {{"x", 5.0}}}}),
+		ContainsSubstring("can't save"));
+	Json after = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(after.at("controls") == before.at("controls"));
+	CHECK(after.at("canUndo") == before.at("canUndo"));
+	CHECK(after.at("canRedo") == before.at("canRedo"));
+	// A learned message that can't be saved leaves the control and the learn request as they were.
+	run(client, "controllerSurface.learn", {{"surface", "Acme/ReadOnly"}, {"control", "Knob"}});
+	const Result learned = client.call("controllerSurface.remoteInput",
+		{{"surface", "Acme/ReadOnly"}, {"events", Json::array({message(0xB0, 2, 33, 10)})}});
+	CHECK(!learned.ok());
+	after = run(client, "controllerSurface.list").at("surfaces")[0];
+	CHECK(after.at("controls") == before.at("controls"));
+	CHECK(after.at("learn") == "Knob");
+}
+
+TEST_CASE("a surface written by the editor runs again as it was made", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Json before;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "controllerSurface.create", {{"vendor", "Acme"}, {"model", "Restart"}, {"creator", "Me"}});
+		Json knob = control("Knob", "knob", "cc", 7);
+		knob["x"] = 2.0;
+		knob["y"] = 3.0;
+		knob["width"] = 2.0;
+		knob["height"] = 1.0;
+		run(client, "controllerSurface.addControl", {{"surface", "Acme/Restart"}, {"control", knob}});
+		run(client, "controllerSurface.updateControl",
+			{{"surface", "Acme/Restart"}, {"control", "Knob"},
+				{"changes",
+					{{"message",
+						{{"status", "cc"}, {"channel", 5}, {"number", 12}, {"valueMode", "absolute"}, {"minimum", 10},
+							{"maximum", 100}}}}}});
+		Json keys = {{"name", "Keys"}, {"type", "keys"}, {"x", 4.0}, {"y", 0.0}, {"width", 6.0}, {"height", 1.0},
+			{"firstKey", 36}, {"lastKey", 60}};
+		run(client, "controllerSurface.addControl", {{"surface", "Acme/Restart"}, {"control", keys}});
+		run(client, "controllerSurface.map",
+			{{"surface", "Acme/Restart"}, {"control", "Knob"},
+				{"target", {{"type", "command"}, {"command", "transport.play"}}}});
+		before = run(client, "controllerSurface.list").at("surfaces")[0];
+	}
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const gnubase::scripting::ControllerScripts scripts(engine);
+		const Json list = scriptsRan(client);
+		REQUIRE(list.at("surfaces").size() == 1);
+		const Json& after = list.at("surfaces")[0];
+		CHECK(after.at("surface") == "Acme/Restart");
+		CHECK(after.at("creator") == "Me");
+		CHECK(after.at("editor") == true);
+		CHECK(after.at("controls") == before.at("controls"));
+		CHECK(after.at("pages") == before.at("pages"));
+		CHECK(after.at("page") == before.at("page"));
+		CHECK(after.at("controls")[0].at("message").at("channel") == 5);
+		CHECK(after.at("controls")[0].at("message").at("maximum") == 100);
+		CHECK(after.at("controls")[0].at("x") == 2.0);
+		CHECK(after.at("pages")[0].at("mappings").at("Knob").at("target").at("command") == "transport.play");
+	}
 }

@@ -78,6 +78,8 @@ time, or at the range's start, rounded to a frame.
 - `copyMedia` (Copy Media) copies the media files the OMF file refers to into `mediaFolder` (the Media Destination
   Path), by default the folder "<file's name> Media" next to the OMF file (Subfolder Next to Exported File), each once
   and under a free name, and refers to the copies. Media it embeds aren't copied. A failed export removes the copies.
+  The media files it refers to where they are, without `copyMedia`, stay with the file: they are no new files then, so
+  closing the project without saving doesn't delete them ([project-files.md](project-files.md), #3318).
 - `fades` (Use Fade Curves, on by default) writes each event's fade in and fade out into the source clip that plays
   its start or its end (OMFI:SCLP:FadeInLength and FadeInType, and the same for the fade out), in project samples.
   OMF knows fades of the amplitude, which linear, S-curve and exponential fades come closest to, and of the power, which

@@ -5,6 +5,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/settings/store.h"
+#include "platform/files.h"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@ namespace gnubase::engine::midi
 	{
 		constexpr size_t g_maxControls = 256;
 		constexpr size_t g_maxPages = 64;
+		constexpr size_t g_maxUndo = 100;
 		constexpr int g_maxData7 = 127;
 		constexpr int g_maxData14 = 16383;
 		// A control that is this close to its parameter, as a share of its way, has reached it (Pickup, Scaled).
@@ -100,21 +102,43 @@ namespace gnubase::engine::midi
 			return {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
 		}
 
+		Json lengthSchema()
+		{
+			return {{"type", "number"}, {"minimum", 0}, {"maximum", 1000}};
+		}
+
+		Json messageSchema()
+		{
+			return objectSchema({{"status", {{"type", "string"}, {"enum", g_statusNames}}},
+									{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+									{"number", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}},
+									{"valueMode", {{"type", "string"}, {"enum", g_valueModeNames}}},
+									{"minimum", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}},
+									{"maximum", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}}},
+				{"status"});
+		}
+
 		Json controlSchema()
 		{
-			const Json length = {{"type", "number"}, {"minimum", 0}, {"maximum", 1000}};
-			return objectSchema(
-				{{"name", nameSchema()}, {"type", {{"type", "string"}, {"enum", g_controlTypes}}}, {"x", length},
-					{"y", length}, {"width", length}, {"height", length}, {"transmit", {{"type", "boolean"}}},
-					{"message",
-						objectSchema({{"status", {{"type", "string"}, {"enum", g_statusNames}}},
-										 {"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
-										 {"number", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}},
-										 {"valueMode", {{"type", "string"}, {"enum", g_valueModeNames}}},
-										 {"minimum", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}},
-										 {"maximum", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}}},
-							{"status"})}},
+			return objectSchema({{"name", nameSchema()}, {"type", {{"type", "string"}, {"enum", g_controlTypes}}},
+									{"x", lengthSchema()}, {"y", lengthSchema()}, {"width", lengthSchema()},
+									{"height", lengthSchema()}, {"transmit", {{"type", "boolean"}}},
+									{"shape", {{"type", "string"}, {"enum", {"rectangular", "circular"}}}},
+									{"firstKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData7}}},
+									{"lastKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData7}}},
+									{"message", messageSchema()}},
 				{"name", "type"});
+		}
+
+		// What controllerSurface.updateControl changes on a control.
+		Json controlChangeSchema()
+		{
+			return objectSchema({{"x", lengthSchema()}, {"y", lengthSchema()}, {"width", lengthSchema()},
+				{"height", lengthSchema()}, {"transmit", {{"type", "boolean"}}},
+				{"shape", {{"type", "string"}, {"enum", {"rectangular", "circular"}}}},
+				{"firstKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData7}}},
+				{"lastKey", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData7}}},
+				{"message", messageSchema()}});
 		}
 
 		Json targetSchema()
@@ -152,7 +176,7 @@ namespace gnubase::engine::midi
 		Json definitionSchema()
 		{
 			return objectSchema({{"vendor", nameSchema()}, {"model", nameSchema()}, {"creator", {{"type", "string"}}},
-									{"script", {{"type", "string"}}},
+									{"script", {{"type", "string"}}}, {"editor", {{"type", "boolean"}}},
 									{"detect", objectSchema({{"input", nameSchema()}, {"output", nameSchema()}})},
 									{"controls",
 										{{"type", "array"}, {"maxItems", g_maxControls}, {"uniqueBy", "name"},
@@ -200,6 +224,7 @@ namespace gnubase::engine::midi
 		struct Control
 		{
 			std::string name;
+			std::string type;
 			std::optional<MidiValue> message; // none for one that is only drawn, such as a blind panel
 			bool momentary = false;           // a button or pad: any value above the minimum is a press
 			bool transmit = true;
@@ -232,6 +257,15 @@ namespace gnubase::engine::midi
 			int dataLsb = 0;
 		};
 
+		// A control that the surface editor's MIDI Learn waits to set from the next message; create adds the control
+		// when the message comes.
+		struct LearnRequest
+		{
+			std::string control;
+			bool create = false;
+			Json controlJson;
+		};
+
 		struct Surface
 		{
 			std::string id; // vendor/model
@@ -243,11 +277,15 @@ namespace gnubase::engine::midi
 			std::string output;
 			bool connected = false; // the input is there
 			bool enabled = true;
-			bool stale = false; // defined before the scripts began to run again
+			bool stale = false;          // defined before the scripts began to run again
+			bool editedSinceRun = false; // the surface editor changed it while the scripts run
 			std::map<std::string, State> states;
 			std::array<ParameterNumber, 16> numbers{};
 			std::map<std::string, int> sent; // the value that each control of the device shows, as far as known
 			Json touched;                    // the last control that moved, null for none
+			std::optional<LearnRequest> learn;
+			std::vector<Json> undo; // the surface editor's definitions before the edits
+			std::vector<Json> redo;
 
 			std::string script() const { return definition.at("script").get<std::string>(); }
 		};
@@ -325,8 +363,10 @@ namespace gnubase::engine::midi
 		Json completeMapping(const Surface& surface, const std::string& control, Json mapping)
 		{
 			const Control* const mapped = findControl(surface, control);
-			require(mapped != nullptr, surface.id + " has no control " + control);
-			require(mapped->message.has_value(), control + " has no MIDI message, so it can't be mapped");
+			if (mapped == nullptr)
+				throw CommandError(surface.id + " has no control " + control);
+			if (!mapped->message.has_value())
+				throw CommandError(control + " has no MIDI message, so it can't be mapped");
 			const Json defaults = {{"mode", "jump"}, {"minimum", 0.0}, {"maximum", 1.0}};
 			for (const auto& [key, value] : defaults.items())
 				if (!mapping.contains(key))
@@ -346,9 +386,16 @@ namespace gnubase::engine::midi
 		{
 			Control control;
 			control.name = json.at("name").get<std::string>();
-			const Json& type = json.at("type");
+			control.type = json.at("type").get<std::string>();
+			const std::string& type = control.type;
 			control.momentary = type == "button" || type == "pad";
 			control.transmit = json.at("transmit").get<bool>();
+			const std::string shape = json.at("shape").get<std::string>();
+			require(shape == "rectangular" || shape == "circular",
+				control.name + "'s shape must be rectangular or circular");
+			if (type == "keys")
+				require(json.at("firstKey").get<int>() <= json.at("lastKey").get<int>(),
+					control.name + "'s first key must be at or below its last key");
 			const auto message = json.find("message");
 			if (message == json.end())
 				return control;
@@ -381,12 +428,20 @@ namespace gnubase::engine::midi
 			for (const char* key : {"creator", "script"})
 				if (!definition.contains(key))
 					definition[key] = "";
+			if (!definition.contains("editor"))
+				definition["editor"] = false;
 			if (!definition.contains("detect"))
 				definition["detect"] = Json::object();
 			for (Json& control : definition.at("controls"))
 			{
 				if (!control.contains("transmit"))
 					control["transmit"] = true;
+				if (!control.contains("shape"))
+					control["shape"] = "rectangular";
+				if (!control.contains("firstKey"))
+					control["firstKey"] = 0;
+				if (!control.contains("lastKey"))
+					control["lastKey"] = g_maxData7;
 				if (const auto message = control.find("message"); message != control.end())
 				{
 					const auto status = enumOf<Status>(g_statusNames, message->at("status").get<std::string>());
@@ -504,7 +559,10 @@ namespace gnubase::engine::midi
 			Json state = {{"surface", surface.id}, {"enabled", surface.enabled}, {"input", setup.at("input")},
 				{"output", setup.at("output")}, {"inputPort", surface.input}, {"outputPort", surface.output},
 				{"connected", surface.connected}, {"pages", std::move(pages)},
-				{"page", surface.pages.at(surface.page).name}, {"touched", surface.touched}};
+				{"page", surface.pages.at(surface.page).name}, {"touched", surface.touched},
+				{"editor", surface.definition.value("editor", false)}, {"canUndo", !surface.undo.empty()},
+				{"canRedo", !surface.redo.empty()},
+				{"learn", surface.learn ? Json(surface.learn->control) : Json(nullptr)}};
 			for (const char* key : {"vendor", "model", "creator", "script", "detect", "controls"})
 				state[key] = surface.definition.at(key);
 			return state;
@@ -544,8 +602,11 @@ namespace gnubase::engine::midi
 			properties["touched"] = {{"type", {"object", "null"}},
 				{"properties", {{"control", {{"type", "string"}}}, {"value", {{"type", {"number", "null"}}}}}},
 				{"required", {"control", "value"}}};
-			schema["required"] = {"surface", "vendor", "model", "creator", "script", "detect", "controls", "pages",
-				"page", "enabled", "input", "output", "inputPort", "outputPort", "connected", "touched"};
+			properties["canUndo"] = properties["canRedo"] = {{"type", "boolean"}};
+			properties["learn"] = {{"type", {"string", "null"}}};
+			schema["required"] = {"surface", "vendor", "model", "creator", "script", "editor", "detect", "controls",
+				"pages", "page", "enabled", "input", "output", "inputPort", "outputPort", "connected", "touched",
+				"canUndo", "canRedo", "learn"};
 			return schema;
 		}
 
@@ -597,6 +658,192 @@ namespace gnubase::engine::midi
 			require(std::none_of(surface.pages.begin(), surface.pages.end(),
 						[&name](const Page& page) { return page.name == name; }),
 				surface.id + " has a mapping page " + name + " already");
+		}
+
+		void requirePlainName(const char* what, const std::string& text, bool allowEmpty)
+		{
+			if (text.empty())
+			{
+				require(allowEmpty, std::string(what) + " is needed");
+				return;
+			}
+			require(text.size() <= 100, std::string(what) + " is too long");
+			require(text.front() != ' ' && text.back() != ' ', std::string(what) + " can't start or end with a space");
+			for (const unsigned char c : text)
+				if (c < 0x80)
+				{
+					const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+						c == ' ' || c == '-' || c == '_';
+					require(plain, std::string("special characters aren't allowed in ") + what);
+				}
+		}
+
+		std::string luaString(const std::string& text)
+		{
+			std::string out = "\"";
+			for (const char c : text)
+			{
+				switch (c)
+				{
+				case '\\':
+					out += "\\\\";
+					break;
+				case '"':
+					out += "\\\"";
+					break;
+				case '\n':
+					out += "\\n";
+					break;
+				case '\r':
+					out += "\\r";
+					break;
+				case '\t':
+					out += "\\t";
+					break;
+				default:
+					out += c;
+					break;
+				}
+			}
+			return out + "\"";
+		}
+
+		std::string luaValue(const Json& value)
+		{
+			if (value.is_null())
+				return "nil";
+			if (value.is_boolean())
+				return value.get<bool>() ? "true" : "false";
+			if (value.is_number())
+				return value.dump();
+			if (value.is_string())
+				return luaString(value.get<std::string>());
+			std::string out = "{";
+			bool first = true;
+			if (value.is_array())
+				for (const Json& item : value)
+				{
+					if (!first)
+						out += ", ";
+					first = false;
+					out += luaValue(item);
+				}
+			else if (value.is_object())
+				for (const auto& [key, item] : value.items())
+				{
+					if (!first)
+						out += ", ";
+					first = false;
+					out += "[" + luaString(key) + "] = " + luaValue(item);
+				}
+			return out + "}";
+		}
+
+		std::filesystem::path scriptPath(const Surfaces& all, const std::string& script)
+		{
+			require(!all.folder.empty(), "controller scripts need a settings folder");
+			return std::filesystem::u8path(all.folder) / (script + ".lua");
+		}
+
+		// Writes the surface of the surface editor as the script that defines it when the app starts or runs the
+		// scripts again (reference manual pp. 1020-1021).
+		void writeEditorScript(const Surfaces& all, const Surface& surface)
+		{
+			const std::string script = surface.script();
+			if (script.empty())
+				return;
+			const Json& definition = surface.definition;
+			Json body = {{"vendor", definition.at("vendor")}, {"model", definition.at("model")},
+				{"creator", definition.at("creator")}, {"editor", definition.value("editor", false)}};
+			if (const auto detect = definition.find("detect"); detect != definition.end() && !detect->empty())
+				body["detect"] = *detect;
+			body["controls"] = definition.at("controls");
+			Json pages = definition.at("pages");
+			for (Json& page : pages)
+				if (const auto mappings = page.find("mappings"); mappings != page.end() && mappings->is_object())
+					for (Json& mapping : *mappings)
+						if (mapping.is_object())
+							mapping.erase("user");
+			body["pages"] = pages;
+			try
+			{
+				files::writeAtomically(scriptPath(all, script),
+					"-- Controller surface of the MIDI Controller Surface Editor.\nlocal surface = " + luaValue(body) +
+						"\ngnubase.controllerSurface.define(surface)\n");
+			}
+			catch (const std::exception& error)
+			{
+				throw CommandError("can't save the controller script " + script + ": " + error.what());
+			}
+		}
+
+		void requireEditable(const Surface& surface)
+		{
+			require(surface.definition.value("editor", false), surface.id + " was not made by the surface editor");
+		}
+
+		void rememberUndo(Surface& surface)
+		{
+			surface.undo.push_back(surface.definition);
+			if (surface.undo.size() > g_maxUndo)
+				surface.undo.erase(surface.undo.begin());
+			surface.redo.clear();
+		}
+
+		// Gives a surface an edited definition, keeping its ports and its active mapping page, and saves its script
+		// first, so that a write that fails changes nothing. rememberUndo keeps the definition before the edit for
+		// undo.
+		void setDefinition(Surfaces& all, Surface& surface, const Json& candidate, bool keepUndo)
+		{
+			Surface next = readDefinition(candidate);
+			writeEditorScript(all, next);
+			if (keepUndo)
+				rememberUndo(surface);
+			surface.definition = std::move(next.definition);
+			surface.controls = std::move(next.controls);
+			updatePages(surface, setupOf(all, surface.id));
+			surface.states.clear();
+			surface.sent.clear();
+			surface.learn.reset();
+			surface.editedSinceRun = true;
+		}
+
+		// Keeps the scripts list in step with a script that the editor creates or deletes without running the scripts.
+		void listScript(Surfaces& all, const std::string& name, const std::filesystem::path& file)
+		{
+			if (!all.scripts.is_array())
+				all.scripts = Json::array();
+			for (Json& each : all.scripts)
+				if (each.value("name", std::string()) == name)
+				{
+					each = {{"name", name}, {"file", file.u8string()}, {"error", ""}, {"output", ""}};
+					return;
+				}
+			all.scripts.push_back({{"name", name}, {"file", file.u8string()}, {"error", ""}, {"output", ""}});
+		}
+
+		void unlistScript(Surfaces& all, const std::string& name)
+		{
+			if (!all.scripts.is_array())
+				return;
+			all.scripts.erase(std::remove_if(all.scripts.begin(), all.scripts.end(),
+								  [&name](const Json& each) { return each.value("name", std::string()) == name; }),
+				all.scripts.end());
+		}
+
+		void eraseSetup(Surfaces& all, const std::string& id)
+		{
+			const Json& saved = all.store.value("controllerSurface.surfaces");
+			if (!saved.is_object() || !saved.contains(id))
+				return;
+			all.store.modify("controllerSurface.surfaces",
+				[&id](const Json& current)
+				{
+					Json next = current;
+					if (next.is_object())
+						next.erase(id);
+					return next;
+				});
 		}
 
 		void showPage(Surface& surface, size_t page, CommandContext& context)
@@ -714,6 +961,74 @@ namespace gnubase::engine::midi
 			if (mode == ValueMode::BinaryOffset)
 				return value - 64;
 			return value >= 64 ? value - 64 : -value;
+		}
+
+		// The message that a control learns from an input message, or null for one that no control learns.
+		Json learnedMessage(const InputMessage& event)
+		{
+			std::string status;
+			int number = 0;
+			if (event.status == 0x90 && event.data2 > 0)
+			{
+				status = "note";
+				number = event.data1;
+			}
+			else if (event.status == 0xB0 && event.data1 != 98 && event.data1 != 99 && event.data1 != 100 &&
+				event.data1 != 101)
+			{
+				status = "cc";
+				number = event.data1;
+			}
+			else if (event.status == 0xA0)
+			{
+				status = "polyPressure";
+				number = event.data1;
+			}
+			else if (event.status == 0xD0)
+			{
+				status = "channelPressure";
+			}
+			else if (event.status == 0xE0)
+			{
+				status = "pitchBend";
+			}
+			else
+			{
+				return nullptr;
+			}
+			return {{"status", status}, {"channel", event.channel}, {"number", number}, {"valueMode", "absolute"},
+				{"minimum", 0}, {"maximum", status == "pitchBend" ? g_maxData14 : g_maxData7}};
+		}
+
+		// A message for the control that the surface editor waits to learn; true when it took it.
+		bool learnMessage(CommandContext& context, Surfaces& all, Surface& surface, const InputMessage& event)
+		{
+			if (!surface.learn)
+				return false;
+			const Json message = learnedMessage(event);
+			if (message.is_null())
+				return false;
+			const LearnRequest request = *surface.learn;
+			Json candidate = surface.definition;
+			Json* target = nullptr;
+			for (Json& control : candidate.at("controls"))
+				if (control.at("name") == request.control)
+					target = &control;
+			if (target == nullptr)
+			{
+				if (!request.create)
+				{
+					surface.learn.reset();
+					context.emit("controllerSurface.changed", {{"surface", surface.id}});
+					return true;
+				}
+				candidate.at("controls").push_back(request.controlJson);
+				target = &candidate.at("controls").back();
+			}
+			(*target)["message"] = message;
+			setDefinition(all, surface, candidate, true);
+			context.emit("controllerSurface.changed", {{"surface", surface.id}});
+			return true;
 		}
 
 		// Lets the messages of one call of controllerSurface.remoteInput act.
@@ -1020,17 +1335,22 @@ namespace gnubase::engine::midi
 				"the user chose, keys backend/in/id and backend/out/id, empty for none, or null to detect them by "
 				"the script's detect), inputPort and outputPort (the ports it has now), connected (its input is "
 				"there), pages (the mapping pages: factory for the script's, mappings by control, each with user for "
-				"the user's), page (the active one) and touched, the control that moved last with its value from 0 to "
-				"1 (null for an endless encoder), or null.",
+				"the user's), page (the active one), touched, the control that moved last with its value from 0 to 1 "
+				"(null for an endless encoder), or null, editor (whether the surface editor made it), canUndo and "
+				"canRedo (whether its edits can be undone or redone) and learn (the control that waits for a MIDI "
+				"message, or null).",
 				objectSchema(Json::object()), listResult, true},
 			[all](CommandContext&) { return listOf(*all); });
 		engine.registerCommand(
 			{"controllerSurface.define", 1,
 				"Defines a controller surface, as the scripts in the controllers folder do, or replaces its definition "
 				"(reference manual pp. 1029-1032). vendor and model name it, detect has parts of its MIDI ports' "
-				"names. A control has a name, a type (knob, fader, button, pad, pitchbend, modulation, encoder, lamp, "
-				"keys or panel), its place on the surface (x, y, width, height, in any unit), transmit (whether the "
-				"device gets the control's value back; true when left out) and a message: status (note, cc, cc14, a "
+				"names. editor marks a surface that the MIDI Controller Surface Editor made, whose controls and pages "
+				"that editor can change. A control has a name, a type (knob, fader, button, pad, pitchbend, "
+				"modulation, encoder, lamp, keys or panel), its place on the surface (x, y, width, height, in any "
+				"unit), transmit (whether the device gets the control's value back; true when left out), shape "
+				"(rectangular or circular) and, for keys, firstKey and lastKey (its key range), and a message: status "
+				"(note, cc, cc14, a "
 				"controller 0 to 31 with its low byte 32 above it, nrpn, pitchBend, channelPressure or polyPressure), "
 				"channel (0 to 15), number, valueMode (absolute, or what a cc of an endless encoder sends: "
 				"relativeSignedBit, where 65 to 127 increase and 1 to 63 decrease, relativeBinaryOffset, where 65 to "
@@ -1047,12 +1367,28 @@ namespace gnubase::engine::midi
 					[&surface](const auto& each) { return each->id == surface->id; });
 				if (known != all->surfaces.end())
 				{
-					const Surface& old = **known;
+					Surface& old = **known;
 					require(old.stale || old.script() == surface->script(),
 						surface->id + " is already defined" +
 							(old.script().empty() ? std::string() : " by " + old.script()));
+					// An edit that came after the scripts read this one's script stays; the script is newer only
+					// where the surface wasn't edited since they began to run.
+					if (old.definition.value("editor", false) && all->running && old.editedSinceRun)
+					{
+						old.stale = false;
+						connectPorts(*all, context);
+						context.emit("controllerSurface.changed", {{"surface", old.id}});
+						return stateOf(old, setupOf(*all, old.id));
+					}
+					const bool same = old.definition == surface->definition;
 					surface->pages = old.pages; // for updatePages to keep the active one
 					surface->page = old.page;
+					if (same)
+					{
+						surface->undo = old.undo;
+						surface->redo = old.redo;
+						surface->learn = old.learn;
+					}
 				}
 				else
 				{
@@ -1068,6 +1404,374 @@ namespace gnubase::engine::midi
 				connectPorts(*all, context);
 				context.emit("controllerSurface.changed", {{"surface", surface->id}});
 				return stateOf(*surface, setup);
+			});
+		engine.registerCommand(
+			{"controllerSurface.create", 1,
+				"Adds a controller surface that the MIDI Controller Surface Editor made (reference manual pp. 1020, "
+				"1024-1026): a script in the controllers folder, which defines it and runs again when GNUbase starts, "
+				"with vendor, model and creator, and the MIDI ports input and output the user picked. Special "
+				"characters aren't allowed in them. The surface has no controls yet, and the scripts list names its "
+				"script. Emits controllerSurface.changed and returns the surface.",
+				objectSchema({{"vendor", nameSchema()}, {"model", nameSchema()},
+								 {"creator", {{"type", "string"}, {"maxLength", 100}}}, {"input", portSchema()},
+								 {"output", portSchema()}},
+					{"vendor", "model"}),
+				surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string vendor = parameters.at("vendor").get<std::string>();
+				const std::string model = parameters.at("model").get<std::string>();
+				const std::string creator = parameters.value("creator", std::string());
+				requirePlainName("vendor", vendor, false);
+				requirePlainName("model", model, false);
+				requirePlainName("creator", creator, true);
+				const std::string id = vendor + "/" + model;
+				require(std::none_of(all->surfaces.begin(), all->surfaces.end(),
+							[&id](const auto& surface) { return surface->id == id; }),
+					id + " is already defined");
+				const std::string script = vendor + " " + model;
+				const std::filesystem::path file = scriptPath(*all, script);
+				require(!std::filesystem::exists(file), "a controller script named " + script + " already exists");
+				std::error_code error;
+				std::filesystem::create_directories(std::filesystem::u8path(all->folder), error);
+				const Json definition = {{"vendor", vendor}, {"model", model}, {"creator", creator}, {"script", script},
+					{"editor", true}, {"controls", Json::array()},
+					{"pages", Json::array({{{"name", "Page 1"}, {"mappings", Json::object()}}})}};
+				Surface surface = readDefinition(definition);
+				Json setup = setupOf(*all, id);
+				for (const char* key : {"input", "output"})
+					if (parameters.contains(key))
+						setup[key] = parameters.at(key);
+				saveSetup(*all, id, setup);
+				updatePages(surface, setup);
+				writeEditorScript(*all, surface);
+				auto created = std::make_shared<Surface>(std::move(surface));
+				created->editedSinceRun = all->running;
+				all->surfaces.push_back(created);
+				listScript(*all, script, file);
+				connectPorts(*all, context);
+				context.emit("controllerSurface.changed", {{"surface", id}});
+				return stateOf(*created, setup);
+			});
+		engine.registerCommand(
+			{"controllerSurface.addControl", 1,
+				"Adds controls to a controller surface that the MIDI Controller Surface Editor made (reference manual "
+				"pp. 1027-1032): control is one, or controls several in one undo step. Each has a name, type, place "
+				"(x, "
+				"y, width, height), transmit, shape (rectangular or circular), first and last key for piano keys, and "
+				"message as controllerSurface.define takes them. The surface's script is written again. Emits "
+				"controllerSurface.changed and returns the surface.",
+				objectSchema(
+					{{"surface", surfaceName}, {"control", controlSchema()},
+						{"controls", {{"type", "array"}, {"maxItems", g_maxControls}, {"items", controlSchema()}}}},
+					{"surface"}),
+				surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Surface& surface = findSurface(*all, parameters.at("surface").get<std::string>());
+				requireEditable(surface);
+				require(parameters.contains("control") != parameters.contains("controls"),
+					"addControl takes a control or a list of controls");
+				std::vector<Json> controls;
+				if (parameters.contains("controls"))
+				{
+					for (const Json& each : parameters.at("controls"))
+						controls.push_back(each);
+				}
+				else
+				{
+					controls.push_back(parameters.at("control"));
+				}
+				require(!controls.empty(), "at least one control is needed");
+				Json candidate = surface.definition;
+				for (const Json& control : controls)
+				{
+					const auto name = control.at("name").get<std::string>();
+					const bool taken = std::any_of(surface.controls.begin(), surface.controls.end(),
+						[&name](const Control& each) { return each.name == name; });
+					const bool inList = std::any_of(candidate.at("controls").begin(), candidate.at("controls").end(),
+						[&name](const Json& each) { return each.value("name", std::string()) == name; });
+					require(!taken && !inList, surface.id + " has a control " + name + " already");
+					require(candidate.at("controls").size() < g_maxControls,
+						"at most " + std::to_string(g_maxControls) + " controls");
+					candidate.at("controls").push_back(control);
+				}
+				setDefinition(*all, surface, candidate, true);
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.updateControl", 1,
+				"Changes a control of a controller surface that the MIDI Controller Surface Editor made (reference "
+				"manual pp. 1027-1032): changes has any of x, y, width, height, transmit, shape, firstKey, lastKey or "
+				"message, as controllerSurface.define takes them. The surface's script is written again. Emits "
+				"controllerSurface.changed and returns the surface.",
+				objectSchema({{"surface", surfaceName}, {"control", surfaceName}, {"changes", controlChangeSchema()}},
+					{"surface", "control", "changes"}),
+				surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Surface& surface = findSurface(*all, parameters.at("surface").get<std::string>());
+				requireEditable(surface);
+				const auto name = parameters.at("control").get<std::string>();
+				Json candidate = surface.definition;
+				Json* target = nullptr;
+				for (Json& control : candidate.at("controls"))
+					if (control.at("name") == name)
+						target = &control;
+				require(target != nullptr, surface.id + " has no control " + name);
+				for (const auto& [key, value] : parameters.at("changes").items())
+					(*target)[key] = value;
+				setDefinition(*all, surface, candidate, true);
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.removeControl", 1,
+				"Removes a control from a controller surface that the MIDI Controller Surface Editor made (reference "
+				"manual p. 1028). The user's mappings of it wait for it to come back. The surface's script is written "
+				"again. Emits controllerSurface.changed and returns the surface.",
+				objectSchema({{"surface", surfaceName}, {"control", surfaceName}}, {"surface", "control"}),
+				surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Surface& surface = findSurface(*all, parameters.at("surface").get<std::string>());
+				requireEditable(surface);
+				const auto name = parameters.at("control").get<std::string>();
+				Json candidate = surface.definition;
+				Json& controls = candidate.at("controls");
+				const auto found = std::find_if(controls.begin(), controls.end(),
+					[&name](const Json& control) { return control.at("name") == name; });
+				require(found != controls.end(), surface.id + " has no control " + name);
+				controls.erase(found);
+				for (Json& page : candidate.at("pages"))
+					if (const auto mappings = page.find("mappings"); mappings != page.end() && mappings->is_object())
+						mappings->erase(name);
+				setDefinition(*all, surface, candidate, true);
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.undo", 1,
+				"Undoes the last edit of a controller surface that the MIDI Controller Surface Editor made (reference "
+				"manual p. 1026). Its script is written again. Emits controllerSurface.changed and returns the "
+				"surface.",
+				objectSchema({{"surface", surfaceName}}, {"surface"}), surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
+				requireEditable(surface);
+				require(!surface.undo.empty(), "nothing to undo on " + surface.id);
+				const Json previous = surface.undo.back();
+				const Json current = surface.definition;
+				setDefinition(*all, surface, previous, false);
+				surface.undo.pop_back();
+				surface.redo.push_back(current);
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.redo", 1,
+				"Redoes the edit of a controller surface that the MIDI Controller Surface Editor made that undo took "
+				"back (reference manual p. 1026). Its script is written again. Emits controllerSurface.changed and "
+				"returns the surface.",
+				objectSchema({{"surface", surfaceName}}, {"surface"}), surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				Surface& surface = findSurface(*all, context.parameters().at("surface").get<std::string>());
+				requireEditable(surface);
+				require(!surface.redo.empty(), "nothing to redo on " + surface.id);
+				const Json next = surface.redo.back();
+				const Json current = surface.definition;
+				setDefinition(*all, surface, next, false);
+				surface.redo.pop_back();
+				surface.undo.push_back(current);
+				if (surface.undo.size() > g_maxUndo)
+					surface.undo.erase(surface.undo.begin());
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.learn", 1,
+				"Waits for the next message on a controller surface's input to give to a control of a surface that the "
+				"MIDI Controller Surface Editor made (MIDI Learn, MIDI Monitor; reference manual pp. 1028, 1031): its "
+				"status, channel and number. control names an existing control, or with type, x, y, width and height "
+				"the control that the message adds. Without control, learning ends. The surface's script is written "
+				"again. Emits controllerSurface.changed and returns the surface.",
+				objectSchema({{"surface", surfaceName}, {"control", {{"type", {"string", "null"}}}},
+								 {"type", {{"type", "string"}, {"enum", g_controlTypes}}}, {"x", lengthSchema()},
+								 {"y", lengthSchema()}, {"width", lengthSchema()}, {"height", lengthSchema()}},
+					{"surface"}),
+				surfaceResult, false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Surface& surface = findSurface(*all, parameters.at("surface").get<std::string>());
+				requireEditable(surface);
+				const auto named = parameters.find("control");
+				if (named == parameters.end() || named->is_null())
+				{
+					surface.learn.reset();
+					context.emit("controllerSurface.changed", {{"surface", surface.id}});
+					return stateOf(surface, setupOf(*all, surface.id));
+				}
+				const auto name = named->get<std::string>();
+				require(!name.empty(), "a control's name is needed");
+				if (const Control* const existing = findControl(surface, name); existing != nullptr)
+				{
+					require(existing->type != "keys" && existing->type != "panel",
+						name + " is only drawn, so it has no message to learn");
+					surface.learn = LearnRequest{name, false, Json()};
+				}
+				else
+				{
+					require(parameters.contains("type"), name + " doesn't exist, so type is needed to add it");
+					const auto type = parameters.at("type").get<std::string>();
+					require(type != "keys" && type != "panel", name + " is only drawn, so it has no message to learn");
+					require(surface.definition.at("controls").size() < g_maxControls,
+						"at most " + std::to_string(g_maxControls) + " controls");
+					Json control = {{"name", name}, {"type", type}};
+					for (const char* key : {"x", "y", "width", "height"})
+						if (parameters.contains(key))
+							control[key] = parameters.at(key);
+					Json candidate = surface.definition;
+					candidate.at("controls").push_back(control);
+					readDefinition(candidate);
+					surface.learn = LearnRequest{name, true, std::move(control)};
+				}
+				context.emit("controllerSurface.changed", {{"surface", surface.id}});
+				return stateOf(surface, setupOf(*all, surface.id));
+			});
+		engine.registerCommand(
+			{"controllerSurface.remove", 1,
+				"Removes a controller surface that is disconnected (Remove Controller Surface, reference manual pp. "
+				"1032, 1043), with its saved settings; the script of a surface that the MIDI Controller Surface Editor "
+				"made goes too, and the scripts list no longer has it. Emits controllerSurface.changed.",
+				objectSchema({{"surface", surfaceName}}, {"surface"}), objectSchema(Json::object()), false},
+			[all](CommandContext& context)
+			{
+				const std::string named = context.parameters().at("surface").get<std::string>();
+				const Surface& surface = findSurface(*all, named);
+				require(!surface.connected, surface.id + " is connected, so it can't be removed");
+				const std::string id = surface.id;
+				const bool edited = surface.definition.value("editor", false);
+				const std::string script = surface.script();
+				eraseSetup(*all, id);
+				if (edited && !script.empty() && !all->folder.empty())
+				{
+					std::error_code error;
+					const std::filesystem::path file = scriptPath(*all, script);
+					if (std::filesystem::exists(file))
+						std::filesystem::remove(file, error);
+					if (error)
+						throw CommandError("can't remove the controller script " + script + ": " + error.message());
+				}
+				all->surfaces.erase(std::remove_if(all->surfaces.begin(), all->surfaces.end(),
+										[&id](const auto& each) { return each->id == id; }),
+					all->surfaces.end());
+				if (edited && !script.empty())
+					unlistScript(*all, script);
+				connectPorts(*all, context);
+				context.emit("controllerSurface.changed", {{"surface", id}});
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"controllerSurface.importScript", 1,
+				"Imports a controller script from a .lua file into the controllers folder (Import Script, reference "
+				"manual p. 1021), where the scripts run on controllerSurface.reload, which it announces. Returns the "
+				"script's name and file.",
+				objectSchema({{"path", {{"type", "string"}}}}, {"path"}),
+				objectSchema({{"script", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"script", "file"}),
+				false},
+			[all](CommandContext& context)
+			{
+				const auto path = context.parameters().at("path").get<std::string>();
+				const std::filesystem::path source = std::filesystem::u8path(path);
+				require(source.extension() == ".lua", "only .lua controller scripts can be imported");
+				const std::optional<std::string> contents = files::readFile(source);
+				require(contents.has_value(), "can't read the script file " + path);
+				const std::string name = source.stem().u8string();
+				require(!name.empty() && name.find_first_of("/\\") == std::string::npos &&
+						name.find("..") == std::string::npos,
+					"invalid controller script name " + name);
+				const std::filesystem::path target = scriptPath(*all, name);
+				require(!std::filesystem::exists(target), "a controller script named " + name + " already exists");
+				std::error_code error;
+				std::filesystem::create_directories(std::filesystem::u8path(all->folder), error);
+				try
+				{
+					files::writeAtomically(target, *contents);
+				}
+				catch (const std::exception& writeError)
+				{
+					throw CommandError("can't import the controller script " + name + ": " + writeError.what());
+				}
+				context.emit("controllerSurface.reload");
+				return Json{{"script", name}, {"file", target.u8string()}};
+			});
+		engine.registerCommand(
+			{"controllerSurface.exportScript", 1,
+				"Exports a controller script to a file (Export Script, reference manual p. 1045). Returns the path it "
+				"wrote.",
+				objectSchema({{"script", {{"type", "string"}}}, {"path", {{"type", "string"}}}}, {"script", "path"}),
+				objectSchema({{"path", {{"type", "string"}}}}, {"path"}), false},
+			[all](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto script = parameters.at("script").get<std::string>();
+				require(!script.empty() && script.find_first_of("/\\") == std::string::npos &&
+						script.find("..") == std::string::npos,
+					"invalid controller script name " + script);
+				const std::optional<std::string> contents = files::readFile(scriptPath(*all, script));
+				require(contents.has_value(), "no controller script " + script);
+				const auto path = parameters.at("path").get<std::string>();
+				require(!path.empty(), "a path to export to is needed");
+				const std::filesystem::path target = std::filesystem::u8path(path);
+				try
+				{
+					files::writeAtomically(target, *contents);
+				}
+				catch (const std::exception& error)
+				{
+					throw CommandError("can't export the controller script " + script + ": " + error.what());
+				}
+				return Json{{"path", target.u8string()}};
+			});
+		engine.registerCommand(
+			{"controllerSurface.deleteScript", 1,
+				"Deletes a controller script from the controllers folder (Delete Script, reference manual p. 1046), "
+				"removes its surfaces with their saved settings and the script from the scripts list, and announces "
+				"controllerSurface.changed.",
+				objectSchema({{"script", {{"type", "string"}}}}, {"script"}), objectSchema(Json::object()), false},
+			[all](CommandContext& context)
+			{
+				const auto script = context.parameters().at("script").get<std::string>();
+				require(!script.empty() && script.find_first_of("/\\") == std::string::npos &&
+						script.find("..") == std::string::npos,
+					"invalid controller script name " + script);
+				const std::filesystem::path file = scriptPath(*all, script);
+				require(std::filesystem::exists(file), "no controller script " + script);
+				std::error_code error;
+				std::filesystem::remove(file, error);
+				if (error)
+					throw CommandError("can't delete the controller script " + script + ": " + error.message());
+				all->surfaces.erase(std::remove_if(all->surfaces.begin(), all->surfaces.end(),
+										[&script, all](const auto& surface)
+										{
+											if (surface->script() != script)
+												return false;
+											eraseSetup(*all, surface->id);
+											return true;
+										}),
+					all->surfaces.end());
+				unlistScript(*all, script);
+				connectPorts(*all, context);
+				context.emit("controllerSurface.changed", {{"surface", nullptr}});
+				return Json::object();
 			});
 		engine.registerCommand(
 			{"controllerSurface.reload", 1,
@@ -1095,7 +1799,10 @@ namespace gnubase::engine::midi
 				if (all->running)
 				{
 					for (const auto& surface : all->surfaces)
+					{
 						surface->stale = !surface->script().empty();
+						surface->editedSinceRun = false;
+					}
 				}
 				else
 				{
@@ -1296,7 +2003,11 @@ namespace gnubase::engine::midi
 					for (const auto& surface : surfaces)
 						if (surface->enabled &&
 							(port != 0 ? port == chordPadPortHash(surface->input) : surface->id == named))
+						{
+							if (learnMessage(context, *all, *surface, message))
+								continue;
 							input.take(*surface, message);
+						}
 				}
 				input.finish();
 				return Json::object();

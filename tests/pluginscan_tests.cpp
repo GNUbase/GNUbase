@@ -771,6 +771,96 @@ TEST_CASE("plugins.scan finds, lists and saves a plugin whose name and vendor ar
 	CHECK(saved.at("features") == Json::array({"instrument", "fl\xEF\xBF\xBDgel"}));
 }
 
+TEST_CASE("plugins.scan applies what it finds when the settings can't be written (#3311)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	const std::string gain = scanPath(dir.path(), "gain.test");
+	// A file that hangs after it, so that the scan is still going when what the gain brought has been applied.
+	const std::string hang = scanPath(dir.path(), "hang.test");
+	Engine engine(audio::makeBackends(), settingsDir);
+	useTestHost(engine);
+	Client client(engine);
+	// A file in the place of the settings folder: nothing can be written any more, as on a full disk or while another
+	// GNUbase holds the settings' lock.
+	std::filesystem::remove_all(settingsDir);
+	writeFile(settingsDir, "no folder");
+
+	// The scan goes on: the plugin it finds is known and works in this run, and the file that fails is reported. The
+	// gain comes first, in a call of its own whose only failing write is the cache, so what it couldn't save stays
+	// with the scan until the scan's end reports it.
+	const Json started = run(client, "plugins.scan", Json{{"paths", Json::array({gain, hang})}, {"timeout", 2000}});
+	CHECK(started.at("started") == true);
+	std::optional<Json> reported;
+	bool applied = false; // the gain became known before the scan was done with all files
+	while (!reported)
+	{
+		const std::optional<Message> message = client.wait(test::g_waitTimeout);
+		INFO("plugins.scanned did not arrive");
+		REQUIRE(message.has_value());
+		const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+		if (event == nullptr)
+			continue;
+		if (event->name == "plugins.scanned")
+			reported = event->data;
+		else if (event->name == "plugins.changed")
+			for (const Json& id : event->data.value("added", Json::array()))
+				applied = applied || id == "test:gain";
+	}
+	REQUIRE(applied);
+	const Json scan = *reported;
+	REQUIRE(!findFile(scan, gain).is_null());
+	CHECK(findFile(scan, gain).at("plugins") == Json::array({"test:gain"}));
+	CHECK(scanBlocked(scan, hang));
+	const Json known = findPlugin(run(client, "plugins.get"), "test:gain");
+	REQUIRE(!known.is_null());
+	CHECK(known.at("path") == gain);
+	// What couldn't be saved is in the report, and the log: the cache that the file before the hanging one couldn't
+	// have saved when the scan was not done yet.
+	REQUIRE(scan.contains("warnings"));
+	const Json& warnings = scan.at("warnings");
+	CHECK(std::any_of(warnings.begin(), warnings.end(),
+		[](const Json& warning) { return warning.get<std::string>().find("the scan cache") != std::string::npos; }));
+	CHECK(run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value") == Json::array());
+
+	// Once the settings can be written again, the next scan saves what it finds.
+	std::filesystem::remove(settingsDir);
+	std::filesystem::create_directories(settingsDir);
+	const Json saved = scanAndWait(client, Json{{"paths", Json::array({gain})}, {"timeout", 30000}},
+		[&gain](const Json& data) { return !findFile(data, gain).is_null(); });
+	CHECK(!saved.contains("warnings"));
+	CHECK(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+}
+
+#ifdef __linux__
+TEST_CASE("a plugin file whose name isn't UTF-8 stays out of a scan of folders (#3311)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "plugins";
+	const std::string gain = copyGain(folder);
+	// Linux allows any bytes in a file name, and a plugin's file may have one that no UTF-8 text has.
+	const std::string name = std::string("b\xE4") + "d.clap";
+	writeFile(folder / name, "plugin");
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({folder.u8string()})));
+	}
+
+	Engine engine(audio::makeBackends(), settingsDir);
+	useTestHost(engine);
+	Client client(engine);
+	// The file that loads is found and saved: the odd name keeps neither the scan nor its results from being saved.
+	const Json scan = scanAndWait(
+		client, Json{{"timeout", 30000}}, [&gain](const Json& data) { return !findFile(data, gain).is_null(); });
+	CHECK(findFile(scan, gain).at("plugins") == Json::array({g_clapGain}));
+	CHECK(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+	CHECK(failedFiles(client).empty());
+}
+#endif
+
 TEST_CASE("plugins.scan works when GNUbase's folder has letters beyond ASCII", "[integration]")
 {
 	const test::TempDir dir;
