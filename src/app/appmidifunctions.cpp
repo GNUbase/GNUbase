@@ -638,6 +638,22 @@ namespace gnubase::app
 							{"commands", std::move(commands)}});
 			}});
 		m_keys.enableWhen("midi.convertToNoteExpression", hasTarget);
+		// MIDI > Note Expression > Trim Note Expression to Note Length and Remove Note Expression (p. 1314).
+		for (const auto& [id, engine, description] :
+			{std::tuple{"midi.trimNoteExpression", "noteExpression.trim",
+				 "Removes the selected notes' or parts' expression points that lie at or after their notes' ends, and "
+				 "after a release phase ends, where they don't play."},
+				std::tuple{"midi.removeNoteExpression", "noteExpression.remove",
+					"Removes all note expression data from the selected notes or parts."}})
+		{
+			m_keys.add({id, description, [this, targetOf, engine](ui::Window& window, Rml::Element* zone)
+				{
+					const auto [target, parameters] = targetOf(window, zone, true);
+					if (!target.parts.empty())
+						m_binding.send(engine, parameters);
+				}});
+			m_keys.enableWhen(id, hasTarget);
+		}
 
 		// The key editor's keys for its selected notes (#679, reference manual p. 1214), key commands of its focus
 		// zone that the Key Commands dialog binds to other keys: each acts on the editor whose zone the keys were

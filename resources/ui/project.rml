@@ -696,6 +696,8 @@
 		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
 			<menu>
 				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+				<menuitem command="midi.trimNoteExpression" data-i18n="menu.midi.trimNoteExpression">Trim Note Expression to Note Length</menuitem>
+				<menuitem command="midi.removeNoteExpression" data-i18n="menu.midi.removeNoteExpression">Remove Note Expression</menuitem>
 			</menu>
 		</menuitem>
 		<!-- docs/features/automation.md -->
