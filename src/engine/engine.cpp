@@ -945,6 +945,9 @@ namespace gnubase::engine
 						{{"slot", event.slot}, {"x", event.x}, {"y", event.y}, {"width", event.width},
 							{"height", event.height}});
 					break;
+				case plugins::SlotInstances::EditorEvent::Kind::Pressed:
+					context.emit("plugin.editorPressed", {{"slot", event.slot}});
+					break;
 				}
 			}
 			m_project->extensionEditors().announceClosed(context);

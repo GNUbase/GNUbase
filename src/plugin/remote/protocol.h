@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 15;
+	inline constexpr uint32_t g_protocolVersion = 16;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -137,9 +137,10 @@ namespace gnubase::plugin::remote
 		NoteNamesChanged = 15, // HostNoteNames::noteNamesChanged
 		Playback = 16,         // HostPlayback::playbackRequest; payload: PlaybackRequest
 		GuiFrameBounds = 17,   // HostGui::guiFrameMoved; detail: x (i32), extra: y (i32), payload: width, height
+		GuiFramePressed = 18,  // HostGui::guiFramePressed.
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiFrameBounds);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiFramePressed);
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.

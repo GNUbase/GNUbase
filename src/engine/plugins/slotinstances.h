@@ -290,8 +290,8 @@ namespace gnubase::engine::plugins
 		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
 
 		// An editor change the plugin asked its host for (HostGui) or that the engine found (removal, failure,
-		// replacement): resized, shown, hidden or closed, or a key it didn't handle. Width and height are set for
-		// Resized only, the key fields for Key only.
+		// replacement): resized, shown, hidden or closed, a key it didn't handle, where its frame is, or a press in
+		// it. Width and height are set for Resized only, the key fields for Key only.
 		struct EditorEvent
 		{
 			enum class Kind : uint8_t
@@ -302,6 +302,7 @@ namespace gnubase::engine::plugins
 				Closed,
 				Key,
 				Frame,
+				Pressed,
 			};
 
 			Kind kind = Kind::Closed;

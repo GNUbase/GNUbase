@@ -2468,8 +2468,9 @@ namespace gnubase::engine
 				"load began, with its own changes. For a hosted instrument slot, which has its channel's id "
 				"(#73), it replaces the channel's instrumentState and instrumentParameters instead. An optional preset "
 				"identity records the preset as the slot's current one for plugin.stepPreset (empty clears it). Emits "
-				"plugin.changed with the slot, or channel.changed with the channel for a hosted instrument, and "
-				"returns it. Engine-posted work only.",
+				"plugin.changed with the slot and effectPresetLoaded, or channel.changed with the channel for a hosted "
+				"instrument, and returns it: the hint tells the UI of an editor's header that the preset names another "
+				"one now. Engine-posted work only.",
 				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
 								 {"generation", {{"type", "integer"}, {"minimum", 0}}}, {"state", {{"type", "string"}}},
 								 {"before", {{"type", "string"}}}, {"parameters", arraySchema(pluginParameter)},
@@ -2534,7 +2535,7 @@ namespace gnubase::engine
 					if (m_slotPresets.adoptState)
 						m_slotPresets.adoptState(slot.id, slot.state);
 					described = describe(project, slot, m_slotStatus);
-					context.emit("plugin.changed", {{"slot", described}});
+					context.emit("plugin.changed", {{"slot", described}, {"effectPresetLoaded", true}});
 				}
 				if (parameters.contains("preset"))
 				{

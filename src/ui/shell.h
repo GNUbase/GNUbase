@@ -264,9 +264,10 @@ namespace gnubase::ui
 		// (ui/keycommands.h). Elements that use a key stop its propagation.
 		void onUnusedKey(std::function<void(Window&, const KeyPress&)> handler) { m_unusedKey = std::move(handler); }
 
-		// Runs handler with the window that input reaches: the window system's clicks, keys and wheel, and the input
-		// ui::Automation hands to a window, which input tells. For what a click into another window closes elsewhere,
-		// such as an open menu of a window that never has the keyboard focus (#69).
+		// Runs handler with the window that a mouse button went down in: the window system's presses, and the ones
+		// ui::Automation presses. Not a move, a key or the wheel, which a menu that is open elsewhere stays open
+		// through, as menus do. For what a click into another window closes elsewhere, such as an open menu of a
+		// window that never has the keyboard focus (#69).
 		void onInput(std::function<void(Window&)> handler) { m_input = std::move(handler); }
 		void input(Window& window);
 

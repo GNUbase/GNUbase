@@ -205,6 +205,7 @@ namespace gnubase::plugin::remote
 		bool dockEditor(Gui& gui, const EditorArea* area);
 		void reportFrameBounds();
 		void notifyFrameBounds(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept;
+		void notifyFramePressed() noexcept;
 		// EditorFrameListener
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
 		void frameResized(uint32_t width, uint32_t height) override;
@@ -215,6 +216,7 @@ namespace gnubase::plugin::remote
 		{
 			notifyFrameBounds(x, y, width, height);
 		}
+		void framePressed() override { notifyFramePressed(); }
 		std::vector<uint8_t> ask(Message question, const Writer& body) const; // empty without an answer
 		bool closeHostMenu(Reader& request, std::string& error);
 		void serveTimers();

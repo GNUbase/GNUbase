@@ -282,6 +282,13 @@ namespace gnubase::pluginhost
 			return message == WM_KEYDOWN || message == WM_KEYUP || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
 		}
 
+		// A mouse button that went down, which GNUbase's editor header closes its menus with (#69).
+		bool isPress(UINT message)
+		{
+			return message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN ||
+				message == WM_XBUTTONDOWN;
+		}
+
 		struct KeyState
 		{
 			std::map<uint32_t, uint32_t> held; // the keys GNUbase got, which are down: characters by scancode
@@ -564,16 +571,26 @@ namespace gnubase::pluginhost
 				return true;
 			}
 
-			// Before a key's message goes to a view of the editor: passes it to GNUbase if that view has no use for
-			// it. Returns whether the view must not get it then.
+			// Before a key's or a mouse button's message goes to a view of the editor: passes a key to GNUbase if
+			// that view has no use for it, and tells of the press, which closes the menu GNUbase's editor header has
+			// open (#69). Returns whether the view must not get the message then.
 			static bool pass(const MSG& message)
 			{
-				HWND root = isKey(message.message) ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
-				if (root == nullptr || root == message.hwnd || GetClassLongPtrW(root, GCW_ATOM) != g_frameAtom)
+				const bool key = isKey(message.message);
+				const bool press = isPress(message.message);
+				// A key that the frame itself gets is its own, which keySentOn passes on; a press on the frame is the
+				// user's too, and a click into the editor's view reaches it as one on the view below.
+				HWND root = key || press ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
+				if (root == nullptr || (key && root == message.hwnd) || GetClassLongPtrW(root, GCW_ATOM) != g_frameAtom)
 					return false;
 				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(root, GWLP_USERDATA));
 				if (frame == nullptr)
 					return false;
+				if (!key)
+				{
+					frame->m_listener.framePressed();
+					return false; // the editor gets its press
+				}
 				return passKey(frame->m_listener, frame->m_keyState, message, false);
 			}
 

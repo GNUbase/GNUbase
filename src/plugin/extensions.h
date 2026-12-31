@@ -609,6 +609,10 @@ namespace gnubase::plugin
 		// moved or resized it (docs/features/plugin-editor-windows.md). A host process reports it; only the engine's
 		// HostGui receives it, and a plugin doesn't ask for it.
 		virtual void guiFrameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) {}
+		// A mouse button went down in a window of the editor's frame or of its view, as a click into the editor is:
+		// GNUbase closes the menus its editor header has open, which a click outside them closes (#69). A host process
+		// reports it; only the engine's HostGui receives it, and a plugin doesn't ask for it.
+		virtual void guiFramePressed() {}
 
 	protected:
 		~HostGui() = default;

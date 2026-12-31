@@ -1069,7 +1069,9 @@ namespace
 		waitForTestPlugin(app, "test:gain");
 	}
 
-	// The open plugin editor header's window, or none.
+#ifdef _WIN32
+	// The open plugin editor header's window, or none. Only Windows has headers: only its frames tell where they
+	// are, and nothing else glues a window to one (#69).
 	std::optional<ui::WindowId> pluginEditorHeader(test::UiApp& app)
 	{
 		for (const ui::Window* window : app.shell().windows())
@@ -1098,11 +1100,45 @@ namespace
 		return found[0].value("text", std::string());
 	}
 
-#ifdef _WIN32
 	HWND hwndOf(ui::WindowId window)
 	{
 		return static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(ui::SdlWindowSystem::sdlWindow(window)),
 			SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+	}
+
+	// The frame window of the editor that a plugin host's process titled title has, or none.
+	HWND editorFrameWindow(test::UiApp& app, const std::wstring& title)
+	{
+		const Json status = app.call("pluginhost.get");
+		std::vector<DWORD> processes;
+		for (const Json& host : status.at("hosts"))
+			processes.push_back(host.at("process").get<DWORD>());
+		struct Search
+		{
+			const std::wstring& title;
+			const std::vector<DWORD>& processes;
+			HWND found = nullptr;
+		} search{title, processes};
+		EnumWindows(
+			[](HWND window, LPARAM data) -> BOOL
+			{
+				auto& wanted = *reinterpret_cast<Search*>(data);
+				wchar_t type[64] = {};
+				wchar_t shown[128] = {};
+				DWORD process = 0;
+				GetClassNameW(window, type, 64);
+				GetWindowTextW(window, shown, 128);
+				GetWindowThreadProcessId(window, &process);
+				if (std::wstring(type) == L"GNUbasePluginEditor" && std::wstring(shown) == wanted.title &&
+					std::find(wanted.processes.begin(), wanted.processes.end(), process) != wanted.processes.end())
+				{
+					wanted.found = window;
+					return FALSE;
+				}
+				return TRUE;
+			},
+			reinterpret_cast<LPARAM>(&search));
+		return search.found;
 	}
 
 	// Whether the window is in front of the other one, as Windows has the top-level windows.
@@ -2659,7 +2695,9 @@ TEST_CASE("the effect's side-chain controls and routing panel are translated in 
 }
 #endif
 
-#ifndef GNUBASE_NO_TEST_PLUGINS
+// The plugin editor's header shows on Windows only (#69): elsewhere no window of GNUbase's is glued to an editor's
+// frame, which only its host process has, so the header and the tests of it are Windows'.
+#if !defined(GNUBASE_NO_TEST_PLUGINS) && defined(_WIN32)
 namespace
 {
 	Json waitEditorOpen(test::UiApp& app, uint64_t slotId)
@@ -2723,38 +2761,8 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	CHECK(bounds.y + bounds.height == frame.at("y").get<int>());
 	CHECK(bounds.width == frame.at("width").get<int>());
 	CHECK(bounds.height == 32);
-#ifdef _WIN32
 	// A move of the editor's frame moves the header with it.
-	const Json pluginHosts = app.call("pluginhost.get");
-	std::vector<DWORD> hostProcesses;
-	for (const Json& host : pluginHosts.at("hosts"))
-		hostProcesses.push_back(host.at("process").get<DWORD>());
-	struct Search
-	{
-		const wchar_t* title;
-		const std::vector<DWORD>& processes;
-		HWND found = nullptr;
-	} search{L"GNUbase Test Gain", hostProcesses};
-	EnumWindows(
-		[](HWND window, LPARAM data) -> BOOL
-		{
-			auto& wanted = *reinterpret_cast<Search*>(data);
-			wchar_t type[64] = {};
-			wchar_t title[128] = {};
-			DWORD process = 0;
-			GetClassNameW(window, type, 64);
-			GetWindowTextW(window, title, 128);
-			GetWindowThreadProcessId(window, &process);
-			if (std::wstring(type) == L"GNUbasePluginEditor" && std::wstring(title) == wanted.title &&
-				std::find(wanted.processes.begin(), wanted.processes.end(), process) != wanted.processes.end())
-			{
-				wanted.found = window;
-				return FALSE;
-			}
-			return TRUE;
-		},
-		reinterpret_cast<LPARAM>(&search));
-	HWND frameWindow = search.found;
+	const HWND frameWindow = editorFrameWindow(app, L"GNUbase Test Gain");
 	REQUIRE(frameWindow != nullptr);
 	REQUIRE(SetWindowPos(frameWindow, nullptr, frame.at("x").get<int>() + 50, frame.at("y").get<int>() + 40, 0, 0,
 		SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
@@ -2780,7 +2788,6 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	REQUIRE(app.waitUntil([&] { return app.shell().windowSystem().frameLayer(header).putAway; }));
 	notifyMinimize(projectWindow, false);
 	REQUIRE(app.waitUntil([&] { return !app.shell().windowSystem().frameLayer(header).putAway; }));
-#endif
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
 	app.shell().step(std::chrono::milliseconds(0));
 
@@ -3097,5 +3104,163 @@ TEST_CASE("the plugin editor's header has no untranslated text in pseudo mode", 
 	auditHeaderWindow(app, std::nullopt, "#plugin-preset-save-dialog");
 	click(app, std::nullopt, "#plugin-preset-save-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#plugin-preset-save-dialog").empty(); }));
+}
+
+TEST_CASE("the plugin editor's header closes a menu with a press outside it, not with a move", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = requirePluginEditorHeader(app);
+	const std::string menu = "#plugin-header-functions-menu";
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, "#plugin-header-functions").size() == 1; }, std::chrono::seconds(30)));
+	const ui::Rect normal = app.shell().bounds(header);
+	const auto open = [&] { return elements(app, header, menu + ".open").size() == 1; };
+	const auto grown = [&] { return app.shell().bounds(header).height > normal.height; };
+
+	// A move over another window of GNUbase's leaves the menu open, as a move leaves a menu of the window's own open.
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil(open));
+	REQUIRE(app.waitUntil(grown));
+	const ui::Rect tall = app.shell().bounds(header);
+	app.ui().move(app.main().id(), {"#primary-time", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(open());
+	CHECK(app.shell().bounds(header) == tall);
+
+	// A press there closes it, as one outside a menu does, and the window gets its bounds back.
+	click(app, std::nullopt, "#primary-time");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, menu + ".open").empty(); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == normal; }));
+
+	// A click into the editor belongs to its host process, which reports the press: the menu closes too, where the
+	// grown window would stay over the editor otherwise (#69).
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil(open));
+	REQUIRE(app.waitUntil(grown));
+	const HWND frame = editorFrameWindow(app, L"GNUbase Test Gain");
+	REQUIRE(frame != nullptr);
+	REQUIRE(PostMessageW(frame, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20)));
+	REQUIRE(app.waitUntil([&] { return elements(app, header, menu + ".open").empty(); }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == normal; }));
+}
+
+TEST_CASE("the plugin editor's header grows for a menu and gets its own bounds back", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = requirePluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, "#plugin-header-functions").size() == 1; }, std::chrono::seconds(30)));
+	const ui::Rect normal = app.shell().bounds(header);
+	const auto open = [&](const std::string& menu) { return elements(app, header, menu + ".open").size() == 1; };
+
+	// A second menu that opens before the step gave the window its bounds back keeps the header's own, so that
+	// closing it leaves the header 32 dp high, not as tall as the menu before.
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return open("#plugin-header-functions-menu"); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header).height > normal.height; }));
+	click(app, header, "#plugin-header-presets");
+	REQUIRE(app.waitUntil([&] { return open("#plugin-header-preset-menu"); }));
+	app.ui().key(header, "Escape");
+	REQUIRE(app.waitUntil([&] { return !open("#plugin-header-preset-menu"); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == normal; }));
+
+	// Hide Plug-in Windows with a menu open closes the header's window, which forgets a menu's bounds: the next
+	// header follows the frame where it is now, not where the closed one was.
+	const HWND frame = editorFrameWindow(app, L"GNUbase Test Gain");
+	REQUIRE(frame != nullptr);
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return open("#plugin-header-functions-menu"); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header).height > normal.height; }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+	REQUIRE(SetWindowPos(frame, nullptr, normal.x + 60, normal.y + normal.height + 40, 0, 0,
+		SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId again = requirePluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const ui::Rect now = app.shell().bounds(again);
+			return now.x == normal.x + 60 && now.y + now.height == normal.y + normal.height + 40;
+		},
+		std::chrono::seconds(30)));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.shell().bounds(again).height == normal.height);
+}
+
+TEST_CASE("the plugin editor's header names the preset another client loads", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = requirePluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, "#plugin-header-preset").size() == 1; }, std::chrono::seconds(30)));
+	const auto named = [&](const std::string& preset)
+	{ return headerText(app, header, "#plugin-header-preset") == preset; };
+	REQUIRE(
+		app.waitUntil([&] { return named(app.appUi().strings().text("inserts.noPreset")); }, std::chrono::seconds(30)));
+
+	// The header's own jobs refresh the field, and so does a load that another client starts, as the preset browser
+	// that the field opens does: plugin.changed says that a preset loaded (#69).
+	app.call("plugin.loadPreset", {{"slot", slotId}, {"source", "plugin"}, {"name", "Loud"}});
+	REQUIRE(app.waitUntil([&] { return named("Loud"); }, std::chrono::seconds(30)));
+	app.call("plugin.loadPreset", {{"slot", slotId}, {"source", "plugin"}, {"name", "Unity"}});
+	REQUIRE(app.waitUntil([&] { return named("Unity"); }, std::chrono::seconds(30)));
 }
 #endif

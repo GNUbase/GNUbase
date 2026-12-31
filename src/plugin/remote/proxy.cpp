@@ -561,6 +561,10 @@ namespace gnubase::plugin::remote
 				m_frameHeight.store(height, std::memory_order_relaxed);
 			}
 		}
+		else if (notification == Notification::GuiFramePressed)
+		{
+			m_framePressed.store(true, std::memory_order_relaxed);
+		}
 		else if (notification == Notification::GuiKeyUnhandled)
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -809,6 +813,11 @@ namespace gnubase::plugin::remote
 			const uint32_t height = m_frameHeight.load(std::memory_order_relaxed);
 			if (m_hostGui != nullptr)
 				m_hostGui->guiFrameMoved(x, y, width, height);
+		}
+		if (has(Notification::GuiFramePressed))
+		{
+			if (m_framePressed.exchange(false, std::memory_order_acq_rel) && m_hostGui != nullptr)
+				m_hostGui->guiFramePressed();
 		}
 		if (has(Notification::GuiKeyUnhandled))
 		{

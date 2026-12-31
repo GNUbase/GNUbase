@@ -481,6 +481,9 @@
 							{"input", "channel", "level", "preFader", "enabled"}) then
 						sideChain(st)
 					end
+					-- A preset that a load set, which the hint says, also when another client loaded it, e.g. the
+					-- preset browser that the field opens: the field names the preset the slot has now.
+					if data.effectPresetLoaded then refreshPresets(st) end
 				elseif event.name == "plugin.presetsChanged" then
 					if data.plugin == st.plugin or data.slot == st.slot then refreshPresets(st) end
 				elseif event.name == "settings.changed" then

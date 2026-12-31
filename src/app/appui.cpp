@@ -1163,11 +1163,19 @@ namespace gnubase::app
 					m_shell.close(header.window);
 				header.window = 0;
 			}
+			// No menu of a closed window is open any more: the next one opens at the header's own bounds, not at the
+			// bounds a menu grew the last one to.
+			header.normal.reset();
+			header.bottom = 0.0F;
 			return;
 		}
 		const ui::Rect bounds = pluginEditorHeaderBounds(*header.frame);
 		if (header.window != 0 && m_shell.find(header.window) == nullptr)
-			header.window = 0; // the user closed it
+		{
+			header.window = 0; // the user closed it, and the menu that was open with it
+			header.normal.reset();
+			header.bottom = 0.0F;
+		}
 		if (header.window == 0)
 		{
 			ui::WindowSpec spec;
@@ -1247,19 +1255,22 @@ namespace gnubase::app
 		if (grown == bounds)
 			return;
 		header.bottom = bottom;
-		header.normal = bounds;
+		// The bounds without a menu, which a second menu that opens before the step's afterUpdate gave them back keeps:
+		// they are not the grown ones, which would leave the header that tall over the editor.
+		if (!header.normal)
+			header.normal = bounds;
 		m_shell.setBounds(header.window, grown, false);
 	}
 
-	// The header never has the keyboard focus, so a click into the editor or another window reaches no element of it,
-	// where it would close an open menu as a click outside the menu does (#69): the input of another window closes the
-	// menus a header has open, as if it had landed outside them.
-	void AppUi::closePluginEditorHeaderMenus(const ui::Window& window)
+	// The header never has the keyboard focus, so a click into the editor or another window reaches none of its
+	// elements, where it would close an open menu as a click outside the menu does (#69): a press in another window of
+	// GNUbase's, whose id pressed names, or in the editor's frame of its host process, which leaves pressed 0, closes
+	// the menus a header has open, as if it had landed outside them.
+	void AppUi::closePluginEditorHeaderMenus(ui::WindowId pressed)
 	{
 		for (const auto& [slot, header] : m_pluginEditorHeaders)
 		{
-			const ui::Window* shown =
-				header.window != 0 && header.window != window.id() ? m_shell.find(header.window) : nullptr;
+			ui::Window* shown = header.window != 0 && header.window != pressed ? m_shell.find(header.window) : nullptr;
 			if (shown == nullptr || shown->context().GetNumDocuments() == 0)
 				continue;
 			Rml::ElementDocument* document = shown->context().GetDocument(0);
@@ -1268,6 +1279,9 @@ namespace gnubase::app
 			if (open.empty())
 				continue;
 			document->DispatchEvent(Rml::EventId::Mousedown, Rml::Dictionary());
+			// The window gets its bounds back in the step's afterUpdate, which needs it to draw: no input reaches the
+			// header's own window, whose menu closing changes nothing the press draws.
+			shown->requestRender();
 		}
 	}
 
@@ -1408,6 +1422,12 @@ namespace gnubase::app
 				  if (const std::optional<ui::Rect> frame = editorFrameOf(event.data))
 					  m_pluginEditorHeaders[slot].frame = frame;
 				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorPressed(m_binding.on("plugin.editorPressed",
+			  [this](const engine::Event&)
+			  {
+				  // Not under the input that reached the header, whose document a press in a menu closes.
+				  m_shell.post([this] { closePluginEditorHeaderMenus(0); });
 			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
@@ -3247,9 +3267,9 @@ namespace gnubase::app
 				}
 				return changed;
 			});
-		// A header never has the keyboard focus, so a click into the editor or another window reaches none of it: it
-		// closes the menus the headers have open, as a click outside them would (#69).
-		m_shell.onInput([this](ui::Window& window) { closePluginEditorHeaderMenus(window); });
+		// A press in another window of GNUbase's, or in an editor's frame, which its host process reports: it closes
+		// the menus the headers have open, as a click outside them would (#69).
+		m_shell.onInput([this](ui::Window& window) { closePluginEditorHeaderMenus(window.id()); });
 		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
 		// expression lines follow the width the update of their own window gave them (#1671), not the box another
 		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as

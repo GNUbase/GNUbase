@@ -497,7 +497,8 @@ namespace gnubase::ui
 			break;
 		case WindowEventKind::Input:
 			window->m_renderRequested = true;
-			input(*window);
+			if (event.buttonDown) // a press, not a move or a key: what an open menu elsewhere closes with (#69)
+				input(*window);
 			if (event.buttonUp) // the user's: what the automation held is let go too
 				window->releaseButton(*event.buttonUp);
 			if (event.key)

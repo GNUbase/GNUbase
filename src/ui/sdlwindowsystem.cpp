@@ -1532,6 +1532,8 @@ namespace gnubase::ui
 				if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height)
 					input.draggedOut = at;
 			}
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+				input.buttonDown = RmlSDL::ConvertMouseButton(event.button.button);
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
 				input.buttonUp = RmlSDL::ConvertMouseButton(event.button.button);
 			const bool unused = RmlSDL::InputEventHandler(target->second, window, event);

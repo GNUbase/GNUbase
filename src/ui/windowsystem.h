@@ -112,6 +112,7 @@ namespace gnubase::ui
 		std::string error;                        // FileDialogClosed: why the dialog failed; empty if it didn't
 		std::optional<KeyPress> key;              // Input: a key pressed that no element used, for key commands
 		std::optional<KeyPress> keyUp;            // Input: a key released, or focusLost
+		std::optional<int> buttonDown;            // Input: a mouse button that went down, by RmlUi's index
 		std::optional<int> buttonUp;              // Input: a mouse button that went up, by RmlUi's index
 		std::optional<Point> draggedOut; // Input: where the mouse is outside the window with the left button held
 		std::string payload;             // DragDropped: what beginDrag was given

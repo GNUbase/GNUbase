@@ -689,6 +689,24 @@ namespace gnubase::engine::plugins
 			m_shared->changed();
 		}
 
+		// A press in the editor's frame or its view: announced as an editor event, so that the UI closes the menus its
+		// editor header has open, where a click into the editor reaches none of its elements (#69).
+		void guiFramePressed() override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing)
+				return;
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (!instance)
+				return;
+			{
+				const std::scoped_lock lock(instance->mutex);
+				if (!instance->editor || !instance->guiOpen)
+					return;
+			}
+			m_shared->recordEditorEvent(EditorEvent{EditorEvent::Kind::Pressed, instance->slot});
+			m_shared->changed();
+		}
+
 	private:
 		bool setEditorShown(bool shown)
 		{

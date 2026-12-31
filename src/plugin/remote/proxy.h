@@ -549,6 +549,8 @@ namespace gnubase::plugin::remote
 		std::atomic<int32_t> m_frameY{0};
 		std::atomic<uint32_t> m_frameWidth{0};
 		std::atomic<uint32_t> m_frameHeight{0};
+		// Whether a press in the frame or its view waits for refresh (Notification::GuiFramePressed).
+		std::atomic<bool> m_framePressed{false};
 		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
 		std::vector<PlaybackRequest> m_playbacks; // HostPlayback requests until refresh; guarded by m_mutex
 

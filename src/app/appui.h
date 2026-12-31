@@ -464,9 +464,11 @@ namespace gnubase::app
 		// A menu opened in a header's window, which needs the window bottom pixels tall, as a floating strip's does
 		// (#2443): the window grows for it, and gets its bounds back once no menu is open in it.
 		void growPluginEditorHeader(Rml::ElementDocument& document, float bottom);
-		// Closes the menus a header's window has open, as a click outside them would: the header never has the keyboard
-		// focus, so a click into the editor or another window doesn't reach its document (#69).
-		void closePluginEditorHeaderMenus(const ui::Window& window);
+		// Closes the menus the headers' windows have open, as a click outside them would: the header never has the
+		// keyboard focus, so a click into the editor or another window doesn't reach its document (#69). pressed is
+		// the window of GNUbase's that the press went to, which keeps its own menus, or 0 for a press in an editor's
+		// frame, which its host process reports.
+		void closePluginEditorHeaderMenus(ui::WindowId pressed);
 		// Opens a hosted plugin's own editor, or its generic control panel if it has none or can't open it: the
 		// instrument's of the channel slot, or with effectOf, a track, the insert effect's.
 		void openEditor(uint64_t slot, uint64_t effectOf);
@@ -971,6 +973,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorShown;         // plugin.editorShown
 		ui::Subscription m_pluginEditorHidden;        // plugin.editorHidden
 		ui::Subscription m_pluginEditorFrame;         // plugin.editorFrame
+		ui::Subscription m_pluginEditorPressed;       // plugin.editorPressed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed

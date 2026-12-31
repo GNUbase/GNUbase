@@ -31,6 +31,9 @@ namespace gnubase::plugin::remote
 		// The frame window's outer rectangle on the desktop, in its pixels, changed: it moved, the user or the editor
 		// resized it, or its borders or scale changed.
 		virtual void frameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
+		// A mouse button went down in a window of the frame or of its view, as a click into the editor is: GNUbase
+		// closes the menus its editor header has open, which a click outside them closes (#69).
+		virtual void framePressed() = 0;
 
 	protected:
 		~EditorFrameListener() = default;

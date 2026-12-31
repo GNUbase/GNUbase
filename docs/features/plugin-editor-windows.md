@@ -25,8 +25,16 @@ Windows leaves it out.
 The window is 32 dp high, and a menu that opens in it needs more room, which no window of GNUbase's grows for: the
 header's window grows for the room a menu asks for (`g_menuOpenEvent`, as a floating strip's window does, #2443), down
 as far as its monitor's usable area goes and up for the rest, and gets its bounds back once no menu is open in it
-(`AppUi::growPluginEditorHeader`). A click into the editor or another window closes an open menu, as one outside it
-would: the header never has the keyboard focus, so such a click reaches none of its elements (`Shell::onInput`).
+(`AppUi::growPluginEditorHeader`). A menu that a second, taller one replaces keeps the bounds the header had without a
+menu, so the header goes back to its own height, and a header whose window closes forgets them, so the next one opens at
+its own bounds.
+
+A press closes an open menu, as one outside it does, and a move, a key or the wheel leaves it open. The header never has
+the keyboard focus, so a click into another window of GNUbase's reaches none of its elements: `Shell::onInput` tells the
+window a mouse button went down in, and the header closes its menus. A click into the editor belongs to the host process,
+which reports it as `plugin.editorPressed` through the `HostGui` extension: its message loop sees the presses of the
+editor's windows, as it sees the keys the editor doesn't handle, and the plugin's stub passes them on
+(`EditorFrameListener::framePressed`). A press in another application still leaves the menu open.
 
 The header also stays with its frame, in the layer the host processes keep their frames in (see below): it is topmost
 while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active one's window, and
@@ -44,6 +52,11 @@ Previous and Next Program (`plugin.stepPreset`), the Preset Management menu (`pl
 Preset Browser, Copy and Paste Plug-in Settings (`plugin.copySettings`, `plugin.pasteSettings`), Switch and Apply A/B
 Settings, Activate/Deactivate Side-Chaining, Allow Window to be Resized, and Switch to Generic Editor, which closes the
 editor and opens the rack's control panel or the instrument panel.
+
+The preset field names the preset the slot has, also when another client loads one, such as the preset browser that the
+field itself opens: `plugin.finishPresetLoad` marks its `plugin.changed` with `effectPresetLoaded`, as its
+`channel.changed` has `instrumentPresetLoaded` for a hosted instrument, and the header refreshes the field on it
+(`refreshPresets`).
 
 ## Frame windows
 
@@ -235,11 +248,13 @@ X server's events before it serves the engine's requests, 50 times a second; no 
   resize request that resizes it, hiding and showing, and closing that destroys the frame.
 - `tests/inserts_ui_tests.cpp` checks the edit button, opening an effect's editor when it is added, Hide and Close All
   Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events. It also drives the editor
-  header: its window above the frame at the frame's width, following a move of the frame, Activate, Bypass, the A/B
-  switch, Previous and Next Program, the Preset Management menu loading, saving and removing presets, the Functions
-  menu's Allow Window to be Resized, hiding and showing with the editor, and closing; the side-chain switch and routing
-  panel; the instrument header of a hosted instrument (no bypass, the instrument's active switch); and a
-  pseudo-localization audit of the header, its menus and the preset save dialog.
+  header, in Windows-only tests, since only Windows has one: its window above the frame at the frame's width, following
+  a move of the frame, Activate, Bypass, the A/B switch, Previous and Next Program, the Preset Management menu loading,
+  saving and removing presets, the field naming a preset that another client loads, the Functions menu's Allow Window to
+  be Resized, a menu that grows the window and is closed by a press outside it, a move that leaves it open, a press in
+  the editor's frame, hiding and showing with the editor, and closing; the side-chain switch and routing panel; the
+  instrument header of a hosted instrument (no bypass, the instrument's active switch); and a pseudo-localization audit
+  of the header, its menus and the preset save dialog.
 - `tests/instrumentrack_ui_tests.cpp` checks the instrument rack's and inspector's Edit Instrument opening a hosted
   instrument's own editor, also showing it again when Window > Hide Plug-in Windows hid it.
 - `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, the frame field of `plugin.editorOpened` on Windows, and
