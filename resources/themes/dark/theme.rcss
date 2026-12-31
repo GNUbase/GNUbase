@@ -462,6 +462,14 @@
 	{
 		decorator: svg(knob-base.svg);
 	}
+	knob-arc
+	{
+		color: #35b8c9;
+	}
+	knob:disabled knob-arc
+	{
+		color: #a0a5ab;
+	}
 	.knob-pointer
 	{
 		decorator: svg(knob-pointer.svg);
@@ -545,6 +553,8 @@
 	{
 		color: #eceef0;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #1b1c1fb3;
 	}
 	part-contents
 	{
@@ -591,6 +601,10 @@
 		stroke-color: #7cd1dc;
 		own-fill-opacity: 0.45;
 		own-color-tint: #ffffff59;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
@@ -2544,7 +2558,7 @@
 	.onscreen-keyboard .black-key
 	{
 		background-color: #101113;
-		color: #a0a5ab;
+		color: #aaacae;
 		border-color: #3f4247;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed

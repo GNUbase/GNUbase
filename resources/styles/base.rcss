@@ -589,7 +589,7 @@ knob
 	height: 40dp;
 }
 
-knob .knob, knob .knob-pointer
+knob .knob, knob knob-arc, knob .knob-pointer
 {
 	position: absolute;
 	left: 0;

@@ -3231,9 +3231,8 @@ TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio Fi
 	CHECK(elements(tracks.app, "#render-settings-dialog").empty());
 }
 
-TEST_CASE(
-	"the themes draw the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
-	"tinted",
+TEST_CASE("the themes draw the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
+		  "tinted",
 	"[ui]")
 {
 	// #1314, #3365: the color strip a short bar at the row's left, the

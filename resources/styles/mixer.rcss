@@ -400,6 +400,14 @@ menu input.mixer-find-search
 	margin: 1dp;
 }
 
+/* The strip modules' switches are words, not one-letter toggles (#3365). */
+.mixer-section button.toggle[param="strip.gate.on"], .mixer-section button.toggle[param="strip.compressor.on"],
+.mixer-section button.toggle[param="strip.limiter.on"]
+{
+	width: auto;
+	padding: 2dp 5dp;
+}
+
 .mixer-section .mixer-cue-controls knob
 {
 	width: 18dp;

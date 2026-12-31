@@ -462,6 +462,14 @@
 	{
 		decorator: svg(knob-base.svg);
 	}
+	knob-arc
+	{
+		color: #12dff0;
+	}
+	knob:disabled knob-arc
+	{
+		color: #98a2c4;
+	}
 	.knob-pointer
 	{
 		decorator: svg(knob-pointer.svg);
@@ -545,6 +553,8 @@
 	{
 		color: #eef1ff;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #12162ab3;
 	}
 	part-contents
 	{
@@ -591,6 +601,10 @@
 		stroke-color: #65eaf5;
 		own-fill-opacity: 0.45;
 		own-color-tint: #ffffff59;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
@@ -779,7 +793,7 @@
 	}
 	.event-display .marker-label.selected
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #b45cff;
 	}
 	.tempo-curve .tempo-line
@@ -827,7 +841,7 @@
 	}
 	.signature-row .signature-event.selected
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #b45cff;
 	}
 	.signature-row .click
@@ -1252,7 +1266,7 @@
 	}
 	eqdisplay .eq-point
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #b45cff;
 		border-radius: 6dp;
 		font-size: 9dp;
@@ -1312,13 +1326,13 @@
 	}
 	panner .panner-speaker.solo
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #12dff0;
 		border-color: #12dff0;
 	}
 	panner .panner-speaker.muted
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #ffc04a;
 		border-color: #ffc04a;
 	}
@@ -1554,7 +1568,7 @@
 	}
 	.part-border
 	{
-		color: #080a16;
+		color: #0a0c18;
 		background-color: #12dff0;
 		font-size: 8dp;
 	}
@@ -1601,12 +1615,12 @@
 	.key-editor-key.drum-sound.selected
 	{
 		background-color: #12dff0;
-		color: #080a16;
+		color: #0a0c18;
 	}
 	.key-editor-key.drum-sound.drop-target
 	{
 		background-color: #b45cff;
-		color: #080a16;
+		color: #0a0c18;
 	}
 	.drum-sound-mute
 	{
@@ -1770,7 +1784,7 @@
 	.pitchbend-control.on
 	{
 		background-color: #12dff0;
-		color: #080a16;
+		color: #0a0c18;
 	}
 	.controller-range
 	{
@@ -2544,7 +2558,7 @@
 	.onscreen-keyboard .black-key
 	{
 		background-color: #080a16;
-		color: #98a2c4;
+		color: #a9acb9;
 		border-color: #2f375c;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed

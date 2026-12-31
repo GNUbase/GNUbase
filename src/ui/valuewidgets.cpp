@@ -8,6 +8,7 @@
 #include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -16,7 +17,10 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Geometry.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/Mesh.h>
+#include <RmlUi/Core/RenderManager.h>
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/SystemInterface.h>
 
@@ -537,6 +541,84 @@ namespace gnubase::ui
 			bool m_doubleClicked = false; // the second press of a double click is held
 		};
 
+		// <knob-arc>: a knob's value as an arc in its color over the ring that the themes' skin draws around the dial
+		// (knob-base.svg, #3365), from one position of the pointer to another, each from 0 to 1.
+		class KnobArc final : public Rml::Element
+		{
+		public:
+			using Rml::Element::Element;
+
+			void set(float from, float to)
+			{
+				if (from == m_from && to == m_to)
+					return;
+				m_from = from;
+				m_to = to;
+				m_dirty = true;
+			}
+
+		protected:
+			void OnPropertyChange(const Rml::PropertyIdSet& changed) override
+			{
+				Rml::Element::OnPropertyChange(changed);
+				m_dirty = true; // the color or the opacity
+			}
+
+			void OnRender() override
+			{
+				const float size = GetBox().GetSize(Rml::BoxArea::Content).x;
+				if (m_dirty || size != m_size)
+				{
+					m_size = size;
+					m_dirty = false;
+					m_geometry = GetRenderManager()->MakeGeometry(build(size));
+				}
+				m_geometry.Render(GetAbsoluteOffset(Rml::BoxArea::Content).Round());
+			}
+
+		private:
+			Rml::Mesh build(float size) const
+			{
+				Rml::Mesh mesh;
+				const float least = std::min(m_from, m_to);
+				const float most = std::max(m_from, m_to);
+				if (most - least < 0.005F || size <= 0.0F)
+					return mesh;
+				const Rml::ComputedValues& values = GetComputedValues();
+				const Rml::ColourbPremultiplied colour = values.color().ToPremultiplied(values.opacity());
+				// The skin's ring: 3 of 40 dp wide, its middle 17.5 from the centre. Its edges fade out over a pixel,
+				// as the renderer smooths none.
+				const float middle = size * 17.5F / 40.0F;
+				const float half = std::max(size * 1.5F / 40.0F, 0.75F);
+				const std::array<std::pair<float, Rml::ColourbPremultiplied>, 4> rings{
+					std::pair{middle + half + 0.5F, Rml::ColourbPremultiplied(0, 0)}, {middle + half - 0.5F, colour},
+					{middle - half + 0.5F, colour}, {middle - half - 0.5F, Rml::ColourbPremultiplied(0, 0)}};
+				const int steps = std::max(2, static_cast<int>(std::ceil((most - least) * 48.0F)));
+				for (int step = 0; step <= steps; ++step)
+				{
+					const float at = least + ((most - least) * static_cast<float>(step) / static_cast<float>(steps));
+					const float angle = ((at * 270.0F) - 225.0F) * 3.14159265F / 180.0F;
+					const Rml::Vector2f direction{std::cos(angle), std::sin(angle)};
+					for (const auto& [radius, shade] : rings)
+						mesh.vertices.push_back(
+							{Rml::Vector2f{size / 2.0F, size / 2.0F} + (direction * radius), shade, {}});
+				}
+				for (int step = 0; step < steps; ++step)
+					for (int ring = 0; ring < 3; ++ring)
+					{
+						const int a = (step * 4) + ring;
+						mesh.indices.insert(mesh.indices.end(), {a, a + 4, a + 5, a, a + 5, a + 1});
+					}
+				return mesh;
+			}
+
+			float m_from = 0.0F;
+			float m_to = 0.0F;
+			float m_size = 0.0F;
+			bool m_dirty = true;
+			Rml::Geometry m_geometry;
+		};
+
 		// <knob>: a rotary control whose pointer turns from -135 to 135 degrees, dragged up and down.
 		class Knob final : public EditedControl
 		{
@@ -544,6 +626,8 @@ namespace gnubase::ui
 			explicit Knob(const Rml::String& tag) : EditedControl(tag)
 			{
 				appendPart(*this, "knob");
+				m_arc = dynamic_cast<KnobArc*>(
+					AppendChild(Rml::Factory::InstanceElement(this, "knob-arc", "knob-arc", Rml::XMLAttributes())));
 				m_pointer = appendPart(*this, "knob-pointer");
 				show();
 			}
@@ -553,9 +637,19 @@ namespace gnubase::ui
 			{
 				if (m_pointer != nullptr)
 					m_pointer->SetProperty("transform", "rotate(" + format((fraction() * 270.0F) - 135.0F) + "deg)");
+				if (m_arc != nullptr)
+					m_arc->set(origin(), fraction());
 			}
 
 		private:
+			// Where the arc starts: at 0 on a scale with a middle, such as pan's or a gain's, else at the least value.
+			float origin() const
+			{
+				const bool middle = minimum() < 0.0F && maximum() > 0.0F && !volumeScale();
+				return middle ? -minimum() / (maximum() - minimum()) : 0.0F;
+			}
+
+			KnobArc* m_arc = nullptr;
 			Rml::Element* m_pointer = nullptr;
 		};
 
@@ -929,6 +1023,7 @@ namespace gnubase::ui
 
 	void registerValueWidgets(RmlUi& rmlui)
 	{
+		rmlui.registerElement<KnobArc>("knob-arc");
 		rmlui.registerElement<Knob>("knob");
 		rmlui.registerElement<Fader>("fader");
 		rmlui.registerElement<Slider>("slider");

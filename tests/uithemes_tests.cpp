@@ -270,9 +270,9 @@ TEST_CASE(
 {
 	// #1342: the themes draw the buttons of toolbars and the transport bar without frames (#1328, #3365). The
 	// transport's setup pane is filled into the transport bar and the transport panel together with its sections, and
-	// keeps framed buttons, as the toolbar's setup pane outside its bar does. Menu buttons that show a value look pressed and
-	// disabled, and every bar button shows the focus ring over its state. The test sets the states as pseudo-classes,
-	// as the widgets do for the disabled attribute (ui/widgets.h).
+	// keeps framed buttons, as the toolbar's setup pane outside its bar does. Menu buttons that show a value look
+	// pressed and disabled, and every bar button shows the focus ring over its state. The test sets the states as
+	// pseudo-classes, as the widgets do for the disabled attribute (ui/widgets.h).
 	test::FakeUi fake{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
 	ui::Fonts(resources() / "fonts").load();
 	const ui::Themes themes(resources());

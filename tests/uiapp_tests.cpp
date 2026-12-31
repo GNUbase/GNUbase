@@ -1412,10 +1412,10 @@ TEST_CASE("a right click on an event selects it for the context menu, unless it'
 	press(at(150), ui::MouseButton::Right, {});
 	CHECK(display.selection() == both);
 	app.ui().key(std::nullopt, "Escape");
-	press(at(500), ui::MouseButton::Right, {});
+	press(at(480), ui::MouseButton::Right, {});
 	CHECK(display.selection() == both);
 	app.ui().key(std::nullopt, "Escape");
-	press(at(500), ui::MouseButton::Left, {}); // selects nothing
+	press(at(480), ui::MouseButton::Left, {}); // selects nothing
 	press(at(150), ui::MouseButton::Left, {});
 	press(at(350), ui::MouseButton::Right, {"shift"});
 	CHECK(visible(app, "#toolbox"));

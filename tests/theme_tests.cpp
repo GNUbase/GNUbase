@@ -684,7 +684,7 @@ TEST_CASE("every theme gives the windows' areas the same look: bars, tabs, zones
 		// slot's top and bottom edges a radius inwards.
 		const nlohmann::json slice = readJson(dir / "manifest.json").at("assets").at("fader-track").at("slice");
 		const std::string slot = file("fader-track.svg");
-		const size_t slotAt = slot.find("<rect", slot.find("<rect") + 1);
+		const size_t slotAt = slot.find("<rect");
 		REQUIRE(slotAt != std::string::npos);
 		const auto attribute = [&slot, slotAt](const std::string& name)
 		{

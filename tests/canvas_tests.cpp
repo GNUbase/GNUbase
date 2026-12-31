@@ -3,10 +3,13 @@
 // it. tests/window_tests.cpp draws them through SDL_GPU and checks their pixels; tests/bench/canvas_bench.cpp times
 // them.
 #include "testutils/fakeui.h"
+#include "testutils/testutils.h"
 #include "ui/canvas.h"
 #include "ui/fonts.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -16,6 +19,7 @@
 #include <RmlUi/Core/TextShapingContext.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -95,6 +99,16 @@ namespace
 	{
 		return static_cast<size_t>(
 			std::count_if(vertices.begin(), vertices.end(), [&](const Rml::Vertex& v) { return v.colour == colour; }));
+	}
+
+	// A color of the default theme by its name in the theme's tokens.
+	Colour token(const char* name)
+	{
+		const std::string text = gnubase::test::readText(
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "themes" / "gnubase" / "tokens.json");
+		const auto part = [color = nlohmann::json::parse(text).at(name).get<std::string>()](size_t at)
+		{ return static_cast<uint8_t>(std::stoi(color.substr(at, 2), nullptr, 16)); };
+		return {part(1), part(3), part(5), 255};
 	}
 
 	// The extent of the vertices of one colour: left, top, right, bottom.
@@ -257,6 +271,100 @@ TEST_CASE("event lanes fill events with color, outlined by stroke-color, in thei
 	fill = extent(vertices, green());
 	CHECK(fill[2] - fill[0] == 200.0F);
 	CHECK(fill[3] - fill[1] == 50.0F);
+}
+
+TEST_CASE("event-radius rounds events' corners inside their box", "[unit]")
+{
+	// #3365: the body and its outline keep the event's extent, and no vertex lies in the box's corners.
+	OneWindow fixture;
+	fixture.show("event-lanes { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; stroke-width: 1dp; "
+				 "event-radius: 4dp; }",
+		R"(<event-lanes id="lanes" scale="10"/>)");
+	auto& lanes = fixture.element<ui::EventLanes>("lanes");
+	lanes.setLanes({{20.0F, {{1000.0, 500.0}}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	const std::vector<float> outline = extent(vertices, blue());
+	CHECK(outline[2] - outline[0] == Approx(50.0F));
+	CHECK(outline[3] - outline[1] == Approx(20.0F));
+	const std::vector<float> body = extent(vertices, red());
+	CHECK(body[2] - body[0] == Approx(48.0F));
+	CHECK(body[3] - body[1] == Approx(18.0F));
+	for (const Rml::Vertex& vertex : vertices)
+	{
+		if (vertex.colour != blue())
+			continue;
+		const float across = std::min(vertex.position.x - outline[0], outline[2] - vertex.position.x);
+		const float down = std::min(vertex.position.y - outline[1], outline[3] - vertex.position.y);
+		CHECK(across + down > 1.0F); // 4 * (2 - sqrt 2) is 2.3 on the arc's middle
+	}
+
+	// An event too narrow for the radius keeps its width; without a radius it is a plain rectangle.
+	lanes.setLanes({{20.0F, {{1000.0, 30.0}}}});
+	vertices = fixture.draw();
+	const std::vector<float> narrow = extent(vertices, blue());
+	CHECK(narrow[2] - narrow[0] == Approx(3.0F));
+	lanes.SetAttribute("style", "event-radius: 0px");
+	vertices = fixture.draw();
+	CHECK(count(vertices, red()) == 4);
+	CHECK(count(vertices, blue()) == 8);
+}
+
+TEST_CASE("event names have a plate in stroke-color behind them", "[unit]")
+{
+	// #3365: so that a name reads over its event's waveform; as wide as the name with a margin, never past the event.
+	OneWindow fixture;
+	ui::Fonts(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "fonts").load();
+	fixture.show("event-names { width: 400dp; height: 100dp; font-family: Inter; font-size: 12dp; color: #ffffff; "
+				 "stroke-color: #0000ff; }",
+		R"(<event-names id="names" scale="10"/>)");
+	auto& names = fixture.element<ui::EventNames>("names");
+	names.setLanes({{40.0F, {{1000.0, 2000.0, "Bass"}}}});
+	std::vector<Rml::Vertex> vertices = fixture.draw();
+	const Colour white{255, 255, 255, 255};
+	REQUIRE(count(vertices, white) == 4 * 4);
+	REQUIRE(count(vertices, blue()) == 4);
+	const std::vector<float> text = extent(vertices, white);
+	const std::vector<float> plate = extent(vertices, blue());
+	CHECK(plate[0] < text[0]);
+	CHECK(plate[1] <= text[1]);
+	CHECK(plate[2] > text[2]);
+	CHECK(plate[3] >= text[3]);
+	CHECK(plate[2] - plate[0] < 60.0F);
+
+	names.SetAttribute("style", "stroke-color: transparent");
+	vertices = fixture.draw();
+	CHECK(count(vertices, white) == 4 * 4);
+	CHECK(count(vertices, blue()) == 0);
+}
+
+TEST_CASE("a knob shows its value as an arc on its ring, from the middle of a scale that has one", "[unit]")
+{
+	// #3365: 270 degrees around the knob, which starts at the bottom left.
+	OneWindow fixture;
+	const ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	ui::registerWidgets(fixture.ui.rmlui, strings);
+	fixture.show("knob { display: inline-block; position: relative; width: 80dp; height: 80dp; } "
+				 "knob-arc { position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #0000ff; }",
+		R"(<knob id="knob" min="-100" max="100" value="0"/>)");
+	auto& knob = fixture.element<Rml::Element>("knob");
+	CHECK(count(fixture.draw(), blue()) == 0); // centred: nothing to show
+	const auto arc = [&](const char* value)
+	{
+		knob.SetAttribute("value", value);
+		return extent(fixture.draw(), blue());
+	};
+	const std::vector<float> right = arc("100");
+	const std::vector<float> left = arc("-100");
+	// From the top to either side: one ends about where the other starts.
+	CHECK(right[0] == Approx(left[2]).margin(1.0));
+	CHECK(right[2] - right[0] == Approx(left[2] - left[0]).margin(1.0));
+	CHECK(right[2] - right[0] > 30.0F);
+
+	// A scale from 0 up starts at its least value: the whole ring at the top, as wide as both sides.
+	knob.SetAttribute("min", "0");
+	const std::vector<float> whole = arc("99.9");
+	CHECK(whole[0] == Approx(left[0]).margin(1.0));
+	CHECK(whole[2] == Approx(right[2]).margin(1.0));
 }
 
 TEST_CASE("an event with a color of its own is filled with it, outlined by stroke-color", "[unit]")
@@ -618,7 +726,7 @@ TEST_CASE("in the default theme selected events are lit over their tint, in thei
 	REQUIRE(!light.empty());
 	const Colour lit = light.front().colour;
 	CHECK(extent(vertices, lit) == body);
-	const std::vector<float> ring = extent(vertices, Colour{241, 244, 255, 255});
+	const std::vector<float> ring = extent(vertices, token("text"));
 	CHECK(ring[1] == body[1] - 1.0F);
 	CHECK(ring[3] == body[3] + 1.0F);
 }
@@ -636,13 +744,13 @@ TEST_CASE("the default theme outlines selected events wider and in the danger co
 		R"(<div class="event-display"><div class="event-area"><event-lanes id="selected" class="selected-events" scale="10"/></div></div>)");
 	fixture.element<ui::EventLanes>("selected").setLanes({{40.0F, {{0.0, 400.0}}}});
 	const std::vector<Rml::Vertex> plain = fixture.draw();
-	CHECK(count(plain, Colour{241, 244, 255, 255}) == 8); // the text-color outline
+	CHECK(count(plain, token("text")) > 0); // the text-color outline
 	Rml::Element* root = document.QuerySelector(".event-display");
 	REQUIRE(root != nullptr);
 	root->SetClass("highlight-selected-borders", true);
 	const std::vector<Rml::Vertex> light = fixture.draw();
-	CHECK(count(light, Colour{241, 244, 255, 255}) == 0);
-	CHECK(count(light, Colour{255, 82, 112, 255}) == 8); // the danger color
+	CHECK(count(light, token("text")) == 0);
+	CHECK(count(light, token("danger")) > 0); // the danger color
 }
 
 TEST_CASE("a curve builds only the segments around the view", "[unit]")

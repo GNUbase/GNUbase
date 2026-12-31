@@ -23,9 +23,9 @@ TIME_DISPLAY_SIZES = [32, 48, 64, 96, 128]
 FONT_FAMILIES = {"ui": "Inter", "counter": "JetBrains Mono"}
 # Events in the event display, tinted in their colors (#1312): how opaque a body is, how strongly the theme's eventShade
 # tints an event's outline and waveform, how opaque the selected events' light is, and how far events and their
-# waveforms keep off their lanes' edges (<waveform> takes event-inset, inside the 2dp padding every theme keeps between
+# waveforms keep off their lanes' edges, and how round events' corners are (<waveform> takes event-inset, inside the 2dp padding every theme keeps between
 # a waveform and its event's edges, resources/styles/base.rcss).
-EVENTS = {"fillOpacity": 0.45, "shade": .35, "selected": .16, "inset": "2dp"}
+EVENTS = {"fillOpacity": 0.45, "shade": .35, "selected": .16, "inset": "2dp", "radius": "3dp"}
 
 # The colors of each theme. Besides the general ones, the materials the skins are made of:
 #   key, keyHover, keyPressed   a raised key's face, from its top to its bottom; keyLine its outline, keyEdge the light
@@ -656,7 +656,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
     # Text on an accent-colored fill
     on_accent = on_fill(theme, c["accent"])
     # The piano keyboard's light and dark colors, the same way round in light themes as in dark ones.
-    ivory, ebony = sorted((c["text"], c["background"]), key=luminance, reverse=True)
+    ivory = max((c["text"], c["background"], c["surfaceRaised"]), key=luminance)
+    ebony = min((c["text"], c["background"]), key=luminance)
 
     def alpha(opacity: float) -> str:
         """An opacity from 0 to 1 as the two hex digits of a color's alpha."""
@@ -835,6 +836,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("scrollbarcorner", {"background-color": mix(c["background"], c["surface"], .35)}),
         # Mixer and editor graphics
         (".knob", {"decorator": skin("knob-base")}),
+        # The value on the knob's ring, from its middle or its start (#3365)
+        ("knob-arc", {"color": c["accent"]}),
+        ("knob:disabled knob-arc", {"color": c["textMuted"]}),
         (".knob-pointer", {"decorator": skin("knob-pointer")}),
         (".fader", {"decorator": skin("fader-track")}),
         (".fader-cap", {"decorator": skin("fader-cap")}),
@@ -866,7 +870,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("event-lanes", {"color": mix(c["surfaceRaised"], c["accent"], .35), "stroke-color": c["accent"],
                          "stroke-width": f"{widths['hairline']}dp"}),
         ("waveform", {"color": c["accent"]}),
-        ("event-names", {"color": c["text"], "font-size": f"{sizes['small']}dp"}),
+        # Events' names on a plate of the lanes' color, so that they read over a waveform (#3365)
+        ("event-names", {"color": c["text"], "font-size": f"{sizes['small']}dp", "font-weight": "500",
+                         "stroke-color": c["surface"] + "b3"}),
         ("part-contents", {"color": c["text"], "stroke-color": c["textMuted"],
                            "stroke-width": f"{widths['hairline']}dp"}),
         ("curve", {"stroke-color": c["accent2"], "stroke-width": f"{widths['focus']}dp"}),
@@ -887,6 +893,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          ".event-display .marker-events, .event-display fade-lines",
          {"event-inset": event_look["inset"]}),
         (".event-display event-lanes.events", event_look["lanes"]),
+        (".event-display event-lanes.events, .event-display event-lanes.muted-events, "
+         ".event-display event-lanes.selected-events, .event-display event-names", {"event-radius": EVENTS["radius"]}),
         (".event-display .waveforms waveform", {"own-color-tint": event_look["tint"], "event-inset": event_look["inset"]}),
         # Names of events and MIDI parts' contents (#1313), off the lanes' edges as the events are
         (".event-display event-names, .event-display part-contents", {"event-inset": event_look["inset"]}),
@@ -951,7 +959,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                            "stroke-width": f"{widths['hairline']}dp"}),
         (".event-display .marker-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         (".event-display .marker-label.active", {"color": c["text"]}),
-        (".event-display .marker-label.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        (".event-display .marker-label.selected", {"color": on_fill(theme, c["accent2"]), "background-color": c["accent2"]}),
         # The tempo track (docs/features/tempo-track.md): the tempo curve, muted in fixed tempo mode under the line of
         # the fixed tempo, its points and the rectangle that selects them in the tempo track editor
         (".tempo-curve .tempo-line", {"stroke-color": c["accent"], "stroke-width": f"{widths['focus']}dp"}),
@@ -967,7 +975,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".signature-row .signature-event", {"color": c["text"], "font-size": f"{sizes['small']}dp",
                                              "border-left-width": f"{widths['hairline']}dp",
                                              "border-left-color": c["accent2"]}),
-        (".signature-row .signature-event.selected", {"color": c["background"], "background-color": c["accent2"]}),
+        (".signature-row .signature-event.selected", {"color": on_fill(theme, c["accent2"]), "background-color": c["accent2"]}),
         # Show Click Patterns (reference manual p. 163): an event's clicks, a muted one dim, and its plus sign
         (".signature-row .click", {"background-color": c["accent2"]}),
         (".signature-row .click.accent-0", {"background-color": c["textMuted"]}),
@@ -1029,11 +1037,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".chord-pad .chord-pad-voicing", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         (".chord-pad .chord-pad-progress", {"background-color": c["accent"]}),
         (".chord-pad.black-key", {"background-color": mix(c["surfaceRaised"], c["background"], .6)}),
-        (".chord-pads-key.white", {"background-color": c["text"], "border-width": f"{widths['hairline']}dp",
+        (".chord-pads-key.white", {"background-color": ivory, "border-width": f"{widths['hairline']}dp",
                                    "border-color": c["border"]}),
-        (".chord-pads-key.black", {"background-color": c["background"]}),
-        (".chord-pads-key.remote", {"background-color": mix(c["text"], c["accent"], .5)}),
-        (".chord-pads-key.black.remote", {"background-color": mix(c["background"], c["accent"], .6)}),
+        (".chord-pads-key.black", {"background-color": ebony}),
+        (".chord-pads-key.remote", {"background-color": mix(ivory, c["accent"], .5)}),
+        (".chord-pads-key.black.remote", {"background-color": mix(ebony, c["accent"], .6)}),
         # What the engine takes a key as wins over the remote range, on black keys too (#1447).
         (".chord-pads-key.section, .chord-pads-key.black.section",
          {"background-color": mix(c["warning"], c["background"], .45)}),
@@ -1138,7 +1146,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
         ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
         ("eqdisplay curve.bypassed", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
-        ("eqdisplay .eq-point", {"color": c["background"], "background-color": c["accent2"], "border-radius": "6dp",
+        ("eqdisplay .eq-point", {"color": on_fill(theme, c["accent2"]), "background-color": c["accent2"], "border-radius": "6dp",
                                  "font-size": f"{sizes['tiny']}dp"}),
         ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
         ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
@@ -1158,9 +1166,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                     "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
                                     "border-radius": f"{RADII['small']}dp",
                                     "font-size": f"{sizes['micro']}dp"}),
-        ("panner .panner-speaker.solo", {"color": c["background"], "background-color": c["accent"],
+        ("panner .panner-speaker.solo", {"color": on_fill(theme, c["accent"]), "background-color": c["accent"],
                                          "border-color": c["accent"]}),
-        ("panner .panner-speaker.muted", {"color": c["background"], "background-color": c["warning"],
+        ("panner .panner-speaker.muted", {"color": on_fill(theme, c["warning"]), "background-color": c["warning"],
                                           "border-color": c["warning"]}),
         ("panner .panner-speaker.disabled", {"color": c["textMuted"], "background-color": c["surfaceRaised"],
                                              "border-color": c["border"], "opacity": ".6"}),
@@ -1241,7 +1249,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         *[(f".ruler-locator-range{state}, .key-editor-locators{state}", {"background-color": color + alpha})
           for (state, color), alpha in zip(locator_looks, ("40", "4d", "4d"))],
         # Show Part Borders: the active part's borders, and the time outside it dimmed
-        (".part-border", {"color": c["background"], "background-color": c["accent"],
+        (".part-border", {"color": on_accent, "background-color": c["accent"],
                           "font-size": f"{sizes['micro']}dp"}),
         (".part-border-line", {"width": f"{widths['hairline']}dp", "background-color": c["accent"]}),
         (".part-outside", {"background-color": c["background"] + "99"}),
@@ -1260,9 +1268,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # notes lit
         (".key-editor-key.drum-sound", {"background-color": c["surfaceRaised"], "color": c["text"],
                                        "font-size": f"{sizes['extraSmall']}dp"}),
-        (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": c["background"]}),
+        (".key-editor-key.drum-sound.selected", {"background-color": c["accent"], "color": on_fill(theme, c["accent"])}),
         # the row a dragged sound is dropped on
-        (".key-editor-key.drum-sound.drop-target", {"background-color": c["accent2"], "color": c["background"]}),
+        (".key-editor-key.drum-sound.drop-target", {"background-color": c["accent2"], "color": on_fill(theme, c["accent2"])}),
         (".drum-sound-mute", {"font-size": f"{sizes['tiny']}dp"}),
         ("select.drum-sound-field", {"font-size": f"{sizes['tiny']}dp"}),
         # The controller lanes (docs/features/controller-lanes.md): the lanes' areas like the note display, a line
@@ -1328,7 +1336,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".semitone-label", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         (".poly-pressure-pitch", {"font-size": f"{sizes['micro']}dp"}),
         (".pitchbend-control", {"font-size": f"{sizes['micro']}dp"}),
-        (".pitchbend-control.on", {"background-color": c["accent"], "color": c["background"]}),
+        (".pitchbend-control.on", {"background-color": c["accent"], "color": on_fill(theme, c["accent"])}),
         # The selection rectangle on a lane and the controller event editor that opens over it (p. 1187), framed in
         # the accents, the rectangle filled faintly, its smart controls' handles in the second accent
         (".controller-range", {"border-width": f"{widths['hairline']}px", "border-color": c["accent"],
@@ -1603,9 +1611,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".quantize-line", {"background-color": c["accent"]}),
         (".quantize-catch", {"background-color": c["accent"] + "33"}),
         # The on-screen keyboard (docs/features/onscreen-keyboard.md): white and black keys, lit while they sound
-        (".onscreen-keyboard .white-key", {"background-color": c["text"], "color": c["background"],
+        (".onscreen-keyboard .white-key", {"background-color": ivory, "color": ebony,
                                            "border-color": c["border"]}),
-        (".onscreen-keyboard .black-key", {"background-color": c["background"], "color": c["textMuted"],
+        (".onscreen-keyboard .black-key", {"background-color": ebony, "color": mix(ivory, ebony, .3),
                                            "border-color": c["border"]}),
         (".onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed",
          {"background-color": c["accent"]}),

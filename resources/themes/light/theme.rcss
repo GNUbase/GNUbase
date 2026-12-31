@@ -462,6 +462,14 @@
 	{
 		decorator: svg(knob-base.svg);
 	}
+	knob-arc
+	{
+		color: #077a92;
+	}
+	knob:disabled knob-arc
+	{
+		color: #535d70;
+	}
 	.knob-pointer
 	{
 		decorator: svg(knob-pointer.svg);
@@ -545,6 +553,8 @@
 	{
 		color: #1b2130;
 		font-size: 11dp;
+		font-weight: 500;
+		stroke-color: #eceff4b3;
 	}
 	part-contents
 	{
@@ -591,6 +601,10 @@
 		stroke-color: #054f5f;
 		own-fill-opacity: 0.45;
 		own-color-tint: #00000059;
+	}
+	.event-display event-lanes.events, .event-display event-lanes.muted-events, .event-display event-lanes.selected-events, .event-display event-names
+	{
+		event-radius: 3dp;
 	}
 	.event-display .waveforms waveform
 	{
@@ -779,7 +793,7 @@
 	}
 	.event-display .marker-label.selected
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #8a35c4;
 	}
 	.tempo-curve .tempo-line
@@ -827,7 +841,7 @@
 	}
 	.signature-row .signature-event.selected
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #8a35c4;
 	}
 	.signature-row .click
@@ -972,21 +986,21 @@
 	}
 	.chord-pads-key.white
 	{
-		background-color: #1b2130;
+		background-color: #fafbfd;
 		border-width: 1dp;
 		border-color: #b6bfcc;
 	}
 	.chord-pads-key.black
 	{
-		background-color: #ccd2db;
+		background-color: #1b2130;
 	}
 	.chord-pads-key.remote
 	{
-		background-color: #114e61;
+		background-color: #80bac8;
 	}
 	.chord-pads-key.black.remote
 	{
-		background-color: #569daf;
+		background-color: #0f566b;
 	}
 	.chord-pads-key.section, .chord-pads-key.black.section
 	{
@@ -1252,7 +1266,7 @@
 	}
 	eqdisplay .eq-point
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #8a35c4;
 		border-radius: 6dp;
 		font-size: 9dp;
@@ -1312,13 +1326,13 @@
 	}
 	panner .panner-speaker.solo
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #077a92;
 		border-color: #077a92;
 	}
 	panner .panner-speaker.muted
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #946000;
 		border-color: #946000;
 	}
@@ -1377,7 +1391,7 @@
 	}
 	.key-editor-key
 	{
-		background-color: #d5dae2;
+		background-color: #fafbfd;
 		color: #1b2130;
 		border-bottom-width: 1px;
 		border-bottom-color: #535d70;
@@ -1386,12 +1400,12 @@
 	.key-editor-key.black
 	{
 		background-color: #1b2130;
-		color: #ccd2db;
+		color: #fafbfd;
 		border-bottom-color: #1b2130;
 	}
 	.key-editor-key.mouse-pitch
 	{
-		background-color: #78afbe;
+		background-color: #8dc1cd;
 	}
 	.key-editor-key.black.mouse-pitch
 	{
@@ -1554,7 +1568,7 @@
 	}
 	.part-border
 	{
-		color: #ccd2db;
+		color: #ffffff;
 		background-color: #077a92;
 		font-size: 8dp;
 	}
@@ -1601,12 +1615,12 @@
 	.key-editor-key.drum-sound.selected
 	{
 		background-color: #077a92;
-		color: #ccd2db;
+		color: #ffffff;
 	}
 	.key-editor-key.drum-sound.drop-target
 	{
 		background-color: #8a35c4;
-		color: #ccd2db;
+		color: #ffffff;
 	}
 	.drum-sound-mute
 	{
@@ -1706,7 +1720,7 @@
 	}
 	.sound-slot.dark
 	{
-		color: #ccd2db;
+		color: #fafbfd;
 	}
 	.articulation-item.direction
 	{
@@ -1770,7 +1784,7 @@
 	.pitchbend-control.on
 	{
 		background-color: #077a92;
-		color: #ccd2db;
+		color: #ffffff;
 	}
 	.controller-range
 	{
@@ -2537,14 +2551,14 @@
 	}
 	.onscreen-keyboard .white-key
 	{
-		background-color: #1b2130;
-		color: #ccd2db;
+		background-color: #fafbfd;
+		color: #1b2130;
 		border-color: #b6bfcc;
 	}
 	.onscreen-keyboard .black-key
 	{
-		background-color: #ccd2db;
-		color: #535d70;
+		background-color: #1b2130;
+		color: #b7bac0;
 		border-color: #b6bfcc;
 	}
 	.onscreen-keyboard .white-key.pressed, .onscreen-keyboard .black-key.pressed
