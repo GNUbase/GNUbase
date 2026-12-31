@@ -23,6 +23,7 @@ namespace
 	constexpr double g_pi = 3.14159265358979323846;
 	constexpr double g_rate = 24000.0;
 	constexpr double g_tolerance = 0.07; // seconds: how far a found beat may be off, as beat tracking is judged
+	constexpr double g_secondsPerMinute = 60.0;
 
 	// Reproducible numbers from -1 to 1.
 	class Random
@@ -281,6 +282,28 @@ namespace
 	}
 }
 
+// The middle of the gaps of a level of beats, seconds.
+double gapOf(const std::vector<double>& beats)
+{
+	std::vector<double> gaps;
+	for (size_t i = 0; i + 1 < beats.size(); ++i)
+		gaps.push_back(beats[i + 1] - beats[i]);
+	if (gaps.empty())
+		return 0.0;
+	std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
+	return gaps[gaps.size() / 2];
+}
+
+// How loud the sound nearest to a time is, 0 for none.
+double weightNear(const std::vector<engine::analysis::Pulse>& pulses, double at)
+{
+	double weight = 0.0;
+	for (const engine::analysis::Pulse& pulse : pulses)
+		if (std::abs(pulse.time - at) <= 0.05)
+			weight = std::max(weight, pulse.weight);
+	return weight;
+}
+
 TEST_CASE("tempo detection beats its first algorithm on hard material", "[unit][slow]")
 {
 	// The least each category may score on average, and what #158's algorithm scored: one tempo for all of the
@@ -291,7 +314,7 @@ TEST_CASE("tempo detection beats its first algorithm on hard material", "[unit][
 		double first;
 	};
 	const std::map<std::string, Mark> marks{{"steady", {0.99, 1.0}}, {"changing", {0.98, 0.70}},
-		{"rubato", {0.8, 0.60}}, {"swing", {0.8, 0.83}}, {"sparse", {0.98, 1.0}}, {"no percussion", {0.95, 0.07}}};
+		{"rubato", {0.95, 0.60}}, {"swing", {0.99, 0.83}}, {"sparse", {0.98, 1.0}}, {"no percussion", {0.95, 0.07}}};
 	std::map<std::string, std::vector<double>> scores;
 	double sum = 0.0;
 	double tempoError = 0.0;
@@ -368,4 +391,41 @@ TEST_CASE("beat tracking goes on from the beats kept", "[unit]")
 	CHECK(std::abs(eighths[40] - (0.5 + (40 * 0.3))) < 1e-6);
 	// Nothing after the last one: the beats kept stay.
 	CHECK(detectBeats(pulses, 25.0, {0.5, 24.2}) == std::vector<double>{0.5, 24.2});
+}
+
+TEST_CASE("tempo detection hears the tempo the material is at, not twice or half of it", "[unit][slow]")
+{
+	// The level an ear hears (#1863): fast swing is not heard at every other beat, and a slow phrase not at its
+	// eighths, whichever of the two the periods fitted better.
+	const std::vector<Performance> set = performances();
+	for (const Performance& each : set)
+	{
+		std::vector<double> truth = each.beats;
+		truth.pop_back(); // nothing sounds on the last one
+		const double expected = g_secondsPerMinute / gapOf(truth);
+		const std::vector<double> beats = engine::analysis::detectBeats(pulsesOf(each), seconds(each));
+		const double found = g_secondsPerMinute / gapOf(beats);
+		UNSCOPED_INFO(each.name << ": " << found << " BPM, the material at " << expected);
+		CHECK(std::abs((found / expected) - 1.0) < 0.03);
+	}
+}
+
+TEST_CASE("the level of the beats stays where the beats kept put it", "[unit]")
+{
+	using engine::analysis::detectBeats;
+	using engine::analysis::Pulse;
+	// Eighths of which every other one is louder, at 200 BPM: the level an ear hears is for the listener to say.
+	std::vector<Pulse> pulses;
+	for (int i = 0; i < 80; ++i)
+		pulses.push_back({0.5 + (i * 0.3), i % 2 == 0 ? 1.0 : 0.45});
+	// The first two beats kept a quarter apart say the beats are the louder eighths: the detection goes on at them.
+	const std::vector<double> kept{0.5, 1.1};
+	const std::vector<double> beats = detectBeats(pulses, 24.5, kept);
+	REQUIRE(beats.size() > 30);
+	CHECK(std::equal(kept.begin(), kept.end(), beats.begin()));
+	for (size_t i = kept.size(); i < beats.size(); ++i)
+	{
+		INFO("beat " << i);
+		CHECK(std::abs((beats[i] - beats[i - 1]) - 0.6) < 0.02);
+	}
 }

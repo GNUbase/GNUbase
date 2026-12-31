@@ -44,6 +44,14 @@ namespace gnubase::engine::analysis
 		constexpr double g_fluxLeast = 0.4;          // of the usual peak
 		constexpr double g_apart = 0.05;             // a peak nearer to an onset than that is the same sound
 		constexpr double g_softWeight = 0.5;         // of the average onset: what the usual peak weighs
+		constexpr double g_heardSlowest = 60.0;      // BPM: the slowest level of beats an ear hears
+		constexpr double g_heardFastest = 180.0;     // BPM: the fastest one
+		constexpr double g_levelNearly = 0.75;  // share of a level's beats a sound is under when nearly all have one
+		constexpr double g_levelFilled = 0.9;   // the share when the sounds fill the level
+		constexpr double g_levelBetween = 0.62; // of the beats' weight: the sounds between them from which they make
+												// a level twice as fast
+		constexpr double g_levelEqual = 0.95;   // up to which they only make it: as strong, the level is either
+		constexpr double g_levelSteps = 2;      // how often the level of the beats may be corrected
 
 		// The onset envelope: the pulses' weights at their frames, blurred and scaled to a standard deviation of 1.
 		std::vector<double> envelope(const std::vector<Pulse>& pulses, size_t frames, double blur)
@@ -210,6 +218,81 @@ namespace gnubase::engine::analysis
 			return beats;
 		}
 
+		// The middle of the gaps of a level of beats, seconds, 0 for fewer than two.
+		double gapOf(const std::vector<double>& beats)
+		{
+			if (beats.size() < 2)
+				return 0.0;
+			std::vector<double> gaps;
+			gaps.reserve(beats.size() - 1);
+			for (size_t i = 0; i + 1 < beats.size(); ++i)
+				gaps.push_back(beats[i + 1] - beats[i]);
+			std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
+			return gaps[gaps.size() / 2];
+		}
+
+		// How strongly the sound nearest to a time stands out, 0 for none.
+		double weightNear(const std::vector<Pulse>& pulses, double at)
+		{
+			double weight = 0.0;
+			for (const Pulse& pulse : pulses)
+				if (std::abs(pulse.time - at) <= g_apart)
+					weight = std::max(weight, pulse.weight);
+			return weight;
+		}
+
+		// How well a level of beats fits the sounds: the share of its beats that a sound is under, and how strongly the
+		// sounds between them stand out next to those on them.
+		struct Level
+		{
+			double covered = 0.0;
+			double between = 0.0;
+		};
+
+		Level levelOf(const std::vector<double>& beats, const std::vector<Pulse>& pulses)
+		{
+			Level level;
+			if (beats.size() < 2)
+				return level;
+			size_t covered = 0;
+			double on = 0.0;
+			double between = 0.0;
+			for (size_t i = 0; i < beats.size(); ++i)
+			{
+				const double weight = weightNear(pulses, beats[i]);
+				covered += weight > 0.0 ? 1 : 0;
+				on += weight;
+				if (i + 1 < beats.size())
+					between += weightNear(pulses, 0.5 * (beats[i] + beats[i + 1]));
+			}
+			level.covered = static_cast<double>(covered) / static_cast<double>(beats.size());
+			const auto count = static_cast<double>(beats.size());
+			level.between = on > 0.0 ? (between / (count - 1.0)) / (on / count) : 0.0;
+			return level;
+		}
+
+		// The level of the beats an ear hears (#1863): 1 as they are, 2 twice as fast, 0.5 half as fast. Twice as fast
+		// when the sounds halfway between the beats stand out about as much as those on them, so that the beats an ear
+		// takes are every other of them (fast swing), which only a tempo up to g_heardFastest allows. Half as fast when
+		// nearly every beat has a sound under it but not all, so that a level where some have none is heard instead (a
+		// slow phrase at its beats rather than at the eighths). Either keeps the level within the tempos beats are
+		// heard at.
+		double heardLevel(const std::vector<double>& beats, const std::vector<Pulse>& pulses)
+		{
+			if (beats.size() < 4)
+				return 1.0;
+			const double gap = gapOf(beats);
+			if (gap <= 0.0)
+				return 1.0;
+			const double bpm = g_secondsPerMinute / gap;
+			const Level level = levelOf(beats, pulses);
+			if (2.0 * bpm <= g_heardFastest && level.between >= g_levelBetween && level.between < g_levelEqual)
+				return 2.0;
+			if (0.5 * bpm >= g_heardSlowest && level.covered >= g_levelNearly && level.covered < g_levelFilled)
+				return 0.5;
+			return 1.0;
+		}
+
 		// The time from beat to beat at the end of the beats kept, 0 for fewer than two: the middle one of the last
 		// three gaps, as the last beat may have been moved off the tempo before it; of two gaps the first.
 		double lastGap(const std::vector<double>& kept)
@@ -343,8 +426,7 @@ namespace gnubase::engine::analysis
 		const std::vector<double> onsets = envelope(pulses, frames, g_blur);
 		const size_t from =
 			kept.empty() ? 0 : std::min(static_cast<size_t>(std::llround(kept.back() * g_frameRate)), frames - 1);
-		const std::vector<double> tempo =
-			periods(envelope(pulses, frames, g_wideBlur), lastGap(kept) * g_frameRate, from);
+		std::vector<double> tempo = periods(envelope(pulses, frames, g_wideBlur), lastGap(kept) * g_frameRate, from);
 		if (tempo.empty())
 			return kept;
 		std::vector<double> times;
@@ -352,36 +434,52 @@ namespace gnubase::engine::analysis
 		for (const Pulse& pulse : pulses)
 			times.push_back(pulse.time);
 		std::sort(times.begin(), times.end());
-		// Each beat moves onto the nearest pulse, if it is near; those before the first such beat and after the last
-		// are left out, but for the beats kept.
-		std::vector<double> beats = kept;
-		std::vector<bool> onPulse(kept.size(), true);
-		for (const size_t frame : track(onsets, tempo, from, !kept.empty()))
+		// The beats the tracker places at the period at each time, each onto the nearest pulse if it is near; those
+		// before the first such beat and after the last are left out, but for the beats kept.
+		const auto beatsAt = [&](const std::vector<double>& periodsAt)
 		{
-			if (!kept.empty() && frame <= from)
-				continue;
-			const double at = static_cast<double>(frame) / g_frameRate;
-			const auto next = std::lower_bound(times.begin(), times.end(), at);
-			double closest = g_snap * tempo[frame / g_step] / g_frameRate;
-			std::optional<double> snapped;
-			if (next != times.end() && *next - at <= closest)
+			std::vector<double> placed = kept;
+			std::vector<bool> onPulse(kept.size(), true);
+			for (const size_t frame : track(onsets, periodsAt, from, !kept.empty()))
 			{
-				closest = *next - at;
-				snapped = *next;
+				if (!kept.empty() && frame <= from)
+					continue;
+				const double at = static_cast<double>(frame) / g_frameRate;
+				const auto next = std::lower_bound(times.begin(), times.end(), at);
+				double closest = g_snap * periodsAt[frame / g_step] / g_frameRate;
+				std::optional<double> snapped;
+				if (next != times.end() && *next - at <= closest)
+				{
+					closest = *next - at;
+					snapped = *next;
+				}
+				if (next != times.begin() && at - *std::prev(next) <= closest)
+					snapped = *std::prev(next);
+				const double hit = snapped.value_or(at);
+				if (!placed.empty() && hit <= placed.back())
+					continue;
+				placed.push_back(hit);
+				onPulse.push_back(snapped.has_value());
 			}
-			if (next != times.begin() && at - *std::prev(next) <= closest)
-				snapped = *std::prev(next);
-			const double placed = snapped.value_or(at);
-			if (!beats.empty() && placed <= beats.back())
-				continue;
-			beats.push_back(placed);
-			onPulse.push_back(snapped.has_value());
+			const auto first = std::find(onPulse.begin(), onPulse.end(), true) - onPulse.begin();
+			const auto last = onPulse.rend() - std::find(onPulse.rbegin(), onPulse.rend(), true);
+			if (last - first < 2)
+				return std::vector<double>{};
+			return std::vector<double>(placed.begin() + first, placed.begin() + last);
+		};
+		std::vector<double> beats = beatsAt(tempo);
+		// The level an ear hears (#1863), which Multiply by 2 and Divide by 2 correct by hand: twice as fast or half as
+		// fast, at a period as much shorter or longer. Beats kept say which level it is, so it goes on in it.
+		for (int step = 0; step < g_levelSteps && kept.empty(); ++step)
+		{
+			const double level = heardLevel(beats, pulses);
+			if (level == 1.0)
+				break;
+			for (double& period : tempo)
+				period /= level;
+			beats = beatsAt(tempo);
 		}
-		const auto first = std::find(onPulse.begin(), onPulse.end(), true) - onPulse.begin();
-		const auto last = onPulse.rend() - std::find(onPulse.rbegin(), onPulse.rend(), true);
-		if (last - first < 2)
-			return {};
-		return {beats.begin() + first, beats.begin() + last};
+		return beats;
 	}
 
 	std::vector<double> rescaleBeats(const std::vector<double>& beats, double factor, bool offbeat)
