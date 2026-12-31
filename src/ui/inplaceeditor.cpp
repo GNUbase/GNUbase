@@ -49,15 +49,28 @@ namespace gnubase::ui
 				element->SetInnerRML(rml);
 		}
 
-		// The in-place editor's Part Editing Mode options (reference manual p. 1260), as editor.set names them.
+		// The in-place editor's Part Editing Mode options (reference manual p. 1260), as editor.set names them, with
+		// the ids of their text in the table (#52), which the editors' toolbar's options use too.
 		constexpr std::array<std::pair<const char*, const char*>, 2> g_editingModes = {{
-			{"allParts", "All Parts"},
-			{"activePart", "Active Part"},
+			{"allParts", "midiEditor.allParts"},
+			{"activePart", "midiEditor.activePart"},
 		}};
 
 		std::string checked(bool on)
 		{
 			return on ? R"( checked="")" : "";
+		}
+
+		std::string encode(const std::string& text)
+		{
+			return Rml::StringUtilities::EncodeRml(text);
+		}
+
+		// Text that the user wrote, such as a part's name: marked as user data, which the audit of the text skips, as
+		// it asks for the table's text only (#52).
+		std::string userText(const std::string& text)
+		{
+			return R"(<span data-i18n-user="">)" + encode(text) + "</span>";
 		}
 	}
 
@@ -195,12 +208,16 @@ namespace gnubase::ui
 		if (Rml::Element* toolbar = element->QuerySelector(".key-editor-toolbar"))
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
-			holder->SetInnerRML(R"(<div class="toolbar-section" section="parts" label="Multiple Part Controls">)"
-								R"(<button class="in-place-editing-mode" menu="in-place-editing-mode-menu)" +
-				suffix +
-				R"(" title="Part Editing Mode">Part Editing Mode</button>)"
+			// Its text comes from the table (#52), as the editors' toolbar's does.
+			holder->SetInnerRML(std::string(R"(<div class="toolbar-section" section="parts" label=")") +
+				encode(m_strings.text("inPlaceEditor.multiplePartControls")) +
+				R"(">)"
+				R"(<button class="in-place-editing-mode" menu="in-place-editing-mode-menu)" +
+				suffix + R"(" title=")" + encode(m_strings.text("midiEditor.editingMode")) + R"(">)" +
+				encode(m_strings.text("midiEditor.editingMode")) +
+				R"(</button>)"
 				R"(<button class="in-place-active-part" menu="in-place-active-part-menu)" +
-				suffix + R"(" title="Activate Part for Editing"/></div>)");
+				suffix + R"(" title=")" + encode(m_strings.text("midiEditor.activePartTip")) + R"("/></div>)");
 			toolbar->InsertBefore(holder->RemoveChild(holder->GetFirstChild()), toolbar->GetFirstChild());
 			sectionsAdded(*toolbar); // a section of the toolbar's setup pane (p. 1575)
 		}
@@ -232,14 +249,15 @@ namespace gnubase::ui
 					const std::string name = Rml::StringUtilities::EncodeRml(part.at("name").get<std::string>());
 					if (id == view.at("activePart"))
 						active = name;
-					parts += R"(<menuitem type="toggle" active-part=")" + id.dump() + '"' +
+					parts += R"(<menuitem type="toggle" data-i18n-user="" active-part=")" + id.dump() + '"' +
 						checked(id == view.at("activePart")) + ">" + name + "</menuitem>";
 				}
-		setInner(element->QuerySelector(".in-place-active-part"), active.empty() ? "No Part" : active);
+		setInner(element->QuerySelector(".in-place-active-part"),
+			active.empty() ? encode(m_strings.text("midiEditor.noPart")) : userText(active));
 		std::string modes;
-		for (const auto& [mode, label] : g_editingModes)
+		for (const auto& [mode, labelId] : g_editingModes)
 			modes += std::string(R"(<menuitem type="toggle" editing-mode=")") + mode + '"' +
-				checked(view.at("editingMode") == mode) + ">" + label + "</menuitem>";
+				checked(view.at("editingMode") == mode) + ">" + encode(m_strings.text(labelId)) + "</menuitem>";
 		setInner(editor.menus[0].get(), modes);
 		setInner(editor.menus[1].get(), parts);
 	}

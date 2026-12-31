@@ -8,10 +8,11 @@ dialog, the preferences and key commands dialogs, the mixer's strips, snapshot c
 Audio Connections dialog, the track controls settings dialog, the track list, the inspector, the info line, the list
 editor, the sample and audio part editors, the controller lanes, the chord pads, the sampler and drum machine panels,
 the pattern editor, the history panel, the pool panel, the meter display and the project window's File, Edit, Media,
-Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
-the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu, the Tap
-Tempo message and the titles and filter names of the file and folder dialogs that the OS shows. The rest of the UI
-follows in later slices of #52.
+Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the MIDI editors' toolbar, their
+part editing menus, their chord editing section and Visibility tab, the in-place editor's multiple part controls, the
+panels' and strips' titles, the windows' native titles, the undo step names the UI gives its transactions, the Track
+Versions pop-up menu, the Tap Tempo message and the titles and filter names of the file and folder dialogs that the OS
+shows. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -413,6 +414,9 @@ follows in later slices of #52.
   data marked option by option or in spans, so that the fixed Quantize Link, Drum-Map Link, No Drum Map, drum map menu
   items and output choices stay audited. `tests/keyeditor_ui_tests.cpp` and `tests/drumeditor_ui_tests.cpp` audit the
   key and drum editors' toolbars, info lines, rulers, drum sound fields and every menu in pseudo mode.
+  `tests/midieditor_tests.cpp` audits the editors' shared toolbar, their part editing and active part menus with the
+  search field's placeholder, the chord editing section with a recognized chord and the Visibility tab's rows, and
+  `tests/inplaceeditor_ui_tests.cpp` the in-place editor's multiple part controls and their menus, both in pseudo mode.
 - **Sample editor.** The sample editor's C++-built toolbar and its inspector take their text from the table
   (`sampleEditor.*` and `editor.audition`, with the shared `toolbar.*`, `playMode.*`, `menu.edit.*`, `audioProcess.*`,
   `infoLine.*`, `common.*` and `note.*` entries): the tools, the Window Layout's parts, the Preview controls, snap, grid
