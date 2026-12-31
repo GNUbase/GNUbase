@@ -120,17 +120,7 @@ namespace gnubase::ui
 			return id == "remote-page-next" || id == "remote-page-previous";
 		}
 
-		// Whether the element is one that the keys type into, whose keys the layout's cursor keys leave alone. A check
-		// box of the inspector types nothing, so the cursor keys move the selection while it has the focus.
-		bool typing(const Rml::Element& element)
-		{
-			const Rml::String& tag = element.GetTagName();
-			if (tag == "select" || tag == "textarea")
-				return true;
-			return tag == "input" && element.GetAttribute<Rml::String>("type", "text") != "checkbox";
-		}
-
-		// Whether the element is a field that the keys type text into, which Esc belongs to too. A drop-down list isn't
+		// Whether the element is a field that the keys type text into, which Esc belongs to. A drop-down list isn't
 		// one: the user chooses in it with the keys and ends Learn mode with Esc after that (p. 1086).
 		bool texting(const Rml::Element& element)
 		{
@@ -138,6 +128,13 @@ namespace gnubase::ui
 			if (tag == "textarea")
 				return true;
 			return tag == "input" && element.GetAttribute<Rml::String>("type", "text") != "checkbox";
+		}
+
+		// Whether the element is one that the keys type into, whose keys the layout's cursor keys leave alone. A check
+		// box of the inspector types nothing, so the cursor keys move the selection while it has the focus.
+		bool typing(const Rml::Element& element)
+		{
+			return element.GetTagName() == "select" || texting(element);
 		}
 
 		// Whether the element is a drop-down list whose list of options is open, which the keys choose in and Esc
