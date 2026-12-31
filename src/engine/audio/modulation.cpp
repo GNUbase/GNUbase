@@ -348,8 +348,11 @@ namespace gnubase::engine
 		// The cycles of its speed that the display covers: a Step Modulator's whole sequence, one step per cycle, and
 		// four cycles of Random's speed, as its values change with them.
 		const auto steps = std::clamp<int64_t>(std::llround(values[ModulatorParameter::StepCount]), 1, 32);
-		const double covered =
-			*type == ModulatorType::Step ? static_cast<double>(steps) : (*type == ModulatorType::Random ? 4.0 : 1.0);
+		double covered = 1.0;
+		if (*type == ModulatorType::Step)
+			covered = static_cast<double>(steps);
+		else if (*type == ModulatorType::Random)
+			covered = 4.0;
 		const double phaseOffset = values[ModulatorParameter::Phase];
 		waveform.reserve(points);
 		for (size_t i = 0; i < points; ++i)

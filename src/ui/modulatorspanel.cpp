@@ -824,10 +824,12 @@ namespace gnubase::ui
 		Rml::ElementList graphs;
 		if (m_slots)
 			m_slots->QuerySelectorAll(graphs, "modulator-graph");
-		for (Rml::Element* element : graphs)
-			if (const auto* graph = dynamic_cast<ModulatorGraph*>(element); graph != nullptr && graph->changing())
-				return true;
-		return false;
+		return std::any_of(graphs.begin(), graphs.end(),
+			[](const Rml::Element* element)
+			{
+				const auto* graph = dynamic_cast<const ModulatorGraph*>(element);
+				return graph != nullptr && graph->changing();
+			});
 	}
 
 	bool ModulatorsPanel::fieldFocused() const

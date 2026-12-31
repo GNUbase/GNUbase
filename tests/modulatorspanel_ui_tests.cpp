@@ -14,7 +14,6 @@
 #include "ui/mixer.h"
 #include "ui/tracklist.h"
 
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -27,7 +26,6 @@
 #include <vector>
 
 using namespace gnubase;
-using Catch::Approx;
 using engine::Json;
 
 namespace

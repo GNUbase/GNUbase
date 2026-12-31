@@ -179,8 +179,11 @@ namespace gnubase::ui
 
 	void ModulatorGraph::showNodes()
 	{
-		const size_t count =
-			m_type == "step" ? static_cast<size_t>(std::max(m_count, 0)) : (m_type == "shaper" ? m_nodes.size() : 0);
+		size_t count = 0;
+		if (m_type == "step")
+			count = static_cast<size_t>(std::max(m_count, 0));
+		else if (m_type == "shaper")
+			count = m_nodes.size();
 		while (m_nodesShown.size() > count)
 		{
 			if (Rml::Element* element = m_nodesShown.back().get())
@@ -354,7 +357,8 @@ namespace gnubase::ui
 
 	void ModulatorGraph::drag(const Rml::Event& event)
 	{
-		if (!m_grabbed || m_change == nullptr)
+		const std::optional<size_t> grabbed = m_grabbed;
+		if (!grabbed || m_change == nullptr)
 			return;
 		const Rml::Vector2<double> at = position(event);
 		const Rml::Vector2<double> by = at - m_last;
@@ -373,17 +377,17 @@ namespace gnubase::ui
 				moveLevelsBy(m_moveBy);
 				return;
 			}
-			setLevel(*m_grabbed, at.y);
+			setLevel(*grabbed, at.y);
 			return;
 		}
-		if (*m_grabbed >= m_nodes.size())
+		if (*grabbed >= m_nodes.size())
 			return;
 		if (m_segment)
 		{
-			bendNode(*m_grabbed, bentCurve(*m_grabbed, at.y - m_press.y));
+			bendNode(*grabbed, bentCurve(*grabbed, at.y - m_press.y));
 			return;
 		}
-		const engine::ModulatorNode& node = m_nodes.at(*m_grabbed);
+		const engine::ModulatorNode& node = m_nodes.at(*grabbed);
 		// Shift makes the drag finer, Ctrl keeps it to the time axis and Alt to the level axis (p. 1056).
 		const double scale = held(event, "shift_key") ? 0.25 : 1.0;
 		double across = node.position;
@@ -392,7 +396,7 @@ namespace gnubase::ui
 			across += by.x * scale;
 		if (!held(event, "ctrl_key") && !held(event, "meta_key"))
 			up += by.y * scale;
-		moveNode(*m_grabbed, across, up);
+		moveNode(*grabbed, across, up);
 	}
 
 	double ModulatorGraph::bentCurve(size_t index, double moved) const

@@ -1168,8 +1168,12 @@ TEST_CASE("a modulator's waveform says what it plays over its cycle", "[unit]")
 	const Json step = add("step",
 		{{"numberOfSteps", 4}, {"step1", 0.0}, {"step2", 0.25}, {"step3", 0.5}, {"step4", 0.75}, {"slope", 0.0}});
 	const std::vector<double> steps = wave(step);
+	const size_t perStep = steps.size() / 4;
 	for (size_t i = 0; i < steps.size(); ++i)
-		CHECK(steps.at(i) == Approx(0.25 * static_cast<double>(i / (steps.size() / 4))));
+	{
+		const size_t stepIndex = i / perStep;
+		CHECK(steps.at(i) == Approx(0.25 * static_cast<double>(stepIndex)));
+	}
 
 	// A Shaper's envelope, its start and end levels linked (p. 1055).
 	const ObjectId shaper = add("shaper", {{"syncMode", 0}, {"frequency", 1.0}}).at("id").get<ObjectId>();

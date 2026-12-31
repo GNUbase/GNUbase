@@ -302,7 +302,7 @@ namespace gnubase::engine
 		Json describedJson(const Project& project, const Modulator& modulator)
 		{
 			Json json = toJson(project, modulator);
-			std::vector<double> waveform = modulatorWaveform(modulator);
+			const std::vector<double> waveform = modulatorWaveform(modulator);
 			if (!waveform.empty())
 				json["waveform"] = std::move(waveform);
 			return json;
