@@ -690,7 +690,6 @@
 			end
 		end
 
-		-- One object of the edit area.
 		-- What an object of the edit area holds: its name and, while it is selected, the handles at its corners.
 		local function objectInnerRml(control)
 			local handles = ""
@@ -703,6 +702,7 @@
 			return '<span class="panel-object-name" data-i18n-user="">' .. escape(control.name) .. "</span>" .. handles
 		end
 
+		-- One object of the edit area.
 		local function objectRml(document, i, control)
 			local w, h = sizeOf(document, control)
 			local class = "panel-object list-item kind-" .. (control.kind ~= "" and control.kind or "knob")
