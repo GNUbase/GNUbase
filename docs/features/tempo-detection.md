@@ -26,6 +26,18 @@ half as much as the average onset.
    far that gap is from the period there. The beats run back from the best frame in the last period.
 4. A beat within an eighth of a beat of a pulse moves onto it, so a steady performance gives exact tempos; the beats
    before the first such beat and after the last are left out.
+5. The level an ear hears (#1863): the periods twice as short and twice as long, tracked the same way, give the levels
+   the same sounds can make, and of them the one the sounds fit is the beats. Twice as fast when the sounds halfway
+   between the beats stand out from about two thirds of those on them and not as much as those, and the sounds two
+   thirds of the way between the faster beats of that level are there too (fast swing, whose every beat carries a sound
+   and whose eighths are swung), which only a tempo up to 180 BPM allows. Half as fast when nearly every beat has a
+   sound under it but not all, those without scattered over the material rather than in a stretch of them without any
+   (a break), with the sounds on the level and none between it, so that a level where every one of them has a sound is
+   heard instead (a slow phrase at its beats rather than at its eighths), and with the sounds two beats from a beat
+   without one at most 0.85 of the weight of those one beat from it, which is what the weaker offbeats around a
+   phrase's beats give, so that quarters that rest now and then, of one weight all around them, keep their tempo, from
+   60 BPM. Either keeps the level between 60 and 180 BPM, and beats kept say which level it is, so the detection goes
+   on in it.
 
 Beats to keep (`kept`), such as those up to one corrected by hand, stay as they are, and the detection goes on after
 the last one: every beat follows from it, the tempo is sought around that of the last beats kept rather than around 120
@@ -43,13 +55,20 @@ only the onsets of hitpoint detection.
 |---|---|---|
 | Steady: drums at 138 BPM, syncopated ones at 92 BPM | 1.00 | 1.00 |
 | Changing: drums from 88 to 132, 160 to 95 and at once from 100 to 144 BPM | 0.70 | 1.00 |
-| Rubato: plucked phrases whose tempo sways by a quarter, hands 8 ms apart | 0.60 | 0.87 |
-| Swing at 112 and 168 BPM | 0.83 | 0.83 |
+| Rubato: plucked phrases whose tempo sways by a quarter, hands 8 ms apart | 0.60 | 0.99 |
+| Swing at 112 and 168 BPM | 0.83 | 1.00 |
 | Sparse: fewer than two of three beats sound | 1.00 | 1.00 |
 | No percussion: legato strings at 76 and 108 BPM | 0.07 | 0.99 |
 
-Where it misses, it hears every other beat (the fast swing) or the eighths (one of the rubato phrases): what Multiply by
-2 and Divide by 2 are for.
+Before the level was chosen (#1863), it heard the fast swing at every other beat and one rubato phrase at its eighths, the
+two cases that the level rule above gets right; what Multiply by 2 and Divide by 2 are for is material where the listener
+hears another level than it does. What the rule still cannot tell apart: eighths between the beats that stand as loud as
+those on them are heard as eighths unless other sounds lie two thirds of the way between the faster beats, so a swing
+that fills every other beat only halfway is left at the tempo of its periods, where Multiply by 2 brings it right; and
+eighths whose beat rests together with the eighth after it leave the stronger beats two beats from the beats without a
+sound, which the halving does not take for a phrase's offbeats: such a piece is left at the tempo of its eighths, where
+Divide by 2 brings it right. What the halving takes for a slow phrase's eighths is loud and soft beats in turn, with some
+of the soft ones missing. A level where every beat carries a sound is never moved.
 
 `rescaleBeats` makes beats a factor as fast (a beat between each two for 2, every other one for 0.5, 4/3 and 3/4 by
 interpolating between them) and moves them by half a beat (offbeat); `smoothBeats` puts them on the straight line that
@@ -120,5 +139,11 @@ rescaling and smoothing; the factors, offbeat correction, smoothing, detecting a
 linear, MIDI parts and parts shorter than 7 seconds, audio in musical mode, reset with an inactive tempo track;
 `tempo.fromMidi` with quarters and eighths, selected notes, Begin at Bar Start and its errors, a ramp after the notes,
 notes keeping their time; `tempo.detectBeats` and going on from beats kept. `tests/tempoaccuracy_tests.cpp`: the
-accuracy above with a least score per kind of material, and the same beats from other block sizes.
+accuracy above with a least score per kind of material, the tempo of the material rather than twice or half of it for
+each of the 14 performances, the level staying where beats kept put it, the same beats from other block sizes, and the
+level of material the rule was not fitted to: eighths at 0.5 to 0.9 of the beats' weight from 60 to 180 BPM, with a
+break of five seconds and with rests on every sixth and eighth beat, each at its own tempo or at the one the periods
+fit before the rule, which is what the detection heard before the level was chosen; and quarters of one weight with
+nothing between them from 124 to 150 BPM, without rests, with every sixth beat resting, with every eighth, and with
+the rests of a fixed series, each at its own tempo.
 `tests/tempotrack_ui_tests.cpp` drives both dialogs in the app, with the switches' state and a beat dragged elsewhere.

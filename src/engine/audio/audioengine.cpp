@@ -1875,8 +1875,8 @@ namespace gnubase::engine
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
 		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
 		// name a later one's node.
-		program->controlRoom = m_controlRoom.routing(
-			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize, clickBus);
+		program->controlRoom = m_controlRoom.routing(snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts,
+			m_outputPorts, format.blockSize, clickBus, format.sampleRate);
 		if (program->controlRoom)
 		{
 			program->metersMix = program->controlRoom->monitoring;
@@ -3524,7 +3524,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
+						saved.speakers},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3590,7 +3591,7 @@ namespace gnubase::engine
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
 					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None);
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same

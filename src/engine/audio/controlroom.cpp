@@ -16,6 +16,15 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr const char* g_setting = "audio.controlRoom";
+		// The user's own presets of the control room's channels (reference manual p. 40), which save their insert
+		// slots too once the channels have some.
+		constexpr const char* g_presetsSetting = "audio.controlRoomPresets";
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
 
 		// The channel types a user adds (reference manual pp. 521-522): the state's list of them, how many there can
 		// be, the name of the first, and the only format they have, if they have only one.
@@ -68,7 +77,7 @@ namespace gnubase::engine
 		Json downmixDefaults()
 		{
 			return {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"sideLevel", 0.0},
-				{"topLevel", 0.0}, {"gain", 0.0}};
+				{"topLevel", 0.0}, {"gain", 0.0}, {"lfeLowPass", false}, {"ltRt", false}, {"ltRtPhaseShift", false}};
 		}
 
 		Json defaults()
@@ -232,7 +241,8 @@ namespace gnubase::engine
 				{"properties",
 					{{"format", {{"type", "string"}, {"enum", formatNames()}}}, {"centerLevel", range(-144, 12)},
 						{"lfeLevel", range(-144, 12)}, {"surroundLevel", range(-144, 12)},
-						{"sideLevel", range(-144, 12)}, {"topLevel", range(-144, 12)}, {"gain", range(-144, 12)}}},
+						{"sideLevel", range(-144, 12)}, {"topLevel", range(-144, 12)}, {"gain", range(-144, 12)},
+						{"lfeLowPass", boolean()}, {"ltRt", boolean()}, {"ltRtPhaseShift", boolean()}}},
 				{"additionalProperties", false}};
 		}
 
@@ -263,6 +273,62 @@ namespace gnubase::engine
 			for (const auto& property : properties.items())
 				if (const auto given = parameters.find(property.key()); given != parameters.end())
 					to[property.key()] = *given;
+		}
+
+		// The channels of a state as one of the user's own presets keeps them (reference manual pp. 40, 528-530):
+		// what the Control Room page sets up, each channel with its name, format, device ports, input gain and phase
+		// and, a monitor, its downmix presets. What a channel plays, its level and its switches are the user's, as on
+		// the Main tab, and the cue mixes aren't the control room's.
+		Json presetChannels(const Json& state)
+		{
+			Json preset = Json::object();
+			for (const ChannelType& type : g_types)
+			{
+				preset[type.list] = Json::array();
+				for (const Json& channel : state.at(type.list))
+				{
+					Json kept = {{"name", channel.at("name")}, {"format", channel.at("format")},
+						{"ports", channel.at("ports")}, {"gain", channel.at("gain")}, {"phase", channel.at("phase")}};
+					if (channel.contains("downmixPresets"))
+					{
+						kept["downmixPresets"] = channel.at("downmixPresets");
+						kept["downmixPreset"] = channel.at("downmixPreset");
+					}
+					preset[type.list].push_back(std::move(kept));
+				}
+			}
+			return preset;
+		}
+
+		// A channel of a preset: what presetChannels keeps of one.
+		Json presetChannelSchema()
+		{
+			Json properties = {{"name", {{"type", "string"}, {"minLength", 1}}},
+				{"format", {{"type", "string"}, {"enum", formatNames()}}},
+				{"ports", {{"type", "array"}, {"items", {{"type", "string"}}}}}, {"gain", range(-24, 24)},
+				{"phase", boolean()}, {"downmixPresets", {{"type", "array"}, {"items", downmixSchema()}}},
+				{"downmixPreset", {{"type", "integer"}, {"minimum", 1}}}};
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", {"name", "format"}}};
+		}
+
+		// The parameters of controlRoom.applyPreset, controlRoom.savePreset and controlRoom.removePreset: the name
+		// of one of the user's own presets.
+		Json presetParameters()
+		{
+			return {{"type", "object"}, {"additionalProperties", false},
+				{"properties", {{"name", {{"type", "string"}}}}}, {"required", {"name"}}};
+		}
+
+		// What controlRoom.presets, controlRoom.savePreset and controlRoom.removePreset return.
+		Json presetsResult()
+		{
+			Json properties = {{"name", {{"type", "string"}}}, {"exclusiveMonitorPorts", boolean()}};
+			for (const ChannelType& type : g_types)
+				properties[type.list] = {{"type", "array"}, {"items", presetChannelSchema()}};
+			Json preset = {{"type", "object"}, {"properties", std::move(properties)}};
+			return {{"type", "object"},
+				{"properties", {{"presets", {{"type", "array"}, {"items", std::move(preset)}}}}},
+				{"required", {"presets"}}};
 		}
 
 		float gainOf(const Json& decibels)
@@ -437,12 +503,55 @@ namespace gnubase::engine
 			}
 		}
 
+		// The Lt/Rt encoding of a 5.1 main mix in a stereo preset is a matrix encoding (reference manual p. 835): each
+		// surround channel plays in both outputs, the left one negative in left and positive in right and the right
+		// one the other way around, so that a decoder finds them by what lies in both with opposite signs, while the
+		// front channels stay as the plain fold leaves them:
+		//   left = L + 0.707 C - a Ls - b Rs
+		//   right = R + 0.707 C + b Ls + a Rs
+		// The encoding's own gains are 1 and b / a, which the preset's surround level scales: switching the encoding
+		// on sets that level to -1.2 dB, which is a.
+		void encodeSurround(std::vector<float>& gains, ChannelFormat room, ChannelFormat downmix)
+		{
+			const std::vector<Speaker>& roomSpeakers = speakers(room);
+			const std::vector<Speaker>& downmixSpeakers = speakers(downmix);
+			const auto column = [&roomSpeakers](Speaker speaker)
+			{
+				const auto found = std::find(roomSpeakers.begin(), roomSpeakers.end(), speaker);
+				return found == roomSpeakers.end() ? roomSpeakers.size()
+												   : static_cast<size_t>(found - roomSpeakers.begin());
+			};
+			const auto row = [&downmixSpeakers](Speaker speaker)
+			{
+				const auto found = std::find(downmixSpeakers.begin(), downmixSpeakers.end(), speaker);
+				return found == downmixSpeakers.end() ? downmixSpeakers.size()
+													  : static_cast<size_t>(found - downmixSpeakers.begin());
+			};
+			const size_t left = row(Speaker::L);
+			const size_t right = row(Speaker::R);
+			const size_t leftSurround = column(Speaker::Ls);
+			const size_t rightSurround = column(Speaker::Rs);
+			const auto put = [&gains, sources = roomSpeakers.size(), rows = downmixSpeakers.size()](
+								 size_t to, size_t from, double gain)
+			{
+				if (to < rows && from < sources)
+					gains[(to * sources) + from] = static_cast<float>(gain);
+			};
+			const double a = std::sqrt(19.0 / 25.0); // -1.2 dB
+			const double b = std::sqrt(6.0 / 25.0);
+			put(left, leftSurround, -1.0);
+			put(right, leftSurround, b / a);
+			put(left, rightSurround, -b / a);
+			put(right, rightSurround, 1.0);
+		}
+
 		// The gains of a monitor's conversion from the main mix's format to its downmix preset's format and from that
 		// to the monitor's format, converted twice with conversionGains (reference manual pp. 526, 834-835): speakers
 		// of the same name stay as they are, the others fold as on the busses. The preset's levels scale them while
-		// mixing, as they change without a new graph.
+		// mixing, as they change without a new graph. encoding: the preset's Lt/Rt encoding replaces the surround
+		// channels' plain fold with the matrix encoding above (p. 835).
 		std::vector<float> monitorGains(
-			ChannelFormat room, ChannelFormat downmix, ChannelFormat monitor, double centerGain)
+			ChannelFormat room, ChannelFormat downmix, ChannelFormat monitor, double centerGain, bool encoding = false)
 		{
 			const auto sources = static_cast<size_t>(channelCount(room));
 			const auto folded = static_cast<size_t>(channelCount(downmix));
@@ -450,7 +559,9 @@ namespace gnubase::engine
 			std::vector<float> gains(targets * sources, 0.0f);
 			if (sources == 0 || folded == 0 || targets == 0)
 				return gains;
-			const std::vector<float> toDownmix = conversionGains(room, downmix, centerGain);
+			std::vector<float> toDownmix = conversionGains(room, downmix, centerGain);
+			if (encoding)
+				encodeSurround(toDownmix, room, downmix);
 			const std::vector<float> toMonitor = conversionGains(downmix, monitor, centerGain);
 			for (size_t t = 0; t < targets; ++t)
 				for (size_t d = 0; d < folded; ++d)
@@ -471,6 +582,20 @@ namespace gnubase::engine
 			for (uint32_t i = 0; i < frames; ++i)
 				out[i] += in[i] * (from + (step * static_cast<float>(i + 1)));
 		}
+
+		// The Lt/Rt encoding of a downmix preset (reference manual p. 835): switching it on sets the preset's surround
+		// level to this, as the reference does, which the user changes afterwards.
+		constexpr double g_ltRtSurroundLevel = -1.2;
+		// The preset's low-pass on the LFE channel (p. 835): a second-order Butterworth low-pass at 120 Hz, the band
+		// that the LFE channel of a film mix carries.
+		constexpr double g_lfeLowPassFrequency = 120.0;
+		// The two branches of the 90-degree network that the phase shift turns the surround channels by (p. 835), a set
+		// of first-order all passes each: their corners interleave from 70 Hz to 13 kHz, so that the surround channels
+		// stay within ten degrees of 90 from the front ones between 150 Hz and 6 kHz, without adding a delay.
+		constexpr std::array<double, 3> g_frontTurn = {70.0, 950.0, 13000.0};
+		constexpr std::array<double, 2> g_surroundTurn = {260.0, 3400.0};
+		static_assert(g_frontTurn.size() == ControlRoomRouting::g_turnSections);
+		static_assert(g_surroundTurn.size() <= ControlRoomRouting::g_turnSections);
 	}
 
 	Json controlRoomSchema()
@@ -519,7 +644,15 @@ namespace gnubase::engine
 			{
 				Json entry = {{"format", channel.at("format")}, {"ports", channel.at("ports")}};
 				if (std::string(type.type) == "monitor")
+				{
+					// The preset's output configuration and its filters and encoding shape the routing, so that a
+					// change of them builds the graph again, as a change of the preset selected does.
 					entry["downmixFormat"] = downmixFormatName(channel);
+					const Json& preset = selectedDownmixPreset(channel);
+					entry["downmixLfeLowPass"] = preset.value("lfeLowPass", false);
+					entry["downmixLtRt"] = preset.value("ltRt", false);
+					entry["downmixLtRtPhaseShift"] = preset.value("ltRtPhaseShift", false);
+				}
 				routed[type.list].push_back(std::move(entry));
 			}
 		if (routed != m_routed)
@@ -655,7 +788,7 @@ namespace gnubase::engine
 
 	std::unique_ptr<const ControlRoomRouting> ControlRoom::routing(const RenderSnapshot& snapshot, double centerGain,
 		PanLaw panLaw, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
-		uint32_t blockSize, int clickNode)
+		uint32_t blockSize, int clickNode, double sampleRate)
 	{
 		if (!m_state.at("enabled").get<bool>())
 			return nullptr;
@@ -725,9 +858,39 @@ namespace gnubase::engine
 		for (const Json& monitor : m_state.at("monitors"))
 		{
 			const ChannelFormat downmix = formatFromName(downmixFormatName(monitor)).value_or(formatOf(monitor));
-			routing->monitors.push_back(
-				{ports(monitor, outputs), monitorGains(formats[0], downmix, formatOf(monitor), centerGain)});
-			taking(routing->monitors.back().ports);
+			const Json& preset = selectedDownmixPreset(monitor);
+			ControlRoomRouting::Monitor built;
+			built.ports = ports(monitor, outputs);
+			built.gains = monitorGains(formats[0], downmix, formatOf(monitor), centerGain);
+			const std::vector<Speaker> roomSpeakers = speakers(formats[0]);
+			const auto roomChannels = static_cast<size_t>(channelCount(formats[0]));
+			built.lfe = roomChannels; // the room's size while it has no LFE channel
+			for (size_t c = 0; c < roomChannels && c < roomSpeakers.size(); ++c)
+				if (roomSpeakers[c] == Speaker::Lfe)
+					built.lfe = c;
+			// The Lt/Rt encoding of a 5.1 main mix that the preset downmixes to stereo, and its phase shift (p. 835).
+			const bool encoding = preset.value("ltRt", false) && formats[0] == ChannelFormat::Surround51 &&
+				downmix == ChannelFormat::Stereo;
+			if (encoding)
+				built.encoded = monitorGains(formats[0], downmix, formatOf(monitor), centerGain, true);
+			if (preset.value("lfeLowPass", false) && built.lfe < roomChannels)
+			{
+				built.lfeFilter = dsp::Biquad::lowPass(sampleRate, g_lfeLowPassFrequency, std::sqrt(0.5));
+				built.lowPassed.assign(blockSize, 0.0f);
+			}
+			if (encoding && preset.value("ltRtPhaseShift", false))
+			{
+				for (const double corner : g_frontTurn)
+					built.front.push_back(dsp::Biquad::allPass1(sampleRate, corner));
+				for (const double corner : g_surroundTurn)
+					built.surround.push_back(dsp::Biquad::allPass1(sampleRate, corner));
+				built.branch.assign(roomChannels, 0);
+				for (size_t c = 0; c < roomChannels && c < roomSpeakers.size(); ++c)
+					built.branch[c] = isSurround(roomSpeakers[c]) ? 1 : 0;
+				built.filtered.assign(roomChannels * blockSize, 0.0f);
+			}
+			taking(built.ports);
+			routing->monitors.push_back(std::move(built));
 			routing->monitoring = true;
 		}
 		if (const Json& phones = m_state.at("phones"); !phones.empty())
@@ -1006,9 +1169,51 @@ namespace gnubase::engine
 			const DownmixLevels downFrom = m_monitorDownmix[m];
 			const DownmixLevels downTo = levels.downmix[m];
 			m_monitorDownmix[m] = downTo;
+			const size_t room = routing.roomAudio.size();
+			const uint32_t frames = device.frames;
+			// The preset's low-pass on the LFE channel and the phase shift's branches (pp. 834-835) run on every block,
+			// so that a monitor that comes back finds them settled. Their states stay with the control room while the
+			// filters, the main mix's format and the sample rate stay as they are: a graph built during playback
+			// changes none of them, and states that started over would cut those channels to zero, a click.
+			MonitorFilters& filters = m_monitorFilters[m];
+			if (filters.room != routing.mainFormat || filters.sampleRate != block.sampleRate ||
+				filters.lowPass != !monitor.lowPassed.empty() || filters.phaseShift != !monitor.filtered.empty())
+			{
+				filters = MonitorFilters{};
+				filters.room = routing.mainFormat;
+				filters.sampleRate = block.sampleRate;
+				filters.lowPass = !monitor.lowPassed.empty();
+				filters.phaseShift = !monitor.filtered.empty();
+			}
+			if (!monitor.lowPassed.empty())
+			{
+				const float* in = routing.roomAudio[monitor.lfe];
+				float* out = monitor.lowPassed.data();
+				for (uint32_t i = 0; i < frames; ++i)
+					out[i] = static_cast<float>(filters.lfe.process(monitor.lfeFilter, in[i]));
+				filters.lfe.flush();
+			}
+			if (!monitor.filtered.empty())
+				for (size_t i = 0; i < room; ++i)
+				{
+					const float* in = routing.roomAudio[i];
+					if (i == monitor.lfe && !monitor.lowPassed.empty())
+						in = monitor.lowPassed.data(); // the branches follow the low-pass
+					float* out = monitor.filtered.data() + (i * frames);
+					std::copy_n(in, frames, out);
+					const std::vector<dsp::Biquad>& sections = monitor.sectionsOf(i);
+					for (size_t s = 0; s < sections.size(); ++s)
+					{
+						dsp::BiquadState& state = filters.states[(i * ControlRoomRouting::g_turnSections) + s];
+						for (uint32_t f = 0; f < frames; ++f)
+							out[f] = static_cast<float>(state.process(sections[s], out[f]));
+						state.flush();
+					}
+				}
 			if (from == 0.0f && to == 0.0f)
 				continue;
-			const size_t room = routing.roomAudio.size();
+			// The encoding's gains where the preset encodes, the plain ones otherwise.
+			const std::vector<float>& gains = monitor.encoded.empty() ? monitor.gains : monitor.encoded;
 			for (size_t c = 0; c < monitor.ports.size(); ++c)
 			{
 				const int port = monitor.ports[c];
@@ -1016,15 +1221,20 @@ namespace gnubase::engine
 					continue;
 				for (size_t i = 0; i < room; ++i)
 				{
-					const float gain = monitor.gains[(c * room) + i];
+					const float gain = gains[(c * room) + i];
 					if (gain == 0.0f)
 						continue;
+					const float* audio = routing.roomAudio[i];
+					if (!monitor.filtered.empty())
+						audio = monitor.filtered.data() + (i * frames);
+					else if (i == monitor.lfe && !monitor.lowPassed.empty())
+						audio = monitor.lowPassed.data();
 					const int kind = i < roomSpeakers.size() ? category(roomSpeakers[i]) : 0;
 					const float start = from * factorOf(downFrom, kind) * gain;
 					const float end = to * factorOf(downTo, kind) * gain;
 					if (start == 0.0f && end == 0.0f)
 						continue;
-					add(device.outputs[port], routing.roomAudio[i], device.frames, start, end);
+					add(device.outputs[port], audio, device.frames, start, end);
 				}
 			}
 		}
@@ -1039,6 +1249,59 @@ namespace gnubase::engine
 		apply(next);
 		context.emit("controlRoom.changed", state());
 		return state();
+	}
+
+	Json ControlRoom::presets() const
+	{
+		const Json stored = m_settings.value(g_presetsSetting);
+		Json presets = Json::array();
+		if (!stored.is_object())
+			return presets;
+		std::vector<std::string> names;
+		names.reserve(stored.size());
+		for (const auto& item : stored.items())
+			names.push_back(item.key());
+		std::sort(names.begin(), names.end());
+		for (const std::string& name : names)
+		{
+			if (!stored.at(name).is_object())
+				continue;
+			Json preset = stored.at(name);
+			preset["name"] = name;
+			presets.push_back(std::move(preset));
+		}
+		return presets;
+	}
+
+	Json ControlRoom::appliedPreset(const std::string& name)
+	{
+		const Json stored = m_settings.value(g_presetsSetting);
+		if (!stored.is_object() || !stored.contains(name) || !stored.at(name).is_object())
+			throw CommandError("there is no control room preset " + name);
+		const Json& preset = stored.at(name);
+		Json next = m_state;
+		for (const ChannelType& type : g_types)
+		{
+			// A channel of the preset goes over the one that is there, which keeps every member the preset leaves
+			// out: what a channel plays, its level and its switches are the Main tab's, not a preset's (p. 521).
+			const Json& saved =
+				preset.contains(type.list) && preset.at(type.list).is_array() ? preset.at(type.list) : Json::array();
+			const Json& present = m_state.at(type.list);
+			Json channels = Json::array();
+			for (size_t c = 0; c < saved.size(); ++c)
+			{
+				Json channel = c < present.size() ? present.at(c) : channelDefaults(type);
+				if (saved.at(c).is_object())
+					channel.update(saved.at(c));
+				channels.push_back(std::move(channel));
+			}
+			next[type.list] = std::move(channels);
+		}
+		next = complete(next);
+		// The monitor that plays stays the one selected, as far as the preset has monitors.
+		const auto monitors = next.at("monitors").size();
+		next["monitor"] = monitors == 0 ? 1 : std::min(next.at("monitor").get<size_t>(), monitors);
+		return next;
 	}
 
 	void ControlRoom::registerCommands(Engine& engine)
@@ -1160,7 +1423,14 @@ namespace gnubase::engine
 				"preset: its format, the output configuration the main mix is converted to (the monitor's format by "
 				"default and while it is not set), which is then converted to the monitor's format as on the busses; "
 				"centerLevel, lfeLevel, surroundLevel, sideLevel and topLevel in dB on those channels of the main "
-				"mix, and gain over all of them. downmixPreset selects another of the monitor's downmix presets "
+				"mix, and gain over all of them; lfeLowPass, which low-passes the LFE channel of the main mix at "
+				"120 Hz on its way into the monitor; ltRt, which encodes the surround channels of a 5.1 main mix "
+				"downmixed to stereo as Lt/Rt, a matrix that puts each of them in both outputs, at 0.872 and 0.490 "
+				"with opposite signs (reference manual p. 835), and sets surroundLevel to -1.2 dB, the level those "
+				"0.872 are, when it is switched on; and ltRtPhaseShift, which turns the surround channels by 90 "
+				"degrees from the front ones before they are encoded (reference manual p. 835). downmixPreset "
+				"selects another "
+				"of the monitor's downmix presets "
 				"(controlRoom.addDownmixPreset). A format with another number of channels clears the ports. save is "
 				"as in controlRoom.set.",
 				schema(std::move(changes), {"type"}), result, false},
@@ -1177,7 +1447,8 @@ namespace gnubase::engine
 			{"controlRoom.addDownmixPreset", 1,
 				"Adds a downmix preset to a monitor channel, after the ones it has, and selects it (reference manual "
 				"pp. 527-528, 834-835). It starts at 0 dB in the monitor's own output configuration, so that the main "
-				"mix plays on it as it is. controlRoom.setChannel changes the selected preset and selects another. "
+				"mix plays on it as it is, without the LFE low-pass, the Lt/Rt encoding and its phase shift. "
+				"controlRoom.setChannel changes the selected preset and selects another. "
 				"Returns the control room.",
 				schema(monitor, Json::array()), result, false},
 			[this, &engine](CommandContext& context)
@@ -1289,6 +1560,87 @@ namespace gnubase::engine
 					context.emit("controlRoom.meters", readings);
 				return readings;
 			});
+		engine.registerCommand(
+			{"controlRoom.presets", 1,
+				"The control room presets of the user's own (controlRoom.savePreset), by name: each with the "
+				"monitors, phones, external inputs and talkbacks that it brings back, their names, formats, device "
+				"ports, input gains and phases and a monitor's downmix presets, and the state of Exclusive Device "
+				"Ports for Monitor Channels it saves (reference manual pp. 40, 521, 528-530).",
+				CommandInfo{}.parameters, presetsResult(), true},
+			[this](CommandContext&) { return Json{{"presets", presets()}}; });
+		engine.registerCommand(
+			{"controlRoom.applyPreset", 1,
+				"Applies one of the user's own control room presets (controlRoom.presets): its monitors, phones, "
+				"external inputs and talkbacks replace the control room's, with their names, formats, device ports, "
+				"input gains, phases and downmix presets (reference manual pp. 40, 520-521, 528-530). What the "
+				"channels play, their levels and switches stay as they are, and so do the cue mixes. Exclusive Device "
+				"Ports for Monitor Channels comes back with it, as p. 521 has it: the user setting "
+				"audio.controlRoomExclusiveMonitorPorts. Returns the control room and announces it as "
+				"controlRoom.changed.",
+				presetParameters(), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				Json next = appliedPreset(name);
+				Json values = {{g_setting, next}};
+				// The state of Exclusive Device Ports for Monitor Channels comes with the preset (p. 521).
+				if (const Json& preset = m_settings.value(g_presetsSetting).at(name);
+					preset.contains("exclusiveMonitorPorts") && preset.at("exclusiveMonitorPorts").is_boolean())
+					values[std::string(settings::g_audioControlRoomExclusiveMonitorPorts.name)] =
+						preset.at("exclusiveMonitorPorts");
+				engine.setSettings(context, values);
+				m_saved = m_settings.value(g_setting);
+				apply(std::move(next));
+				context.emit("controlRoom.changed", state());
+				return state();
+			});
+		engine.registerCommand(
+			{"controlRoom.savePreset", 1,
+				"Saves the control room's monitors, phones, external inputs and talkbacks as one of the user's own "
+				"presets, in the user setting audio.controlRoomPresets, replacing one of the same name: each "
+				"channel's name, format, device ports, input gain and phase, a monitor's downmix presets, and the "
+				"state of Exclusive Device Ports for Monitor Channels (reference manual pp. 40, 521, 528-530). What "
+				"the channels play is not saved, nor are the cue mixes. Returns the presets.",
+				presetParameters(), presetsResult(), false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				require(!name.empty(), "name must not be empty");
+				Json preset = presetChannels(m_state);
+				preset["exclusiveMonitorPorts"] = m_settings.get(settings::g_audioControlRoomExclusiveMonitorPorts);
+				// From the presets in the settings file, so that those another GNUbase process saved stay.
+				engine.modifySetting(context, g_presetsSetting,
+					[&name, &preset](const Json& value)
+					{
+						Json presets = value.is_object() ? value : Json::object();
+						presets[name] = preset;
+						return presets;
+					});
+				return Json{{"presets", presets()}};
+			});
+		engine.registerCommand(
+			{"controlRoom.removePreset", 1,
+				"Removes one of the user's own control room presets (controlRoom.savePreset): the user setting "
+				"audio.controlRoomPresets keeps the others. Returns the presets.",
+				presetParameters(), presetsResult(), false},
+			[this, &engine](CommandContext& context)
+			{
+				const auto name = context.parameters().at("name").get<std::string>();
+				const Json stored = m_settings.value(g_presetsSetting);
+				const bool listed = stored.is_object() && stored.contains(name);
+				// One that another GNUbase process removed from the settings file is still in this process's copy
+				// until it takes the file's value, which removing it here does.
+				engine.modifySetting(context, g_presetsSetting,
+					[&name, listed](const Json& value)
+					{
+						Json presets = value;
+						if (presets.is_object() && presets.erase(name) == 1)
+							return presets;
+						require(listed, "there is no control room preset " + name);
+						return value;
+					});
+				return Json{{"presets", presets()}};
+			});
 	}
 
 	void ControlRoom::setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters) const
@@ -1336,12 +1688,16 @@ namespace gnubase::engine
 		{
 			Json& downmix = selectedDownmixPreset(channel);
 			const Json members = downmixSchema().at("properties");
-			for (const auto& item : parameters.at("downmix").items())
-			{
+			const Json& preset = parameters.at("downmix");
+			for (const auto& item : preset.items())
 				if (!members.contains(item.key()))
 					throw CommandError("a monitor channel's downmix has no " + item.key());
+			const bool encoded = downmix.value("ltRt", false);
+			for (const auto& item : preset.items())
 				downmix[item.key()] = item.value();
-			}
+			// Switching the Lt/Rt encoding on sets the surround level, as the reference manual says (p. 835).
+			if (preset.value("ltRt", false) && !encoded && !preset.contains("surroundLevel"))
+				downmix["surroundLevel"] = g_ltRtSurroundLevel;
 		}
 		const auto channels = static_cast<size_t>(channelCount(formatOf(channel)));
 		if (!parameters.contains("ports"))

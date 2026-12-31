@@ -12,6 +12,7 @@
 		dialog.direction = "input"
 		dialog.collapsed = {}
 		dialog.preset = ""
+		dialog.roomPreset = ""
 		dialog.externalChanges = {} -- by effect name, the values that wait for the next refresh
 		dialog.instrumentChanges = {} -- the same, by instrument name
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
@@ -500,6 +501,26 @@
 			if canRemove then remove:RemoveAttribute("disabled") else remove:SetAttribute("disabled", "") end
 		end
 
+		-- The user's own presets of the control room's channels (p. 40): what the Control Room page's Store, Apply and
+		-- Remove set, and the selector lists.
+		function dialog.roomPresets()
+			local options = {
+				option("", gnubase.ui.translate{id="audioConnections.selectPreset"}, dialog.roomPreset == "")}
+			local found = false
+			for _, preset in ipairs(gnubase.controlRoom.presets().presets) do
+				local selected = preset.name == dialog.roomPreset
+				found = found or selected
+				options[#options + 1] = option(preset.name, preset.name, selected, true)
+			end
+			if not found then dialog.roomPreset = "" end
+			-- A select's inner_rml would add the options to those it has.
+			local select = Element.As.ElementFormControlSelect(dialog.document:GetElementById("room-preset"))
+			select:RemoveAll()
+			select.inner_rml = table.concat(options)
+			local remove = dialog.document:GetElementById("room-preset-remove")
+			if dialog.roomPreset ~= "" then remove:RemoveAttribute("disabled") else remove:SetAttribute("disabled", "") end
+		end
+
 		function dialog.refresh()
 			if not dialog.document then return end
 			dialog.updating = true
@@ -549,6 +570,7 @@
 				if dialog.room.enabled then enable:SetAttribute("checked", "") else enable:RemoveAttribute("checked") end
 				local add = dialog.document:GetElementById("connections-add-cue")
 				if #project.cueMixes < 8 then add:RemoveAttribute("disabled") else add:SetAttribute("disabled", "") end
+				dialog.roomPresets()
 			elseif dialog.direction ~= "external" and dialog.direction ~= "instruments" then
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == dialog.direction and bus.parent == 0 then
@@ -647,6 +669,7 @@
 			if direction == "external" or direction == "instruments" then dialog.devices = nil end
 			dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
 			dialog.preset = ""
+			dialog.roomPreset = ""
 			dialog.queueRefresh()
 		end
 
@@ -1068,6 +1091,28 @@
 			dialog.queueRefresh()
 		end
 
+		function dialog.applyRoomPreset(force)
+			if dialog.updating then return end
+			local name = value("room-preset")
+			if not force and name == dialog.roomPreset then return end
+			if name ~= "" and call(gnubase.controlRoom.applyPreset, {name = name}) then
+				dialog.roomPreset = name
+				dialog.queueRefresh()
+			end
+		end
+
+		function dialog.saveRoomPreset()
+			local name = value("room-preset-name")
+			if call(gnubase.controlRoom.savePreset, {name = name}) then dialog.roomPreset = name end
+			dialog.queueRefresh()
+		end
+
+		function dialog.removeRoomPreset()
+			call(gnubase.controlRoom.removePreset, {name = dialog.roomPreset})
+			dialog.roomPreset = ""
+			dialog.queueRefresh()
+		end
+
 		function dialog.load(document)
 			dialog.document = document
 			dialog.rowsHtml, dialog.favoritesHtml, dialog.measuring, dialog.devices = nil, nil, nil, nil
@@ -1104,7 +1149,7 @@
 					local values = event.data.values or {}
 					local devices = values["midi.devices"]
 					if devices ~= nil then dialog.devices = devices end
-					if values["audio.busPresets"] == nil then
+					if values["audio.busPresets"] == nil and values["audio.controlRoomPresets"] == nil then
 						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
 							values["audio.externalEffectFavorites"] ~= nil or devices ~= nil) then
 							dialog.queueRefresh(true)
@@ -1184,6 +1229,16 @@
 				data-i18n="audioConnections.savePreset"/>
 			<button id="connections-remove-selected"
 				onclick="AudioConnections.removeSelected()" data-i18n="audioConnections.removeSelected"/>
+		</div>
+		<div class="connections-row cue-only">
+			<input type="text" id="room-preset-name" data-i18n-title="audioConnections.presetName"/>
+			<button id="room-preset-save" onclick="AudioConnections.saveRoomPreset()"
+				data-i18n="audioConnections.savePreset"/>
+			<select id="room-preset" onchange="AudioConnections.applyRoomPreset()"/>
+			<button id="room-preset-apply" onclick="AudioConnections.applyRoomPreset(true)"
+				data-i18n="audioConnections.applyPreset"/>
+			<button id="room-preset-remove" onclick="AudioConnections.removeRoomPreset()"
+				data-i18n="audioConnections.removePreset"/>
 		</div>
 		<div class="connections-row bus-columns">
 			<span data-i18n="audioConnections.busName"/>
