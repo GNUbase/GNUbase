@@ -1860,9 +1860,11 @@ namespace gnubase::ui
 				return 0;
 			const std::string& to = m_laneTypes[static_cast<size_t>(target)];
 			const std::string& from = m_laneTypes[shown.lane];
-			const bool fits = from == "video" ? to == "video"
-				: from == "audio"             ? to == "audio"
-											  : (to == "midi" || to == "instrument");
+			bool fits = to == "midi" || to == "instrument";
+			if (from == "video")
+				fits = to == "video";
+			else if (from == "audio")
+				fits = to == "audio";
 			if (!fits)
 				return 0;
 		}

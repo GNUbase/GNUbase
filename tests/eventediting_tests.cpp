@@ -300,7 +300,7 @@ TEST_CASE("video events move, copy, trim, split and lock in the project window (
 		for (const Json& event : project.at("videoEvents"))
 			if (event.at("id") == id)
 				return event;
-		return Json();
+		return {};
 	};
 
 	// Dragging the video event 100 dp right moves it a second later; Alt and a drag copies it.
@@ -395,7 +395,7 @@ TEST_CASE("range commands in the project window take video events along (#198)",
 		for (const Json& event : project.at("videoEvents"))
 			if (event.at("id") == id)
 				return event;
-		return Json();
+		return {};
 	};
 
 	// Insert Silence from 2 to 3 s moves the video event at 3 s later by a second.
