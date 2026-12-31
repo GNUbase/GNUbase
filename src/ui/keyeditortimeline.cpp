@@ -212,9 +212,9 @@ namespace gnubase::ui
 		if (height <= 0.0F)
 			return false; // not laid out
 		const float ratio = context->GetDensityIndependentPixelRatio();
-		// From the toolbar's bottom, which stays where it is, the status line showing or not: its 20 dp, where it shows,
-		// come off the room that the ruler judges, so that the two don't both take the note display's row of notes when
-		// the zone grows and both would come back (fitStatusLine runs first, on the same rows).
+		// From the toolbar's bottom, which stays where it is, the status line showing or not: its 20 dp, where it
+		// shows, come off the room that the ruler judges, so that the two don't both take the note display's row of
+		// notes when the zone grows and both would come back (fitStatusLine runs first, on the same rows).
 		float above = toolbar->GetAbsoluteOffset(Rml::BoxArea::Margin).y +
 			toolbar->GetBox().GetSize(Rml::BoxArea::Margin).y - root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
 		if (line != nullptr && line->IsClassSet("shown") && !line->IsClassSet("off"))

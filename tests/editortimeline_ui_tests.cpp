@@ -935,8 +935,7 @@ TEST_CASE("the independent track loop's start and end show in the key and drum e
 	// The room the rows above the note display leave to it and the lanes, from where the note display starts to the
 	// editor's end. A row that gave way keeps the box it had, as a hidden element does: in the drum editor the ruler
 	// is hidden here already, its toolbar taking three rows, so the rows' own heights don't add up to the room.
-	const auto room = [&]
-	{ return bottom("#lower-zone .key-editor") - f.number("#lower-zone .key-editor-body", "y"); };
+	const auto room = [&] { return bottom("#lower-zone .key-editor") - f.number("#lower-zone .key-editor-body", "y"); };
 	// Laid out, the line gives up none of the editor's height: the note display and the lanes have all of the room
 	// the rows above them leave.
 	REQUIRE(f.app.waitUntil(
