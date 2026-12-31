@@ -621,6 +621,7 @@ namespace gnubase::ui
 				}
 				m_line->setPoints(std::move(line));
 				std::vector<CurvePoint> handles;
+				handles.reserve(points.size());
 				for (size_t i = 0; i < points.size(); ++i)
 					handles.push_back({points[i].position, yAt(points[i].volume), engine::AutomationShape::Linear, 0.0,
 						m_grabbed == i && !m_outside, true});

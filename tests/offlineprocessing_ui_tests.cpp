@@ -897,7 +897,7 @@ TEST_CASE("fade curves are edited with points, curve types and presets in the of
 	CHECK(f.waitTypes(f.clip, {"fadeIn"}));
 	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("shape") == "linear"; }));
 	f.settle();
-	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-preset") == ""; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-preset").empty(); }));
 	f.choose("#offline-setting-curve-preset", 1); // Soft
 	REQUIRE(f.app.waitUntil([&] { return f.value("#offline-setting-curve-preset") == "Soft"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("shape") == "exponential"; }));

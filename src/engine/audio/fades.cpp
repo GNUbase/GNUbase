@@ -191,7 +191,7 @@ namespace gnubase::engine
 	{
 		double envelopeSlope(const std::vector<GainPoint>& points, size_t i) noexcept
 		{
-			const double h = static_cast<double>(points[i + 1].position - points[i].position);
+			const auto h = static_cast<double>(points[i + 1].position - points[i].position);
 			return h > 0.0 ? (points[i + 1].gain - points[i].gain) / h : 0.0;
 		}
 
@@ -206,7 +206,7 @@ namespace gnubase::engine
 				return envelopeSlope(points, n - 2);
 			const double before = envelopeSlope(points, i - 1);
 			const double next = envelopeSlope(points, i);
-			const double h = static_cast<double>(points[i + 1].position - points[i - 1].position);
+			const auto h = static_cast<double>(points[i + 1].position - points[i - 1].position);
 			const double m = h > 0.0 ? (points[i + 1].gain - points[i - 1].gain) / h : 0.0;
 			if (!damped)
 				return m;
@@ -231,7 +231,7 @@ namespace gnubase::engine
 		const size_t i = static_cast<size_t>((next - points.begin()) - 1);
 		const GainPoint& a = points[i];
 		const GainPoint& b = points[i + 1];
-		const double h = static_cast<double>(b.position - a.position);
+		const auto h = static_cast<double>(b.position - a.position);
 		if (h <= 0.0)
 			return b.gain;
 		const double t = (position - static_cast<double>(a.position)) / h;
