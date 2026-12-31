@@ -42,9 +42,11 @@ GNUbase's own processors, which run inside the engine (#114).
   which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)). Built-in effects with a side-chain
   input (the compressor, the gate and the delay) report it after their main input as an optional port and switch it
   with `AudioPortsActivation` between blocks; while it is on, its signal drives the detector of the compressor and the
-  gate, and ducks the echoes of the delay, and off (the default) the main input plays as it is. `processor.list` and
-  `BuiltinInfo` give each processor's `sideChainInputs` (#74). `tests/effects_tests.cpp` (`a side-chain input ducks the
-  delay's echoes`) checks the ducking, its threshold, its release and a reset; `tests/plugin_api_tests.cpp` that the
+  gate, so the main signal gets the gain that gives, and ducks the delay's echoes while it is above the delay's
+  Threshold, so that they come back once it drops below it; off, which is the default, the detector of the compressor
+  and the gate follows the main input and the delay's echoes play. `processor.list` and `BuiltinInfo` give each
+  processor's `sideChainInputs` (#74). `tests/effects_tests.cpp` (`a side-chain input ducks the delay's echoes`) checks
+  the ducking, its threshold, its release and a reset; `tests/plugin_api_tests.cpp` that the
   delay's port sits after its main input, and `tests/plugincommands_tests.cpp` (`the delay's echoes are ducked by its
   side-chain signal`) that a source channel keys it through the engine.
 - **Drum machine:** the drum track's instrument (`processors::DrumMachine`, `drummachine.h`), 128 pads that play samples or percussion synths, with a global delay and reverb: [drum-track.md](drum-track.md).
