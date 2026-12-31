@@ -598,6 +598,7 @@ namespace gnubase::engine
 
 		constexpr const char* g_defaultPresetsKey = "plugins.defaultPresets";
 		constexpr const char* g_presetFavoritesKey = "plugins.presetFavorites";
+		constexpr const char* g_allowWindowResizeKey = "plugins.allowWindowResize";
 
 		struct PresetRef
 		{
@@ -2464,8 +2465,9 @@ namespace gnubase::engine
 				"load began, with its own changes. For a hosted instrument slot, which has its channel's id "
 				"(#73), it replaces the channel's instrumentState and instrumentParameters instead. An optional preset "
 				"identity records the preset as the slot's current one for plugin.stepPreset (empty clears it). Emits "
-				"plugin.changed with the slot, or channel.changed with the channel for a hosted instrument, and "
-				"returns it. Engine-posted work only.",
+				"plugin.changed with the slot and effectPresetLoaded, or channel.changed with the channel for a hosted "
+				"instrument, and returns it: the hint tells the UI of an editor's header that the preset names another "
+				"one now. Engine-posted work only.",
 				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
 								 {"generation", {{"type", "integer"}, {"minimum", 0}}}, {"state", {{"type", "string"}}},
 								 {"before", {{"type", "string"}}}, {"parameters", arraySchema(pluginParameter)},
@@ -2530,7 +2532,7 @@ namespace gnubase::engine
 					if (m_slotPresets.adoptState)
 						m_slotPresets.adoptState(slot.id, slot.state);
 					described = describe(project, slot, m_slotStatus);
-					context.emit("plugin.changed", {{"slot", described}});
+					context.emit("plugin.changed", {{"slot", described}, {"effectPresetLoaded", true}});
 				}
 				if (parameters.contains("preset"))
 				{
@@ -2754,10 +2756,14 @@ namespace gnubase::engine
 	{
 		const Json idSchema = {{"type", "integer"}};
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
+		const Json frameSchema = objectSchema(
+			{{"x", {{"type", "integer"}}}, {"y", {{"type", "integer"}}},
+				{"width", {{"type", "integer"}, {"minimum", 1}}}, {"height", {{"type", "integer"}, {"minimum", 1}}}},
+			{"x", "y", "width", "height"});
 		const Json editorSchema = objectSchema(
 			{{"slot", idSchema}, {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},
 				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}},
-				{"shown", {{"type", "boolean"}}}},
+				{"shown", {{"type", "boolean"}}}, {"frame", frameSchema}},
 			{"slot", "floating", "width", "height", "canResize", "shown"});
 		const Json editorSlotSchema = objectSchema({{"slot", idSchema}}, {"slot"});
 		// The jobs of the editor commands for one slot run one after the other, in the order the commands were sent:
@@ -2801,6 +2807,35 @@ namespace gnubase::engine
 			return turn;
 		};
 		addControl(engine,
+			{"plugin.setAllowWindowResize", 1,
+				"Runs the window of a slot's plugin editor without per-monitor DPI awareness, so that the OS scales it "
+				"as a whole, also when the editor would take a scale: the reference manual's Allow Window to be "
+				"Resized (pp. 565, 988). A plugin-specific setting, kept per plugin id in the user setting "
+				"plugins.allowWindowResize, not in the project; the setting takes effect the next time the editor "
+				"opens. The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id "
+				"(#73). Emits settings.changed and returns the plugin and allow.",
+				objectSchema({{"slot", idSchema}, {"allow", {{"type", "boolean"}}}}, {"slot", "allow"}),
+				objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}, {"allow", {{"type", "boolean"}}}},
+					{"plugin", "allow"}),
+				false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				const bool allow = parameters.at("allow").get<bool>();
+				engine.modifySetting(context, g_allowWindowResizeKey,
+					[&slot, allow](const Json& current)
+					{
+						Json plugins = current.is_object() ? current : Json::object();
+						if (allow)
+							plugins[slot.plugin] = true;
+						else
+							plugins.erase(slot.plugin);
+						return plugins;
+					});
+				return Json{{"plugin", slot.plugin}, {"allow", allow}};
+			});
+		addControl(engine,
 			{"plugin.openEditor", 1,
 				"Opens a slot's plugin editor as a background job and returns its job. The slot is an insert slot or a "
 				"hosted instrument slot, whose slot id is the channel's id (#73). The plugin's Gui extension creates "
@@ -2809,8 +2844,11 @@ namespace gnubase::engine
 				"that the host process makes for it, a plugin that only has the other kind opens that, and scale is "
 				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor. On success "
 				"plugin.editorOpened follows with the slot, whether it is floating, "
-				"its size, whether it can be resized and whether the plugin has it shown (shown is false while the "
-				"plugin hid its editor), and the job's result is the same editor. If the slot's editor is already "
+				"its size, whether it can be resized, whether the plugin has it shown (shown is false while the "
+				"plugin hid its editor) and, for an editor in a frame window of its host process, frame: the outer "
+				"rectangle of that window on the desktop, in its pixels (x, y, width, height), for GNUbase's editor "
+				"header; plugin.editorFrame announces later moves and resizes of the frame. The job's result is the "
+				"same editor. If the slot's editor is already "
 				"open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the job's "
 				"result is the "
 				"current editor. The job fails if the plugin has no editor or cannot open it.",
@@ -2833,7 +2871,9 @@ namespace gnubase::engine
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;
 				require(static_cast<bool>(open), "plugin editors are not available");
-				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale);
+				const Json& resizeAllowed = engine.setting(g_allowWindowResizeKey);
+				const bool allowWindowResize = resizeAllowed.is_object() && resizeAllowed.value(plugin, false);
+				plugins::SlotInstances::PendingEditor pending = open(slotId, floating, scale, allowWindowResize);
 				const auto turn = takeTurn(slotId);
 				const auto result =
 					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
@@ -2848,12 +2888,21 @@ namespace gnubase::engine
 								opened.error.empty() ? "the plugin cannot open its editor" : opened.error);
 						Json editor = {{"slot", slotId}, {"floating", opened.floating}, {"width", opened.width},
 							{"height", opened.height}, {"canResize", opened.canResize}, {"shown", opened.shown}};
+						Json frame = Json();
+						if (opened.frame)
+						{
+							frame = {{"x", opened.frame->x}, {"y", opened.frame->y}, {"width", opened.frame->width},
+								{"height", opened.frame->height}};
+							editor["frame"] = frame;
+						}
 						if (!opened.changed)
 							return editor;
-						return job.command("plugin.finishOpenEditor",
-							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
-								{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
-								{"canResize", opened.canResize}, {"shown", opened.shown}});
+						Json finish = {{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+							{"floating", opened.floating}, {"width", opened.width}, {"height", opened.height},
+							{"canResize", opened.canResize}, {"shown", opened.shown}};
+						if (!frame.is_null())
+							finish["frame"] = std::move(frame);
+						return job.command("plugin.finishOpenEditor", std::move(finish));
 					});
 			});
 		addControl(engine,
@@ -2862,11 +2911,12 @@ namespace gnubase::engine
 				"slot "
 				"still hosts the same plugin instance (by plugin id and generation); otherwise refuses it. Returns the "
 				"editor. Engine-posted work only.",
-				objectSchema({{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
-								 {"generation", {{"type", "integer"}, {"minimum", 0}}},
-								 {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},
-								 {"height", {{"type", "integer"}, {"minimum", 1}}},
-								 {"canResize", {{"type", "boolean"}}}, {"shown", {{"type", "boolean"}}}},
+				objectSchema(
+					{{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+						{"generation", {{"type", "integer"}, {"minimum", 0}}}, {"floating", {{"type", "boolean"}}},
+						{"width", {{"type", "integer"}, {"minimum", 1}}},
+						{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}},
+						{"shown", {{"type", "boolean"}}}, {"frame", frameSchema}},
 					{"slot", "plugin", "generation", "floating", "width", "height", "canResize", "shown"}),
 				editorSchema, false},
 			[this](CommandContext& context)
@@ -2882,6 +2932,8 @@ namespace gnubase::engine
 				Json editor = {{"slot", slot.slot}, {"floating", parameters.at("floating")},
 					{"width", parameters.at("width")}, {"height", parameters.at("height")},
 					{"canResize", parameters.at("canResize")}, {"shown", parameters.at("shown")}};
+				if (parameters.contains("frame") && parameters.at("frame").is_object())
+					editor["frame"] = parameters.at("frame");
 				context.emit("plugin.editorOpened", editor);
 				return editor;
 			});
