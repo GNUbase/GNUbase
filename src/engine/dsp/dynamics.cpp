@@ -227,6 +227,8 @@ namespace gnubase::engine::dsp
 		std::fill(m_average.begin(), m_average.end(), 1.0);
 		m_sum = static_cast<double>(m_window);
 		m_input.finish();
+		m_mix.finish();
+		m_softClip.finish();
 		m_fresh = true;
 		m_position = 0;
 		m_minFront = 0;
@@ -248,6 +250,12 @@ namespace gnubase::engine::dsp
 		case Release:
 			m_releaseMs = clampParameter(value, 1.0, 1000.0);
 			break;
+		case Mix:
+			m_mix.set(clampParameter(value, 0.0, 100.0) / 100.0, !m_fresh);
+			break;
+		case SoftClip:
+			m_softClip.set(clampParameter(value, 0.0, 1.0, true), !m_fresh);
+			break;
 		default:
 			return;
 		}
@@ -256,7 +264,8 @@ namespace gnubase::engine::dsp
 
 	void Limiter::update() noexcept
 	{
-		m_input.setTime(g_smoothingSeconds, m_sampleRate);
+		for (Smoothed* value : {&m_input, &m_mix, &m_softClip})
+			value->setTime(g_smoothingSeconds, m_sampleRate);
 		m_input.set(dbToGain(m_inputDb), !m_fresh);
 		m_ceiling = dbToGain(m_ceilingDb);
 		m_release = smoothingCoefficient(m_releaseMs / 1000.0, m_sampleRate);
@@ -275,12 +284,15 @@ namespace gnubase::engine::dsp
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const auto input = static_cast<float>(m_input.next());
+			const double mix = m_mix.next();
+			const double soft = m_softClip.next();
+			const double limit = m_ceiling * (1.0 + (soft / 2.0));
 			// The gain this frame needs once it leaves the delay. The detector keeps running while bypassed, so the
 			// gain is ready when the bypass ends and its first frames are lowered by the gain, not hard-clipped.
 			double peak = 0.0;
 			for (int c = 0; c < count; ++c)
 				peak = std::max(peak, static_cast<double>(std::abs(audio[c][i] * input)));
-			const double required = peak > m_ceiling ? m_ceiling / peak : 1.0;
+			const double required = peak > limit ? limit / peak : 1.0;
 
 			// The minimum over the last L + 1 frames. The candidates that leave the window go first, which makes room
 			// for the new one: the window holds L + 1 frames, this one included.
@@ -316,9 +328,18 @@ namespace gnubase::engine::dsp
 			for (int c = 0; c < count; ++c)
 			{
 				float& delayed = m_delay[(static_cast<size_t>(c) * m_lookahead) + m_position];
-				const float out = m_bypass ? delayed : delayed * gain;
+				const float dry = delayed / input;
+				float out = delayed * gain;
+				if (soft != 0.0)
+				{
+					const double x = out / m_ceiling;
+					out = static_cast<float>(m_ceiling * (x - (soft * 4.0 / 27.0 * x * x * x)));
+				}
+				out = std::clamp(flushDenormal(out), -ceiling, ceiling);
+				if (mix != 1.0)
+					out = flushDenormal(static_cast<float>(dry + (mix * (out - dry))));
 				delayed = audio[c][i] * input;
-				audio[c][i] = m_bypass ? flushDenormal(out) : std::clamp(flushDenormal(out), -ceiling, ceiling);
+				audio[c][i] = m_bypass ? flushDenormal(dry) : out;
 			}
 			m_position = m_position + 1 == m_lookahead ? 0 : m_position + 1;
 			++m_frame;

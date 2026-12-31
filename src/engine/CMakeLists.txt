@@ -406,6 +406,7 @@ add_library(gnubase-engine STATIC
 	document/signature.cpp
 	document/snap.cpp document/snap.h
 	document/stripparameters.cpp document/stripparameters.h
+	document/strippresets.cpp document/strippresets.h
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
@@ -429,6 +430,7 @@ add_library(gnubase-engine STATIC
 	dsp/equalizer.cpp dsp/equalizer.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/spectralstretch.cpp dsp/spectralstretch.h
+	dsp/stripmodules.cpp dsp/stripmodules.h
 	dsp/timestretch.cpp dsp/timestretch.h
 	dsp/warp.cpp dsp/warp.h
 	engine.cpp engine.h

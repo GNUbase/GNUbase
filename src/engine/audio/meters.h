@@ -100,7 +100,9 @@ namespace gnubase::engine
 	{
 		GateModule,
 		CompressorModule,
-		LimiterModule,
+		LimiterModule, // or the maximizer
+		ToolsModule,   // the de-esser; the envelope shaper has no reading
+		SaturationModule,
 		StripModuleCount,
 	};
 
@@ -132,7 +134,7 @@ namespace gnubase::engine
 		uint64_t m_startAfter = 0;                      // audio thread: the frames still to leave out
 		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
 		uint32_t m_windowFrames = 0;
-		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off};
+		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off, g_off, g_off};
 		std::array<std::atomic<float>, StripModuleCount> m_frame{}; // since the last readFrame
 	};
 

@@ -138,6 +138,10 @@ namespace gnubase::engine::dsp
 			Input,   // dB, 0 to 24: gain before limiting
 			Ceiling, // dB, -30 to 0: the highest output level
 			Release, // ms, 1 to 1000
+			Mix,     // %, 0 to 100: the share of the limited signal; the rest is the input, without the input gain
+			// 0 or 1: peaks bend before they are limited. The gain lets them pass up to 3.5 dB over the ceiling, and
+			// the cubic x - 4/27 x^3, which is flat at that height, brings them down to it.
+			SoftClip,
 		};
 
 		static constexpr double g_lookaheadSeconds = 0.001;
@@ -147,9 +151,9 @@ namespace gnubase::engine::dsp
 		void setParameter(uint32_t id, double value) noexcept;
 		void process(
 			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
-		// Bypassed, it only delays: the output skips the gain and the clamp, but the detector and its gain keep
-		// running, so when the bypass ends during a loud passage the gain is ready from the first frame and nothing
-		// is hard-clipped. Its delay stays, so it can be switched on and off while it plays.
+		// Bypassed, it only delays: the output skips the input gain, the gain and the clamp, but the detector and its
+		// gain keep running, so when the bypass ends during a loud passage the gain is ready from the first frame and
+		// nothing is hard-clipped. Its delay stays, so it can be switched on and off while it plays.
 		void setBypass(bool bypass) noexcept { m_bypass = bypass; }
 
 		// The delay in samples, from prepare on.
@@ -168,6 +172,8 @@ namespace gnubase::engine::dsp
 		double m_ceilingDb = -0.3;
 		double m_releaseMs = 50.0;
 		Smoothed m_input{1.0}; // linear
+		Smoothed m_mix{1.0};
+		Smoothed m_softClip{0.0};
 		double m_ceiling = 1.0;
 		double m_release = 0.0;
 
