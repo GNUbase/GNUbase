@@ -17,6 +17,7 @@
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtin.h"
+#include "engine/processors/builtinplugin.h"
 #include "platform/files.h"
 
 #include <algorithm>
@@ -64,6 +65,15 @@ namespace gnubase::engine
 			bool first = false; // plugin.compare: the slot has no banks yet
 			plugins::SlotInstances::PendingSave saved;
 			plugins::SlotInstances::PendingLoad loaded;
+		};
+
+		class NullHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
 		};
 
 		// Stands for the settings clipboard among the slots that jobs take turns with; no object has this id.
@@ -1394,6 +1404,7 @@ namespace gnubase::engine
 		add(engine,
 			{"plugin.get", 1, "One slot. " + slotText, objectSchema({{"slot", idSchema}}, {"slot"}), slotResult, true},
 			with(getPlugin));
+		registerNoteExpressionCommands(engine);
 
 		add(engine,
 			{"instrument.setSideChain", 1,
@@ -2680,6 +2691,67 @@ namespace gnubase::engine
 					{isBus(project, owner) ? "bus" : "channel", std::move(described)}, {"slots", std::move(slots)}};
 			});
 		registerSlotEditorCommands(engine);
+	}
+
+	void ProjectModel::registerNoteExpressionCommands(Engine& engine)
+	{
+		const Json idSchema = {{"type", "integer"}};
+		add(engine,
+			{"plugin.noteExpressions", 1,
+				"The note expressions a slot's plugin lists for a note input port and channel (docs/plugin-api.md, "
+				"NoteExpressions): its own, with their names and ranges (#1516), and the common ones it names. Each "
+				"has id, type (the name a note's expression points use: a common expression's name, or plugin<id> for "
+				"the plugin's own), name, shortName, unit, minimum, maximum, default, stepCount and the flags bipolar, "
+				"oneShot and absolute. port (0) and channel (0-15) name the note input port and MIDI channel, both 0 "
+				"by "
+				"default. Empty for a plugin that lists none, without the NoteExpressions extension or while its "
+				"plugin isn't made. A hosted instrument's slot has its channel's id (#73), a built-in instrument its "
+				"id. Broken entries the plugin reports are left out, as the proxy leaves them out.",
+				objectSchema({{"slot", idSchema}, {"port", {{"type", "integer"}, {"minimum", 0}, {"maximum", 255}}},
+								 {"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}}},
+					{"slot"}),
+				objectSchema(
+					{{"expressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}}, {"expressions"}),
+				true},
+			[this](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId id = parameters.at("slot").get<ObjectId>();
+				const auto port = static_cast<uint32_t>(parameters.value("port", 0));
+				const auto channel = static_cast<uint32_t>(parameters.value("channel", 0));
+				std::string plugin;
+				if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				{
+					plugin = slot->second.plugin;
+				}
+				else
+				{
+					const auto found = project.channels.find(id);
+					require(found != project.channels.end() && !found->second.instrument.empty(),
+						"no slot " + std::to_string(id));
+					plugin = found->second.instrument;
+				}
+				std::vector<plugin::NoteExpressionInfo> list;
+				const processors::BuiltinInfo* info = processors::findBuiltin(plugin);
+				if (info == nullptr)
+					info = processors::findBuiltinPlugin(plugin);
+				if (info != nullptr)
+				{
+					NullHost host;
+					processors::BuiltinPlugin instrument(*info, host, 2);
+					if (instrument.init())
+						if (auto* expressions = plugin::extension<plugin::NoteExpressions>(instrument))
+							list = expressions->noteExpressions(port, channel);
+				}
+				else if (m_slotNoteExpressions)
+				{
+					list = m_slotNoteExpressions(id, plugin, port, channel);
+				}
+				Json expressions = Json::array();
+				for (const plugin::NoteExpressionInfo& each : list)
+					expressions.push_back(noteExpressionJson(each));
+				return Json{{"expressions", std::move(expressions)}};
+			});
 	}
 
 	void ProjectModel::registerSlotEditorCommands(Engine& engine)

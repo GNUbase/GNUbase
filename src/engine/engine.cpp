@@ -267,6 +267,9 @@ namespace gnubase::engine
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotKeySwitches(
 			[this](ObjectId slot, const std::string& plugin) { return m_audio->slotKeySwitches(slot, plugin); });
+		m_project->setSlotNoteExpressions(
+			[this](ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel)
+			{ return m_audio->slotNoteExpressions(slot, plugin, port, channel); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);

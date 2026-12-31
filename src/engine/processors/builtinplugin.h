@@ -57,6 +57,7 @@ namespace gnubase::engine::processors
 								public plugin::Latency,
 								public plugin::Tail,
 								public plugin::KeySwitches,
+								public plugin::NoteExpressions,
 								public plugin::Presets
 	{
 	public:
@@ -118,6 +119,10 @@ namespace gnubase::engine::processors
 		// KeySwitches: the test synth's only, Sustain (C-2) and Staccato (C#-2), for tests of Import Key Switches;
 		// they play like any other note. The others have no such extension.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+
+		// NoteExpressions: the test synth's only: a common Pressure and one of its own, for tests of plugin note
+		// expressions (#1516). The others have no such extension.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
 		// Presets: the processor's programs (builtinPrograms), factory presets inside the plugin with their index as
 		// key. Loading one sets every parameter to the program's value or its default. Only for processors with
