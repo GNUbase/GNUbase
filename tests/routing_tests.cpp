@@ -385,6 +385,9 @@ TEST_CASE("a channel without the surround panner gives its linked send the defau
 	SurroundSend mixer(true);
 	mixer.render(3000);
 	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, front -1
+	// Speaker states saved on the channel stay off the send once the channel has no surround panner.
+	mixer.set({{"speakerStates", {{"L", {{"mute", true}}}}}});
+	CHECK(channel(mixer.client, mixer.track).at("speakerStates").contains("L"));
 	const Json busses = run(mixer.client, "project.get").at("busses");
 	ObjectId stereo = 0;
 	for (const Json& bus : busses)
@@ -406,6 +409,64 @@ TEST_CASE("a channel without the surround panner gives its linked send the defau
 	run(client, "project.load", {{"path", file}});
 	run(client, "audio.render", {{"frames", 3000}});
 	checkLevels(speakerLevels(client, 3000 - 2177), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE("a send's surround panner solos, mutes and disables its speakers (p. 829)", "[integration][send-panners]")
+{
+	SurroundSend mixer(false);
+	const auto states = [&](const Json& speakers)
+	{
+		run(mixer.client, "channel.set", sends(mixer.track, {{{"send", 1}, {"speakerStates", speakers}}}));
+		mixer.render(3000);
+		return mixer.levels();
+	};
+	const auto send = [&] { return channel(mixer.client, mixer.track).at("sends")[0]; };
+	run(mixer.client, "channel.set",
+		sends(mixer.track, {{{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}}));
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+	CHECK(!send().contains("speakerStates"));
+	checkLevels(states({{"Ls", {{"mute", true}}}}), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	CHECK(send().at("speakerStates") == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
+	CHECK(channel(mixer.client, mixer.track).at("speakerStates").empty()); // the channel's own panner's
+	checkLevels(states({{"Ls", {{"mute", false}}}, {"L", {{"solo", true}}}}), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	// A disabled speaker's share goes to the others, at the same power.
+	const std::vector<double> disabled = states({{"Ls", {{"disabled", true}}}, {"L", {{"solo", false}}}});
+	CHECK(disabled[4] == Catch::Approx(0.0).margin(2e-3));
+	double power = 0.0;
+	for (const double level : disabled)
+		power += level * level;
+	CHECK(power == Catch::Approx(1.0).margin(0.01));
+
+	// Saved, loaded, undone and refused for an unknown speaker.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "send-speakers.dawproject").u8string();
+	const Json before = send();
+	run(mixer.client, "project.save", {{"path", file}});
+	run(mixer.client, "project.load", {{"path", file}});
+	CHECK(send() == before);
+	states({{"Ls", {{"disabled", false}}}});
+	CHECK(!send().contains("speakerStates"));
+	run(mixer.client, "history.undo");
+	CHECK(send() == before);
+	CHECK_THAT(reject(mixer.client, "channel.set",
+				   sends(mixer.track, {{{"send", 1}, {"speakerStates", {{"Nowhere", {{"solo", true}}}}}}})),
+		ContainsSubstring("no speaker named"));
+	CHECK_THAT(
+		reject(mixer.client, "channel.set",
+			sends(mixer.track, {{{"send", 1}, {"linkPan", true}, {"speakerStates", {{"L", {{"solo", true}}}}}}})),
+		ContainsSubstring("linked send panner"));
+}
+
+TEST_CASE("a linked send's surround panner has its channel's speaker states", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.set({{"speakerStates", {{"Ls", {{"mute", true}}}}}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	mixer.set({{"speakerStates", {{"Ls", {{"mute", false}}}}}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0});
 }
 
 TEST_CASE("linked surround send panners follow the channel's surround automation", "[integration][send-panners]")

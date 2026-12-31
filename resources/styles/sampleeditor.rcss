@@ -426,11 +426,13 @@
 	cursor: pointer;
 }
 
-/* The places where a segment is split, glued and resized (reference manual pp. 667, 669-671): its bottom edge splits
-   it where clicked, its bottom corners glue it to the segment before or after, and its ends resize it with Alt held.
-   They show while the mouse is over the segment, and the split and glue controls take at most a third of its height
-   so that a low display keeps the segment's middle clear. */
-.se-pitch-resize, .se-pitch-split, .se-pitch-glue
+/* The segment's smart controls (reference manual pp. 667-668, 669-671, 680-683): its bottom edge splits it where
+   clicked, its bottom corners glue it to the segment before or after, its ends warp it in time or resize it with Alt
+   held, its upper corners tilt or rotate its curve, its upper left and right set the range straightened, its anchor
+   sits above the upper edge and moves along it. The range controls stay inside the segment from their places at its
+   ends. They show while the mouse is over the segment, and the split and glue controls take at most a third of its
+   height so that a low display keeps the segment's middle clear. */
+.se-pitch-resize, .se-pitch-split, .se-pitch-glue, .se-pitch-tilt, .se-pitch-range, .se-pitch-anchor
 {
 	position: absolute;
 	opacity: 0;
@@ -441,7 +443,7 @@
 	top: 0;
 	bottom: 0;
 	width: 6dp;
-	cursor: pointer;
+	cursor: ew-resize;
 }
 
 .se-pitch-resize[edge=start]
@@ -483,14 +485,57 @@
 	right: 0;
 }
 
+.se-pitch-tilt
+{
+	top: -8dp;
+	width: 8dp;
+	height: 8dp;
+	cursor: ns-resize;
+}
+
+.se-pitch-tilt[edge=start]
+{
+	left: 0;
+}
+
+.se-pitch-tilt[edge=end]
+{
+	right: 0;
+}
+
+.se-pitch-range
+{
+	top: 0;
+	width: 8dp;
+	height: 33.333%;
+	max-height: 8dp;
+	cursor: ew-resize;
+}
+
+.se-pitch-range[edge=end]
+{
+	margin-left: -8dp;
+}
+
+.se-pitch-anchor
+{
+	top: -8dp;
+	width: 8dp;
+	height: 8dp;
+	margin-left: -4dp;
+	cursor: ew-resize;
+}
+
 .se-pitch-segment:hover .se-pitch-resize, .se-pitch-segment:hover .se-pitch-split,
-	.se-pitch-segment:hover .se-pitch-glue
+	.se-pitch-segment:hover .se-pitch-glue, .se-pitch-segment:hover .se-pitch-tilt,
+	.se-pitch-segment:hover .se-pitch-range, .se-pitch-segment:hover .se-pitch-anchor
 {
 	opacity: 1;
 }
 
 .se-pitch-segment.narrow .se-pitch-resize, .se-pitch-segment.narrow .se-pitch-split,
-	.se-pitch-segment.narrow .se-pitch-glue
+	.se-pitch-segment.narrow .se-pitch-glue, .se-pitch-segment.narrow .se-pitch-tilt,
+	.se-pitch-segment.narrow .se-pitch-range, .se-pitch-segment.narrow .se-pitch-anchor
 {
 	display: none;
 }

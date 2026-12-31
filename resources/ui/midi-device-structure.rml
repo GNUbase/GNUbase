@@ -847,6 +847,13 @@
 					local place = control.parameter and places[(control.node or "") .. "\n" .. control.parameter]
 					if place then
 						control.node, control.parameter = place[1], place[2]
+					elseif control.node ~= nil then
+						-- A subpanel names the node whose view of the panel that it embeds, which a rename or a move
+						-- here takes along as it does the panel's own node.
+						control.node = renamed[control.node] or control.node
+						if control.node == "" then
+							control.node = nil
+						end
 					end
 				end
 			end

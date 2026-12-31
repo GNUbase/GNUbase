@@ -45,7 +45,8 @@ those of OMF files ([omf.md](omf.md)).
 - `aafFile.export` writes audio tracks into an AAF file. It chooses the tracks, the clips they play, their fades,
   crossfades, volumes and media files as `omfFile.export` does ([omf.md](omf.md)), with the same `tracks`, `range`,
   `embedMedia`, `copyMedia`, `mediaFolder`, `consolidate`, `handleLength`, `sampleSize` and `quantizeToFrames`; fades,
-  volumes and clip names are always written. `mutedEvents` (Export Muted Events with Volume -inf dB, off by default)
+  volumes and clip names are always written, and the media files that it refers to where they are stay with the file as
+  an OMF file's do ([omf.md](omf.md), #3318). `mutedEvents` (Export Muted Events with Volume -inf dB, off by default)
   writes muted events, and those of muted parts, with an amplitude of 0 instead of leaving them out. A track plays one
   clip at a time, so a muted event that hides nothing in playback fills only where nothing else plays; one that
   silences what lies behind it (`editing.treatMutedAudioLikeDeleted` off) keeps its place in front. Where

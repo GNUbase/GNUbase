@@ -2338,9 +2338,9 @@ namespace gnubase::engine
 
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
-		ChannelFormat output)
+		ChannelFormat output, SpeakerStates speakers)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, {}}, m_pan(pan),
+		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers}, m_pan(pan),
 		  m_surround(surround)
 	{
 	}
