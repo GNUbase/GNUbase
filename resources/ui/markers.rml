@@ -72,6 +72,11 @@
 			drag: drag;
 		}
 
+		#marker-rows td
+		{
+			vertical-align: middle;
+		}
+
 		td.locate
 		{
 			width: 20dp;
