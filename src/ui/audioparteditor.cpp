@@ -3608,6 +3608,8 @@ namespace gnubase::ui
 					renderRectangle();
 				}
 			}
+			else if (m_tool == AudioPartTool::Draw && m_gesture == Gesture::None)
+				showBendHandle({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
 			break;
 		case Rml::EventId::Mouseout:
 			if (rectangleGesture() && target == m_document.get())
@@ -3770,8 +3772,6 @@ namespace gnubase::ui
 				resizeAgain();
 				renderRectangle();
 			}
-			else if (m_tool == AudioPartTool::Draw && m_gesture == Gesture::None)
-				showBendHandle({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
 			break;
 		case Rml::EventId::Mousescroll:
 			wheel(event);
