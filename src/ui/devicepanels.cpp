@@ -145,11 +145,13 @@ namespace gnubase::ui
 				if (named == event.data.end())
 				{
 					const auto devices = m_devices.find(device);
-					views.push_back(devices == m_devices.end() ? std::string() : ownNode(*devices, panel));
-					views.push_back(std::string());
+					views.emplace_back(devices == m_devices.end() ? std::string() : ownNode(*devices, panel));
+					views.emplace_back();
 				}
 				else
-					views.push_back(named->get<std::string>());
+				{
+					views.emplace_back(named->get<std::string>());
+				}
 				bool changed = false;
 				for (const std::string& view : views)
 				{

@@ -451,7 +451,7 @@ namespace gnubase::engine::midi
 		const auto own = panel.value("node", std::string());
 		if (const auto node = control.find("node"); node != control.end())
 		{
-			const auto named = node->get<std::string>();
+			auto named = node->get<std::string>();
 			// A control that names the node of its panel acts on the node whose view of the panel it is, as the Edit
 			// Panel window writes the node of the parameter that a control is assigned to: one panel serves every
 			// node that shares its node's parameters, and each of them sets and sends its own.
