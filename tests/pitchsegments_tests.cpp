@@ -1174,7 +1174,7 @@ TEST_CASE("formant shifts start and end at rounded boundaries of a warped clip",
 	const auto near = [&](double from, double to)
 	{
 		const double plain = brightness(before, from, to);
-		return std::abs(brightness(shifted, from, to) / plain - 1.0);
+		return std::abs((brightness(shifted, from, to) / plain) - 1.0);
 	};
 	CHECK(brightness(shifted, 0.10, 0.18) > brightness(before, 0.10, 0.18) * 1.05);
 	CHECK(near(0.22, 0.32) < 0.05);
