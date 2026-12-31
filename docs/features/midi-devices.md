@@ -179,6 +179,18 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   edited: the edit area takes no selection, no drag, no resize, no marquee and no key commands, and Add Control, Remove,
   To Front and To Background are disabled. Test Template off brings the objects back as they were, with the values the
   device kept, so that a move in it can be stored as a snapshot (pp. 21–22).
+  A panel's background picture (MIDI Devices p. 12): Import Bitmap in the edit area's context menu opens the OS's
+  file dialog for a PNG or BMP picture and imports it with `midiDevice.importBitmap`, which copies it into the folder
+  "MIDI Device Bitmaps" beside the user settings under the name of its bytes, sixteen hexadecimal digits of an FNV-1a
+  hash and the format's extension, so that the same picture is kept once and no picture overwrites another. The
+  command refuses a file that GNUBase doesn't read as a picture, one larger than 4 MiB and one whose side is beyond
+  8192 pixels, and nothing is copied then. The panel keeps only the picture's name (`bitmap`) and the name of the file
+  it came from (`bitmapName`), which the window shows; `midiDevice.bitmaps` lists the folder and each picture by the
+  name that a panel of the device shows it by. A double click on the panel's background opens those pictures, Select
+  Resource, to choose another one, or None, and the choice waits for Apply like the panel's other changes. The edit
+  area, the panel window and the Device Panel sections draw the picture across the whole panel behind its objects; a
+  picture that the folder no longer has is an empty background with the panel's border, and nothing says why. Unused
+  pictures are never deleted.
 
 - **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
   list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
@@ -248,7 +260,8 @@ and undo.
   scripts (XG and the instruments').
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): Depth Focus, the red rectangle around the level that is
   edited, which needs the edit area to show the objects of the panels that subpanels embed first (MIDI Devices pp. 12,
-  20); importing bitmaps as backgrounds (p. 12); and the MIDI Device Automation track that Write Automation writes from
+  20); PSD pictures as backgrounds, which the decoder that draws track pictures doesn't read (p. 12; PNG and BMP are
+  in); and the MIDI Device Automation track that Write Automation writes from
   the panel, which waits for the automation write modes; and a snapshot's values for the controls of a shared panel in
   each node's view, which it keeps and recalls as the panel's own node shows them, and which the panel window holds for
   every view that an event can name, also of a panel that it doesn't show, so that a recall leaves the snapshot chosen.
@@ -298,6 +311,18 @@ and undo.
   edited panel in one `midiDevice.set`, a node renamed in the Device Structure window taking its panels' node paths
   along and the node that a subpanel names, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that
   opens the chosen panel, and Open Device Panels opening the panel chosen in the section.
+- `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (the pictures of panels): a PNG and a BMP
+  imported under the name of their bytes, the same picture from a file of another name kept once, a PSD, a text file, a
+  picture beyond 4 MiB and a file that isn't there refused with nothing copied, `midiDevice.bitmaps` listing the folder
+  and each picture by the name its panel shows or its own, a panel taking a picture with the file's name to show, a
+  name with a folder part and a name without a picture refused, Export Setup writing each picture once as base64 and
+  Import Setup writing it into another settings folder beside the pictures already there, the files of one that the
+  folder lost left out of the setup and the panel keeping its name, and a setup's picture checked as an import checks
+  one. The Edit Panel window's Import Bitmap, through the attribute and the event that app::AppUi sends after the file
+  dialog, makes the picture the panel's background, a double click on the panel's background lists the pictures by
+  their names and replaces the editing page, None takes the picture away and Apply writes it, the panel window and the
+  section draw the picture behind the objects, and a picture that the folder no longer has draws nothing and says
+  nothing.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's

@@ -60,6 +60,47 @@
 			overflow: auto;
 		}
 
+		/* A picture that a panel has as its background (MIDI Devices p. 12), behind its objects. */
+		.panel-bitmap
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			width: 100%;
+			height: 100%;
+		}
+
+		/* The pictures that the panels can have, which a double click on the panel's background or Import Bitmap
+		   opens: they replace the window's editing page until it is closed. */
+		#select-resource
+		{
+			display: none;
+		}
+
+		#select-resource.shown
+		{
+			display: block;
+		}
+
+		#resource-list
+		{
+			margin: 8dp 12dp 0 12dp;
+			max-height: 320dp;
+			overflow-y: auto;
+		}
+
+		#resource-list .resource
+		{
+			display: block;
+			width: 100%;
+			text-align: left;
+		}
+
+		#panel-editor-page.hidden
+		{
+			display: none;
+		}
+
 		#panel-stage
 		{
 			position: relative;
@@ -274,6 +315,20 @@
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
 
+		-- The pictures that the panels can have as their background (MIDI Devices p. 12), by the name each has in
+		-- the folder they are kept in, with the path that shows it; nil until they are read.
+		local pictures = nil
+		local function loadPictures()
+			pictures = {}
+			local ok, listed = pcall(gnubase.midiDevice.bitmaps, {})
+			if not ok then
+				return
+			end
+			for _, each in ipairs(listed.bitmaps or {}) do
+				pictures[each.file] = {name = each.name, path = (listed.folder ~= "" and listed.folder .. "/" or "") .. each.file}
+			end
+		end
+
 		local function translate(id)
 			return gnubase.ui.translate{id = id}
 		end
@@ -295,6 +350,25 @@
 
 		local function value(document, selector)
 			return tostring(document:QuerySelector(selector):GetAttribute("value") or "")
+		end
+
+		-- The picture that the panel being edited has as its background, behind its objects and across the edit area
+		-- (MIDI Devices p. 12). A picture that the folder no longer has is left out: the edit area then shows an
+		-- empty background, with its border, and nothing says why.
+		local function bitmapRml(document)
+			local entry = currentKey ~= nil and working[currentKey] or nil
+			local file = entry ~= nil and entry.state.bitmap or ""
+			if file == "" then
+				return ""
+			end
+			if pictures == nil then
+				loadPictures()
+			end
+			local picture = pictures[file]
+			if picture == nil then
+				return ""
+			end
+			return '<img class="panel-bitmap" src="' .. escape(picture.path) .. '"/>'
 		end
 
 		-- The rows' fields back into controls.
@@ -554,7 +628,7 @@
 			stage.style.width = panel.width .. "dp"
 			stage.style.height = panel.height .. "dp"
 			filling = true
-			stage.inner_rml = liveObjectsRml(document, panel, currentKey, "", {}, 0, 0)
+			stage.inner_rml = bitmapRml(document) .. liveObjectsRml(document, panel, currentKey, "", {}, 0, 0)
 			filling = false
 			-- A background's color is user data (tests/stylerules_tests.cpp).
 			for i, object in pairs(liveObjects) do
@@ -664,7 +738,7 @@
 				return
 			end
 			local stage = document:GetElementById("panel-stage")
-			local objects = {}
+			local objects = {bitmapRml(document)}
 			for i, control in ipairs(controls) do
 				objects[#objects + 1] = objectRml(document, i, control)
 			end
@@ -786,7 +860,7 @@
 
 		local function copyState(state)
 			local copy = {name = state.name, node = state.node, channel = state.channel, width = state.width,
-				height = state.height, controls = {}}
+				height = state.height, bitmap = state.bitmap, bitmapName = state.bitmapName, controls = {}}
 			for i, control in ipairs(state.controls) do
 				local each = {x = control.x, y = control.y, width = control.width, height = control.height}
 				for _, field in ipairs(fields) do
@@ -799,7 +873,8 @@
 
 		local function sameState(a, b)
 			if a.name ~= b.name or a.node ~= b.node or a.channel ~= b.channel or a.width ~= b.width or
-				a.height ~= b.height or #a.controls ~= #b.controls then
+				a.height ~= b.height or a.bitmap ~= b.bitmap or a.bitmapName ~= b.bitmapName or
+				#a.controls ~= #b.controls then
 				return false
 			end
 			for i, first in ipairs(a.controls) do
@@ -820,9 +895,12 @@
 		-- The current panel as the window shows it, with the fields typed and the controls' places.
 		local function snapshotState(document)
 			collect(document)
+			-- The picture isn't a field of the window: it stays as the panel has it.
+			local shown = currentKey ~= nil and working[currentKey] and working[currentKey].state or {}
 			local state = {name = value(document, "#panel-name"), node = value(document, "#panel-node"),
 				channel = value(document, "#panel-channel"), width = value(document, "#panel-width"),
-				height = value(document, "#panel-height"), controls = {}}
+				height = value(document, "#panel-height"), bitmap = shown.bitmap or "",
+				bitmapName = shown.bitmapName or "", controls = {}}
 			for _, control in ipairs(controls) do
 				if not control.removed then
 					local each = {x = control.x, y = control.y, width = control.width, height = control.height}
@@ -876,7 +954,8 @@
 		local function buildState(document, panel)
 			local state = {name = panel.name, node = panel.node or "", channel = tostring(panel.channel or 1),
 				width = tostring(panel.width or generalSize[1]),
-				height = tostring(panel.height or generalSize[2]), controls = {}}
+				height = tostring(panel.height or generalSize[2]), bitmap = panel.bitmap or "",
+				bitmapName = panel.bitmapName or "", controls = {}}
 			local rowX, rowY, rowHeight = 8, 8, 0
 			for i, control in ipairs(panel.controls) do
 				local each = {x = tonumber(control.x), y = tonumber(control.y), width = tonumber(control.width),
@@ -994,6 +1073,8 @@
 			PanelEditor.document = document
 			working = {}
 			currentKey = nil
+			pictures = nil
+			loadPictures()
 			local panel
 			for _, candidate in ipairs(device(document) and device(document).panels or {}) do
 				if candidate.name == document:GetAttribute("panel") then
@@ -1585,6 +1666,13 @@
 				return
 			end
 			local stage = document:GetElementById("panel-stage")
+			-- A press on the panel's background that came up without a drag leaves the edit area's objects as they
+			-- are: the second click of a double click on the background lands on the same element then, and opens
+			-- the pictures (PanelEditor.openAssignment).
+			if not drag.moved and drag.mode == "marquee" then
+				drag = nil
+				return
+			end
 			if drag.mode == "marquee" then
 				local marquee = stage:QuerySelector("#marquee")
 				if marquee ~= nil then
@@ -1618,7 +1706,8 @@
 			document.context:Update()
 		end
 
-		-- A double click on an object opens its Control Parameter Assignment: its row, focused on its name.
+		-- A double click on an object opens its Control Parameter Assignment: its row, focused on its name. On the
+		-- panel's background it opens the pictures that the panel can have (MIDI Devices p. 12).
 		function PanelEditor.openAssignment(document, event)
 			if testTemplate(document) then
 				return
@@ -1626,6 +1715,7 @@
 			local stage = document:GetElementById("panel-stage")
 			local object = attributeOf(event.target_element, "object", stage)
 			if object == nil then
+				PanelEditor.selectResource(document)
 				return
 			end
 			local control = controls[tonumber(object)]
@@ -1635,6 +1725,89 @@
 			if field ~= nil then
 				field:Focus()
 			end
+		end
+
+		-- The pictures that the window has, read again when the list opens or a picture comes in.
+		local function showResourceList(document)
+			if pictures == nil then
+				loadPictures()
+			end
+			local files = {}
+			for file in pairs(pictures) do
+				files[#files + 1] = file
+			end
+			table.sort(files, function(first, second)
+				return pictures[first].name < pictures[second].name
+			end)
+			local rows = {}
+			for _, file in ipairs(files) do
+				rows[#rows + 1] = '<button class="resource" file="' .. escape(file) .. '" data-i18n-user=""' ..
+					' onclick="PanelEditor.chooseBitmap(PanelEditor.document, \'' .. escape(file) .. '\')">' ..
+					escape(pictures[file].name) .. "</button>"
+			end
+			document:GetElementById("resource-list").inner_rml = table.concat(rows)
+		end
+
+		-- A double click on the panel's background, or Import Bitmap in the context menu: the pictures that the
+		-- panels can have as their background, to choose one, or to import another one. They replace the editing
+		-- page until they are closed.
+		function PanelEditor.selectResource(document)
+			if testTemplate(document) then
+				return
+			end
+			document:GetElementById("panel-editor-page"):SetClass("hidden", true)
+			document:GetElementById("select-resource"):SetClass("shown", true)
+			loadPictures()
+			showResourceList(document)
+		end
+
+		function PanelEditor.closeResource(document)
+			document:GetElementById("select-resource"):SetClass("shown", false)
+			document:GetElementById("panel-editor-page"):SetClass("hidden", false)
+		end
+
+		-- Import Bitmap (MIDI Devices p. 12): the OS's file dialog, and app::AppUi then imports the file that the
+		-- user chose and sends the window bitmapchosen, as the attribute file says which.
+		function PanelEditor.importBitmap(document)
+			PanelEditor.closeResource(document)
+			gnubase.ui.choosePanelBitmap{}
+		end
+
+		function PanelEditor.bitmapChosen(document)
+			local path = document:GetAttribute("file")
+			if path == nil or path == "" then
+				return
+			end
+			local ok, imported = pcall(gnubase.midiDevice.importBitmap, {path = path})
+			if not ok then
+				report(document, imported, true)
+				return
+			end
+			local entry = working[currentKey]
+			if entry == nil then
+				return
+			end
+			entry.state.bitmap, entry.state.bitmapName = imported.file, imported.name
+			pictures = nil
+			loadPictures()
+			renderObjects(document)
+			report(document, "")
+		end
+
+		-- A picture chosen in the list, or "" for none: the change waits for Apply, as the panel's other ones do.
+		function PanelEditor.chooseBitmap(document, file)
+			local entry = currentKey ~= nil and working[currentKey] or nil
+			if entry == nil then
+				return
+			end
+			if file == nil or file == "" then
+				entry.state.bitmap, entry.state.bitmapName = "", ""
+			else
+				entry.state.bitmap = file
+				entry.state.bitmapName = pictures ~= nil and pictures[file] ~= nil and pictures[file].name or ""
+			end
+			PanelEditor.closeResource(document)
+			renderObjects(document)
 		end
 
 		-- The arrow keys move the selected objects one dp, ten with Shift, snapped to the raster; Delete and
@@ -1773,8 +1946,15 @@
 						list[#list + 1] = entry
 					end
 					local node = (state.node or "") ~= "" and state.node or nil
-					return {name = state.name, node = node, channel = number(state.channel, true),
+					local written = {name = state.name, node = node, channel = number(state.channel, true),
 						width = number(state.width), height = number(state.height), controls = list}
+					if (state.bitmap or "") ~= "" then
+						written.bitmap = state.bitmap
+						if (state.bitmapName or "") ~= "" then
+							written.bitmapName = state.bitmapName
+						end
+					end
+					return written
 				end
 				local panels = {}
 				for i, panel in ipairs(current.panels or {}) do
@@ -1842,10 +2022,12 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.midiPanelEditor" onshow="PanelEditor.load(document)" onunload="PanelEditor.unload()"
+	onbitmapchosen="PanelEditor.bitmapChosen(document)"
 	onmousemove="PanelEditor.move(document, event)" onmouseup="PanelEditor.up(document, event)"
 	onkeydown="PanelEditor.key(document, event)" data-i18n-document-title="panelEditor.title">
 	<dialog id="midi-panel-editor">
 		<div class="dialog-titlebar" data-i18n="panelEditor.title">Edit Panel</div>
+		<div id="panel-editor-page">
 		<div class="row">
 			<span data-i18n="common.name">Name</span>
 			<input type="text" class="text" id="panel-name" data-i18n-user="" title="Name"
@@ -1905,6 +2087,19 @@
 			<button id="panel-editor-apply" onclick="PanelEditor.apply(document)" data-i18n="midiDevices.apply">Apply</button>
 			<button id="panel-editor-close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
+		</div>
+		<div id="select-resource">
+			<div class="dialog-titlebar" data-i18n="panelEditor.selectResource">Select Resource</div>
+			<div id="resource-list"/>
+			<div class="row buttons">
+				<button id="resource-import" onclick="PanelEditor.importBitmap(document)"
+					data-i18n="panelEditor.importBitmap">Import Bitmap...</button>
+				<button id="resource-none" onclick="PanelEditor.chooseBitmap(document, '')"
+					data-i18n="panelEditor.noBitmap">None</button>
+				<button id="resource-close" class="primary" onclick="PanelEditor.closeResource(document)"
+					data-i18n="common.close">Close</button>
+			</div>
+		</div>
 		<menu id="edit-area-menu">
 			<menuitem id="menu-to-front" onclick="PanelEditor.toFront(PanelEditor.document)" data-i18n="panelEditor.toFront">To Front</menuitem>
 			<menuitem id="menu-to-background" onclick="PanelEditor.toBackground(PanelEditor.document)" data-i18n="panelEditor.toBackground">To Background</menuitem>
@@ -1923,6 +2118,8 @@
 			<menuitem id="menu-copy" onclick="PanelEditor.copy(PanelEditor.document)" data-i18n="menu.edit.copy">Copy</menuitem>
 			<menuitem id="menu-paste" onclick="PanelEditor.paste(PanelEditor.document)" data-i18n="menu.edit.paste">Paste</menuitem>
 			<menuitem id="menu-delete" onclick="PanelEditor.removeSelected(PanelEditor.document)" data-i18n="common.delete">Delete</menuitem>
+			<menuitem class="menu-separator"/>
+			<menuitem id="menu-import-bitmap" onclick="PanelEditor.importBitmap(PanelEditor.document)" data-i18n="panelEditor.importBitmap">Import Bitmap...</menuitem>
 		</menu>
 	</dialog>
 </body>

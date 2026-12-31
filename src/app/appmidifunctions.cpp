@@ -507,6 +507,18 @@ namespace gnubase::app
 				return Json::object();
 			});
 		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
+		// The Edit Panel window's Import Bitmap (MIDI Devices p. 12, docs/features/midi-devices.md): the OS's file
+		// dialog for a picture, then the window gets it in its attribute file and the event bitmapchosen, imports it
+		// with midiDevice.importBitmap and shows it as the panel's background.
+		m_lua.addFunction("ui.choosePanelBitmap",
+			[this](const Json& /*parameters*/)
+			{
+				ui::FileDialog dialog;
+				dialog.title = "Import Bitmap";
+				dialog.filters = {{"Pictures", "png;bmp"}, {"All files", "*"}};
+				chooseDocumentFile(std::move(dialog), "midi-panel-editor", "bitmapchosen");
+				return Json::object();
+			});
 		m_lua.addFunction("ui.openPanelEditor",
 			[this](const Json& parameters)
 			{

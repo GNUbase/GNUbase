@@ -6,6 +6,7 @@
 
 #include "engine/engine.h"
 #include "platform/midi/dummyport.h"
+#include "platform/text.h"
 #include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -3668,4 +3669,105 @@ TEST_CASE("the Edit Panel window's Test Template shows each view of an embedded 
 	CHECK(received()[sent + 1] == std::vector<int>{0xB0, 7, 1});
 	CHECK(app.waitUntil([&] { return values("Ch 1").at("Volume") == 1; }));
 	CHECK(values("Ch 2").at("Volume") == 41);
+}
+
+namespace
+{
+	// A PNG of one pixel, as a writer of PNGs makes it, and the file of a picture that a test imports.
+	constexpr unsigned char g_png[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49,
+		0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15,
+		0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05,
+		0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+
+	std::string writePicture(const std::filesystem::path& file)
+	{
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<const char*>(g_png), static_cast<std::streamsize>(sizeof(g_png)));
+		out.close();
+		return file.u8string();
+	}
+
+	// A double click on an element, as the user changes a panel's picture with.
+	void doubleClick(test::UiApp& app, const std::string& selector, const std::optional<ui::WindowId>& window)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+}
+
+TEST_CASE("a panel's picture is its background in the panel window and in the edit area", "[ui]")
+{
+	// The pictures of device panels (MIDI Devices p. 12, docs/features/midi-devices.md).
+	test::UiApp app;
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const gnubase::test::TempDir dir;
+	const Json picture = app.call("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Panel.png")}});
+	const auto file = picture.at("file").get<std::string>();
+	REQUIRE(picture.at("name") == "Panel.png");
+	const std::filesystem::path folder = app.engine().settingsDirectory() / "MIDI Device Bitmaps";
+	const std::string path = (folder / file).generic_u8string();
+	const Json main = {{"name", "Main"}, {"bitmap", file}, {"bitmapName", "Panel.png"},
+		{"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {main}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+
+	// The panel window shows the picture, from the folder beside the settings, behind the panel's objects.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#device-controls .device-panel-bitmap", "src", panel) == path);
+	CHECK(elements(app, "#device-controls .device-control", panel).size() == 1);
+
+	// The Edit Panel window shows it as well, at the panel's size.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#panel-stage img.panel-bitmap", "src", panel) == path);
+
+	// A double click on the panel's background opens the pictures: the ones that were imported, by the name that
+	// the panel shows, and Import Bitmap and None beside them.
+	doubleClick(app, "#panel-stage img.panel-bitmap", panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#select-resource.shown", panel).size() == 1; }));
+	REQUIRE(elements(app, "#resource-list .resource", panel).size() == 1);
+	CHECK(elements(app, "#resource-list .resource", panel)[0].at("text") == "Panel.png");
+	CHECK(elements(app, "#panel-editor-page.hidden", panel).size() == 1);
+
+	// None takes the picture away, and Apply writes that the panel has none: the panel window follows.
+	click(app, "#resource-none", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).empty(); }));
+	CHECK(elements(app, "#select-resource.shown", panel).empty());
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !devices(app).at("Rack").at("panels")[0].contains("bitmap"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).empty(); }));
+
+	// Import Bitmap: the file that the user chose comes into the window's attribute file, and the window imports
+	// it and shows it as the panel's background; Apply writes the picture and the file's name to show.
+	const std::string chosen = writePicture(dir.path() / "Background.png");
+	{
+		Rml::Context& context = app.shell().find(panel)->context();
+		Rml::ElementDocument* document = nullptr;
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (text::endsWith(context.GetDocument(i)->GetSourceURL(), "midi-panel-editor.rml"))
+				document = context.GetDocument(i);
+		REQUIRE(document != nullptr);
+		document->SetAttribute("file", chosen);
+		document->DispatchEvent("bitmapchosen", Rml::Dictionary());
+	}
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).size() == 1; }));
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&]
+		{ return devices(app).at("Rack").at("panels")[0].value("bitmapName", std::string()) == "Background.png"; }));
+	const auto imported = devices(app).at("Rack").at("panels")[0].at("bitmap").get<std::string>();
+	CHECK(std::filesystem::exists(folder / imported));
+	CHECK(attribute(app, "#panel-stage img.panel-bitmap", "src", panel) == (folder / imported).generic_u8string());
+
+	// A picture that the folder no longer has is an empty background, and nothing says why.
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+	std::filesystem::remove(folder / imported);
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor", panel).empty(); }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#panel-stage .panel-object", panel).empty(); }));
+	CHECK(elements(app, "#panel-stage img.panel-bitmap", panel).empty());
 }
