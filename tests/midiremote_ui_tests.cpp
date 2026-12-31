@@ -88,6 +88,18 @@ namespace
 			return found.size() == 1 && found[0].value("visible", false);
 		}
 
+		// Clicks a button once it is enabled: Undo and Redo follow the engine only when the window has read its change.
+		void clickEnabled(const std::string& selector)
+		{
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const Json found = elements(selector);
+					return found.size() == 1 && !found[0].at("attributes").contains("disabled");
+				}));
+			click(selector);
+		}
+
 		bool hasClass(const std::string& selector, const std::string& name)
 		{
 			const Json found = elements(selector);
@@ -853,10 +865,10 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 	window.click("#midi-prop-number");
 	window.app.ui().key(std::nullopt, "Enter");
 	window.step();
-	window.click(".midi-remote-info-line [action=undoEdit]");
+	window.clickEnabled(".midi-remote-info-line [action=undoEdit]");
 	REQUIRE(window.app.waitUntil([&] { return number() == 0; }));
 	window.step();
-	window.click(".midi-remote-info-line [action=redoEdit]");
+	window.clickEnabled(".midi-remote-info-line [action=redoEdit]");
 	REQUIRE(window.app.waitUntil([&] { return number() == 21; }));
 	window.step();
 	window.pick("#midi-prop-valueMode", "relativeSignedBit");
@@ -914,7 +926,7 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 	CHECK(state.at("controls").at(2).at("name") == "XY Pad Y 1");
 	REQUIRE(window.app.waitUntil([&] { return window.elements(".midi-controller-editor-control").size() == 3; }));
 	window.step();
-	window.click(".midi-remote-info-line [action=undoEdit]");
+	window.clickEnabled(".midi-remote-info-line [action=undoEdit]");
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
 	window.step();
@@ -927,7 +939,7 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").empty(); }));
 	window.step();
-	window.click(".midi-remote-info-line [action=undoEdit]");
+	window.clickEnabled(".midi-remote-info-line [action=undoEdit]");
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
 	window.step();
