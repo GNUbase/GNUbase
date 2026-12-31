@@ -1187,10 +1187,8 @@ TEST_CASE("MIDI Learn ends when the editor closes, another control or surface is
 		[&]
 		{
 			const Json surfaces = window.call("controllerSurface.list").at("surfaces");
-			for (const Json& each : surfaces)
-				if (each.at("surface") == "Acme/Learn" && !each.at("learn").is_null())
-					return false;
-			return true;
+			return std::all_of(surfaces.begin(), surfaces.end(),
+				[](const Json& each) { return each.at("surface") != "Acme/Learn" || each.at("learn").is_null(); });
 		}));
 }
 

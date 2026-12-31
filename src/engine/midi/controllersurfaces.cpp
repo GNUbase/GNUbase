@@ -363,8 +363,10 @@ namespace gnubase::engine::midi
 		Json completeMapping(const Surface& surface, const std::string& control, Json mapping)
 		{
 			const Control* const mapped = findControl(surface, control);
-			require(mapped != nullptr, surface.id + " has no control " + control);
-			require(mapped->message.has_value(), control + " has no MIDI message, so it can't be mapped");
+			if (mapped == nullptr)
+				throw CommandError(surface.id + " has no control " + control);
+			if (!mapped->message.has_value())
+				throw CommandError(control + " has no MIDI message, so it can't be mapped");
 			const Json defaults = {{"mode", "jump"}, {"minimum", 0.0}, {"maximum", 1.0}};
 			for (const auto& [key, value] : defaults.items())
 				if (!mapping.contains(key))

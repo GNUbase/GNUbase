@@ -1171,7 +1171,9 @@ namespace gnubase::ui
 		if (fields == nullptr)
 			return;
 		if (const Json* control = selectedControl(); control != nullptr)
+		{
 			renderProperties(fields, *control);
+		}
 		else if (m_edit.propertiesKey != "<none>")
 		{
 			fields->SetInnerRML(encode(m_strings.text("midiRemote.editor.noSelection")));
