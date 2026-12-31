@@ -94,9 +94,11 @@ endif()
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a
 # host of their own from it with a test format added (tests/pluginhost).
 add_library(gnubase-pluginhost-core STATIC
-	$<IF:$<PLATFORM_ID:Darwin>,editorframes.mm,editorframes.cpp> editorframes.h
+	$<$<PLATFORM_ID:Darwin>:editorframes.mm> $<$<PLATFORM_ID:Linux>:editorframesx11.cpp>
+	$<$<PLATFORM_ID:Windows>:editorframes.cpp> editorframes.h
 	formats.cpp formats.h
-	host.cpp host.h)
+	host.cpp host.h
+	keyusages.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
 	gnubase-pluginhost-fst gnubase-pluginhost-vst3)
 if(TARGET gnubase-pluginhost-lv2)
@@ -107,6 +109,11 @@ if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-au PRIVATE "-framework AppKit")
 elseif(WIN32)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE comctl32 dwmapi shcore)
+else()
+	# Only the headers: the libraries are loaded when an editor opens.
+	find_path(GNUBASE_X11_INCLUDE_DIR X11/XKBlib.h REQUIRED)
+	target_include_directories(gnubase-pluginhost-core SYSTEM PRIVATE "${GNUBASE_X11_INCLUDE_DIR}")
+	target_link_libraries(gnubase-pluginhost-core PRIVATE ${CMAKE_DL_LIBS})
 endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 

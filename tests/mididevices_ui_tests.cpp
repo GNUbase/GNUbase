@@ -6,6 +6,7 @@
 
 #include "engine/engine.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
@@ -1553,6 +1554,86 @@ TEST_CASE("a panel wider than the inspector's Device Panel section scrolls the s
 	CHECK(controls->GetScrollWidth() >= static_cast<float>(area.at("width").get<int>()));
 }
 
+TEST_CASE("a panel without a width and height shows its placed control in the section and the panel window", "[ui]")
+{
+	// A panel may leave out its size, which is then 352 by 352 (docs/features/midi-devices.md): neither view gives
+	// the area its objects are placed on a size then, and its objects are absolute, so the area is 0 dp high. Only an
+	// area that has the panel's size clips the objects at it (resources/styles/base.rcss, .device-panel-area.sized),
+	// so the placed control shows and takes a click and its key here and in the panel window, and sends.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1000, 760}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> received;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			received.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto sent = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return received;
+	};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json plain = {{"name", "Plain"}, {"channel", 2},
+		{"controls", {{{"name", "Cutoff"}, {"controller", 74}, {"x", 8}, {"y", 12}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {plain}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
+	const auto sized = [&](const Json& element)
+	{
+		const Json classes = element.value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "sized") != classes.end();
+	};
+
+	// The section's area has no size of its own, and the control stands at its place on it, showing its value. The
+	// panel is the user's for the device, as the section's list sets it.
+	app.call("settings.set", {{"key", "ui.devicePanels"}, {"value", {{"Rack", "Plain"}}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control.placed").size() == 1; }));
+	const Json area = elements(app, section + " .device-panel-area")[0];
+	CHECK(!sized(area));
+	const Json placed = elements(app, section + " .device-control.placed")[0];
+	CHECK(placed.at("box").at("x").get<int>() - area.at("box").at("x").get<int>() == 8);
+	CHECK(placed.at("box").at("y").get<int>() - area.at("box").at("y").get<int>() == 12);
+	CHECK(placed.at("box").at("height").get<int>() > 0);
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-value")[0].at("text") == "0"; }));
+
+	// It takes the click and the key that follows, and sends on the panel's channel.
+	click(app, section + " .device-control.placed knob");
+	app.ui().key(std::nullopt, "Up");
+	REQUIRE(app.waitUntil([&] { return sent().size() == 1; }));
+	CHECK(sent()[0] == std::vector<int>{0xB1, 74, 1});
+	CHECK(app.waitUntil([&] { return elements(app, section + " .device-value")[0].at("text") == "1"; }));
+
+	// The panel window shows the same panel without a size: its area has no size either, and the control sends there.
+	click(app, section + " button[device-panel=open]");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().devicePanelWindow();
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, "#device-controls .device-control.placed", window).size() == 1; }));
+	CHECK(!sized(elements(app, ".device-panel-area", window)[0]));
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#device-controls knob", "value", window) == "1"; }));
+	click(app, "#device-controls .device-control.placed knob", 1, window);
+	app.ui().key(window, "Up");
+	REQUIRE(app.waitUntil([&] { return sent().size() == 2; }));
+	CHECK(sent()[1] == std::vector<int>{0xB1, 74, 2});
+	CHECK(app.waitUntil([&] { return elements(app, ".device-value", window)[0].at("text") == "2"; }));
+}
+
 TEST_CASE(
 	"the Device Structure window builds a device's nodes and SysEx parameters, which a panel's control takes", "[ui]")
 {
@@ -2514,11 +2595,17 @@ TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
 	const std::string section = ".inspector [section=devicePanel]";
 	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
 
-	// Choose the node's panel in the section's list, then click Open Device Panels: the window shows that one.
-	choose(app, section + " select[device-panel=choose]", 2);
-	REQUIRE(
-		app.waitUntil([&] { return selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel"; }));
-	click(app, section + " button[device-panel=open]");
+	// Choose the node's panel in the section's list, then click Open Device Panels: the window shows that one, also
+	// when the engine doesn't have the choice yet.
+	test::whileCommandsHeld(app.engine(),
+		[&]
+		{
+			choose(app, section + " select[device-panel=choose]", 2);
+			CHECK(selected(app, section + " select[device-panel=choose]") == "Part 1 / Channel");
+			// Without a step: the window opens in the next one, after the hold, as its script calls commands.
+			app.ui().click(
+				std::nullopt, {section + " button[device-panel=open]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		});
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId panel = app.appUi().devicePanelWindow();
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
@@ -2526,4 +2613,419 @@ TEST_CASE("Open Device Panels opens the panel that the section shows", "[ui]")
 	CHECK(test::selectOptions(app, "#device-node-select", panel).size() == 2);
 	for (const Json& option : test::selectOptions(app, "#device-node-select", panel))
 		CHECK(option.at("selected").get<bool>() == (option.at("text") == "Part 1"));
+}
+
+TEST_CASE("the Edit Panel window embeds a panel of a node below the panel's node as a subpanel", "[ui]")
+{
+	// Building device panels, the separate document MIDI Devices pp. 18-20: a control of the kind subpanel lists the
+	// panels that it can embed, those of the nodes below the panel's own, and has a place and nothing else. Apply
+	// writes it, a panel that it already embedded comes back on loading, a panel renamed here takes the panels that
+	// embed it along, and Add Control says so when no panel lies below the panel's node.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Drums"}}, {{"path", "Drums/Kick"}}});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums/Kick"}, {"channel", 3}, {"width", 80}, {"height", 40},
+		{"controls", Json::array({{{"name", "Level"}, {"controller", 7}, {"x", 8}, {"y", 8}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"node", "Drums"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array(
+				{{{"name", "Volume"}, {"controller", 9}, {"x", 120}, {"y", 8}, {"width", 48}, {"height", 64}}})}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {kick, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800}); // room for the Edit Panel window's rows and its buttons
+	const auto panels = [&] { return devices(app).at("Rack").at("panels"); };
+	const auto controls = [&](const std::string& name)
+	{
+		for (const Json& each : panels())
+			if (each.at("name") == name)
+				return each.at("controls");
+		return Json::array();
+	};
+	const auto options = [&](const std::string& selector)
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	const auto selectedText = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const auto apply = [&]
+	{
+		click(app, "#panel-editor-apply", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto message = [&] { return elements(app, "#panel-editor-message", panel)[0].value("text", std::string()); };
+	const auto box = [&](const std::string& selector) { return elements(app, selector, panel)[0].at("box"); };
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto chooseBy = [&](const std::string& selector, int steps) // down, or up when negative
+	{
+		click(app, selector, 1, panel);
+		for (int i = 0; i < std::abs(steps); ++i)
+			app.ui().key(panel, steps > 0 ? "Down" : "Up");
+		click(app, selector, 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto editPanel = [&]
+	{
+		click(app, "#edit-panel", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// The panel window shows the panels of the node chosen, and Edit Panel opens the node's panel.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-node-select", panel).size() == 1; }));
+	choose(app, "#device-node-select", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 1; }));
+	CHECK(attribute(app, "#panel-name", "value", panel) == "Mixer");
+
+	// Add Control of the kind subpanel: its row lists the panels of the nodes below the panel's node, which is only
+	// Kick's here, and Apply writes the subpanel with the place that it got and nothing else.
+	choose(app, "#new-control-kind", 6, panel);
+	click(app, "#panel-stage", 1, panel); // a click away from the list, which closes it
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	CHECK(options(R"sel(.control-subpanel[control="2"])sel") == (std::vector<std::string>{"Drums/Kick / Kick"}));
+	CHECK(selectedText(R"sel(.control-subpanel[control="2"])sel") == "Drums/Kick / Kick");
+	click(app, R"sel(input.control-name[control="2"])sel", 1, panel);
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls("Mixer").size() == 2; }));
+	{
+		const Json embedded = controls("Mixer")[1];
+		INFO(embedded.dump());
+		CHECK(embedded.at("kind") == "subpanel");
+		CHECK(embedded.at("panel") == "Kick");
+		CHECK(embedded.at("x").get<int>() >= 8);
+		CHECK(embedded.at("y").get<int>() >= 8);
+		CHECK(!embedded.contains("width"));
+		CHECK(!embedded.contains("height"));
+		CHECK(!embedded.contains("controller"));
+		CHECK(!embedded.contains("min"));
+		CHECK(!embedded.contains("max"));
+	}
+	// The panel window shows the embedded panel's object too, at the subpanel's place.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 2; }));
+
+	// A panel that has a subpanel comes back with it: the window opened again keeps the panel that it embeds.
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+	editPanel();
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	// Moving another object writes that one only: the subpanel stays as it is.
+	const Json before = controls("Mixer")[1];
+	click(app, R"sel(.panel-object[object="1"])sel", 1, panel);
+	app.ui().key(panel, "Right");
+	app.ui().key(panel, "Down");
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls("Mixer")[0].at("x") == 121; }));
+	CHECK(controls("Mixer")[0].at("y") == 9);
+	CHECK(controls("Mixer")[1] == before);
+
+	// The panel of the node below, opened from All Templates, has no panel below it: Add Control says so and adds
+	// nothing.
+	chooseBy("#panel-template", -1); // Kick, the first of the two panels
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Kick"; }));
+	click(app, "#new-control-kind", 1, panel);
+	app.ui().key(panel, "Home"); // from the first kind, to the subpanel's
+	for (int i = 0; i < 6; ++i)
+		app.ui().key(panel, "Down");
+	click(app, "#new-control-kind", 1, panel);
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !message().empty(); }));
+	CHECK_THAT(message(), ContainsSubstring("a node below this panel's"));
+	CHECK(elements(app, ".control-row", panel).size() == 1);
+
+	// A panel renamed here takes the panels that embed it along.
+	type("#panel-name", "Kick Drum");
+	apply();
+	REQUIRE(app.waitUntil([&] { return panels()[0].at("name") == "Kick Drum"; }));
+	CHECK(controls("Kick Drum")[0].at("name") == "Level");
+	CHECK(controls("Mixer")[1].at("panel") == "Kick Drum");
+
+	// A knob changed to a subpanel gets its row of the kind subpanel at once, which lists the panels of the nodes
+	// below the panel's node, and its object takes the size of the panel that it embeds.
+	chooseBy("#panel-template", 1); // back to the Mixer panel, the second of the two
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Mixer"; }));
+	click(app, R"sel(.control-kind[control="1"])sel", 1, panel);
+	for (int i = 0; i < 6; ++i)
+		app.ui().key(panel, "Down");
+	// Its object takes the size of the panel that it embeds, 80 by 40, before the list closes: not the general
+	// size of a new object, which would lie over the rows and the buttons below the edit area.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, R"sel(.panel-object[object="1"])sel", panel);
+			return !found.empty() && found[0].at("box").at("width") == 80;
+		}));
+	CHECK(box(R"sel(.panel-object[object="1"])sel").at("height") == 40);
+	click(app, R"sel(.control-kind[control="1"])sel", 1, panel); // the list closes
+	REQUIRE(app.waitUntil([&] { return elements(app, R"sel(.control-subpanel[control="1"])sel", panel).size() == 1; }));
+	CHECK(selectedText(R"sel(.control-subpanel[control="1"])sel") == "Drums/Kick / Kick Drum");
+
+	// Apply saves the changed kind: the subpanel embeds the panel of the node below and has no size of its own.
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls("Mixer")[0].at("kind") == "subpanel"; }));
+	{
+		const Json converted = controls("Mixer")[0];
+		INFO(converted.dump());
+		CHECK(converted.at("panel") == "Kick Drum");
+		CHECK(!converted.contains("width"));
+		CHECK(!converted.contains("height"));
+		CHECK(!converted.contains("controller"));
+		CHECK(!converted.contains("min"));
+		CHECK(!converted.contains("max"));
+	}
+}
+
+TEST_CASE("a subpanel larger than the panel that embeds it is clipped there and Apply saves it", "[ui]")
+{
+	// Building device panels, MIDI Devices pp. 18-20: a panel embeds the panel of a node below it, which can be
+	// larger than the panel that embeds it. The edit area clips it at the panel's size, so that it doesn't lie
+	// over the rows and the buttons below it and take their presses, and Apply writes the subpanel.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Drums"}}});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums"}, {"width", 1200}, {"height", 600},
+		{"controls", Json::array({{{"name", "Level"}, {"controller", 7}, {"x", 8}, {"y", 8}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200}, {"controls", Json::array()}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {kick, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800}); // room for the edit area's rows and its buttons
+	const auto controls = [&]
+	{
+		const Json device = devices(app).at("Rack");
+		for (const Json& each : device.at("panels"))
+			if (each.at("name") == "Mixer")
+				return each.at("controls");
+		return Json::array();
+	};
+	const auto apply = [&]
+	{
+		click(app, "#panel-editor-apply", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// The panel window opens on the Mixer panel, the one of the device itself, which has no control yet.
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#device-panels", panel).size() == 1; }));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#panel-stage", panel).empty(); }));
+	choose(app, "#new-control-kind", 6, panel); // subpanel, the seventh kind
+	click(app, "#panel-stage", 1, panel);       // a click away from the list, which closes it
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, R"sel(.panel-object[object="1"])sel", panel).size() == 1; }));
+	CHECK(elements(app, R"sel(.panel-object[object="1"])sel", panel)[0].at("box").at("width") == 1200);
+
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 1; }));
+	const Json embedded = controls()[0];
+	INFO(embedded.dump());
+	CHECK(embedded.at("kind") == "subpanel");
+	CHECK(embedded.at("panel") == "Kick");
+	CHECK(embedded.at("x") == 8);
+	CHECK(embedded.at("y") == 8);
+	CHECK(!embedded.contains("width"));
+	CHECK(!embedded.contains("height"));
+	CHECK(!embedded.contains("controller"));
+}
+
+TEST_CASE("two panels that take each other's names in one Apply rename what a subpanel embeds once", "[ui]")
+{
+	// Building device panels, MIDI Devices pp. 18-20: a panel renamed in the Edit Panel window takes the panels
+	// that embed it along. A subpanel names the panel that it embeds as that one was saved, so that one Apply
+	// that renames two panels, one to the other's old name, moves the subpanel to the panel renamed here and not
+	// on to the name that one takes.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Drums"}}});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums"}, {"width", 80}, {"height", 40},
+		{"controls", Json::array({{{"name", "KickLevel"}, {"controller", 7}, {"x", 8}, {"y", 8}}})}};
+	const Json snare = {{"name", "Snare"}, {"node", "Drums"}, {"width", 80}, {"height", 40},
+		{"controls", Json::array({{{"name", "SnareLevel"}, {"controller", 8}, {"x", 8}, {"y", 8}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"controller", 9}, {"x", 120}, {"y", 8}, {"width", 48}, {"height", 64}},
+				{{"name", "Embed"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"x", 8}, {"y", 120}}})}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {kick, snare, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto panelNamed = [&](const std::string& name)
+	{
+		const Json device = devices(app).at("Rack");
+		for (const Json& each : device.at("panels"))
+			if (each.at("name") == name)
+				return each;
+		return Json();
+	};
+	const auto apply = [&]
+	{
+		click(app, "#panel-editor-apply", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto chooseBy = [&](int steps) // down, or up when negative
+	{
+		click(app, "#panel-template", 1, panel);
+		for (int i = 0; i < std::abs(steps); ++i)
+			app.ui().key(panel, steps > 0 ? "Down" : "Up");
+		click(app, "#panel-template", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto selectedText = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+
+	// The Mixer panel embeds the Kick panel; Snare is renamed to Tom, and Kick to Snare, before Apply.
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#device-panels", panel).size() == 1; }));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	chooseBy(-1); // Snare, the second of the three panels
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Snare"; }));
+	type("#panel-name", "Tom");
+	chooseBy(-1); // Kick
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Kick"; }));
+	type("#panel-name", "Snare");
+	chooseBy(1); // the panel saved as Snare, which is to become Tom
+	chooseBy(1); // Mixer
+	REQUIRE(app.waitUntil([&] { return attribute(app, "#panel-name", "value", panel) == "Mixer"; }));
+	// The subpanel's list follows the names that the panels have in the window.
+	REQUIRE(app.waitUntil([&] { return selectedText(R"sel(.control-subpanel[control="2"])sel") == "Drums / Snare"; }));
+
+	// Mixer changed too, so that Apply writes it with the panel that its subpanel embeds.
+	click(app, R"sel(.panel-object[object="1"])sel", 1, panel);
+	app.ui().key(panel, "Right");
+	apply();
+	REQUIRE(app.waitUntil([&] { return panelNamed("Snare").is_object() && panelNamed("Tom").is_object(); }));
+	CHECK(panelNamed("Snare").at("controls")[0].at("name") == "KickLevel"); // Kick, renamed to Snare
+	CHECK(panelNamed("Tom").at("controls")[0].at("name") == "SnareLevel");  // Snare, renamed to Tom
+	CHECK(panelNamed("Snare").at("controls")[0].at("controller") == 7);
+	CHECK(panelNamed("Tom").at("controls")[0].at("controller") == 8);
+	CHECK(panelNamed("Mixer").at("controls")[1].at("panel") == "Snare"); // not Tom, which it takes next
+	CHECK(panelNamed("Mixer").at("controls")[0].at("x") == 121);
+}
+
+TEST_CASE("a device panel shows the objects after a subpanel, each under its own panel", "[ui]")
+{
+	// The separate document MIDI Devices pp. 18-20: a panel that embeds another one shows its objects at the
+	// subpanel's place, and each object sends and shows its value under the panel that it belongs to, also the ones
+	// that follow the subpanel, and follows the embedded panel when that one changes.
+	test::UiApp app{{1200, 680}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Drums"}}, {{"path", "Drums/Kick"}}});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums/Kick"}, {"width", 120}, {"height", 80},
+		{"controls", Json::array({{{"name", "Level"}, {"controller", 7}, {"x", 8}, {"y", 8}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"node", "Drums"}, {"width", 352}, {"height", 200},
+		{"controls",
+			{{{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"x", 16}, {"y", 24}},
+				{{"name", "Volume"}, {"controller", 9}, {"x", 120}, {"y", 8}}}}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {kick, mixer}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+	const auto value = [&](const std::string& panel, const std::string& control)
+	{ return app.call("midiDevice.panelValues", {{"device", "Rack"}}).at("panels").at(panel).at(control).get<int>(); };
+
+	// The panel shows the embedded panel's control and its own, also the one that follows the subpanel.
+	choose(app, section + " select[device-panel=choose]", 2);
+	REQUIRE(app.waitUntil([&] { return selected(app, section + " select[device-panel=choose]") == "Drums / Mixer"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control").size() == 2; }));
+	CHECK(elements(app, section + " .device-control-name")[0].at("text") == "Level");
+	CHECK(elements(app, section + " .device-control-name")[1].at("text") == "Volume");
+
+	// Each sends and shows its value under its own panel: the embedded panel's control first, then the one that
+	// follows the subpanel.
+	click(app, section + " knob[device-control=\"0\"]");
+	app.ui().key(std::nullopt, "Up");
+	REQUIRE(app.waitUntil([&] { return value("Kick", "Level") == 1; }));
+	CHECK(value("Mixer", "Volume") == 0);
+	click(app, section + " knob[device-control=\"1\"]");
+	app.ui().key(std::nullopt, "Up");
+	REQUIRE(app.waitUntil([&] { return value("Mixer", "Volume") == 1; }));
+	CHECK(value("Kick", "Level") == 1);
+	CHECK(app.waitUntil([&] { return elements(app, section + " .device-value")[1].at("text") == "1"; }));
+
+	// The embedded panel changes: the section shows its new control, the subpanel where it is.
+	const Json changed = {{"name", "Kick"}, {"node", "Drums/Kick"}, {"width", 120}, {"height", 80},
+		{"controls", Json::array({{{"name", "Trim"}, {"controller", 7}, {"x", 8}, {"y", 8}}})}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {changed, mixer}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control-name")[0].at("text") == "Trim"; }));
+	CHECK(elements(app, section + " .device-control").size() == 2);
+	CHECK(elements(app, section + " .device-control-name")[1].at("text") == "Volume");
+}
+
+TEST_CASE("a device panel shows an embedded panel's object at the subpanel's place and sends on its panel", "[ui]")
+{
+	// The separate document MIDI Devices pp. 18-20: the panel window shows the objects of a panel that a subpanel
+	// embeds at the subpanel's place plus their own, and each of them sends on the panel that it belongs to.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}}, {{"path", "Drums"}}, {{"path", "Drums/Kick"}}});
+	const Json kick = {{"name", "Kick"}, {"node", "Drums/Kick"}, {"width", 200}, {"height", 100},
+		{"controls",
+			Json::array({{{"name", "Level"}, {"controller", 7}, {"x", 8}, {"y", 12}, {"width", 48}, {"height", 64}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"node", "Drums"}, {"width", 352}, {"height", 200},
+		{"controls", {{{"name", "Kick"}, {"kind", "subpanel"}, {"panel", "Kick"}, {"x", 40}, {"y", 60}}}}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {kick, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-node-select", panel).size() == 1; }));
+
+	// The window shows Mixer, the panel of the node chosen, with Kick's own object on its stage.
+	choose(app, "#device-node-select", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 1; }));
+	CHECK(elements(app, ".device-control-name", panel)[0].at("text") == "Level");
+	const Json area = elements(app, ".device-panel-area", panel)[0].at("box");
+	const Json object = elements(app, R"sel(.device-control[control="1"])sel", panel)[0].at("box");
+	CHECK(object.at("x").get<int>() - area.at("x").get<int>() == 48); // 40 + 8
+	CHECK(object.at("y").get<int>() - area.at("y").get<int>() == 72); // 60 + 12
+	CHECK(object.at("width") == 48);
+	CHECK(object.at("height") == 64);
+
+	// It sends and shows its value under the panel that it belongs to, not under the one that embeds it.
+	click(app, "#device-controls knob[control=\"1\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	const auto values = [&] { return app.call("midiDevice.panelValues", {{"device", "Rack"}}).at("panels"); };
+	REQUIRE(app.waitUntil([&] { return values().at("Kick").at("Level") == 1; }));
+	CHECK(!values().at("Mixer").contains("Level"));
+	CHECK(app.waitUntil([&] { return elements(app, ".device-value[control=\"1\"]", panel)[0].at("text") == "1"; }));
 }

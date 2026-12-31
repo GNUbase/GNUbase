@@ -120,11 +120,11 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
-		// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far
+		// Embedded editors need a frame window of the host process, which it doesn't have on Wayland so far
 		// (pluginhost/editorframes.h, #69).
 		bool hasFrame(plugin::WindowApi api) noexcept
 		{
-			return api == plugin::WindowApi::Win32 || api == plugin::WindowApi::Cocoa;
+			return api != plugin::WindowApi::Wayland;
 		}
 
 		const char* clapWindowApi(plugin::WindowApi api) noexcept

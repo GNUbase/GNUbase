@@ -233,11 +233,14 @@ namespace gnubase::engine
 				}
 	}
 
-	void MidiPorts::queueReset(HostTime time) noexcept
+	void MidiPorts::queueReset(HostTime time, const std::vector<int>* except) noexcept
 	{
 		bool queued = false;
 		const int outputs = m_outputCount.load(std::memory_order_acquire);
 		for (int slot = 0; slot < outputs; ++slot)
+		{
+			if (except != nullptr && std::find(except->begin(), except->end(), slot) != except->end())
+				continue;
 			for (uint8_t channel = 0; channel < 16; ++channel)
 				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}})
 				{
@@ -246,6 +249,7 @@ namespace gnubase::engine
 					message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, 0};
 					queued = m_outgoing.tryPush(Outgoing{slot, message, time}) || queued;
 				}
+		}
 		if (queued)
 			m_sendWake.release();
 	}

@@ -3561,6 +3561,15 @@ splitter.column .splitter-grip-horizontal
 	position: relative;
 }
 
+/* A panel that has a size (the class "sized"): the area is as large as the panel, so its placed objects are
+   clipped there. RmlUi clips only content that overflows in flow, not the absolute parts: a panel whose controls
+   stand further right or lower than its size would lie over what is beside it. An area without the panel's size
+   is 0 dp high, as the placed objects are absolute, and clipping it would hide all of them. */
+.device-panel-area.sized
+{
+	clip: always;
+}
+
 .device-control
 {
 	display: flex;

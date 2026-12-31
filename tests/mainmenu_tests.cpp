@@ -766,7 +766,8 @@ TEST_CASE("with a bar window, the menu bar's items run there in its focus zone a
 		R"(<menu id="bar-menu"><menuseparator/><menuitem id="in-bar" command="test.command"> In  <span>Bar</span>)"
 		R"(</menuitem><menuseparator/><menuseparator/><menuitem class="hidden">Hidden</menuitem>)"
 		R"(<menuitem checked="">More<menu><menuitem disabled="">Inner</menuitem></menu></menuitem><menuseparator/>)"
-		R"(</menu><menuitem id="outside" command="test.command"/></body></rml>)");
+		R"(</menu><menu id="list-menu"><menuitem>List<menu id="list"/></menuitem></menu>)"
+		R"(<menuitem id="outside" command="test.command"/></body></rml>)");
 	REQUIRE(document != nullptr);
 	document->Show();
 	Rml::ElementDocument* editor = other.context().LoadDocumentFromMemory(
@@ -818,9 +819,67 @@ TEST_CASE("with a bar window, the menu bar's items run there in its focus zone a
 		CHECK(ran.back() == "own project");
 		CHECK(ran.size() == 3);
 
-		// Key commands don't run while a modal document has the focus, so neither do the items.
-		editor->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
+		// The shell works on while the OS's menu is open, and may build its items again: a chosen item clicks the one
+		// that took its place, or nothing if there is none (#3099).
+		Rml::Element* list = document->GetElementById("list");
+		const std::string files = R"(<menuitem file="a">Same</menuitem><menuitem file="b">Same</menuitem>)";
+		list->SetInnerRML(files);
+		std::vector<std::string> opened;
+		struct Opened final : Rml::EventListener
+		{
+			explicit Opened(std::vector<std::string>& files) : files(files) {}
+			void ProcessEvent(Rml::Event& event) override
+			{
+				files.push_back(event.GetTargetElement()->GetAttribute<Rml::String>("file", ""));
+			}
+			std::vector<std::string>& files;
+		} listener{opened};
+		list->AddEventListener(Rml::EventId::Click, &listener);
+		const std::vector<ui::SystemMenuItem> listed = menu.systemItems("list-menu", later).at(0).items;
+		REQUIRE(listed.size() == 2);
+		const auto choose = [&](size_t index)
+		{
+			posted.clear();
+			listed.at(index).choose();
+			posted.at(0)();
+		};
+		list->SetInnerRML(R"(<menuitem file="new">Same</menuitem>)" + files);
+		choose(1);
+		CHECK(opened == std::vector<std::string>{"b"});
+		list->SetInnerRML(R"(<menuitem file="a" disabled>Same</menuitem>)");
+		choose(0); // can't run now
+		choose(1); // gone
+		CHECK(opened == std::vector<std::string>{"b"});
+
+		// An item is known again whatever its check mark shows, which may be a class, as the track versions have it.
+		list->SetInnerRML(
+			R"(<menuitem class="v checked" file="1">One</menuitem><menuitem class="v" file="2">Two</menuitem>)");
+		const std::vector<ui::SystemMenuItem> versions = menu.systemItems("list-menu", later).at(0).items;
+		REQUIRE(versions.size() == 2);
+		CHECK(versions[0].checked);
+		CHECK(!versions[1].checked);
+		list->SetInnerRML(
+			R"(<menuitem class="v" file="1">One</menuitem><menuitem class="v checked" file="2">Two</menuitem>)");
+		opened.clear();
+		for (const ui::SystemMenuItem& version : versions)
+		{
+			posted.clear();
+			version.choose();
+			posted.at(0)();
+		}
+		CHECK(opened == std::vector<std::string>{"1", "2"});
+		list->RemoveEventListener(Rml::EventId::Click, &listener);
+
+		// Key commands don't run while a modal document has the focus, so neither do the items, nor those of a menu
+		// that opened before the document did.
 		focused = &other;
+		const std::vector<ui::SystemMenuItem> before = menu.systemItems("bar-menu", later);
+		REQUIRE(before.at(0).enabled);
+		editor->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
+		posted.clear();
+		before[0].choose();
+		posted.at(0)();
+		CHECK(ran.size() == 3);
 		CHECK(!menu.systemItems("bar-menu", later).at(0).enabled);
 	}
 	editor->Close();
@@ -893,6 +952,11 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 	app.call("track.add", {{"type", "audio"}});
 	REQUIRE(app.waitUntil([&] { return item(2, "Undo").at("enabled") == true; }));
 	CHECK(item(1, "Save").at("enabled") == true);
+	const std::vector<ui::SystemMenuItem> edit = app.shell().systemMenuBar()->items("edit-menu");
+	const auto undo =
+		std::find_if(edit.begin(), edit.end(), [](const ui::SystemMenuItem& entry) { return entry.text == "Undo"; });
+	REQUIRE(undo != edit.end());
+	REQUIRE(undo->enabled);
 	app.shell().showOsFileDialogs(false);
 	app.ui().menuBar({"File", "Open..."});
 	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
@@ -900,6 +964,10 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 	CHECK(item(1, "Import").at("items").at(0).at("enabled") == false);
 	CHECK(item(2, "Undo").at("enabled") == false);
 	CHECK(item(0, "Quit").at("enabled") == false);
+	// Not even one of a menu that opened before the dialog did (#3099).
+	undo->choose();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
 	REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
 	CHECK(item(1, "Save").at("enabled") == true);
 	CHECK(item(2, "Undo").at("enabled") == true);

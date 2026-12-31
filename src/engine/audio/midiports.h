@@ -117,7 +117,14 @@ namespace gnubase::engine
 		// (midi.reset).
 		void reset();
 		// Audio thread: queues the same reset at the block's host time, without opening ports or doing I/O.
-		void queueReset(HostTime time) noexcept;
+		// except: output slots that it leaves out.
+		void queueReset(HostTime time, const std::vector<int>* except = nullptr) noexcept;
+		// Any thread but an audio thread: passes what is queued on to the ports now, instead of once the sender wakes.
+		void flush()
+		{
+			const std::scoped_lock lock(m_outputMutex);
+			sendPending();
+		}
 
 		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
 		// a device's panel does (drumMap.audition). False if no such port is present.

@@ -291,6 +291,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   selected. Events selected only on other tracks, such as MIDI tracks, render nothing, so that a selection never falls
   back to whole tracks.
 
+Render in place and freeze play through the external effects and instruments that their files hold, in real time through
+the audio device (p. 51, `external-hardware.md`).
+
 ## Not yet
 
 - Render Tracks for MIDI tracks (pp. 1471, 1474), which Render skips.
@@ -298,8 +301,6 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   snapshot, so its built-in instrument isn't made and lets go of its samples in any case.
 - Locking a frozen track's events, parts and controls (p. 220); edits of them play once the track is unfrozen.
 - Copying the track's automation to the new track.
-- Freezing external instruments and effects: until then a render whose way has an external effect or an active external
-  instrument is refused (`external-hardware.md`).
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.
 
 ## Tests

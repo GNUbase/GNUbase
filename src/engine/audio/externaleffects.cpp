@@ -259,22 +259,26 @@ namespace gnubase::engine
 
 	uint32_t AudioEngine::deviceRoundTrip() const
 	{
+		if (m_hardware)
+			return m_hardware->latency();
 		const audio::DeviceLatency latency = m_device->latency();
 		return latency.input + latency.output;
 	}
 
 	std::shared_ptr<const ExternalEffectSetup> AudioEngine::externalSetup(const std::string& plugin) const
 	{
-		// A private render has no hardware to send to (prepareMixdown refuses the ones that need it).
+		// A private render only has hardware to send to when it needs it (renderMixdown).
 		const std::optional<std::string> name = externalEffectName(plugin);
-		if (!name || m_renderJob != nullptr)
+		if (!name || (m_renderJob != nullptr && !m_hardware))
 			return nullptr;
 		const auto effect = m_externalEffects.find(*name);
 		if (effect == m_externalEffects.end())
 			return nullptr;
 		auto setup = std::make_shared<ExternalEffectSetup>();
-		setup->sendPorts = portIndices(effect->at("sendPorts"), m_outputPorts);
-		setup->returnPorts = portIndices(effect->at("returnPorts"), m_inputPorts);
+		setup->sendPorts =
+			portIndices(effect->at("sendPorts"), m_hardware ? m_hardware->setup().outputPorts : m_outputPorts);
+		setup->returnPorts =
+			portIndices(effect->at("returnPorts"), m_hardware ? m_hardware->setup().inputPorts : m_inputPorts);
 		const int64_t delay = std::llround(effect->at("delay").get<double>() * m_device->format().sampleRate / 1000.0);
 		setup->latency = static_cast<uint32_t>(std::max<int64_t>(deviceRoundTrip() + delay, 0));
 		return setup;
@@ -302,6 +306,13 @@ namespace gnubase::engine
 	void AudioEngine::processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept
 	{
 		const audio::DeviceFormat& format = m_device->format();
+		if (m_hardware)
+		{
+			for (const ExternalEffect* effect : program.externalSlots)
+				effect->addSends(
+					m_hardware->sends(), static_cast<int>(m_hardware->setup().outputPorts.size()), block.frames);
+			return;
+		}
 		DelayMeasurement* measurement = m_measurement.load(std::memory_order_acquire);
 		if (measurement == nullptr)
 		{
@@ -502,7 +513,8 @@ namespace gnubase::engine
 				"the device's own latency it comes back as the effect's delay and sets it (externalEffect.set). It "
 				"takes "
 				"about a second, in which all external effects are silent. The audio device must run, and the "
-				"effect must let a click through. Emits externalEffect.measuring with the effect's name and its "
+				"effect must let a click through. It is refused while an export, a freeze or a render in place plays "
+				"through the external hardware. Emits externalEffect.measuring with the effect's name and its "
 				"midiDevice when the measurement starts. Returns the job; its result is the effect, and it fails if "
 				"nothing comes back.",
 				parametersSchema(false),
@@ -524,8 +536,13 @@ namespace gnubase::engine
 				const double sampleRate = m_device->format().sampleRate;
 				const auto measurement =
 					std::make_shared<DelayMeasurement>(std::move(ports), sampleRate, deviceRoundTrip());
-				m_measurementOwner = measurement;
-				m_measurement.store(measurement.get(), std::memory_order_release);
+				{
+					const std::scoped_lock lock(m_hardwareAccess.mutex);
+					require(m_hardwareAccess.render.load(std::memory_order_acquire) == nullptr,
+						"a render plays through the external hardware");
+					m_measurementOwner = measurement;
+					m_measurement.store(measurement.get(), std::memory_order_release);
+				}
 				context.emit("externalEffect.measuring",
 					{{"name", name}, {"midiDevice", effects.at(name).value("midiDevice", std::string())}});
 				return engine.startJob("externalEffect.measureDelay",

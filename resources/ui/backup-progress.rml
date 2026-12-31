@@ -36,7 +36,7 @@
 		<div class="row"><progress id="backup-progress" value="0"/></div>
 		<div class="row" id="backup-progress-file" data-i18n-user=""></div>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.backupProgress.cancel"/>
 		</div>
 	</dialog>
 </body>

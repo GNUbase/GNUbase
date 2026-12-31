@@ -715,8 +715,8 @@ TEST_CASE("a file cut off or damaged fails with an error, not a crash", "[integr
 	}
 
 	// Garbage after a file type box, and a movie box without tracks.
-	std::vector<char> garbage(m4a.begin(), m4a.begin() + 24);
-	garbage.insert(garbage.end(), 200, '\x5a');
+	std::vector<char> garbage(224, '\x5a');
+	std::copy_n(m4a.begin(), 24, garbage.begin());
 	CHECK_THROWS_AS(AudioFileReader::open(write(dir, "garbage.m4a", garbage)), AudioFileError);
 	std::vector<char> noTrack(m4a.begin(), m4a.begin() + 24);
 	for (const char byte : {'\0', '\0', '\0', '\x08', 'm', 'o', 'o', 'v'})

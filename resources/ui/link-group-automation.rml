@@ -33,9 +33,9 @@
 		<div class="dialog-titlebar" data-i18n="linkGroup.keepTitle"/>
 		<div class="row" data-i18n="linkGroup.keepQuestion"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button result="revert" data-i18n="linkGroup.revert"/>
-			<button class="primary" result="keep" data-i18n="linkGroup.keep"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.linkGroupAutomation.cancel"/>
+			<button result="revert" data-i18n="linkGroup.revert" data-i18n-help="help.dialog.linkGroupAutomation.revert"/>
+			<button class="primary" result="keep" data-i18n="linkGroup.keep" data-i18n-help="help.dialog.linkGroupAutomation.keep"/>
 		</div>
 	</dialog>
 </body>

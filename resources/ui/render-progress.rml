@@ -14,7 +14,7 @@
 		<div class="row" id="render-progress-file" data-i18n-user=""/>
 		<div class="row" id="render-progress-time" data-i18n="render.estimating"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.renderProgress.cancel"/>
 		</div>
 	</dialog>
 </body>

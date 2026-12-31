@@ -306,6 +306,7 @@ add_library(gnubase-engine STATIC
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/externalinstruments.cpp audio/externalinstruments.h
 	audio/fades.cpp audio/fades.h
+	audio/hardwarerender.cpp audio/hardwarerender.h
 	audio/headtracking.cpp audio/headtracking.h
 	audio/heardagain.h
 	audio/hrtf.cpp audio/hrtf.h
