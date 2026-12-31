@@ -492,7 +492,7 @@ namespace gnubase::engine::plugins
 							"A plugin file in {} isn't scanned: its name can't be written in UTF-8", folder.u8string());
 						continue;
 					}
-					files.insert(std::move(*text));
+					files.insert(*text);
 				}
 			}
 		}

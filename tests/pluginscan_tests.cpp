@@ -809,7 +809,7 @@ TEST_CASE("plugins.scan applies what it finds when the settings can't be written
 	CHECK(cachedFiles(settingsDir) == std::vector<std::string>{gain});
 }
 
-#if defined(__linux__)
+#ifdef __linux__
 TEST_CASE("a plugin file whose name isn't UTF-8 stays out of a scan of folders (#3311)", "[integration]")
 {
 	const test::TempDir dir;
