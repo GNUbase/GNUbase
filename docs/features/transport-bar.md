@@ -39,20 +39,18 @@ dividers; one sized too narrow for them cuts off the last sections at its right 
 each other. The locator buttons L, R and Sel take their letters' width rather than a text button's 64 dp, so all
 sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
-- **Buttons** have a `command` with `parameters` (JSON), which run as a key would (`KeyCommands::run`): engine
-  commands through the UI's engine client, the UI's own commands in `AppUi`. Buttons with `state` are checked, the
-  state class `.checked`, while the transport's value is true; they follow `transport.changed`, whoever changed it.
-  Record also has `waiting="recordWaiting"`: the state class `.waiting` while a recording waits for the end of the
-  pre-roll or the punch in (`transport.get` `recordWaiting`), which the themes show as Record filled with
-  the record color at a quarter opacity and the dark, light and high-contrast themes as pressed; a click then cancels
-  the wait (#2039). The Transport menu's Pre-roll & Post-roll submenu has Use Pre-roll and Use Post-roll
-  (p. 303), `transport.toggle` with `preRoll` and `postRoll`, checked while they are on (#583).
-  Buttons with `hold` run their command when the mouse button goes down and end it, as a key held, when it goes up,
-  the mouse leaves the button or the window loses the keyboard focus. `ui::TransportControls` checks every control
-  with a `command`, the time display's menu items too, before it attaches (#446): parameters that aren't a JSON object
-  throw `std::invalid_argument`, and so does a command or parameters that `KeyCommands::check` refuses, which `AppUi`
-  passes in. A window whose controls are refused closes again with an error logged, as one whose document doesn't
-  load.
+- **Buttons** have a `command` with `parameters` (JSON), which run as a key would (`KeyCommands::run`): engine commands
+  through the UI's engine client, the UI's own commands in `AppUi`. Buttons with `state` are checked, the state class
+  `.checked`, while the transport's value is true; they follow `transport.changed`, whoever changed it. Record also has
+  `waiting="recordWaiting"`: the state class `.waiting` while a recording waits for the end of the pre-roll or the punch
+  in (`transport.get` `recordWaiting`), which the themes show as Record filled with the record color at a quarter
+  opacity; a click then cancels the wait (#2039). The Transport menu's Pre-roll & Post-roll submenu has Use Pre-roll and
+  Use Post-roll (p. 303), `transport.toggle` with `preRoll` and `postRoll`, checked while they are on (#583). Buttons
+  with `hold` run their command when the mouse button goes down and end it, as a key held, when it goes up, the mouse
+  leaves the button or the window loses the keyboard focus. `ui::TransportControls` checks every control with a
+  `command`, the time display's menu items too, before it attaches (#446): parameters that aren't a JSON object throw
+  `std::invalid_argument`, and so does a command or parameters that `KeyCommands::check` refuses, which `AppUi` passes
+  in. A window whose controls are refused closes again with an error logged, as one whose document doesn't load.
 - **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
   Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
   `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
