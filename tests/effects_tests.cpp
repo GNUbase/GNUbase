@@ -612,7 +612,8 @@ TEST_CASE("a side-chain input ducks the delay's echoes", "[unit]")
 	// Reference manual pp. 558-559: while a signal arrives on the side-chain input, the effect doesn't play, so a
 	// ducking delay is only heard in the gaps. Above the threshold the repeats are silenced, below it they reappear.
 	using dsp::Delay;
-	const uint32_t frames = 2400; // 50 ms
+	const uint32_t frames = 4800; // 100 ms
+	const uint32_t loud = 2880;   // 60 ms of a loud side-chain, long enough for the duck to be all the way down
 	const size_t total = size_t{2} * frames;
 	std::vector<float> main(total, 0.1f);
 	std::vector<float> sideChain(total, 0.0f);
@@ -649,15 +650,31 @@ TEST_CASE("a side-chain input ducks the delay's echoes", "[unit]")
 		run(delay, 480, frames, false);
 		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6)); // the echo of the constant input
 
-		// Above the threshold the echoes fall away within a millisecond or two.
-		std::fill(sideChain.begin(), sideChain.end(), 0.5f); // -6 dB
-		run(delay, 0, 480, true);
-		CHECK_THAT(main[479], WithinAbs(0.0, 1e-4));
+		// Above the threshold they fall away within a few milliseconds of a side-chain that stays loud.
+		std::fill(sideChain.begin(), sideChain.begin() + loud, 0.5f); // -6 dB
+		run(delay, 0, loud, true);
+		CHECK_THAT(main[loud - 1], WithinAbs(0.0, 1e-4));
 
 		// Below it again, they return as slowly as the duck releases.
 		std::fill(sideChain.begin(), sideChain.end(), 0.0f);
-		run(delay, 480, frames, true); // 40 ms of them
-		CHECK_THAT(main[frames - 1], WithinRel(0.1 * released(frames - 480), 0.01));
+		run(delay, loud, frames, true); // 40 ms of them
+		CHECK_THAT(main[frames - 1], WithinRel(0.1 * released(frames - loud), 0.01));
+	}
+
+	SECTION("the threshold sets which side-chain levels duck the echoes")
+	{
+		// -20 dB, above the default -40 dB and below a threshold of -10 dB.
+		std::fill(sideChain.begin(), sideChain.end(), 0.1f);
+		Delay delay;
+		prepare(delay);
+		run(delay, 0, frames, true);
+		CHECK_THAT(main[frames - 1], WithinAbs(0.0, 1e-4));
+
+		Delay higher;
+		prepare(higher);
+		higher.setParameter(Delay::Threshold, -10.0);
+		run(higher, 0, frames, true);
+		CHECK_THAT(main[frames - 1], WithinRel(0.1, 1e-6));
 	}
 
 	SECTION("a side-chain signal below the threshold leaves the echoes alone")
@@ -674,8 +691,8 @@ TEST_CASE("a side-chain input ducks the delay's echoes", "[unit]")
 		Delay delay;
 		prepare(delay);
 		std::fill(sideChain.begin(), sideChain.end(), 0.5f);
-		run(delay, 0, 480, true);
-		run(delay, 480, frames, true);
+		run(delay, 0, loud, true);
+		run(delay, loud, frames, true);
 		CHECK_THAT(main[frames - 1], WithinAbs(0.0, 1e-4));
 
 		// The port is switched off: the echoes return, at the pace their duck releases.

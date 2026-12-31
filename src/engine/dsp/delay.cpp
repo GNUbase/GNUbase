@@ -94,6 +94,9 @@ namespace gnubase::engine::dsp
 		case PingPong:
 			m_pingPong = clampParameter(value, 0.0, 1.0, true) != 0.0;
 			break;
+		case Threshold:
+			m_thresholdDb = clampParameter(value, -80.0, 0.0);
+			break;
 		default:
 			return;
 		}
@@ -120,6 +123,7 @@ namespace gnubase::engine::dsp
 		m_delay.set(m_frames, glide);
 		m_feedbackGain.set(m_feedback, glide);
 		m_wet.set(m_mix, glide);
+		m_threshold = dbToGain(m_thresholdDb);
 
 		constexpr auto endless = std::numeric_limits<uint32_t>::max();
 		uint32_t tail = endless;
@@ -165,7 +169,7 @@ namespace gnubase::engine::dsp
 			if (routed)
 				for (int c = 0; c < sideChainChannels; ++c)
 					peak = std::max(peak, std::abs(sideChain[c][i]));
-			const bool duck = routed && peak > g_duckThreshold;
+			const bool duck = routed && peak > static_cast<float>(m_threshold);
 			m_duck += ((duck ? 0.0 : 1.0) - m_duck) * (duck ? m_duckFall : m_duckRise);
 			const double delay = m_delay.next();
 			const auto feedback = static_cast<float>(m_feedbackGain.next());
