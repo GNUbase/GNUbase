@@ -843,7 +843,7 @@ namespace gnubase::engine::midi
 			for (PatternLane& lane : pattern.lanes)
 			{
 				for (PatternStep& step : lane.steps)
-					step.index = ((step.index + delta) % pattern.length + pattern.length) % pattern.length;
+					step.index = (((step.index + delta) % pattern.length) + pattern.length) % pattern.length;
 				sortSteps(lane);
 			}
 			return;
@@ -867,18 +867,19 @@ namespace gnubase::engine::midi
 					continue;
 				}
 				PatternStep copy = step;
-				copy.index = ((step.index + delta) % length + length) % length;
+				copy.index = (((step.index + delta) % length) + length) % length;
 				moved.emplace_back(copy.index, copy);
 			}
 			if (moved.empty())
 				continue;
 			// A moved step replaces the step at its destination.
-			for (const auto& [index, step] : moved)
+			for (const auto& entry : moved)
 			{
+				const int index = entry.first;
 				kept.erase(std::remove_if(kept.begin(), kept.end(),
 							   [index](const PatternStep& each) { return each.index == index; }),
 					kept.end());
-				kept.push_back(step);
+				kept.push_back(entry.second);
 			}
 			lane.steps = std::move(kept);
 			sortSteps(lane);
@@ -1106,6 +1107,7 @@ namespace gnubase::engine::midi
 		if (pattern.mode == PatternMode::Mono)
 		{
 			std::vector<int> pitches;
+			pitches.reserve(pattern.lanes.size());
 			for (const PatternLane& lane : pattern.lanes)
 				pitches.push_back(lane.pitch);
 			if (pitches.empty())
@@ -1201,7 +1203,7 @@ namespace gnubase::engine::midi
 			for (const int index : indexes)
 			{
 				PatternLane* top = nullptr;
-				PatternStep* topStep = nullptr;
+				const PatternStep* topStep = nullptr;
 				int topPitch = -1;
 				int voices = 0;
 				for (PatternLane& lane : pattern.lanes)
@@ -1233,11 +1235,17 @@ namespace gnubase::engine::midi
 		const std::string generator = parameters.at("generator").get<std::string>();
 		std::mt19937 random = randomFor(parameters);
 		if (generator == "every")
+		{
 			everySteps(pattern, parameters);
+		}
 		else if (generator == "euclidean")
+		{
 			euclideanSteps(pattern, parameters);
+		}
 		else if (generator == "nudge")
+		{
 			nudgeSteps(pattern, parameters);
+		}
 		else if (generator == "randomize")
 		{
 			if (pattern.mode == PatternMode::Drum)
@@ -1246,16 +1254,26 @@ namespace gnubase::engine::midi
 				randomizeMelodic(pattern, parameters, random);
 		}
 		else if (generator == "shape")
+		{
 			shapeSteps(pattern, parameters);
+		}
 		else if (generator == "variation")
+		{
 			variationSteps(pattern, parameters, random);
+		}
 		else if (generator == "density")
+		{
 			densitySteps(pattern, parameters, random);
+		}
 		else if (generator == "voices")
+		{
 			voicesSteps(pattern, parameters);
+		}
 		else
+		{
 			throw CommandError(
 				"generator must be one of every, euclidean, nudge, randomize, shape, variation, density, voices");
+		}
 		try
 		{
 			checkPattern(pattern);
@@ -1266,168 +1284,166 @@ namespace gnubase::engine::midi
 		}
 		return announce(pattern, "pattern.changed", context);
 	}
+}
 
-	void registerPatternCommands(ProjectModel& model, Engine& engine)
+void registerPatternCommands(ProjectModel& model, Engine& engine)
+{
+	const Json idSchema = {{"type", "integer"}};
+	const Json stringSchema = {{"type", "string"}};
+	const Json numberSchema = {{"type", "number"}};
+	const Json boolean = {{"type", "boolean"}};
+	const Json direction = {
+		{"type", "string"}, {"enum", std::vector<std::string>(g_directions.begin(), g_directions.end())}};
+	const Json stepSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"index"}},
+		{"properties",
+			{{"index", idSchema}, {"length", idSchema}, {"velocity", idSchema}, {"repeats", idSchema},
+				{"offset", numberSchema}, {"probability", numberSchema}, {"velocityVariance", numberSchema},
+				{"gate", numberSchema}}}};
+	const Json laneSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch"}},
+		{"properties",
+			{{"pitch", idSchema}, {"name", stringSchema}, {"mute", boolean}, {"solo", boolean}, {"length", idSchema},
+				{"resolution", {{"type", {"string", "null"}}}}, {"direction", direction}, {"swing", numberSchema},
+				{"offset", numberSchema}, {"steps", {{"type", "array"}, {"items", stepSchema}}}}}};
+	const Json settings = {{"name", stringSchema},
+		{"mode", {{"type", "string"}, {"enum", std::vector<std::string>(g_modes.begin(), g_modes.end())}}},
+		{"length", idSchema}, {"resolution", stringSchema}, {"direction", direction}, {"swing", numberSchema},
+		{"lanes", {{"type", "array"}, {"items", laneSchema}}}};
+	const Json patternResult = {
+		{"type", "object"}, {"properties", {{"pattern", {{"type", "object"}}}}}, {"required", {"pattern"}}};
+	const std::string patternText =
+		"A pattern (reference manual pp. 895-937) is {id, track, name, mode, length, resolution, direction, swing, "
+		"lanes}, as project.get lists the project's patterns: mode drum (a lane per drum sound), mono or poly "
+		"(melodic, a lane per pitch; mono plays one step at a time); length, the Number of Steps, 1-128 (default "
+		"16); resolution, the Step Resolution, a note value from 1/1 to 1/64 such as 1/16, 1/8T or 1/4.; "
+		"direction forward, backward or alternating; swing -1 to 1, how far every second step moves, in half "
+		"steps. lanes are the step lanes, {pitch, name, mute, solo, length (0: the pattern's), resolution (null: "
+		"the pattern's), direction (forward: the pattern's), swing (added to the pattern's), offset (-1 to 1 "
+		"steps), steps}, one per pitch; in mono mode length and resolution are the pattern's. steps are {index "
+		"(from 0), length (in steps: more ties the steps after it to it), velocity 1-127 (default 100), repeats "
+		"1-10 (sub-steps), offset -0.5 to 0.5 steps, probability 0-1, velocityVariance 0-1, gate 0.01-1 (of its "
+		"length)}: one starting at each index; in mono mode one step at a time. Pattern events are MIDI parts "
+		"with a pattern (midiPart.add and midiPart.set pattern), which play it from their start over and over "
+		"instead of their notes, each lane on its own; their patternOffset (project.get) is how many ticks of the "
+		"pattern went before their start, after a split or a start sized, so that they continue it. A pattern "
+		"event on another track than its pattern's, copied, moved or on a duplicated track, plays a copy on its "
+		"own track: a track without pattern events gets copies of all the patterns of the pattern's track (p. "
+		"936), and a copy the track has already, made from that pattern in an earlier copy or move and unchanged "
+		"since, plays it again (a track's own equal pattern doesn't). Removing a track removes its patterns.";
+	const auto object = [](Json properties, std::vector<std::string> required)
 	{
-		const Json idSchema = {{"type", "integer"}};
-		const Json stringSchema = {{"type", "string"}};
-		const Json numberSchema = {{"type", "number"}};
-		const Json boolean = {{"type", "boolean"}};
-		const Json direction = {
-			{"type", "string"}, {"enum", std::vector<std::string>(g_directions.begin(), g_directions.end())}};
-		const Json stepSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"index"}},
-			{"properties",
-				{{"index", idSchema}, {"length", idSchema}, {"velocity", idSchema}, {"repeats", idSchema},
-					{"offset", numberSchema}, {"probability", numberSchema}, {"velocityVariance", numberSchema},
-					{"gate", numberSchema}}}};
-		const Json laneSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch"}},
-			{"properties",
-				{{"pitch", idSchema}, {"name", stringSchema}, {"mute", boolean}, {"solo", boolean},
-					{"length", idSchema}, {"resolution", {{"type", {"string", "null"}}}}, {"direction", direction},
-					{"swing", numberSchema}, {"offset", numberSchema},
-					{"steps", {{"type", "array"}, {"items", stepSchema}}}}}};
-		const Json settings = {{"name", stringSchema},
-			{"mode", {{"type", "string"}, {"enum", std::vector<std::string>(g_modes.begin(), g_modes.end())}}},
-			{"length", idSchema}, {"resolution", stringSchema}, {"direction", direction}, {"swing", numberSchema},
-			{"lanes", {{"type", "array"}, {"items", laneSchema}}}};
-		const Json patternResult = {
-			{"type", "object"}, {"properties", {{"pattern", {{"type", "object"}}}}}, {"required", {"pattern"}}};
-		const std::string patternText =
-			"A pattern (reference manual pp. 895-937) is {id, track, name, mode, length, resolution, direction, swing, "
-			"lanes}, as project.get lists the project's patterns: mode drum (a lane per drum sound), mono or poly "
-			"(melodic, a lane per pitch; mono plays one step at a time); length, the Number of Steps, 1-128 (default "
-			"16); resolution, the Step Resolution, a note value from 1/1 to 1/64 such as 1/16, 1/8T or 1/4.; "
-			"direction forward, backward or alternating; swing -1 to 1, how far every second step moves, in half "
-			"steps. lanes are the step lanes, {pitch, name, mute, solo, length (0: the pattern's), resolution (null: "
-			"the pattern's), direction (forward: the pattern's), swing (added to the pattern's), offset (-1 to 1 "
-			"steps), steps}, one per pitch; in mono mode length and resolution are the pattern's. steps are {index "
-			"(from 0), length (in steps: more ties the steps after it to it), velocity 1-127 (default 100), repeats "
-			"1-10 (sub-steps), offset -0.5 to 0.5 steps, probability 0-1, velocityVariance 0-1, gate 0.01-1 (of its "
-			"length)}: one starting at each index; in mono mode one step at a time. Pattern events are MIDI parts "
-			"with a pattern (midiPart.add and midiPart.set pattern), which play it from their start over and over "
-			"instead of their notes, each lane on its own; their patternOffset (project.get) is how many ticks of the "
-			"pattern went before their start, after a split or a start sized, so that they continue it. A pattern "
-			"event on another track than its pattern's, copied, moved or on a duplicated track, plays a copy on its "
-			"own track: a track without pattern events gets copies of all the patterns of the pattern's track (p. "
-			"936), and a copy the track has already, made from that pattern in an earlier copy or move and unchanged "
-			"since, plays it again (a track's own equal pattern doesn't). Removing a track removes its patterns.";
-		const auto object = [](Json properties, std::vector<std::string> required)
-		{
-			return Json{{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)},
-				{"additionalProperties", false}};
-		};
+		return Json{{"type", "object"}, {"properties", std::move(properties)}, {"required", std::move(required)},
+			{"additionalProperties", false}};
+	};
 
-		Json addProperties = settings;
-		addProperties["track"] = idSchema;
-		addProperties["part"] = idSchema;
-		addProperties["copy"] = idSchema;
-		model.addEdit(engine,
-			{"pattern.add", 1,
-				"Adds a pattern to a MIDI or instrument track (New Pattern, p. 899): Pattern 1, 2 and so on, 16 steps "
-				"of 1/16; in drum mode (the default) with lanes for a kick, a snare and closed and open hi-hats, "
-				"named after the track's drum map's sounds (on a drum track a lane per pad that plays, named after the "
-				"pad), in melodic mode without lanes. copy duplicates a pattern "
-				"instead (Duplicate Pattern), on its track unless track is given. With part, the pattern is that "
-				"part's track's and the part plays it from its start: it becomes a pattern event. Then changed by the "
-				"settings given. With copy, a shorter length without lanes drops steps beyond it on lanes that "
-				"follow the pattern's length and cuts their ties at the new end. " +
-					patternText + " Emits pattern.added (and midiPart.changed with part) and returns the pattern.",
-				object(addProperties, {}), patternResult, false},
-			"Add pattern", addPattern);
-		Json setProperties = settings;
-		setProperties["pattern"] = idSchema;
-		model.addEdit(engine,
-			{"pattern.set", 1,
-				"Changes a pattern: what isn't given stays, and lanes replace the whole list; its pattern events play "
-				"the change. Switching between drum and melodic mode clears the lanes; from poly to mono mode the "
-				"lowest step at each position stays, and the lanes' own settings go (p. 913). A shorter length without "
-				"lanes drops steps beyond it on lanes that follow the pattern's length and cuts their ties at the new "
-				"end. " +
-					patternText + " Emits pattern.changed and returns the pattern.",
-				object(setProperties, {"pattern"}), patternResult, false},
-			"Change pattern", setPattern);
-		const Json selectionSchema = {{"type", "array"},
-			{"items",
-				{{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch", "index"}},
-					{"properties", {{"pitch", idSchema}, {"index", idSchema}}}}}};
-		const auto unit = [](double low, double high)
-		{ return Json{{"type", "number"}, {"minimum", low}, {"maximum", high}}; };
-		Json generateProperties = {{"pattern", idSchema},
-			{"generator",
-				{{"type", "string"},
-					{"enum", {"every", "euclidean", "nudge", "randomize", "shape", "variation", "density", "voices"}}}},
-			{"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}, {"selection", selectionSchema},
-			{"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295LL}}},
-			{"every", {{"type", "integer"}, {"minimum", 2}, {"maximum", g_maxPatternSteps}}},
-			{"pulses", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
-			{"rotation", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxPatternSteps - 1}}},
-			{"density", unit(-1.0, 1.0)},
-			{"instrument",
-				{{"type", "string"}, {"enum", std::vector<std::string>(g_instruments.begin(), g_instruments.end())}}},
-			{"shape",
-				{{"type", "string"},
-					{"enum", {"up", "down", "upDown", "downUp", "zigzag", "steps", "peak", "valley"}}}},
-			{"stepAmount", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
-			{"pitchSpread", {{"type", "integer"}, {"minimum", 0}, {"maximum", 24}}},
-			{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}, {"ties", unit(0.0, 1.0)},
-			{"tieMin", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
-			{"tieMax", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
-			{"repeats", unit(0.0, 1.0)}, {"jumps", {{"type", "integer"}, {"minimum", 0}, {"maximum", 24}}},
-			{"amount", unit(0.0, 1.0)},
-			{"by", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps - 1}}},
-			{"direction", {{"type", "string"}, {"enum", {"left", "right"}}}},
-			{"action", {{"type", "string"}, {"enum", {"add", "remove"}}}},
-			{"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}}};
-		model.addEdit(engine,
-			{"pattern.generate", 1,
-				"Generates or changes a pattern's steps (reference manual pp. 905-912): one undo step, emits "
-				"pattern.changed and returns the pattern. generator: every adds a step every N steps on the lane "
-				"(every 2-128, overwriting its steps); euclidean distributes pulses (1-128) evenly over the lane "
-				"starting at rotation (0-127), or with no pulses rotates the lane's steps by rotation; nudge moves the "
-				"lane's steps left or right by by (1-127, wrapping around, replacing steps at their destinations); "
-				"randomize in drum mode adds random steps on the lane with density 0-1 and instrument (kick, snare, "
-				"lowTom, midTom, highTom, cymbal, openHiHat, closedHiHat, which scales the density), in melodic mode "
-				"generates a line over the pattern: density 0-1 (default 1), ties 0-1 choosing tieMin or tieMax step "
-				"lengths, repeats 0-1 chance to repeat the previous pitch, jumps 0-24 semitone range around pitch "
-				"(default 60); shape in melodic mode writes a predefined shape (up, down, upDown, downUp, zigzag, "
-				"steps, peak, valley) of stepAmount steps from pitch with pitchSpread semitones between contour "
-				"steps; variation in melodic mode moves steps' pitches by up to amount * 12 semitones, keeping their "
-				"timing and parameters; density -1..1 removes steps (negative, by chance) or adds steps at free cells "
-				"(positive), keeping the kept steps' parameters; voices in poly mode adds count 1-4 harmonic voices "
-				"(diatonic thirds above the highest step, inheriting its parameters) or with action remove removes "
-				"the highest voice. lane is the step lane's pitch (default: the first lane); selection is {pitch, "
-				"index} steps that shape, variation, voices and nudge change instead of all steps. seed makes random "
-				"generators repeatable; without it a random seed is used.",
-				object(generateProperties, {"pattern", "generator"}), patternResult, false},
-			"Generate pattern steps", generatePattern);
-		model.addEdit(engine,
-			{"pattern.remove", 1,
-				"Removes a pattern and the pattern events that play it (Pattern Management, p. 899). Emits "
-				"midiPart.removed for those and pattern.removed.",
-				object({{"pattern", idSchema}}, {"pattern"}), Json::object(), false},
-			"Remove pattern", removePattern);
-		model.addEdit(engine,
-			{"pattern.convert", 1,
-				"Convert Pattern Event to MIDI Part (p. 937): the pattern event's part gets the notes its pattern "
-				"played in it, with each step's probability and velocity variance, and plays them as an ordinary part "
-				"from then on. Emits midiPart.changed and returns the part.",
-				object({{"part", idSchema}}, {"part"}), {{"type", "object"}}, false},
-			"Convert pattern event", convertPattern);
-		model.addEdit(engine,
-			{"pattern.export", 1,
-				"Saves a track's patterns as a pattern preset (Save Preset, p. 932) at path: a JSON file with each "
-				"pattern's mode, steps and settings, which pattern.import loads.",
-				object({{"track", idSchema}, {"path", stringSchema}}, {"track", "path"}), Json::object(), true, false,
-				true},
-			"", exportPatterns);
-		model.addEdit(engine,
-			{"pattern.import", 1,
-				"Loads a pattern preset (Load Preset, p. 933), as pattern.export saves it, into a MIDI or instrument "
-				"track: its patterns become the track's as new patterns. Emits pattern.added for each and returns "
-				"{patterns}.",
-				object({{"track", idSchema}, {"path", stringSchema}}, {"track", "path"}),
-				{{"type", "object"}, {"properties", {{"patterns", {{"type", "array"}}}}}, {"required", {"patterns"}}},
-				false},
-			"Load pattern preset", importPatterns);
-	}
+	Json addProperties = settings;
+	addProperties["track"] = idSchema;
+	addProperties["part"] = idSchema;
+	addProperties["copy"] = idSchema;
+	model.addEdit(engine,
+		{"pattern.add", 1,
+			"Adds a pattern to a MIDI or instrument track (New Pattern, p. 899): Pattern 1, 2 and so on, 16 steps "
+			"of 1/16; in drum mode (the default) with lanes for a kick, a snare and closed and open hi-hats, "
+			"named after the track's drum map's sounds (on a drum track a lane per pad that plays, named after the "
+			"pad), in melodic mode without lanes. copy duplicates a pattern "
+			"instead (Duplicate Pattern), on its track unless track is given. With part, the pattern is that "
+			"part's track's and the part plays it from its start: it becomes a pattern event. Then changed by the "
+			"settings given. With copy, a shorter length without lanes drops steps beyond it on lanes that "
+			"follow the pattern's length and cuts their ties at the new end. " +
+				patternText + " Emits pattern.added (and midiPart.changed with part) and returns the pattern.",
+			object(addProperties, {}), patternResult, false},
+		"Add pattern", addPattern);
+	Json setProperties = settings;
+	setProperties["pattern"] = idSchema;
+	model.addEdit(engine,
+		{"pattern.set", 1,
+			"Changes a pattern: what isn't given stays, and lanes replace the whole list; its pattern events play "
+			"the change. Switching between drum and melodic mode clears the lanes; from poly to mono mode the "
+			"lowest step at each position stays, and the lanes' own settings go (p. 913). A shorter length without "
+			"lanes drops steps beyond it on lanes that follow the pattern's length and cuts their ties at the new "
+			"end. " +
+				patternText + " Emits pattern.changed and returns the pattern.",
+			object(setProperties, {"pattern"}), patternResult, false},
+		"Change pattern", setPattern);
+	const Json selectionSchema = {{"type", "array"},
+		{"items",
+			{{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch", "index"}},
+				{"properties", {{"pitch", idSchema}, {"index", idSchema}}}}}};
+	const auto unit = [](double low, double high)
+	{ return Json{{"type", "number"}, {"minimum", low}, {"maximum", high}}; };
+	const Json generateProperties = {{"pattern", idSchema},
+		{"generator",
+			{{"type", "string"},
+				{"enum", {"every", "euclidean", "nudge", "randomize", "shape", "variation", "density", "voices"}}}},
+		{"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}, {"selection", selectionSchema},
+		{"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295LL}}},
+		{"every", {{"type", "integer"}, {"minimum", 2}, {"maximum", g_maxPatternSteps}}},
+		{"pulses", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
+		{"rotation", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxPatternSteps - 1}}},
+		{"density", unit(-1.0, 1.0)},
+		{"instrument",
+			{{"type", "string"}, {"enum", std::vector<std::string>(g_instruments.begin(), g_instruments.end())}}},
+		{"shape",
+			{{"type", "string"}, {"enum", {"up", "down", "upDown", "downUp", "zigzag", "steps", "peak", "valley"}}}},
+		{"stepAmount", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
+		{"pitchSpread", {{"type", "integer"}, {"minimum", 0}, {"maximum", 24}}},
+		{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}, {"ties", unit(0.0, 1.0)},
+		{"tieMin", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}},
+		{"tieMax", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps}}}, {"repeats", unit(0.0, 1.0)},
+		{"jumps", {{"type", "integer"}, {"minimum", 0}, {"maximum", 24}}}, {"amount", unit(0.0, 1.0)},
+		{"by", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxPatternSteps - 1}}},
+		{"direction", {{"type", "string"}, {"enum", {"left", "right"}}}},
+		{"action", {{"type", "string"}, {"enum", {"add", "remove"}}}},
+		{"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}}};
+	model.addEdit(engine,
+		{"pattern.generate", 1,
+			"Generates or changes a pattern's steps (reference manual pp. 905-912): one undo step, emits "
+			"pattern.changed and returns the pattern. generator: every adds a step every N steps on the lane "
+			"(every 2-128, overwriting its steps); euclidean distributes pulses (1-128) evenly over the lane "
+			"starting at rotation (0-127), or with no pulses rotates the lane's steps by rotation; nudge moves the "
+			"lane's steps left or right by by (1-127, wrapping around, replacing steps at their destinations); "
+			"randomize in drum mode adds random steps on the lane with density 0-1 and instrument (kick, snare, "
+			"lowTom, midTom, highTom, cymbal, openHiHat, closedHiHat, which scales the density), in melodic mode "
+			"generates a line over the pattern: density 0-1 (default 1), ties 0-1 choosing tieMin or tieMax step "
+			"lengths, repeats 0-1 chance to repeat the previous pitch, jumps 0-24 semitone range around pitch "
+			"(default 60); shape in melodic mode writes a predefined shape (up, down, upDown, downUp, zigzag, "
+			"steps, peak, valley) of stepAmount steps from pitch with pitchSpread semitones between contour "
+			"steps; variation in melodic mode moves steps' pitches by up to amount * 12 semitones, keeping their "
+			"timing and parameters; density -1..1 removes steps (negative, by chance) or adds steps at free cells "
+			"(positive), keeping the kept steps' parameters; voices in poly mode adds count 1-4 harmonic voices "
+			"(diatonic thirds above the highest step, inheriting its parameters) or with action remove removes "
+			"the highest voice. lane is the step lane's pitch (default: the first lane); selection is {pitch, "
+			"index} steps that shape, variation, voices and nudge change instead of all steps. seed makes random "
+			"generators repeatable; without it a random seed is used.",
+			object(generateProperties, {"pattern", "generator"}), patternResult, false},
+		"Generate pattern steps", generatePattern);
+	model.addEdit(engine,
+		{"pattern.remove", 1,
+			"Removes a pattern and the pattern events that play it (Pattern Management, p. 899). Emits "
+			"midiPart.removed for those and pattern.removed.",
+			object({{"pattern", idSchema}}, {"pattern"}), Json::object(), false},
+		"Remove pattern", removePattern);
+	model.addEdit(engine,
+		{"pattern.convert", 1,
+			"Convert Pattern Event to MIDI Part (p. 937): the pattern event's part gets the notes its pattern "
+			"played in it, with each step's probability and velocity variance, and plays them as an ordinary part "
+			"from then on. Emits midiPart.changed and returns the part.",
+			object({{"part", idSchema}}, {"part"}), {{"type", "object"}}, false},
+		"Convert pattern event", convertPattern);
+	model.addEdit(engine,
+		{"pattern.export", 1,
+			"Saves a track's patterns as a pattern preset (Save Preset, p. 932) at path: a JSON file with each "
+			"pattern's mode, steps and settings, which pattern.import loads.",
+			object({{"track", idSchema}, {"path", stringSchema}}, {"track", "path"}), Json::object(), true, false,
+			true},
+		"", exportPatterns);
+	model.addEdit(engine,
+		{"pattern.import", 1,
+			"Loads a pattern preset (Load Preset, p. 933), as pattern.export saves it, into a MIDI or instrument "
+			"track: its patterns become the track's as new patterns. Emits pattern.added for each and returns "
+			"{patterns}.",
+			object({{"track", idSchema}, {"path", stringSchema}}, {"track", "path"}),
+			{{"type", "object"}, {"properties", {{"patterns", {{"type", "array"}}}}}, {"required", {"patterns"}}},
+			false},
+		"Load pattern preset", importPatterns);
+}
 }

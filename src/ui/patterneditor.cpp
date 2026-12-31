@@ -1235,7 +1235,7 @@ namespace gnubase::ui
 			// Voices (p. 912), poly mode only.
 			if (mode == "poly")
 			{
-				std::string voices = R"(<div class="inspector-buttons">)" +
+				const std::string voices = R"(<div class="inspector-buttons">)" +
 					button("", R"(pattern-generator="voices" action="add")", m_strings.text("pattern.addVoice"),
 						m_strings.text("pattern.addVoice")) +
 					button("", R"(pattern-generator="voices" action="remove")", m_strings.text("pattern.removeVoice"),
