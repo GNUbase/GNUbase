@@ -136,12 +136,13 @@ mode, `trim` and the fill options stay the user's ([automation.md](automation.md
 ## Last touched parameters
 
 `parameter.set` and `channel.set` (the fader's volume, the pan, panLeft and panRight, the mute button — as the mixer,
-the inspector and the track list send them) record the parameter they set as the last touched one (the panel's Last
-Touched Parameter, p. 894): **`automation.touched`** lists them, most recent first, at most 16, each with its `track`,
-`channel` and `target`; a new or loaded project starts with none. Both announce the list in the event
-`automation.touched`, once per call that touched a parameter, also when it was the last touched one already (QC Learn
-Mode in [quick-controls.md](quick-controls.md) takes each as a touch); `history.changed` leaves the event out of a
-step's `events`, so a fader drag's steps still read no project. In the project window:
+the inspector and the track list send them — and the pre, equalizer and strip section settings that its pre, eq and
+strip change) record the parameter they set as the last touched one (the panel's Last Touched Parameter, p. 894):
+**`automation.touched`** lists them, most recent first, at most 16, each with its `track`, `channel` and `target`; a
+new or loaded project starts with none. Both announce the list in the event `automation.touched`, once per call that
+touched a parameter, also when it was the last touched one already (QC Learn Mode in
+[quick-controls.md](quick-controls.md) takes each as a touch); `history.changed` leaves the event out of a step's
+`events`, so a fader drag's steps still read no project. In the project window:
 
 - The parameter selector lists the track's recently touched parameters at the top (p. 880), above the rest in
   `automationLane.targets`' order.
@@ -156,7 +157,8 @@ step's `events`, so a fader drag's steps still read no project. In the project w
   ranges and enums refused, as settings not undo steps that change the project, saved with it and read back, a file
   without them or with values out of range having the defaults, a new project the defaults, and a failed transaction
   leaving them as they were; `parameter.set` and `channel.set` recording the last touched parameters, most recent first,
-  deduplicated, capped at sixteen and cleared by a new project, both with `automation.touched` events; `automation.delete`
+  deduplicated, capped at sixteen and cleared by a new project, both with `automation.touched` events, also the section
+  parameters that `channel.set`'s pre, eq and strip change; `automation.delete`
   removing whole lanes of the given or every track, or cutting the automation out of a range on all tracks as
   `range.delete` cuts it — the curve's values held at the range's edges, a gap with virgin territory — one undo step,
   with its events, and a range that deletes nothing leaving no step.

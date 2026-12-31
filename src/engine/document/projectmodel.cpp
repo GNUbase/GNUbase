@@ -10049,10 +10049,16 @@ namespace gnubase::engine
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrument(engine, manager, hosts, instrument);
 				const ObjectId channel = context.parameters().at("channel").get<ObjectId>();
-				std::optional<Channel> before; // for the automation it writes
-				if (const auto found = project.channels.find(channel);
-					found != project.channels.end() && writesAutomation(project))
-					before = found->second;
+				std::optional<Channel> before;                 // for the automation it writes
+				std::optional<ChannelSections> sectionsBefore; // for automation.touched
+				if (const auto found = project.channels.find(channel); found != project.channels.end())
+				{
+					if (writesAutomation(project))
+						before = found->second;
+					const Json& given = context.parameters();
+					if (given.contains("pre") || given.contains("eq") || given.contains("strip"))
+						sectionsBefore = found->second.sections;
+				}
 				// The Record Enable button decides: the track no longer follows the selection (#2887), nor do those
 				// that a link group, a VCA fader or quickLink passes the button on to.
 				std::set<ObjectId> decided;
@@ -10107,6 +10113,20 @@ namespace gnubase::engine
 								project, channel, {{"type", "directRoute"}, {"number", route.at("slot")}});
 							touched = true;
 						}
+				if (sectionsBefore)
+				{
+					const auto changed = project.channels.find(channel);
+					if (changed != project.channels.end())
+						for (const processors::ParameterInfo& info : stripParameters())
+						{
+							if (info.id >= StripParameter::SurroundFront)
+								continue; // pre, eq and dynamics
+							if (stripValue(*sectionsBefore, info.id) == stripValue(changed->second.sections, info.id))
+								continue;
+							recordTouchedParameter(project, channel, {{"type", "strip"}, {"parameter", info.id}});
+							touched = true;
+						}
+				}
 				if (touched)
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
