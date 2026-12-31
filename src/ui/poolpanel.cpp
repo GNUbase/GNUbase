@@ -431,7 +431,7 @@ namespace gnubase::ui
 				const Json& files = listed.value.at("files");
 				if (files.empty())
 				{
-					showMessage("No files in the media folders are unused.", false);
+					showMessage(m_strings.text("pool.cleanupNothing"), false);
 					return;
 				}
 				// Removing files from the disk can't be undone: it asks first.
@@ -1119,7 +1119,6 @@ namespace gnubase::ui
 					R"(</span><span class="info"/><span class="path" data-i18n-user=""/></listitem>)";
 			}
 			view->SetInnerRML(rml);
-			localize(*view, m_strings); // the Key column's tooltip (#52)
 			m_values = std::move(values);
 		}
 		for (size_t i = 0; i < all.size(); ++i)
@@ -1154,10 +1153,11 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* line = m_root ? m_root->GetElementById("pool-info") : nullptr)
 		{
-			// The numbers of the pool are the user's data, which a translation leaves as they are.
+			// Each label comes from the table, which the audit checks, and the number after it from localizedRml, in
+			// a span marked as the user's data, which a translation leaves as it is.
 			const auto span = [this](const char* kind, const char* id, const std::string& value)
 			{
-				return std::string(R"(<span class=")") + kind + R"(" data-i18n-user="">)" +
+				return std::string(R"(<span class=")") + kind + R"(">)" +
 					localizedRml(m_strings, id, {{"count", value}}) + "</span>";
 			};
 			const std::string rml =

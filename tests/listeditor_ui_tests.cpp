@@ -2899,3 +2899,41 @@ TEST_CASE("the list editor's toolbar, columns and menus have no untranslated tex
 	CHECK(text("#list-event-colors") == ui::pseudoLocalize("Velocity"));
 	CHECK(text("#list-nudge-settings") == ui::pseudoLocalize("Nudge Settings"));
 }
+
+TEST_CASE("a filter's tooltip names its event type as plain text, so that its ampersand stays one", "[ui]")
+{
+	// A type's name from the table in the filters bar's tooltip: the pseudo audit can't show an ampersand, which a
+	// translation has, so the catalog takes a name that has one.
+	const test::TempDir folder;
+	const std::filesystem::path resources = folder.path() / "resources";
+	std::filesystem::copy(GNUBASE_RESOURCES_DIR, resources, std::filesystem::copy_options::recursive);
+	const std::filesystem::path catalog = resources / "strings" / "en.json";
+	std::string table = test::readText(catalog);
+	const std::string note = R"("listEditor.type.note": "Note")";
+	REQUIRE(table.find(note) != std::string::npos);
+	table.replace(table.find(note), note.size(), R"("listEditor.type.note": "Note & Rest")");
+	std::ofstream(catalog, std::ios::binary) << table;
+
+	test::UiApp app({1400, 800}, resources);
+	auto& display = app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "Keys"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return display.project().at("midiParts").size() == 1; }));
+	display.select({part});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.keys().run("editor.openList", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+	const ui::WindowId window = app.appUi().editorWindowId();
+	const auto filter = [&app, window]
+	{
+		const Json found = app.ui().dom(window, ".list-filter[event-type=note]", 0).at("elements");
+		return found.empty() ? Json() : found.at(0);
+	};
+	REQUIRE(app.waitUntil([&] { return filter().is_object(); }));
+	CHECK(filter().at("attributes").value("title", "") == "Hide Note & Rest");
+	CHECK(filter().value("text", "") == "Note & Rest");
+}

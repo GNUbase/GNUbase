@@ -1801,17 +1801,20 @@ namespace gnubase::app
 				m_modulators = modulators;
 				return modulators;
 			}});
-		// The MIDI Remote tab (reference manual pp. 1014-1018, docs/features/controller-surfaces.md) in the lower zone.
+		// The MIDI Remote tab (reference manual pp. 1014-1032, docs/features/controller-surfaces.md) in the lower zone.
 		m_docking.add({"midiRemote", "panel.midiRemote", "project", "lower", [this](Rml::Element& element)
 			{
-				return std::make_shared<ui::MidiRemotePanel>(
+				auto panel = std::make_shared<ui::MidiRemotePanel>(
 					m_binding, m_projectReads, m_strings, element, m_keys,
 					[this](const std::string& folder)
 					{
 						if (m_openExternally && !folder.empty())
 							m_openExternally(std::filesystem::u8path(folder), false);
 					},
-					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); });
+					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); },
+					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); });
+				m_midiRemotePanel = panel;
+				return panel;
 			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
@@ -2036,6 +2039,28 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_lua.addFunction("ui.midiRemoteAddSurface",
+			[this](const engine::Json&)
+			{
+				openOnce(callingWindow(), "add-midi-controller-surface.rml", m_addMidiSurface);
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.midiRemoteEditSurface",
+			[this](const engine::Json& parameters)
+			{
+				const auto surface = parameters.find("surface");
+				if (!parameters.is_object() || surface == parameters.end() || !surface->is_string())
+					throw std::invalid_argument("ui.midiRemoteEditSurface needs a table with a surface");
+				const std::string id = surface->get<std::string>();
+				m_shell.post([this, id] { showMidiRemoteEditor(id); });
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.midiRemoteImportScript",
+			[this](const engine::Json&)
+			{
+				importMidiRemoteScript();
+				return engine::Json::object();
+			});
 		m_keys.add({"pluginManager.report",
 			"Saves the plug-in report, a text about the system and the known plugins, into a file that the user "
 			"chooses.",
@@ -6366,6 +6391,61 @@ namespace gnubase::app
 		Rml::ElementDocument& opened = openDialog(window, name, attributes);
 		open = opened.GetObserverPtr();
 		return opened;
+	}
+
+	void AppUi::showMidiRemoteEditor(const std::string& surface)
+	{
+		m_docking.open("midiRemote");
+		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
+		{
+			panel->editSurface(surface);
+			return;
+		}
+		m_shell.post(
+			[this, surface]
+			{
+				m_docking.open("midiRemote");
+				if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
+					panel->editSurface(surface);
+			});
+	}
+
+	void AppUi::importMidiRemoteScript()
+	{
+		const auto showError = [this](const std::string& error)
+		{
+			if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+				if (Rml::Element* message = document->GetElementById("add-surface-error"))
+					message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
+		};
+		ui::FileDialog dialog;
+		dialog.title = m_strings.text("addMidiSurface.importScript");
+		dialog.filters = {{"Controller scripts", "lua"}, {"All files", "*"}};
+		dialog.parent = callingWindow().id();
+		m_shell.showFileDialog(dialog,
+			[this, showError](const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+				{
+					logging::warning("The file dialog failed: {}", result.error);
+					showError(result.error);
+					return;
+				}
+				if (result.files.empty())
+					return;
+				m_binding.send("controllerSurface.importScript", {{"path", result.files.front().u8string()}},
+					[this, showError](const engine::Result& read)
+					{
+						if (!read.ok())
+						{
+							logging::warning("A controller script can't be imported: {}", read.error);
+							showError(read.error);
+							return;
+						}
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+							document->Close();
+					});
+			});
 	}
 
 	void AppUi::openAutoFades(ui::Window& window, uint64_t track)
