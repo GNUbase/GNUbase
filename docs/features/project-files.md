@@ -135,10 +135,13 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   save runs, and the files that a job wrote before a save and brings in after it are all listed. A file that such a step
   uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
   save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
-  whose name a new file may take), one that a template or a track archive (`track.export` with
-  `copyMedia` false) saved since refers to, or one outside those folders, such as a render into a chosen folder. The
-  engine keeps the list in memory, from each save and open. A project without a file has new files if it was made in a
-  project folder.
+  whose name a new file may take), one that a template or a track archive (`track.export` with `copyMedia` false) saved
+  since refers to, or one outside those folders, such as a render into a chosen folder. The same holds for the files
+  that an OMF or an AAF file exported since refers to where they are (`omfFile.export` and `aafFile.export` with
+  `embedMedia` and `copyMedia` false; what they embed, copy or rewrite are other files), and for what the new projects
+  of `arranger.flatten` with `embedMedia` false play, freeze files included ([omf.md](omf.md), [aaf.md](aaf.md),
+  [arranger.md](arranger.md)). The engine keeps the list in memory, from each save and open. A project without a file
+  has new files if it was made in a project folder.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
   an empty project without a file, which stands for no project open. With `deleteNewFiles`, and `files` for those the
   user saw, it deletes the project's new files, as `project.revert` does. It stops a playing project preview and the test
@@ -315,7 +318,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   open with the take, and the transport stands. With Lock Record on, an error says that recording is locked, and nothing
   closes. If the recording failed or lost input, the message about it is read first, and one that couldn't be ended in
   time says that its files stay in the record folder. A signal ends the recording too, locked or not, so that the auto
-  save has the take.
+  save has the take. A backup that is to open itself is refused meanwhile, also when no file was renamed since the
+  project was saved: it would replace the project and drop the running take, as neither the recording nor its takes
+  advance the revision that `project.load` checks. The backup stays unopened and says why (#3323).
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
