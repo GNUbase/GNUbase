@@ -68,6 +68,7 @@ Documents show an icon with `<svg src="…/icons/transport-play.svg"/>`. It is r
 - `general-close.svg` — Close the current item or window.
 - `general-settings.svg` — Open settings.
 - `general-search.svg` — Search.
+- `general-shuffle.svg` — Shuffle the results into a random order.
 - `general-menu.svg` — Open the menu.
 - `general-more.svg` — Show more actions, and the project template category More.
 - `template-recording.svg` — The project template category Recording (a microphone).
