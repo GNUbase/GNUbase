@@ -275,6 +275,7 @@ namespace gnubase::ui
 		void makeColorMenu();
 		void renderColors();
 		void renderRuler();
+		void renderTrackLoop();
 		// The display's zoom and scroll, TimelineZoom's: shows a stretch length long within the parts' range and at
 		// least a sixteenth note, with the time at fraction of the width.
 		bool showRange(double at, double fraction, double length);

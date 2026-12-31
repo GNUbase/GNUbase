@@ -13,6 +13,7 @@
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
+#include "ui/trackloop.h"
 #include "ui/volumecurve.h"
 #include "ui/wheel.h"
 #include "ui/widgets.h"
@@ -263,11 +264,13 @@ namespace gnubase::ui
 				R"(" label=")" + text(label) + R"("><span class="info-label">)" + text(label) +
 				R"(</span><textdisplay class="display" field=")" + field + R"(" data-i18n-user=""/></div>)";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
-		// this editor's own (docs/features/docking.md). The info line's switch stays on the right.
-		const auto section = [&text](const char* id, const char* labelId, const std::string& content)
+		// this editor's own (docs/features/docking.md). The info line's switch stays on the right. A hidden section
+		// starts hidden in its setup pane (default="hidden").
+		const auto section = [&text](
+								 const char* id, const char* labelId, const std::string& content, bool hidden = false)
 		{
 			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + text(labelId) +
-				R"(">)" + content + "</div>";
+				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
 		};
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
@@ -311,6 +314,7 @@ namespace gnubase::ui
 			section("partBorders", "audioPartEditor.partBordersTip",
 				R"(<button class="ape-part-borders-toggle" title="Show Part Borders" data-i18n-title="audioPartEditor.partBordersTip" data-i18n="audioPartEditor.partBorders">Part Borders</button>)") +
 			section("quantize", "toolbar.section.quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
+			section("trackLoop", "trackLoop.independent", trackLoopControls()) +
 			section("audition", "editor.audition",
 				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition" data-i18n-title="editor.audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
 				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop" data-i18n-title="editor.auditionLoop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
@@ -322,6 +326,7 @@ namespace gnubase::ui
 			m_name + R"("><span class="info-empty" data-i18n="keyEditor.noObjectSelected">No Object Selected</span>)" +
 			info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
+			R"(<div class="ape-track-loop"><div class="ruler-track-loop"/></div>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
 			R"(<div class="ape-part-border" edge="end"/></div>)"
 			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format" data-i18n-title="toolbar.rulerFormat">)"
@@ -1308,6 +1313,7 @@ namespace gnubase::ui
 		renderNudge();
 		renderSolo();
 		showAutoScroll();
+		showTrackLoop(*root, m_view, projectTime(m_project, m_userFrames.framesPerSecond()), rulerFormat());
 		showLinkCursors();
 		renderColors();
 		resizeAgain();
@@ -2953,7 +2959,30 @@ namespace gnubase::ui
 			borders->SetProperty(Rml::PropertyId::Left, dp(left / dpRatio()));
 			borders->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
 		}
+		if (Rml::Element* loop = root->QuerySelector(".ape-track-loop"))
+		{
+			loop->SetProperty(Rml::PropertyId::Left, dp(left / dpRatio()));
+			loop->SetProperty(Rml::PropertyId::Right, dp(right / dpRatio()));
+		}
 		renderPartBorders();
+		renderTrackLoop();
+	}
+
+	// The independent track loop in the ruler (reference manual pp. 697, 1142): a bar along its upper edge, as far as
+	// it lies in the stretch shown, which the theme colors apart from the project's locators.
+	void AudioPartEditor::renderTrackLoop()
+	{
+		Rml::Element* loop = m_root ? m_root->QuerySelector(".ruler-track-loop") : nullptr;
+		if (loop == nullptr)
+			return;
+		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+		const double start = time.tempo.toSeconds(m_view.value("trackLoopStart", int64_t{0}));
+		const double end = time.tempo.toSeconds(m_view.value("trackLoopEnd", int64_t{0}));
+		const double left = std::clamp((start - m_zoom.from()) / m_zoom.length(), 0.0, 1.0);
+		const double right = std::clamp((end - m_zoom.from()) / m_zoom.length(), 0.0, 1.0);
+		setClass(loop, "shown", m_view.value("trackLoop", false) && right > left);
+		loop->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+		loop->SetProperty(Rml::PropertyId::Width, percent((right - left) * 100.0));
 	}
 
 	// Show Part Borders (p. 695): the other parts' events grayed out (the .part-borders class, with each event's
@@ -3302,9 +3331,13 @@ namespace gnubase::ui
 			}
 			if (withAttribute(event.GetTargetElement(), "ape-link-cursors", m_root.get()) != nullptr)
 			{
-				if (m_linkToggle)
+				// Independent Track Loop rules out Link Project and Lower Zone Editor Cursors (pp. 694, 697).
+				if (!m_view.value("trackLoop", false) && m_linkToggle)
 					m_linkToggle();
 			}
+			if (const Rml::Element* button = withAttribute(event.GetTargetElement(), "setting", m_root.get());
+				button != nullptr && attribute(*button, "setting") == "trackLoop")
+				m_binding.send("editor.set", {{"editor", m_name}, {"trackLoop", !m_view.value("trackLoop", false)}});
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());
 			if (event.GetCurrentElement() == m_snapTypeMenu.get() || event.GetCurrentElement() == m_gridTypeMenu.get())
@@ -3360,6 +3393,18 @@ namespace gnubase::ui
 		case Rml::EventId::Change:
 			if (target->IsClassSet("ape-audition-volume")) // decibels, 0 at the top
 				m_auditionLevel = std::pow(10.0, event.GetParameter<float>("value", 0.0F) / 20.0);
+			if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop =
+						typedTrackLoop(attribute(*target, "loop-field"), event.GetParameter<Rml::String>("value", ""),
+							projectTime(m_project, m_userFrames.framesPerSecond()), rulerFormat()))
+				{
+					Json parameters = std::move(*loop);
+					parameters["editor"] = m_name;
+					m_binding.send("editor.set", std::move(parameters));
+				}
+				break;
+			}
 			if (target->HasAttribute("field"))
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;
@@ -3468,6 +3513,17 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (Rml::Element* ruler = root->QuerySelector(".ape-ruler"); ruler != nullptr && inside(target, ruler))
 		{
+			// While the independent track loop is on, Ctrl (Cmd) and a click set its start and Alt (Opt) and a click
+			// its end (reference manual p. 1142), snapped as the display's positions are.
+			const bool setsStart = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			if (m_view.value("trackLoop", false) && (setsStart || event.GetParameter("alt_key", 0) != 0))
+			{
+				const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
+				const int64_t ticks = std::max<int64_t>(0, time.tempo.toTicks(std::max(0.0, snap(at(event).first))));
+				m_binding.send(
+					"editor.set", {{"editor", m_name}, {setsStart ? "trackLoopStart" : "trackLoopEnd", ticks}});
+				return;
+			}
 			// A drag down in the ruler's lower half zooms in, up zooms out, around where it started, which stays under
 			// the mouse as it goes across (#719, p. 101). The upper half is for the locators.
 			const float y = event.GetParameter("mouse_y", 0.0F);

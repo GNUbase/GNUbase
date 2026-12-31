@@ -5057,7 +5057,7 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "audioPartEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "audioPartEditorToolbar") ==
 		std::vector<std::string>{"solo", "autoScroll", "zoomPresets", "tools", "color", "nudge", "snap", "partBorders",
-			"quantize", "audition"});
+			"quantize", "trackLoop", "audition"});
 	CHECK(docking.sections("editorWindow", "audioPartEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "volume"});
 	const auto rightClick = [&](const std::string& selector)
@@ -5069,7 +5069,7 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	// The toolbar's pane hides Color, and its tools still work.
 	rightClick(".ape-colors");
 	REQUIRE(f.app.waitUntil([&] { return f.has("#ape-toolbar-setup-window", "open"); }));
-	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 10);
+	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 11);
 	f.click(of("#ape-toolbar-setup-window [setup-section=color]"));
 	const std::string editor = "#audio-part-editor-window ";
 	REQUIRE(f.app.waitUntil([&] { return f.has(editor + "[section=color]", "hidden"); }));
@@ -5688,4 +5688,330 @@ TEST_CASE("a selection range in the audio part editor processes the range of eac
 	CHECK(processes.at(0).at("end") == 24000);
 	CHECK(processes.at(1).at("start") == 48000);
 	CHECK(processes.at(1).at("end") == 60000);
+}
+
+TEST_CASE("the audio part editor's independent track loop works from the toolbar and the ruler", "[ui]")
+{
+	// Reference manual pp. 697, 1142: Independent Track Loop in the toolbar, its start and end in the ruler's bar and
+	// fields, Ctrl (Cmd) and Alt (Opt) clicks in the ruler setting them, and Link Project and Lower Zone Editor Cursors
+	// turning off when the loop goes on.
+	const int64_t quarter = time::g_ticksPerQuarter;
+	Fixture f;
+	f.open();
+	const auto loop = [&]
+	{
+		const Json view = f.view();
+		return std::pair{view.at("trackLoopStart").get<int64_t>(), view.at("trackLoopEnd").get<int64_t>()};
+	};
+	const auto field = [&](const char* name) { return f.attribute(std::string("[loop-field=") + name + "]", "value"); };
+	// A point of the ruler at seconds, in its upper half.
+	const auto onRuler = [&](double seconds)
+	{
+		const Json ruler = f.box(".ape-ruler");
+		const double x = ruler.at("x").get<double>() + (seconds / 2.0) * ruler.at("width").get<double>();
+		const double y = ruler.at("y").get<double>() + (ruler.at("height").get<double>() * 0.25);
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	CHECK(f.elements(".ruler-track-loop").size() == 1);
+	CHECK(!f.has(".ruler-track-loop", "shown"));
+	CHECK(!f.has(".audio-part-editor-toolbar [setting=trackLoop]", "checked"));
+
+	// The toolbar's Loop button turns the loop on, which takes the active part's range: the part spans two seconds.
+	f.click(of(".audio-part-editor-toolbar [setting=trackLoop]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("trackLoop") == true; }));
+	CHECK(loop() == std::pair{int64_t{0}, 4 * quarter});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ruler-track-loop", "shown"); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json ruler = f.box(".ape-ruler");
+			const Json bar = f.box(".ruler-track-loop");
+			return std::abs(bar.at("x").get<double>() - ruler.at("x").get<double>()) <= 2.0 &&
+				std::abs(bar.at("width").get<double>() - ruler.at("width").get<double>()) <= 2.0;
+		}));
+	// Its start and end show in the editor's ruler format.
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=seconds]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=seconds]").size() == 1; }));
+	const ui::TimeContext time = ui::projectTime(f.app.call("project.get"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return field("trackLoopStart") == ui::formatTime(ui::TimeFormat::Seconds, 0.0, time) &&
+				field("trackLoopEnd") == ui::formatTime(ui::TimeFormat::Seconds, 2.0, time);
+		}));
+
+	// Ctrl (Cmd) and a click in the ruler set the loop's start, Alt (Opt) and a click its end, snapped.
+	f.click(onRuler(0.25), 1, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return loop().first == time.tempo.toTicks(0.25); }));
+	f.click(onRuler(1.25), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return loop().second == time.tempo.toTicks(1.25); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json ruler = f.box(".ape-ruler");
+			const Json bar = f.box(".ruler-track-loop");
+			return std::abs(bar.at("x").get<double>() -
+					   (ruler.at("x").get<double>() + ((0.25 / 2.0) * ruler.at("width").get<double>()))) <= 2.0 &&
+				std::abs(bar.at("width").get<double>() - ((1.0 / 2.0) * ruler.at("width").get<double>())) <= 2.0;
+		}));
+
+	// Typing into the Loop Start Time and Loop End Time fields sets the loop too.
+	f.click(of("[loop-field=trackLoopEnd]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "1.5");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return loop().second == time.tempo.toTicks(1.5); }));
+
+	// The button turns it off again, hiding the bar.
+	f.click(of(".audio-part-editor-toolbar [setting=trackLoop]"));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("trackLoop") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ruler-track-loop", "shown"); }));
+
+	// In the lower zone, activating the loop turns off Link Project and Lower Zone Editor Cursors (p. 697).
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	const auto lower = [&](const std::string& selector)
+	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
+	REQUIRE(f.app.waitUntil([&] { return lower(".ape-link-cursors").size() == 1; }));
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-link-cursors"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = lower(".ape-link-cursors");
+			const Json names = found.at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), "checked") != names.end();
+		}));
+	f.app.call("editor.set", {{"editor", "lower"}, {"trackLoop", true}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = lower(".ape-link-cursors");
+			const Json names = found.at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), "checked") == names.end();
+		}));
+}
+
+TEST_CASE("the audio part editor's info line shows and edits the selection range, which the nudges move", "[ui]")
+{
+	// Reference manual pp. 286-290: Range Start, Range End and Range Length on the info line, and the nudge keys moving
+	// the range, its edges and its lanes without touching the events and without undo steps.
+	Fixture f;
+	f.open();
+	f.click(of(".ape-ruler-format"));
+	f.click(of("menuitem[ape-format=samples]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-ruler[format=samples]").size() == 1; }));
+	f.tool("rangeSelection");
+	f.selects({});
+	f.drag(f.at(0.25, 0), f.at(0.75, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	// 0.25 to 0.75 seconds at 48 kHz.
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "12000" && f.value("end") == "36000"; }));
+	CHECK(f.value("length") == "24000");
+	CHECK(f.text(".ape-info [info-field=start] .info-label") == "Range Start");
+	CHECK(f.text(".ape-info [info-field=end] .info-label") == "Range End");
+	CHECK(f.text(".ape-info [info-field=length] .info-label") == "Range Length");
+	CHECK(f.has(".ape-info [info-field=volume]", "unavailable"));
+	CHECK(!f.has(".ape-info", "empty"));
+	const size_t steps = f.steps();
+
+	// Typing a start, an end and a length changes the range; a start past the end is refused.
+	f.click(of(".ape-info textdisplay[field=start]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "6000");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6000"; }));
+	f.click(of(".ape-info textdisplay[field=end]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "48000");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "48000"; }));
+	f.click(of(".ape-info textdisplay[field=length]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "12000");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.value("end") == "18000" && f.value("length") == "12000"; }));
+	f.click(of(".ape-info textdisplay[field=start]"), 2);
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "60000");
+	f.app.ui().key(f.window, "Enter");
+	f.app.call("engine.version");
+	CHECK(f.value("start") == "6000");
+	CHECK(f.steps() == steps); // the range is the editor's own: no undo step
+
+	const int64_t firstPosition = f.event(f.first).at("position").get<int64_t>();
+	const int64_t secondPosition = f.event(f.second).at("position").get<int64_t>();
+	f.app.call("nudge.set", {{"linkToGrid", false}, {"format", "samples"}, {"grid", "100samples"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-nudge-grid=100samples]", "checked"); }));
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	for (const char* command :
+		{"edit.nudgeLeft", "edit.nudgeRight", "edit.nudgeStartLeft", "edit.nudgeStartRight", "edit.nudgeEndLeft",
+			"edit.nudgeEndRight", "edit.nudgeTopUp", "edit.nudgeTopDown", "edit.nudgeBottomUp", "edit.nudgeBottomDown"})
+	{
+		INFO(command);
+		CHECK(f.app.keys().canRun(command, *window, zone));
+	}
+	// Move Right moves the range without its contents, by 100 samples.
+	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6100" && f.value("end") == "18100"; }));
+	f.app.keys().run("edit.nudgeStartLeft", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6000" && f.value("end") == "18100"; }));
+	f.app.keys().run("edit.nudgeEndRight", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6000" && f.value("end") == "18200"; }));
+	CHECK(f.value("length") == "12200");
+	CHECK(f.event(f.first).at("position") == firstPosition);
+	CHECK(f.event(f.second).at("position") == secondPosition);
+	CHECK(f.steps() == steps);
+
+	// The top and bottom nudges take a lane in at the bottom and out again.
+	const double laneHeight = f.box(".ape-lane[lane=\"0\"]").at("height").get<double>();
+	f.app.keys().run("edit.nudgeBottomDown", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - 2.0 * laneHeight) <= 1.5; }));
+	f.app.keys().run("edit.nudgeTopDown", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return std::abs(f.box(".ape-range").at("height").get<double>() - laneHeight) <= 1.5 &&
+				std::abs(f.box(".ape-range").at("y").get<double>() -
+					f.box(".ape-lane[lane=\"1\"]").at("y").get<double>()) <= 1.5;
+		}));
+	f.app.keys().run("edit.nudgeTopUp", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - 2.0 * laneHeight) <= 1.5; }));
+	f.app.keys().run("edit.nudgeBottomUp", Json::object(), *window, zone);
+	REQUIRE(
+		f.app.waitUntil([&] { return std::abs(f.box(".ape-range").at("height").get<double>() - laneHeight) <= 1.5; }));
+	CHECK(f.steps() == steps);
+
+	// Choosing another tool ends the range and the info line shows events again.
+	f.tool("objectSelection");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
+	f.selects({f.first});
+	REQUIRE(f.app.waitUntil([&] { return f.text(".ape-info [info-field=start] .info-label") == "Start"; }));
+	CHECK(!f.has(".ape-info [info-field=volume]", "unavailable"));
+}
+
+TEST_CASE("the audio part editor's draw tool selects, nudges and deletes curve points and bends the curve", "[ui]")
+{
+	// Reference manual pp. 400-401: a click selects a curve point, Shift adds or takes it out, Delete removes the
+	// selected ones, Move Left and Right nudge them, and the bend handle between two points bends the line.
+	Fixture f;
+	f.open();
+	f.app.call("audioEvent.setVolumeCurve",
+		{{"event", f.first},
+			{"points",
+				{{{"position", 6000}, {"volume", 0.0}, {"curve", 0.0}},
+					{{"position", 18000}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").size() == 2; });
+	REQUIRE(f.app.waitUntil([&] { return f.audioPartEditor()->project().at("audioEvents").size() >= 2; }));
+	f.click(f.at(0.25, 0));
+	f.selects({f.first});
+	f.tool("draw");
+
+	// A point of the curve of the first event, in dp: its position and volume.
+	const auto pointAt = [&](int64_t position, double volume)
+	{
+		const Json display = f.box(".ape-display");
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const double seconds = static_cast<double>(position) / static_cast<double>(g_second);
+		const double x = display.at("x").get<double>() + ((seconds / 2.0) * display.at("width").get<double>());
+		const double fraction = std::clamp(std::pow(10.0, volume / 20.0) / ui::g_volumeLineTop, 0.0, 1.0);
+		const double y = lane.at("y").get<double>() + ((1.0 - fraction) * lane.at("height").get<double>());
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const auto deleteSelected = [&]
+	{
+		REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.delete", *window, zone); }));
+		f.app.keys().run("edit.delete", Json::object(), *window, zone);
+	};
+
+	// A click on a point selects it, and Delete removes it.
+	f.click(pointAt(6000, 0.0));
+	deleteSelected();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json curve = f.event(f.first).at("volumeCurve");
+			return curve.size() == 1 && curve.at(0).at("position") == 18000;
+		}));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 2; }));
+
+	// Shift and a click adds the second point to the selected ones; Delete removes both in one undo step.
+	f.click(pointAt(6000, 0.0));
+	f.click(pointAt(18000, -6.0), 1, {"shift"});
+	const size_t before = f.steps();
+	deleteSelected();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").empty(); }));
+	CHECK(f.steps() == before); // one undo step, which replaces the undone one in the history
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 2; }));
+
+	// Move Right and Left nudge the selected point by the nudge grid, keeping it selected for the next nudge.
+	f.app.call("nudge.set", {{"linkToGrid", false}, {"format", "samples"}, {"grid", "100samples"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-nudge-grid=100samples]", "checked"); }));
+	f.click(pointAt(6000, 0.0));
+	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6100; }));
+	CHECK(f.event(f.first).at("volumeCurve").at(1).at("position") == 18000);
+	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6200; }));
+	f.app.keys().run("edit.nudgeLeft", Json::object(), *window, zone);
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6100; }));
+
+	// Dragging the bend handle half way between the points bends the line there, as one undo step.
+	const Json curve = f.event(f.first).at("volumeCurve");
+	const int64_t middle = (curve.at(0).at("position").get<int64_t>() + curve.at(1).at("position").get<int64_t>()) / 2;
+	const double gain0 = std::pow(10.0, curve.at(0).at("volume").get<double>() / 20.0);
+	const double gain1 = std::pow(10.0, curve.at(1).at("volume").get<double>() / 20.0);
+	const double middleVolume = 20.0 * std::log10((gain0 + gain1) / 2.0);
+	const ui::Target handle = pointAt(middle, middleVolume);
+	const ui::Target up{handle.selector, handle.index, ui::Point{pointOf(handle).x, pointOf(handle).y - 8}};
+	const size_t beforeBend = f.steps();
+	f.press(handle);
+	f.moveTo(up);
+	f.release();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.event(f.first).at("volumeCurve");
+			return now.size() == 2 && std::abs(now.at(0).at("curve").get<double>()) > 0.05;
+		}));
+	CHECK(f.steps() == beforeBend + 1);
+	CHECK(f.event(f.first).at("volumeCurve").at(0).at("position") == 6100);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.event(f.first).at("volumeCurve");
+			return now.size() == 2 && now.at(0).at("curve").get<double>() == 0.0;
+		}));
+	// A level line has no bend handle: a drag there adds a point and moves it, as the Draw tool does off the points.
+	f.app.call("audioEvent.setVolumeCurve",
+		{{"event", f.first},
+			{"points",
+				{{{"position", 6100}, {"volume", -3.0}, {"curve", 0.0}},
+					{{"position", 18000}, {"volume", -3.0}, {"curve", 0.0}}}}});
+	f.knows(f.first,
+		[](const Json& each)
+		{
+			const Json& now = each.at("volumeCurve");
+			return now.size() == 2 && now.at(0).at("volume").get<double>() == -3.0 &&
+				now.at(1).at("volume").get<double>() == -3.0;
+		});
+	const size_t level = f.steps();
+	const ui::Target levelHandle = pointAt((6100 + 18000) / 2, -3.0);
+	f.press(levelHandle);
+	f.moveTo(ui::Target{"", 0, ui::Point{pointOf(levelHandle).x, pointOf(levelHandle).y - 8}});
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 3; }));
+	CHECK(f.steps() == level + 1);
 }

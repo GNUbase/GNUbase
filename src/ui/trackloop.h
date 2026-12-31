@@ -24,8 +24,12 @@ namespace gnubase::ui
 	// in the editor's ruler time format.
 	void showTrackLoop(
 		Rml::Element& root, const engine::Json& view, const engine::Json& project, const TimeContext& time);
+	// The same, for an editor whose ruler format is its own (the audio part editor).
+	void showTrackLoop(Rml::Element& root, const engine::Json& view, const TimeContext& time, TimeFormat format);
 
 	// What a time typed into a field gives editor.set, or nothing if it isn't one.
 	std::optional<engine::Json> typedTrackLoop(const std::string& field, const std::string& typed,
 		const engine::Json& view, const engine::Json& project, const TimeContext& time);
+	std::optional<engine::Json> typedTrackLoop(
+		const std::string& field, const std::string& typed, const TimeContext& time, TimeFormat format);
 }

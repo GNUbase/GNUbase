@@ -693,6 +693,101 @@ namespace gnubase::engine
 			return event.length > 0;
 		}
 
+		// The Independent Track Loop of an editor that shows the audio part (#719, reference manual pp. 697, 1142): the
+		// event plays the part's audio from the loop's start to its end again and again, as a MIDI part's events do.
+		// The event as the part lets it play is cut into pieces: what lies before the loop stays, what lies in it
+		// repeats up to until, and what lies after it doesn't play; each piece is in out, the first with the event's
+		// id, the repeats with new ids.
+		void loopAudio(const Project& project, const AudioPart& part, const TrackLoop& loop, double ratio,
+			const RenderAudioEvent& source, ObjectId& nextId, std::vector<RenderAudioEvent>& out)
+		{
+			const time::Samples loopStart = toSamples(project, loop.start);
+			const time::Samples loopEnd = toSamples(project, loop.end);
+			const time::Samples period = loopEnd - loopStart;
+			const time::Samples span =
+				static_cast<time::Samples>(std::llround(static_cast<double>(source.length) * ratio));
+			if (!(period > 0) || span <= 0)
+			{
+				out.push_back(source);
+				return;
+			}
+			time::Samples until = static_cast<time::Samples>(std::llround(project.setup.length * project.sampleRate));
+			std::optional<std::pair<time::Samples, time::Samples>> cycle;
+			if (project.cycle && project.cycle->first < project.cycle->second)
+			{
+				cycle = *project.cycle;
+				until = std::max(until, cycle->second);
+			}
+			const time::Samples partEnd =
+				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
+			const auto longest = static_cast<time::Samples>(std::llround(g_maxProjectLength * project.sampleRate));
+			until = std::max(partEnd, std::min(until, longest));
+			const time::Samples eventStart = source.start;
+			const time::Samples eventEnd = eventStart + span;
+			bool first = true;
+			// A piece of the event from contentFrom to contentTo (project samples after its start) placed at
+			// destination.
+			const auto emit = [&](time::Samples contentFrom, time::Samples contentTo, time::Samples destination)
+			{
+				contentFrom = std::clamp<time::Samples>(contentFrom, 0, span);
+				contentTo = std::clamp<time::Samples>(contentTo, contentFrom, span);
+				const auto frameFrom =
+					static_cast<time::Samples>(std::llround(static_cast<double>(contentFrom) / ratio));
+				const auto frameTo = static_cast<time::Samples>(std::llround(static_cast<double>(contentTo) / ratio));
+				if (frameTo <= frameFrom)
+					return;
+				RenderAudioEvent copy = source;
+				if (first)
+					first = false;
+				else
+					copy.id = ++nextId;
+				copy.start = destination;
+				copy.offset = source.offset + frameFrom;
+				copy.length = frameTo - frameFrom;
+				copy.partEnd = std::numeric_limits<time::Samples>::max();
+				copy.cutStart = contentFrom == 0 ? source.cutStart : 0;
+				copy.cutEnd = contentTo == span ? source.cutEnd : 0;
+				copy.crossfade = contentFrom == 0 && destination == eventStart ? source.crossfade : Crossfade();
+				if (contentFrom != 0)
+					copy.fadeIn = Fade{};
+				if (contentTo != span)
+					copy.fadeOut = Fade{};
+				copy.fadedIn = contentFrom == 0 ? source.fadedIn : true;
+				copy.fadedOut = contentTo == span ? source.fadedOut : true;
+				out.push_back(std::move(copy));
+			};
+			if (loopStart > eventStart)
+				emit(0, std::min(span, loopStart - eventStart), eventStart);
+			const time::Samples contentFrom = std::max(eventStart, loopStart);
+			const time::Samples contentTo = std::min(eventEnd, loopEnd);
+			if (contentTo <= contentFrom)
+				return;
+			const time::Samples phaseFrom = contentFrom - loopStart;
+			const time::Samples phaseTo = contentTo - loopStart;
+			const time::Samples inEventFrom = contentFrom - eventStart;
+			const auto repeat = [&](time::Samples from, time::Samples to)
+			{
+				for (time::Samples at = from; at < to; at += period)
+				{
+					const time::Samples start = at + phaseFrom;
+					const time::Samples stop = std::min(at + phaseTo, to);
+					if (stop > start)
+						emit(inEventFrom, inEventFrom + (stop - start), start);
+				}
+			};
+			if (cycle && cycle->first > loopStart && cycle->first < until)
+			{
+				repeat(loopStart, cycle->first);
+				repeat(cycle->first, std::min(cycle->second, until));
+				if (cycle->second < until)
+					repeat(cycle->second, until);
+			}
+			else
+			{
+				repeat(loopStart, until);
+			}
+		}
+
 		// Whether anything can shift an audio event's pitch: its own Transpose, or, while it follows global
 		// transposition, a step from its root key or transpose events that play (#1555). Others get no pitch map, so
 		// that projects without global transposition pay nothing for it.
@@ -2451,6 +2546,7 @@ namespace gnubase::engine
 		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
+		ObjectId nextLoopId = midi::g_lastEventId;
 		for (const auto& [id, event] : project.audioEvents)
 		{
 			if (!plays(event.track))
@@ -2467,10 +2563,22 @@ namespace gnubase::engine
 			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
-			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&
-				!inPart(project, part->second, project.sampleRate / project.media.at(clip.media).sampleRate, render))
+			const double ratio = project.sampleRate / project.media.at(clip.media).sampleRate;
+			const auto part = project.audioParts.find(event.part);
+			if (part != project.audioParts.end() && !inPart(project, part->second, ratio, render))
 				continue;
-			snapshot->channels[trackChannel.at(event.track)].audioEvents.push_back(std::move(render));
+			const TrackLoop* loop = nullptr;
+			for (const TrackLoop& each : project.trackLoops)
+				if (std::find(each.parts.begin(), each.parts.end(), event.part) != each.parts.end())
+				{
+					loop = &each;
+					break;
+				}
+			if (loop != nullptr && part != project.audioParts.end())
+				loopAudio(project, part->second, *loop, ratio, render, nextLoopId,
+					snapshot->channels[trackChannel.at(event.track)].audioEvents);
+			else
+				snapshot->channels[trackChannel.at(event.track)].audioEvents.push_back(std::move(render));
 		}
 		// MIDI sends before the modifiers (p. 1106) get the parts' notes without them, where the modifiers play.
 		const auto preNotes = [](const RenderChannel& channel)

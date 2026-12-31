@@ -1504,6 +1504,7 @@
 	"help.audioPartEditor.solo": "Solo Editor: plays only the parts this editor edits; the other parts are muted.",
 	"help.audioPartEditor.toolbar": "The audio part editor's toolbar: its tools and the settings for them.",
 	"help.audioPartEditor.tools": "The tools for working on parts and events: select, draw, erase, split, glue and the rest.",
+	"help.audioPartEditor.trackLoop": "Independent track loop: repeats the edited part on its own while the project plays on.",
 	"help.audioPartEditor.zoomPresets": "Zoom presets: choose a saved horizontal zoom, zoom to the parts shown, or add and organize presets.",
 	"help.audioPartEditor.zoomPresetsMenu": "Zooms to the parts shown, or adds, recalls and organizes zoom presets.",
 	"help.eventDisplay": "The event display: the project's tracks with their parts, events and lanes. Click events to select them; the toolbar's tools work on them.",
