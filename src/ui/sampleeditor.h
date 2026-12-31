@@ -136,7 +136,8 @@ namespace gnubase::ui
 		void renderWarp();
 		void pressWarp(Rml::Event& event, Rml::Element& target);
 		// Audio pitch editing (docs/features/pitch-editing.md).
-		std::vector<engine::ClipPitchSegment> pitchSegments() const; // the clip's that the event reaches
+		std::vector<engine::ClipPitchSegment> clipPitchSegments() const; // all of the clip's
+		std::vector<engine::ClipPitchSegment> pitchSegments() const;     // the clip's that the event reaches
 		void detectPitch();
 		bool clickPitch(Rml::Element& target, const std::string& id);
 		// Sends a command for the segments selected, or without one for all that the event reaches.

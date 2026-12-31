@@ -5,6 +5,7 @@
 #include "engine/document/pitchsegments.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/dsp/warp.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/settings/usersettings.h"
@@ -141,6 +142,93 @@ namespace gnubase::ui
 		}};
 		constexpr double g_leastPitchRange = 24.0;     // semitones that the display covers at least
 		constexpr double g_leastPitchNameWidth = 40.0; // dp of a segment whose name always shows
+
+		// The clip's free warp markers as the map clip.warpPitchSegments reads, from its start to its end.
+		std::vector<engine::dsp::WarpPoint> pitchWarpMap(const Json& warp, int64_t length)
+		{
+			std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}};
+			for (const Json& marker : warp.value("markers", Json::array()))
+			{
+				const double position = marker.at("position").get<double>();
+				const double target = marker.at("target").get<double>();
+				if (position < static_cast<double>(length) && target < static_cast<double>(length))
+					map.push_back({position, target});
+			}
+			map.push_back({static_cast<double>(length), static_cast<double>(length)});
+			std::sort(map.begin(), map.end(),
+				[](const engine::dsp::WarpPoint& a, const engine::dsp::WarpPoint& b) { return a.source < b.source; });
+			return map;
+		}
+
+		// How far a warp of a segment's edge may go, as clip.warpPitchSegments takes it: within the clip and the
+		// stretch preset's real-time range between the markers around the edge. An edge at the clip's end is left to
+		// the engine, so that the editor can say why it was refused.
+		double limitWarpFrames(const std::vector<engine::ClipPitchSegment>& segments, size_t index, const Json& warp,
+			int64_t length, const std::string& edge, double frames)
+		{
+			const engine::ClipPitchSegment& segment = segments[index];
+			const int64_t position = edge == "start" ? segment.start : segment.end;
+			if (position <= 0 || position >= length)
+				return frames;
+			const std::vector<engine::dsp::WarpPoint> map = pitchWarpMap(warp, length);
+			const auto targetAt = [&map](int64_t at)
+			{ return std::llround(engine::dsp::warpTarget(map, static_cast<double>(at))); };
+			const int64_t base = targetAt(position);
+			std::vector<std::pair<int64_t, int64_t>> others;
+			for (const Json& marker : warp.value("markers", Json::array()))
+			{
+				const int64_t at = marker.at("position").get<int64_t>();
+				if (at != position)
+					others.push_back({at, marker.at("target").get<int64_t>()});
+			}
+			const auto addAnchor = [&](int64_t at)
+			{
+				if (at <= 0 || at >= length ||
+					std::any_of(others.begin(), others.end(),
+						[at](const std::pair<int64_t, int64_t>& marker) { return marker.first == at; }))
+					return;
+				const int64_t target = targetAt(at);
+				if (target > 0 && target < length)
+					others.push_back({at, target});
+			};
+			if (edge == "start")
+			{
+				if (index > 0)
+					addAnchor(segments[index - 1].start);
+				addAnchor(segment.end);
+			}
+			else
+			{
+				addAnchor(segment.start);
+				if (index + 1 < segments.size())
+					addAnchor(segments[index + 1].end);
+			}
+			std::pair<int64_t, int64_t> lower{0, 0};
+			std::pair<int64_t, int64_t> upper{length, length};
+			for (const auto& marker : others)
+			{
+				if (marker.first < position && marker.first > lower.first)
+					lower = marker;
+				else if (marker.first > position && marker.first < upper.first)
+					upper = marker;
+			}
+			const engine::dsp::StretchLimits limits = engine::dsp::stretchLimits(
+				engine::dsp::stretchPresetFromString(warp.value("preset", std::string("quality")))
+					.value_or(engine::dsp::StretchPreset::Quality),
+				engine::dsp::StretchMode::RealTime);
+			const double stretch = warp.value("stretch", 1.0);
+			const double before = static_cast<double>(position - lower.first);
+			const double after = static_cast<double>(upper.first - position);
+			const double least = std::max({1.0, static_cast<double>(lower.second + 1),
+				static_cast<double>(lower.second) + (limits.minRatio * before / stretch),
+				static_cast<double>(upper.second) - (limits.maxRatio * after / stretch)});
+			const double most = std::min({static_cast<double>(length - 1), static_cast<double>(upper.second - 1),
+				static_cast<double>(lower.second) + (limits.maxRatio * before / stretch),
+				static_cast<double>(upper.second) - (limits.minRatio * after / stretch)});
+			const double low = std::ceil(least) - static_cast<double>(base);
+			const double high = std::floor(most) - static_cast<double>(base);
+			return low <= high ? std::clamp(frames, low, high) : 0.0;
+		}
 
 		std::string attribute(const Rml::Element& element, const char* name)
 		{
@@ -1526,13 +1614,17 @@ namespace gnubase::ui
 		render();
 	}
 
-	std::vector<engine::ClipPitchSegment> SampleEditor::pitchSegments() const
+	std::vector<engine::ClipPitchSegment> SampleEditor::clipPitchSegments() const
 	{
 		const Json* item = hasEvent() ? clip() : nullptr;
 		if (item == nullptr || !item->contains("pitchSegments"))
 			return {};
-		std::vector<engine::ClipPitchSegment> segments =
-			engine::pitchSegmentsFromJson(item->at("pitchSegments"), m_length);
+		return engine::pitchSegmentsFromJson(item->at("pitchSegments"), m_length);
+	}
+
+	std::vector<engine::ClipPitchSegment> SampleEditor::pitchSegments() const
+	{
+		std::vector<engine::ClipPitchSegment> segments = clipPitchSegments();
 		segments.erase(std::remove_if(segments.begin(), segments.end(), [this](const engine::ClipPitchSegment& segment)
 						   { return segment.end <= m_offset || segment.start >= m_offset + m_eventLength; }),
 			segments.end());
@@ -1722,7 +1814,7 @@ namespace gnubase::ui
 			else
 				m_pitchGlue = attribute(*glue, "direction");
 		}
-		else if (plain && alt)
+		else if (plain && alt && m_pitchHandle.empty())
 		{
 			m_pitchSplitAt = std::llround(frameAt(event));
 		}
@@ -1812,12 +1904,18 @@ namespace gnubase::ui
 			resizePitch(event);
 			return;
 		}
-		const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
+		const std::vector<engine::ClipPitchSegment> segments =
+			m_pitchHandle == "warp" ? clipPitchSegments() : pitchSegments();
 		const auto found = std::find_if(segments.begin(), segments.end(),
 			[this](const engine::ClipPitchSegment& segment) { return segment.start == m_pitchEdgeSegment; });
 		if (m_pitchHandle == "warp")
 		{
-			m_pitchHandleValue = std::round(frameAt(event) - m_pitchHandleStart);
+			const double frames = std::round(frameAt(event) - m_pitchHandleStart);
+			const Json* item = clip();
+			m_pitchHandleValue = found != segments.end() && item != nullptr
+				? limitWarpFrames(segments, static_cast<size_t>(found - segments.begin()),
+					  item->value("warp", Json::object()), m_length, m_pitchEdge, frames)
+				: frames;
 		}
 		else if (m_pitchHandle == "tilt" || m_pitchHandle == "rotate")
 		{
@@ -3275,9 +3373,18 @@ namespace gnubase::ui
 				else if (handle == "warp")
 				{
 					if (const auto frames = std::llround(value); frames != 0)
+					{
+						setInner(m_root->QuerySelector("#se-process-message"), "");
 						m_binding.send("clip.warpPitchSegments",
 							{{"clip", m_view.at("clip")}, {"segments", Json::array({start})}, {"edge", edge},
-								{"frames", frames}});
+								{"frames", frames}},
+							[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+							{
+								if (!alive.expired() && !result.ok() && m_root)
+									setInner(m_root->QuerySelector("#se-process-message"),
+										Rml::StringUtilities::EncodeRml(result.error));
+							});
+					}
 				}
 				else if (handle == "tilt")
 				{
