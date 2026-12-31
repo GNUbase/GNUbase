@@ -304,7 +304,7 @@ namespace gnubase::engine
 			Json json = toJson(project, modulator);
 			const std::vector<double> waveform = modulatorWaveform(modulator);
 			if (!waveform.empty())
-				json["waveform"] = std::move(waveform);
+				json["waveform"] = waveform;
 			return json;
 		}
 
