@@ -3468,7 +3468,8 @@ TEST_CASE("the inspector and the track list offer the external instruments that 
 	{
 		CAPTURE(selector);
 		REQUIRE(app.waitUntil([&] { return option(selector, "externalInstrument:Brass").has_value(); }));
-		const std::string text = option(selector, "externalInstrument:Brass")->at("text").get<std::string>();
+		const Json chosen = option(selector, "externalInstrument:Brass").value_or(Json::object());
+		const std::string text = chosen.value("text", std::string());
 		CHECK(text.find("Brass") != std::string::npos);
 		CHECK(text.find("External") != std::string::npos);
 	}
