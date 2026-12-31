@@ -151,7 +151,7 @@ namespace
 			return value.get<std::string>().rfind('#', 0) == 0 ? nlohmann::json("#") : value;
 		nlohmann::json result = value;
 		if (value.is_structured())
-			for (auto& [key, item] : result.items())
+			for (const auto& [key, item] : result.items())
 				item = withoutColors(item);
 		if (value.is_object())
 		{

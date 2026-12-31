@@ -1245,6 +1245,25 @@
 	{
 		background-color: #e3b04b;
 	}
+	modulator-graph
+	{
+		background-color: #141517;
+		border-radius: 4dp;
+	}
+	modulator-graph curve
+	{
+		stroke-color: #35b8c9;
+	}
+	modulator-graph .modulator-node
+	{
+		background-color: #a07be0;
+		border-color: #eceef0;
+		border-radius: 3dp;
+	}
+	modulator-graph .modulator-node:hover
+	{
+		background-color: #eceef0;
+	}
 	eqdisplay
 	{
 		background-color: #101113;

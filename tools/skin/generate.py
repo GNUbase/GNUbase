@@ -1142,6 +1142,13 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # sounds in the accent, a bypassed equalizer's curve and points in the muted color
         (".mixer-reduction", {"background-color": c["background"]}),
         (".mixer-reduction-bar", {"background-color": c["warning"]}),
+        # A modulator's waveform display (docs/features/modulators.md): its curve and the nodes that the graphical editors
+        # drag
+        ("modulator-graph", {"background-color": c["field"], "border-radius": f"{RADII['small']}dp"}),
+        ("modulator-graph curve", {"stroke-color": c["accent"]}),
+        ("modulator-graph .modulator-node", {"background-color": c["accent2"], "border-color": c["text"],
+                                             "border-radius": "3dp"}),
+        ("modulator-graph .modulator-node:hover", {"background-color": c["text"]}),
         ("eqdisplay", {"background-color": c["background"], "border-radius": f"{RADII['small']}dp"}),
         ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
         ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
