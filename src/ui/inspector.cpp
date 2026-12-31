@@ -335,6 +335,13 @@ namespace gnubase::ui
 			rml += row("lengthCompression", strings.text("inspector.lengthCompression"),
 				integerField("lengthCompression-0", 1, 16, 1, strings.text("inspector.numerator")) +
 					integerField("lengthCompression-1", 1, 16, 1, strings.text("inspector.denominator")));
+			rml += R"(<div class="inspector-list-title">)" +
+				Rml::StringUtilities::EncodeRml(strings.text("inspector.hermodeTuning")) + "</div>";
+			rml +=
+				R"(<div class="inspector-buttons">)"
+				R"(<button type="toggle" class="toggle text" control="modifiers-applyTuning" data-i18n="inspector.applyTuning"/>)"
+				R"(<button type="toggle" class="toggle text" control="modifiers-useForAnalysis" data-i18n="inspector.useForAnalysis"/>)"
+				R"(</div>)";
 			for (const char* kind : {"random", "range"})
 				for (int i = 0; i < 2; ++i)
 				{
@@ -666,6 +673,20 @@ namespace gnubase::ui
 		{
 			if (element.GetAttribute<Rml::String>(name, "") != value)
 				element.SetAttribute(name, value);
+		}
+
+		// A value field's unit attribute: note names for a pitch range, none for numbers.
+		void setNoteUnit(Rml::Element& element, bool note)
+		{
+			if (note)
+			{
+				if (element.GetAttribute<Rml::String>("unit", "") != "note")
+					element.SetAttribute("unit", "note");
+			}
+			else if (element.HasAttribute("unit"))
+			{
+				element.RemoveAttribute("unit");
+			}
 		}
 
 		// A toggle button's state.
@@ -2833,6 +2854,14 @@ namespace gnubase::ui
 					control->RemoveAttribute("checked");
 				continue;
 			}
+			if (path[0] == "applyTuning" || path[0] == "useForAnalysis")
+			{
+				if (value == true)
+					control->SetAttribute("checked", "");
+				else
+					control->RemoveAttribute("checked");
+				continue;
+			}
 			const size_t index = path.size() > 1 && path[1] == "1" ? 1 : 0;
 			if (path.size() == 3 && path[2] == "target")
 			{
@@ -2862,6 +2891,11 @@ namespace gnubase::ui
 					setAttribute(*control, "max", std::to_string(limit));
 					if (ticks)
 						shown /= static_cast<double>(g_ticksPerShownTick);
+				}
+				else if (path[0] == "range" && (path[2] == "minimum" || path[2] == "maximum"))
+				{
+					const std::string target = each.at("target").get<std::string>();
+					setNoteUnit(*control, target == "noteLimit" || target == "noteFilter");
 				}
 			}
 			setAttribute(*control, "value",
@@ -4727,6 +4761,11 @@ namespace gnubase::ui
 			const bool bypass = event.GetParameter<bool>("value", false);
 			if (current.at("bypass") != bypass)
 				sendChannel({{"modifiers", {{"bypass", bypass}}}});
+			return;
+		}
+		if (key == "applyTuning" || key == "useForAnalysis")
+		{
+			sendChannel({{"modifiers", {{key, event.GetParameter<bool>("value", false)}}}});
 			return;
 		}
 		const size_t index = path.size() > 1 && path[1] == "1" ? 1 : 0;

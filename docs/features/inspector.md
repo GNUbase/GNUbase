@@ -159,8 +159,10 @@ no editor is displayed in the lower zone.
     [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
                                    the panner's miniature view with its speaker buttons; a double click opens the
                                    panner's window ([surround.md](surround.md), p. 820)
-    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], valuefields and the
-                                   random generators' and ranges' select[control=modifiers-random-0-target] etc.
+    [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], button[control=
+                                   modifiers-applyTuning] and button[control=modifiers-useForAnalysis], valuefields
+                                   and the random generators' and ranges' select[control=modifiers-random-0-target]
+                                   etc.
     [section=midiInserts]          MIDI and instrument tracks: button[control=midiInserts-bypass],
                                    select[control=midiInserts-divider], .midi-divider[gap=0..4] (.at where the
                                    divider is) with .midi-divider-line, .midi-effect-slot[slot=0..3] (.empty, .off,
@@ -305,13 +307,14 @@ no editor is displayed in the lower zone.
   change shows the engine's value again. The sections start hidden and are shown and hidden in Set up Sections, like the
   mixer's. MIDI and VCA channels and tracks without a channel have no channel strip sections.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
-  Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
-  maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
-  is named after what it changes: `modifiers-` and the key, then the index of a pair and the field of a generator or
-  range (`modifiers-velocityCompression-1`, `modifiers-range-0-minimum`). Random positions and lengths show in ticks of
-  480 to a quarter note, up to 480 either way; the other values as `channel.set` takes them. A drag, wheel turns or a
-  held arrow key on a value are one undo step, and a value the engine refuses, such as a minimum above the maximum,
-  shows as it is again.
+  Velocity and Length Compression as numerator and denominator, Hermode Tuning's Apply Tuning and Use for Analysis
+  switches, Random 1 and 2 with their target and minimum and maximum, and Range 1 and 2 with their mode and minimum and
+  maximum, sent with `channel.set` `modifiers`. Each control is named after what it changes: `modifiers-` and the key,
+  then the index of a pair and the field of a generator or range (`modifiers-velocityCompression-1`,
+  `modifiers-range-0-minimum`). Random positions and lengths show in ticks of 480 to a quarter note, up to 480 either
+  way; a range's fields show note names from C-2 to G8 for the pitch modes and numbers from 0 to 127 for the velocity
+  modes, and take either; the other values as `channel.set` takes them. A drag, wheel turns or a held arrow key on a
+  value are one undo step, and a value the engine refuses, such as a minimum above the maximum, shows as it is again.
 - **MIDI Inserts and MIDI Sends** (pp. 1104-1106, [midi-effects.md](midi-effects.md)): Bypass, the inserts' divider (the
   slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
   or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
@@ -469,8 +472,9 @@ window's document, doesn't open, waits for #517.
   a name being typed when another track is selected and when another client loads a project, arrow keys in the notepad
   and the name, closing a section, hiding one in Set up Sections and opening it only from an empty area, and what a
   group and a marker track don't have; the info line's and the toolbar's setup panes, a hidden field staying hidden when
-  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, values, a
-  fraction's denominator, a generator's target with positions in ticks, a range the engine refuses, changes from another
+  the selection shows again and Show All leaving an unavailable one out; the MIDI Modifiers section's bypass, Apply
+  Tuning and Use for Analysis, values, a fraction's denominator, a generator's target with positions in ticks, the
+  range fields' note names and numbers for pitch and velocity ranges, a range the engine refuses, changes from another
   client with undo, and an audio track without it; the MIDI Inserts and MIDI Sends sections' effect, a parameter from a
   drop-down list and from a value field, on, bypass, the divider from the list and dragged in one step, a drag dropped
   when the inspector shows another instrument track or a marker track, the control panel opened and closed, a send's

@@ -58,7 +58,8 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Reading and typing values** (#2919, reference manual pp. 465-466). With a `unit` or `decimals` (2) attribute, a
   widget's tooltip shows its value after its title, "Gain: 3.0 dB", while the mouse rests on it and as long as the user
   changes it, by drag, wheel or keyboard ([Tooltips](#tooltips)); a value set by someone else shows there too. The unit
-  `pan` reads L50, C and R50, `ratio` 4.0:1, any other follows the number; silence on the volume scale reads -inf. A
+  `pan` reads L50, C and R50, `ratio` 4.0:1, `note` reads a MIDI key as a note name from C-2 to G8 and takes names or
+  numbers, any other follows the number; silence on the volume scale reads -inf. A
   double click on a knob types the value into a text field over it, as in a value field: Enter or leaving the field
   takes it, clamped to the range, Escape keeps the old one. A pan takes L50, R50 and C, a volume or send level -inf for
   silence. Code that has text for a widget from elsewhere, as the volume under a mixer's fader does, hands it on with
