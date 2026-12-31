@@ -979,6 +979,14 @@ namespace gnubase::engine::midi
 					for (const Json& panel : each.value("panels", Json::array()))
 						if (const auto bitmap = panel.find("bitmap"); bitmap != panel.end())
 							used.insert(bitmap->get<std::string>());
+				// Their pictures go into the pictures' folder, each under the name that its bytes have, unless the
+				// folder has it already (MIDI Devices p. 12). The folder is asked for before any device is
+				// installed, so that a setup whose pictures can't be kept installs none of its devices.
+				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
+				const bool storesPictures = std::any_of(used.begin(), used.end(),
+					[&read](const std::string& file) { return read.pictures.count(file) > 0; });
+				if (storesPictures && (folder.empty() || engine.settingsDirectory().empty()))
+					throw CommandError("there is no settings folder to keep the pictures of the setup in");
 				engine.modifySetting(context, "midi.devices",
 					[&chosen](const Json& value)
 					{
@@ -993,16 +1001,11 @@ namespace gnubase::engine::midi
 						}
 						return changed;
 					});
-				// Their pictures go into the pictures' folder, each under the name that its bytes have, unless the
-				// folder has it already (MIDI Devices p. 12).
-				const std::filesystem::path folder = bitmapsDirectory(engine.settingsDirectory());
 				for (const std::string& file : used)
 				{
 					const auto picture = read.pictures.find(file);
 					if (picture == read.pictures.end())
 						continue; // the folder keeps it already, or the setup never had it
-					if (folder.empty() || engine.settingsDirectory().empty())
-						throw CommandError("there is no settings folder to keep the pictures of the setup in");
 					storeBitmap(folder, file, picture->second);
 				}
 				return Json{{"devices", std::move(chosen)}};

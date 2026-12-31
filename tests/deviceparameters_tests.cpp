@@ -957,6 +957,34 @@ TEST_CASE("Import Setup stores the pictures of the devices that it installs, and
 	CHECK(files(thirdSettings.path() / "MIDI Device Bitmaps") == 0);
 }
 
+TEST_CASE("Import Setup installs no device when there is no settings folder to keep its pictures in", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Rack rack(std::make_unique<gnubase::midi::DummyBackend>(), settings.path());
+	const gnubase::test::TempDir dir;
+	rack.run("midiDevice.install", {{"name", "Keys"}});
+	const Json picture =
+		rack.run("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Keys.png", pngPicture())}});
+	rack.run("midiDevice.set",
+		{{"name", "Keys"}, {"banks", Json::array()},
+			{"panels",
+				{Json{{"name", "Keys"}, {"bitmap", picture.at("file")}, {"bitmapName", "Keys.png"},
+					{"controls", Json::array()}}}}});
+	const std::string setup = (dir.path() / "Keys.xml").u8string();
+	rack.run("midiDevice.export", {{"path", setup}});
+
+	// An engine without a settings folder has nowhere to keep the picture of the setup's device: it says so
+	// before it installs any, rather than installing them and then refusing the picture.
+	Rack folderless;
+	const auto devices = [&folderless]
+	{ return folderless.run("settings.get", {{"key", "midi.devices"}}).at("value"); };
+	CHECK(devices().size() == 1); // the Rack that the engine installs itself
+	CHECK_THAT(folderless.reject("midiDevice.import", {{"path", setup}}),
+		ContainsSubstring("there is no settings folder to keep the pictures of the setup in"));
+	CHECK(!devices().contains("Keys"));
+	CHECK(devices().size() == 1);
+}
+
 TEST_CASE("a panel's picture is its background, and Export Setup carries it", "[integration]")
 {
 	const gnubase::test::TempDir settings;
