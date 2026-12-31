@@ -37,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -1131,6 +1132,11 @@ namespace gnubase::engine
 			m_audition.cue(block, false);
 			waitForStreams(m_playback);
 			waitForStreams(m_audition);
+			// The block takes the voices of that cue only while no prefetch thread is at work. A device plays on with
+			// the old ones, as the cue looks seconds ahead, but these blocks may come faster than a stalled thread gets
+			// on.
+			while (prefetches && m_playback.stale() && !m_prefetch->pause())
+				std::this_thread::sleep_for(std::chrono::microseconds(50));
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
@@ -2137,7 +2143,32 @@ namespace gnubase::engine
 			});
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+		announceSideChainInputs(context);
 		announceProblems(context);
+	}
+
+	void AudioEngine::announceSideChainInputs(CommandContext* context)
+	{
+		std::map<ObjectId, std::vector<std::string>> inputs;
+		const auto add = [&](ObjectId slot)
+		{
+			const std::vector<plugin::AudioPortInfo> ports = slotSideChainInputs(slot);
+			if (ports.size() > 1)
+				for (const plugin::AudioPortInfo& port : ports)
+					inputs[slot].push_back(port.name);
+		};
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		forEachSlot(snapshot, [&](ObjectId /*owner*/, const RenderSlot& slot) { add(slot.id); });
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.instrumentSlot)
+				add(channel.instrumentSlot->id);
+		if (inputs == m_sideChainInputs)
+			return;
+		m_sideChainInputs = std::move(inputs);
+		if (context != nullptr)
+			context->emit("plugin.sideChainInputsChanged", Json::object());
+		else if (m_engine != nullptr)
+			m_engine->broadcast("plugin.sideChainInputsChanged", Json::object());
 	}
 
 	Json AudioEngine::pluginProblems()
@@ -2414,6 +2445,13 @@ namespace gnubase::engine
 	std::vector<plugin::KeySwitch> AudioEngine::slotKeySwitches(ObjectId slot, const std::string& plugin) const
 	{
 		return m_slots ? m_slots->keySwitches(slot, plugin) : std::vector<plugin::KeySwitch>{};
+	}
+
+	std::vector<plugin::NoteExpressionInfo> AudioEngine::slotNoteExpressions(
+		ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel) const
+	{
+		return m_slots ? m_slots->liveNoteExpressions(slot, plugin, port, channel)
+					   : std::vector<plugin::NoteExpressionInfo>{};
 	}
 
 	Json AudioEngine::slotLatency(ObjectId slot) const
@@ -3135,28 +3173,30 @@ namespace gnubase::engine
 				continue;
 			for (size_t number = 0; number < g_maxSends; ++number)
 			{
-				ObjectId destination = 0; // where the send goes now
+				std::pair<ObjectId, uint32_t> destination{0, 0}; // where the send goes now, with its side-chain input
 				for (const RenderSend& send : channel.sends)
 					if (static_cast<size_t>(send.number) == number)
-						destination = sendDestination(snapshot, send);
+						destination = {sendDestination(snapshot, send), send.sideChainInput};
 				const auto& gains = state->second->sends[number];
 				std::vector<GoingSend> sends;
 				for (size_t slot = 0; slot < gains.size(); ++slot)
 				{
 					const auto to = indices.find(gains[slot].destination);
-					if (to != indices.end() && gains[slot].destination != destination &&
+					if (to != indices.end() &&
+						std::pair{gains[slot].destination, gains[slot].sideChainInput} != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
 					{
 						const ChannelFormat target = to->second.bus >= 0
 							? snapshot.busses[static_cast<size_t>(to->second.bus)].format
 							: snapshot.channels[static_cast<size_t>(to->second.channel)].format;
-						sends.push_back({{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
-											 static_cast<uint32_t>(number), static_cast<uint32_t>(slot),
-											 to->second.sideChain, sendPannerFor(channel.format, target)},
-							number, slot});
+						sends.push_back(
+							{{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
+								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain,
+								 sendPannerFor(channel.format, target), gains[slot].sideChainInput},
+								number, slot});
 					}
 				}
-				if (sends.size() == gains.size() && destination != 0)
+				if (sends.size() == gains.size() && destination.first != 0)
 				{
 					const auto load = [&gains](const GoingSend& send)
 					{ return gains[send.slot].gain.load(std::memory_order_relaxed); };
@@ -3488,22 +3528,29 @@ namespace gnubase::engine
 			};
 			// A send keeps the gain slot that has its destination. A new destination takes the other slot, which
 			// isn't gliding out, and the send glides into it from silence once the channel played.
-			std::array<std::array<std::pair<ObjectId, bool>, 2>, g_maxSends> next{}; // each slot's destination, pre
+			struct NextSend
+			{
+				ObjectId destination = 0;
+				uint32_t sideChainInput = 0;
+				bool preFader = false;
+			};
+			std::array<std::array<NextSend, 2>, g_maxSends> next{}; // each slot's
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
 				{
 					const ChannelState::SendGain& gain = state->sends[send.number][send.slot];
-					next[send.number][send.slot] = {gain.destination, gain.preFader};
+					next[send.number][send.slot] = {gain.destination, gain.sideChainInput, gain.preFader};
 				}
 			const bool sameProject = state->sendsProject == snapshot.opened;
 			for (const RenderSend& send : channel.sends)
 			{
 				const auto number = static_cast<size_t>(send.number);
 				const ObjectId destination = sendDestination(snapshot, send);
-				size_t slot = next[number][0].first != 0 ? 1 : 0;
+				size_t slot = next[number][0].destination != 0 ? 1 : 0;
 				bool fromSilence = state->played.load(std::memory_order_relaxed);
 				for (size_t candidate = 0; candidate < 2; ++candidate)
-					if (sameProject && state->sends[number][candidate].destination == destination)
+					if (sameProject && state->sends[number][candidate].destination == destination &&
+						state->sends[number][candidate].sideChainInput == send.sideChainInput)
 					{
 						slot = candidate;
 						fromSilence = false;
@@ -3514,7 +3561,7 @@ namespace gnubase::engine
 					? snapshot.busses[static_cast<size_t>(send.bus)].format
 					: snapshot.channels[static_cast<size_t>(send.destination)].format;
 				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send, target);
-				next[number][slot] = {destination, send.preFader};
+				next[number][slot] = {destination, send.sideChainInput, send.preFader};
 			}
 			for (const GoingSend& send : going)
 				if (send.node.channel == static_cast<int>(i))
@@ -3625,8 +3672,12 @@ namespace gnubase::engine
 			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
-					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
-						next[number][slot];
+				{
+					ChannelState::SendGain& gain = state->sends[number][slot];
+					gain.destination = next[number][slot].destination;
+					gain.sideChainInput = next[number][slot].sideChainInput;
+					gain.preFader = next[number][slot].preFader;
+				}
 			state->sendsProject = snapshot.opened;
 		}
 		// The input and output busses' faders and meters (reference manual pp. 440, 468), with the VCA faders'
@@ -5995,11 +6046,11 @@ namespace gnubase::engine
 				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
-				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
-				"then "
-				"gets carries the generation of the slot's plugin instance it came from. Left out of "
-				"engine.commandLog.",
+				"plugin.changed for the slots whose plugin's status changed, plugin.sideChainInputsChanged when the "
+				"loaded plugins with several side-chain inputs or their names changed, and plugin.problemsChanged when "
+				"other plugins couldn't be loaded than before or all plugins have been tried. Each list "
+				"plugin.parameters then gets carries the generation of the slot's plugin instance it came from. "
+				"Left out of engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
 			[this](CommandContext& context)
 			{
@@ -6042,12 +6093,17 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					// A plugin that runs may have neither, also as it took its names back.
+					Json noteExpressions = Json::array();
+					for (const plugin::NoteExpressionInfo& each : m_slots->noteExpressions(slot, channel.instrument))
+						noteExpressions.push_back(noteExpressionJson(each));
+					// A plugin that runs may have none, also as it took its names back.
 					const std::string made = m_slots->status(slot);
-					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
+					if (parameters.empty() && !rescanned && noteNames.empty() && noteExpressions.empty() &&
+						made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
-						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
+						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)},
+						{"noteExpressions", std::move(noteExpressions)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));

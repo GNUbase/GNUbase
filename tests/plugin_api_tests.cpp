@@ -359,6 +359,32 @@ TEST_CASE("an instrument reports its key switches through the plugin wrapper", "
 	CHECK(extension<KeySwitches>(*sampler) == nullptr);
 }
 
+TEST_CASE("an instrument lists its note expressions through the plugin wrapper", "[unit]")
+{
+	BuiltinFactory factory;
+	TestHost host;
+	const std::unique_ptr<Plugin> synth = factory.create("builtin:testSynth", host);
+	REQUIRE(synth);
+	REQUIRE(synth->init());
+	auto* expressions = extension<NoteExpressions>(*synth);
+	REQUIRE(expressions != nullptr);
+	const std::vector<NoteExpressionInfo> reported = expressions->noteExpressions(0, 0);
+	REQUIRE(reported.size() == 2);
+	CHECK(reported[0].id == expressionId(NoteExpression::Pressure));
+	CHECK(reported[0].name == "Pressure");
+	CHECK(reported[1].id == g_firstPluginExpression);
+	CHECK(reported[1].name == "Own");
+	CHECK(reported[1].minValue == -2.0);
+	CHECK(reported[1].maxValue == 2.0);
+	CHECK(reported[1].flags == NoteExpressionInfo::Bipolar);
+
+	// A plugin without its own note expressions has no such extension.
+	const std::unique_ptr<Plugin> sampler = factory.create("builtin:sampler", host);
+	REQUIRE(sampler);
+	REQUIRE(sampler->init());
+	CHECK(extension<NoteExpressions>(*sampler) == nullptr);
+}
+
 TEST_CASE("an instrument lists its programs through the plugin wrapper and loads one", "[unit]")
 {
 	// The instrument track's Programs (reference manual p. 194) choose one of these.

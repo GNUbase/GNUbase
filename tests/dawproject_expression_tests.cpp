@@ -186,7 +186,7 @@ namespace
 
 	ExpressionPoint tuning(Ticks position, double value)
 	{
-		return {NoteExpression::Tuning, position, value};
+		return {expressionId(NoteExpression::Tuning), position, value};
 	}
 
 	// The lanes in a Note element: target, unit and the first point's time and value.
@@ -395,7 +395,7 @@ TEST_CASE("another application's note expression is read in its unit", "[integra
 	{
 		std::vector<uint32_t> types;
 		for (const ExpressionPoint& read : readNote(lane(target, "normalized", {at("0", "0.5")})).expressions)
-			types.push_back(expressionId(read.type));
+			types.push_back(read.type);
 		return types;
 	};
 	using Types = std::vector<uint32_t>;
