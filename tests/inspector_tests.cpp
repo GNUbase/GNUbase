@@ -3440,6 +3440,73 @@ TEST_CASE(
 	CHECK(!disabled(program));
 }
 
+TEST_CASE("the inspector and the track list offer the external instruments that are set up", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	// The track list's row shows the instrument list only when the user's track controls say so.
+	Json controls = window.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["instrument"] = {"editInstrument", "instrument", "program"};
+	window.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	const std::string instrument = ".inspector select[control=instrument]";
+	const std::string list = "#track-list listitem[value=\"" + std::to_string(synth) + "\"] select[control=instrument]";
+	const auto option = [&](const std::string& selector, const std::string& value) -> std::optional<Json>
+	{
+		for (const Json& each : test::selectOptions(app, selector))
+			if (each.at("value") == value)
+				return each;
+		return std::nullopt;
+	};
+	const auto selected = [&](const std::string& selector, const std::string& value)
+	{ return app.waitUntil([&] { return element(app, selector).at("value") == value; }); };
+
+	// Neither list offers one before it is set up.
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, selector).size() > 1; }));
+		CHECK(!option(selector, "externalInstrument:Brass").has_value());
+	}
+
+	// One that is set up joins both, tagged External (reference manual p. 49).
+	window.call("externalInstrument.add", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil([&] { return option(selector, "externalInstrument:Brass").has_value(); }));
+		const Json chosen = option(selector, "externalInstrument:Brass").value_or(Json::object());
+		const std::string text = chosen.value("text", std::string());
+		CHECK(text.find("Brass") != std::string::npos);
+		CHECK(text.find("External") != std::string::npos);
+	}
+
+	// Choosing it in the inspector makes the track play it, and both lists show it.
+	const int64_t position = window.historyPosition();
+	window.choose(instrument, "externalInstrument:Brass");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "externalInstrument:Brass"; }));
+	CHECK(selected(instrument, "externalInstrument:Brass"));
+	CHECK(selected(list, "externalInstrument:Brass"));
+	CHECK(window.historyPosition() == position + 1);
+
+	// While it isn't set up any more, a track that plays it still says which instrument it is, without the prefix.
+	window.call("externalInstrument.remove", {{"name", "Brass"}});
+	for (const std::string& selector : {instrument, list})
+	{
+		CAPTURE(selector);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const auto found = option(selector, "externalInstrument:Brass");
+				return found.has_value() && found->at("text") == "Brass";
+			}));
+		CHECK(selected(selector, "externalInstrument:Brass"));
+	}
+}
+
 TEST_CASE("the inspector's channel choices stay while an older project read answers", "[ui]")
 {
 	test::CommandHolds holds;

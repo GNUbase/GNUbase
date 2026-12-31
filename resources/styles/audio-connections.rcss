@@ -135,14 +135,18 @@
 }
 
 #audio-connections .group-only, #audio-connections .cue-only, #audio-connections .external-only,
+#audio-connections .instrument-only,
 #audio-connections.groups .io-only, #audio-connections.cues .io-only, #audio-connections.external .io-only,
-#add-bus .external-only, #add-bus.external .bus-only
+#audio-connections.instruments .io-only,
+#add-bus .external-only, #add-bus .instrument-only, #add-bus.external .bus-only, #add-bus.instrument .bus-only,
+#add-bus.instrument #bus-format
 {
 	display: none;
 }
 
 #audio-connections.groups .group-only, #audio-connections.cues .cue-only,
-#audio-connections.external .external-only, #add-bus.external span.external-only
+#audio-connections.external .external-only, #add-bus.external span.external-only,
+#audio-connections.instruments .instrument-only, #add-bus.instrument span.instrument-only
 {
 	display: block;
 }
@@ -158,7 +162,7 @@
 	display: flex;
 }
 
-#add-bus.external .connections-row.external-only
+#add-bus.external .connections-row.external-only, #add-bus.instrument .connections-row.instrument-only
 {
 	display: flex;
 }
