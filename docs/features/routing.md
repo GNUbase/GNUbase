@@ -23,12 +23,14 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   object holds the other settings (front, height, width, rotation, centerDistribution, the divergences, lfe and
   sourceSize) as a channel's does ([surround.md](surround.md)); a send starts at the front center, which places a mono
   send on C and a stereo one on L and R. channel.set sends changes these fields; project.get leaves `surround` out
-  while they are their defaults. A linked send follows the channel's pan values, stereo panner mode, surround settings
-  and bypass, including their automation; its own settings, including its surround settings, are retained for unlinking.
-  Setting pan, panLeft, panRight, panner or surround while the send remains linked fails with a clear error: unlink
-  first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they moved,
-  stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan and surround settings as
-  they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit and keeps its settings);
+  while they are their defaults. Its `speakerStates` solo, mute and disable the destination's speakers (p. 829). A
+  linked send follows the channel's pan values, stereo panner mode, surround settings, speaker states and bypass,
+  including their automation; its own settings, including its surround settings, are retained for unlinking. Setting
+  pan, panLeft, panRight, panner, surround or speakerStates while the send remains linked fails with a clear error:
+  unlink first. A link group that links the sends passes a send's pan, panLeft and panRight on by as much as they
+  moved, stopping at -1 and 1, or with `absolute` as they are now (p. 460), and its panner, linkPan, surround settings
+  and speaker states as they are (a send that follows its channel's pan, as the command leaves it, takes no pan edit
+  and keeps its settings);
   the send's level, On and position keep going on as before ([link-groups.md](link-groups.md)). Send pan edits never
   change the dry channel. Native projects, frozen channel state and mixer snapshots preserve the settings; standard XML
   exports normalized send Pan with the effective channel pan when linked, centered when that panner is bypassed. XML
@@ -220,7 +222,8 @@ The Sends section's Panning button switches between levels and send panners. Lin
 each send also has its own link button. Linked pan controls display the channel settings and stay disabled until
 unlinked. Ctrl/Cmd-click centers an unlinked balance panner; combined left/right controls reset to -1 and 1, preserving
 the full stereo spread. The controls use the engine API and cached channel events; pan gestures do not reread the
-project.
+project. A send whose destination gives it the surround panner has a miniature of the room below them, which opens the
+panner's window ([surround.md](surround.md)).
 
 The mixer's strips have a Sends section (`.mixer-sends`, docking set `channel`, hidden by default and shown with Set
 up Window Layout), with a row per send (sixteen, #1864; the section is at most 432 dp tall, as tall as eight sends
@@ -562,7 +565,7 @@ release and belong to milestone M19.
   selection, for one and two selected channels, in one undo step. `tests/channelsettings_tests.cpp`: the section in the
   Channel Settings window switching a slot.
 - `tests/linkgroups_tests.cpp`: send panner settings going on to a linked channel, the pans by as much as they moved,
-  stopping at 1, or as they are with `absolute`, a linked send panner keeping its settings until the command unlinks it,
-  one undo step and `linked` false. `tests/routing_tests.cpp`: a send's surround panner on a 5.1 destination placing a
-  mono send at C, Ls and L as its pan and front change, saved, loaded and refused out of range, and `sendPannerFor`'s
-  choices for room destinations and Ambisonics.
+  stopping at 1, or as they are with `absolute`, the whole speaker states with `absolute`, a linked send panner keeping
+  its settings until the command unlinks it, one undo step and `linked` false. `tests/routing_tests.cpp`: a send's
+  surround panner on a 5.1 destination placing a mono send at C, Ls and L as its pan and front change, saved, loaded and
+  refused out of range, and `sendPannerFor`'s choices for room destinations and Ambisonics.
