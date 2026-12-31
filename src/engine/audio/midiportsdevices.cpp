@@ -136,7 +136,7 @@ namespace gnubase::engine
 				{
 					if (node == own)
 						continue;
-					if (views.find(node) == views.end())
+					if (!views.contains(node))
 						views[node] = Json::object();
 					views[node][name] = panelControlValues(device, panel, kept, parameters, node);
 				}
@@ -351,7 +351,7 @@ namespace gnubase::engine
 		};
 		// Announces the values that changed since before (views), one event for each control, with the node whose
 		// view changed when it isn't the panel's own node.
-		const auto announce = [this, views](CommandContext& context, const std::string& device, const Json& before)
+		const auto announce = [views](CommandContext& context, const std::string& device, const Json& before)
 		{
 			// The values of every view, which the iteration holds on to.
 			const Json now = views(device);

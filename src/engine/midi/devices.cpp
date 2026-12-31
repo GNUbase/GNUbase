@@ -299,8 +299,16 @@ namespace gnubase::engine::midi
 					if (!deviceHasNode(device, shownNode))
 						throw CommandError(std::string(deviceName).append(" has no node ").append(shownNode));
 					if (!panelShownFor(device, *target, shownNode))
-						throw CommandError(title + " embeds the panel " + embedded + ", whose node " + targetNode +
-							" is not shared with node " + shownNode);
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ")
+							.append(embedded)
+							.append(", whose node ")
+							.append(targetNode)
+							.append(" is not shared with node ")
+							.append(shownNode);
+						throw CommandError(problem);
+					}
 					if (!isBelow(shownNode, node))
 					{
 						std::string problem = title;
