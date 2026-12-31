@@ -447,7 +447,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `AudioPorts` | `audio-ports` | audio buses, `kMain` / `kAux`, speaker arrangements | elements, channel layouts, supported channel counts | `lv2:AudioPort`s and port groups | `numInputs`, `numOutputs`, in pairs |
 | `ConfigurableAudioPorts` | `configurable-audio-ports` | `setBusArrangements` | `SupportedNumChannels`, `AudioChannelLayout` | none | not yet (`effSetSpeakerArrangement`): stereo ports |
 | `AudioPortsActivation` | `audio-ports-activation`; on the audio thread if `can_activate_while_processing` | `activateBus`, inactive only | enabling elements, while uninitialized | none: the adapter passes silence | none: the adapter passes silence |
-| `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
+| `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input, `SupportsMPE`; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
 | notes | `CLAP_EVENT_NOTE_*` | `kNoteOnEvent`, `kNoteOffEvent` with note ids | `MusicDeviceMIDIEvent` / MIDI event blocks | MIDI in an atom sequence | `VstMidiEvent` via `effProcessEvents` |
 | expressions | `CLAP_EVENT_NOTE_EXPRESSION` | `kNoteExpressionValueEvent`, `INoteExpressionController`; custom types as the plugin's own expression ids | MPE / MIDI 2.0 | pressure as MIDI 1.0 poly pressure, no others | MPE |
 | MIDI CC, pitch bend, pressure | `CLAP_EVENT_MIDI` | `IMidiMapping2` or `IMidiMapping` to parameters, cached on the main thread and read again on `restartComponent(kMidiCCAssignmentChanged)`, reported back as `DontRecord` value events; `kPolyPressureEvent`; legacy CC output | MIDI | MIDI | MIDI |
@@ -467,7 +467,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | range, steps | plain `min`, `max`; stepped: `max - min` steps | normalized 0 to 1 for every parameter; `stepCount` | plain `minValue`, `maxValue`; indexed: `maxValue - minValue` steps | plain `lv2:minimum`, `lv2:maximum`; `lv2:integer`: `maximum - minimum` steps | normalized 0 to 1 |
 | module | `module` | unit path (`IUnitInfo`) | clumps / parameter groups | port groups | none |
 | unit | none | `ParameterInfo::units` | the parameter's unit | `units:unit` | `effGetParamLabel` |
-| flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*` | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
+| flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*`; the `BypassEffect` property as a parameter | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
 | value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only) |
 | host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitSetParameter` (split at changes) / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
 | modulation | `CLAP_EVENT_PARAM_MOD` | none: values | none: values | none: values | none: values |

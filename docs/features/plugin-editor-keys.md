@@ -43,6 +43,15 @@ on the key in the active layout, for Latin-1 and the keys whose symbol names a U
 sends only presses. When the focus leaves the frame and its view, the keys that are down are released, as on Windows.
 Keys of floating editors stay in the plug-in.
 
+## Finding them on macOS
+
+A key that a plug-in's view doesn't use travels up the responder chain and arrives at the frame, which passes it to
+Kuhbeat. With Command, AppKit offers a key to the views as a key equivalent first, and tells nobody of its release, so
+the release follows the press at once. The scancode comes from the key's virtual key code, which is its place on the
+keyboard, and the character is the one on the key in the active layout; keys such as Return, the arrows and F1
+have none. When another window gets the keys, those that are down are released, as on Windows. Keys of floating editors
+stay in the plug-in.
+
 ## Across processes
 
 In a plug-in host process the stub keeps the keys in order, at most 64 until its next idle pass, and sends each as a
@@ -73,6 +82,9 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 - `tests/editorframesx11_tests.cpp` (`the keys an editor doesn't use reach the engine on X11`): keys that the view
   doesn't select, sent by the X server's keyboard, with their characters, modifiers and repeats, which window has the
   focus, the releases when another window gets it, and that a view that selects keys keeps them.
+- `tests/au_adapter_tests.mm` (`the keys an editor doesn't use reach the engine on macOS`): keys to a view that uses
+  one of them, plain and with Command, with repeats, releases, modifiers, and the release when another window gets the
+  keys.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
@@ -84,7 +96,3 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   and control characters following the physical key.
 - `tests/inserts_ui_tests.cpp` (`key commands run for the keys a plugin editor didn't handle`): a hosted editor's Space
   key starts and stops playback through the engine's key commands.
-
-## Not yet
-
-- Finding the keys on macOS, where a key that travels the responder chain up to the frame is unused.

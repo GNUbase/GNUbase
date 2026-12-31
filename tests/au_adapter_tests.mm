@@ -8,6 +8,8 @@
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "pluginhost/au/auformat.h"
+#include "pluginhost/au/aulayout.h"
+#include "pluginhost/editorframes.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +19,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -26,6 +31,32 @@
 #include <vector>
 
 #import <AppKit/AppKit.h>
+
+// An editor's view: it uses the letter X, plain and with Command, and no other key.
+@interface GnubaseTestKeyView : NSView
+@property(nonatomic) int used;
+@end
+
+@implementation GnubaseTestKeyView
+- (BOOL)acceptsFirstResponder
+{
+	return YES;
+}
+- (void)keyDown:(NSEvent*)event
+{
+	if (event.keyCode == 7)
+		++self.used;
+	else
+		[super keyDown:event];
+}
+- (BOOL)performKeyEquivalent:(NSEvent*)event
+{
+	if (event.keyCode != 7)
+		return NO;
+	++self.used;
+	return YES;
+}
+@end
 
 // CMake passes these; the fallbacks only serve tools that compile this file on its own.
 #ifndef GNUBASE_TEST_PLUGINS_DIR
@@ -42,6 +73,7 @@ namespace
 {
 	constexpr uint32_t g_frames = 256;
 	constexpr double g_rate = 48000.0;
+	constexpr uint32_t g_bypass = 0x62797073; // the bypass parameter's id
 	constexpr const char* g_systemUnits = "/System/Library/Components/CoreAudio.component";
 
 	std::string component(const std::string& name)
@@ -54,7 +86,9 @@ namespace
 							public plugin::HostParams,
 							public plugin::HostLatency,
 							public plugin::HostTail,
-							public plugin::HostGui
+							public plugin::HostGui,
+							public plugin::HostAudioPorts,
+							public plugin::HostTrackInfo
 	{
 	public:
 		void requestRestart() override { ++restarts; }
@@ -62,8 +96,8 @@ namespace
 		void requestCallback() override { ++callbacks; }
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostGui>(
-				this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostGui,
+				plugin::HostAudioPorts, plugin::HostTrackInfo>(this, id);
 		}
 		void rescanParams(uint32_t what) override { rescans |= what; }
 		void requestParamFlush() override { ++flushes; }
@@ -78,12 +112,20 @@ namespace
 		bool guiRequestHide() override { return false; }
 		void guiClosed(bool /*destroyed*/) override {}
 		void guiKeyUnhandled(const plugin::KeyEvent& /*key*/) override {}
+		void rescanAudioPorts() override { ++portRescans; }
+		bool trackInfo(plugin::TrackInfo& info) const override
+		{
+			info = track;
+			return true;
+		}
 
 		std::atomic<int> restarts{0};
 		std::atomic<int> callbacks{0};
 		int flushes = 0;
 		int latencyChanges = 0;
 		int tailChanges = 0;
+		int portRescans = 0;
+		plugin::TrackInfo track{"Track 3", 0, 2, false};
 		uint32_t rescans = 0;
 		std::vector<std::pair<uint32_t, uint32_t>> resizes;
 	};
@@ -302,7 +344,7 @@ TEST_CASE("an Audio Unit's parameters have the unit's names, ranges and texts", 
 {
 	Fixture gain(component("gain"));
 	const auto& params = ext<plugin::Params>(*gain.plugin);
-	REQUIRE(params.paramCount() == 1);
+	REQUIRE(params.paramCount() == 2); // and the bypass
 	plugin::ParamInfo info;
 	REQUIRE(params.paramInfo(0, info));
 	CHECK(info.id == 1);
@@ -582,6 +624,257 @@ TEST_CASE("an Audio Unit's Cocoa view edits parameters, hears of automation and 
 	}
 }
 
+TEST_CASE("an Audio Unit's bypass property is a parameter, which its state has too", "[integration][au]")
+{
+	@autoreleasepool
+	{
+		Fixture gain(component("gain"));
+		plugin::ParamInfo info;
+		REQUIRE(ext<plugin::Params>(*gain.plugin).paramInfo(1, info));
+		CHECK(info.id == g_bypass);
+		CHECK(info.name == "Bypass");
+		CHECK(info.flags == (plugin::ParamInfo::Bypass | plugin::ParamInfo::Stepped));
+		CHECK(info.stepCount == 1);
+		CHECK(valueOf(*gain.plugin, g_bypass) == 0.0);
+
+		gain.start();
+		std::fill(gain.inputs[0][0].begin(), gain.inputs[0][0].end(), 0.5F);
+		gain.process({param(1, -20.0), param(g_bypass, 1.0)});
+		CHECK(gain.outputs[0][0][0] < 0.1F); // the property waits for the main thread
+		CHECK(gain.host.callbacks == 1);
+		CHECK(valueOf(*gain.plugin, g_bypass) == 1.0);
+		gain.plugin->onMainThread();
+		gain.process();
+		CHECK(gain.outputs[0][0][0] == 0.5F);
+
+		auto& state = ext<plugin::State>(*gain.plugin);
+		std::vector<uint8_t> bypassed;
+		std::vector<uint8_t> preset;
+		REQUIRE(state.saveState(bypassed, plugin::StateContext::Project));
+		REQUIRE(state.saveState(preset, plugin::StateContext::Preset));
+		CHECK(std::string(preset.begin(), preset.end()).find("gnubase-bypass") == std::string::npos);
+		CHECK(state.loadState(preset.data(), preset.size(), plugin::StateContext::Preset));
+		CHECK(valueOf(*gain.plugin, g_bypass) == 1.0);
+		CHECK(state.loadState(preset.data(), preset.size(), plugin::StateContext::Project));
+		CHECK(valueOf(*gain.plugin, g_bypass) == 0.0);
+		gain.process();
+		CHECK(gain.outputs[0][0][0] < 0.1F);
+
+		// The unit's own change comes back, GNUbase's before it don't.
+		auto& gui = ext<plugin::Gui>(*gain.plugin);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		NSView* const frame = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+		REQUIRE(gui.guiSetParent(
+			{plugin::WindowApi::Cocoa, static_cast<uint64_t>(reinterpret_cast<uintptr_t>((__bridge void*)frame)), {}}));
+		[frame.subviews[0] otherMouseDown:[[NSEvent alloc] init]];
+		CHECK(runUntil([&] { return gain.host.flushes > 0; }));
+		gain.process();
+		REQUIRE(gain.out.size() == 1);
+		CHECK(gain.out[0].type == plugin::EventType::ParamValue);
+		CHECK(gain.out[0].param == g_bypass);
+		CHECK(gain.out[0].value == 1.0);
+		CHECK(gain.outputs[0][0][0] == 0.5F);
+		gain.stop();
+
+		// An offline render has it from the event on, whenever the main thread gets to run.
+		Fixture other(component("gain"));
+		REQUIRE(ext<plugin::State>(*other.plugin)
+					.loadState(bypassed.data(), bypassed.size(), plugin::StateContext::Project));
+		CHECK(valueOf(*other.plugin, g_bypass) == 1.0);
+		other.realtime = false;
+		other.start(plugin::ProcessMode::Offline);
+		std::fill(other.inputs[0][0].begin(), other.inputs[0][0].end(), 0.5F);
+		other.process();
+		CHECK(other.outputs[0][0][0] == 0.5F);
+		other.process({param(g_bypass, 0.0)});
+		CHECK(other.outputs[0][0][0] < 0.1F);
+		other.stop();
+	}
+}
+
+TEST_CASE("an Audio Unit's preset files are presets, with their subfolders as categories", "[integration][au]")
+{
+	// The user's home folder, for this process.
+	struct Home
+	{
+		Home() { setenv("HOME", folder.path().c_str(), 1); }
+		~Home() { setenv("HOME", before.c_str(), 1); }
+		Home(const Home&) = delete;
+		Home& operator=(const Home&) = delete;
+		Home(Home&&) = delete;
+		Home& operator=(Home&&) = delete;
+		test::TempDir folder;
+		std::string before = std::getenv("HOME") != nullptr ? std::getenv("HOME") : "";
+	};
+	const Home home;
+	const std::filesystem::path folder = home.folder.path() / "Library/Audio/Presets/GNUbase/GNUbase Test Synth";
+	std::filesystem::create_directories(folder / "Pads");
+	const auto save = [](plugin::Plugin& plugin, const std::filesystem::path& file)
+	{
+		std::vector<uint8_t> state;
+		REQUIRE(ext<plugin::State>(plugin).saveState(state, plugin::StateContext::Preset));
+		std::ofstream(file, std::ios::binary)
+			.write(reinterpret_cast<const char*>(state.data()), static_cast<std::streamsize>(state.size()));
+	};
+	Fixture synth(component("synth"));
+	auto& presets = ext<plugin::Presets>(*synth.plugin);
+	REQUIRE(presets.loadPreset(presets.presets().at(1))); // Soft
+	save(*synth.plugin, folder / "Mine.aupreset");
+	REQUIRE(presets.loadPreset(presets.presets().at(0)));
+	save(*synth.plugin, folder / "Pads" / "Warm.aupreset");
+	Fixture gain(component("gain"));
+	save(*gain.plugin, folder / "Pads" / "Wrong.aupreset");
+	std::ofstream(folder / "Notes.txt") << "no preset";
+
+	const std::vector<plugin::PresetInfo> list = presets.presets();
+	REQUIRE(list.size() == 5);
+	CHECK(list[2].name == "Mine");
+	CHECK(list[2].location == (folder / "Mine.aupreset").string());
+	CHECK(list[2].category.empty());
+	CHECK(list[2].flags == plugin::PresetInfo::User);
+	CHECK(list[3].name == "Warm");
+	CHECK(list[3].category == "Pads");
+	const double unsoftened = valueOf(*synth.plugin, 1);
+	synth.host.rescans = 0;
+	CHECK(presets.loadPreset(list[2]));
+	CHECK(valueOf(*synth.plugin, 1) == -24.0);
+	CHECK((synth.host.rescans & plugin::HostParams::Values) != 0);
+	CHECK(!presets.loadPreset(list[4])); // another unit's
+	CHECK(valueOf(*synth.plugin, 1) == -24.0);
+	CHECK(presets.loadPreset(list[3]));
+	CHECK(valueOf(*synth.plugin, 1) == unsoftened);
+	std::filesystem::remove(folder / "Mine.aupreset");
+	CHECK(!presets.loadPreset(list[2]));
+}
+
+TEST_CASE("an Audio Unit's layout tag gives its channels the port's order", "[unit][au]")
+{
+	using namespace pluginhost::au;
+	using Order = std::vector<uint32_t>;
+	CHECK(channelOrder(labelsOf(kAudioChannelLayoutTag_MPEG_5_1_C), 0x3F) == Order{0, 2, 1, 4, 5, 3});
+	CHECK(channelOrder(labelsOf(kAudioChannelLayoutTag_MPEG_5_1_A), 0x60F) == Order{0, 1, 2, 3, 4, 5}); // side speakers
+	// The unit's surround speakers are the side ones where it has rear ones too.
+	CHECK(channelOrder(labelsOf(kAudioChannelLayoutTag_MPEG_7_1_C), 0x63F) == Order{0, 1, 2, 3, 6, 7, 4, 5});
+	CHECK(channelOrder(labelsOf(kAudioChannelLayoutTag_MPEG_5_0_A), 0x3F).empty());
+	CHECK(channelOrder(labelsOf(kAudioChannelLayoutTag_MPEG_5_1_A), 0x37).empty());
+	CHECK(labelsOf(kAudioChannelLayoutTag_UseChannelDescriptions).empty());
+}
+
+TEST_CASE("an Audio Unit's main ports become mono and surround, all of them or none", "[integration][au]")
+{
+	Fixture gain(component("gain"));
+	auto& ports = ext<plugin::ConfigurableAudioPorts>(*gain.plugin);
+	const auto main = [&gain](bool input)
+	{
+		plugin::AudioPortInfo info;
+		REQUIRE(ext<plugin::AudioPorts>(*gain.plugin).audioPortInfo(input, 0, info));
+		return info;
+	};
+	const auto request = [&ports](uint32_t channels, plugin::ChannelLayout layout, uint64_t speakers = 0)
+	{ return ports.applyAudioPortRequests({{true, 0, channels, layout, speakers}, {false, 0, channels, layout, speakers}}); };
+	// Every channel has its own level, and the unit silences its LFE in 5.1, which it has last.
+	const auto plays = [&gain]
+	{
+		gain.start();
+		for (size_t channel = 0; channel < gain.inputs[0].size(); ++channel)
+			std::fill(gain.inputs[0][channel].begin(), gain.inputs[0][channel].end(),
+				static_cast<float>(channel + 1) / 16.0F);
+		gain.process();
+		std::vector<float> levels;
+		for (const std::vector<float>& channel : gain.outputs[0])
+			levels.push_back(channel[0] * 16.0F);
+		gain.stop();
+		return levels;
+	};
+
+	REQUIRE(request(1, plugin::ChannelLayout::Mono));
+	CHECK(gain.host.portRescans == 1);
+	CHECK(main(true).channelCount == 1);
+	CHECK(main(false).layout == plugin::ChannelLayout::Mono);
+	CHECK(plays() == std::vector<float>{1});
+
+	REQUIRE(request(6, plugin::ChannelLayout::Surround, 0x3F));
+	CHECK(main(false).channelCount == 6);
+	CHECK(main(false).layout == plugin::ChannelLayout::Surround);
+	CHECK(main(false).speakers == 0x3F);
+	CHECK(plays() == std::vector<float>{1, 2, 3, 0, 5, 6});
+
+	REQUIRE(request(8, plugin::ChannelLayout::Surround, 0x63F)); // described channel by channel
+	CHECK(plays() == std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
+
+	// What the unit doesn't have changes nothing.
+	const int rescans = gain.host.portRescans;
+	CHECK(!request(6, plugin::ChannelLayout::Surround, 0x13F & ~0x1U)); // no such layout
+	CHECK(!request(4, plugin::ChannelLayout::Surround, 0x33));
+	CHECK(!request(6, plugin::ChannelLayout::Surround, 0x33)); // four speakers for six channels
+	CHECK(!request(2, plugin::ChannelLayout::Mono));
+	CHECK(!request(4, plugin::ChannelLayout::Ambisonic));
+	CHECK(!ports.applyAudioPortRequests({{true, 0, 1, plugin::ChannelLayout::Mono, 0}})); // mono to 7.1
+	CHECK(!ports.applyAudioPortRequests({{true, 1, 1, plugin::ChannelLayout::Mono, 0}}));
+	CHECK(gain.host.portRescans == rescans);
+	CHECK(main(true).speakers == 0x63F);
+	CHECK(plays() == std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
+
+	REQUIRE(request(2, plugin::ChannelLayout::Stereo));
+	gain.start();
+	CHECK(!request(1, plugin::ChannelLayout::Mono)); // while it is active
+	gain.stop();
+	CHECK(plays() == std::vector<float>{1, 2});
+}
+
+TEST_CASE("an Audio Unit gets the name of its track", "[integration][au]")
+{
+	@autoreleasepool
+	{
+		Fixture gain(component("gain"));
+		auto& gui = ext<plugin::Gui>(*gain.plugin);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		NSView* const frame = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)];
+		REQUIRE(gui.guiSetParent(
+			{plugin::WindowApi::Cocoa, static_cast<uint64_t>(reinterpret_cast<uintptr_t>((__bridge void*)frame)), {}}));
+		const auto name = [&] { return std::string(frame.subviews[0].accessibilityLabel.UTF8String); };
+		CHECK(name() == "Track 3");
+		gain.host.track.name = "Streicher \xC3\xBC";
+		ext<plugin::TrackInfoListener>(*gain.plugin).trackInfoChanged();
+		CHECK(name() == "Streicher \xC3\xBC");
+	}
+}
+
+TEST_CASE("an Audio Unit that takes MPE gets each note on a channel of its own", "[integration][au]")
+{
+	Fixture synth(component("synth"), 1); // it sends what it gets
+	plugin::NotePortInfo info;
+	REQUIRE(ext<plugin::NotePorts>(*synth.plugin).notePortInfo(true, 0, info));
+	CHECK(info.dialects == (plugin::NotePortInfo::Midi | plugin::NotePortInfo::MidiMpe));
+	CHECK(info.preferred == plugin::NotePortInfo::MidiMpe);
+	REQUIRE(ext<plugin::NotePorts>(*synth.plugin).notePortInfo(false, 0, info));
+	CHECK(info.dialects == plugin::NotePortInfo::Midi);
+	synth.start();
+	plugin::Event bend = note(plugin::EventType::NoteExpression, 20, 60);
+	bend.expression = plugin::expressionId(plugin::NoteExpression::Tuning);
+	bend.value = 1.0;
+	synth.process(
+		{note(plugin::EventType::NoteOn, 0, 60), note(plugin::EventType::NoteOn, 0, 64), bend});
+	std::vector<uint32_t> noteChannels;
+	std::vector<uint32_t> bent;
+	for (const plugin::Event& event : synth.out)
+	{
+		const uint32_t status = event.data[0] & 0xF0U;
+		if (status == 0x90)
+			noteChannels.push_back(event.data[0] & 0x0FU);
+		else if (status == 0xE0 && event.offset == 20)
+			bent.push_back(event.data[0] & 0x0FU);
+	}
+	REQUIRE(noteChannels.size() == 2);
+	CHECK(noteChannels[0] != 0); // the zone's manager channel
+	CHECK(noteChannels[1] != 0);
+	CHECK(noteChannels[0] != noteChannels[1]);
+	CHECK(bent == std::vector<uint32_t>{noteChannels[0]});
+	REQUIRE(!synth.out.empty());
+	CHECK((synth.out[0].data[0] & 0xFFU) == 0xB0); // the zone's setup comes first
+	synth.stop();
+}
+
 TEST_CASE("an Audio Unit asks the adapter for the transport", "[integration][au]")
 {
 	@autoreleasepool
@@ -670,6 +963,85 @@ TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a fra
 	gui.guiDestroy();
 	CHECK(eventually([&] { return !hasWindow(640, 400); }));
 	CHECK(remote->failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integration][au]")
+{
+	struct Listener final : plugin::remote::EditorFrameListener
+	{
+		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
+		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override {}
+		void frameClosed() override {}
+		void frameScaled(double /*scale*/) override {}
+		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
+		// Scancode, modifiers, down and repeat of the keys since the last call.
+		std::vector<std::array<uint32_t, 4>> heard()
+		{
+			std::vector<std::array<uint32_t, 4>> list;
+			for (const plugin::KeyEvent& key : std::exchange(keys, {}))
+				list.push_back({key.scancode, key.modifiers, key.down ? 1U : 0U, key.repeat ? 1U : 0U});
+			return list;
+		}
+		std::vector<plugin::KeyEvent> keys;
+	};
+	using Keys = std::vector<std::array<uint32_t, 4>>;
+	@autoreleasepool
+	{
+		const pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
+		REQUIRE(frame);
+		NSView* const content = (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame->window().handle));
+		NSWindow* const window = content.window;
+		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:content.bounds];
+		[content addSubview:view];
+		REQUIRE([window makeFirstResponder:view]);
+		const auto key = [window](NSEventType type, unsigned short code, NSEventModifierFlags flags = 0, bool repeat = false)
+		{
+			return [NSEvent keyEventWithType:type
+									location:NSZeroPoint
+							   modifierFlags:flags
+								   timestamp:0
+								windowNumber:window.windowNumber
+									 context:nil
+								  characters:@" "
+				 charactersIgnoringModifiers:@" "
+								   isARepeat:repeat
+									 keyCode:code];
+		};
+		constexpr unsigned short space = 49;
+		[window sendEvent:key(NSEventTypeKeyDown, space)];
+		[window sendEvent:key(NSEventTypeKeyDown, space, 0, true)];
+		REQUIRE(listener.keys.size() == 2);
+		CHECK(listener.keys[0].character == ' ');
+		CHECK(listener.heard() == Keys{{44, 0, 1, 0}, {44, 0, 1, 1}});
+		[window sendEvent:key(NSEventTypeKeyUp, space)];
+		[window sendEvent:key(NSEventTypeKeyUp, space)]; // whose press went elsewhere
+		CHECK(listener.heard() == Keys{{44, 0, 0, 0}});
+
+		// The view's own key, and one with modifiers, which has no character of AppKit's own.
+		[window sendEvent:key(NSEventTypeKeyDown, 7)];
+		CHECK(view.used == 1);
+		CHECK(listener.heard().empty());
+		[window sendEvent:key(NSEventTypeKeyDown, 122, NSEventModifierFlagShift | NSEventModifierFlagOption)]; // F1
+		REQUIRE(listener.keys.size() == 1);
+		CHECK(listener.keys[0].character == 0);
+		CHECK(listener.heard() == Keys{{58, plugin::KeyEvent::Shift | plugin::KeyEvent::Alt, 1, 0}});
+
+		// Another window gets the keys: the release of the one that is down.
+		[NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
+		CHECK(listener.heard() == Keys{{58, 0, 0, 0}});
+
+		// With Command, whose keys AppKit sends no release of.
+		CHECK([window performKeyEquivalent:key(NSEventTypeKeyDown, 7, NSEventModifierFlagCommand)]);
+		CHECK(view.used == 2);
+		CHECK(listener.heard().empty());
+		CHECK([window performKeyEquivalent:key(NSEventTypeKeyDown, 1, NSEventModifierFlagCommand)]); // Cmd+S
+		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 1, 0}, {22, 0, 0, 0}});
+		CHECK(![window performKeyEquivalent:key(NSEventTypeKeyDown, space)]); // keyDown: gets it
+		CHECK(listener.heard().empty());
+	}
 }
 
 TEST_CASE("the system's own Audio Units are found by a scan, process and keep their state", "[integration][slow][au]")

@@ -81,6 +81,7 @@ if(APPLE)
 	add_library(gnubase-pluginhost-au STATIC
 		au/aueditor.h au/aueditor.mm
 		au/auformat.cpp au/auformat.h
+		au/aulayout.cpp au/aulayout.h
 		au/auplugin.cpp au/auplugin.h
 		au/cfutil.h)
 	set_source_files_properties(au/aueditor.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

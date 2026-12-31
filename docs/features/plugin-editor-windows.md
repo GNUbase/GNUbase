@@ -204,4 +204,4 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 - The editor header.
 - Allow Window to be Resized, per plug-in (reference manual p. 565), for an editor that takes the scale but doesn't
   draw at it, and User Interface Scaling per editor.
-- On macOS, hiding the editors while GNUbase is minimized, and the keys an editor didn't use.
+- On macOS, hiding the editors while GNUbase is minimized.
