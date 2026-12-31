@@ -3343,6 +3343,18 @@ namespace gnubase::engine
 	// one in the project, so that an input and an output the same command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
+	// What audio from a channel reaches, and what reaches it: routingLoops(project, x, channel) and
+	// routingLoops(project, channel, x) for each object x, found with one walk each instead of one per object. A page
+	// of a channel's destinations has many of them, which one walk each answers (#194).
+	struct RoutingReach
+	{
+		// The objects whose audio the channel's reaches: routingLoops(project, x, channel) for each.
+		std::set<ObjectId> downstream;
+		// And those whose audio reaches the channel's: routingLoops(project, channel, x) for each.
+		std::set<ObjectId> upstream;
+	};
+	RoutingReach routingReach(const Project& project, ObjectId channel);
+
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
 	bool isSplitDestination(const Project& project, ObjectId channel);
 
