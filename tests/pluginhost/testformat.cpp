@@ -2,6 +2,7 @@
 #include "pluginhost/testformat.h"
 
 #include "plugin/extensions.h"
+#include "plugin/remote/stub.h"
 #include "plugins/common/testplugin.h"
 
 #include <algorithm>
@@ -28,6 +29,10 @@
 #endif
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#endif
+#ifdef __linux__
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #endif
 
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
@@ -61,6 +66,15 @@ namespace gnubase::testformat
 	namespace
 	{
 		using namespace plugin;
+
+		// The stub's audio connection, for test:flood: a plugin that scribbles over its host's memory asks nobody. An
+		// explicit instantiation may name a private member.
+		ipc::Connection& audioOf(remote::PluginStub& stub);
+		template <ipc::Connection remote::PluginStub::* Member> struct AudioAccess
+		{
+			friend ipc::Connection& audioOf(remote::PluginStub& stub) { return stub.*Member; }
+		};
+		template struct AudioAccess<&remote::PluginStub::m_audio>;
 
 		struct Entry
 		{
@@ -288,6 +302,55 @@ namespace gnubase::testformat
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 
+		// test:flood, only in this format (testformat.h).
+		constexpr uint32_t g_floodStallId = 1;
+		constexpr uint32_t g_floodId = 2;
+
+		class Flood final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Flood(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_floodStallId && value > 0.0)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id == g_floodId && value > 0.0)
+					m_host.floodAnswers();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				testplugins::ParamInfo stall;
+				stall.id = g_floodStallId;
+				stall.name = "Stall";
+				stall.maxValue = 10000.0;
+				stall.defaultValue = 0.0;
+				stall.unit = "ms";
+				testplugins::ParamInfo flood;
+				flood.id = g_floodId;
+				flood.name = "Flood";
+				flood.defaultValue = 0.0;
+				return {stall, flood};
+			}
+
+			testplugins::Host& m_host;
+		};
+
+		const testplugins::Descriptor& floodDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.flood", "GNUbase Test Flood",
+				"Writes late answers to its host's shared memory", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createFlood(testplugins::Host& host)
+		{
+			return std::make_unique<Flood>(host);
+		}
+
 		// test:touch, only in this format (testformat.h).
 		constexpr uint32_t g_touchId = 1;
 		constexpr uint32_t g_touchValueId = 2;
@@ -495,7 +558,8 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
 		// Where it makes its view: 0 in its parent, 1 in guiCreate, 2 there too, but only once.
 		constexpr uint32_t g_editorEarlyId = 11;
-		constexpr uint32_t g_editorSideId = 12; // 1 makes a window beside the editor, which it keeps top-level
+		constexpr uint32_t g_editorSideId = 12;  // 1 makes a window beside the editor, which it keeps top-level
+		constexpr uint32_t g_editorFixedId = 13; // 1 for an editor that can't be resized
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -582,7 +646,8 @@ namespace gnubase::testformat
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
 					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0),
-					param(g_editorEarlyId, "Early view", 2.0, 0.0), param(g_editorSideId, "Side window", 1.0, 0.0)};
+					param(g_editorEarlyId, "Early view", 2.0, 0.0), param(g_editorSideId, "Side window", 1.0, 0.0),
+					param(g_editorFixedId, "Fixed size", 1.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -980,6 +1045,49 @@ namespace gnubase::testformat
 			static const testplugins::Descriptor descriptor{
 				"org.gnubase.test.noremote", "GNUbase Test No Remote", "An instrument without remote controls", true};
 			return descriptor;
+		}
+
+		// test:notutf8, only in this format: an instrument whose every text has a Latin-1 byte, which is no valid
+		// UTF-8, as an old plugin's may. Its vendor, a feature and the texts that this format gives every plugin itself
+		// have one too (isLatin1).
+		class NotUtf8 final : public testplugins::TestPlugin
+		{
+		public:
+			NotUtf8() : TestPlugin({param()}) {}
+
+			std::string notePortName() const override { return "T\xF6ne"; }
+			bool valueToText(uint32_t /*id*/, double /*value*/, char* text, size_t size) const override
+			{
+				return std::snprintf(text, size, "%s", "gro\xDF") > 0;
+			}
+			std::vector<testplugins::Preset> presets() const override
+			{
+				// The second one's key isn't valid either, so no text can name it.
+				return {{"H\xF6rner", "horns", "Bl\xE4ser"}, {"Fl\xF6ten", "fl\xF6ten", "Bl\xE4ser"}};
+			}
+
+		private:
+			static testplugins::ParamInfo param()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "H\xF6he";
+				info.unit = "\xB5s";
+				info.module = "Ger\xE4t";
+				return info;
+			}
+		};
+
+		const testplugins::Descriptor& notUtf8Descriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.notutf8", "GNUbase Test Fl\xFCgel", "Has texts that aren't UTF-8", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createNotUtf8(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<NotUtf8>();
 		}
 
 		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above. Its
@@ -1480,6 +1588,7 @@ namespace gnubase::testformat
 			Entry{"stall", stallDescriptor, createStall, true, true, g_voiceCountId, g_trackChannelsId, g_valueId,
 				g_sidechainId, false, g_lowLatencyId},
 			Entry{"textstall", textStallDescriptor, createTextStall},
+			Entry{"flood", floodDescriptor, createFlood},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
 			Entry{"sidechainprobe", sideChainProbeDescriptor, createSideChainProbe, false, false, 0, 0, 0,
@@ -1520,6 +1629,7 @@ namespace gnubase::testformat
 			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, true, {false, true, false}},
 			Entry{"reportedlatency", reportedLatencyDescriptor, createReportedLatency},
+			Entry{"notutf8", notUtf8Descriptor, createNotUtf8},
 			// 0xffffffff + 2 + 1 channels: 2 for a sum of 32 bits.
 			Entry{"wrapports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0, true,
 				false, {}, true, {true, false, false}, 0.0, 0xffffffff},
@@ -1527,6 +1637,11 @@ namespace gnubase::testformat
 			Entry{"wrapactiveports", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true, {true, false, false}, 0.0, 2, 0, {0xffffffff, 2, 4}},
 		};
+
+		bool isLatin1(const Entry& entry)
+		{
+			return entry.create == createNotUtf8;
+		}
 
 		Descriptor describe(const Entry& entry)
 		{
@@ -1544,6 +1659,12 @@ namespace gnubase::testformat
 				descriptor.features = {"analyzer"};
 			else
 				descriptor.features = {"audio-effect"};
+			if (isLatin1(entry))
+			{
+				descriptor.vendor = "Kl\xE4nge";
+				descriptor.version = "1\xBD";
+				descriptor.features.emplace_back("fl\xFCgel");
+			}
 			// The gain says that it supports 64-bit float processing, which hosts ask of an instance (#117).
 			descriptor.doublePrecision = std::string_view(entry.name) == "gain";
 			return descriptor;
@@ -1649,6 +1770,105 @@ namespace gnubase::testformat
 			EventList& m_events;
 		};
 
+#ifdef __linux__
+		// An editor's X11 window, as plugins make them: over a connection to the X server of its own, whose file
+		// descriptor the host watches. It paints an orange area with a blue square in its bottom right corner, once the
+		// host says that the server asked for that. A parent makes it a view in that window; without one it is a
+		// floating editor's own, where no monitor shows it.
+		class X11View
+		{
+		public:
+			X11View(const WindowHandle& parent, const std::string& title, uint32_t width, uint32_t height,
+				HostFileDescriptors* host)
+				: m_display(XOpenDisplay(nullptr)), m_host(host), m_width(width), m_height(height)
+			{
+				if (m_display == nullptr)
+					return; // the host has no frames either then
+				XSetWindowAttributes attributes = {};
+				attributes.event_mask = ExposureMask;
+				attributes.override_redirect = True;
+				const bool floating = parent.handle == 0;
+				const int position = floating ? -32000 : 0;
+				m_window = XCreateWindow(m_display,
+					floating ? DefaultRootWindow(m_display) : static_cast<Window>(parent.handle), position, position,
+					width, height, 0, CopyFromParent, InputOutput, nullptr, CWEventMask | CWOverrideRedirect,
+					&attributes);
+				XStoreName(m_display, m_window, title.c_str());
+				if (!floating)
+					XMapWindow(m_display, m_window);
+				XFlush(m_display);
+				if (m_host != nullptr)
+					m_host->registerFileDescriptor(ConnectionNumber(m_display), FileDescriptorRead);
+			}
+			~X11View()
+			{
+				if (m_display == nullptr)
+					return;
+				if (m_host != nullptr)
+					m_host->unregisterFileDescriptor(ConnectionNumber(m_display));
+				XCloseDisplay(m_display); // and with it the window
+			}
+			X11View(const X11View&) = delete;
+			X11View& operator=(const X11View&) = delete;
+			X11View(X11View&&) = delete;
+			X11View& operator=(X11View&&) = delete;
+
+			void resize(uint32_t width, uint32_t height)
+			{
+				if (m_display == nullptr)
+					return;
+				m_width = width;
+				m_height = height;
+				XResizeWindow(m_display, m_window, width, height);
+				XFlush(m_display);
+			}
+
+			void setOwner(const WindowHandle& owner)
+			{
+				if (m_display == nullptr)
+					return;
+				XSetTransientForHint(m_display, m_window, static_cast<Window>(owner.handle));
+				XFlush(m_display);
+			}
+
+			void show(bool shown)
+			{
+				if (m_display == nullptr)
+					return;
+				if (shown)
+					XMapWindow(m_display, m_window);
+				else
+					XUnmapWindow(m_display, m_window);
+				XSync(m_display, False);
+			}
+
+			void handleEvents()
+			{
+				while (m_display != nullptr && XPending(m_display) > 0)
+				{
+					XEvent event = {};
+					XNextEvent(m_display, &event);
+					if (event.type != Expose || event.xexpose.count != 0)
+						continue;
+					GC context = DefaultGC(m_display, DefaultScreen(m_display));
+					XSetForeground(m_display, context, 0xFF8000);
+					XFillRectangle(m_display, m_window, context, 0, 0, m_width, m_height);
+					XSetForeground(m_display, context, 0x0040FF);
+					XFillRectangle(m_display, m_window, context, static_cast<int>(m_width) - 32,
+						static_cast<int>(m_height) - 32, 32, 32);
+					XFlush(m_display);
+				}
+			}
+
+		private:
+			Display* m_display = nullptr;
+			Window m_window = None;
+			HostFileDescriptors* m_host = nullptr;
+			uint32_t m_width = 0;
+			uint32_t m_height = 0;
+		};
+#endif
+
 		// A test plugin as a plugin of the plugin API.
 		// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
 		class TestPlugin final : public Plugin,
@@ -1671,6 +1891,7 @@ namespace gnubase::testformat
 								 public MenuPopup,
 								 public RemoteControls,
 								 public Gui,
+								 public FileDescriptors,
 								 public TrackInfoListener,
 								 private testplugins::Host
 		{
@@ -1789,7 +2010,7 @@ namespace gnubase::testformat
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
 					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
-					Gui, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
+					Gui, FileDescriptors, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -1814,6 +2035,8 @@ namespace gnubase::testformat
 					info.name = "Side-chain In";
 				else
 					info.name = index == 0 ? "Main In" : "Side-chain In";
+				if (isLatin1(m_entry))
+					info.name = "Ausg\xE4nge";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
 				if (!input && index > 0)
@@ -1913,6 +2136,11 @@ namespace gnubase::testformat
 			bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override
 			{
 				items.clear();
+				if (isLatin1(m_entry))
+				{
+					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "L\xF6schen", true, false});
+					return true;
+				}
 				if (param == g_noParam)
 				{
 					items.push_back(MenuItem{MenuItem::Kind::Entry, 1, "Reset Value", true, false});
@@ -1955,6 +2183,8 @@ namespace gnubase::testformat
 				RemoteControlsPage page;
 				page.section = "Main";
 				page.name = "Macros";
+				if (isLatin1(m_entry))
+					page.section = page.name = "Kn\xF6pfe";
 				page.pageId = 7;
 				page.forPreset = false;
 				if (m_entry.customRemotePage)
@@ -1976,7 +2206,17 @@ namespace gnubase::testformat
 				return {std::move(page)};
 			}
 
+			// FileDescriptors: the X11 view's connection.
+			void fileDescriptorReady(int /*fd*/, uint32_t /*flags*/) noexcept override
+			{
+#ifdef __linux__
+				if (m_x11View)
+					m_x11View->handleEvents();
+#endif
+			}
+
 			// Gui: a fake editor, so that the editor extension and the commands reach a plugin without any OS window.
+			// It has a real one on Windows, and on Linux where an X server runs.
 			bool guiIsApiSupported(WindowApi api, bool floating) const override
 			{
 				return api != WindowApi::Wayland || floating;
@@ -2018,6 +2258,10 @@ namespace gnubase::testformat
 					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
 				}
 #endif
+#ifdef __linux__
+				if (floating && api == WindowApi::X11)
+					m_x11View = makeX11View({});
+#endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
 				m_guiApi = api;
@@ -2044,6 +2288,9 @@ namespace gnubase::testformat
 					DestroyWindow(m_side);
 				m_side = nullptr;
 #endif
+#ifdef __linux__
+				m_x11View = nullptr;
+#endif
 			}
 
 			bool guiSetScale(double scale) override
@@ -2068,7 +2315,7 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			bool guiCanResize() const override { return m_guiCreated; }
+			bool guiCanResize() const override { return m_guiCreated && editorParam(g_editorFixedId) < 0.5; }
 
 			bool guiAdjustSize(uint32_t& width, uint32_t& height) const override
 			{
@@ -2087,6 +2334,10 @@ namespace gnubase::testformat
 				m_guiHeight = height;
 #ifdef _WIN32
 				noteAwareness();
+#endif
+#ifdef __linux__
+				if (m_x11View)
+					m_x11View->resize(width, height);
 #endif
 				return true;
 			}
@@ -2122,11 +2373,19 @@ namespace gnubase::testformat
 					noteAwareness();
 				}
 #endif
+#ifdef __linux__
+				if (taken && parent.api == WindowApi::X11)
+					m_x11View = makeX11View(parent);
+#endif
 				return taken;
 			}
 
 			bool guiSetTransient(const WindowHandle& owner) override
 			{
+#ifdef __linux__
+				if (m_x11View && m_guiFloating && validWindow(owner))
+					m_x11View->setOwner(owner);
+#endif
 				return m_guiCreated && m_guiFloating && validWindow(owner);
 			}
 
@@ -2146,6 +2405,10 @@ namespace gnubase::testformat
 				if (m_guiCreated && m_guiFloating && m_view != nullptr)
 					ShowWindow(m_view, SW_SHOWNOACTIVATE);
 #endif
+#ifdef __linux__
+				if (m_x11View && m_guiFloating)
+					m_x11View->show(true);
+#endif
 				return m_guiCreated;
 			}
 
@@ -2154,6 +2417,10 @@ namespace gnubase::testformat
 #ifdef _WIN32
 				if (m_guiCreated && m_guiFloating && m_view != nullptr)
 					ShowWindow(m_view, SW_HIDE);
+#endif
+#ifdef __linux__
+				if (m_x11View && m_guiFloating)
+					m_x11View->show(false);
 #endif
 				return m_guiCreated;
 			}
@@ -2186,6 +2453,8 @@ namespace gnubase::testformat
 			{
 				if (!m_instrument)
 					return {};
+				if (isLatin1(m_entry))
+					return {NoteName{"B\xE4sse", -1, -1, 36}};
 				if (const auto* patch = dynamic_cast<const Patch*>(m_core.get());
 					patch != nullptr && patch->chosen() > 0)
 				{
@@ -2311,6 +2580,8 @@ namespace gnubase::testformat
 			{
 				if (!m_instrument)
 					return {};
+				if (isLatin1(m_entry))
+					return {KeySwitch{"D\xE4mpfer", 24}};
 				if (m_brushKit)
 					return {KeySwitch{"Pizzicato", 26}};
 				return {KeySwitch{"Legato", 24}, KeySwitch{"Tremolo", 25}};
@@ -2338,7 +2609,8 @@ namespace gnubase::testformat
 					info(own, "Empty", 0.5, 0.5, 0.5), info(own, "Default below", 0.0, 1.0, -0.1),
 					info(own, "Default above", 0.0, 1.0, 1.1),
 					info(expressionId(NoteExpression::MidiPitchBend), "The engine's", 0.0, 1.0, 0.0),
-					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
+					info(own - 1, "Unassigned", 0.0, 1.0, 0.0),
+					info(own, isLatin1(m_entry) ? "Schw\xE4rze" : "Own", -2.0, 2.0, 2.0)};
 			}
 
 			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter and so in its state, for
@@ -2450,6 +2722,14 @@ namespace gnubase::testformat
 			}
 #endif
 
+#ifdef __linux__
+			std::unique_ptr<X11View> makeX11View(const WindowHandle& parent) const
+			{
+				return std::make_unique<X11View>(
+					parent, m_descriptor.name, m_guiWidth, m_guiHeight, plugin::extension<HostFileDescriptors>(m_host));
+			}
+#endif
+
 			// The value of one of test:editor's parameters; 0 for the other plugins.
 			double editorParam(uint32_t id) const
 			{
@@ -2472,6 +2752,22 @@ namespace gnubase::testformat
 			{
 				auto* menu = plugin::extension<HostContextMenu>(m_host);
 				return menu != nullptr && menu->performHostContextMenuAction(g_noParam, action);
+			}
+			void floodAnswers() override
+			{
+				auto* const stub = dynamic_cast<remote::PluginStub*>(&m_host);
+				if (stub == nullptr)
+					return; // not in a plugin host process
+				ipc::Connection& audio = audioOf(*stub);
+				const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+				while (audio.peerState() == ipc::PeerState::Attached && std::chrono::steady_clock::now() < end)
+				{
+					ipc::AudioBlock answer;
+					if (audio.beginBlock(answer))
+						audio.sendBlock(answer); // sequence number 0, before the engine's first
+					else
+						std::this_thread::yield();
+				}
 			}
 			void requestStateDirty() override
 			{
@@ -2573,6 +2869,9 @@ namespace gnubase::testformat
 			HWND m_view = nullptr;   // the editor's view, or a floating editor's top-level window
 			HWND m_side = nullptr;   // a window beside the editor, which stays top-level
 			bool m_viewMade = false; // the one that is made only once
+#endif
+#ifdef __linux__
+			std::unique_ptr<X11View> m_x11View; // the editor's view, or a floating editor's window
 #endif
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;

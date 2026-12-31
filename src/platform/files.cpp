@@ -22,7 +22,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 // shlobj.h needs windows.h first.
-#include <io.h>
 #include <shlobj.h>
 #else
 #include <fcntl.h>
@@ -59,8 +58,7 @@ namespace gnubase::files
 			return {errno, std::generic_category(), "cannot write " + file.u8string()};
 		}
 
-		// Writes the file and flushes it to the disk.
-		void writeDurably(const fs::path& file, const std::string& contents)
+		void writeFile(const fs::path& file, const std::string& contents)
 		{
 #ifdef _WIN32
 			std::FILE* opened = nullptr;
@@ -73,16 +71,7 @@ namespace gnubase::files
 			if (!out)
 				throw writeError(file);
 			if (std::fwrite(contents.data(), 1, contents.size(), out.get()) != contents.size() ||
-				std::fflush(out.get()) != 0)
-				throw writeError(file);
-#ifdef _WIN32
-			if (_commit(_fileno(out.get())) != 0)
-				throw writeError(file);
-#else
-			if (fsync(fileno(out.get())) != 0)
-				throw writeError(file);
-#endif
-			if (std::fclose(out.release()) != 0)
+				std::fclose(out.release()) != 0) // writes what is still buffered
 				throw writeError(file);
 		}
 
@@ -238,6 +227,42 @@ namespace gnubase::files
 		return settingsDirectory(currentOs(), processEnvironment, osUserFolder);
 	}
 
+	void flushToDisk(const fs::path& file)
+	{
+		rt::assertNotRealtime("files::flushToDisk");
+		// Through a handle of its own: a flush covers all of the file's data, whichever handle wrote it.
+#ifdef _WIN32
+		const HANDLE handle =
+			CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+				OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		const bool flushed = handle != INVALID_HANDLE_VALUE && FlushFileBuffers(handle) != FALSE;
+		const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+		if (handle != INVALID_HANDLE_VALUE)
+			CloseHandle(handle);
+#else
+		const int descriptor = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+#ifdef __APPLE__
+		// macOS' fsync leaves the data in the drive's cache; F_FULLFSYNC writes that out too. Some file systems,
+		// network drives among them, don't support it.
+		const bool flushed = descriptor >= 0 && (fcntl(descriptor, F_FULLFSYNC) != -1 || fsync(descriptor) == 0);
+#else
+		const bool flushed = descriptor >= 0 && fsync(descriptor) == 0;
+#endif
+		const std::error_code error(errno, std::generic_category());
+		if (descriptor >= 0)
+			close(descriptor);
+#endif
+		if (!flushed)
+			throw std::system_error(error, "cannot flush " + file.u8string() + " to the disk");
+	}
+
+	void replaceDurably(const fs::path& temporary, const fs::path& file)
+	{
+		flushToDisk(temporary);
+		fs::rename(temporary, file); // replaces the file in one step
+		syncDirectory(file.parent_path());
+	}
+
 	void writeAtomically(const fs::path& file, const std::string& contents)
 	{
 		rt::assertNotRealtime("files::writeAtomically");
@@ -257,8 +282,8 @@ namespace gnubase::files
 		temporary += std::string(".") + hex + std::string(g_temporaryExtension);
 		try
 		{
-			writeDurably(temporary, contents);
-			fs::rename(temporary, target); // replaces the file in one step
+			writeFile(temporary, contents);
+			replaceDurably(temporary, target);
 		}
 		catch (...)
 		{
@@ -266,7 +291,6 @@ namespace gnubase::files
 			fs::remove(temporary, ignored);
 			throw;
 		}
-		syncDirectory(directory);
 	}
 
 	void removeStaleTemporaries(const fs::path& file)

@@ -65,7 +65,8 @@ sudo apt-get install pkg-config ninja-build ccache \
   libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
   libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
   libdbus-1-dev libibus-1.0-dev libudev-dev libfribidi-dev libthai-dev \
-  libvulkan1 mesa-vulkan-drivers
+  libvulkan1 mesa-vulkan-drivers \
+  xvfb libxcomposite1
 ```
 
 Use the preset `linux-gcc` or `linux-clang`.

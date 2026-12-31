@@ -33,8 +33,8 @@
 		<div class="dialog-titlebar" data-i18n="files.unsavedTitle"/>
 		<div class="row" data-i18n="files.unsavedQuestion"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="discard-changes" class="primary" result="ok" data-i18n="common.discard"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.discardChanges.cancel"/>
+			<button id="discard-changes" class="primary" result="ok" data-i18n="common.discard" data-i18n-help="help.dialog.discardChanges.discard"/>
 		</div>
 	</dialog>
 </body>

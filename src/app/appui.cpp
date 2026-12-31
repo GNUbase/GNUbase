@@ -4792,8 +4792,16 @@ namespace gnubase::app
 			{
 				std::vector<ui::SystemMenuItem> items;
 				if (m_menu)
-					items = m_menu->systemItems(
-						menu, [this](std::function<void()> chosen) { m_shell.post(std::move(chosen)); });
+					items = m_menu->systemItems(menu,
+						[this](std::function<void()> chosen)
+						{
+							m_shell.post(
+								[this, chosen = std::move(chosen)]
+								{
+									if (m_shell.fileDialogs().empty()) // one may have opened while the menu was open
+										chosen();
+								});
+						});
 				// The OS's file dialogs leave its menu bar to the mouse: nothing may run on the project behind them.
 				if (!m_shell.fileDialogs().empty())
 					disable(items);

@@ -28,9 +28,9 @@ made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent a
 `plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
 one. A floating editor is a window of the plug-in's own, without a frame.
 
-The host has frames on **Windows** and **macOS** so far, and an embedded VST3 editor opens in its plug-in's frame there
-([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On Linux the CLAP adapter reports that embedded editors
-aren't supported, so only plug-ins with floating editors open one, and an embedded VST3 editor cannot show.
+The host has frames on **Windows**, **macOS** and **X11**, and an embedded VST3 editor opens in its plug-in's frame
+([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On Linux every editor is an X11 one so far, also while Kuhbeat
+itself runs on Wayland: its frame then is a window of its own on XWayland (below).
 
 ## Docked editors
 
@@ -108,6 +108,10 @@ frame's content, the plug-in's own part, in the frame's pixels.
   comes from the compositor, once that has what they painted (`DwmFlush`), so it also has what a view presents through a
   flip-model swap chain. A view that only ever draws by itself, not when Windows asks it to
   paint, through OpenGL or an older kind of swap chain, may come out blank.
+- On X11 the server keeps what the frame shows (the Composite extension, through libXcomposite, without which there are
+  no pictures), so that other windows and the screen's edges don't matter. A view paints only when its connection or
+  timer gets its turn on the main thread: the picture gives them theirs, for up to a second while it is all black or the
+  window manager hasn't shown the frame yet.
 - On macOS the view draws into the picture (`cacheDisplayInRect:toBitmapImageRep:`), with one pixel per point, also
   while the frame is hidden because another application is active. What a view draws with the GPU (Metal, OpenGL) may
   come out blank.
@@ -129,6 +133,37 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
   of its own, often for seconds. A timer in it serves the engine's requests.
 - Sizes are in points; macOS scales the views itself.
 
+## X11
+
+`editorframesx11.cpp` makes the frames on Linux. The host process loads libX11 and connects to the X server when its
+first editor opens, so host processes without editors, scans and headless runs need neither. The main loop handles the
+X server's events before it serves the engine's requests, 50 times a second; no loop of the system's own ever runs.
+
+- **In front of Kuhbeat:** each frame is transient for one of Kuhbeat's windows (`WM_TRANSIENT_FOR`), so the window
+  manager keeps it in front of that, minimizes it along with it and leaves it off the taskbar. That only needs the
+  window's id and ties nothing between the processes. The host process finds the window itself: SDL names the process
+  on each (`_NET_WM_PID`), and the window manager lists the windows and the active one on the root window
+  (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`). When another window of Kuhbeat's becomes the active one, such as the
+  mixer's, all frames follow it.
+- A **floating** editor gets the same window with `guiSetTransient` each time it is shown. It doesn't follow a change
+  while it shows.
+- While Kuhbeat runs natively on Wayland, the X server knows none of its windows. The frames are plain windows then,
+  which other windows can cover ([plugin-api.md](../plugin-api.md#editors-across-processes)).
+- A frame shows without taking the keyboard focus (`_NET_WM_USER_TIME` 0). When the window manager gives it the focus,
+  it passes it on to a plug-in's view that selects keys. Otherwise it keeps the focus, and the keys reach Kuhbeat
+  ([plugin-editor-keys.md](plugin-editor-keys.md#finding-them-on-x11)).
+- **Resizing:** X11 tells a window its size after the user has changed it, so the frame can't offer only the sizes the
+  editor takes: it goes to the nearest one after each step. An editor that can't be resized fixes the frame's size for
+  the window manager (`WM_NORMAL_HINTS`). The sizes the engine and the plug-in asked for come back as events too, and
+  aren't taken for the user's.
+- **XEmbed:** a view that uses it (`_XEMBED_INFO`) is told that it is embedded, active and focused, and is shown when it
+  wants to be. Other views show themselves in their parent.
+- **Scale:** the frame's scale is the desktop's font resolution (`Xft.dpi`) over 96, as SDL has it for Kuhbeat's
+  windows. X11 doesn't scale windows, so an editor that doesn't take a scale is small on a monitor with a high one.
+- Frames of tests and headless runs are left of and above every monitor, and out of the window manager's hands
+  (override-redirect). A headless run without `DISPLAY` goes on without frames; the app's editors don't open then.
+- An error of the X server, e.g. about a window that has just gone, is only logged, where Xlib would end the process.
+
 ## Tests
 
 - `tests/editorframes_tests.cpp` (Windows) drives the frame of the test format's editor from outside the host process:
@@ -144,6 +179,12 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
   resize by the engine, its picture and that it goes with the editor. How the frames follow the active application and
   the user's dragging has no test.
+- `tests/editorframesx11_tests.cpp` (Linux) runs an X server of its own for each test (Xvfb, without which they skip,
+  unless `GNUBASE_REQUIRE_XVFB` is 1, as in CI) and plays the window manager: a frame's size, title, view and hints,
+  the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
+  resizing and closing by the user, the engine and the plug-in, the keys the view doesn't use, the focus, XEmbed, the
+  picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, and embedded CLAP,
+  LV2 and VST3 editors. What real window managers do with the hints has no test.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
   resize request that resizes it, hiding and showing, and closing that destroys the frame.
@@ -159,7 +200,7 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on X11 and Wayland, and docked ones on macOS.
+- Frames on Wayland (xdg-foreign), and docked ones on macOS and X11.
 - The editor header.
 - Allow Window to be Resized, per plug-in (reference manual p. 565), for an editor that takes the scale but doesn't
   draw at it, and User Interface Scaling per editor.

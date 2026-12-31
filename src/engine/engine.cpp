@@ -457,7 +457,9 @@ namespace gnubase::engine
 				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
 				"they go on to where the transport plays. recording.added or recording.failed ends them, or "
 				"recording.changed without tracks if a MIDI recording recorded nothing or Re-Record threw the "
-				"recording away.",
+				"recording away. If the disk didn't keep up and input was lost, recording.inputLost follows once the "
+				"recording has ended: frames of audio input, their length in seconds, and midiEvents, the MIDI input "
+				"events of all MIDI and instrument tracks, also of those that only monitor.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
 					"type": "object", "properties": {

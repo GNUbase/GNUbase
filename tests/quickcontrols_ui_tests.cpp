@@ -337,6 +337,11 @@ TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, ren
 	choose(".quickcontrols-save-preset");
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
 	CHECK(attribute(window.app, "#quick-control-preset-name", "value").empty());
+	CHECK(attribute(window.app, "#quick-control-preset-name", "title") == "Name");
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") ==
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") ==
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.name"));
 	name("Mix");
 	REQUIRE(window.app.waitUntil([&] { return presets().size() == 1; }));
 	CHECK(presets().at(0).at("name") == "Mix");
@@ -353,10 +358,21 @@ TEST_CASE("the Quick Controls section header's Presets submenu saves, loads, ren
 	CHECK(window.find("tracks", bass).at("quickControls").at(0) == volume);
 	CHECK(window.call("history.get").at("position").get<int64_t>() == history + 1);
 
-	// Rename asks for the new name, starting with the old one (p. 244).
+	// Rename asks for the new name, starting with the old one (p. 244), and its controls describe renaming.
 	choose("menuitem[qc-rename-preset=Mix]", "rename");
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, "#quick-control-preset-name").size() == 1; }));
 	CHECK(attribute(window.app, "#quick-control-preset-name", "value") == "Mix");
+	CHECK(attribute(window.app, "#quick-control-preset-name", "title") == "Name");
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.name"));
+	CHECK(attribute(window.app, "#quick-control-preset-name", "help") !=
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.name"));
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-ok", "help") !=
+		window.app.appUi().strings().text("help.dialog.quickControlPreset.ok"));
+	CHECK(attribute(window.app, "#quick-control-preset-cancel", "help") ==
+		window.app.appUi().strings().text("help.dialog.renamePreset.cancel"));
 	name("Drums");
 	REQUIRE(window.app.waitUntil([&] { return presets().at(0).at("name") == "Drums"; }));
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, menu + "menuitem[qc-preset=Drums]").size() == 1; }));

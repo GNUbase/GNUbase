@@ -1009,6 +1009,8 @@ namespace gnubase::engine::graph
 				for (const SideChainSource& source : bus.inputs)
 					senders.push_back(source.from);
 			senders.insert(senders.end(), node.eventInputs.begin(), node.eventInputs.end());
+			if (node.chainPrevious >= 0)
+				senders.push_back(node.chainPrevious); // a chain's nodes run one after the other
 			std::sort(senders.begin(), senders.end());
 			senders.erase(std::unique(senders.begin(), senders.end()), senders.end());
 			// A live node's prefetched senders are done before the cycle starts: their links hold what they sent.
@@ -1226,45 +1228,129 @@ namespace gnubase::engine::graph
 	void CompiledGraph::compileChains(const GraphDesc& graph, size_t& channels)
 	{
 		for (Node& node : m_nodes)
-			node.firstSent = node.firstChannel;
-		m_stream = graph.stream;
-		for (const PrefetchChainDesc& desc : graph.chains)
 		{
-			const auto refuse = [](const char* why)
-			{ throw std::invalid_argument(std::string("a chain can't be processed ahead: ") + why); };
-			if (graph.stream == nullptr || desc.chain == nullptr || desc.nodes.empty())
+			node.firstSent = node.firstChannel;
+			node.ring = nullptr;
+			node.chainPrevious = -1;
+		}
+		m_stream = graph.stream;
+		const auto refuse = [](const char* why)
+		{ throw std::invalid_argument(std::string("a chain can't be processed ahead: ") + why); };
+		std::vector<int> rank(m_nodes.size(), 0);
+		for (size_t position = 0; position < m_order.size(); ++position)
+			rank[static_cast<size_t>(m_order[position])] = static_cast<int>(position);
+		for (const PrefetchChainDesc& input : graph.chains)
+		{
+			if (graph.stream == nullptr || input.chain == nullptr || input.nodes.empty())
 				refuse("it has no nodes or no stream");
+			PrefetchChainDesc desc = input;
+			for (const int node : desc.nodes)
+				if (node < 0 || node >= static_cast<int>(m_nodes.size()))
+					refuse("a node is missing");
+			std::sort(desc.nodes.begin(), desc.nodes.end(),
+				[&rank](int a, int b) { return rank[static_cast<size_t>(a)] < rank[static_cast<size_t>(b)]; });
+			const int chainIndex = static_cast<int>(m_chains.size());
 			for (size_t n = 0; n < desc.nodes.size(); ++n)
 			{
-				if (desc.nodes[n] < 0 || desc.nodes[n] >= static_cast<int>(m_nodes.size()))
-					refuse("a node is missing");
 				Node& node = m_nodes[static_cast<size_t>(desc.nodes[n])];
-				node.chain = static_cast<int>(m_chains.size());
-				// The audio that others play into the first node, an input that isn't monitored, stays out ahead.
-				const std::vector<int>& inputs = node.audioInputs;
-				// A clip player plays into its strip's side-chain input.
-				const auto follows = [&](int before)
-				{
-					return std::count(inputs.begin(), inputs.end(), before) == 1 ||
-						std::any_of(node.sideChains.begin(), node.sideChains.end(),
-							[before](const SideChainBus& bus)
-							{
-								return std::any_of(bus.inputs.begin(), bus.inputs.end(),
-									[before](const SideChainSource& input) { return input.from == before; });
-							});
-				};
-				if (n > 0 && !follows(desc.nodes[n - 1]))
-					refuse("its nodes don't follow each other");
-				if (desc.ahead &&
-					((n > 0 && inputs.size() != 1) || !node.eventInputs.empty() || !node.sideChains.empty()))
-					refuse("another node plays into it");
+				if (node.chain >= 0)
+					refuse("a node plays in two chains");
+				node.chain = chainIndex;
+				node.chainPrevious = n > 0 ? desc.nodes[n - 1] : -1;
 			}
-			Node& last = m_nodes[static_cast<size_t>(desc.nodes.back())];
-			if (last.outputChannels != desc.chain->channels)
-				refuse("it has other channels");
-			last.firstSent = channels;
-			channels += static_cast<size_t>(last.outputChannels);
-			m_chains.emplace_back().desc = desc;
+			if (desc.outputs.empty())
+			{
+				const int last = desc.nodes.back();
+				const Node& node = m_nodes[static_cast<size_t>(last)];
+				if (node.outputChannels != desc.chain->main.channels)
+					refuse("it has other channels");
+				desc.outputs.push_back({last, std::shared_ptr<PrefetchRing>(desc.chain, &desc.chain->main)});
+			}
+			Chain chain;
+			chain.ringCapacity = UINT32_MAX;
+			for (const PrefetchOutput& output : desc.outputs)
+			{
+				if (output.node < 0 || output.node >= static_cast<int>(m_nodes.size()) || output.ring == nullptr)
+					refuse("an output is missing");
+				Node& node = m_nodes[static_cast<size_t>(output.node)];
+				if (node.chain != chainIndex)
+					refuse("an output is not in the chain");
+				if (node.ring != nullptr)
+					refuse("a node has two output rings");
+				if (node.outputChannels != output.ring->channels || output.ring->capacity == 0)
+					refuse("it has other channels");
+				node.ring = output.ring.get();
+				node.firstSent = channels;
+				channels += static_cast<size_t>(std::max(0, node.outputChannels));
+				chain.outputs.push_back({output.node, output.ring.get()});
+				chain.ringCapacity = std::min(chain.ringCapacity, output.ring->capacity);
+			}
+			chain.desc = std::move(desc);
+			m_chains.push_back(std::move(chain));
+		}
+		// What runs ahead must read only its own nodes and the rings of chains that run ahead too, and take no events
+		// from or leave none for nodes outside it.
+		const auto chainOf = [this](int node)
+		{
+			return node >= 0 && node < static_cast<int>(m_nodes.size()) ? m_nodes[static_cast<size_t>(node)].chain : -1;
+		};
+		for (const Chain& chain : m_chains)
+		{
+			if (!chain.desc.ahead)
+				continue;
+			for (const int index : chain.desc.nodes)
+			{
+				const Node& node = m_nodes[static_cast<size_t>(index)];
+				if (!node.sideChains.empty())
+					refuse("a side-chain input plays into it");
+				for (size_t input = 0; input < node.audioInputs.size(); ++input)
+				{
+					const int from = node.audioInputs[input];
+					const int fromChain = chainOf(from);
+					if (fromChain == node.chain || node.audioInputsLive[input] != 0)
+						continue;
+					if (fromChain < 0)
+						refuse("live input plays into it");
+					if (!m_chains[static_cast<size_t>(fromChain)].desc.ahead)
+						refuse("its input runs in the device's block");
+					if (m_nodes[static_cast<size_t>(from)].ring == nullptr)
+						refuse("an input has no ring");
+				}
+			}
+		}
+		for (const Connection& connection : graph.events)
+		{
+			const int fromChain = chainOf(connection.from);
+			const int toChain = chainOf(connection.to);
+			if (fromChain == toChain)
+				continue;
+			if (fromChain >= 0 && m_chains[static_cast<size_t>(fromChain)].desc.ahead)
+				refuse("events leave it");
+			if (toChain >= 0 && m_chains[static_cast<size_t>(toChain)].desc.ahead)
+				refuse("events come into it");
+		}
+		for (size_t c = 0; c < m_chains.size(); ++c)
+		{
+			Chain& chain = m_chains[c];
+			std::set<int> upstream;
+			int scratchChannels = 0;
+			for (const int index : chain.desc.nodes)
+			{
+				const Node& node = m_nodes[static_cast<size_t>(index)];
+				for (const int from : node.audioInputs)
+				{
+					const int fromChain = chainOf(from);
+					if (fromChain >= 0 && fromChain != static_cast<int>(c))
+					{
+						upstream.insert(fromChain);
+						scratchChannels = std::max(scratchChannels, m_nodes[static_cast<size_t>(from)].outputChannels);
+					}
+				}
+			}
+			chain.upstream.assign(upstream.begin(), upstream.end());
+			chain.scratchChannels = scratchChannels;
+			if (scratchChannels > 0)
+				chain.scratch.assign(static_cast<size_t>(scratchChannels) * m_maxFrames, 0.0f);
 		}
 	}
 
@@ -1677,16 +1763,72 @@ namespace gnubase::engine::graph
 
 	void CompiledGraph::processNode(size_t i, uint32_t frames, const TransportBlock& transport) const noexcept
 	{
-		if (m_nodes[i].chain < 0)
+		const Node& node = m_nodes[i];
+		if (node.chain < 0)
 		{
 			runNode(i, frames, transport);
 			return;
 		}
-		Chain& chain = m_chains[static_cast<size_t>(m_nodes[i].chain)];
+		Chain& chain = m_chains[static_cast<size_t>(node.chain)];
 		if (static_cast<int>(i) == chain.desc.nodes.front())
 			beginChain(chain, frames, transport);
+		if (node.ring != nullptr)
+		{
+			PrefetchRing& ring = *node.ring;
+			float* const* out = m_channels.data() + node.firstSent;
+			if (chain.silent)
+			{
+				for (int c = 0; c < ring.channels; ++c)
+					std::memset(out[c], 0, frames * sizeof(float));
+			}
+			else if (chain.frames == 0)
+			{
+				for (int c = 0; c < ring.channels; ++c)
+				{
+					const float* in = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+					const auto from = static_cast<uint32_t>(chain.next % ring.capacity);
+					const uint32_t first = std::min(frames, ring.capacity - from);
+					std::memcpy(out[c], in + from, first * sizeof(float));
+					std::memcpy(out[c] + first, in, (frames - first) * sizeof(float));
+				}
+			}
+			else if (chain.ahead > 0)
+			{
+				for (int c = 0; c < ring.channels; ++c)
+				{
+					const float* in = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+					for (uint32_t f = 0; f < chain.ahead; ++f)
+						out[c][f] = in[(chain.next + f) % ring.capacity];
+				}
+			}
+		}
 		if (chain.frames > 0)
 			runNode(i, chain.frames, chain.transport);
+		if (node.ring != nullptr && !chain.silent && chain.frames > 0)
+		{
+			PrefetchRing& ring = *node.ring;
+			float* const* out = m_channels.data() + node.firstSent;
+			const float* const* in = m_channels.data() + node.firstChannel;
+			if (chain.restarts)
+			{
+				for (int c = 0; c < ring.channels; ++c)
+				{
+					std::memcpy(out[c], in[c], chain.frames * sizeof(float));
+					const float* old = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+					for (uint32_t f = 0; f < chain.fade; ++f)
+					{
+						const float previous = old[(chain.next + f) % ring.capacity];
+						out[c][f] = previous +
+							((in[c][f] - previous) * (static_cast<float>(f + 1) / static_cast<float>(chain.fade + 1)));
+					}
+				}
+			}
+			else
+			{
+				for (int c = 0; c < ring.channels; ++c)
+					std::memcpy(out[c] + chain.ahead, in[c], chain.frames * sizeof(float));
+			}
+		}
 		if (static_cast<int>(i) == chain.desc.nodes.back())
 			endChain(chain, frames);
 	}
@@ -1696,6 +1838,10 @@ namespace gnubase::engine::graph
 		PrefetchChain& link = *chain.desc.chain;
 		const uint64_t next = m_stream->next();
 		const uint64_t epoch = m_stream->epoch();
+		chain.next = next;
+		chain.head = 0;
+		chain.ahead = 0;
+		chain.fade = 0;
 		chain.frames = 0;
 		chain.claimed = false;
 		chain.restarts = false;
@@ -1730,11 +1876,15 @@ namespace gnubase::engine::graph
 		}
 		chain.claimed = true;
 		const uint64_t head = link.head.load(std::memory_order_relaxed);
+		chain.head = head;
 		if (link.epoch.load(std::memory_order_relaxed) != epoch || head < next)
 		{
 			chain.restarts = true;
 			chain.frames = frames;
 			chain.transport = transport;
+			const uint64_t ahead = head > next ? head - next : 0;
+			const auto longest = static_cast<uint64_t>(m_sampleRate * g_restartFade);
+			chain.fade = static_cast<uint32_t>(std::min({ahead, uint64_t{frames}, longest}));
 			if (std::exchange(chain.resetOnRestart, false))
 				for (const int node : chain.desc.nodes)
 					if (Processor* const processor = m_nodes[static_cast<size_t>(node)].processor)
@@ -1745,6 +1895,7 @@ namespace gnubase::engine::graph
 		if (head >= next + frames)
 			return; // it was done meanwhile
 		const auto ahead = static_cast<uint32_t>(head - next);
+		chain.ahead = ahead;
 		chain.frames = frames - ahead;
 		chain.transport = ahead > 0 ? m_stream->partOf(transport, ahead, chain.segments) : transport;
 	}
@@ -1752,8 +1903,6 @@ namespace gnubase::engine::graph
 	void CompiledGraph::endChain(Chain& chain, uint32_t frames) const noexcept
 	{
 		PrefetchChain& link = *chain.desc.chain;
-		const Node& last = m_nodes[static_cast<size_t>(chain.desc.nodes.back())];
-		float* const* out = m_channels.data() + last.firstSent;
 		EventBuffer* const played = chain.desc.played.get();
 		if (played != nullptr)
 			played->clear();
@@ -1768,30 +1917,10 @@ namespace gnubase::engine::graph
 				direct->delay(frames - chain.frames);
 		}
 		if (chain.silent)
-		{
-			for (int c = 0; c < link.channels; ++c)
-				std::memset(out[c], 0, frames * sizeof(float));
 			return;
-		}
-		const uint64_t next = m_stream->next();
 		if (chain.restarts)
 		{
 			// Playback stopped or went elsewhere: what ran ahead fades out into what plays now.
-			const uint64_t head = link.head.load(std::memory_order_relaxed);
-			const auto longest = static_cast<uint64_t>(m_sampleRate * g_restartFade);
-			const auto fade =
-				static_cast<uint32_t>(std::min({head > next ? head - next : 0, uint64_t{frames}, longest}));
-			for (int c = 0; c < link.channels; ++c)
-			{
-				const float* in = m_channels[last.firstChannel + static_cast<size_t>(c)];
-				const float* ring = link.samples.data() + (static_cast<size_t>(c) * link.capacity);
-				std::memcpy(out[c], in, frames * sizeof(float));
-				for (uint32_t i = 0; i < fade; ++i)
-				{
-					const float old = ring[(next + i) % link.capacity];
-					out[c][i] = old + ((in[i] - old) * (static_cast<float>(i + 1) / static_cast<float>(fade + 1)));
-				}
-			}
 			if (played != nullptr && chain.desc.made != nullptr)
 				for (const ProcessEvent& event : *chain.desc.made)
 					played->add(event);
@@ -1800,23 +1929,39 @@ namespace gnubase::engine::graph
 					instrumentPlayed->add(event);
 			link.eventsTail.store(link.eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
 			link.position.store(positionAfter(chain.transport), std::memory_order_release);
-			link.head.store(next + frames, std::memory_order_release);
+			link.head.store(chain.next + frames, std::memory_order_release);
 			link.epoch.store(m_stream->epoch(), std::memory_order_release);
 			link.claimed.store(false, std::memory_order_release);
 			return;
 		}
 		if (chain.frames > 0)
-			push(chain, chain.frames, chain.transport);
+		{
+			// after a stop or a locate, a thread may still be reading the rings along the old timeline: the new
+			// frames are thrown away with it, and no thread starts work until the new timeline is there
+			if (m_stream->timelineEpoch() == m_stream->epoch())
+			{
+				for (const ChainOutput& output : chain.outputs)
+				{
+					const Node& node = m_nodes[static_cast<size_t>(output.node)];
+					PrefetchRing& ring = *output.ring;
+					const auto from = static_cast<uint32_t>(chain.head % ring.capacity);
+					const uint32_t first = std::min(chain.frames, ring.capacity - from);
+					for (int c = 0; c < ring.channels; ++c)
+					{
+						const float* in = m_channels[node.firstChannel + static_cast<size_t>(c)];
+						float* out = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+						std::memcpy(out + from, in, first * sizeof(float));
+						std::memcpy(out, in + first, (chain.frames - first) * sizeof(float));
+					}
+				}
+			}
+			pushEvents(chain, chain.head);
+			link.position.store(positionAfter(chain.transport), std::memory_order_release);
+			link.head.store(chain.head + chain.frames, std::memory_order_release);
+		}
 		if (chain.claimed)
 			link.claimed.store(false, std::memory_order_release);
-		const auto from = static_cast<uint32_t>(next % link.capacity);
-		const uint32_t first = std::min(frames, link.capacity - from);
-		for (int c = 0; c < link.channels; ++c)
-		{
-			const float* ring = link.samples.data() + (static_cast<size_t>(c) * link.capacity);
-			std::memcpy(out[c], ring + from, first * sizeof(float));
-			std::memcpy(out[c] + first, ring, (frames - first) * sizeof(float));
-		}
+		const uint64_t next = chain.next;
 		uint64_t read = link.eventsTail.load(std::memory_order_relaxed);
 		const uint64_t written = link.eventsHead.load(std::memory_order_acquire);
 		for (; read < written; ++read)
@@ -1839,20 +1984,9 @@ namespace gnubase::engine::graph
 		link.eventsTail.store(read, std::memory_order_release);
 	}
 
-	void CompiledGraph::push(const Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept
+	void CompiledGraph::pushEvents(const Chain& chain, uint64_t head) noexcept
 	{
 		PrefetchChain& link = *chain.desc.chain;
-		const Node& last = m_nodes[static_cast<size_t>(chain.desc.nodes.back())];
-		const uint64_t head = link.head.load(std::memory_order_relaxed);
-		const auto from = static_cast<uint32_t>(head % link.capacity);
-		const uint32_t first = std::min(frames, link.capacity - from);
-		for (int c = 0; c < link.channels; ++c)
-		{
-			const float* in = m_channels[last.firstChannel + static_cast<size_t>(c)];
-			float* ring = link.samples.data() + (static_cast<size_t>(c) * link.capacity);
-			std::memcpy(ring + from, in, first * sizeof(float));
-			std::memcpy(ring, in + first, (frames - first) * sizeof(float));
-		}
 		// The ring has room for a block's events: prefetchChain waits for it, and a block that plays now has taken
 		// out what came before.
 		const auto addEvents = [&link, head](const EventBuffer* const made, bool instrument)
@@ -1868,8 +2002,6 @@ namespace gnubase::engine::graph
 		};
 		addEvents(chain.desc.made.get(), false);
 		addEvents(chain.desc.instrumentMade.get(), true);
-		link.position.store(positionAfter(transport), std::memory_order_release);
-		link.head.store(head + frames, std::memory_order_release);
 	}
 
 	uint64_t CompiledGraph::prefetchHead() const noexcept
@@ -1892,11 +2024,19 @@ namespace gnubase::engine::graph
 			const uint64_t epoch = m_stream->epoch();
 			if (!chain.desc.ahead || link.epoch.load(std::memory_order_acquire) != epoch ||
 				m_stream->timelineEpoch() != epoch || head < next ||
-				head + frames > std::min(next + std::min(m_stream->lead(), link.capacity), m_stream->limit()) ||
+				head + frames > std::min(next + std::min(m_stream->lead(), chain.ringCapacity), m_stream->limit()) ||
 				link.eventsHead.load(std::memory_order_acquire) - link.eventsTail.load(std::memory_order_acquire) +
 						g_maxEventsPerBlock >
 					link.events.size())
 				return false;
+			for (const int upstream : chain.upstream)
+			{
+				const Chain& upper = m_chains[static_cast<size_t>(upstream)];
+				const PrefetchChain& upperLink = *upper.desc.chain;
+				if (!upper.desc.ahead || upperLink.epoch.load(std::memory_order_acquire) != epoch ||
+					upperLink.head.load(std::memory_order_acquire) < head + frames)
+					return false;
+			}
 			const Processor* const source = m_nodes[static_cast<size_t>(chain.desc.nodes.front())].processor;
 			TransportSegment segment;
 			return source == nullptr || source->readyAhead(m_stream->transportAt(head, frames, segment));
@@ -1924,12 +2064,28 @@ namespace gnubase::engine::graph
 			const bool still = waits(*furthest); // the device's block may have taken it meanwhile
 			if (still)
 			{
+				const uint64_t head = link.head.load(std::memory_order_relaxed);
 				TransportSegment segment;
-				const TransportBlock transport =
-					m_stream->transportAt(link.head.load(std::memory_order_relaxed), frames, segment);
+				const TransportBlock transport = m_stream->transportAt(head, frames, segment);
 				for (const int node : furthest->desc.nodes)
-					runNode(static_cast<size_t>(node), frames, transport, node != furthest->desc.nodes.front());
-				push(*furthest, frames, transport);
+					runNode(static_cast<size_t>(node), frames, transport, true, head);
+				for (const ChainOutput& output : furthest->outputs)
+				{
+					const Node& node = m_nodes[static_cast<size_t>(output.node)];
+					PrefetchRing& ring = *output.ring;
+					const auto from = static_cast<uint32_t>(head % ring.capacity);
+					const uint32_t first = std::min(frames, ring.capacity - from);
+					for (int c = 0; c < ring.channels; ++c)
+					{
+						const float* in = m_channels[node.firstChannel + static_cast<size_t>(c)];
+						float* out = ring.samples.data() + (static_cast<size_t>(c) * ring.capacity);
+						std::memcpy(out + from, in, first * sizeof(float));
+						std::memcpy(out, in + first, (frames - first) * sizeof(float));
+					}
+				}
+				pushEvents(*furthest, head);
+				link.position.store(positionAfter(transport), std::memory_order_release);
+				link.head.store(head + frames, std::memory_order_release);
 			}
 			link.claimed.store(false, std::memory_order_release);
 			if (still)
@@ -1939,25 +2095,62 @@ namespace gnubase::engine::graph
 	}
 
 	void CompiledGraph::runNode(
-		size_t i, uint32_t frames, const TransportBlock& transport, bool withInputs) const noexcept
+		size_t i, uint32_t frames, const TransportBlock& transport, bool ahead, uint64_t frame) const noexcept
 	{
 		const Node& node = m_nodes[i];
 		float* const* audio = m_channels.data() + node.firstChannel;
 		if (!node.deviceInput && (node.kind != NodeKind::InputBus || !node.audioInputs.empty()))
 			for (int c = 0; c < std::max(node.channels, node.outputChannels); ++c)
 				std::memset(audio[c], 0, frames * sizeof(float));
-		for (size_t input = 0; withInputs && input < node.audioInputs.size(); ++input)
-			mix(m_nodes[static_cast<size_t>(node.audioInputs[input])], node.taps[input], node.delays[input], node,
-				frames);
-		// The side-chain buses are the node's other inputs, each summed in its sources' node order.
-		for (const SideChainBus& bus : node.sideChains)
+		const int chainIndex = node.chain;
+		const uint32_t chainOffset = !ahead && chainIndex >= 0 ? m_chains[static_cast<size_t>(chainIndex)].ahead : 0;
+		for (size_t input = 0; input < node.audioInputs.size(); ++input)
 		{
-			float* const* samples = m_channels.data() + bus.firstChannel;
-			for (int c = 0; c < bus.channels; ++c)
-				std::memset(samples[c], 0, frames * sizeof(float));
-			for (const SideChainSource& source : bus.inputs)
-				mixInto(m_nodes[static_cast<size_t>(source.from)], source.taps, source.delay, samples, frames);
+			const int fromIndex = node.audioInputs[input];
+			const Node& from = m_nodes[static_cast<size_t>(fromIndex)];
+			const bool sameChain = chainIndex >= 0 && from.chain == chainIndex;
+			if (ahead && !sameChain)
+			{
+				if (node.audioInputsLive[input] != 0)
+					continue; // live input that isn't heard, as an unmonitored input bus
+				const PrefetchRing* ring = from.ring;
+				GNUBASE_ASSERT(ring != nullptr);
+				const int senderChannels = from.outputChannels;
+				GNUBASE_ASSERT(senderChannels <= static_cast<int>(g_maxFormatSpeakers));
+				std::array<const float*, g_maxFormatSpeakers> source{};
+				float* const scratch = m_chains[static_cast<size_t>(chainIndex)].scratch.data();
+				for (int c = 0; c < senderChannels && c < static_cast<int>(g_maxFormatSpeakers); ++c)
+				{
+					const float* in = ring->samples.data() + (static_cast<size_t>(c) * ring->capacity);
+					float* out = scratch + (static_cast<size_t>(c) * m_maxFrames);
+					for (uint32_t f = 0; f < frames; ++f)
+						out[f] = in[(frame + f) % ring->capacity];
+					source[static_cast<size_t>(c)] = out;
+				}
+				mixInto(source.data(), senderChannels, node.taps[input], node.delays[input], audio, frames, 0);
+				continue;
+			}
+			const float* const* source = m_channels.data() + (sameChain ? from.firstChannel : from.firstSent);
+			mixInto(source, from.outputChannels, node.taps[input], node.delays[input], audio, frames,
+				sameChain ? 0 : chainOffset);
 		}
+		// The side-chain buses are the node's other inputs, each summed in its sources' node order.
+		if (!ahead)
+			for (const SideChainBus& bus : node.sideChains)
+			{
+				float* const* samples = m_channels.data() + bus.firstChannel;
+				for (int c = 0; c < bus.channels; ++c)
+					std::memset(samples[c], 0, frames * sizeof(float));
+				for (const SideChainSource& source : bus.inputs)
+				{
+					const Node& from = m_nodes[static_cast<size_t>(source.from)];
+					const bool sameChain = chainIndex >= 0 && from.chain == chainIndex;
+					const float* const* samplesIn =
+						m_channels.data() + (sameChain ? from.firstChannel : from.firstSent);
+					mixInto(samplesIn, from.outputChannels, source.taps, source.delay, samples, frames,
+						sameChain ? 0 : chainOffset);
+				}
+			}
 
 		EventBuffer& eventsIn = m_eventsIn[i];
 		for (size_t input = 0; input < node.eventInputs.size(); ++input)
@@ -1982,16 +2175,9 @@ namespace gnubase::engine::graph
 		eventsIn.clear();
 	}
 
-	void CompiledGraph::mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,
-		uint32_t frames) const noexcept
+	void CompiledGraph::mixInto(const float* const* source, int sourceChannels, const std::vector<Tap>& taps,
+		const InputDelay& delay, float* const* target, uint32_t frames, uint32_t sourceOffset) noexcept
 	{
-		mixInto(from, taps, delay, m_channels.data() + to.firstChannel, frames);
-	}
-
-	void CompiledGraph::mixInto(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay,
-		float* const* target, uint32_t frames) const noexcept
-	{
-		float* const* source = m_channels.data() + from.firstSent;
 		DelayState* state = delay.state.get();
 		if (state != nullptr && state->frames == 0 && state->origin != nullptr && state->originFrames > 0 &&
 			state->fadeLeft > 0 && state->fadeTotal > 0)
@@ -2007,7 +2193,7 @@ namespace gnubase::engine::graph
 			{
 				for (const Tap& tap : taps)
 				{
-					float sample = source[tap.from][i];
+					float sample = source[tap.from][sourceOffset + i];
 					if (state->fadeLeft > 0)
 					{
 						const float ramp = static_cast<float>(state->fadeTotal - state->fadeLeft + 1) /
@@ -2021,8 +2207,8 @@ namespace gnubase::engine::graph
 				}
 				if (state->fadeLeft > 0)
 				{
-					for (int c = 0; c < from.outputChannels; ++c)
-						oldSamples[(static_cast<size_t>(c) * length) + write] = source[c][i];
+					for (int c = 0; c < sourceChannels; ++c)
+						oldSamples[(static_cast<size_t>(c) * length) + write] = source[c][sourceOffset + i];
 					write = write + 1 == length ? 0 : write + 1;
 					read = read + 1 == length ? 0 : read + 1;
 					--state->fadeLeft;
@@ -2073,8 +2259,8 @@ namespace gnubase::engine::graph
 						sample *= tap.gain;
 					target[tap.to][i] += sample;
 				}
-				for (int c = 0; c < from.outputChannels; ++c)
-					ring[(static_cast<size_t>(c) * length) + position] = source[c][i];
+				for (int c = 0; c < sourceChannels; ++c)
+					ring[(static_cast<size_t>(c) * length) + position] = source[c][sourceOffset + i];
 				position = position + 1 == length ? 0 : position + 1;
 				if (carrying)
 				{
@@ -2096,7 +2282,7 @@ namespace gnubase::engine::graph
 		}
 		for (const Tap& tap : taps)
 		{
-			const float* in = source[tap.from];
+			const float* in = source[tap.from] + sourceOffset;
 			float* out = target[tap.to];
 			if (tap.gain == 1.0f)
 				for (uint32_t i = 0; i < frames; ++i)

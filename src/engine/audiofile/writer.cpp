@@ -188,9 +188,8 @@ namespace gnubase::engine
 
 			void finish()
 			{
-				if (std::fflush(m_file.get()) != 0)
+				if (!detail::closeFile(m_file))
 					fail();
-				m_file.reset();
 			}
 
 			uint64_t size() const { return m_size; }
@@ -577,9 +576,8 @@ namespace gnubase::engine
 					return;
 				m_closed = true;
 				const bool finished = FLAC__stream_encoder_finish(m_encoder.get()) != 0;
-				if (!finished || std::fflush(m_file.get()) != 0)
+				if (!detail::closeFile(m_file) || !finished)
 					throw AudioFileError("can't complete " + m_path);
-				m_file.reset();
 				noteWrittenFile(std::filesystem::u8path(m_path));
 			}
 

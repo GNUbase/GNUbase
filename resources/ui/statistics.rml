@@ -227,7 +227,7 @@
 		<div class="dialog-titlebar" data-i18n="statistics.title">Statistics</div>
 		<div id="st-tables"/>
 		<div class="row">
-			<button id="st-close" class="primary" result="ok" data-i18n="common.close">Close</button>
+			<button id="st-close" class="primary" result="ok" data-i18n="common.close" data-i18n-help="help.dialog.statistics.close">Close</button>
 		</div>
 	</dialog>
 </body>
