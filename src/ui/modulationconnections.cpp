@@ -3,8 +3,10 @@
 
 #include "platform/log.h"
 #include "ui/localization.h"
+#include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -89,6 +91,13 @@ namespace gnubase::ui
 		element.SetInnerRML(rml);
 		element.AddEventListener(Rml::EventId::Click, this);
 		element.AddEventListener(Rml::EventId::Change, this);
+		if (Rml::ElementDocument* document = element.GetOwnerDocument())
+		{
+			Rml::Element* menu = document->AppendChild(document->CreateElement("menu"));
+			menu->SetClass("modulation-targets-menu", true);
+			menu->AddEventListener(Rml::EventId::Click, this);
+			m_menu = menu->GetObserverPtr();
+		}
 		element.SetClass("open", m_open);
 		m_binding.send("modulator.types", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -102,10 +111,17 @@ namespace gnubase::ui
 
 	ModulationConnections::~ModulationConnections()
 	{
-		if (!m_root)
-			return;
-		m_root->RemoveEventListener(Rml::EventId::Click, this);
-		m_root->RemoveEventListener(Rml::EventId::Change, this);
+		if (m_root)
+		{
+			m_root->RemoveEventListener(Rml::EventId::Click, this);
+			m_root->RemoveEventListener(Rml::EventId::Change, this);
+		}
+		if (Rml::Element* menu = m_menu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
 	}
 
 	std::function<void(const engine::Result&)> ModulationConnections::whenRefused()
@@ -130,7 +146,7 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok())
 					return;
 				m_modulators = result.value.at("modulators");
-				if (m_open && m_target.at("type") != "modulator" && m_parametersStale)
+				if (m_open && m_parametersStale)
 					requestParameters();
 				show();
 			});
@@ -145,12 +161,23 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
+				m_destinations = Json::array();
 				m_parameters = Json::array();
 				for (const Json& parameter : result.value.at("parameters"))
-					if (mine(parameter.at("target")) && !parameter.value("file", false))
+				{
+					if (modulationDestination(parameter.at("target")))
+						m_destinations.push_back(parameter);
+					if (m_target.at("type") != "modulator" && mine(parameter.at("target")) &&
+						!parameter.value("file", false))
 						m_parameters.push_back(parameter);
+				}
 				m_shown.clear();
 				show();
+				if (Rml::Element* menu = m_menu.get(); menu != nullptr && menu->IsClassSet("open"))
+				{
+					fillOffered(m_menuModulator);
+					fillDestinationMenu(*menu);
+				}
 			});
 	}
 
@@ -191,9 +218,13 @@ namespace gnubase::ui
 		rml += encode(m_strings.text("modulation.openModulatorTip"));
 		rml += R"(">)";
 		rml += encode(modulator.at("name").get<std::string>());
-		rml += R"(</button><span class="connection-target" data-i18n-user="">)";
+		rml += R"(</button><button class="connection-target)";
+		rml += m_learn.active() && m_learnConnection == connection.at("id").get<uint64_t>() ? " checked" : "";
+		rml += R"(" action="changeDestination" data-i18n-user="" title=")";
+		rml += encode(m_strings.text("modulators.changeDestinationTip"));
+		rml += R"(">)";
 		rml += encode(name);
-		rml += "</span>";
+		rml += "</button>";
 		rml += connectionControlsRml(m_strings, connection);
 		return rml + "</div>";
 	}
@@ -277,6 +308,43 @@ namespace gnubase::ui
 		}
 	}
 
+	void ModulationConnections::fillOffered(uint64_t modulator)
+	{
+		m_offered = m_destinations;
+		for (Json& each : modulatorDestinations(m_strings, m_types, m_modulators, modulator))
+			m_offered.push_back(std::move(each));
+	}
+
+	void ModulationConnections::fillDestinationMenu(Rml::Element& menu) const
+	{
+		std::string rml = R"(<menuitem action="learnDestination">)" + encode(m_strings.text("modulators.learn")) +
+			R"(</menuitem><menuseparator/>)";
+		size_t index = 0;
+		for (const Json& each : m_offered)
+		{
+			rml += R"(<menuitem action="destination" data-index=")";
+			rml += std::to_string(index++);
+			rml += R"(" data-i18n-user="">)";
+			rml += encode(each.at("name").get<std::string>());
+			rml += R"(</menuitem>)";
+		}
+		menu.SetInnerRML(rml);
+	}
+
+	void ModulationConnections::openDestinations(Rml::Element& anchor, uint64_t modulator, uint64_t connection)
+	{
+		Rml::Element* menu = m_menu.get();
+		if (menu == nullptr)
+			return;
+		m_menuConnection = connection;
+		m_menuModulator = modulator;
+		learn(false);
+		fillOffered(modulator);
+		fillDestinationMenu(*menu);
+		openMenu(*menu, {anchor.GetAbsoluteLeft(), anchor.GetAbsoluteTop() + anchor.GetOffsetHeight()});
+		requestParameters(); // inserts may have come or gone since the list was read
+	}
+
 	void ModulationConnections::connect(const Json& target)
 	{
 		if (m_source.empty())
@@ -292,27 +360,51 @@ namespace gnubase::ui
 				whenRefused());
 	}
 
-	void ModulationConnections::learn(bool on)
+	void ModulationConnections::assigned(uint64_t connection, const Json& target)
 	{
+		learn(false);
+		if (connection != 0)
+			m_binding.send("modulator.setConnection", {{"connection", connection}, {"target", target}}, whenRefused());
+		else
+			connect(target);
+	}
+
+	void ModulationConnections::learn(bool on, uint64_t connection)
+	{
+		m_learnConnection = on ? connection : 0;
 		if (on)
 			m_learn.start(m_track,
-				[this](const Json& target)
+				[this, connection](const Json& target)
 				{
-					learn(true); // until it is one of the panel's: this section shows no other's connections
-					moved(target);
+					if (connection == 0 && !mine(target))
+					{
+						learn(true); // until it is one of the panel's: this section shows no other's connections
+						return;
+					}
+					assigned(connection, target);
 				});
 		else
 			m_learn.stop();
 		if (Rml::Element* button = m_root ? m_root->QuerySelector("[action=learn]") : nullptr)
-			button->SetClass("checked", on);
+			button->SetClass("checked", on && m_learnConnection == 0);
+		if (m_root)
+		{
+			Rml::ElementList targets;
+			m_root->QuerySelectorAll(targets, ".modulation-row .connection-target");
+			for (Rml::Element* button : targets)
+			{
+				const Rml::Element* row = button->Closest("[data-connection]");
+				const uint64_t id = row == nullptr ? 0 : row->GetAttribute<uint64_t>("data-connection", 0);
+				button->SetClass("checked", on && id != 0 && id == m_learnConnection);
+			}
+		}
 	}
 
 	void ModulationConnections::moved(const Json& target)
 	{
-		if (!m_learn.active() || !mine(target))
+		if (!m_learn.active() || !modulationDestination(target) || (m_learnConnection == 0 && !mine(target)))
 			return;
-		learn(false);
-		connect(target);
+		assigned(m_learnConnection, target);
 	}
 
 	void ModulationConnections::sendAll(const char* description, const char* command, const Json& change)
@@ -329,7 +421,7 @@ namespace gnubase::ui
 				{{"description", m_strings.text(description)}, {"commands", std::move(commands)}}, whenRefused());
 	}
 
-	void ModulationConnections::click(const Rml::Element& control)
+	void ModulationConnections::click(Rml::Element& control)
 	{
 		const auto action = control.GetAttribute<Rml::String>("action", "");
 		if (action == "modulation")
@@ -369,18 +461,41 @@ namespace gnubase::ui
 		}
 		else if (action == "learn")
 		{
-			learn(!m_learn.active());
+			const bool cancel = m_learn.active() && m_learnConnection == 0;
+			learn(!cancel);
+		}
+		else if (action == "changeDestination")
+		{
+			if (const Rml::Element* row = control.Closest("[data-connection]"))
+				openDestinations(control, row->GetAttribute<uint64_t>("data-modulator", 0),
+					row->GetAttribute<uint64_t>("data-connection", 0));
+		}
+		else if (action == "learnDestination")
+		{
+			learn(true, m_menuConnection);
+		}
+		else if (action == "destination")
+		{
+			const auto index = control.GetAttribute<size_t>("data-index", 0);
+			if (index < m_offered.size())
+				m_binding.send("modulator.setConnection",
+					{{"connection", m_menuConnection}, {"target", m_offered.at(index).at("target")}}, whenRefused());
 		}
 	}
 
 	void ModulationConnections::ProcessEvent(Rml::Event& event)
 	{
 		const Rml::Element* target = event.GetTargetElement();
-		const Rml::Element* control =
-			target == nullptr || target->HasAttribute("action") ? target : target->Closest("[action]");
-		if (control == nullptr || !m_root || !m_root->Contains(const_cast<Rml::Element*>(control)))
+		Rml::Element* control = const_cast<Rml::Element*>(
+			target == nullptr || target->HasAttribute("action") ? target : target->Closest("[action]"));
+		if (control == nullptr)
 			return;
-		event.StopPropagation(); // the panel around it has controls with actions of its own
+		const bool inRoot = m_root && m_root->Contains(control);
+		const bool inMenu = m_menu && m_menu->Contains(control);
+		if (!(inRoot || inMenu))
+			return;
+		if (inRoot) // the panel around it has controls with actions of its own; the menu closes in its default action
+			event.StopPropagation();
 		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, *control, event, whenRefused()))
 			return;
 		if (event == Rml::EventId::Click)

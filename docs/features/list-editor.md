@@ -372,4 +372,5 @@ The setup panes of the toolbar and the info line (p. 1575), which the project wi
   note's end; and while snap is on, a move drag and a resize drag in the event display landing on a bar of the snap grid
   and, with Snap Type Events, on another event's start.
 - `tests/listeditor_ui_tests.cpp` also checks the ruler and columns showing user frames at
-  `transport.userFramesPerSecond`, both the default 30 and 24 fps.
+  `transport.userFramesPerSecond`, both the default 30 and 24 fps, and audits the editor's toolbar, filters bar, status
+  line, columns and every menu in pseudo mode (docs/features/localization.md).

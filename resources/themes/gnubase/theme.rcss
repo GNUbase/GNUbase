@@ -153,6 +153,10 @@
 	{
 		background-color: #106578;
 	}
+	.remote-cell.drop-target
+	{
+		background-color: #104759;
+	}
 	.search-match
 	{
 		background-color: #105b6d;
@@ -2140,6 +2144,16 @@
 	{
 		color: #ff5270;
 	}
+	.room-panel-speaker
+	{
+		color: #aeb7d0;
+		background-color: #101426;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
+	{
+		color: #ff5270;
+	}
 	.midi-remote-info-line
 	{
 		background-color: #101426;
@@ -2196,6 +2210,15 @@
 	.midi-control.hovered
 	{
 		border-color: #e12ad8;
+	}
+	.midi-control.shape-circular
+	{
+		border-radius: 999dp;
+	}
+	.midi-controller-editor-grid
+	{
+		background-color: #090b18;
+		decorator: repeating-linear-gradient(to right, #303754 0, #303754 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #303754 0, #303754 1px, transparent 1px, transparent 36dp);
 	}
 	.midi-overview-item
 	{

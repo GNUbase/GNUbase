@@ -142,6 +142,7 @@ add_executable(gnubase-tests
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
 	headtracking_tests.cpp
+	headtracking_ui_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
@@ -149,6 +150,7 @@ add_executable(gnubase-tests
 	hitpoints_ui_tests.cpp
 	inplaceeditor_tests.cpp
 	inplaceeditor_ui_tests.cpp
+	infoline_ui_tests.cpp
 	inserts_ui_tests.cpp
 	inspector_tests.cpp
 	instrumenthosting_tests.cpp

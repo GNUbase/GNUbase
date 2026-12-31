@@ -3,6 +3,7 @@
 #include "ui/stringtable.h"
 
 #include "engine/midi/chords.h"
+#include "ui/localization.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -11,6 +12,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <cctype>
@@ -41,84 +43,99 @@ namespace gnubase::ui
 		// Each field is a section of the set "infoLine", which the info line's setup pane #info-line-setup shows, hides
 		// and orders (p. 1575); a field the selection doesn't have is unavailable.
 		const char* const g_rml =
-			R"(<span class="info-empty">No Object Selected</span>)"
-			R"(<div class="info-field" info-field="name" section="name" label="Name">)"
-			R"(<span class="info-label">Name</span><span class="info-color"/>)"
-			R"(<textdisplay class="display" field="name"/></div>)"
-			R"(<div class="info-field" info-field="start" section="start" label="Start">)"
-			R"(<span class="info-label">Start</span>)"
-			R"(<textdisplay class="display" field="start"/></div>)"
-			R"(<div class="info-field" info-field="end" section="end" label="End">)"
-			R"(<span class="info-label">End</span>)"
-			R"(<textdisplay class="display" field="end"/></div>)"
-			R"(<div class="info-field" info-field="length" section="length" label="Length">)"
-			R"(<span class="info-label">Length</span>)"
-			R"(<textdisplay class="display" field="length"/></div>)"
+			R"(<span class="info-empty" data-i18n="infoLine.noObject">No Object Selected</span>)"
+			R"(<div class="info-field" info-field="name" section="name" label="Name" data-i18n-label="infoLine.name">)"
+			R"(<span class="info-label" data-i18n="infoLine.name">Name</span><span class="info-color"/>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="name"/></div>)"
+			R"(<div class="info-field" info-field="start" section="start" label="Start" data-i18n-label="infoLine.start">)"
+			R"(<span class="info-label" data-i18n="infoLine.start">Start</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="start"/></div>)"
+			R"(<div class="info-field" info-field="end" section="end" label="End" data-i18n-label="infoLine.end">)"
+			R"(<span class="info-label" data-i18n="infoLine.end">End</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="end"/></div>)"
+			R"(<div class="info-field" info-field="length" section="length" label="Length" )"
+			R"(data-i18n-label="infoLine.length">)"
+			R"(<span class="info-label" data-i18n="infoLine.length">Length</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="length"/></div>)"
 			// A selection range's top and bottom track (p. 288).
-			R"(<div class="info-field" info-field="topTrack" section="topTrack" label="Top Track">)"
-			R"(<span class="info-label">Top Track</span>)"
-			R"(<select field="topTrack" title="Top Track"/></div>)"
-			R"(<div class="info-field" info-field="bottomTrack" section="bottomTrack" label="Bottom Track">)"
-			R"(<span class="info-label">Bottom Track</span>)"
-			R"(<select field="bottomTrack" title="Bottom Track"/></div>)"
+			R"(<div class="info-field" info-field="topTrack" section="topTrack" label="Top Track" )"
+			R"(data-i18n-label="infoLine.topTrack">)"
+			R"(<span class="info-label" data-i18n="infoLine.topTrack">Top Track</span>)"
+			R"(<select field="topTrack" title="Top Track" data-i18n-title="infoLine.topTrack"/></div>)"
+			R"(<div class="info-field" info-field="bottomTrack" section="bottomTrack" label="Bottom Track" )"
+			R"(data-i18n-label="infoLine.bottomTrack">)"
+			R"(<span class="info-label" data-i18n="infoLine.bottomTrack">Bottom Track</span>)"
+			R"(<select field="bottomTrack" title="Bottom Track" data-i18n-title="infoLine.bottomTrack"/></div>)"
 			// A note's pitch, off velocity and channel, which the info line shows while an in-place editor's
 			// selection changed last (p. 1259), as that editor's own info line does (p. 1199).
-			R"(<div class="info-field" info-field="pitch" section="pitch" label="Pitch">)"
-			R"(<span class="info-label">Pitch</span>)"
-			R"(<textdisplay class="display" field="pitch"/></div>)"
-			R"(<div class="info-field" info-field="volume" section="volume" label="Volume">)"
-			R"(<span class="info-label">Volume</span>)"
-			R"(<valuefield field="volume" min="-144" max="6" default="0" step="0.5" decimals="2")"
+			R"(<div class="info-field" info-field="pitch" section="pitch" label="Pitch" data-i18n-label="infoLine.pitch">)"
+			R"(<span class="info-label" data-i18n="infoLine.pitch">Pitch</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="pitch"/></div>)"
+			R"(<div class="info-field" info-field="volume" section="volume" label="Volume" )"
+			R"(data-i18n-label="infoLine.volume">)"
+			R"(<span class="info-label" data-i18n="infoLine.volume">Volume</span>)"
+			R"(<valuefield field="volume" data-i18n-user="" min="-144" max="6" default="0" step="0.5" decimals="2")"
 			R"( unit="dB"/></div>)"
 			// An audio event's inverted phase (pp. 72, 276-277, #2178).
-			R"(<div class="info-field" info-field="invertPhase" section="invertPhase" label="Invert Phase">)"
-			R"(<button type="toggle" field="invertPhase")"
-			R"( title="Invert Phase">Invert Phase</button></div>)"
-			R"(<div class="info-field" info-field="mute" section="mute" label="Mute">)"
-			R"(<button type="toggle" field="mute")"
-			R"( title="Mute">Mute</button></div>)"
-			R"(<div class="info-field" info-field="lock" section="lock" label="Lock">)"
-			R"(<button type="toggle" field="lock")"
-			R"( title="Lock">Lock</button></div>)"
+			R"(<div class="info-field" info-field="invertPhase" section="invertPhase" label="Invert Phase" )"
+			R"(data-i18n-label="infoLine.invertPhase">)"
+			R"(<button type="toggle" field="invertPhase" title="Invert Phase" )"
+			R"(data-i18n-title="infoLine.invertPhase" data-i18n="infoLine.invertPhase">Invert Phase</button></div>)"
+			R"(<div class="info-field" info-field="mute" section="mute" label="Mute" data-i18n-label="infoLine.mute">)"
+			R"(<button type="toggle" field="mute" title="Mute" data-i18n-title="infoLine.mute" )"
+			R"(data-i18n="infoLine.mute">Mute</button></div>)"
+			R"(<div class="info-field" info-field="lock" section="lock" label="Lock" data-i18n-label="infoLine.lock">)"
+			R"(<button type="toggle" field="lock" title="Lock" data-i18n-title="infoLine.lock" )"
+			R"(data-i18n="infoLine.lock">Lock</button></div>)"
 			// An audio event's extension (pp. 703-705, #185).
-			R"(<div class="info-field" info-field="extension" section="extension" label="Extension">)"
-			R"(<span class="info-label">Extension</span>)"
-			R"(<select field="extension" title="Extension"/></div>)"
+			R"(<div class="info-field" info-field="extension" section="extension" label="Extension" )"
+			R"(data-i18n-label="infoLine.extension">)"
+			R"(<span class="info-label" data-i18n="infoLine.extension">Extension</span>)"
+			R"(<select field="extension" title="Extension" data-i18n-title="infoLine.extension"/></div>)"
 			// A MIDI part's transpose and velocity (p. 1107), added to the track's MIDI modifiers; an audio event's
 			// transpose (p. 420, #1555), within the time stretcher's real-time range.
-			R"(<div class="info-field" info-field="transpose" section="transpose" label="Transpose">)"
-			R"(<span class="info-label">Transpose</span>)"
-			R"(<valuefield field="transpose" min="-127" max="127" default="0" step="1" decimals="0"/>)"
+			R"(<div class="info-field" info-field="transpose" section="transpose" label="Transpose" )"
+			R"(data-i18n-label="infoLine.transpose">)"
+			R"(<span class="info-label" data-i18n="infoLine.transpose">Transpose</span>)"
+			R"(<valuefield field="transpose" data-i18n-user="" min="-127" max="127" default="0" step="1" decimals="0"/>)"
 			// What the project root key adds (p. 420), in brackets: the engine's rootKeyTranspose.
-			R"(<span class="info-root-transpose" field="rootKeyTranspose"/></div>)"
-			R"(<div class="info-field" info-field="velocity" section="velocity" label="Velocity">)"
-			R"(<span class="info-label">Velocity</span>)"
-			R"(<valuefield field="velocity" min="-127" max="127" default="0" step="1" decimals="0"/></div>)"
-			R"(<div class="info-field" info-field="releaseVelocity" section="releaseVelocity" label="Off Velocity">)"
-			R"(<span class="info-label">Off Velocity</span>)"
-			R"(<textdisplay class="display" field="releaseVelocity"/></div>)"
-			R"(<div class="info-field" info-field="channel" section="channel" label="Channel">)"
-			R"(<span class="info-label">Channel</span>)"
-			R"(<textdisplay class="display" field="channel"/></div>)"
+			R"(<span class="info-root-transpose" data-i18n-user="" field="rootKeyTranspose"/></div>)"
+			R"(<div class="info-field" info-field="velocity" section="velocity" label="Velocity" )"
+			R"(data-i18n-label="infoLine.velocity">)"
+			R"(<span class="info-label" data-i18n="infoLine.velocity">Velocity</span>)"
+			R"(<valuefield field="velocity" data-i18n-user="" min="-127" max="127" default="0" step="1" decimals="0"/></div>)"
+			R"(<div class="info-field" info-field="releaseVelocity" section="releaseVelocity" label="Off Velocity" )"
+			R"(data-i18n-label="infoLine.releaseVelocity">)"
+			R"(<span class="info-label" data-i18n="infoLine.releaseVelocity">Off Velocity</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="releaseVelocity"/></div>)"
+			R"(<div class="info-field" info-field="channel" section="channel" label="Channel" )"
+			R"(data-i18n-label="infoLine.channel">)"
+			R"(<span class="info-label" data-i18n="infoLine.channel">Channel</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="channel"/></div>)"
 			// A MIDI part's or an audio event's root key and Global Transpose (pp. 417, 421, #168, #1368).
-			R"(<div class="info-field" info-field="rootKey" section="rootKey" label="Root Key">)"
-			R"(<span class="info-label">Root Key</span>)"
-			R"(<select field="rootKey" title="Root Key"/></div>)"
-			R"(<div class="info-field" info-field="globalTranspose" section="globalTranspose" label="Global Transpose">)"
-			R"(<button type="toggle" field="globalTranspose")"
-			R"( title="Global Transpose: Follow">Follow</button></div>)"
+			R"(<div class="info-field" info-field="rootKey" section="rootKey" label="Root Key" )"
+			R"(data-i18n-label="infoLine.rootKey">)"
+			R"(<span class="info-label" data-i18n="infoLine.rootKey">Root Key</span>)"
+			R"(<select field="rootKey" title="Root Key" data-i18n-title="infoLine.rootKey"/></div>)"
+			R"(<div class="info-field" info-field="globalTranspose" section="globalTranspose" label="Global Transpose" )"
+			R"(data-i18n-label="infoLine.globalTranspose">)"
+			R"(<button type="toggle" field="globalTranspose" title="Global Transpose: Follow" )"
+			R"(data-i18n-title="infoLine.globalTransposeFollow" data-i18n="infoLine.follow">Follow</button></div>)"
 			// A selected automation point's value, in its parameter's unit, and Terminator (p. 881).
-			R"(<div class="info-field" info-field="value" section="value" label="Value">)"
-			R"(<span class="info-label">Value</span>)"
-			R"(<textdisplay class="display" field="value"/></div>)"
-			R"(<div class="info-field" info-field="terminator" section="terminator" label="Terminator">)"
-			R"(<span class="info-label">Terminator</span>)"
-			R"(<button type="toggle" field="terminator" title="Terminator">No</button></div>)"
+			R"(<div class="info-field" info-field="value" section="value" label="Value" data-i18n-label="infoLine.value">)"
+			R"(<span class="info-label" data-i18n="infoLine.value">Value</span>)"
+			R"(<textdisplay class="display" data-i18n-user="" field="value"/></div>)"
+			R"(<div class="info-field" info-field="terminator" section="terminator" label="Terminator" )"
+			R"(data-i18n-label="infoLine.terminator">)"
+			R"(<span class="info-label" data-i18n="infoLine.terminator">Terminator</span>)"
+			R"(<button type="toggle" field="terminator" title="Terminator" data-i18n-title="infoLine.terminator" )"
+			R"(data-i18n="infoLine.no">No</button></div>)"
 			// A selected time signature event's click pattern (pp. 163, 321): a click opens the Click Pattern Editor on
 			// the event's own pattern.
-			R"(<div class="info-field" info-field="clickPattern" section="clickPattern" label="Pattern">)"
-			R"(<span class="info-label">Pattern</span>)"
-			R"(<button field="clickPattern" title="Click Pattern"/></div>)";
+			R"(<div class="info-field" info-field="clickPattern" section="clickPattern" label="Pattern" )"
+			R"(data-i18n-label="infoLine.clickPattern">)"
+			R"(<span class="info-label" data-i18n="infoLine.clickPattern">Pattern</span>)"
+			R"(<button field="clickPattern" title="Click Pattern" data-i18n-title="infoLine.clickPatternTip"/></div>)";
 
 		// The transpose a selected event or part can have either way: a MIDI part's -127 to 127, an audio event's
 		// -24 to 24, the time stretcher's real-time range (#1555).
@@ -145,12 +162,23 @@ namespace gnubase::ui
 				element->SetInnerRML(text);
 		}
 
-		// A field's label, and its button in the info line's setup pane (p. 430: Description and Position for markers).
-		void setLabel(Rml::Element& root, const std::string& field, const char* label)
+		// The text of a message, encoded for RML, as a label's, a button's or a tooltip's contents.
+		void setMessage(Rml::Element* element, const StringTable& strings, const char* id)
 		{
-			setText(root.QuerySelector("[info-field=" + field + "] .info-label"), label);
+			if (element == nullptr)
+				return;
+			const std::string text = Rml::StringUtilities::EncodeRml(strings.text(id));
+			if (element->GetInnerRML() != text)
+				element->SetInnerRML(text);
+		}
+
+		// A field's label, and its button in the info line's setup pane, from the table (p. 430: Description and
+		// Position for markers).
+		void setLabel(Rml::Element& root, const StringTable& strings, const std::string& field, const char* id)
+		{
+			setMessage(root.QuerySelector("[info-field=" + field + "] .info-label"), strings, id);
 			if (Rml::ElementDocument* document = root.GetOwnerDocument())
-				setText(document->QuerySelector("[setup=infoLine] [setup-section=" + field + "]"), label);
+				setMessage(document->QuerySelector("[setup=infoLine] [setup-section=" + field + "]"), strings, id);
 		}
 
 		// The swatch before the name (#1316): the event's color, user data, or none for the default color. Only a
@@ -237,6 +265,7 @@ namespace gnubase::ui
 		  m_editors(binding.on("editor.changed", [this](const engine::Event& event) { followEditor(event.data); }))
 	{
 		root.SetInnerRML(g_rml);
+		localize(root, m_strings); // the fields' labels, tooltips and section names (#52)
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // whether Enter comes with Ctrl, before the field
@@ -623,9 +652,9 @@ namespace gnubase::ui
 		for (const char* field : {"topTrack", "bottomTrack"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", true);
-		setLabel(root, "start", "Start");
-		setLabel(root, "end", "End");
-		setLabel(root, "length", "Length");
+		setLabel(root, m_strings, "start", "infoLine.start");
+		setLabel(root, m_strings, "end", "infoLine.end");
+		setLabel(root, m_strings, "length", "infoLine.length");
 		if (m_showsSignatures)
 		{
 			showSignatures();
@@ -650,8 +679,8 @@ namespace gnubase::ui
 		setClass(root, "multiple", m_events.size() > 1);
 		if (m_events.empty())
 			return;
-		setLabel(root, "name", "Name");
-		setLabel(root, "start", "Start");
+		setLabel(root, m_strings, "name", "infoLine.name");
+		setLabel(root, m_strings, "start", "infoLine.start");
 		for (const char* field : {"name", "end", "length", "mute", "lock"})
 			if (Rml::Element* shown = root.QuerySelector("[info-field=" + std::string(field) + "]"))
 				setClass(*shown, "unavailable", false);
@@ -741,20 +770,24 @@ namespace gnubase::ui
 			const bool different = differ("rootKey");
 			widgets::fill(*key, rootKeyOptions(different),
 				different ? std::string(g_differentRootKeys) : part->value("rootKey", std::string()));
+			widgets::markUserOptions(*key); // the keys' names are the engine's, the entry for none stays audited
 		}
 		if (Rml::Element* button = root.QuerySelector("button[field=globalTranspose]"))
 		{
 			const bool different = differ("globalTranspose");
 			const bool independent = !different && part->value("globalTranspose", std::string()) == "independent";
 			setFlag(*button, "checked", independent);
-			// The button reads the value it holds (p. 421): Independent while checked, else Follow.
-			std::string text = independent ? "Independent" : "Follow";
+			// The button reads the value it holds (p. 421): Independent while checked, else Follow, and nothing while
+			// the events differ.
+			std::string text;
+			std::string title =
+				m_strings.text(independent ? "infoLine.globalTransposeIndependent" : "infoLine.globalTransposeFollow");
 			if (different)
-				text.clear();
+				title = m_strings.text("infoLine.globalTranspose");
+			else
+				text = Rml::StringUtilities::EncodeRml(
+					m_strings.text(independent ? "infoLine.independent" : "infoLine.follow"));
 			setText(button, text.c_str());
-			Rml::String title = independent ? "Global Transpose: Independent" : "Global Transpose: Follow";
-			if (different)
-				title = "Global Transpose";
 			if (button->GetAttribute<Rml::String>("title", "") != title)
 				button->SetAttribute("title", title);
 		}
@@ -786,8 +819,10 @@ namespace gnubase::ui
 			const Json* track = find("tracks", audio->at("track"));
 			tracks = track != nullptr && !track->at("extension").is_null() && audio->value("part", uint64_t{0}) == 0;
 		}
+		// The installed extensions' names are user data, so that No Extension beside them stays audited (#52).
 		widgets::fill(*list, m_extensions.options(m_strings, extension),
 			extension.is_null() ? std::string() : extension.at("plugin").get<std::string>());
+		widgets::markUserOptions(*list);
 		setFlag(*list, "disabled", tracks);
 	}
 
@@ -873,8 +908,8 @@ namespace gnubase::ui
 		for (const auto& [field, text] : texts)
 			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
 				setValue(*display, text);
-		setLabel(root, "name", m_arranger ? "Name" : "Description");
-		setLabel(root, "start", m_arranger ? "Start" : "Position");
+		setLabel(root, m_strings, "name", m_arranger ? "infoLine.name" : "infoLine.description");
+		setLabel(root, m_strings, "start", m_arranger ? "infoLine.start" : "infoLine.position");
 		if (Rml::Element* shown = root.QuerySelector("[info-field=name]"))
 			setClass(*shown, "unavailable", false);
 		for (const char* field : {"end", "length"})
@@ -1000,9 +1035,9 @@ namespace gnubase::ui
 		for (const auto& [field, text] : texts)
 			if (Rml::Element* display = root.QuerySelector("textdisplay[field=" + field + "]"))
 				setValue(*display, text);
-		setLabel(root, "start", "Range Start");
-		setLabel(root, "end", "Range End");
-		setLabel(root, "length", "Range Length");
+		setLabel(root, m_strings, "start", "infoLine.rangeStart");
+		setLabel(root, m_strings, "end", "infoLine.rangeEnd");
+		setLabel(root, m_strings, "length", "infoLine.rangeLength");
 		Rml::ElementList fields;
 		root.QuerySelectorAll(fields, "[info-field]");
 		for (Rml::Element* field : fields)
@@ -1025,9 +1060,15 @@ namespace gnubase::ui
 		const auto top = std::find_if(range.tracks.begin(), range.tracks.end(), shown);
 		const auto bottom = std::find_if(range.tracks.rbegin(), range.tracks.rend(), shown);
 		if (Rml::Element* list = root.QuerySelector("select[field=topTrack]"))
+		{
 			widgets::fill(*list, tracks, top != range.tracks.end() ? std::to_string(*top) : std::string());
+			widgets::markUserOptions(*list); // the tracks' names
+		}
 		if (Rml::Element* list = root.QuerySelector("select[field=bottomTrack]"))
+		{
 			widgets::fill(*list, tracks, bottom != range.tracks.rend() ? std::to_string(*bottom) : std::string());
+			widgets::markUserOptions(*list);
+		}
 	}
 
 	void InfoLine::editRange(const std::string& field, const std::string& text)
@@ -1135,8 +1176,8 @@ namespace gnubase::ui
 		setClass(root, "multiple", m_signatureSelection.size() > 1);
 		if (!first)
 			return;
-		setLabel(root, "name", "Sign.");
-		setLabel(root, "start", "Bar");
+		setLabel(root, m_strings, "name", "infoLine.signature");
+		setLabel(root, m_strings, "start", "infoLine.bar");
 		const std::map<std::string, std::string> texts = {
 			{"name", std::to_string(first->signature.numerator) + "/" + std::to_string(first->signature.denominator)},
 			{"start", std::to_string(first->bar + 1)}};
@@ -1240,7 +1281,7 @@ namespace gnubase::ui
 		setClass(root, "multiple", m_points.size() > 1);
 		if (m_points.empty())
 			return;
-		setLabel(root, "start", "Position");
+		setLabel(root, m_strings, "start", "infoLine.position");
 		const Point& first = m_points.front();
 		if (Rml::Element* start = root.QuerySelector("textdisplay[field=start]"))
 			setValue(*start, formatTime(m_format, first.seconds, m_display.time()));
@@ -1249,7 +1290,7 @@ namespace gnubase::ui
 		if (Rml::Element* button = root.QuerySelector("button[field=terminator]"))
 		{
 			setFlag(*button, "checked", first.terminator);
-			setText(button, first.terminator ? "Yes" : "No");
+			setMessage(button, m_strings, first.terminator ? "infoLine.yes" : "infoLine.no");
 		}
 		Rml::ElementList fields;
 		root.QuerySelectorAll(fields, "[info-field]");
@@ -1331,8 +1372,8 @@ namespace gnubase::ui
 		setClass(root, "multiple", m_notes.size() > 1);
 		if (m_notes.empty())
 			return;
-		setLabel(root, "name", "Name"); // the markers may have renamed it
-		setLabel(root, "start", "Start");
+		setLabel(root, m_strings, "name", "infoLine.name"); // the markers may have renamed it
+		setLabel(root, m_strings, "start", "infoLine.start");
 		const Note& first = m_notes.front();
 		const TimeContext context = m_display.time();
 		const TimeFormat format = noteFormat();

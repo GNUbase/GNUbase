@@ -193,37 +193,34 @@ namespace gnubase::engine
 			return found == first ? nullptr : &events[*std::prev(found)];
 		}
 
-		constexpr uint32_t g_expressionKinds = 256; // more than there are expressions a note's points can have
-		static_assert(plugin::expressionId(plugin::NoteExpression::MidiControlLast) < g_expressionKinds);
-
 		// The first of the expression kinds (MidiSequence::expressionLanes) of a note, or, with pitch 0, of its
 		// channel.
-		uint32_t expressionKinds(uint32_t output, uint8_t channel, uint8_t pitch) noexcept
+		uint32_t expressionKinds(uint32_t output, uint8_t channel, uint8_t pitch, uint32_t count) noexcept
 		{
-			return ((((output * 16) + (channel % 16U)) * 128) + (pitch % 128U)) * g_expressionKinds;
+			return ((((output * 16) + (channel % 16U)) * 128) + (pitch % 128U)) * count;
 		}
 
 		// Whether an expression is a MIDI message for its whole channel, not for its note alone.
-		bool isChannelWide(plugin::NoteExpression type) noexcept
+		bool isChannelWide(uint32_t type) noexcept
 		{
-			return type >= plugin::NoteExpression::MidiPitchBend && type <= plugin::NoteExpression::MidiControlLast &&
-				type != plugin::NoteExpression::MidiPolyPressure;
+			return type >= plugin::expressionId(plugin::NoteExpression::MidiPitchBend) &&
+				type <= plugin::expressionId(plugin::NoteExpression::MidiControlLast) &&
+				type != plugin::expressionId(plugin::NoteExpression::MidiPolyPressure);
 		}
 
 		// The MIDI expression that plays the same message as a controller event of the parts, if any.
-		std::optional<plugin::NoteExpression> sameMessage(const RenderController& controller)
+		std::optional<uint32_t> sameMessage(const RenderController& controller)
 		{
 			switch (controller.type)
 			{
 			case ControllerType::Control:
-				return static_cast<plugin::NoteExpression>(
-					plugin::expressionId(plugin::NoteExpression::MidiControlFirst) + (controller.number % 128U));
+				return plugin::expressionId(plugin::NoteExpression::MidiControlFirst) + (controller.number % 128U);
 			case ControllerType::PitchBend:
-				return plugin::NoteExpression::MidiPitchBend;
+				return plugin::expressionId(plugin::NoteExpression::MidiPitchBend);
 			case ControllerType::ChannelPressure:
-				return plugin::NoteExpression::MidiAftertouch;
+				return plugin::expressionId(plugin::NoteExpression::MidiAftertouch);
 			case ControllerType::PolyPressure:
-				return plugin::NoteExpression::MidiPolyPressure;
+				return plugin::expressionId(plugin::NoteExpression::MidiPolyPressure);
 			default:
 				return std::nullopt;
 			}
@@ -232,34 +229,45 @@ namespace gnubase::engine
 		// Command thread: MidiSequence::chasedExpressions and expressionLanes.
 		void indexExpressions(MidiSequence& sequence)
 		{
-			using plugin::NoteExpression;
 			sequence.chasedExpressions.clear();
 			sequence.expressionLanes.clear();
-			std::vector<std::pair<uint32_t, ChasedExpression>> found;
-			const auto add = [&found](uint32_t output, uint8_t channel, uint8_t pitch, const ChasedExpression& chased)
-			{
-				const uint32_t first =
-					expressionKinds(output, channel, isChannelWide(chased.type) ? uint8_t{0} : pitch);
-				found.emplace_back(first + plugin::expressionId(chased.type), chased);
-			};
-			std::bitset<g_expressionKinds> types;
+			std::vector<uint32_t> types;
+			types.reserve(sequence.expressions.size());
 			for (const RenderExpression& point : sequence.expressions)
-				types.set(plugin::expressionId(point.type) % g_expressionKinds);
-			if (types.none())
+				types.push_back(point.type);
+			std::sort(types.begin(), types.end());
+			types.erase(std::unique(types.begin(), types.end()), types.end());
+			sequence.expressionTypeCount = static_cast<uint32_t>(std::max<size_t>(types.size(), 1));
+			if (types.empty())
 				return;
+			const auto typeIndex = [&types](uint32_t type)
+			{ return static_cast<uint32_t>(std::lower_bound(types.begin(), types.end(), type) - types.begin()); };
+			const auto hasType = [&types](uint32_t type)
+			{ return std::binary_search(types.begin(), types.end(), type); };
+			std::vector<std::pair<uint32_t, ChasedExpression>> found;
+			const auto add = [&](uint32_t output, uint8_t channel, uint8_t pitch, const ChasedExpression& chased)
+			{
+				const uint32_t first = expressionKinds(
+					output, channel, isChannelWide(chased.type) ? uint8_t{0} : pitch, sequence.expressionTypeCount);
+				found.emplace_back(first + typeIndex(chased.type), chased);
+			};
 			// At one position the parts' events play before the notes' expression.
 			for (const RenderController& controller : sequence.controllers)
-				if (const std::optional<NoteExpression> type = sameMessage(controller);
-					type && types.test(plugin::expressionId(*type)))
+				if (const std::optional<uint32_t> type = sameMessage(controller); type && hasType(*type))
 					add(controller.output, controller.channel, static_cast<uint8_t>(controller.number),
 						{controller.position, 0.0, *type, true});
 			for (const RenderExpression& point : sequence.expressions)
 			{
 				// Data entry and the parameter numbers only mean something in their order, as in chaseKind.
-				const uint32_t number =
-					plugin::expressionId(point.type) - plugin::expressionId(NoteExpression::MidiControlFirst);
-				if (number != 6 && number != 38 && (number < 98 || number > 101))
-					add(point.output, point.channel, point.pitch, {point.position, point.value, point.type, false});
+				const uint32_t first = plugin::expressionId(plugin::NoteExpression::MidiControlFirst);
+				const uint32_t last = plugin::expressionId(plugin::NoteExpression::MidiControlLast);
+				if (point.type >= first && point.type <= last)
+				{
+					const uint32_t number = point.type - first;
+					if (number == 6 || number == 38 || (number >= 98 && number <= 101))
+						continue;
+				}
+				add(point.output, point.channel, point.pitch, {point.position, point.value, point.type, false});
 			}
 			std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b)
 				{ return std::tie(a.first, a.second.position) < std::tie(b.first, b.second.position); });
@@ -278,12 +286,13 @@ namespace gnubase::engine
 		std::pair<const ChaseLane*, const ChaseLane*> lanesOf(
 			const MidiSequence& sequence, const RenderNote& note, uint8_t pitch) noexcept
 		{
-			const uint32_t kind = expressionKinds(note.output, note.channel, pitch);
+			const uint32_t count = std::max(sequence.expressionTypeCount, 1U);
+			const uint32_t kind = expressionKinds(note.output, note.channel, pitch, count);
 			const ChaseLane* const first = sequence.expressionLanes.data();
 			const ChaseLane* const last = first + sequence.expressionLanes.size();
 			const auto before = [](const ChaseLane& lane, uint32_t wanted) { return lane.kind < wanted; };
 			const ChaseLane* const from = std::lower_bound(first, last, kind, before);
-			return {from, std::lower_bound(from, last, kind + g_expressionKinds, before)};
+			return {from, std::lower_bound(from, last, kind + count, before)};
 		}
 
 		graph::ProcessEvent noteEvent(graph::ProcessEvent::Type type, uint16_t index, uint32_t offset)
@@ -1816,8 +1825,8 @@ namespace gnubase::engine
 				event.parameter <= plugin::expressionId(plugin::NoteExpression::MidiControlLast))
 			{
 				const uint32_t output = event.output;
-				event = midi::expressionEvent(static_cast<plugin::NoteExpression>(event.parameter),
-					event.parameterValue, event.channel, event.key, event.offset);
+				event = midi::expressionEvent(
+					event.parameter, event.parameterValue, event.channel, event.key, event.offset);
 				event.output = output;
 			}
 			out.add(event);
@@ -2009,7 +2018,9 @@ namespace gnubase::engine
 				const bool plays = expression->releaseOf < 0
 					? index < 2 * g_notes && sounds(index)
 					: expression->output == 0 && !sounds(key) && m_ended[key] == expression->releaseOf;
-				if (plays && !(m_playsLatched && m_latched.at(static_cast<size_t>(expression->type)).has_value()))
+				const bool latched = m_playsLatched && expression->type < m_latched.size() &&
+					m_latched.at(static_cast<size_t>(expression->type)).has_value();
+				if (plays && !latched)
 				{
 					graph::ProcessEvent event = midi::expressionEvent(
 						expression->type, expression->value, expression->channel, expression->pitch, offset);
@@ -2713,11 +2724,8 @@ namespace gnubase::engine
 	graph::ProcessEvent MidiSequencer::overdubbedOn(
 		const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept
 	{
-		// Any controller is a kind, but the enumeration names the first and the last one only.
-		// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-		const auto type = static_cast<plugin::NoteExpression>(event.parameter);
 		graph::ProcessEvent expression =
-			midi::expressionEvent(type, event.parameterValue, note.channel, note.key, offset);
+			midi::expressionEvent(event.parameter, event.parameterValue, note.channel, note.key, offset);
 		expression.output = note.output;
 		return expression;
 	}

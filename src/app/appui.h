@@ -220,6 +220,11 @@ namespace gnubase::app
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
 		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
+		// Opens the Head Tracking window (#190, resources/ui/head-tracking.rml, docs/features/head-tracking.md), or
+		// closes it if it is open: the UI command window.headTracking. Its script follows the engine through the
+		// engine API.
+		void toggleHeadTracking();
+		ui::WindowId headTrackingWindow() const { return m_headTrackingWindow; }
 		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
 		// brings to the front.
 		void openDevicePanel(const std::string& device, const std::string& panel = std::string());
@@ -806,6 +811,10 @@ namespace gnubase::app
 		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
 			const std::vector<std::pair<std::string, std::string>>& attributes = {});
+		// Shows a controller surface in the MIDI Remote tab's surface editor, opening the tab in the project window.
+		void showMidiRemoteEditor(const std::string& surface);
+		// Imports a controller script through the OS's file dialog.
+		void importMidiRemoteScript();
 
 		// Made in this order and destroyed in the reverse: RmlUi releases its resources through the renderer and
 		// its Lua plugin's in Lua, the shell's windows need all of them, the settings and the binding tell the shell,
@@ -861,6 +870,7 @@ namespace gnubase::app
 		ui::WindowId m_admWindow = 0;
 		ui::WindowId m_mmcMasterWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
+		ui::WindowId m_headTrackingWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
 		ui::WindowId m_offlineWindow = 0;
@@ -952,9 +962,11 @@ namespace gnubase::app
 		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus
 		// The tracks last sent to recording.followSelection; none to send them again.
 		std::optional<std::vector<uint64_t>> m_recordFocus = std::vector<uint64_t>();
-		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
-		Rml::ObserverPtr<Rml::Element> m_pluginManager;    // the open plug-in manager's document
-		Rml::ObserverPtr<Rml::Element> m_systemComponents; // the open System Component Information's
+		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_addMidiSurface;      // the open Add MIDI Controller Surface dialog's document
+		std::weak_ptr<ui::MidiRemotePanel> m_midiRemotePanel; // the docking system owns it while it is there
+		Rml::ObserverPtr<Rml::Element> m_pluginManager;       // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_systemComponents;    // the open System Component Information's
 		// Asks for the file to save under title, suggesting name (with its extension), and has the engine's command
 		// write it (path). A failure shows as the notice.
 		void exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
