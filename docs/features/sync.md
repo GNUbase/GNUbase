@@ -56,6 +56,13 @@ they open as a track's port does and wait for a port that isn't connected. The s
   machine control commands that come in at `input`, a MIDI input port key, for `deviceId` or for all devices (127) are
   followed ([below](#receiving-machine-control)), and what the master reads goes back to it at `output`, a MIDI output
   port key.
+- **In a render through external hardware** (#3334, p. 51): an export, a render in place or a freeze that plays through
+  the external effects and instruments ([external-hardware.md](external-hardware.md)) clocks and timecodes the
+  destinations from its own playback, at its own tempo and positions, and the live engine sends nothing to them
+  meanwhile: the project playing elsewhere doesn't reach the hardware. All of the destinations count, not only the
+  ports of the hardware that the render plays through. Once the render ended or was cancelled, the clock destinations
+  get Stop, and the live engine starts afresh: the Song Position Pointer of where it plays, Continue, and its clocks
+  from there on, or the full frame of MTC.
 
 ## Following MIDI timecode
 
@@ -289,6 +296,10 @@ input, with MMC Slave Active off or at the port of the machine's responses nothi
 machine: the bytes of its armed tracks and commands, what is refused offline and without an output, its timecode alone
 leaving motion state and record status unknown, then all of them from its answers with rehearsing and record pause not
 recording, gone after a second without one or with its output, fewer tracks, and another device ID starting afresh.
+
+`tests/externalinstruments_tests.cpp` has a render's destinations: the clock and MTC of an export through external
+hardware, its clocks across a tempo change, the project playing elsewhere meanwhile and the live engine's clock off the
+port, and the Stop of a cancelled export.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, the follows options, a refused number, Transport
 Start/Stop and what it shows when it opens again; the transport bar's Sync and its status while timecode comes in and

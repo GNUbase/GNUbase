@@ -66,6 +66,22 @@ namespace gnubase::engine
 		// stands still — and the next block that plays starts the clock and MTC afresh.
 		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
 
+		// Nothing to the destinations this block, as a render through external hardware drives them instead (#3334):
+		// the clock and MTC start afresh once it ended.
+		void silence() noexcept
+		{
+			m_clock.clear();
+			m_mtc.clear();
+			m_clockRunning = false;
+			m_clockStarted = false;
+			m_mtcRunning = false;
+			m_stopPhase = 0.0;
+			m_stoppedAt = -1;
+		}
+
+		// The same, and Stop in clock(), once the render that drove the destinations ended.
+		void silenceStop() noexcept;
+
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
 			const SyncOptions& options) noexcept;
@@ -107,6 +123,15 @@ namespace gnubase::engine
 		// Command thread: the user setting sync.setup, all settings or some; the others get their defaults. Emits
 		// sync.changed if they changed.
 		void apply(const Json& setup, CommandContext* context);
+		// Command thread: a render's own destinations and their preferences, as the setup names them, so that the
+		// hardware follows the render's playback instead of the live engine's (#3334, p. 51). It follows no timecode
+		// and sends no machine control.
+		void applyForRender(const Json& setup);
+		// Command thread: the MIDI output ports that the destinations name, the MIDI clock's and the timecode's.
+		std::vector<std::string> destinations() const;
+		// Command thread: the ports the destinations open through, for an engine that registers no commands, such as
+		// a render's.
+		void usePorts(MidiPorts& midi) { m_midi = &midi; }
 		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it,
 		// posts the machine control SysEx that came in at the machine control inputs (sync.machineControl), and polls
 		// the machine that the MMC Master Panel has online (sync.pollMachine).
@@ -117,6 +142,12 @@ namespace gnubase::engine
 		void process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 			double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 			double deviceRate) noexcept;
+		// Audio thread, instead of process: the destinations get nothing this block, because a render plays through
+		// the external hardware and drives them itself (#3334).
+		void silence() noexcept { m_generator.silence(); }
+		// Audio thread: Stop to the clock destinations, once the render that drove them ended. The clock and the
+		// timecode start afresh with the next block that plays.
+		void stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
 
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
 		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
@@ -184,6 +215,8 @@ namespace gnubase::engine
 		};
 
 		Json status() const; // the settings with the status, as sync.get returns them
+		// The clock and the timecode destinations of settings, and their preferences, in config.
+		void readDestinations(const Json& settings, Config& config);
 		// Command thread: applies what came in at the machine control inputs (the sync.machineControl command the cue
 		// thread posts): a master's commands, or a machine's response.
 		void applyMachineControl(CommandContext& context);

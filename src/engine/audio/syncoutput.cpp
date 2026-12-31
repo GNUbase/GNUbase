@@ -243,6 +243,12 @@ namespace gnubase::engine
 		m_stopPhase = 0.0;
 	}
 
+	void SyncGenerator::silenceStop() noexcept
+	{
+		silence();
+		add(m_clock, 0, 0xFC); // Stop
+	}
+
 	void SyncGenerator::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 		double sampleRate, time::FrameRate rate, double startTime, const SyncOptions& options) noexcept
 	{
@@ -569,15 +575,7 @@ namespace gnubase::engine
 		const auto tracksBefore = m_settings.at("machineControl").at("tracks").get<size_t>();
 		m_settings = std::move(settings);
 		Config& config = m_config.writeBuffer();
-		config = Config{};
-		for (const Json& port : m_settings.at("midiClock").at("ports"))
-			config.clockSlots.at(config.clockCount++) = m_midi->outputSlot(port.get<std::string>());
-		for (const Json& port : m_settings.at("mtc").at("ports"))
-			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
-		config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
-		config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
-		config.options.clockFollowsPosition = m_settings.at("midiClock").at("followsProjectPosition").get<bool>();
-		config.options.mtcFollowsTime = m_settings.at("mtc").at("followsProjectTime").get<bool>();
+		readDestinations(m_settings, config);
 		const Json& sources = m_settings.at("sources");
 		if (sources.at("externalSync").get<bool>() && sources.at("timecode") != "internal")
 			config.follow = sources.at("timecode") == "mtc" ? Source::Mtc : Source::Ltc;
@@ -626,6 +624,47 @@ namespace gnubase::engine
 		}
 	}
 
+	void SyncOutput::readDestinations(const Json& settings, Config& config)
+	{
+		config = Config{};
+		for (const Json& port : settings.at("midiClock").at("ports"))
+			config.clockSlots.at(config.clockCount++) = m_midi->outputSlot(port.get<std::string>());
+		for (const Json& port : settings.at("mtc").at("ports"))
+			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
+		config.options.alwaysSendStart = settings.at("midiClock").at("alwaysSendStart").get<bool>();
+		config.options.clockInStop = settings.at("midiClock").at("sendInStop").get<bool>();
+		config.options.clockFollowsPosition = settings.at("midiClock").at("followsProjectPosition").get<bool>();
+		config.options.mtcFollowsTime = settings.at("mtc").at("followsProjectTime").get<bool>();
+	}
+
+	std::vector<std::string> SyncOutput::destinations() const
+	{
+		std::vector<std::string> ports;
+		for (const Json& port : m_settings.at("midiClock").at("ports"))
+			ports.push_back(port.get<std::string>());
+		for (const Json& port : m_settings.at("mtc").at("ports"))
+			ports.push_back(port.get<std::string>());
+		return ports;
+	}
+
+	void SyncOutput::applyForRender(const Json& setup)
+	{
+		std::string problem = validate(setup, settingsSchema());
+		if (problem.empty())
+			problem = portListedTwice(setup);
+		if (!problem.empty())
+		{
+			logging::warning("The render plays without the synchronization destinations: {}", problem);
+			return;
+		}
+		Json settings = changedBy(defaultSettings(), setup);
+		if (settings == m_settings)
+			return;
+		m_settings = std::move(settings);
+		readDestinations(m_settings, m_config.writeBuffer());
+		m_config.publish();
+	}
+
 	void SyncOutput::setAudioInputs(std::vector<std::string> names)
 	{
 		m_audioInputs = std::move(names);
@@ -661,6 +700,16 @@ namespace gnubase::engine
 			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		for (size_t i = 0; i < config.mtcCount; ++i)
 			midi.send(config.mtcSlots.at(i), m_generator.mtc(), time, deviceRate);
+	}
+
+	void SyncOutput::stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept
+	{
+		const Config& config = m_config.readBuffer();
+		if (config.clockCount == 0)
+			return;
+		m_generator.silenceStop();
+		for (size_t i = 0; i < config.clockCount; ++i)
+			midi.send(config.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels,
