@@ -1176,6 +1176,70 @@ TEST_CASE("an audio track's input takes output busses, group and effect channels
 	CHECK(order.size() == count);
 }
 
+TEST_CASE("routingReach holds what routingLoops says for every channel and bus", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	// Every kind of edge the walk follows: sends, direct routes, an input from an output bus, a bus with a child, an
+	// insert whose side-chain source is a group, and the MIDI sends of an instrument track.
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId out = busses[1].at("id").get<ObjectId>();
+	const ObjectId spare = run(client, "bus.add", {{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "bus.add", {{"parent", spare}, {"name", "Pair"}, {"format", "stereo"}});
+	const ObjectId audio = channelOf(run(client, "track.add", {{"type", "audio"}}));
+	const ObjectId group = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId other = channelOf(run(client, "track.add", {{"type", "group"}}));
+	const ObjectId effect = channelOf(run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}}));
+	const ObjectId host = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	const ObjectId player = channelOf(run(client, "track.add", {{"type", "instrument"}}));
+	run(client, "channel.set", {{"channel", host}, {"instrument", "testSynth"}});
+	run(client, "channel.set", {{"channel", player}, {"instrument", "testSynth"}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", host}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const Json route = {{"routes", {{{"slot", 2}, {"destination", spare}}}}};
+	run(client, "channel.set", {{"channel", audio}, {"output", 0}, {"input", spare}});
+	run(client, "channel.set", {{"channel", group}, {"output", slot}});
+	run(client, "channel.set", sends(group, {{{"send", 1}, {"destination", other}}}));
+	run(client, "channel.set", {{"channel", other}, {"output", effect}, {"directRouting", route}});
+	run(client, "channel.set", {{"channel", effect}, {"output", spare}});
+	run(client, "channel.set",
+		{{"channel", host}, {"output", out},
+			{"midiSends", {{"slots", Json::array({{{"effect", "transformer"}, {"output", player}}})}}}});
+
+	// The group reaches the host's insert's side-chain input, which its events leave alone: the player plays the host's
+	// MIDI and takes the group's audio as a send's destination, as channel.set does.
+	const Project project = projectFromJson(run(client, "project.get"));
+	REQUIRE(!routingLoops(project, player, group));
+	CHECK(routingReach(project, player).upstream.count(group) == 0);
+	// The group's audio does reach the host itself, at that input.
+	CHECK(routingLoops(project, host, group));
+	CHECK(routingReach(project, host).upstream.count(group) == 1);
+
+	// Both of a channel's or a bus's sets hold what routingLoops says of every other one.
+	std::vector<ObjectId> objects;
+	objects.reserve(project.channels.size() + project.busses.size());
+	for (const auto& each : project.channels)
+		objects.push_back(each.first);
+	for (const Bus& bus : project.busses)
+		objects.push_back(bus.id);
+	REQUIRE(objects.size() > 8);
+	for (const ObjectId id : objects)
+	{
+		const RoutingReach reach = routingReach(project, id);
+		for (const ObjectId object : objects)
+		{
+			INFO(id << " and " << object);
+			CHECK((reach.downstream.count(object) != 0) == routingLoops(project, object, id));
+			CHECK((reach.upstream.count(object) != 0) == routingLoops(project, id, object));
+		}
+	}
+}
+
 TEST_CASE("an audio track that monitors a group channel plays what the group plays", "[integration]")
 {
 	// The sine through a track that plays into a group channel, which goes to a spare output bus, and a track that

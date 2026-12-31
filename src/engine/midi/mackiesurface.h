@@ -239,12 +239,14 @@ namespace gnubase::engine::midi::mackie
 		std::string name;
 	};
 	// Where a channel's sends can go (Remote Control Devices pp. 19-23): none, and the group, effect and folder
-	// channels other than its own whose audio doesn't come back to it.
-	std::vector<Destination> sendDestinationsOf(const Project& project, ObjectId channel);
+	// channels other than its own whose audio doesn't come back to it. reach is the channel's, from routingReach: the
+	// one walk that answers it for all the sends of a page.
+	std::vector<Destination> sendDestinationsOf(const Project& project, ObjectId channel, const RoutingReach& reach);
 	// Where a channel plays (its output) or what it records or listens to (its input, pp. 28-29): none, the
 	// top-level busses of that direction, and the group, effect and folder channels, without those its audio comes
 	// back from.
-	std::vector<Destination> routingChoicesOf(const Project& project, ObjectId channel, bool input);
+	std::vector<Destination> routingChoicesOf(
+		const Project& project, ObjectId channel, bool input, const RoutingReach& reach);
 
 	struct Cell
 	{
@@ -272,7 +274,7 @@ namespace gnubase::engine::midi::mackie
 		uint8_t send = 0;   // SendPan and Choice: the send, 1 to g_maxSends, 0 for the channel's own routing
 		bool input = false; // Choice: the channel's input bus instead of its output
 		std::vector<Destination> choices; // Choice: where it can go, none first
-		ObjectId choice = 0;              // Choice: where it goes now
+		ObjectId choice = 0;              // Choice: where it goes now, which the choices may not have
 	};
 	struct Page
 	{
