@@ -17,7 +17,12 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   project (p. 51): the user setting `audio.externalInstruments`, by name, which `externalInstrument.add`,
   `externalInstrument.set` and `externalInstrument.remove` change. `externalInstrument.list` lists them with `used` (the
   instrument of a track of the project is it) and `missingPorts` (return ports the open device doesn't have, which stay
-  silent), and `missing` names the ones tracks play but that aren't set up. The instrument track plays one with
+  silent), and `missing` names the ones tracks play but that aren't set up. Favorites (pp. 50-51) keep an instrument's
+  settings, by its name, in the user setting `audio.externalInstrumentFavorites`: Add Selected Instrument to Favorites
+  (`externalInstrument.saveFavorite`), a click on one to set the instrument up with them, a new one or in place of its
+  settings (`externalInstrument.applyFavorite`), and Remove Favorite (`externalInstrument.removeFavorite`). Changing or
+  removing an instrument leaves its favorite as it is, and `externalInstrument.list` lists them as `favorites`, with
+  their MIDI device. The instrument track plays one with
   `channel.set instrument` `externalInstrument:<name>`: the track's MIDI goes to the MIDI device's output port, and what
   comes in on the return ports becomes the track's audio, converted like an external effect's return. Two tracks that
   play the same external instrument each get the whole return, so it sounds twice. Its latency is the device's round
@@ -95,7 +100,12 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   (any slot for `source`, post-fader slots for `inserts`, `strip` and `panner`) and then isn't needed, but one on
   another channel that plays into it is. An external instrument is the track's source, so any render of it or of what
   it plays into needs it. A render that needs no hardware runs offline as ever, so a track with an external effect after
-  the fader freezes without it, and still plays through it.
+  the fader freezes without it, and still plays through it. While it plays through the hardware, the project's MIDI clock
+  and MIDI timecode destinations get the render's own clock and timecode, and the live engine sends nothing there
+  meanwhile, so hardware that follows the clock goes along with the file, not with what the project plays elsewhere
+  ([sync.md](sync.md)). A clock that the project played until the render took over gets its Stop first, as a receiver
+  takes the render's Song Position Pointer only while it stands. Once the render ended, was cancelled or its device
+  stopped, the destinations get Stop and the live engine starts afresh, from where it plays.
 
 ## In the engine
 
@@ -121,7 +131,11 @@ and Constrain Delay Compensation leaves out. The audio thread copies its inputs 
 another one, without waiting: what isn't rendered in time fails the render. The private engine's MIDI ports are the
 instruments' ports by the same keys (`HardwareRender::midiBackends`), and pass their messages, timed in the render's
 frames, to the audio thread, which keeps them and sends each at the live ports when it is due, as they come track by
-track, not in time order. It resets those ports before the render's first block and after its last one. The job connects
+track, not in time order. It resets those ports before the render's first block and after its last one. The project's synchronization
+destinations are its ports as well (`Setup::sync`), which the private engine's `SyncOutput` clocks and timecodes from
+its own playback, while the live engine's `handOverToRender` sends Stop to a clock that ran and then drops what it
+would send; the audio thread sends Stop to those ports once the render let go of them, and when the device stops
+during it (#3334). The job connects
 right before the first block, between two blocks of the device, and the audio thread lets go of the render at the block
 after it finished; stopping the device does it at once. Before an offline block (`audio.render`), the live engine waits
 for the render instead, so tests don't depend on how fast either is.
@@ -136,8 +150,10 @@ for the render instead, so tests don't depend on how fast either is.
   so the files lack those notes.
 - The parameter window of an external instrument (pp. 49–50), with Activate, Delay and Return Gain: Edit opens the
   instrument's panel, which has no parameters, so its delay and return gain are set in its page of the Audio
-  Connections. Favorites of external instruments in their page's menu (pp. 50–51) and MIDI device patches for an
-  external instrument track.
+  Connections.
+- Favorites of external instruments in their page's menu (pp. 50–51): the favorites themselves are in the engine
+  (`externalInstrument.saveFavorite` and the two above), so only their menu lacks.
+- MIDI device patches for an external instrument track.
 - Several mono and stereo returns per external instrument (p. 48): here it is one return of up to 16 channels.
 - Bypass External Instrument (p. 50): an external instrument is the track's instrument and has no bypass switch of its
   own.
@@ -169,9 +185,12 @@ and an instrument the project misses with Connect External Instrument, which goe
 sample in line with another track, delay, return gain and a new device latency while in use; the settings, the user
 setting on another engine and a project whose instrument isn't set up; an export with the instrument's return and MIDI,
 one with two instruments whose notes arrive in time order, a freeze, a cancelled export that ends its note, and the
-refused preview. `tests/addtrack_tests.cpp`: the Instrument list offering the external instruments that are set up,
-tagged External, adding a track that plays one, and dropping the one that isn't set up any more; and
-`tests/inspector_tests.cpp` and `tests/instrumentrack_ui_tests.cpp`: the inspector's, the track list's and the rack's
-lists offering one, choosing it, and naming it without the prefix once it isn't set up. The drag test in
-`tests/audioconnections_ui_tests.cpp` renames a track while a drag runs in a value field of either hardware page, which
-refreshes the dialog in full, and checks that the row and the drag stay.
+refused preview; an instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and
+the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through,
+across a tempo change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the
+Stop of a cancelled export and of one whose device stops. `tests/addtrack_tests.cpp`: the Instrument list offering the
+external instruments that are set up, tagged External, adding a track that plays one, and dropping the one that isn't
+set up any more; and `tests/inspector_tests.cpp` and `tests/instrumentrack_ui_tests.cpp`: the inspector's, the track
+list's and the rack's lists offering one, choosing it, and naming it without the prefix once it isn't set up. The drag
+test in `tests/audioconnections_ui_tests.cpp` renames a track while a drag runs in a value field of either hardware
+page, which refreshes the dialog in full, and checks that the row and the drag stay.

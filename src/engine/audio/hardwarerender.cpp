@@ -88,10 +88,18 @@ namespace gnubase::engine
 	{
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> backends;
 		const std::string separator = "/out/"; // MidiPorts' keys: backend/out/id
-		for (const auto& [key, slot] : m_setup.midi)
-			if (const size_t at = key.find(separator); at != std::string::npos)
-				backends.push_back(
-					std::make_unique<MidiBackend>(*this, key.substr(0, at), key.substr(at + separator.size()), slot));
+		const auto add = [this, &backends, &separator](const std::pair<const std::string, int>& port)
+		{
+			if (const size_t at = port.first.find(separator); at != std::string::npos)
+				backends.push_back(std::make_unique<MidiBackend>(
+					*this, port.first.substr(0, at), port.first.substr(at + separator.size()), port.second));
+		};
+		for (const auto& port : m_setup.midi)
+			add(port);
+		// A destination that an external instrument plays too has one backend, and the port once.
+		for (const auto& port : m_setup.sync)
+			if (m_setup.midi.find(port.first) == m_setup.midi.end())
+				add(port);
 		return backends;
 	}
 
@@ -240,6 +248,9 @@ namespace gnubase::engine
 			if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin))
 				if (const std::string port = midiOutputPort(channel); !port.empty())
 					setup.midi[port] = m_midi.outputSlot(port);
+		// The render clocks and timecodes the project's synchronization destinations itself (#3334).
+		for (const std::string& port : m_sync.destinations())
+			setup.sync[port] = m_midi.outputSlot(port);
 		const std::scoped_lock lock(m_hardwareAccess.mutex);
 		setup.device = m_hardwareAccess.device;
 		return setup;
@@ -276,6 +287,9 @@ namespace gnubase::engine
 		if (m_hardwareAccess.running)
 			return;
 		playing->resetMidi(m_midi, hostTime());
+		// No block ends the render's clock now: the destinations get its Stop at once (#3334).
+		if (m_device != nullptr)
+			m_sync.stopDestinations(m_midi, hostTime(), m_device->format().sampleRate);
 		m_hardwareAccess.render.store(nullptr, std::memory_order_release);
 	}
 
@@ -287,6 +301,10 @@ namespace gnubase::engine
 		if (playing == nullptr)
 			return;
 		playing->resetMidi(m_midi, hostTime());
+		// The render drove the synchronization destinations while it played, and no block ends its clock now: they
+		// get its Stop at once (#3334).
+		if (m_device != nullptr)
+			m_sync.stopDestinations(m_midi, hostTime(), m_device->format().sampleRate);
 		playing->fail("the audio device stopped");
 	}
 
@@ -319,6 +337,9 @@ namespace gnubase::engine
 			return;
 		}
 		render.resetMidi(m_midi, portTime);
+		// The render drove the synchronization destinations while it played: they get the Stop that ends its clock,
+		// and the live engine starts afresh from here on (#3334).
+		m_sync.stopDestinations(m_midi, portTime, m_device->format().sampleRate);
 		m_hardwareAccess.render.store(nullptr, std::memory_order_release); // last: another render may free it now
 	}
 }

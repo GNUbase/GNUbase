@@ -1966,6 +1966,18 @@
 	{
 		background-color: #ffff00;
 	}
+	.se-pitch-tilt
+	{
+		background-color: #ffff00;
+	}
+	.se-pitch-range
+	{
+		background-color: #00ffff;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #ffffff;
+	}
 	.se-pitch-name
 	{
 		color: #ffffff;
@@ -2503,7 +2515,7 @@
 	{
 		color: #ff8c8c;
 	}
-	.media-list span.detail
+	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #c8c8c8;
 	}
