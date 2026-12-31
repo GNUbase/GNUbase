@@ -621,3 +621,101 @@ TEST_CASE("a panel embeds a panel of a node below its own as a subpanel", "[inte
 	rack.run("midiDevice.import", {{"path", path}});
 	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
 }
+
+TEST_CASE("a panel of a node belongs to the nodes that share its parameters, each with its own values", "[integration]")
+{
+	Rack rack;
+	// The reference's identical channels (MIDI Devices p. 19): channels 2 and 3 have channel 1's parameters, with a
+	// channel and values of their own, so one panel of channel 1 is every channel's.
+	const Json nodes = {{{"path", ""}},
+		{{"path", "Ch 1"}, {"channel", 1},
+			{"parameters",
+				{{{"name", "Volume"}, {"controller", 7}}, {{"name", "Pan"}, {"controller", 10}, {"default", 64}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}, {{"path", "Ch 3"}, {"channel", 3}, {"sameAs", "Ch 1"}},
+		{{"path", "Drums"}, {"channel", 10}, {"parameters", {{{"name", "Level"}, {"controller", 7}}}}}};
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"channel", 1},
+		{"controls",
+			{{{"name", "Volume"}, {"parameter", "Volume"}}, {{"name", "Pan"}, {"parameter", "Pan"}},
+				{{"name", "Cutoff"}, {"controller", 74}}}}};
+	// A panel of the device itself embeds that one once per channel (MIDI Devices p. 20): each subpanel names the
+	// node whose channel it shows, and one that names none shows the node of the panel that it embeds.
+	const Json mixer = {{"name", "Mixer"},
+		{"controls",
+			{{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}},
+				{{"name", "Ch 3"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 3"}}}}};
+	const Json device = rack.set({{"nodes", nodes}, {"panels", {channel, mixer}}});
+	REQUIRE(device.at("panels")[1].at("controls")[1].at("node") == "Ch 2");
+
+	// Every view of the channel panel has its own values, which start at the parameters' defaults.
+	const auto shown = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return rack.run("midiDevice.panelValues", parameters).at("panels");
+	};
+	const Json defaults = Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 0}};
+	CHECK(shown("") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
+	CHECK(shown("Ch 1") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
+	CHECK(shown("Ch 2") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
+
+	// A move on a shared panel sends on the channel of the node whose view it is, and keeps that view's value: the
+	// channels' faders work independently.
+	const auto move = [&](const std::string& control, int value, const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Channel"}, {"control", control}, {"value", value}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return parameters;
+	};
+	CHECK(rack.run("midiDevice.sendControl", move("Volume", 100, "Ch 2")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB1, 7, 100}});
+	CHECK(shown("Ch 2").at("Channel") == Json{{"Volume", 100}, {"Pan", 64}, {"Cutoff", 0}});
+	CHECK(shown("Ch 1").at("Channel") == defaults);
+	CHECK(shown("Ch 3").at("Channel") == defaults);
+	CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
+		Json{{"device", "Rack"}, {"panel", "Channel"}, {"control", "Volume"}, {"value", 100}, {"node", "Ch 2"}});
+	// A control with a controller of its own, which a parameter doesn't move, is each view's too.
+	CHECK(rack.run("midiDevice.sendControl", move("Cutoff", 3, "Ch 3")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB2, 74, 3}});
+	CHECK(shown("Ch 3").at("Channel") == Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 3}});
+	CHECK(shown("Ch 2").at("Channel").at("Cutoff") == 0);
+	// Without a node, the panel's own node's view is meant, as a panel of one node has always been.
+	CHECK(rack.run("midiDevice.sendControl", move("Volume", 20, "")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 7, 20}});
+	CHECK(shown("").at("Channel").at("Volume") == 20);
+	CHECK(shown("Ch 2").at("Channel").at("Volume") == 100);
+
+	// A node that the device doesn't have, and one that doesn't share the panel's node, are refused.
+	CHECK_THAT(
+		rack.reject("midiDevice.sendControl", move("Volume", 1, "Other")), ContainsSubstring("Rack has no node Other"));
+	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Volume", 1, "Drums")),
+		ContainsSubstring("the panel Channel of Rack is not shown for node Drums"));
+	CHECK_THAT(rack.reject("midiDevice.panelValues", {{"device", "Rack"}, {"node", "Other"}}),
+		ContainsSubstring("Rack has no node Other"));
+
+	// A subpanel shows the panel of a node that shares its own node, below its own panel's, and nothing else.
+	const auto refused = [&](const Json& control)
+	{
+		return rack.refused(
+			{{"nodes", nodes}, {"panels", {channel, {{"name", "Mixer"}, {"controls", Json::array({control})}}}}});
+	};
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Drums"}}),
+		ContainsSubstring("the subpanel Ch 2 of the panel Mixer of Rack embeds the panel Channel, whose node Ch 1 is "
+						  "not shared with node Drums"));
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Other"}}),
+		ContainsSubstring("Rack has no node Other"));
+	CHECK_THAT(refused({{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Mixer"}, {"node", "Ch 2"}}),
+		ContainsSubstring("embeds the panel Mixer of the device itself, which is not below"));
+
+	// Export Setup and Import Setup carry each subpanel's node.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	const Json read = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0);
+	CHECK(read.at("panels") == device.at("panels"));
+	rack.run("midiDevice.remove", {{"name", "Rack"}});
+	rack.run("midiDevice.import", {{"path", path}});
+	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
+}

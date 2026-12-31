@@ -116,12 +116,26 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   on has a size of its own only when the panel has one, and only then clips them at it. Every change of a
   control sends it; the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels
   are a format of its own, as the reference's panel files have no published schema.
+- **A panel of identical nodes** (MIDI Devices pp. 19–20). A node whose `sameAs` names another one shares its parameters,
+  and with them its panels: a panel made for channel 1 exists for channels 2 to 16 as well, one panel and not sixteen,
+  and each of those views has its own MIDI channel and its own values of the parameters and of the controls. The panel
+  window lists such a panel for every node that shares its node's, and a subpanel's `node` names the node whose view of
+  the panel it embeds — the panel's own node or one that shares it, below the panel's own node too, and refused
+  otherwise — so that a panel of the device embeds one channel's panel once per channel. `midiDevice.sendControl` takes
+  `node`, the node whose view of the panel it moves: a controller goes on that node's MIDI channel, which leaves the
+  panel's own `channel` to the panel's own view, and a parameter is that node's, as a control without a node of its own
+  is the one of the node that its panel is shown for. `midiDevice.panelValues` takes `node`
+  too, the view whose values are wanted: a panel that the node has shows its values, and the others as their own nodes
+  show them. The event `midiDevice.controlChanged` names the view as `node` when it isn't the panel's own, and panels
+  and controls move together as they do anywhere else. Snapshots keep a shared panel as its own node shows it.
 
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
   device's panels, No Panel at first, a panel of a node shown as "Node / Panel", the panel chosen with its controls, and
   Open Device Panels, which opens the device's window on the chosen panel; Ctrl/Cmd-click on it opens a menu of all the
-  device's panels, named with their nodes, and picking one opens the window on that panel. The choice is the user's for
+  device's panels, named with their nodes, and picking one opens the window on that panel. A panel of identical nodes
+  shows as its own node sees it; the panel window shows it for every node that shares that one. The choice is the user's
+  for
   the device (`ui.devicePanels`), so both sections show the same panel. The area the panel's objects are placed on is
   the panel's size when it has one, so that a panel wider than the section scrolls its list of controls, and clips the
   objects at it; without a size it keeps the controls that have no place flowing and wrapping as before.
@@ -220,10 +234,11 @@ and undo.
 
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
-- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): one panel shared by identical nodes (`sameAs`), so that
-  a parent panel embeds it once per channel, where today every channel needs a panel of its own (MIDI Devices p. 12);
-  Depth Focus (MIDI Devices pp. 19–20); importing bitmaps as backgrounds; and the MIDI Device Automation track that
-  Write Automation writes from the panel, which waits for the automation write modes.
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): Depth Focus, the red rectangle around the level that is
+  edited, which needs the edit area to show the objects of the panels that subpanels embed first (MIDI Devices pp. 12,
+  20); importing bitmaps as backgrounds (p. 12); and the MIDI Device Automation track that Write Automation writes from
+  the panel, which waits for the automation write modes. Snapshots keep a shared panel as its own node shows it, and the
+  Device Panel sections show it that way too, as their choice is a panel and not a node of the device.
 
 ## Checks
 
@@ -251,6 +266,14 @@ and undo.
   the embedded panel's change showing, the panel window showing an embedded object at the subpanel's place and
   sending on its own panel, and a panel without a width and height showing its placed control in the section and in
   the panel window, which takes a click and the key after it and sends.
+- `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (a panel of identical nodes): a panel of a
+  channel sent for the view of each channel that shares its node's, on that channel and with its parameter values,
+  without a node for the panel's own, a control with a controller of its own per view, the views' values, a node the
+  device doesn't have and one that shares nothing with the panel's refused, a subpanel's node accepted for a node that
+  shares the embedded panel's and refused for another, for one the device doesn't have and for one that isn't below the
+  panel's node, Export Setup and Import Setup carrying it, the panel window listing a shared panel for the node chosen
+  and sending in that node's view, and the Edit Panel window's subpanel row listing the panel once per channel and
+  writing the node whose view it shows.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
   showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel

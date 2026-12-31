@@ -33,12 +33,31 @@ namespace gnubase::engine::midi
 	// The parameters of a node, its own or the shared ones; an empty list if there is no such node.
 	const Json& deviceParameters(const Json& device, const std::string& node);
 
+	// Whether a device has a node of that path.
+	bool deviceHasNode(const Json& device, const std::string& node);
+
+	// The nodes that share a node's parameters (sameAs): the node whose parameters they are, which is the node itself
+	// unless it has another's, and the nodes that have them.
+	std::vector<std::string> nodeGroup(const Json& device, const std::string& node);
+
+	// Whether a panel is shown for a node: for the node it belongs to, or for one that shares that node's parameters.
+	// Such a panel is the identical nodes' one panel (the separate document MIDI Devices p. 19).
+	bool panelShownFor(const Json& device, const Json& panel, const std::string& node);
+
+	// The MIDI channel that a node's messages go on: its own, or the nearest parent's with one, 1 without any.
+	int nodeChannel(const Json& device, const std::string& node);
+
+	// The node that a panel's control acts on: the one it names, or the device itself for a control of a panel's own
+	// node, which has no node of its own, else the node whose view of the panel it is.
+	std::string controlNode(const Json& panel, const Json& control, const std::string& shownFor);
+
 	// The panel of a device by its name, or null: the one that a subpanel control of another panel embeds, and that
 	// midiDevice.sendControl and midiDevice.panelValues name.
 	const Json* devicePanel(const Json& device, const std::string& name);
 
-	// A panel of the device whose controls that are assigned to parameters have the parameters' min, max and default.
-	Json resolvedPanel(const Json& device, Json panel);
+	// A panel of the device whose controls that are assigned to parameters have the parameters' min, max and default,
+	// as the node shownFor sees them: empty for the panel's own node.
+	Json resolvedPanel(const Json& device, Json panel, const std::string& shownFor = {});
 
 	// The MIDI message that sends the node's parameter at value: a controller on the node's MIDI channel, or the
 	// parameter's SysEx message. values are those of the node's parameters by name, for formulas that name them.

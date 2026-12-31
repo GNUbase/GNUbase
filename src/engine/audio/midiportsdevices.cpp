@@ -76,41 +76,83 @@ namespace gnubase::engine
 			return nodes;
 		}
 
-		// The controls' values: those of their parameters, or what is kept of controls without one, else their
+		// The values of one panel's controls as the node shownFor sees the panel, which is one that shares the
+		// panel's node's parameters: those of their parameters, or what is kept of controls without one, else their
 		// defaults.
-		Json controlValues(const Json& device, const Json& keptControls, const Json& keptParameters)
+		Json panelControlValues(const Json& device, const Json& panel, const Json& keptPanel, const Json& parameters,
+			const std::string& shownFor)
+		{
+			const auto own = panel.value("node", std::string());
+			const bool shared = !shownFor.empty() && shownFor != own && midi::panelShownFor(device, panel, shownFor);
+			const Json kept = keptPanel.value(shared ? shownFor : std::string(), Json::object());
+			Json values = Json::object();
+			for (const Json& control : panel.at("controls"))
+			{
+				const auto controlName = control.at("name").get<std::string>();
+				if (control.contains("parameter"))
+				{
+					const Json node =
+						parameters.value(midi::controlNode(panel, control, shared ? shownFor : own), Json::object());
+					if (const auto value = node.find(control.at("parameter").get<std::string>()); value != node.end())
+						values[controlName] = *value;
+				}
+				else if (control.contains("controller")) // else a label, a background or a subpanel
+				{
+					values[controlName] = valueOf(control, kept, canSend);
+				}
+			}
+			return values;
+		}
+
+		// The controls' values of every panel, as the node shownFor sees them; without one, each as its own node does.
+		Json controlValues(
+			const Json& device, const Json& keptControls, const Json& keptParameters, const std::string& shownFor)
 		{
 			const Json parameters = deviceValues(device, keptParameters);
 			Json panels = Json::object();
 			for (const Json& panel : device.value("panels", Json::array()))
 			{
 				const auto name = panel.at("name").get<std::string>();
-				const Json kept = keptControls.value(name, Json::object());
-				Json values = Json::object();
-				for (const Json& control : panel.at("controls"))
-				{
-					const auto controlName = control.at("name").get<std::string>();
-					if (control.contains("parameter"))
-					{
-						const Json node = parameters.value(control.value("node", std::string()), Json::object());
-						if (const auto value = node.find(control.at("parameter").get<std::string>());
-							value != node.end())
-							values[controlName] = *value;
-					}
-					else if (control.contains("controller")) // else a label, a background or a subpanel
-					{
-						values[controlName] = valueOf(control, kept, canSend);
-					}
-				}
-				panels[name] = std::move(values);
+				panels[name] =
+					panelControlValues(device, panel, keptControls.value(name, Json::object()), parameters, shownFor);
 			}
 			return panels;
 		}
 
-		std::vector<uint8_t> controllerMessage(const Json& panel, const Json& control, int value)
+		// The values of every view of a device's panels: those of their own nodes under "", and for each node that
+		// shares a panel's node's parameters, that panel as the node sees it.
+		Json allViews(const Json& device, const Json& keptControls, const Json& keptParameters)
 		{
-			return {static_cast<uint8_t>(0xB0 | (panel.value("channel", 1) - 1)),
-				control.at("controller").get<uint8_t>(), static_cast<uint8_t>(value)};
+			const Json parameters = deviceValues(device, keptParameters);
+			Json views = Json::object();
+			views[std::string()] = Json::object();
+			for (const Json& panel : device.value("panels", Json::array()))
+			{
+				const auto name = panel.at("name").get<std::string>();
+				const Json kept = keptControls.value(name, Json::object());
+				views[std::string()][name] = panelControlValues(device, panel, kept, parameters, std::string());
+				const auto own = panel.value("node", std::string());
+				for (const std::string& node : midi::nodeGroup(device, own))
+				{
+					if (node == own)
+						continue;
+					if (views.find(node) == views.end())
+						views[node] = Json::object();
+					views[node][name] = panelControlValues(device, panel, kept, parameters, node);
+				}
+			}
+			return views;
+		}
+
+		// The controller message of a control that the node shownFor moves: on the panel's channel, or on the
+		// channel of the node whose view it is, which a panel's own channel has nothing to do with.
+		std::vector<uint8_t> controllerMessage(
+			const Json& device, const Json& panel, const Json& control, const std::string& shownFor, int value)
+		{
+			const int channel = shownFor == panel.value("node", std::string()) ? panel.value("channel", 1)
+																			   : midi::nodeChannel(device, shownFor);
+			return {static_cast<uint8_t>(0xB0 | (channel - 1)), control.at("controller").get<uint8_t>(),
+				static_cast<uint8_t>(value)};
 		}
 
 		const Json& parameterOf(const Json& device, const std::string& node, const std::string& name)
@@ -130,10 +172,10 @@ namespace gnubase::engine
 		return devices.at(name);
 	}
 
-	Json MidiPorts::panelValues(const std::string& name) const
+	Json MidiPorts::panelValues(const std::string& name, const std::string& shownFor) const
 	{
-		return controlValues(
-			device(name), m_panelValues.value(name, Json::object()), m_parameterValues.value(name, Json::object()));
+		return controlValues(device(name), m_panelValues.value(name, Json::object()),
+			m_parameterValues.value(name, Json::object()), shownFor);
 	}
 
 	bool MidiPorts::sendToDevice(const Json& device, const std::vector<std::vector<uint8_t>>& messages)
@@ -167,14 +209,21 @@ namespace gnubase::engine
 		return sendToDevice(device, {message});
 	}
 
-	bool MidiPorts::sendControl(const Json& parameters)
+	bool MidiPorts::sendControl(const Json& parameters, std::string& view)
 	{
 		const auto name = parameters.at("device").get<std::string>();
 		const auto panelName = parameters.at("panel").get<std::string>();
 		const auto controlName = parameters.at("control").get<std::string>();
 		const Json device = this->device(name);
-		const Json panel =
-			midi::resolvedPanel(device, named(device.value("panels", Json::array()), panelName, "panel", name));
+		const Json shown = named(device.value("panels", Json::array()), panelName, "panel", name);
+		// The node whose view of the panel is moved: the panel's own, or one that shares its parameters.
+		const auto own = shown.value("node", std::string());
+		const auto shownFor = parameters.value("node", own);
+		if (!midi::deviceHasNode(device, shownFor))
+			throw CommandError(name + " has no node " + shownFor);
+		if (!midi::panelShownFor(device, shown, shownFor))
+			throw CommandError("the panel " + panelName + " of " + name + " is not shown for node " + shownFor);
+		const Json panel = midi::resolvedPanel(device, shown, shownFor);
 		const Json control = named(panel.at("controls"), controlName, "control", "the panel");
 		const bool assigned = control.contains("parameter");
 		if (!assigned && !control.contains("controller"))
@@ -184,11 +233,13 @@ namespace gnubase::engine
 			throw CommandError(control.value("kind", std::string()) == "switch"
 					? "a switch sends its min or its max"
 					: "the value is outside the control's range");
+		// The view that the values of this move belong to, and that its event names: empty for the panel's own node.
+		view = shownFor == own ? std::string() : shownFor;
 		if (assigned)
-			return setParameter(
-				name, device, control.value("node", std::string()), control.at("parameter").get<std::string>(), value);
-		m_panelValues[name][panelName][controlName] = value;
-		return sendToDevice(device, {controllerMessage(panel, control, value)});
+			return setParameter(name, device, midi::controlNode(shown, control, shownFor),
+				control.at("parameter").get<std::string>(), value);
+		m_panelValues[name][panelName][view][controlName] = value;
+		return sendToDevice(device, {controllerMessage(device, panel, control, shownFor, value)});
 	}
 
 	Json MidiPorts::snapshot(const std::string& name, const std::string& node) const
@@ -276,8 +327,9 @@ namespace gnubase::engine
 				const auto value = restored.find(controlName);
 				if (value == restored.end() || !control.contains("controller") || !canSend(control, value->get<int>()))
 					continue;
-				keptControls[panelName][controlName] = *value;
-				messages.push_back(controllerMessage(panel, control, value->get<int>()));
+				keptControls[panelName][std::string()][controlName] = *value;
+				messages.push_back(
+					controllerMessage(device, panel, control, panel.value("node", std::string()), value->get<int>()));
 			}
 		}
 		m_parameterValues[name] = std::move(keptParameters);
@@ -291,21 +343,36 @@ namespace gnubase::engine
 			Json::parse(R"({"type": "object", "properties": {"sent": {"type": "boolean"}}, "required": ["sent"]})");
 		const Json valueSchema = {
 			{"type", "integer"}, {"minimum", -midi::g_maxParameterValue}, {"maximum", midi::g_maxParameterValue}};
-		// Announces the values that changed since before (panelValues), one event for each control.
-		const auto announce = [this](CommandContext& context, const std::string& device, const Json& before)
+		// The values of every view of a device's panels now, as the events of a change name them.
+		const auto views = [this](const std::string& device)
 		{
-			const Json now = panelValues(device);
-			for (const auto& [panel, values] : now.items())
-				for (const auto& [control, value] : values.items())
-					if (before.at(panel).at(control) != value)
-						context.emit("midiDevice.controlChanged",
-							{{"device", device}, {"panel", panel}, {"control", control}, {"value", value}});
+			return allViews(this->device(device), m_panelValues.value(device, Json::object()),
+				m_parameterValues.value(device, Json::object()));
+		};
+		// Announces the values that changed since before (views), one event for each control, with the node whose
+		// view changed when it isn't the panel's own node.
+		const auto announce = [this, views](CommandContext& context, const std::string& device, const Json& before)
+		{
+			// The values of every view, which the iteration holds on to.
+			const Json now = views(device);
+			for (const auto& [view, panels] : now.items())
+				for (const auto& [panel, values] : panels.items())
+					for (const auto& [control, value] : values.items())
+						if (before.at(view).at(panel).at(control) != value)
+						{
+							Json event = {{"device", device}, {"panel", panel}, {"control", control}, {"value", value}};
+							if (!view.empty())
+								event["node"] = view;
+							context.emit("midiDevice.controlChanged", std::move(event));
+						}
 		};
 
 		Json controlSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
 			"required": ["device", "panel", "control", "value"], "properties": {"device": {"type": "string"},
 			"panel": {"type": "string"}, "control": {"type": "string"}}})");
 		controlSchema["properties"]["value"] = valueSchema;
+		// The node whose view of a shared panel is moved (the separate document MIDI Devices pp. 19-20).
+		controlSchema["properties"]["node"] = {{"type", "string"}};
 		engine.registerCommand(
 			{"midiDevice.sendControl", 1,
 				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "
@@ -314,18 +381,23 @@ namespace gnubase::engine
 				"output port, now. sent is false, and nothing goes out, "
 				"for a device without an output; a port that isn't connected drops it. Either way the panel keeps the "
 				"value (midiDevice.panelValues), and the event midiDevice.controlChanged has the device, the panel, "
-				"the control and its value, also for each other control with the same parameter.",
+				"the control and its value, also for each other control with the same parameter. node is the node "
+				"whose view of the panel is moved: the panel's own or one whose parameters it shares, on whose MIDI "
+				"channel a controller goes, with that node's parameter values. Without it the panel's own node is "
+				"meant; another node is refused.",
 				controlSchema, sentSchema, false},
-			[this, announce](CommandContext& context)
+			[this, announce, views](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const auto device = parameters.at("device").get<std::string>();
-				Json before = panelValues(device);
-				const bool sent = sendControl(parameters);
+				const Json before = views(device);
+				std::string view;
+				const bool sent = sendControl(parameters, view);
 				// This control's event comes also when it had the value.
-				before[parameters.at("panel").get<std::string>()][parameters.at("control").get<std::string>()] =
+				Json forced = before;
+				forced[view][parameters.at("panel").get<std::string>()][parameters.at("control").get<std::string>()] =
 					nullptr;
-				announce(context, device, before);
+				announce(context, device, forced);
 				return Json{{"sent", sent}};
 			});
 		const Json deviceSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
@@ -336,14 +408,27 @@ namespace gnubase::engine
 			return Json{{"type", "object"}, {"required", {key}},
 				{"properties", {{key, {{"type", "object"}, {"additionalProperties", values}}}}}};
 		};
+		Json shownSchema = deviceSchema;
+		shownSchema["properties"]["node"] = {{"type", "string"}};
 		engine.registerCommand(
 			{"midiDevice.panelValues", 1,
 				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
 				"panel and control: the last one midiDevice.sendControl sent since the start, their parameter's "
-				"(midiDevice.parameterValues), or the control's default. Labels and backgrounds have none.",
-				deviceSchema, valuesResult("panels"), true},
+				"(midiDevice.parameterValues), or the control's default. Labels and backgrounds have none. node is "
+				"the node whose view of the panels is wanted: a panel that it has, its own or one whose parameters "
+				"its node shares, shows the values of that node, and the others as their own nodes show them. "
+				"Without it, every panel as its own node shows it.",
+				shownSchema, valuesResult("panels"), true},
 			[this](CommandContext& context)
-			{ return Json{{"panels", panelValues(context.parameters().at("device").get<std::string>())}}; });
+			{
+				const Json& parameters = context.parameters();
+				const auto name = parameters.at("device").get<std::string>();
+				const auto node = parameters.value("node", std::string());
+				const Json device = this->device(name);
+				if (!node.empty() && !midi::deviceHasNode(device, node))
+					throw CommandError(name + " has no node " + node);
+				return Json{{"panels", panelValues(name, node)}};
+			});
 		engine.registerCommand(
 			{"midiDevice.parameterValues", 1,
 				"The values that the parameters of a MIDI device have (midiDevice.set nodes), by the node's path and "
@@ -395,11 +480,11 @@ namespace gnubase::engine
 				"event midiDevice.controlChanged follows for each control assigned to it. Fails, and keeps the old "
 				"value, if a formula names what isn't there or gives a value that doesn't fit into the message.",
 				parameterSchema, sentSchema, false},
-			[this, announce](CommandContext& context)
+			[this, announce, views](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("device").get<std::string>();
-				const Json before = panelValues(name);
+				const Json before = views(name);
 				const bool sent = setParameter(name, device(name), parameters.value("node", std::string()),
 					parameters.at("parameter").get<std::string>(), parameters.at("value").get<int>());
 				announce(context, name, before);
@@ -423,11 +508,11 @@ namespace gnubase::engine
 				"neither sends nor keeps any of the values, if a parameter's formula fails as with "
 				"midiDevice.setParameter.",
 				snapshotSchema, sentSchema, false},
-			[this, announce](CommandContext& context)
+			[this, announce, views](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("device").get<std::string>();
-				const Json before = panelValues(name);
+				const Json before = views(name);
 				const bool sent =
 					recall(name, parameters.value("folder", std::string()), parameters.at("name").get<std::string>());
 				announce(context, name, before);

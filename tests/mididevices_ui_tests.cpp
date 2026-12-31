@@ -3029,3 +3029,69 @@ TEST_CASE("a device panel shows an embedded panel's object at the subpanel's pla
 	CHECK(!values().at("Mixer").contains("Level"));
 	CHECK(app.waitUntil([&] { return elements(app, ".device-value[control=\"1\"]", panel)[0].at("text") == "1"; }));
 }
+TEST_CASE("a panel of one identical channel is every channel's, and a parent panel embeds it once per channel", "[ui]")
+{
+	// The separate document MIDI Devices pp. 19-20: a panel made for one of identical channels exists for every one
+	// of them, each with its own values and its own channel, and a panel of the device embeds it once per channel.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array({{{"path", ""}},
+		{{"path", "Ch 1"}, {"channel", 1}, {"parameters", {{{"name", "Volume"}, {"controller", 7}, {"max", 127}}}}},
+		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}});
+	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array(
+				{{{"name", "Volume"}, {"parameter", "Volume"}, {"x", 8}, {"y", 8}, {"width", 48}, {"height", 64}}})}};
+	const Json mixer = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"x", 8}, {"y", 8}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"x", 60},
+					{"y", 8}}})}};
+	app.call(
+		"midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"nodes", nodes}, {"panels", {channel, mixer}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800});
+	const auto shown = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return app.call("midiDevice.panelValues", parameters).at("panels");
+	};
+	const auto options = [&](const std::string& selector)
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	const auto chosen = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, panel))
+			if (option.at("selected").get<bool>())
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+
+	// The panel of the device embeds Channel, the panel of Ch 1, once for each channel that shares its node's
+	// parameters: each of those objects sends in its own node's view and keeps that view's value.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 2; }));
+	CHECK(elements(app, "#device-controls .device-control-name", panel).size() == 2);
+	click(app, "#device-controls knob[control=\"2\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return shown("Ch 2").at("Channel").at("Volume") == 1; }));
+	CHECK(shown("").at("Channel").at("Volume") == 0); // Ch 1, the panel's own node, keeps its own
+	CHECK(app.waitUntil([&] { return elements(app, ".device-value[control=\"2\"]", panel)[0].at("text") == "1"; }));
+
+	// The Edit Panel window lists the panel of one channel's node once for each channel that shares it, and writes
+	// the node whose view a subpanel shows.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	CHECK(options(R"sel(.control-subpanel[control="1"])sel") ==
+		(std::vector<std::string>{"Ch 1 / Channel", "Ch 2 / Channel"}));
+	CHECK(chosen(R"sel(.control-subpanel[control="2"])sel") == "Ch 2 / Channel");
+	// The subpanel that shows one channel's view keeps it, and the row of the other one lists both.
+	REQUIRE(app.waitUntil([&] { return elements(app, R"sel(.control-subpanel[control="2"])sel", panel).size() == 1; }));
+}

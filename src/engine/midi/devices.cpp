@@ -148,15 +148,20 @@ namespace gnubase::engine::midi
 		// midiDevice.sendControl finds them, every control but a label, a background and a subpanel has a controller
 		// or a parameter of the device, whose range it takes, a control's default lies within its range, and a
 		// switch's default is its min or its max, the only values it sends. A subpanel embeds a panel of a node
-		// below its own panel's, which assembles a panel of the panels of nodes and never lets one embed itself.
-		void checkPanels(const Json& panels, const std::string& device)
+		// below its own panel's, which assembles a panel of the panels of nodes and never lets one embed itself; it
+		// shows that panel for one of the nodes that share its node's parameters, its own by default (MIDI Devices
+		// pp. 19-20).
+		void checkPanels(const Json& device, const std::string& deviceName)
 		{
+			static const Json none = Json::array();
+			const auto found = device.find("panels");
+			const Json& panels = found == device.end() ? none : *found;
 			std::set<std::string> names;
 			for (const Json& panel : panels)
 			{
 				const auto name = panel.at("name").get<std::string>();
 				if (!names.insert(name).second)
-					throw CommandError(std::string(device).append(" has two panels ").append(name));
+					throw CommandError(std::string(deviceName).append(" has two panels ").append(name));
 				std::set<std::string> controls;
 				for (const Json& control : panel.at("controls"))
 				{
@@ -165,7 +170,7 @@ namespace gnubase::engine::midi
 						throw CommandError(std::string("the panel ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(" has two controls ")
 								.append(controlName));
 					const auto kind = control.value("kind", std::string("knob"));
@@ -179,7 +184,7 @@ namespace gnubase::engine::midi
 													  .append(" of the panel ")
 													  .append(name)
 													  .append(" of ")
-													  .append(device);
+													  .append(deviceName);
 						if (control.contains("controller") || control.contains("min") || control.contains("max") ||
 							control.contains("default") || assigned || control.contains("color") ||
 							control.contains("width") || control.contains("height"))
@@ -194,7 +199,7 @@ namespace gnubase::engine::midi
 								.append(" of the panel ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(" names a panel, which only a subpanel embeds"));
 					if (assigned &&
 						(graphic || control.contains("controller") || control.contains("min") ||
@@ -204,7 +209,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(" can't have a parameter and a range of its own"));
 					if (!assigned && control.contains("controller") == graphic)
 						throw CommandError(std::string(graphic ? "the " : "the control ")
@@ -214,7 +219,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(graphic ? " can't have a controller" : " needs a controller"));
 					const int min = control.value("min", 0);
 					const int max = control.value("max", 127);
@@ -225,7 +230,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(" needs min <= default <= max"));
 					if (kind == "switch" && start != min && start != max)
 						throw CommandError(std::string("the switch ")
@@ -233,7 +238,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" of ")
-								.append(device)
+								.append(deviceName)
 								.append(" needs its min or its max as its default"));
 				}
 			}
@@ -257,7 +262,7 @@ namespace gnubase::engine::midi
 												  .append(" of the panel ")
 												  .append(panel.at("name").get<std::string>())
 												  .append(" of ")
-												  .append(device);
+												  .append(deviceName);
 					const Json* target = byName(embedded);
 					if (target == nullptr)
 					{
@@ -265,7 +270,7 @@ namespace gnubase::engine::midi
 						problem.append(" embeds the panel ")
 							.append(embedded)
 							.append(", which ")
-							.append(device)
+							.append(deviceName)
 							.append(" doesn't have");
 						throw CommandError(problem);
 					}
@@ -278,6 +283,28 @@ namespace gnubase::engine::midi
 							problem.append(" of the device itself");
 						else
 							problem.append(" of node ").append(targetNode);
+						problem.append(", which is not below the panel's node ");
+						if (node.empty())
+							problem.append("of the device itself");
+						else
+							problem.append(node);
+						throw CommandError(problem);
+					}
+					// The node whose view of it the subpanel shows: the panel's own, or one that shares that
+					// node's parameters, and below this panel's node too.
+					const auto shown = control.find("node");
+					if (shown == control.end())
+						continue;
+					const auto shownNode = shown->get<std::string>();
+					if (!deviceHasNode(device, shownNode))
+						throw CommandError(std::string(deviceName).append(" has no node ").append(shownNode));
+					if (!panelShownFor(device, *target, shownNode))
+						throw CommandError(title + " embeds the panel " + embedded + ", whose node " + targetNode +
+							" is not shared with node " + shownNode);
+					if (!isBelow(shownNode, node))
+					{
+						std::string problem = title;
+						problem.append(" embeds the panel ").append(embedded).append(" of node ").append(shownNode);
 						problem.append(", which is not below the panel's node ");
 						if (node.empty())
 							problem.append("of the device itself");
@@ -617,7 +644,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(name)
 								.append(" is assigned a bank it doesn't have"));
-				checkPanels(device.value("panels", Json::array()), name);
+				checkPanels(device, name);
 				checkDeviceParameters(device, name);
 			}
 			return devices;
@@ -711,7 +738,9 @@ namespace gnubase::engine::midi
 				"and a background is its name and its color (#rrggbb, the theme's when left out). "
 				"A subpanel is the panel it embeds (panel), at its place and that panel's size, and has no "
 				"controller, range, parameter or size of its own: it embeds a panel of a node below its own "
-				"panel's, which assembles a panel of the panels of nodes. "
+				"panel's, which assembles a panel of the panels of nodes. node, the node whose view of that panel "
+				"it shows, is the panel's own or one that shares that node's parameters, so that a panel of one "
+				"identical channel is embedded once per channel; below the panel's node too. "
 				"Instead of a controller and a range, a control can have a parameter of the device: its name, and "
 				"node, "
 				"the path of its node; controls with the same one move together. "
@@ -786,7 +815,7 @@ namespace gnubase::engine::midi
 						}
 						if (changedParts) // else they are as they were, which other changes needn't mend
 						{
-							checkPanels(device.value("panels", Json::array()), name);
+							checkPanels(device, name);
 							checkDeviceParameters(device, name);
 						}
 						if (parameters.contains("controllerNames"))

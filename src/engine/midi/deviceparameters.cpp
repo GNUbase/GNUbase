@@ -376,7 +376,7 @@ namespace gnubase::engine::midi
 				if (control.contains("parameter"))
 				{
 					const auto parameter = control.at("parameter").get<std::string>();
-					const auto node = control.value("node", std::string());
+					const auto node = controlNode(panel, control, panel.value("node", std::string()));
 					if (deviceParameter(device, node, parameter) == nullptr)
 						throw CommandError("the control " + control.at("name").get<std::string>() + " of " +
 							panel.at("name").get<std::string>() + " is assigned to " + titleOf(parameter, node) +
@@ -399,17 +399,72 @@ namespace gnubase::engine::midi
 		return find(deviceParameters(device, node), "name", name);
 	}
 
+	bool deviceHasNode(const Json& device, const std::string& node)
+	{
+		return find(listOf(device, "nodes"), "path", node) != nullptr;
+	}
+
+	std::vector<std::string> nodeGroup(const Json& device, const std::string& node)
+	{
+		const Json& nodes = listOf(device, "nodes");
+		// The node whose parameters the others have: the node itself unless it has another's.
+		std::string shared = node;
+		if (const Json* found = find(nodes, "path", node); found != nullptr && found->contains("sameAs"))
+			shared = found->at("sameAs").get<std::string>();
+		std::vector<std::string> group{shared};
+		for (const Json& each : nodes)
+			if (each.at("path") != shared && each.value("sameAs", std::string()) == shared)
+				group.push_back(each.at("path").get<std::string>());
+		return group;
+	}
+
+	bool panelShownFor(const Json& device, const Json& panel, const std::string& node)
+	{
+		const auto own = panel.value("node", std::string());
+		if (own == node)
+			return true;
+		const std::vector<std::string> group = nodeGroup(device, own);
+		return std::find(group.begin(), group.end(), node) != group.end();
+	}
+
+	int nodeChannel(const Json& device, const std::string& node)
+	{
+		const Json& nodes = listOf(device, "nodes");
+		for (std::string path = node;; path = parentOf(path))
+		{
+			const Json* found = find(nodes, "path", path);
+			if (found != nullptr)
+			{
+				const int channel = found->value("channel", 0);
+				if (channel != 0)
+					return std::max(channel, 1);
+			}
+			if (path.empty())
+				return 1;
+		}
+	}
+
+	std::string controlNode(const Json& panel, const Json& control, const std::string& shownFor)
+	{
+		if (const auto node = control.find("node"); node != control.end())
+			return node->get<std::string>();
+		// A control without a node of its own acts on the node that the panel is shown for, its own unless the
+		// caller names another one of the nodes that share its parameters.
+		return shownFor.empty() ? panel.value("node", std::string()) : shownFor;
+	}
+
 	const Json* devicePanel(const Json& device, const std::string& name)
 	{
 		return find(listOf(device, "panels"), "name", name);
 	}
 
-	Json resolvedPanel(const Json& device, Json panel)
+	Json resolvedPanel(const Json& device, Json panel, const std::string& shownFor)
 	{
+		const std::string view = shownFor.empty() ? panel.value("node", std::string()) : shownFor;
 		for (Json& control : panel.at("controls"))
 			if (control.contains("parameter"))
 				if (const Json* parameter = deviceParameter(
-						device, control.value("node", std::string()), control.at("parameter").get<std::string>()))
+						device, controlNode(panel, control, view), control.at("parameter").get<std::string>()))
 					for (const char* key : {"min", "max", "default"})
 						if (parameter->contains(key))
 							control[key] = parameter->at(key);
@@ -430,14 +485,7 @@ namespace gnubase::engine::midi
 					return;
 			}
 		};
-		int channel = 1;
-		upwards(
-			[&channel](const Json& each)
-			{
-				channel = each.value("channel", 0);
-				return channel != 0;
-			});
-		channel = std::max(channel, 1);
+		const int channel = nodeChannel(device, node);
 		if (parameter.contains("controller"))
 			return {static_cast<uint8_t>(0xB0 | (channel - 1)), parameter.at("controller").get<uint8_t>(),
 				static_cast<uint8_t>(value)};

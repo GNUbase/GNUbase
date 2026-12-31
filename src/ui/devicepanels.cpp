@@ -128,6 +128,11 @@ namespace gnubase::ui
 				const auto values = m_values.find(device);
 				if (values == m_values.end())
 					return; // read when a section shows the device
+				// A panel of identical nodes has a value for each node that shares it; a section shows the panel's own
+				// node's view (MIDI Devices p. 19).
+				if (const auto node = event.data.find("node");
+					node != event.data.end() && !node->get<std::string>().empty())
+					return;
 				values->second[event.data.at("panel").get<std::string>()][event.data.at("control").get<std::string>()] =
 					event.data.at("value");
 				if (m_sending == 0)
