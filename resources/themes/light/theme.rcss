@@ -2138,6 +2138,16 @@
 	{
 		color: #c92d42;
 	}
+	.room-panel-speaker
+	{
+		color: #566273;
+		background-color: #ffffff;
+		font-size: 11dp;
+	}
+	.room-panel-message.error
+	{
+		color: #c92d42;
+	}
 	.midi-remote-info-line
 	{
 		background-color: #ffffff;

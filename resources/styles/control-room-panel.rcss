@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The Control Room panel (ui/controlroompanel.h, docs/features/control-room.md): the control room in the right zone of
+   the project window and of the mixers, a section per channel that plays something, the speakers of the main mix and
+   their solos, and the message line of a refused change. The themes color its speakers, its message and the sources'
+   indicators, which are the .event-indicator the panels share. */
+#control-room-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+#room-panel-sections
+{
+	flex: 1;
+	overflow-y: auto;
+}
+
+.room-panel-off
+{
+	padding: 8dp 10dp;
+}
+
+.room-panel-off span
+{
+	display: block;
+	margin-bottom: 6dp;
+}
+
+.room-panel-off.hidden, #control-room-panel.disabled #room-panel-sections
+{
+	display: none;
+}
+
+.room-panel-section
+{
+	padding: 6dp 10dp;
+}
+
+.room-panel-title
+{
+	font-weight: bold;
+	margin-bottom: 4dp;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.room-panel-row
+{
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4dp;
+	margin-bottom: 4dp;
+}
+
+.room-panel-row > .room-panel-label
+{
+	width: 72dp;
+	flex-shrink: 0;
+}
+
+.room-panel-row > select
+{
+	flex: 1;
+	min-width: 60dp;
+}
+
+.room-panel-meter
+{
+	display: block;
+	height: 8dp;
+	margin: 0 10dp 6dp 10dp;
+}
+
+.room-panel-speakers
+{
+	gap: 3dp;
+}
+
+.room-panel-speaker
+{
+	padding: 1dp 5dp;
+	border-radius: 3dp;
+}
+
+.room-panel-message
+{
+	flex-shrink: 0;
+	padding: 4dp 10dp;
+}
