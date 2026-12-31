@@ -530,10 +530,11 @@ shows. The rest of the UI follows in later slices of #52.
   prefix with the error in a `data-i18n-user` span. `tests/drummachine_ui_tests.cpp` audits the panel, its pages and the
   empty state in pseudo mode.
 - **Pattern editor.** `ui::PatternEditor` takes its toolbar, pattern management menu, length, resolution and direction
-  menus, step lane controls, parameter lane and messages from the table (`pattern.*`); `ui::MidiEditor` passes the
-  table on. Pattern names, lane names and the selected note value are user data marked `data-i18n-user`, while fixed
-  menu entries and buttons beside them remain audited. `tests/patterneditor_ui_tests.cpp` audits the editor, its
-  parameter lane and all four menus in pseudo mode.
+  menus, inspector sections and generator controls, step lane controls, parameter lane and messages from the table
+  (`pattern.*`); `ui::MidiEditor` passes the table on. Pattern names, lane names and the selected note value are user
+  data marked `data-i18n-user`, while fixed menu entries and buttons beside them remain audited.
+  `tests/patterneditor_ui_tests.cpp` audits the editor, its inspector, its parameter lane and all four menus in pseudo
+  mode.
 - **History panel.** `ui::HistoryPanel` takes the column headings, the initial state's row and the Done and Undone
   states from the table (`history.*`). Each step's action and time, and the details typed into its field, stay as the
   engine and the user supply them, marked `data-i18n-user`. `tests/historypanel_tests.cpp` audits the panel in pseudo
