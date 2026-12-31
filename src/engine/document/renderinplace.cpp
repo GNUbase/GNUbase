@@ -1712,7 +1712,12 @@ namespace gnubase::engine
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
 					const ObjectId output = complete ? signalPath(project, from.id).bus : from.output;
 					if (output != 0)
+					{
 						trackParameters["output"] = output;
+						if (const uint32_t input = from.directRouting.sideChainInputs[0];
+							input != 0 && output == from.output)
+							trackParameters["outputSideChainInput"] = input;
+					}
 					const bool first = destinations.count(source.id) == 0;
 					if (first)
 					{

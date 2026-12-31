@@ -272,16 +272,17 @@ namespace gnubase::engine
 		double panLeft = -1.0;
 		double panRight = 1.0;
 		StereoPanner panner = StereoPanner::Balance;
-		bool linkPan = false;      // follows the channel's pan values instead of this send's
-		SurroundPan surround = {}; // its surround panner, when its destination is wider than stereo
+		bool linkPan = false;        // follows the channel's pan values instead of this send's
+		SurroundPan surround = {};   // its surround panner, when its destination is wider than stereo
+		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs, when its destination is one (#74)
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
 		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan,
-				   a.surround) ==
+				   a.surround, a.sideChainInput) ==
 			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan,
-				b.surround);
+				b.surround, b.sideChainInput);
 	}
 
 	// An audio channel has this many sends: the reference has eight (reference manual p. 542), GNUbase sixteen (#1864).
@@ -333,11 +334,15 @@ namespace gnubase::engine
 		std::array<ObjectId, g_maxDirectRoutes - 1> destinations = {};
 		uint8_t actives = 1;
 		bool summing = false;
+		// Per slot, the first one's for Channel::output: which of the plugin's side-chain inputs it plays into, 0 for
+		// the first, when its destination is one (#74), else 0.
+		std::array<uint32_t, g_maxDirectRoutes> sideChainInputs = {};
 	};
 
 	inline bool operator==(const DirectRouting& a, const DirectRouting& b)
 	{
-		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing;
+		return a.destinations == b.destinations && a.actives == b.actives && a.summing == b.summing &&
+			a.sideChainInputs == b.sideChainInputs;
 	}
 
 	inline bool operator!=(const DirectRouting& a, const DirectRouting& b)
@@ -3161,8 +3166,7 @@ namespace gnubase::engine
 
 	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
 	// a channel's insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. An output
-	// bus's slots take SideChainSource only. ponytail: the
-	// plugin's first side-chain input; the others take SideChainSource only, until a route names its input.
+	// bus's slots take SideChainSource only. The route's side-chain input says which of the plugin's inputs it is.
 	bool isSideChainDestination(const Project& project, ObjectId destination);
 
 	// Whether a channel's sends can go to an object: isSendDestination or isSideChainDestination.
@@ -3188,6 +3192,7 @@ namespace gnubase::engine
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
+	// Two side-chain inputs of a plugin are two destinations.
 	struct DirectRoutingRepeat
 	{
 		size_t slot = 0;

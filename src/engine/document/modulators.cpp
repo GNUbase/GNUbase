@@ -783,6 +783,12 @@ namespace gnubase::engine
 				connections.push_back(connection);
 			}
 			copy.connections = std::move(connections);
+			const auto copied = to.trackById.find(copy.track);
+			const ObjectId own = copied == to.trackById.end() ? 0 : copied->second.channel;
+			const auto looping =
+				std::remove_if(copy.sideChain.begin(), copy.sideChain.end(), [&to, own](const SideChainSource& source)
+					{ return source.channel != 0 && own != 0 && routingLoops(to, source.channel, own); });
+			copy.sideChain.erase(looping, copy.sideChain.end());
 			to.modulators.push_back(copy);
 		}
 		return !copies.empty();

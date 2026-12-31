@@ -6229,8 +6229,9 @@ namespace gnubase::app
 					{
 						const uint64_t channel = track.at("channel").get<uint64_t>();
 						engine::Json options = engine::Json::array();
-						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
-							if (!ui::routesTo(project, std::stoull(value), channel))
+						for (const auto& [value, text] : ui::outputChoices(project, "group", channel, m_strings))
+							if (!ui::routesTo(
+									project, ui::routeFields(value).at("destination").get<uint64_t>(), channel))
 							{
 								const bool fixed = value == "0";
 								options.push_back({{"value", value},
