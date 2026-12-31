@@ -179,6 +179,7 @@ namespace gnubase::engine
 						name + " send " + std::to_string(s + 1) + " level"),
 					sends[s].value("preFader", false)};
 				readSendPanning(settings.sends[s], sends[s]);
+				settings.sends[s].sideChainInput = sideChainInputFromJson(sends[s]);
 				saved.sendNames[s] = sends[s].value("destinationName", std::string());
 			}
 			linkSendPannersLikeTheFile(settings.sends, sends.size());
@@ -273,6 +274,8 @@ namespace gnubase::engine
 					}
 				send.destination =
 					found != 0 && isRouteDestination(project, found) && !routingLoops(project, id, found) ? found : 0;
+				if (!isSideChainDestination(project, send.destination))
+					send.sideChainInput = 0;
 			}
 		}
 

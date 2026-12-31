@@ -142,6 +142,7 @@ add_executable(gnubase-tests
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
 	headtracking_tests.cpp
+	headtracking_ui_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
