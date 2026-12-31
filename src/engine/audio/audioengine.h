@@ -1234,7 +1234,9 @@ namespace gnubase::engine
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
-			bool ahead = false; // the newest graph lets it run ahead
+			std::shared_ptr<graph::MeterSink> meters; // what ran ahead measured, kept with the chain
+			std::shared_ptr<ChannelState> meterState; // whose meters they are
+			bool ahead = false;                       // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;
 		size_t m_prefetchedChannels = 0;
