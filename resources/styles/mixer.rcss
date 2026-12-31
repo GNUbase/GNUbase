@@ -672,6 +672,7 @@ menu input.mixer-find-search
 
 .mixer-level fader
 {
+	flex-shrink: 0;
 	height: auto;
 }
 
@@ -685,9 +686,12 @@ menu input.mixer-find-search
 	cursor: pointer;
 }
 
+/* A surround channel's bars give way in a strip that has no room for them, not the fader and the scales (#3365). */
 .mixer-meter
 {
 	display: flex;
+	flex-shrink: 1;
+	min-width: 0;
 	margin-left: 2dp;
 }
 
@@ -696,6 +700,7 @@ menu input.mixer-find-search
 .mixer-fader-scale
 {
 	position: relative;
+	flex-shrink: 0;
 	width: 13dp;
 	margin: 7dp 0;
 }
@@ -710,6 +715,7 @@ menu input.mixer-find-search
 .mixer-meter-scale
 {
 	position: relative;
+	flex-shrink: 0;
 	width: 13dp;
 	margin-left: 2dp;
 }
@@ -725,6 +731,8 @@ menu input.mixer-find-search
 
 .mixer-meter meter
 {
+	flex: 0 1 auto;
+	min-width: 1dp;
 	width: 5dp;
 	height: auto;
 	margin-left: 1dp;

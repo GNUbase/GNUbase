@@ -1,4 +1,4 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
-<defs><linearGradient id="dial" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0%" stop-color="#0d0d0d"/><stop offset="100%" stop-color="#0d0d0d"/></linearGradient></defs><circle cx="20" cy="20" r="17.5" fill="none" stroke="#c8c8c8" stroke-width="3" stroke-dasharray="82.5 27.5" transform="rotate(135 20 20)" stroke-linecap="round"/><circle cx="20" cy="21.5" r="13.5" fill="#000000" fill-opacity="0.00"/><circle cx="20" cy="20" r="13.5" fill="url(#dial)" stroke="#ffffff"/>
+<defs><linearGradient id="dial" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0%" stop-color="#0d0d0d"/><stop offset="100%" stop-color="#0d0d0d"/></linearGradient></defs><circle cx="20" cy="20" r="17.5" fill="none" stroke="#404040" stroke-width="3" stroke-dasharray="82.5 27.5" transform="rotate(135 20 20)" stroke-linecap="round"/><circle cx="20" cy="21.5" r="13.5" fill="#000000" fill-opacity="0.00"/><circle cx="20" cy="20" r="13.5" fill="url(#dial)" stroke="#ffffff"/>
 </svg>

@@ -53,10 +53,10 @@ graphics stay sharp at 200 % and more.
 
 The theme `high-contrast` (`ui.theme`, [themes.md](themes.md)) has white text and borders on black, yellow and cyan
 accents. Its shapes and sizes are the other themes', the 2 dp focus ring included (`borderWidths.focusRing` in the
-`tokens.json`, #3365): it is a table of colors in `tools/skin/generate.py` like them. Its text colors, accents and track colors meet WCAG 2's enhanced
-contrast of 7:1 on its backgrounds, and its borders at least 3:1 (WCAG 1.4.6 and 1.4.11). Checked mute, solo, record
-and monitor buttons keep their bright colors, and their labels and icons are black on them, as the primary button's
-label on the accent and the marks of checked check boxes: 7:1 too.
+`tokens.json`, #3365): it is a table of colors in `tools/skin/generate.py` like them. Its text colors, accents and track
+colors meet WCAG 2's enhanced contrast of 7:1 on its backgrounds, and its borders at least 3:1 (WCAG 1.4.6 and 1.4.11).
+Checked mute, solo, record and monitor buttons keep their bright colors, and their labels and icons are black on them,
+as the primary button's label on the accent and the marks of checked check boxes: 7:1 too.
 
 ## Screen readers
 

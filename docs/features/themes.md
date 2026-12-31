@@ -60,8 +60,8 @@ decide how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/u
     selected row lit and outlined in its track's color, with skins of their own under the mouse, names in medium weight,
     compact buttons (20 x 18 dp), and Record Enable's icon in the record color while it is off (#1314, #1800,
     [track-list.md](track-list.md)).
-  - **Inspector.** The track's name in the titles' font after a swatch in its color, over sections that are cards: a bold
-    name after a disclosure arrow, and the section's rows with muted labels (#1316).
+  - **Inspector.** The track's name in the titles' font after a swatch in its color, over sections that are cards: a
+    bold name after a disclosure arrow, and the section's rows with muted labels (#1316).
   - **Mixer.** Strips are plates with light metal fader caps over thin slots, whose round ends don't stretch, and knobs
     that are matte dials in a ring; a selected strip is lit and outlined in the second accent, its Edit Channel Settings
     button in the toggles' look and its scales muted (#1317).
@@ -69,8 +69,8 @@ decide how each state looks (CLAUDE.md, "UI conventions"). The code is in `src/u
     field after a shown one (#1316).
 
   A widget that the keyboard focused shows the focus ring over the skin of its state: each rule that gives a focusable
-  widget a skin gets a `:focus-visible` twin, hovered and pressed states too (#543). Bars' buttons take no focus from the
-  keyboard, but show the ring when they have it.
+  widget a skin gets a `:focus-visible` twin, hovered and pressed states too (#543). Bars' buttons take no focus from
+  the keyboard, but show the ring when they have it.
 - **Every document gets them.** While a `ui::Themes` exists, every document RmlUi loads gets the shared style sheets
   and every theme's style sheet ahead of its own style (an RmlUi plugin, on document load). Documents name neither a
   theme nor a shared style sheet, and their own rules, which only lay out, come last. Live reload in Debug builds picks
@@ -107,9 +107,9 @@ The theme styles RmlUi's controls by their tags and states, and GNUbase's contai
   `listview` with `listitem` and table rows, `.tree-toggle`), tables, whose headers' underline and footer's upper line
   are hairlines in the border color, `tabset` with its tabs.
 - **Mixer and editor parts**, which the widget library's elements are made of ([widgets.md](widgets.md)): `.knob`,
-  `knob-arc`, `.knob-pointer`, `.fader`, `.fader-cap`, `.slider-track`, `.slider-fill`, `.slider-thumb`, `valuefield`, `.meter`,
-  `.meter-fill`, `.meter-peak`, the color picker's `.color-field`, `.color-hue` and their thumbs, `.splitter-grip-vertical`, `.splitter-grip-horizontal`, `.dropdown-arrow`,
-  `.focus-ring`.
+  `knob-arc`, `.knob-pointer`, `.fader`, `.fader-cap`, `.slider-track`, `.slider-fill`, `.slider-thumb`, `valuefield`,
+  `.meter`, `.meter-fill`, `.meter-peak`, the color picker's `.color-field`, `.color-hue` and their thumbs,
+  `.splitter-grip-vertical`, `.splitter-grip-horizontal`, `.dropdown-arrow`, `.focus-ring`.
 - **Canvas elements** ([canvas.md](canvas.md)) by their tags: `event-lanes`, `waveform`, `curve` and `ruler`, with
   `color` and the canvas properties `stroke-color`, `stroke-width`, `own-fill-opacity`, `own-color-tint` and
   `event-inset`.

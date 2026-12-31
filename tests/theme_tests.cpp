@@ -395,6 +395,20 @@ TEST_CASE("the high contrast theme's labels and marks stand out from the fills u
 		CHECK(contrast(color("button.toggle" + kind + ".checked:not(:disabled) svg.icon", "image-color"),
 				  attribute(skin, "//rect[@id='fill']", "fill")) >= 7.0);
 	}
+	// Record while recording: its icon on the button filled with the danger color (#3365).
+	const nlohmann::json tokens = readJson(dir / "tokens.json");
+	const auto token = [&tokens](const char* name) { return tokens.at(name).get<std::string>(); };
+	CHECK(contrast(color(".transport #record.checked svg.icon", "image-color"), token("danger")) >= 7.0);
+	// What is on has an outline as strong as what is off, and WCAG's contrast for controls' borders (1.4.11).
+	for (const char* skin : {"button-checked.svg", "toggle-on.svg", "toggle-off.svg", "toggle-hover.svg"})
+	{
+		INFO(skin);
+		CHECK(contrast(attribute(skin, "//rect[@id='fill']", "stroke"), token("background")) >= 3.0);
+	}
+	CHECK(contrast(attribute("toggle-on.svg", "//rect[@id='fill']", "stroke"), token("background")) >=
+		contrast(attribute("toggle-off.svg", "//rect[@id='fill']", "stroke"), token("background")));
+	// A knob's value on its ring.
+	CHECK(contrast(token("accent"), attribute("knob-base.svg", "//circle", "stroke")) >= 3.0);
 	// The marks of checked and mixed check boxes on the accent.
 	CHECK(contrast(attribute("checkbox-on.svg", "//polyline", "stroke"),
 			  attribute("checkbox-on.svg", "//rect[@id='fill']", "fill")) >= 7.0);
@@ -831,6 +845,19 @@ TEST_CASE("every theme draws the arranger event being drawn as an outline", "[un
 				drawing = declarations;
 		}
 		CHECK(drawing.find("background-color: transparent") != std::string::npos);
+	}
+}
+
+TEST_CASE("every theme's toggles and buttons change under the mouse", "[unit]")
+{
+	// #3365: a hover skin of its own colors, not the skin of the state without the mouse.
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		const auto file = [&theme](const char* asset) { return gnubase::test::readText(themesDir() / theme / asset); };
+		CHECK(file("toggle-hover.svg") != file("toggle-off.svg"));
+		CHECK(file("button-hover.svg") != file("button-normal.svg"));
+		CHECK(file("track-row-hover.svg") != file("track-row-normal.svg"));
 	}
 }
 
