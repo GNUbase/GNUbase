@@ -201,6 +201,19 @@ namespace
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
+	// Moves the mouse twice inside the element, at points of it away from its centre, which are no entry into it.
+	void moveInside(test::UiApp& app, Window window, const std::string& selector)
+	{
+		app.shell().step(std::chrono::milliseconds(0)); // the layout of the page that a turn showed
+		const Json box = element(app, window, selector).at("box");
+		const int left = box.at("x").get<int>() + 2;
+		const int middle = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+		const int right = box.at("x").get<int>() + box.at("width").get<int>() - 3;
+		app.ui().move(window, {"", 0, ui::Point{left, middle}});
+		app.ui().move(window, {"", 0, ui::Point{right, middle}});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	std::string optionText(test::UiApp& app, Window window, const std::string& selector, const std::string& value)
 	{
 		for (const Json& option : test::selectOptions(app, selector, window))
@@ -732,6 +745,20 @@ TEST_CASE("the Remote Control Editor's cursor keys move the selected cell", "[ui
 		app.ui().key(window, "Up");
 		REQUIRE(app.waitUntil([&] { return selectedCell(app, window) == 0; }));
 	}
+
+	// A check box of the inspector has the focus after a click on it, and it types nothing: the cursor keys move the
+	// selection as they do anywhere else in the window.
+	click(app, window, "#remote-knob-invert");
+	REQUIRE(app.waitUntil([&] { return checked(app, window, "#remote-knob-invert"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#remote-knob-invert");
+			return found.size() == 1 && found.at(0).at("pseudoClasses").dump().find("focus") != std::string::npos;
+		}));
+	app.ui().key(window, "Right");
+	REQUIRE(app.waitUntil([&] { return selectedCell(app, window) == 1; }));
+	CHECK_FALSE(checked(app, window, "#remote-knob-invert")); // the next cell's knob is not inverted
 }
 
 TEST_CASE("the Remote Control Editor moves, copies and swaps cells with a drag", "[ui]")
@@ -753,6 +780,10 @@ TEST_CASE("the Remote Control Editor moves, copies and swaps cells with a drag",
 	CHECK(text(app, window, cellAt(0) + " .remote-cell-label").empty());
 	CHECK_FALSE(has(element(app, window, cellAt(2)), "drop-target"));
 	REQUIRE(app.waitUntil([&] { return !disabled(app, window, "#remote-apply"); }));
+
+	// The selection follows the cell that the drag moved, so that the inspector shows what the user just moved.
+	REQUIRE(app.waitUntil([&] { return selectedCell(app, window) == 2; }));
+	CHECK(element(app, window, "#remote-knob-parameter").at("value") == "0");
 
 	// Alt copies a cell to another, which keeps its own assignment.
 	dragCell(app, window, 1, 3, {"alt"});
@@ -816,4 +847,151 @@ TEST_CASE("the Remote Control Editor drags a cell to another page", "[ui]")
 				layouts.at(0).at("pages").at(1).at("cells").at(0).at("knob").at("parameter") == 0;
 		}));
 	CHECK(saved(app, editor).at(0).at("pages").at(0).at("cells").at(0).at("knob").at("parameter").is_null());
+}
+
+TEST_CASE("the Remote Control Editor's page buttons turn one page for each entry of a drag", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// Four pages of two cells: the first page's first cell assigns a parameter, every other cell is empty.
+	const Json empty = cell("", control(Json(nullptr), "standard"));
+	Json pages = Json::array();
+	for (int page = 0; page < 4; ++page)
+		pages.push_back(
+			Json{{"cells", Json::array({page == 0 ? cell("Gain", control(0, "standard")) : empty, empty})}});
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot}, {"layouts", Json::array({{{"hardware", "mackieControl"}, {"pages", pages}}})}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 4"; }));
+
+	// A press on a cell and a move into Next Page turn one page, and the moves inside the button after that none, so
+	// that the pages between the first and the last stay reachable.
+	app.ui().press(window, {cellAt(0), 0, std::nullopt}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(window, {"#remote-page-next", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 2 of 4"; }));
+	moveInside(app, window, "#remote-page-next");
+	CHECK(text(app, window, "#remote-page") == "Page 2 of 4");
+
+	// Leaving the button and entering it again turns one page more.
+	app.ui().move(window, {cellAt(0), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(window, {"#remote-page-next", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 3 of 4"; }));
+	moveInside(app, window, "#remote-page-next");
+	CHECK(text(app, window, "#remote-page") == "Page 3 of 4");
+
+	// Letting go on the button turns nothing more, and the drag is over.
+	app.ui().release(window, {"#remote-page-next", 0, std::nullopt}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-page") == "Page 3 of 4");
+	app.ui().move(window, {"#remote-page-next", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-page") == "Page 3 of 4");
+
+	// Previous Page turns one page for each entry as well.
+	app.ui().press(window, {cellAt(0), 0, std::nullopt}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(window, {"#remote-page-previous", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 2 of 4"; }));
+	moveInside(app, window, "#remote-page-previous");
+	CHECK(text(app, window, "#remote-page") == "Page 2 of 4");
+	app.ui().release(window, {cellAt(0), 0, std::nullopt}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-page") == "Page 2 of 4");
+}
+
+TEST_CASE("the Remote Control Editor ends a drag that lets go outside its window", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// Two pages of two cells: the first page's first cell assigns a parameter, the other cells are empty.
+	const Json empty = cell("", control(Json(nullptr), "standard"));
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts",
+				Json::array({{{"hardware", "mackieControl"},
+					{"pages",
+						Json::array({{{"cells", Json::array({cell("Gain", control(0, "standard")), empty})}},
+							{{"cells", Json::array({empty, empty})}}})}}})}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 1 of 2"; }));
+
+	// A drag that lets go outside the window is over, though RmlUi sends the window no Mouseup there.
+	app.ui().press(window, {cellAt(0), 0, std::nullopt}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(window, {cellAt(1), 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, cellAt(1)), "drop-target"); }));
+	app.ui().move(window, {"", 0, ui::Point{-10, -10}});
+	app.ui().release(window, {"", 0, ui::Point{-10, -10}}, ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The cells show neither a drag nor where it would go, the cell stayed where it was, and the page buttons turn
+	// no page for the mouse that comes back without a button held.
+	app.ui().move(window, {cellAt(1), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(has(element(app, window, cellAt(0)), "dragging"));
+	CHECK_FALSE(has(element(app, window, cellAt(1)), "drop-target"));
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter") == "Gain");
+	CHECK(text(app, window, cellAt(1) + " .remote-cell-parameter").empty());
+	app.ui().move(window, {"#remote-page-next", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text(app, window, "#remote-page") == "Page 1 of 2");
+}
+
+TEST_CASE("the Remote Control Editor keeps the switches of a cell that it empties", "[ui]")
+{
+	test::UiApp app;
+	Editor editor = addTrack(app, "builtin:gainPan");
+	// A layout whose first cell has two switches, which the Cell Layout Configuration makes, a second cell with a
+	// parameter and a third one that is empty.
+	const Json switches = Json::array({control(1, "momentary"), control(Json(nullptr), "smartSwitch")});
+	const Json cells = Json::array({cell("Gain", control(0, "standard"), switches), cell("Pan", control(1, "standard")),
+		cell("", control(Json(nullptr), "standard"))});
+	app.call("remoteControlEditor.set",
+		{{"slot", editor.slot},
+			{"layouts", Json::array({{{"hardware", "mackieControl"}, {"pages", Json::array({{{"cells", cells}}})}}})}});
+	openEditor(app, editor, 0, "Gain and pan");
+	const Window window = editor.window;
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-switches .remote-switch").size() == 2; }));
+
+	// A move takes the cell away, and the cell that it leaves keeps its two switches, without parameters.
+	dragCell(app, window, 0, 2);
+	REQUIRE(app.waitUntil([&] { return text(app, window, cellAt(2) + " .remote-cell-parameter") == "Gain"; }));
+	click(app, window, cellAt(0));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#remote-switches .remote-switch").size() == 2; }));
+	CHECK(element(app, window, ".remote-switch[switch=0] .remote-switch-parameter").at("value") == "");
+	CHECK(element(app, window, ".remote-switch[switch=1] .remote-switch-parameter").at("value") == "");
+	CHECK(text(app, window, cellAt(0) + " .remote-cell-parameter").empty());
+
+	// Apply Current Layout saves the switches of the cell that it emptied.
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json layouts = saved(app, editor);
+			return !layouts.empty() && layouts.at(0).at("pages").at(0).at("cells").at(0).at("switches").size() == 2;
+		}));
+	const Json kept = saved(app, editor).at(0).at("pages").at(0).at("cells").at(0).at("switches");
+	CHECK(kept.at(0).at("parameter").is_null());
+	CHECK(kept.at(1).at("parameter").is_null());
+
+	// A page that the editor adds has the switches of the cells of the page that it showed.
+	click(app, window, "#remote-page-add");
+	REQUIRE(app.waitUntil([&] { return text(app, window, "#remote-page") == "Page 2 of 2"; }));
+	CHECK(elements(app, window, "#remote-switches .remote-switch").size() == 2);
+	click(app, window, "#remote-apply");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json layouts = saved(app, editor);
+			return !layouts.empty() && layouts.at(0).at("pages").size() == 2 &&
+				layouts.at(0).at("pages").at(1).at("cells").at(0).at("switches").size() == 2;
+		}));
+	const Json added = saved(app, editor).at(0).at("pages").at(1).at("cells");
+	CHECK(added.at(0).at("knob").at("parameter").is_null());
+	CHECK(added.at(0).at("switches").at(0).at("parameter").is_null());
+	CHECK(added.at(1).at("switches").empty());
 }

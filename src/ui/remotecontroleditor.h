@@ -95,7 +95,9 @@ namespace gnubase::ui
 		int rowLength();
 		// A cell of the layout that assigns no parameter to its knob or to any of its switches.
 		static bool unassigned(const engine::Json& cell);
-		static engine::Json emptyCell();
+		// A cell that assigns no parameter, with as many switches as a cell of the layout has: how many a cell has is
+		// the layout's setup, which the editor can't set, so it keeps it.
+		static engine::Json emptyCell(size_t switches = 0);
 		// The layout of the hardware type that the editor shows, in the copy that it edits.
 		engine::Json* working();
 		// The page of that layout that the editor shows, and the cell of it that the inspector shows.
@@ -125,6 +127,8 @@ namespace gnubase::ui
 		int m_cell = 0;
 		int m_pressed = -1;       // the cell that the mouse button holds down, while a drag may start
 		int m_pressedPage = 0;    // the page that cell is on
+		int m_mouseX = -1;        // where the mouse moved last, which a page button turns a page for by an entry
+		int m_mouseY = -1;        // from outside it: a page turn moves the buttons under a mouse that stands still
 		int m_dropTarget = -1;    // the cell that the drag would drop on
 		bool m_dragMoved = false; // whether the mouse moved while it held the cell
 		uint64_t m_edits = 0;     // how many changes the editor made since it read the layouts

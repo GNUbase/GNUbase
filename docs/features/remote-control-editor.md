@@ -19,23 +19,28 @@ the window `src/ui/remotecontroleditor.cpp`.
   The inspector (`#remote-inspector`) edits the selected cell: its long, short and tiny labels (up to 128, 8 and 4
   characters), the parameter of its knob with the knob's control type, Invert Control Value and Hide When Inactive, and
   the same for each of its switches. A click on a cell selects it, a change of a label, a parameter or a control type
-  changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does. A cell whose
+  changes the cell, and the status bar (`#remote-status`) tells what the element under the mouse does; it is two lines
+  tall and scrolls the help that needs more, so that a help text moves nothing that a drag goes on over. A cell whose
   parameter the plug-in doesn't have at the moment, such as a hidden one or one of a plug-in that isn't loaded, offers
   it as Not Available and keeps it. The window of the slot whose plug-in it already shows only comes to the front, with
   the changes in it, and `project.reset` closes it, as its slot may hold another plug-in then.
-- **Editing the layout** (p. 1086). Add New Page appends a page to the layout after the last one, with as many cells as
-  the page that the editor shows has and none of them assigning a parameter, and shows it; a layout has at most 32
-  pages, the schema's limit, and the button is off at 32. Remove Current Page removes the page that the editor shows and
-  then shows the last page that is left; it is off while the layout has one page, the fewest it may have. Both are
+- **Editing the layout** (pp. 1086-1087; the cursor keys on p. 1086, the page buttons and dragging on p. 1087). Add New
+  Page appends a page to the layout after the last one, with as many cells as the page that the editor shows has and
+  none of them assigning a parameter, and shows it; a layout has at most 32 pages, the schema's limit, and the button
+  is off at 32. Remove Current Page removes the page that the editor shows and then shows the page that took its place,
+  or the last one while it was the last; it is off while the layout has one page, the fewest it may have. Both are
   changes that Apply Current Layout saves. The cursor keys move the selection between the cells of the page: Left and
   Right by one cell, Up and Down by a row of the cells that the layout section shows, Home and End to the page's first
   and last cell, all of them stopping at the page's ends, and a key that a field of the inspector types belongs to that
-  field. A press on a cell and a release on another one drags it, with `.dragging` on the cell that the mouse holds and
-  `.drop-target` on the cell that it would go to: without a modifier the cell moves to a cell that assigns no parameter,
-  with Alt it is copied to the cell it goes to, and with Ctrl the two cells swap their contents. A drag without a
-  modifier that ends on a cell that assigns a parameter changes nothing. While a cell is dragged, Previous Page and Next
-  Page turn the page, so that a drag reaches the cells of the other pages, and a drag that ends on one of them only
-  turns the page.
+  field, while a check box of the inspector takes no arrow key. A press on a cell and a release on another one drags
+  it, with `.dragging` on the cell that the mouse holds and `.drop-target` on the cell that it would go to: without a
+  modifier the cell moves to a cell that assigns no parameter and the selection follows it, with Alt it is copied to
+  the cell it goes to, and with Ctrl the two cells swap their contents. A drag without a modifier that ends on a cell
+  that assigns a parameter changes nothing. While a cell is dragged, Previous Page and Next Page turn one page each
+  time the mouse enters one of them, so that a drag reaches the cells of the other pages, and letting go on one of them
+  turns nothing more. The release ends the drag wherever it happens, also outside the window. A cell that a move leaves
+  keeps its switches, without parameters, and so do the cells of a page that the editor adds, which has as many as the
+  cells of the page shown: how many switches a cell has belongs to the layout's setup, which the editor can't set.
 - **What Apply saves.** The window edits a copy of the plug-in's layouts, which is what the plug-in has saved, or its
   factory layouts while it has saved none: Remove All Assignments clears every parameter of the layout and keeps the
   labels, and Get Default Factory Layout puts the factory layout of the hardware type back in the copy. Apply Current
@@ -100,7 +105,10 @@ the window `src/ui/remotecontroleditor.cpp`.
   the window has no untranslated text in pseudo mode. Pages: adding one and removing it, each saved by Apply, Remove
   Current Page off while the layout has one page, and Add New Page off at 32 pages, a page that the editor adds with
   as many cells as the layout's pages have. The cursor keys: Left and Right, Home and End, Up and Down a row of the
-  cells that the layout section shows, and the ends of the page where they stop. Drag and drop: a cell that a drag
-  moves to a cell without a parameter (with `.dragging` and `.drop-target` while the mouse holds it), copy with Alt,
-  swap with Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, and a drag to
-  another page, whose page buttons the drag turns.
+  cells that the layout section shows, the ends of the page where they stop, and Right with the focus on a check box of
+  the inspector. Drag and drop: a cell that a drag moves to a cell without a parameter (with `.dragging` and
+  `.drop-target` while the mouse holds it, and the selection on the cell that it moved to), copy with Alt, swap with
+  Ctrl, a drag without a modifier onto a cell that assigns a parameter that changes nothing, a drag to another page,
+  whose page buttons turn, of which one page turns for each entry of the mouse and none on the release, a release
+  outside the window ending the drag, and the switches that a cell keeps when a move leaves it and that a page that the
+  editor adds gives its cells.
