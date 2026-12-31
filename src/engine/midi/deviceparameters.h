@@ -33,6 +33,10 @@ namespace gnubase::engine::midi
 	// The parameters of a node, its own or the shared ones; an empty list if there is no such node.
 	const Json& deviceParameters(const Json& device, const std::string& node);
 
+	// The panel of a device by its name, or null: the one that a subpanel control of another panel embeds, and that
+	// midiDevice.sendControl and midiDevice.panelValues name.
+	const Json* devicePanel(const Json& device, const std::string& name);
+
 	// A panel of the device whose controls that are assigned to parameters have the parameters' min, max and default.
 	Json resolvedPanel(const Json& device, Json panel);
 
