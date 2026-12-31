@@ -942,7 +942,7 @@ TEST_CASE("the media rack edits a number in its results list when Allow Editing 
 			.at("attributes")
 			.value("tempo", 0.0);
 	};
-	const auto field = "#media-list listitem[value='1'] span.col-tempo input.media-cell-edit";
+	const std::string field = "#media-list listitem[value='1'] span.col-tempo input.media-cell-edit";
 
 	// Text after the number isn't a number, and it isn't ignored either: the value stays as it was.
 	f.click("#media-list listitem[value='1'] span.col-tempo", 2);

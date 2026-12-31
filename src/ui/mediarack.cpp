@@ -237,7 +237,7 @@ namespace gnubase::ui
 		// The field that a cell of the results shows while its value is typed (p. 807).
 		std::string editField(const std::string& value)
 		{
-			return "<input type=\"text\" class=\"media-cell-edit\" value=\"" + encode(value) + "\"/>";
+			return R"(<input type="text" class="media-cell-edit" value=")" + encode(value) + R"("/>)";
 		}
 
 		// Where a column's title and its value stand: the library's own attributes, whose names are known, get a class
@@ -2048,10 +2048,10 @@ namespace gnubase::ui
 
 	Rml::Element* MediaRack::editCellIn(size_t row) const
 	{
-		Rml::Element* list = m_root ? m_root->GetElementById("media-list") : nullptr;
+		const Rml::Element* list = m_root ? m_root->GetElementById("media-list") : nullptr;
 		for (int i = 0; list != nullptr && i < list->GetNumChildren(); ++i)
 		{
-			Rml::Element* item = list->GetChild(i);
+			const Rml::Element* item = list->GetChild(i);
 			if (item == nullptr || item->GetAttribute<int>("value", -1) != static_cast<int>(row))
 				continue;
 			for (int j = 0; j < item->GetNumChildren(); ++j)
@@ -2093,7 +2093,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_actions.later(
-			[this, alive = std::weak_ptr<bool>(m_alive), task = std::move(task)]()
+			[alive = std::weak_ptr<bool>(m_alive), task = std::move(task)]()
 			{
 				if (!alive.expired())
 					task();
@@ -2139,7 +2139,7 @@ namespace gnubase::ui
 				list->Focus();
 		if (field == nullptr || edit.path.empty() || edit.attribute.empty())
 			return;
-		const std::string typed = field->GetAttribute<Rml::String>("value", "");
+		const auto typed = field->GetAttribute<Rml::String>("value", "");
 		if (typed == edit.before)
 		{
 			renderItems(); // nothing changed: the column shows the value again
