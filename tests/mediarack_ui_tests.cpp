@@ -626,14 +626,16 @@ TEST_CASE("the media rack's column and settings buttons show on the pages that h
 	Fixture f;
 	f.addFavorite();
 	// Home, Instruments, Effects and the preset pages list no files of the library: nothing to set up there.
-	CHECK(f.elements(".media-view").empty());
+	CHECK(f.elements("#media-columns").empty());
+	CHECK(f.elements("#media-settings").empty());
 	CHECK(f.elements("#media-columns-head").empty());
 	for (const char* page : {"instruments", "effects", "trackPresets"})
 	{
 		const std::string name = page;
 		f.page(name);
 		REQUIRE(f.app.waitUntil([&f, &name] { return !f.elements("#media-rack.page-" + name).empty(); }));
-		CHECK(f.elements(".media-view").empty());
+		CHECK(f.elements("#media-columns").empty());
+		CHECK(f.elements("#media-settings").empty());
 		CHECK(f.elements("#media-columns-head").empty());
 		f.click("#media-home");
 		REQUIRE(f.wait("#media-tile-library"));
@@ -641,11 +643,13 @@ TEST_CASE("the media rack's column and settings buttons show on the pages that h
 
 	// Loops & Samples sets the columns up, and so does the File Browser.
 	f.openFavorite();
-	CHECK(!f.elements(".media-view").empty());
+	CHECK(!f.elements("#media-columns").empty());
+	CHECK(!f.elements("#media-settings").empty());
 	CHECK(!f.elements("#media-columns-head").empty());
 	f.page("browser");
 	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#media-rack.page-browser").empty(); }));
-	CHECK(!f.elements(".media-view").empty());
+	CHECK(!f.elements("#media-columns").empty());
+	CHECK(!f.elements("#media-settings").empty());
 	CHECK(!f.elements("#media-columns-head").empty());
 }
 
@@ -1377,6 +1381,77 @@ TEST_CASE("the media rack's waveform selection handles work at any UI scale", "[
 	const int64_t tolerance = ((96000 / std::max(w, 1)) * 2) + 20;
 	CHECK(std::abs(position - 24000) <= tolerance);
 	CHECK(std::abs(end - (57600)) <= tolerance);
+}
+
+TEST_CASE("a low media rack keeps a row of the results, the waveform and Play", "[ui]")
+{
+	// The project window of 1000 by 680 pixels is 453 dp tall at 150 %, which leaves the rack 337 dp of height in the
+	// right zone's 240 dp of width: the controls above the results wrap into more rows than fit there, so they scroll
+	// in what the results and the previewer leave, and a row of the results, the whole waveform and Play stay in
+	// sight (media-rack.md).
+	const double scale = 1.5;
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+	const double ratioBefore = f.app.main().context().GetDensityIndependentPixelRatio();
+	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	REQUIRE(f.app.waitUntil([&f, scale, ratioBefore]
+		{ return std::abs(f.app.main().context().GetDensityIndependentPixelRatio() - (ratioBefore * scale)) < 0.01; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The border box of the element a selector matches, in the window's pixels.
+	const auto box = [&f](const std::string& selector)
+	{
+		const Json shown = f.elements(selector);
+		REQUIRE(!shown.empty());
+		return shown.at(0).at("box");
+	};
+	const auto extent = [](const Json& box, const char* edge) { return box.at(edge).get<double>(); };
+	const auto inside = [&extent](const Json& outer, const Json& inner)
+	{
+		return extent(inner, "x") >= extent(outer, "x") && extent(inner, "y") >= extent(outer, "y") &&
+			extent(inner, "x") + extent(inner, "width") <= extent(outer, "x") + extent(outer, "width") &&
+			extent(inner, "y") + extent(inner, "height") <= extent(outer, "y") + extent(outer, "height");
+	};
+	// The zone clips the rack to its box, so what lies outside it can't be reached with the mouse.
+	const auto allInSight = [&](const std::string& page)
+	{
+		CAPTURE(page);
+		const Json rack = box("#media-rack");
+		const Json previewer = box(".media-previewer");
+		CHECK(inside(rack, box("#media-columns-head")));
+		CHECK(inside(rack, box("#media-list")));
+		CHECK(inside(box("#media-list"), box("#media-list listitem[value='0']")));
+		CHECK(inside(previewer, box("#media-wave")));
+		CHECK(inside(rack, previewer));
+		CHECK(inside(rack, box("#media-play")));
+		// The whole waveform, not a part of it: the row around it is as high as the waveform it holds.
+		CHECK(extent(box("#media-wave"), "height") == extent(box(".media-wave-row"), "height"));
+	};
+
+	// Loops & Samples, the page with the columns' titles, and the File Browser have them.
+	allInSight("library");
+	// A row and Play are reachable there: the mouse selects the file and starts its preview (pp. 783-785).
+	f.click(f.row("Bass.wav"));
+	f.click("#media-play");
+	REQUIRE(f.app.waitUntil([&f] { return !f.previews().empty(); }));
+	CHECK(f.previews().back().at("file") == f.path("Bass.wav"));
+	REQUIRE(f.wait("#media-play.checked"));
+	f.click("#media-play");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.elements("#media-rack.page-browser").empty(); }));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names all = f.rows();
+			return std::find(all.begin(), all.end(), "My Loops") != all.end();
+		}));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	allInSight("browser");
 }
 
 TEST_CASE("the media rack's waveform ends a selection drag released outside it", "[ui]")

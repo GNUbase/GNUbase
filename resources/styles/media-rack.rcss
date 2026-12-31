@@ -22,6 +22,18 @@
 	padding: 4dp 6dp;
 }
 
+/* The toolbars, the filters and the message above the results give way in a rack that is too low for them all: they
+   scroll in the room that the results and the previewer leave, so that a row of the results, the whole waveform and
+   Play stay in sight (media-rack.md). */
+.media-controls
+{
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+}
+
 .media-rack .toolbar button
 {
 	flex-shrink: 0;
@@ -160,6 +172,9 @@ button.media-tile
 listview.media-list
 {
 	flex: 1;
+	/* A rack that is too low keeps a row of the results anyway, and the controls above it scroll instead
+	   (media-rack.md). */
+	min-height: 24dp;
 	/* More columns can show than the rack's width holds: the rows scroll sideways to reach them, and the titles above
 	   them go with them (media-rack.md). */
 	overflow-x: auto;
@@ -191,8 +206,8 @@ listview.media-list
 	padding-right: 6dp;
 }
 
-.media-rack .media-filters, .media-rack .media-folders, .media-rack .media-view, #media-up, #media-scan,
-#media-rescan, .media-tiles, .media-previewer, #media-columns-head
+.media-rack .media-filters, .media-rack .media-folders, #media-up, #media-scan, #media-rescan, #media-columns,
+#media-settings, .media-tiles, .media-previewer, #media-columns-head
 {
 	display: none;
 }
@@ -200,13 +215,13 @@ listview.media-list
 .page-library .media-filters, .page-browser .media-folders, .page-favorites .media-folders, .page-home .media-tiles,
 .page-presets .media-tiles, .page-favorites .media-tiles, .page-library .media-previewer,
 .page-browser .media-previewer, .page-trackPresets .media-previewer, .page-userPresets .media-previewer,
-.page-library .media-view, .page-browser .media-view, .page-library #media-columns-head,
-.page-browser #media-columns-head
+.page-library #media-columns-head, .page-browser #media-columns-head
 {
 	display: flex;
 }
 
-.page-browser #media-up, .page-browser #media-scan, .page-favorites #media-rescan
+.page-browser #media-up, .page-browser #media-scan, .page-favorites #media-rescan, .page-library #media-columns,
+.page-library #media-settings, .page-browser #media-columns, .page-browser #media-settings
 {
 	display: inline-block;
 }

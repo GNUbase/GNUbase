@@ -332,20 +332,24 @@ namespace gnubase::ui
 			return std::string(R"(<button id=")") + id + R"(" class="icon-only" )" + attributes + R"( title=")" +
 				text(title) + R"("><svg class="icon" src="../icons/)" + file + R"("/></button>)";
 		};
+		// The controls above the results give way in a low rack, which keeps a row of the results, the whole waveform
+		// and Play: they scroll in the room that the list and the previewer leave (media-rack.md).
 		std::string rml =
 			R"(<div id="media-rack" class="media-rack" focuszone="media" help-link="media-rack.md" help=")" +
-			text("mediaRack.help") + R"("><div class="toolbar">)" + button("media-back", "mediaRack.back") +
-			button("media-up", "mediaRack.up") + button("media-home", "mediaRack.home") +
+			text("mediaRack.help") + R"("><div class="media-controls"><div class="toolbar">)" +
+			button("media-back", "mediaRack.back") + button("media-up", "mediaRack.up") +
+			button("media-home", "mediaRack.home") +
 			R"(<span id="media-place" class="media-place" data-i18n-user=""/></div>)"
 			R"(<div class="toolbar"><input type="text" id="media-search" placeholder=")" +
 			text("mediaRack.search") + R"(" title=")" + text("mediaRack.searchTip") + R"("/>)" +
 			icon("media-search-reset", "mediaRack.resetSearch", "general-close.svg", "") +
 			button("media-results", "mediaRack.showAll") +
-			R"(</div><div class="toolbar media-view"><button id="media-columns" menu="media-columns-menu" title=")" +
-			text("mediaRack.columnsTip") + R"(">)" + text("mediaRack.columns") +
-			R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
-			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") +
-			R"(</button></div><div class="toolbar media-filters">)"
+			// Set up Result Columns and Settings share the search's row: a row of their own takes the height that the
+			// results and the waveform need when the rack is low.
+			R"(<button id="media-columns" menu="media-columns-menu" title=")" + text("mediaRack.columnsTip") + R"(">)" +
+			text("mediaRack.columns") + R"(</button><button id="media-settings" menu="media-settings-menu" title=")" +
+			text("mediaRack.settingsTip") + R"(">)" + text("mediaRack.settings") + R"(</button>)" +
+			R"(</div><div class="toolbar media-filters">)"
 			R"(<select id="media-type" title=")" +
 			text("mediaRack.types") + R"("/><select id="media-rating" title=")" + text("mediaRack.rating") + R"("/>)";
 		for (const char* attribute : g_filterAttributes)
@@ -356,7 +360,7 @@ namespace gnubase::ui
 			R"(</div><div id="media-logical" class="media-logical"/><div class="toolbar media-folders">)" +
 			button("media-add-favorite", "mediaRack.addFavorite") +
 			button("media-scan", "mediaRack.scan", R"(type="toggle")") + button("media-rescan", "mediaRack.rescan") +
-			R"(</div><div id="media-message" class="media-message"/><div id="media-tiles" class="media-tiles"/>)"
+			R"(</div><div id="media-message" class="media-message"/></div><div id="media-tiles" class="media-tiles"/>)"
 			R"(<div id="media-columns-head" class="media-columns"/>)"
 			R"(<listview id="media-list" class="media-list" multiple contextmenu="media-list-menu"/>)"
 			R"(<div class="media-previewer"><div class="media-wave-row"><waveform id="media-wave" class="media-wave"/>)"

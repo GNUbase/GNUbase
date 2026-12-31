@@ -44,6 +44,12 @@ project window. What it shows of files comes from the [media library](media-libr
 - **Settings** (p. 807). Settings above the results, beside Set up Result Columns, holds how the media browser shows its
   files, in the user setting `ui.mediaSettings`: Show File Extensions in Results List, on unless the user turns it off,
   which leaves the extension out of the row's name.
+- **A low rack** (the right zone, at 150 % in a small window, is 337 dp tall and 240 dp wide, where the toolbars wrap
+  into more rows than fit). Set up Result Columns and Settings share the search field's row, and the toolbars, the
+  filters and the message above the results scroll (`.media-controls`) in the room that the results and the previewer
+  leave: a rack of any height keeps a row of the results, the whole waveform and Play, and what doesn't fit is reached
+  by scrolling it. The results keep a least height of 24 dp (`listview.media-list`) and the previewer its own room,
+  since a previewer cut at the bottom can't be used.
 - **Logical filter** (pp. 791-793). Logical in the Filters section replaces the attribute lists by filter lines, of
   which there is at least one and at most seven: each names what it looks at (Any Attribute by default, or one of the
   attributes that `mediaLibrary.get` lists, the user's own too), how it compares it and the value, with a second field
@@ -129,7 +135,9 @@ a text attribute takes the line, the result columns that show by default and the
 fit the rack's width beside a long name, a column of a user attribute whose name is a quote, a slash and a space, and
 that the titles go with the rows when those scroll sideways to a column that doesn't fit, one turned on from
 the menu and kept in `ui.mediaColumns`, a number attribute's decimals and a user attribute where a file's flag would
-show, the buttons and the titles that Loops & Samples and the File Browser have and the other pages don't, the rows of
+show, the buttons and the titles that Loops & Samples and the File Browser have and the other pages don't, that a rack
+of 337 dp at 150 % still shows a row of the results, the whole waveform and Play on both of those pages while the
+controls above them scroll to the rest, the rows of
 the pages that don't list the library staying while another client changes it, Select None, Use Defaults and All
 Available, the columns of one media type and of all of them, what another client saves to `ui.mediaColumns`, the rating
 filter at three stars and at five, Reset Filter, the file extensions shown and left out with `ui.mediaSettings`, the
