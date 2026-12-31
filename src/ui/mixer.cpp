@@ -461,6 +461,12 @@ namespace gnubase::ui
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + t(title) + R"(">)" +
 					t(label) + "</button>";
 			};
+			// As wide as its text, for the strip's modules.
+			const auto textToggle = [&t](const std::string& param, const char* title, const char* label)
+			{
+				return R"(<button type="toggle" class="toggle text" param=")" + param + R"(" title=")" + t(title) +
+					R"(">)" + t(label) + "</button>";
+			};
 			const auto numberedToggle = [&t](const std::string& param, const char* title, const std::string& label)
 			{
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + t(title) + R"(">)" +
@@ -602,7 +608,7 @@ namespace gnubase::ui
 						return unit == "Hz" ? frequency(param, title, range)
 											: knob(param, title, range, unit.c_str(), unit == "dB" ? 1 : 0);
 					},
-					toggle);
+					textToggle);
 			};
 			std::string rml = section("pre", strings.text("mixer.section.pre"),
 				knob("pre.gain", "mixer.preGain", channelstrip::g_preGain, "dB") +
@@ -619,24 +625,25 @@ namespace gnubase::ui
 			rml += section("eq", strings.text("mixer.section.eq"), eq) +
 				section("strip", strings.text("mixer.section.strip"),
 					R"(<div class="mixer-strip-header">)" + t("mixer.section.strip") + "</div>" +
-						row(toggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
+						row(textToggle("strip.gate.on", "mixer.noiseGate", "mixer.noiseGateShort") +
 							knob("strip.gate.threshold", "mixer.threshold", channelstrip::g_gateThreshold, "dB") +
 							knob("strip.gate.range", "mixer.range", channelstrip::g_gateRange, "dB") +
 							reduction("gate")) +
-						row(toggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
+						row(textToggle("strip.compressor.on", "mixer.compressor", "mixer.compressorShort") +
 							knob("strip.compressor.threshold", "mixer.threshold", channelstrip::g_compressorThreshold,
 								"dB") +
 							knob("strip.compressor.ratio", "mixer.ratio", channelstrip::g_compressorRatio, "ratio") +
 							knob(
 								"strip.compressor.makeup", "mixer.makeupGain", channelstrip::g_compressorMakeup, "dB") +
 							reduction("compressor")) +
-						row(toggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
+						row(textToggle("strip.tools.on", "channelStrip.tools", "channelStrip.toolsShort") +
 							choice("strip.tools.type", "channelStrip.toolsType")) +
 						row(modules("tools") + reduction("tools")) +
-						row(toggle("strip.saturation.on", "channelStrip.saturation", "channelStrip.saturationShort") +
+						row(textToggle(
+								"strip.saturation.on", "channelStrip.saturation", "channelStrip.saturationShort") +
 							choice("strip.saturation.type", "channelStrip.saturationType")) +
 						row(modules("saturation") + reduction("saturation")) +
-						row(toggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
+						row(textToggle("strip.limiter.on", "mixer.limiter", "mixer.limiterShort") +
 							choice("strip.limiter.type", "channelStrip.limiterType")) +
 						row(channelstrip::shownWith(knob("strip.limiter.threshold", "mixer.threshold",
 														channelstrip::g_limiterThreshold, "dB"),
