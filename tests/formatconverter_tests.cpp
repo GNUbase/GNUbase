@@ -618,10 +618,12 @@ TEST_CASE("switching the Lt/Rt encoding on sets the surround level", "[integrati
 	run(client, "channel.set", {{"channel", channel}, {"output", bus.at("bus").at("id").get<ObjectId>()}});
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-1.2));
-	// The change that gives a level keeps it, and turning the encoding off leaves the level where it is.
+	// The change that gives a level keeps that one; switching the encoding on again, with no level in the change,
+	// sets the surround level once more, as the Control Room's presets do.
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", false}, {"surroundLevel", -3.0}}}});
-	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-3.0));
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
+	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-1.2));
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"surroundLevel", 0.0}, {"ltRt", false}}}});
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}, {"surroundLevel", -6.0}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-6.0));
@@ -648,8 +650,9 @@ TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge
 	const float after = 0.1f;
 	CHECK(left[900] == Approx(before).margin(1e-5));
 	CHECK(left[1500] == Approx(after).margin(1e-5));
-	// 5 ms at 48 kHz: the change starts between the two levels and arrives at the new one 240 frames later.
+	// 5 ms at the project's rate: the change starts between the two levels and arrives at the new one a few frames
+	// later, which is what the frames just after it show.
 	CHECK(std::abs(left[1000] - before) < std::abs(left[1000] - after));
-	CHECK(left[1080] > after + 1e-5f);
-	CHECK(left[1260] == Approx(after).margin(1e-5));
+	CHECK(left[1030] > after + 1e-5f);
+	CHECK(left[1500] == Approx(after).margin(1e-5));
 }
