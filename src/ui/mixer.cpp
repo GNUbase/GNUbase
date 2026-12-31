@@ -391,6 +391,18 @@ namespace gnubase::ui
 			return value;
 		}
 
+		// The parameters of channel.set that give a send or a direct routing slot the destination of a routing list's
+		// choice (routeChoice).
+		Json destinationChange(const std::string& param, const std::string& choice)
+		{
+			const Json route = routeFields(choice);
+			Json change = paramChange(param, route.at("destination"));
+			Json& item =
+				change.contains("sends") ? change.at("sends").at(0) : change.at("directRouting").at("routes").at(0);
+			item["sideChainInput"] = route.at("sideChainInput");
+			return change;
+		}
+
 		// Whether a strip's bus, or null, has insert slots: a top-level bus (#2913, reference manual p. 545).
 		bool hasInserts(const Json* bus)
 		{
@@ -723,6 +735,21 @@ namespace gnubase::ui
 			return strings != nullptr ? strings->text(found->second.first) : std::string(found->second.second);
 		}
 
+		// The side-chain inputs a plugin's routes can go to: the names of those it has if it is loaded and has several
+		// (project.get's sideChainInputs), else one without a name, and in any case those a route goes to already.
+		std::vector<std::string> sideChainInputNames(const Json& project, uint64_t plugin, uint32_t last)
+		{
+			std::vector<std::string> names(1);
+			for (const Json& each : listOf(project, "sideChainInputs"))
+				if (each.at("slot") == plugin)
+					names = each.at("inputs").get<std::vector<std::string>>();
+			names.resize(std::max<size_t>(names.size(), size_t{last} + 1));
+			for (size_t input = 0; names.size() > 1 && input < names.size(); ++input)
+				if (names[input].empty())
+					names[input] = std::to_string(input + 1);
+			return names;
+		}
+
 		void addSideChainChoicesImpl(
 			widgets::Options& choices, const Json& project, uint64_t channel, const StringTable* strings)
 		{
@@ -730,32 +757,60 @@ namespace gnubase::ui
 			const auto slots = project.find("slots");
 			if (channels == project.end() || slots == project.end())
 				return;
-			std::set<uint64_t> routed; // what an audio channel plays or sends into
+			std::map<uint64_t, uint32_t> routed; // what an audio channel plays or sends into, and its last input used
 			for (const Json& each : *channels)
 				if (each.at("format") != engine::formatName(engine::ChannelFormat::None))
+				{
 					for (const uint64_t id : routing(each))
-						routed.insert(id);
+						routed.emplace(id, 0);
+					const auto add = [&routed](const Json& route)
+					{
+						if (const auto input = route.find("sideChainInput"); input != route.end())
+						{
+							uint32_t& last = routed[route.at("destination").get<uint64_t>()];
+							last = std::max(last, input->get<uint32_t>());
+						}
+					};
+					if (const auto direct = each.find("directRouting"); direct != each.end() && direct->is_object())
+						for (const Json& route : listOf(*direct, "routes"))
+							add(route);
+					for (const Json& send : listOf(each, "sends"))
+						add(send);
+				}
 			// Few plugins have side-chaining on, so only those look up their track.
-			const auto offer = [&](const Json& plugin, const char* sources, uint64_t host, const std::string& name)
+			const auto offer = [&](const Json& plugin, const std::string& sources, const std::string& enabled,
+								   uint64_t host, const std::string& name)
 			{
 				const uint64_t id = plugin.at("id").get<uint64_t>();
-				if ((!plugin.contains(sources) && routed.count(id) == 0) || routesTo(project, host, channel))
+				const auto used = routed.find(id);
+				if ((!plugin.contains(sources) && !plugin.value(enabled, false) && used == routed.end()) ||
+					routesTo(project, host, channel))
 					return;
+				const std::vector<std::string> inputs =
+					sideChainInputNames(project, id, used != routed.end() ? used->second : 0);
 				for (const Json& track : project.at("tracks"))
 					if (track.at("channel") == host)
-					{
-						const std::string label = track.at("name").get<std::string>() + name;
-						choices.emplace_back(std::to_string(id),
-							strings != nullptr ? strings->text("mixer.sideChain", {{"name", label}})
-											   : label + " Side-Chain");
-					}
+						for (size_t input = 0; input < inputs.size(); ++input)
+						{
+							const std::string label = track.at("name").get<std::string>() + name;
+							const std::string& to = inputs[input];
+							std::string text;
+							if (strings == nullptr)
+								text = label + " Side-Chain" + (to.empty() ? std::string() : ": " + to);
+							else if (to.empty())
+								text = strings->text("mixer.sideChain", {{"name", label}});
+							else
+								text = strings->text("mixer.sideChainInput", {{"name", label}, {"input", to}});
+							choices.emplace_back(
+								routeChoice({{"destination", id}, {"sideChainInput", input}}), std::move(text));
+						}
 			};
 			for (const Json& each : *channels)
 				if (engine::isPluginId(each.value("instrument", std::string())))
-					offer(each, "instrumentSideChain", each.at("id").get<uint64_t>(), {});
+					offer(each, "instrumentSideChain", "instrumentSideChainEnabled", each.at("id").get<uint64_t>(), {});
 			for (const Json& slot : *slots)
-				offer(
-					slot, "sideChain", slot.at("channel").get<uint64_t>(), " / " + slot.at("name").get<std::string>());
+				offer(slot, "sideChain", "sideChainEnabled", slot.at("channel").get<uint64_t>(),
+					" / " + slot.at("name").get<std::string>());
 		}
 
 		widgets::Options outputChoicesImpl(
@@ -986,10 +1041,9 @@ namespace gnubase::ui
 			{
 				if (other == slot)
 					continue;
-				const uint64_t used = routes[other].value("destination", uint64_t{0});
-				if (used == 0)
+				if (routes[other].value("destination", uint64_t{0}) == 0)
 					continue;
-				const std::string value = std::to_string(used);
+				const std::string value = routeChoice(routes[other]);
 				options.erase(std::remove_if(options.begin(), options.end(),
 								  [&value](const auto& option) { return option.first == value; }),
 					options.end());
@@ -1008,6 +1062,33 @@ namespace gnubase::ui
 	widgets::Options inputChoices(const Json& project, uint64_t channel, const StringTable& strings)
 	{
 		return inputChoicesImpl(project, channel, &strings);
+	}
+
+	std::string routeChoice(const Json& route)
+	{
+		const std::string destination = std::to_string(route.at("destination").get<uint64_t>());
+		const auto input = route.value("sideChainInput", uint32_t{0});
+		return input != 0 ? destination + ":" + std::to_string(input) : destination;
+	}
+
+	Json routeFields(const std::string& choice)
+	{
+		const size_t colon = choice.find(':');
+		return {{"destination", std::strtoull(choice.c_str(), nullptr, 10)},
+			{"sideChainInput",
+				colon != std::string::npos ? std::strtoul(choice.c_str() + colon + 1, nullptr, 10) : 0UL}};
+	}
+
+	std::string outputChoice(const Json& channel)
+	{
+		return routeChoice({{"destination", channel.at("output")},
+			{"sideChainInput", channel.value("outputSideChainInput", uint32_t{0})}});
+	}
+
+	Json outputRoute(const std::string& choice)
+	{
+		const Json route = routeFields(choice);
+		return {{"output", route.at("destination")}, {"outputSideChainInput", route.at("sideChainInput")}};
 	}
 
 	std::string inputChoice(const Json& channel)
@@ -1440,6 +1521,8 @@ namespace gnubase::ui
 									before.value("input", Json()) != channel->value("input", Json()) ||
 									before.value("instrumentSideChain", Json()) !=
 										channel->value("instrumentSideChain", Json()) ||
+									before.value("instrumentSideChainEnabled", Json()) !=
+										channel->value("instrumentSideChainEnabled", Json()) ||
 									before.value("format", Json()) != channel->value("format", Json());
 								const uint64_t id = channel->at("id").get<uint64_t>();
 								channels.insert(id);
@@ -1526,6 +1609,9 @@ namespace gnubase::ui
 			[onStripChanged](const engine::Event& event) { onStripChanged(event, "bus", "busses"); }));
 		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
 		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
+		// The routing lists offer each side-chain input of a loaded plugin (#74).
+		m_subscriptions.push_back(
+			m_binding.on("plugin.sideChainInputsChanged", [this](const engine::Event&) { requestProject(); }));
 		// The automation moves the faders, knobs and buttons (reference manual p. 873, #2874).
 		m_subscriptions.push_back(m_binding.on("automation.values", [this](const engine::Event&) { showPlaying(); }));
 		// The lanes write passes run on: a W button shows writing while one of its lanes does (reference manual p.
@@ -3739,7 +3825,7 @@ namespace gnubase::ui
 				if (value.is_number())
 				{
 					widgets::fill(*control, param == "input" ? inputChoices(m_project, channel.id, m_strings) : outputs,
-						param == "input" ? inputChoice(json) : std::to_string(value.get<uint64_t>()));
+						param == "input" ? inputChoice(json) : outputChoice(json));
 					widgets::markUserOptions(control, [](const std::string& value) { return value != "0"; });
 				}
 			}
@@ -3749,8 +3835,8 @@ namespace gnubase::ui
 				{
 					const std::vector<std::string> keys = paramPath(param);
 					const size_t slot = std::stoul(keys[2]) - 1;
-					widgets::fill(
-						*control, directRoutingChoices(outputs, json, slot), std::to_string(value.get<uint64_t>()));
+					widgets::fill(*control, directRoutingChoices(outputs, json, slot),
+						routeChoice(json.at("directRouting").at("routes").at(slot)));
 					widgets::markUserOptions(control, [](const std::string& value) { return value != "0"; });
 				}
 			}
@@ -3759,7 +3845,8 @@ namespace gnubase::ui
 			{
 				if (value.is_number())
 				{
-					widgets::fill(*control, destinations, std::to_string(value.get<uint64_t>()));
+					widgets::fill(*control, destinations,
+						routeChoice(json.at("sends").at(std::stoul(paramPath(param).at(1)) - 1)));
 					widgets::markUserOptions(
 						control, [](const std::string& value) { return value != "0" && value != g_addEffect; });
 				}
@@ -4283,7 +4370,7 @@ namespace gnubase::ui
 	void Mixer::setRouting(const MixerChannel& source, const std::string& param, const std::string& destination)
 	{
 		const auto route = [&param](const std::string& value)
-		{ return param == "input" ? inputRoute(value) : Json{{param, std::strtoull(value.c_str(), nullptr, 10)}}; };
+		{ return param == "input" ? inputRoute(value) : outputRoute(value); };
 		const auto answered = [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
 			if (!alive.expired() && !result.ok())
@@ -4304,9 +4391,10 @@ namespace gnubase::ui
 		widgets::Options destinations = param == "input" ? inputChoices(m_project, source.id, m_strings)
 														 : outputChoices(m_project, source.type, source.id, m_strings);
 		const auto isSingle = [](const std::string& value) { return value.find(':') != std::string::npos; };
-		destinations.erase(std::remove_if(destinations.begin(), destinations.end(),
-							   [&](const auto& choice) { return isSingle(choice.first) != isSingle(destination); }),
-			destinations.end());
+		if (param == "input")
+			destinations.erase(std::remove_if(destinations.begin(), destinations.end(),
+								   [&](const auto& choice) { return isSingle(choice.first) != isSingle(destination); }),
+				destinations.end());
 		auto next = std::find_if(destinations.begin(), destinations.end(),
 			[&destination](const auto& choice) { return choice.first == destination; });
 		for (const MixerChannel& channel : m_channels)
@@ -5153,7 +5241,7 @@ namespace gnubase::ui
 					if (const MixerChannel* channel = channelOf(control);
 						channel != nullptr && channel->channel != nullptr)
 					{
-						Json parameters = paramChange(param, idAttribute(*option, "value"));
+						Json parameters = destinationChange(param, attribute(*option, "value"));
 						parameters["channel"] = channel->id;
 						applyLinkModes(parameters);
 						m_binding.send("channel.set", std::move(parameters));
@@ -5382,15 +5470,16 @@ namespace gnubase::ui
 					}
 					if (given->GetType() == Rml::Variant::BOOL || target->GetTagName() == "select")
 					{
-						// A toggle, an EQ band's type, or a send's destination, a channel id, or a cut's slope.
-						Json value;
+						// A toggle, an EQ band's type, a send's or direct route's destination, or a cut's slope.
+						Json parameters;
 						if (given->GetType() == Rml::Variant::BOOL)
-							value = given->Get<bool>();
+							parameters = paramChange(param, given->Get<bool>());
 						else if (gnubase::text::endsWith(param, ".type") || gnubase::text::endsWith(param, ".panner"))
-							value = given->Get<Rml::String>();
+							parameters = paramChange(param, given->Get<Rml::String>());
+						else if (gnubase::text::endsWith(param, ".destination"))
+							parameters = destinationChange(param, given->Get<Rml::String>("0"));
 						else
-							value = std::stoull(given->Get<Rml::String>("0"));
-						Json parameters = paramChange(param, std::move(value));
+							parameters = paramChange(param, std::stoull(given->Get<Rml::String>("0")));
 						parameters[bus ? "bus" : "channel"] = channel->id;
 						if (!bus)
 							applyLinkModes(parameters);

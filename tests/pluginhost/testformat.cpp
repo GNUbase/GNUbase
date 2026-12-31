@@ -103,6 +103,7 @@ namespace gnubase::testformat
 			uint32_t crashParam = 0;  // AudioPortsActivation: switching a port crashes while this parameter is 1
 			// The channels its outputs report while it is active, where not 0: other ones than it was made with.
 			std::array<uint32_t, 3> activeOutputChannels{};
+			bool secondSideChain = false; // a second side-chain input after the first, added at a half to the output
 		};
 
 		// test:stall's parameters.
@@ -1597,6 +1598,11 @@ namespace gnubase::testformat
 				g_sidechainId, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
+			Entry{"twosidechains", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false,
+				false, 0, 0, 0, 0, true, 0, true, false, {}, false, {true, false, false}, 0.0, 2, 0, {}, true},
+			Entry{"twosidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
+				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true, 0, true, false, {}, false,
+				{true, false, false}, 0.0, 2, 0, {}, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash, false, false, 0, 0, 0, 0, false, 0,
@@ -1988,6 +1994,14 @@ namespace gnubase::testformat
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
+				if (const uint32_t second = m_instrument ? 1 : 2;
+					m_entry.secondSideChain && process.audioInputCount > second)
+				{
+					const AudioBuffer& sideChain = process.audioInputs[second];
+					for (uint32_t c = 0; c < std::min(block.outputChannels, sideChain.channelCount); ++c)
+						for (uint32_t i = 0; i < process.frames; ++i)
+							block.outputs[c][i] += 0.5f * sideChain.channels[c][i];
+				}
 				for (uint32_t port = 1; port < process.audioOutputCount; ++port)
 				{
 					AudioBuffer& output = process.audioOutputs[port];
@@ -2019,9 +2033,10 @@ namespace gnubase::testformat
 			{
 				if (!input && m_entry.moreOutputs)
 					return 3;
+				const uint32_t sideChains = (m_entry.sideChainInput ? 1U : 0U) + (m_entry.secondSideChain ? 1U : 0U);
 				if (input && m_instrument)
-					return m_entry.sideChainInput ? 1 : 0;
-				return input && m_entry.sideChainInput ? 2 : 1;
+					return sideChains;
+				return input ? 1 + sideChains : 1;
 			}
 
 			bool audioPortInfo(bool input, uint32_t index, AudioPortInfo& info) const override
@@ -2035,6 +2050,11 @@ namespace gnubase::testformat
 					info.name = "Side-chain In";
 				else
 					info.name = index == 0 ? "Main In" : "Side-chain In";
+				if (input && m_entry.secondSideChain && index + 1 == audioPortCount(true))
+				{
+					info.id = index;
+					info.name = "Second Side-chain";
+				}
 				if (isLatin1(m_entry))
 					info.name = "Ausg\xE4nge";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
@@ -2060,12 +2080,7 @@ namespace gnubase::testformat
 				{
 					if (request.input && m_instrument && !m_entry.sideChainInput)
 						return false;
-					uint32_t inputs = 1;
-					if (m_instrument)
-						inputs = m_entry.sideChainInput ? 1U : 0U;
-					else if (m_entry.sideChainInput)
-						inputs = 2;
-					if (request.index >= (request.input ? inputs : 1) || request.channelCount == 0 ||
+					if (request.index >= (request.input ? audioPortCount(true) : 1) || request.channelCount == 0 ||
 						request.channelCount > 2)
 						return false;
 					if (request.layout != (request.channelCount == 1 ? ChannelLayout::Mono : ChannelLayout::Stereo))

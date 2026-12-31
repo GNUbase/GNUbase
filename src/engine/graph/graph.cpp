@@ -208,16 +208,17 @@ namespace gnubase::engine::graph
 			if (const int instrument = snapshot.channels[i].outputOf;
 				instrument >= 0 && snapshot.channels[static_cast<size_t>(instrument)].instrumentSlot)
 				graph.events.push_back({entry[static_cast<size_t>(instrument)], entry[i]});
-		// Routes a node's audio to the first side-chain input of a plugin on a channel (#74): one in a slot, or the
-		// instrument the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
-		const auto toSideChain = [&](int from, ObjectId plugin, int channel)
+		// Routes a node's audio to a side-chain input of a plugin on a channel (#74): one in a slot, or the instrument
+		// the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
+		const auto toSideChain = [&](int from, ObjectId plugin, int channel, uint32_t input)
 		{
+			const int port = static_cast<int>(input);
 			const auto slot = slotNodes.find(plugin);
 			if (slot != slotNodes.end())
-				graph.audio.push_back({from, slot->second, 0});
+				graph.audio.push_back({from, slot->second, port});
 			else if (const RenderChannel& hosting = snapshot.channels[static_cast<size_t>(channel)];
 				hosting.id == plugin && hosting.instrumentSlot)
-				graph.audio.push_back({from, entry[static_cast<size_t>(channel)], 0});
+				graph.audio.push_back({from, entry[static_cast<size_t>(channel)], port});
 		};
 		// A split slot's output: each side to its mono destination's first node, mapped channel to channel, so that
 		// the destination's own inserts, fader and routing take that side. Both sides may go to the same channel.
@@ -345,7 +346,7 @@ namespace gnubase::engine::graph
 						break;
 					case RenderTarget::Kind::SideChain:
 						if (node >= 0)
-							toSideChain(node, target.plugin, target.index);
+							toSideChain(node, target.plugin, target.index, target.sideChainInput);
 						break;
 					}
 				}
@@ -358,7 +359,8 @@ namespace gnubase::engine::graph
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
 			const ChannelFormat output = channel.panned;
-			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain, Panner panner)
+			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain,
+									 uint32_t sideChainInput, Panner panner)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				const ChannelFormat target = bus >= 0 ? snapshot.busses[static_cast<size_t>(bus)].format
@@ -368,7 +370,7 @@ namespace gnubase::engine::graph
 				graph.nodes.push_back({NodeKind::Send, channel.id, format, nullptr, sendOutput, identity});
 				graph.events.push_back({from, node});
 				if (sideChain != 0)
-					toSideChain(node, sideChain, destination);
+					toSideChain(node, sideChain, destination, sideChainInput);
 				else
 					graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
@@ -381,7 +383,7 @@ namespace gnubase::engine::graph
 							nullptr, ChannelFormat::None, static_cast<uint32_t>(route.slot)});
 					graph.audio.push_back({out, node});
 					if (route.target.kind == RenderTarget::Kind::SideChain)
-						toSideChain(node, route.target.plugin, route.target.index);
+						toSideChain(node, route.target.plugin, route.target.index, route.target.sideChainInput);
 					else
 						graph.audio.push_back({node,
 							route.target.kind == RenderTarget::Kind::Bus
@@ -389,11 +391,13 @@ namespace gnubase::engine::graph
 								: entry[static_cast<size_t>(route.target.index)]});
 				}
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number), send.sideChain, send.panner);
+				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number), send.sideChain,
+					send.sideChainInput, send.panner);
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
 					addSend(send.destination, send.bus,
-						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot, send.sideChain, send.panner);
+						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot, send.sideChain,
+						send.sideChainInput, send.panner);
 			for (const RenderCueSend& cue : channel.cueSends)
 			{
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
