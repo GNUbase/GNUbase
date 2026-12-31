@@ -243,7 +243,8 @@ and undo.
   20); importing bitmaps as backgrounds (p. 12); and the MIDI Device Automation track that Write Automation writes from
   the panel, which waits for the automation write modes; Test Template (p. 12), which makes a panel live in the Edit
   Panel window's edit area; and a snapshot's values for the controls of a shared panel in each node's view, which it
-  keeps and recalls as the panel's own node shows them.
+  keeps and recalls as the panel's own node shows them, and which the panel window holds for every view that an event
+  can name, also of a panel that it doesn't show, so that a recall leaves the snapshot chosen.
 
 ## Checks
 
@@ -255,8 +256,9 @@ and undo.
   Structure window building nodes and SysEx parameters with Create Multiple, assigning one to a control, storing
   snapshots of the device and of a node (and refusing a node not applied yet), the panel window's snapshots' row (also
   with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
-  elsewhere, recalls that fail and another device, and a recall of identical channels with values of their own, after
-  which the snapshot stays chosen), an Apply that is refused after a Remove, and nodes and parameters renamed, moved
+  elsewhere, recalls that fail and another device, and a recall of identical channels with values of their own, of two
+  panels of nodes that share nothing, and of a channel whose view the window doesn't show, after each of which the
+  snapshot stays chosen), an Apply that is refused after a Remove, and nodes and parameters renamed, moved
   and removed, which controls and snapshots follow.
 - `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the
   panel it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded

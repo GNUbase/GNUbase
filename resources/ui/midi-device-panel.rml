@@ -129,8 +129,7 @@
 		end
 
 		-- The snapshot whose values the device has, its folder and name, until a control moves, the values that the
-		-- controls got with it (midiDevice.panelValues) in the view of each node that the window shows, and the device
-		-- it belongs to.
+		-- controls got with it (midiDevice.panelValues) by the view that an event names, and the device it belongs to.
 		local snapshot, snapshotFolder, snapshotValues, snapshotDevice = "", "", {}, nil
 
 		local function deviceOf(document)
@@ -207,12 +206,6 @@
 				end
 			end
 			return nil
-		end
-
-		-- The node that a panel belongs to, "" for the device itself.
-		local function ownNodeOf(document, panelName)
-			local panel = panelByName(deviceOf(document), panelName)
-			return panel ~= nil and (panel.node or "") or ""
 		end
 
 		-- The values that the engine has, as one node's view of the panels has them, by panel and control: those of
@@ -309,15 +302,22 @@
 		-- removed.
 		local function setSnapshot(document, folder, name)
 			snapshot, snapshotFolder = name, folder
-			-- The values that the controls got with it, in the view of each node that the window shows: a panel of
-			-- identical nodes has one view per node, and each of them recalls its own (MIDI Devices p. 19).
+			-- The values that the controls got with it, by the view that an event names: without a node, each panel as
+			-- its own node shows it, and then each node that shares another one's parameters, whose panels have a view
+			-- of their own that its events name (MIDI Devices p. 19). Every panel is there, also one that the window
+			-- doesn't show, as an event names its view just the same.
 			snapshotValues = {}
 			if name ~= "" then
 				views = {}
-				for _, object in ipairs(objects) do
-					local node = object.node or ""
-					if snapshotValues[node] == nil then
-						snapshotValues[node] = viewValues(document, node)
+				snapshotValues[""] = viewValues(document, "")
+				local device = deviceOf(document)
+				for _, node in ipairs(device.nodes or {}) do
+					local shared = false
+					for member in pairs(sharedNodes(device, node.path)) do
+						shared = shared or member ~= node.path
+					end
+					if shared then
+						snapshotValues[node.path] = viewValues(document, node.path)
 					end
 				end
 			end
@@ -697,11 +697,10 @@
 				return
 			end
 			views = {}
-			-- The node whose view changed, which an event of the panel's own node's view doesn't name.
-			local node = moved.node or ownNodeOf(document, moved.panel)
+			-- The view that changed, which an event of the panel's own node's view doesn't name.
+			local node = moved.node or ""
 			local value = valuesOf(document, moved.panel, node)[moved.control]
-			-- Recalling a snapshot sends the event too, with the values that it gave the controls in that node's
-			-- view.
+			-- Recalling a snapshot sends the event too, with the values that it gave the controls in that view.
 			if snapshot ~= "" and value ~= ((snapshotValues[node] or {})[moved.panel] or {})[moved.control] then
 				forgetSnapshot(document)
 			end

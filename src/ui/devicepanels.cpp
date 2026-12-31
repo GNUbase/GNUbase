@@ -213,7 +213,10 @@ namespace gnubase::ui
 		Json parameters = {{"device", device}};
 		if (!node.empty())
 			parameters["node"] = node;
-		m_values[device][node] = Json::object(); // asked for, so that a second section doesn't ask again
+		// A view asked for the first time is there, so that a second section doesn't ask again; one that is asked
+		// again keeps its values, which it shows until the answer comes.
+		if (m_values[device].find(node) == m_values[device].end())
+			m_values[device][node] = Json::object();
 		m_binding.send("midiDevice.panelValues", std::move(parameters),
 			[this, device, node, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
