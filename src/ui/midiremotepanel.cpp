@@ -1365,12 +1365,12 @@ namespace gnubase::ui
 		m_binding.send("controllerSurface.learn", {{"surface", m_selected}});
 	}
 
-	void MidiRemotePanel::sendPropertyChange()
+	bool MidiRemotePanel::sendPropertyChange()
 	{
 		const Json* shown = surface();
 		const Json* control = selectedControl();
 		if (shown == nullptr || control == nullptr)
-			return;
+			return true;
 		const std::string type = control->value("type", std::string());
 		const auto value = [this](const char* selector, const std::string& fallback) -> std::string
 		{
@@ -1479,10 +1479,14 @@ namespace gnubase::ui
 			}
 		}
 		if (!different)
-			return;
+		{
+			m_edit.propertiesKey.clear();
+			return false;
+		}
 		m_edit.placed = false;
 		m_binding.send("controllerSurface.updateControl",
 			{{"surface", m_selected}, {"control", m_edit.selected}, {"changes", changes}});
+		return true;
 	}
 
 	void MidiRemotePanel::markTouched(const std::string& surfaceId, const std::string& control)
@@ -1923,7 +1927,11 @@ namespace gnubase::ui
 					break;
 				}
 			if (property)
-				sendPropertyChange();
+			{
+				const bool changed = sendPropertyChange();
+				if (textField(target) && !changed)
+					renderEditor();
+			}
 			return;
 		}
 		case Rml::EventId::Mouseover:

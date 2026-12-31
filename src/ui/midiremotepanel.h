@@ -120,7 +120,7 @@ namespace gnubase::ui
 		void learnPlacementControl();
 		bool isLearning() const;
 		void cancelLearn();
-		void sendPropertyChange();
+		bool sendPropertyChange();
 		void stepController(int step);
 		void stepPage(int step);
 		void setPage(const std::string& page);

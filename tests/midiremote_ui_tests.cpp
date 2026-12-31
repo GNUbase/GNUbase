@@ -1087,6 +1087,83 @@ TEST_CASE(
 		}));
 }
 
+TEST_CASE(
+	"the MIDI Controller Surface Editor shows a property's real value again when a typed value changes nothing", "[ui]")
+{
+	Window window;
+	window.open();
+	window.call("controllerSurface.create", {{"vendor", "Acme"}, {"model", "Typed"}});
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Typed"; }));
+	window.click(".midi-remote-info-line [action=editSurface]");
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-controller-editor"); }));
+	window.step();
+	window.click(".midi-controller-editor-types button[type=fader]");
+	window.clickCell(0, 0);
+	window.click(".midi-controller-editor-actions [action=addControl]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.call("controllerSurface.list").at("surfaces").at(0).at("controls").size() == 1; }));
+	REQUIRE(window.app.waitUntil([&] { return window.elements(".midi-controller-editor-control").size() == 1; }));
+	window.step();
+	window.click(".midi-controller-editor-control[control=\"Fader 1\"]");
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.hasClass(".midi-controller-editor-control[control=\"Fader 1\"]", "selected"); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.elements("#midi-prop-number").size() == 1 &&
+				window.elements("#midi-prop-number").at(0).at("value") == "0";
+		}));
+	// Letters in a number field change nothing: the field shows the real value again.
+	window.click("#midi-prop-number");
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().text(std::nullopt, "abc");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.elements("#midi-prop-number").size() == 1 &&
+				window.elements("#midi-prop-number").at(0).at("value") == "0";
+		}));
+	// A channel beyond 16 while the channel is 16 changes nothing: the field shows 16 again.
+	window.click("#midi-prop-channel");
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().key(std::nullopt, "Backspace");
+	window.app.ui().text(std::nullopt, "16");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.call("controllerSurface.list")
+					   .at("surfaces")
+					   .at(0)
+					   .at("controls")
+					   .at(0)
+					   .at("message")
+					   .at("channel") == 15;
+		}));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.elements("#midi-prop-channel").size() == 1 &&
+				window.elements("#midi-prop-channel").at(0).at("value") == "16";
+		}));
+	window.step();
+	window.click("#midi-prop-channel");
+	window.app.ui().key(std::nullopt, "Mod+A");
+	window.app.ui().key(std::nullopt, "Backspace");
+	window.app.ui().text(std::nullopt, "99");
+	window.app.ui().key(std::nullopt, "Enter");
+	window.step();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return window.elements("#midi-prop-channel").size() == 1 &&
+				window.elements("#midi-prop-channel").at(0).at("value") == "16";
+		}));
+}
+
 TEST_CASE("MIDI Learn ends when the editor closes, another control or surface is chosen, the overview opens or the "
 		  "button is clicked again",
 	"[ui]")
