@@ -422,11 +422,6 @@ namespace gnubase::engine::midi::mackie
 			return 0;
 		}
 
-		int faderOf(const ControlledParameter& parameter)
-		{
-			return static_cast<int>(std::lround(Scale(parameter).position(parameter.value) * g_faderRange));
-		}
-
 		void sendIfChanged(
 			ProjectModel& model, Device& device, const std::string& key, const std::vector<uint8_t>& bytes)
 		{
