@@ -1218,6 +1218,21 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
 	CHECK(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
 
+	// A click on an empty part of the edit area selects nothing: the objects lose their class and their handles
+	// without the edit area's elements being made again, and Delete takes nothing out.
+	{
+		REQUIRE(!elements(app, "#panel-stage .panel-handle", panel).empty());
+		app.ui().click(panel,
+			{"", 0, ui::Point{stageBox().at("x").get<int>() + 340, stageBox().at("y").get<int>() + 190}},
+			ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).empty(); }));
+		CHECK(elements(app, "#panel-stage .panel-handle", panel).empty());
+		const size_t rows = controls().size();
+		app.ui().key(panel, "Delete");
+		apply();
+		CHECK(controls().size() == rows);
+	}
+
 	// To Front and To Background reorder the objects, the panel's z-order.
 	click(app, objectOf("Back"), 1, panel);
 	click(app, "#to-front", 1, panel);
@@ -3454,4 +3469,320 @@ TEST_CASE("a device panel keeps a snapshot chosen when the recall moves a channe
 		app.shell().step(std::chrono::milliseconds(0));
 	CHECK(chosen() == "Snapshot 1");
 	CHECK(text(1) == "20");
+}
+
+TEST_CASE("the Edit Panel window's Test Template makes a panel live and stops its editing", "[ui]")
+{
+	// Testing the template, the separate document MIDI Devices pp. 12 and 18: the edit area's panel goes live and
+	// sends MIDI data over the device's output when a control moves, and its objects can't be edited meanwhile.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1000, 780}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> controls;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			controls.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto received = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return controls;
+	};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2}, {"width", 352}, {"height", 352},
+		{"controls",
+			{{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}, {"x", 8}, {"y", 8}, {"width", 56},
+				 {"height", 88}},
+				{{"name", "Level"}, {"kind", "fader"}, {"controller", 7}, {"max", 100}, {"x", 72}, {"y", 8},
+					{"width", 32}, {"height", 152}},
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}, {"x", 112}, {"y", 8}, {"width", 32},
+					{"height", 56}},
+				{{"name", "Envelope"}, {"kind", "label"}, {"x", 8}, {"y", 200}, {"width", 96}, {"height", 20}}}}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"panels", {filter}}});
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#edit-panel", panel).size() == 1 &&
+				!elements(app, "#edit-panel", panel)[0].at("attributes").contains("disabled");
+		}));
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 4; }));
+	const auto values = [&] { return app.call("midiDevice.panelValues", {{"device", "Rack"}}).at("panels"); };
+	const auto message = [&] { return elements(app, "#panel-editor-message", panel)[0].value("text", std::string()); };
+	const auto disabled = [&](const std::string& selector)
+	{ return elements(app, selector, panel)[0].at("attributes").contains("disabled"); };
+
+	// The panel is not live yet: its objects are the edit area's, and the toolbar adds, removes and reorders them.
+	CHECK(!elements(app, "#test-template", panel)[0].at("attributes").contains("checked"));
+	CHECK(elements(app, "#panel-stage .panel-object", panel).size() == 4);
+	CHECK(elements(app, "#panel-stage knob", panel).empty());
+	CHECK(!disabled("#add-control"));
+
+	// Test Template makes the panel live: its controls are widgets at the values the device has.
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage knob", panel).size() == 1; }));
+	CHECK(elements(app, "#panel-stage .panel-object", panel).empty());
+	CHECK(elements(app, "#panel-stage fader", panel).size() == 1);
+	CHECK(elements(app, "#panel-stage input.checkbox", panel).size() == 1);
+	CHECK(elements(app, "#panel-stage .device-label", panel).size() == 1);
+	CHECK(attribute(app, "#panel-stage knob", "value", panel) == "64");
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") == "64");
+	// Each object is at its place on the panel, as the panel places it.
+	const Json stage = elements(app, "#panel-stage", panel)[0].at("box");
+	const Json knob = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	CHECK(knob.at("x").get<int>() - stage.at("x").get<int>() == 8);
+	CHECK(knob.at("y").get<int>() - stage.at("y").get<int>() == 8);
+	// Objects can't be edited while it is live.
+	CHECK(disabled("#add-control"));
+	CHECK(disabled("#remove-selected"));
+	CHECK(disabled("#to-front"));
+	CHECK(disabled("#to-background"));
+
+	// A control that moves sends its value on the panel's channel to the device's output, which keeps it.
+	click(app, "#panel-stage knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return received().size() == 1; }));
+	CHECK(received() == std::vector<std::vector<int>>{{0xB1, 74, 65}});
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") == "65");
+	CHECK(app.waitUntil([&] { return values().at("Filter").at("Cutoff") == 65; }));
+	click(app, "#panel-stage input.checkbox", 1, panel);
+	REQUIRE(app.waitUntil([&] { return received().size() == 2; }));
+	CHECK(received()[1] == std::vector<int>{0xB1, 64, 127});
+
+	// Dragging a control moves its value, not the object.
+	const int knobValue = values().at("Filter").at("Cutoff").get<int>();
+	const Json before = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	app.ui().drag(panel, ui::Target{"#panel-stage knob", 0, std::nullopt},
+		ui::Target{"", 0, ui::Point{knob.at("x").get<int>() + 30, knob.at("y").get<int>() + 30}});
+	const Json after = elements(app, "#panel-stage .device-control[object='1']", panel)[0].at("box");
+	CHECK(after.at("x") == before.at("x"));
+	CHECK(after.at("y") == before.at("y"));
+	// The knob moved with the drag, and the device kept the value.
+	CHECK(values().at("Filter").at("Cutoff").get<int>() != knobValue);
+
+	// Test Template off: the edit area's objects are back, with their places, and the toolbar edits them again.
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 4; }));
+	CHECK(elements(app, "#panel-stage knob", panel).empty());
+	CHECK(!disabled("#add-control"));
+	const Json object = elements(app, "#panel-stage .panel-object", panel)[0].at("box");
+	CHECK(object.at("x").get<int>() - stage.at("x").get<int>() == 8);
+
+	// Without an output the panel says so and sends nothing, keeping its values.
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", ""}, {"panels", {filter}}});
+	REQUIRE(app.waitUntil([&] { return !devices(app).at("Rack").contains("output"); }));
+	const size_t sent = received().size();
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage knob", panel).size() == 1; }));
+	CHECK(elements(app, "#panel-stage .device-value", panel)[0].at("text") ==
+		std::to_string(values().at("Filter").at("Cutoff").get<int>()));
+	click(app, "#panel-stage knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return message() == "The device has no output"; }));
+	CHECK(received().size() == sent);
+}
+
+TEST_CASE("the Edit Panel window's Test Template shows each view of an embedded panel and sends in it", "[ui]")
+{
+	// Testing the template with a panel that embeds the panel of identical channels (the separate document MIDI
+	// Devices pp. 19-20): the edit area shows each node's view of the embedded panel at that view's values, and a move
+	// on it sends on that node's channel.
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Synth");
+	midi::DummyBackend& dummy = *backend;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	test::UiApp app{{1000, 780}, std::move(backends)};
+	std::mutex mutex;
+	std::vector<std::vector<int>> controls;
+	const std::unique_ptr<midi::Input> input = dummy.openInput("Synth",
+		[&](const audio::MidiMessage& message, HostTime /*time*/)
+		{
+			const std::scoped_lock lock(mutex);
+			controls.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+		});
+	const auto received = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		return controls;
+	};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json nodes = Json::array(
+		{{{"path", ""}}, {{"path", "Ch 1"}, {"channel", 1}}, {{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}});
+	const Json channelPanel = {{"name", "Channel"}, {"node", "Ch 1"}, {"width", 160}, {"height", 120},
+		{"controls",
+			Json::array({{{"name", "Volume"}, {"controller", 7}, {"x", 8}, {"y", 8}, {"width", 56}, {"height", 88}}})}};
+	const Json mixerPanel = {{"name", "Mixer"}, {"width", 352}, {"height", 200},
+		{"controls",
+			Json::array({{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"x", 8}, {"y", 8}},
+				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}, {"x", 60},
+					{"y", 8}}})}};
+	app.call("midiDevice.set",
+		{{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}, {"nodes", nodes},
+			{"panels", {mixerPanel, channelPanel}}});
+	// Ch 2's view of the shared panel has a value of its own, which its own objects keep.
+	app.call("midiDevice.sendControl",
+		{{"device", "Rack"}, {"panel", "Channel"}, {"control", "Volume"}, {"value", 40}, {"node", "Ch 2"}});
+	REQUIRE(app.waitUntil([&] { return received().size() == 1; }));
+
+	// The device panel's window opens on the panel of the device itself, which embeds the panel of a channel's node.
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, "#edit-panel", panel).size() == 1 &&
+				!elements(app, "#edit-panel", panel)[0].at("attributes").contains("disabled");
+		}));
+	const auto values = [&](const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return app.call("midiDevice.panelValues", parameters).at("panels").at("Channel");
+	};
+	const auto object = [&](const std::string& selector) { return elements(app, selector, panel)[0]; };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control-name", panel).size() == 2; }));
+	CHECK(object("#device-controls .device-control-name").at("text") == "Volume");
+
+	// Test Template on: each view of the embedded panel is live in the edit area, at that view's value.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 2; }));
+	click(app, "#test-template", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage knob", panel).size() == 2; }));
+	CHECK(object(R"sel(#panel-stage knob[object="1"])sel").at("attributes").at("value") == "0");
+	CHECK(object(R"sel(#panel-stage knob[object="2"])sel").at("attributes").at("value") == "40");
+	const Json stage = object("#panel-stage").at("box");
+	const Json second = object(R"sel(#panel-stage .device-control[object="2"])sel").at("box");
+	CHECK(second.at("x").get<int>() - stage.at("x").get<int>() == 68); // 60 + 8
+
+	// A move on the second view's knob sends on Ch 2's channel, and the value that view keeps follows.
+	const size_t sent = received().size();
+	click(app, R"sel(#panel-stage knob[object="2"])sel", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return received().size() == sent + 1; }));
+	CHECK(received()[sent] == std::vector<int>{0xB1, 7, 41});
+	CHECK(app.waitUntil([&] { return values("Ch 2").at("Volume") == 41; }));
+	CHECK(values("Ch 1").at("Volume") == 0);
+
+	// The first view's knob sends on Ch 1's channel, the panel's own.
+	click(app, R"sel(#panel-stage knob[object="1"])sel", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return received().size() == sent + 2; }));
+	CHECK(received()[sent + 1] == std::vector<int>{0xB0, 7, 1});
+	CHECK(app.waitUntil([&] { return values("Ch 1").at("Volume") == 1; }));
+	CHECK(values("Ch 2").at("Volume") == 41);
+}
+
+namespace
+{
+	// A PNG of one pixel, as a writer of PNGs makes it, and the file of a picture that a test imports.
+	constexpr unsigned char g_png[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49,
+		0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15,
+		0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05,
+		0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+
+	std::string writePicture(const std::filesystem::path& file)
+	{
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<const char*>(g_png), static_cast<std::streamsize>(sizeof(g_png)));
+		out.close();
+		return file.u8string();
+	}
+
+	// A double click on an element, as the user changes a panel's picture with.
+	void doubleClick(test::UiApp& app, const std::string& selector, const std::optional<ui::WindowId>& window)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+}
+
+TEST_CASE("a panel's picture is its background in the panel window and in the edit area", "[ui]")
+{
+	// The pictures of device panels (MIDI Devices p. 12, docs/features/midi-devices.md).
+	test::UiApp app;
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const gnubase::test::TempDir dir;
+	const Json picture = app.call("midiDevice.importBitmap", {{"path", writePicture(dir.path() / "Panel.png")}});
+	const auto file = picture.at("file").get<std::string>();
+	REQUIRE(picture.at("name") == "Panel.png");
+	const std::filesystem::path folder = app.engine().settingsDirectory() / "MIDI Device Bitmaps";
+	const std::string path = (folder / file).generic_u8string();
+	const Json main = {{"name", "Main"}, {"bitmap", file}, {"bitmapName", "Panel.png"},
+		{"controls", {{{"name", "Depth"}, {"controller", 1}}}}};
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {main}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+
+	// The panel window shows the picture, from the folder beside the settings, behind the panel's objects.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#device-controls .device-panel-bitmap", "src", panel) == path);
+	CHECK(elements(app, "#device-controls .device-control", panel).size() == 1);
+
+	// The Edit Panel window shows it as well, at the panel's size.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#panel-stage img.panel-bitmap", "src", panel) == path);
+
+	// A double click on the panel's background opens the pictures: the ones that were imported, by the name that
+	// the panel shows, and Import Bitmap and None beside them.
+	doubleClick(app, "#panel-stage img.panel-bitmap", panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#select-resource.shown", panel).size() == 1; }));
+	REQUIRE(elements(app, "#resource-list .resource", panel).size() == 1);
+	CHECK(elements(app, "#resource-list .resource", panel)[0].at("text") == "Panel.png");
+	CHECK(elements(app, "#panel-editor-page.hidden", panel).size() == 1);
+
+	// None takes the picture away, and Apply writes that the panel has none: the panel window follows.
+	click(app, "#resource-none", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).empty(); }));
+	CHECK(elements(app, "#select-resource.shown", panel).empty());
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !devices(app).at("Rack").at("panels")[0].contains("bitmap"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).empty(); }));
+
+	// Import Bitmap in the edit area's context menu opens the OS's file dialog for a picture, whose title comes from
+	// the string table; the file that the user chose comes into the window's document, which imports it and shows it
+	// as the panel's background. Apply writes the picture and the file's name to show.
+	const std::string chosen = writePicture(dir.path() / "Background.png");
+	app.ui().click(panel, {"#panel-stage", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#menu-import-bitmap", 1, panel);
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.title == app.appUi().strings().text("panelEditor.importBitmap"));
+	REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {std::filesystem::u8path(chosen)}));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).size() == 1; }));
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&]
+		{ return devices(app).at("Rack").at("panels")[0].value("bitmapName", std::string()) == "Background.png"; }));
+	const auto imported = devices(app).at("Rack").at("panels")[0].at("bitmap").get<std::string>();
+	CHECK(std::filesystem::exists(folder / imported));
+	CHECK(attribute(app, "#panel-stage img.panel-bitmap", "src", panel) == (folder / imported).generic_u8string());
+	// The panel window, which stayed open, shows the picture too: it reads the pictures again when the panel takes one.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#device-controls .device-panel-bitmap", "src", panel) ==
+		(folder / imported).generic_u8string());
+
+	// A picture that the folder no longer has is an empty background, and nothing says why.
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+	std::filesystem::remove(folder / imported);
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor", panel).empty(); }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#panel-stage .panel-object", panel).empty(); }));
+	CHECK(elements(app, "#panel-stage img.panel-bitmap", panel).empty());
 }

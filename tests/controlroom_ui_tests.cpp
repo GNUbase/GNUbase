@@ -262,6 +262,11 @@ TEST_CASE("the Control Room window sets the speaker solos and the monitor's down
 	choose(app, window, field("monitor", 1, "downmix.format"), 1); // the next configuration after stereo
 	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("format") == "LRC"; }));
 	CHECK(room(app).at("monitors")[0].at("format") == "stereo");
+	// The LFE low-pass and the Lt/Rt encoding need a main mix they act on: a stereo one has no LFE channel, and no
+	// surround channels to encode (p. 835).
+	CHECK(isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
+	CHECK(isDisabled(field("monitor", 1, "downmix.ltRt")));
+	CHECK(isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")));
 
 	// Another client's change shows.
 	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"downmix", {{"gain", -6.0}}}});
@@ -378,6 +383,30 @@ TEST_CASE("the Control Room window enables the solo switches the main mix has sp
 	click(app, window, field("room", 0, "soloLfe"));
 	REQUIRE(app.waitUntil([&] { return room(app).at("soloLfe") == true; }));
 	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "soloLfe")); }));
+
+	// The Downmix Presets section's switches, which this 5.1 main mix and the monitor's stereo preset allow (p. 835).
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=downmix]").size() == 1; }));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.ltRt")));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")));
+	click(app, window, field("monitor", 1, "downmix.lfeLowPass"));
+	REQUIRE(
+		app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("lfeLowPass") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("monitor", 1, "downmix.lfeLowPass")); }));
+	click(app, window, field("monitor", 1, "downmix.ltRt"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("ltRt") == true; }));
+	// The encoding sets the surround level, and the phase shift is a switch of its own.
+	CHECK(
+		app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == -1.2; }));
+	click(app, window, field("monitor", 1, "downmix.ltRtPhaseShift"));
+	REQUIRE(app.waitUntil(
+		[&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("ltRtPhaseShift") == true; }));
+	// A preset whose output configuration keeps the surround channels turns the encoding's switches off.
+	choose(app, window, field("monitor", 1, "downmix.format"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("downmixPresets")[0].at("format") == "LRC"; }));
+	CHECK(app.waitUntil([&] { return isDisabled(field("monitor", 1, "downmix.ltRt")); }));
+	CHECK(app.waitUntil([&] { return isDisabled(field("monitor", 1, "downmix.ltRtPhaseShift")); }));
+	CHECK(!isDisabled(field("monitor", 1, "downmix.lfeLowPass")));
 }
 
 TEST_CASE("the Control Room window keeps a source that isn't there and changes nothing by itself", "[ui]")
