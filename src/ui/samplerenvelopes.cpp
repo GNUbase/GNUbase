@@ -620,9 +620,10 @@ namespace gnubase::ui
 				showMessage(m_strings.text("sampler.noRoom"));
 				return;
 			}
-			description = "Duplicate envelope nodes";
+			description = m_strings.text("undo.duplicateEnvelopeNodes");
 			if (action != "duplicate")
-				description = action == "paste" ? "Paste envelope nodes" : "Replace envelope nodes";
+				description =
+					m_strings.text(action == "paste" ? "undo.pasteEnvelopeNodes" : "undo.replaceEnvelopeNodes");
 		}
 		else if (action == "invert")
 		{
@@ -642,7 +643,7 @@ namespace gnubase::ui
 			for (const int index : levels)
 				nodes[static_cast<size_t>(index)].level = lowest + highest - nodes[static_cast<size_t>(index)].level;
 			selected = chosen;
-			description = "Invert envelope levels";
+			description = m_strings.text("undo.invertEnvelopeLevels");
 		}
 		else if (action == "reverse")
 		{
@@ -667,7 +668,7 @@ namespace gnubase::ui
 				return;
 			}
 			selected = chosen;
-			description = "Reverse envelope times";
+			description = m_strings.text("undo.reverseEnvelopeTimes");
 		}
 		else if (action == "delete")
 		{
@@ -692,7 +693,7 @@ namespace gnubase::ui
 			}
 			nodes = left;
 			view.sustain = sustain;
-			description = "Delete envelope nodes";
+			description = m_strings.text("undo.deleteEnvelopeNodes");
 		}
 		else
 		{
@@ -749,7 +750,7 @@ namespace gnubase::ui
 			view.nodes.erase(view.nodes.begin() + index);
 			if (view.sustain > index)
 				--view.sustain;
-			description = "Delete envelope node";
+			description = m_strings.text("undo.deleteEnvelopeNode");
 		}
 		else
 		{
@@ -764,7 +765,7 @@ namespace gnubase::ui
 			view.nodes.insert(after, {time, level});
 			if (index <= view.sustain)
 				++view.sustain;
-			description = "Add envelope node";
+			description = m_strings.text("undo.addEnvelopeNode");
 		}
 		selectNodes(envelope, {}, -1); // the indices of the nodes after it change
 		sendEnvelope(envelope, view, --m_gesture, description);
