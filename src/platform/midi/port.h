@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/audio/device.h"
+#include "platform/files.h"
 #include "platform/hosttime.h"
 
 #include <cstdint>
@@ -111,6 +112,10 @@ namespace gnubase::midi
 		return status == 0xf2 ? 3 : 1;
 	}
 
-	// The MIDI backends this build has, the dummy backend last.
-	std::vector<std::unique_ptr<Backend>> makeBackends();
+	// The MIDI backends this build has, the dummy backend last. When the environment has g_noSystemMidiVariable set,
+	// only the dummy backend is left: ports of the machine and of other programs, which come and go as they like, then
+	// don't reach the engine.
+	std::vector<std::unique_ptr<Backend>> makeBackends(
+		const files::Environment& environment = files::processEnvironment);
+	inline constexpr const char* g_noSystemMidiVariable = "GNUBASE_NO_SYSTEM_MIDI";
 }

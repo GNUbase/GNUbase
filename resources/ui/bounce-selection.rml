@@ -33,9 +33,9 @@
 		<div class="dialog-titlebar" data-i18n="bounce.title"/>
 		<div class="row" data-i18n="bounce.question"/>
 		<div class="row buttons">
-			<button result="cancel" data-i18n="common.cancel"/>
-			<button id="bounce-no" result="no" data-i18n="bounce.no"/>
-			<button id="bounce-replace" class="primary" result="ok" data-i18n="common.replace"/>
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.bounceSelection.cancel"/>
+			<button id="bounce-no" result="no" data-i18n="bounce.no" data-i18n-help="help.dialog.bounceSelection.no"/>
+			<button id="bounce-replace" class="primary" result="ok" data-i18n="common.replace" data-i18n-help="help.dialog.bounceSelection.replace"/>
 		</div>
 	</dialog>
 </body>

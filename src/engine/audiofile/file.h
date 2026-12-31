@@ -22,6 +22,10 @@ namespace gnubase::engine::detail
 	// too, as a recording's file (#581).
 	File openFile(const std::string& path, const char* mode);
 
+	// Writes what the file still buffers and closes it. False if either fails, as closing alone can on a network drive
+	// or with a quota, which File's own closing drops; lastError() says why. The file must be open.
+	bool closeFile(File& file);
+
 	// Moves from onto to, atomically replacing to: no reader ever sees the name missing or half of the new file, and a
 	// reader in the old file reads on. On Windows, where the classic rename refuses to replace a file that another
 	// handle has open, a POSIX-semantic rename takes over; where that is refused too, this returns false and the

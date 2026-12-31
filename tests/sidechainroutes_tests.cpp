@@ -572,43 +572,67 @@ TEST_CASE("pasted, recalled and loaded channel settings keep a send to a side-ch
 	const ObjectId slot = insert(client, host.channel, "builtin:gainPan");
 	const auto sent = [&](ObjectId channel)
 	{ return channelOf(client, channel).at("sends").at(0).at("destination").get<ObjectId>(); };
+	const auto inputOf = [&](ObjectId channel)
+	{ return channelOf(client, channel).at("sends").at(0).value("sideChainInput", 0U); };
 	const auto clear = [&](ObjectId channel)
 	{
 		run(client, "channel.set", {{"channel", channel}, {"sends", send(1, 0)}});
 		REQUIRE(sent(channel) == 0);
+		REQUIRE(inputOf(channel) == 0);
 	};
-	run(client, "channel.set", {{"channel", source.channel}, {"sends", send(1, slot)}});
+	Json toSideChain = send(1, slot);
+	toSideChain[0]["sideChainInput"] = 1;
+	run(client, "channel.set", {{"channel", source.channel}, {"sends", toSideChain}});
 
 	run(client, "channel.copySettings", {{"channel", source.channel}});
 	run(client, "channel.pasteSettings", {{"channels", {other.channel}}});
 	CHECK(sent(other.channel) == slot);
+	CHECK(inputOf(other.channel) == 1);
 	// The plugin's own channel can't send into it, and the paste replaces its inserts.
 	run(client, "channel.pasteSettings", {{"channels", {host.channel}}});
 	CHECK(sent(host.channel) == 0);
+	CHECK(inputOf(host.channel) == 0);
 	CHECK(sent(source.channel) == 0);
 	run(client, "history.undo");
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 
 	const Json snapshot = run(client, "mixer.saveSnapshot").at("snapshot");
 	clear(source.channel);
 	run(client, "mixer.recallSnapshot", {{"snapshot", snapshot}, {"channels", {source.channel}}});
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 
+	// The snapshot keeps the input in a saved project, and a recall after loading it brings it back.
 	const gnubase::test::TempDir dir;
+	const std::string projectFile = (dir.path() / "snapshot.dawproject").u8string();
+	run(client, "project.save", {{"path", projectFile}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", projectFile}});
+	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
+	clear(source.channel);
+	run(client, "mixer.recallSnapshot", {{"snapshot", snapshot}, {"channels", {source.channel}}});
+	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
+
 	const std::string file = (dir.path() / "channels.mcs").u8string();
 	run(client, "mixer.saveChannels", {{"channels", {source.channel}}, {"path", file}});
 	clear(source.channel);
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == slot);
+	CHECK(inputOf(source.channel) == 1);
 	// The slot's id alone doesn't make it the plugin: its track has another name now.
 	run(client, "track.set", {{"track", host.track}, {"name", "Renamed"}});
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == 0);
+	CHECK(inputOf(source.channel) == 0);
 	run(client, "history.undo");
 	run(client, "history.undo");
 	run(client, "plugin.remove", {{"slot", slot}});
 	run(client, "mixer.loadChannels", {{"channels", {source.channel}}, {"path", file}});
 	CHECK(sent(source.channel) == 0);
+	CHECK(inputOf(source.channel) == 0);
 }
 
 TEST_CASE("loading a track preset clears the routes to the plugins it replaces", "[unit]")
@@ -700,7 +724,289 @@ TEST_CASE("side-chain routing lists separate rows for every configured route int
 	CHECK(second == Sources{{"source", direct.channel}});
 }
 
+TEST_CASE("an output, a direct route and a send choose a plugin's side-chain input", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Added source = addTrack(client, "effect");
+	const Added linked = addTrack(client, "effect");
+	const Added host = addTrack(client, "audio");
+	const Added group = addTrack(client, "group");
+	const ObjectId effect = insert(client, host.channel, "builtin:gainPan");
+	const auto set = [&](Json parameters)
+	{
+		parameters["channel"] = source.channel;
+		return run(client, "channel.set", std::move(parameters)).at("channel");
+	};
+	const auto refuse = [&](Json parameters)
+	{
+		parameters["channel"] = source.channel;
+		return reject(client, "channel.set", std::move(parameters));
+	};
+	// The inputs that the source's routes go to, as type and input.
+	const auto routed = [&]
+	{
+		std::vector<std::pair<std::string, int>> routes;
+		const Json routing = run(client, "plugin.sideChainRouting", {{"slot", effect}});
+		for (const Json& each : routing.at("routes"))
+			if (each.at("channel") == source.channel)
+				routes.emplace_back(each.at("type").get<std::string>(), each.at("input").get<int>());
+		return routes;
+	};
+	using Routes = std::vector<std::pair<std::string, int>>;
+
+	Json summing = route(2, effect);
+	summing["summing"] = true;
+	summing["routes"][0]["active"] = true;
+	summing["routes"][0]["sideChainInput"] = 1;
+	Json third = send(1, effect);
+	third[0]["sideChainInput"] = 2;
+	const Json channel = set({{"output", effect}, {"directRouting", summing}, {"sends", third}});
+	CHECK(!channel.contains("outputSideChainInput")); // the first, as before
+	CHECK(!channel.at("directRouting").at("routes").at(0).contains("sideChainInput"));
+	CHECK(channel.at("directRouting").at("routes").at(1).at("sideChainInput") == 1);
+	CHECK(channel.at("sends").at(0).at("sideChainInput") == 2);
+	const Routes all{{"output", 0}, {"directRoute", 1}, {"send", 2}};
+	CHECK(routed() == all);
+	std::map<int, std::string> kinds; // of the nodes that reach the plugin, by input
+	const Json nodes = run(client, "graph.get").at("nodes");
+	for (const Json& node : nodes)
+		if (node.at("kind") == "pluginSlot" && node.at("object") == effect)
+			for (const Json& input : node.at("sideChainInputs"))
+				kinds[input.at("input").get<int>()] =
+					nodes.at(input.at("from").get<size_t>()).at("kind").get<std::string>();
+	CHECK(kinds == std::map<int, std::string>{{0, "channel"}, {1, "channel"}, {2, "send"}});
+
+	// Two inputs of the plugin are two destinations of the direct routing, one input isn't.
+	CHECK_THAT(refuse({{"outputSideChainInput", 1}}), ContainsSubstring("already uses"));
+	CHECK(routed() == all);
+	// The output's input is direct routing slot 1's too, and each changes the other.
+	Json first = set({{"outputSideChainInput", 5}});
+	CHECK(first.at("output") == effect);
+	CHECK(first.at("outputSideChainInput") == 5);
+	CHECK(first.at("directRouting").at("routes").at(0).at("sideChainInput") == 5);
+	first = set({{"directRouting", {{"routes", {{{"slot", 1}, {"sideChainInput", 3}}}}}}});
+	CHECK(first.at("outputSideChainInput") == 3);
+	run(client, "history.undo");
+	CHECK(channelOf(client, source.channel).at("outputSideChainInput") == 5);
+
+	// Only an input that a plugin can have, on a route to a plugin.
+	CHECK_THAT(refuse({{"outputSideChainInput", 64}}), ContainsSubstring("from 0 to 63"));
+	CHECK_THAT(refuse({{"outputSideChainInput", -1}}), ContainsSubstring("from 0 to 63"));
+	CHECK_THAT(refuse({{"output", group.channel}, {"outputSideChainInput", 1}}), ContainsSubstring("side-chain input"));
+	Json bad = send(2, group.channel);
+	bad[0]["sideChainInput"] = 1;
+	CHECK_THAT(refuse({{"sends", bad}}), ContainsSubstring("side-chain input"));
+
+	// It is saved, and a hand-edited one of a route to a channel, or one that no plugin has, isn't taken.
+	const Json saved = run(client, "project.get");
+	CHECK(toJson(projectFromJson(saved)) == saved);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "inputs.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Routes loaded{{"output", 5}, {"directRoute", 1}, {"send", 2}};
+	CHECK(routed() == loaded);
+	Json edited = saved;
+	for (Json& each : edited.at("channels"))
+		if (each.at("id") == source.channel)
+		{
+			each["output"] = group.channel;
+			each["sends"][0]["sideChainInput"] = 64;
+		}
+	const Project cleaned = projectFromJson(edited);
+	CHECK(cleaned.channels.at(source.channel).output == group.channel);
+	CHECK(cleaned.channels.at(source.channel).directRouting.sideChainInputs[0] == 0);
+	CHECK(cleaned.channels.at(source.channel).sends[0].sideChainInput == 0);
+
+	// Linked channels take it with the destination.
+	set({{"directRouting", route(2, 0)}});
+	Json second = send(1, effect);
+	second[0]["sideChainInput"] = 4;
+	set({{"output", effect}, {"outputSideChainInput", 1}, {"sends", second},
+		{"quickLink", Json::array({linked.channel})}});
+	CHECK(channelOf(client, linked.channel).at("output") == effect);
+	CHECK(channelOf(client, linked.channel).at("outputSideChainInput") == 1);
+	CHECK(channelOf(client, linked.channel).at("sends").at(0).at("sideChainInput") == 4);
+
+	// A new destination without one goes to a plugin's first input, and the plugin takes the choice with it.
+	CHECK(!set({{"output", effect}}).contains("outputSideChainInput"));
+	run(client, "history.undo");
+	run(client, "plugin.remove", {{"slot", effect}});
+	const Channel cleared = projectFromJson(run(client, "project.get")).channels.at(source.channel);
+	CHECK(cleared.output == 0);
+	CHECK(cleared.directRouting.sideChainInputs[0] == 0);
+	CHECK(cleared.sends[0].sideChainInput == 0);
+	run(client, "history.undo");
+	CHECK(routed() == Routes{{"output", 1}, {"send", 4}});
+}
+
+TEST_CASE("render in place keeps an output's side-chain input", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	const Added source = addTrack(client, "audio");
+	run(client, "track.set", {{"track", source.track}, {"timeBase", "linear"}});
+	gnubase::test::Audio audio;
+	audio.channels = 2;
+	audio.samples.assign(size_t{2} * 4800, 0.5f);
+	const std::filesystem::path file = dir.path() / "source.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	run(client, "audioEvent.add",
+		{{"track", source.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	const Added host = addTrack(client, "audio");
+	const ObjectId slot = insert(client, host.channel, "builtin:gainPan");
+	run(client, "channel.set", {{"channel", source.channel}, {"output", slot}, {"outputSideChainInput", 1}});
+	for (const char* processing : {"channelSettings", "dry"})
+	{
+		INFO(processing);
+		const Json job = gnubase::test::waitForJob(client,
+			run(client, "track.renderInPlace",
+				{{"tracks", {source.track}}, {"processing", processing}, {"tail", 0},
+					{"folder", dir.path().u8string()}})
+				.at("job")
+				.at("id")
+				.get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const ObjectId rendered = job.at("result").at("tracks").at(0).get<ObjectId>();
+		const Json project = run(client, "project.get");
+		bool found = false;
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == rendered)
+			{
+				const Json channel = channelOf(project, track.at("channel").get<ObjectId>());
+				CHECK(channel.at("output") == slot);
+				CHECK(channel.at("outputSideChainInput") == 1);
+				found = true;
+			}
+		CHECK(found);
+		run(client, "history.undo");
+	}
+}
+
+TEST_CASE("track.import without settings keeps an output's side-chain input", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "host.dawproject").u8string();
+	Engine engine;
+	registerPlugin(engine, "sidechaininstrument", "instrument");
+	Client client(engine);
+	const Added source = addTrack(client, "audio");
+	const Added host = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", host.channel}, {"instrument", "test:sidechaininstrument"}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", host.channel}, {"outputSideChainInput", 1}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "track.import", {{"path", file}, {"settings", false}});
+	const Json project = run(client, "project.get");
+	ObjectId sourceChannel = 0;
+	ObjectId hostChannel = 0;
+	for (const Json& track : project.at("tracks"))
+	{
+		if (track.at("type") == "audio")
+			sourceChannel = track.at("channel").get<ObjectId>();
+		else if (track.at("type") == "instrument")
+			hostChannel = track.at("channel").get<ObjectId>();
+	}
+	REQUIRE(sourceChannel != 0);
+	REQUIRE(hostChannel != 0);
+	const Json channel = channelOf(project, sourceChannel);
+	CHECK(channel.at("output") == hostChannel);
+	CHECK(channel.value("outputSideChainInput", 0U) == 1);
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a route plays into the side-chain input it chooses", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	waitForHosts(engine);
+	registerPlugin(engine, "twosidechains", "audio-effect");
+	registerPlugin(engine, "twosidechaininstrument", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	const Added source = addTrack(client, "audio");
+	addConstant(client, dir, source.track, 96000);
+	const Added host = addTrack(client, "audio");
+	CHECK(!run(client, "project.get").contains("sideChainInputs"));
+	const ObjectId effect = insert(client, host.channel, "test:twosidechains");
+	const Added instrument = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", instrument.channel}, {"instrument", "test:twosidechaininstrument"}});
+	REQUIRE(gnubase::test::waitForEvent(client, "plugin.sideChainInputsChanged"));
+	waitForSideChainPlugin(client, effect);
+	waitForSideChainPlugin(client, instrument.channel);
+
+	// Each input's name, for the lists that offer them.
+	const Json names = {"Side-chain In", "Second Side-chain"};
+	std::map<ObjectId, Json> inputs;
+	const Json project = run(client, "project.get");
+	for (const Json& each : project.at("sideChainInputs"))
+		inputs[each.at("slot").get<ObjectId>()] = each.at("inputs");
+	CHECK(inputs == std::map<ObjectId, Json>{{effect, names}, {instrument.channel, names}});
+
+	// The level the main mix settles at: the plugins play their first input as it is and their second at a half.
+	int rendered = 0;
+	const auto level = [&](Json parameters)
+	{
+		parameters["channel"] = source.channel;
+		run(client, "channel.set", std::move(parameters));
+		waitForSideChainPlugin(client, effect);
+		waitForSideChainPlugin(client, instrument.channel);
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 9600}});
+		const auto samples = run(client, "audio.capture", {{"channel", 0}, {"start", rendered}, {"frames", 9600}})
+								 .at("samples")
+								 .get<std::vector<float>>();
+		rendered += 9600;
+		run(client, "transport.stop");
+		REQUIRE(samples.size() == 9600);
+		return Catch::Approx(samples.back()).margin(1e-4);
+	};
+	CHECK(level({{"output", effect}}) == 0.5);
+	CHECK(level({{"outputSideChainInput", 1}}) == 0.25);
+	CHECK(level({{"outputSideChainInput", 2}}) == 0.0); // one it doesn't have
+	CHECK(level({{"output", instrument.channel}, {"outputSideChainInput", 1}}) == 0.25);
+	// Both inputs from one channel, by its output and a direct route.
+	Json both = route(2, effect);
+	both["summing"] = true;
+	both["routes"][0]["active"] = true;
+	both["routes"][0]["sideChainInput"] = 1;
+	CHECK(level({{"output", effect}, {"directRouting", both}}) == 0.75);
+	automateRoute(client, source.track, 2); // its route then has a node of its own
+	CHECK(level({{"output", 0}}) == 0.25);
+	CHECK(level({{"directRouting", route(2, 0)}}) == 0.0);
+
+	// A send that moves between the inputs glides out of the one while it glides into the other.
+	Json into = send(1, effect);
+	CHECK(level({{"sends", into}}) == 0.5);
+	into[0]["sideChainInput"] = 1;
+	CHECK(level({{"sends", into}}) == 0.25);
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	into[0]["sideChainInput"] = 0;
+	run(client, "channel.set", {{"channel", source.channel}, {"sends", into}});
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto samples = run(client, "audio.capture", {{"channel", 0}, {"start", rendered}, {"frames", 9600}})
+							 .at("samples")
+							 .get<std::vector<float>>();
+	REQUIRE(samples.size() == 9600);
+	CHECK(samples.at(4799) == Catch::Approx(0.25).margin(1e-4));
+	CHECK(samples.back() == Catch::Approx(0.5).margin(1e-4));
+	float step = 0.0f;
+	for (size_t i = 4800; i < samples.size(); ++i)
+		step = std::max(step, std::abs(samples[i] - samples[i - 1]));
+	CHECK(step < 0.05f);
+}
+
 TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[integration]")
 {
 	std::map<std::string, std::vector<float>> oneThread;

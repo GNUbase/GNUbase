@@ -1038,7 +1038,15 @@ namespace gnubase::engine
 			json["surround"] = pannerSurroundToJson(send.surround);
 		if (!(send.speakers == SpeakerStates{}))
 			json["speakerStates"] = speakerStatesToJson(send.speakers);
+		if (send.destination != 0 && send.sideChainInput != 0)
+			json["sideChainInput"] = send.sideChainInput;
 		return json;
+	}
+
+	uint32_t sideChainInputFromJson(const Json& route)
+	{
+		const auto input = route.value("sideChainInput", uint32_t{0}); // files from before it had only the first
+		return input < g_maxSideChainInputs ? input : 0;
 	}
 
 	Json toJson(const CueMix& cue)
@@ -1052,9 +1060,13 @@ namespace gnubase::engine
 		Json routes = Json::array();
 		if (channel.format != ChannelFormat::None)
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-				routes.push_back(
-					{{"destination", slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]},
-						{"active", ((actives >> slot) & 1) != 0}});
+			{
+				const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
+				Json route = {{"destination", destination}, {"active", ((actives >> slot) & 1) != 0}};
+				if (const uint32_t input = channel.directRouting.sideChainInputs[slot]; destination != 0 && input != 0)
+					route["sideChainInput"] = input;
+				routes.push_back(std::move(route));
+			}
 		return {{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing},
 			{"routes", std::move(routes)}};
 	}
@@ -1117,6 +1129,8 @@ namespace gnubase::engine
 		}
 		json["cueSends"] = std::move(cueSends);
 		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
+		if (const uint32_t input = channel.directRouting.sideChainInputs[0]; channel.output != 0 && input != 0)
+			json["outputSideChainInput"] = input; // directRouting's first slot has it too, as it has the output
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -2555,6 +2569,7 @@ namespace gnubase::engine
 								name + " send level"),
 							sends[s].value("preFader", false)};
 						readSendPanning(saved.sends[s], sends[s]);
+						saved.sends[s].sideChainInput = sideChainInputFromJson(sends[s]);
 					}
 					linkSendPannersLikeTheFile(saved.sends, sends.size());
 					for (const Json& slot : entry.value("slots", Json::array()))
@@ -3607,6 +3622,23 @@ namespace gnubase::engine
 			modulatorsFromJson(project, json.value("modulators", Json::array())); // before #187: none, after them too
 		}
 
+		// Only a route to a plugin's side-chain input has one (#74); a hand-edited one of another route is left out.
+		void cleanSideChainInputs(Project& project)
+		{
+			for (auto& [id, channel] : project.channels)
+			{
+				const bool audio = channel.format != ChannelFormat::None;
+				for (Send& send : channel.sends)
+					if (!audio || !isSideChainDestination(project, send.destination))
+						send.sideChainInput = 0;
+				DirectRouting& routing = channel.directRouting;
+				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+					if (!audio ||
+						!isSideChainDestination(project, slot == 0 ? channel.output : routing.destinations[slot - 1]))
+						routing.sideChainInputs[slot] = 0;
+			}
+		}
+
 		void disconnectBadOutputs(Project& project)
 		{
 			// A hand-edited output of a channel with audio may go to an object that isn't there or can't take it. One
@@ -3647,14 +3679,15 @@ namespace gnubase::engine
 						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 					}
 				}
-				std::map<ObjectId, size_t> seen;
+				std::map<std::pair<ObjectId, uint32_t>, size_t> seen;
 				for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 				{
 					const ObjectId destination =
 						slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
 					if (destination == 0)
 						continue;
-					if (const auto earlier = seen.find(destination); earlier != seen.end())
+					const std::pair target{destination, channel.directRouting.sideChainInputs[slot]};
+					if (const auto earlier = seen.find(target); earlier != seen.end())
 					{
 						channel.directRouting.destinations[slot - 1] = 0;
 						channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
@@ -3664,7 +3697,7 @@ namespace gnubase::engine
 								" already uses destination " + std::to_string(destination));
 						continue;
 					}
-					seen[destination] = slot + 1;
+					seen[target] = slot + 1;
 				}
 				normalizeDirectRouting(channel.directRouting);
 			}
@@ -4345,6 +4378,7 @@ namespace gnubase::engine
 						name + " send " + std::to_string(s + 1) + " level", warnings),
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
+				channel.sends[s].sideChainInput = sideChainInputFromJson(send);
 			}
 			linkSendPannersLikeTheFile(channel.sends, sends.size());
 			readCueSends(item, channel, project.maxVolume, name, warnings);
@@ -4365,6 +4399,7 @@ namespace gnubase::engine
 							continue;
 						if (slot > 0)
 							channel.directRouting.destinations[slot - 1] = route.value("destination", ObjectId{0});
+						channel.directRouting.sideChainInputs[slot] = sideChainInputFromJson(route);
 						const ObjectId destination =
 							slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
 						if (route.value("active", false) && destination != 0)
@@ -4418,6 +4453,7 @@ namespace gnubase::engine
 			throw std::invalid_argument("a slot is in no channel's or bus's list");
 		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
 		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
+		cleanSideChainInputs(project);
 		disconnectBadOutputs(project);
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.

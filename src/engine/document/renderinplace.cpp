@@ -1162,7 +1162,8 @@ namespace gnubase::engine
 				"buttons go off, and those of the MIDI tracks that play it, "
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
-				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
+				"project positions as the unfrozen one. Renders as mixdown.export does, in real time through external "
+				"effects and instruments, and is refused when it is, for "
 				"a frozen or disabled track or for one with nothing to play. For a hosted instrument with further "
 				"active outputs, the outputs are captured in one pass into one file per return as well as the "
 				"instrument's file. Selecting any of these tracks freezes the whole instrument. One undo step. "
@@ -1339,7 +1340,9 @@ namespace gnubase::engine
 				"trackVisibility.set does, which undo leaves; sourceEvents mute (default keep) mutes the events and "
 				"parts in events, or without events those the range from start to end reaches into on the tracks: "
 				"with the user setting editing.rangeToolSplitsPartlySelectedEvents cut at its edges, only what lies "
-				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, and is refused when it is, "
+				"in it (range.set), else whole (p. 1476). Renders as mixdown.export does, in real time through "
+				"external "
+				"effects and instruments, and is refused when it is, "
 				"for a disabled track, "
 				"with dry for a frozen track (its freeze file is already through the slots that dry copies), and "
 				"with the complete signal paths for a muted track or one whose output ends in no output bus. The "
@@ -1709,7 +1712,12 @@ namespace gnubase::engine
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
 					const ObjectId output = complete ? signalPath(project, from.id).bus : from.output;
 					if (output != 0)
+					{
 						trackParameters["output"] = output;
+						if (const uint32_t input = from.directRouting.sideChainInputs[0];
+							input != 0 && output == from.output)
+							trackParameters["outputSideChainInput"] = input;
+					}
 					const bool first = destinations.count(source.id) == 0;
 					if (first)
 					{

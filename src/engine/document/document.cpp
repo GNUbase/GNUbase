@@ -747,20 +747,23 @@ namespace gnubase::engine
 	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone)
 	{
 		bool dropped = false;
-		const auto drop = [&](ObjectId& destination)
+		const auto drop = [&](ObjectId& destination, uint32_t& sideChainInput)
 		{
-			if (destination == 0 || !gone(destination))
+			if (destination != 0 && !gone(destination))
 				return false;
-			destination = 0;
+			sideChainInput = 0;
+			if (std::exchange(destination, 0) == 0)
+				return false;
 			dropped = true;
 			return true;
 		};
+		std::array<uint32_t, g_maxDirectRoutes>& inputs = channel.directRouting.sideChainInputs;
 		for (Send& send : channel.sends)
-			drop(send.destination);
-		drop(channel.output);
+			drop(send.destination, send.sideChainInput);
+		drop(channel.output, inputs[0]);
 		bool direct = false;
 		for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-			if (drop(channel.directRouting.destinations[slot - 1]))
+			if (drop(channel.directRouting.destinations[slot - 1], inputs[slot]))
 			{
 				channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 				direct = true;
@@ -787,15 +790,16 @@ namespace gnubase::engine
 
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
 	{
-		std::map<ObjectId, size_t> seen;
+		std::map<std::pair<ObjectId, uint32_t>, size_t> seen;
 		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 		{
 			const ObjectId destination = slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1];
 			if (destination == 0)
 				continue;
-			if (const auto earlier = seen.find(destination); earlier != seen.end())
+			const std::pair target{destination, channel.directRouting.sideChainInputs[slot]};
+			if (const auto earlier = seen.find(target); earlier != seen.end())
 				return DirectRoutingRepeat{slot + 1, earlier->second, destination};
-			seen[destination] = slot + 1;
+			seen[target] = slot + 1;
 		}
 		return std::nullopt;
 	}

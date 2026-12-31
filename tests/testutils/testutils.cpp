@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/pluginmanager.h"
+#include "platform/midi/port.h"
 
 #include <miniz.h>
 
@@ -39,18 +40,23 @@ namespace
 	// Tests never scan the machine's installed plugin folders: the switch makes pluginFolders leave out the OS's
 	// standard folders and CLAP_PATH on every platform, so a scan without paths sees only the folders the test sets in
 	// plugins.folders and the caller names, not what the user has installed.
-	struct IsolatedPluginFolders
+	// Nor do their engines use the machine's MIDI ports: every engine with an open input is a port of the ALSA
+	// sequencer to the others, so tests running at the same time sent each other midi.changed, which redraws every
+	// window and refills the inspector. The backends' own tests make their backend themselves.
+	struct Isolated
 	{
-		IsolatedPluginFolders() noexcept
+		Isolated() noexcept
 		{
+			for (const char* const name :
+				{gnubase::engine::plugins::g_noStandardPluginFoldersVariable, gnubase::midi::g_noSystemMidiVariable})
 #ifdef _WIN32
-			_putenv_s(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1");
+				_putenv_s(name, "1");
 #else
-			setenv(gnubase::engine::plugins::g_noStandardPluginFoldersVariable, "1", 1);
+				setenv(name, "1", 1);
 #endif
 		}
 	};
-	const IsolatedPluginFolders g_isolatedPluginFolders;
+	const Isolated g_isolated;
 }
 
 namespace gnubase::test

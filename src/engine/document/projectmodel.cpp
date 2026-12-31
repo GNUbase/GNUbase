@@ -513,6 +513,31 @@ namespace gnubase::engine
 				paint(project, id, folderColor(project, parent, context), true, context);
 		}
 
+		// The side-chain input (#74) of a send or direct route that a command's item changes, going to destination
+		// after it: the item's, a plugin's first one for a new destination without it, or the one it has now. The names
+		// are those of the item's fields.
+		uint32_t routeSideChainInput(const Project& project, ObjectId destination, uint32_t now, const Json& item,
+			const char* destinationName = "destination", const char* inputName = "sideChainInput")
+		{
+			if (!item.contains(inputName))
+				return item.contains(destinationName) ? 0 : now;
+			const auto input = item.at(inputName).get<int64_t>();
+			require(input >= 0 && input < static_cast<int64_t>(g_maxSideChainInputs),
+				std::string(inputName) + " must be from 0 to " + std::to_string(g_maxSideChainInputs - 1));
+			require(input == 0 || isSideChainDestination(project, destination),
+				"only a route to a plugin's side-chain input has a " + std::string(inputName));
+			return static_cast<uint32_t>(input);
+		}
+
+		// The same for a channel's output, by channel.set's output and outputSideChainInput.
+		void setOutputSideChainInput(const Project& project, Channel& channel, const Json& parameters)
+		{
+			uint32_t& input = channel.directRouting.sideChainInputs[0];
+			input = routeSideChainInput(project, channel.output, input, parameters, "output", "outputSideChainInput");
+			require(
+				input == 0 || channel.format != ChannelFormat::None, "a MIDI channel plays into no side-chain input");
+		}
+
 		void checkOutput(
 			const Project& project, const Channel& channel, ObjectId output, const Channel* changed = nullptr)
 		{
@@ -2040,6 +2065,7 @@ namespace gnubase::engine
 				if (!changed.midiPort.empty())
 					changed.output = 0;
 			}
+			setOutputSideChainInput(project, changed, parameters);
 			if (parameters.contains("instrument"))
 			{
 				changed.instrument = parameters.at("instrument").get<std::string>();
@@ -2147,6 +2173,7 @@ namespace gnubase::engine
 				{
 					checkOutput(project, channel, added.id);
 					channel.output = added.id;
+					channel.directRouting.sideChainInputs[0] = 0;
 				}
 				else
 				{
@@ -2261,13 +2288,14 @@ namespace gnubase::engine
 			const bool hasAudio = hasChannel && type != TrackType::Midi && type != TrackType::Vca;
 			require(type != TrackType::Vca ||
 					(!parameters.contains("input") && !parameters.contains("output") &&
-						!parameters.contains("instrument")),
+						!parameters.contains("outputSideChainInput") && !parameters.contains("instrument")),
 				"a VCA track has no input, output or instrument");
 			require(hasAudio || (!parameters.contains("channels") && !parameters.contains("format")),
 				"this track has no audio channels");
 			require(hasChannel ||
 					(!parameters.contains("input") && !parameters.contains("inputChannel") &&
-						!parameters.contains("output") && !parameters.contains("instrument")),
+						!parameters.contains("output") && !parameters.contains("outputSideChainInput") &&
+						!parameters.contains("instrument")),
 				"this track has no channel");
 			requireRuler(type, parameters);
 			const ChannelFormat format =
@@ -3260,6 +3288,7 @@ namespace gnubase::engine
 						"sending channel " + idText(changed.id) + " to " + idText(send.destination) +
 							" would make a loop");
 				}
+				send.sideChainInput = routeSideChainInput(project, send.destination, send.sideChainInput, item);
 				send.on = item.value("on", send.on);
 				// Like the fader, the level stops at its ends.
 				if (item.contains("level"))
@@ -3333,9 +3362,13 @@ namespace gnubase::engine
 				require(item.is_object(), "a direct routing route must be an object");
 				const auto number = item.at("slot").get<int64_t>();
 				requireRange(number, 1, static_cast<int64_t>(g_maxDirectRoutes), "direct routing slot");
-				if (!item.contains("destination"))
-					continue;
 				const auto slot = static_cast<size_t>(number - 1);
+				uint32_t& input = changed.directRouting.sideChainInputs[slot];
+				if (!item.contains("destination"))
+				{
+					input = routeSideChainInput(project, destination(slot), input, item);
+					continue;
+				}
 				const ObjectId target = item.at("destination").get<ObjectId>();
 				if (slot == 0)
 				{
@@ -3351,6 +3384,7 @@ namespace gnubase::engine
 						"plugin's side-chain input");
 					changed.directRouting.destinations[slot - 1] = target;
 				}
+				input = routeSideChainInput(project, target, input, item);
 				if (target == 0)
 					changed.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
 				checkActive(slot);
@@ -3424,6 +3458,7 @@ namespace gnubase::engine
 					require(send.destination == 0 || !routingLoops(project, to.id, send.destination),
 						"sending channel " + idText(to.id) + " to " + idText(send.destination) + " would make a loop");
 				}
+				send.sideChainInput = routeSideChainInput(project, send.destination, send.sideChainInput, item);
 				send.on = item.value("on", send.on);
 				if (item.contains("level"))
 				{
@@ -3604,7 +3639,8 @@ namespace gnubase::engine
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
 			{
-				if (!parameters.contains(key) && (key != std::string("input") || !parameters.contains("inputChannel")))
+				const char* detail = key == std::string("input") ? "inputChannel" : "outputSideChainInput";
+				if (!parameters.contains(key) && !parameters.contains(detail))
 					continue;
 				for (const ObjectId other : targets("routing"))
 				{
@@ -3640,7 +3676,8 @@ namespace gnubase::engine
 						}
 						else
 						{
-							trial.output = parameters.at("output").get<ObjectId>();
+							trial.output = parameters.value("output", trial.output);
+							setOutputSideChainInput(project, trial, parameters);
 							checkOutput(project, trial, trial.output, &trial);
 							if (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(trial))
 								throw CommandError(directRoutingRepeatText(other, *repeat));
@@ -8832,8 +8869,12 @@ namespace gnubase::engine
 							"The clip's definition tempo in BPM: its own, or without one the project's at "
 							"the start of the first event that plays it on the active track versions, or on an "
 							"inactive version."}}}}}};
-		const Json projectResultSchema = {
-			{"type", "object"}, {"properties", {{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}}}}};
+		const Json sideChainInputsSchema =
+			arraySchema(objectSchema({{"slot", idSchema}, {"inputs", arraySchema(stringSchema)}}, {"slot", "inputs"}));
+		const Json projectResultSchema = {{"type", "object"},
+			{"properties",
+				{{"clips", {{"type", "array"}, {"items", clipWithDefinitionTempo}}},
+					{"sideChainInputs", sideChainInputsSchema}}}};
 		add(engine,
 			{"project.get", 1,
 				"The whole project: busses, tracks in order, channels, media, clips, events and parts. Each MIDI part "
@@ -8845,9 +8886,13 @@ namespace gnubase::engine
 				"clip has definitionTempo too, its definition tempo in BPM: its own, or without one the project's at "
 				"the start of the first event that plays it on the active track versions, or on an inactive version. "
 				"Each marker has positionSamples and endSamples too, its position and, for a cycle marker, its end in "
-				"the project's samples (null for position markers), as marker.list gives them.",
+				"the project's samples (null for position markers), as marker.list gives them. sideChainInputs, absent "
+				"when empty, has the loaded plugins with several side-chain inputs: each one's slot (a hosted "
+				"instrument's is its "
+				"channel's id) and the names of its inputs, in the order of sideChainInput (channel.set); "
+				"plugin.sideChainInputsChanged tells when they change.",
 				objectSchema({}), projectResultSchema, true},
-			[](Project& project, CommandContext&)
+			[this](Project& project, CommandContext&)
 			{
 				Json json = toJson(project);
 				// Derived, so not in the project file.
@@ -8879,6 +8924,22 @@ namespace gnubase::engine
 							? Json(time::toSamples(found->second.end, project.tempo, project.sampleRate))
 							: Json(nullptr);
 					}
+				const auto addInputs = [this, &json](ObjectId slot)
+				{
+					const std::vector<plugin::AudioPortInfo> ports =
+						m_slotSideChainInputs ? m_slotSideChainInputs(slot) : std::vector<plugin::AudioPortInfo>{};
+					if (ports.size() < 2)
+						return;
+					Json names = Json::array();
+					for (const plugin::AudioPortInfo& port : ports)
+						names.push_back(port.name);
+					json["sideChainInputs"].push_back({{"slot", slot}, {"inputs", std::move(names)}});
+				};
+				for (const auto& [id, slot] : project.slots)
+					addInputs(id);
+				for (const auto& [id, channel] : project.channels)
+					if (isPluginId(channel.instrument))
+						addInputs(id);
 				return json;
 			});
 		add(engine,
@@ -9206,12 +9267,13 @@ namespace gnubase::engine
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
-		const Json sendsSchema = arraySchema(objectSchema(
-			{{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema}, {"level", numberSchema},
-				{"preFader", booleanSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
-				{"panRight", numberSchema}, {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
-				{"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
-			{"send"}));
+		const Json sendsSchema = arraySchema(
+			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
+							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
+							 {"pan", numberSchema}, {"panLeft", numberSchema}, {"panRight", numberSchema},
+							 {"linkPan", booleanSchema}, {"panner", enumSchema({"balance", "combined"})},
+							 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
+				{"send"}));
 		const Json hardwareRouting = objectSchema({{"summing", booleanSchema},
 			{"routes",
 				arraySchema(objectSchema({{"slot", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
@@ -9453,8 +9515,8 @@ namespace gnubase::engine
 				"editing.defaultTimeBase decides. "
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
-				"from the first input bus; input, inputChannel, output and instrument set them as channel.set does, "
-				"and an "
+				"from the first input bus; input, inputChannel, output, outputSideChainInput and instrument set "
+				"them as channel.set does, and an "
 				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
 				"plays "
 				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
@@ -9491,14 +9553,14 @@ namespace gnubase::engine
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
 				"(see track.set).",
-				objectSchema(
-					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
-						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema},
-						{"eventType", eventTypes}},
+				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+								 {"inputChannel", inputChannelSchema}, {"output", idSchema},
+								 {"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
+								 {"timeFormat", timeFormats}, {"timeOffset", positionSchema},
+								 {"timeOffsetOn", booleanSchema}, {"tracks", arraySchema(idSchema)},
+								 {"send", integerSchema}, {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
@@ -9879,9 +9941,13 @@ namespace gnubase::engine
 				"used by only one slot of the "
 				"channel, so a slot refusing one another already uses fails with an error), active (default false "
 				"except slot 1; activating a slot switches to it unless summing; a slot without a destination can't "
-				"be active)}]. An output, a direct route or a send of a channel with audio reaches a plugin's first "
+				"be active)}]. An output, a direct route or a send of a channel with audio reaches a plugin's "
 				"side-chain input (reference manual pp. 559, 996-997) with the plugin's slot id as its destination, or "
-				"for a hosted plugin instrument its channel id; it is cleared when that plugin goes, moves to another "
+				"for a hosted plugin instrument its channel id. It goes to the plugin's first side-chain input, or to "
+				"the one that outputSideChainInput, or sideChainInput beside a send's or direct route's destination, "
+				"gives (0 for the first, which project.get leaves out; plugin.sideChainRouting lists them); "
+				"two inputs of a plugin count as two destinations. The route is cleared when that plugin goes, moves "
+				"to another "
 				"channel or, for an instrument, is replaced. Unless summing, "
 				"slot 1 plays when no slot is active; turning summing off keeps the lowest active slot. Neither "
 				"an output, a direct route, a send nor an input may lead back to the channel through other "
@@ -9925,7 +9991,8 @@ namespace gnubase::engine
 				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
-						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
+						{"inputChannel", inputChannelSchema}, {"output", idSchema},
+						{"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
 						{"panRight", numberSchema}, {"panBypass", booleanSchema},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
@@ -9978,7 +10045,7 @@ namespace gnubase::engine
 																"Slot 1 mirrors the channel's output; a non-zero "
 																"destination can be used by only one slot of the "
 																"channel."}}},
-													{"active", booleanSchema}},
+													{"sideChainInput", integerSchema}, {"active", booleanSchema}},
 												{"slot"}))}}}}}},
 					{"channel"}),
 				resultSchema({"channel"}), false},

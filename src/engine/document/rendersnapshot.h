@@ -93,7 +93,8 @@ namespace gnubase::engine
 
 		Kind kind = Kind::None;
 		int index = -1;
-		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
+		ObjectId plugin = 0;         // SideChain: the plugin's slot, or the channel for its hosted instrument
+		uint32_t sideChainInput = 0; // SideChain: which of the plugin's side-chain inputs
 	};
 
 	// Where an audio event plays, in the project's samples, and its clip's frame at start, at the project's rate.
@@ -326,6 +327,7 @@ namespace gnubase::engine
 		ObjectId sideChain = 0;
 		SurroundPan surround = {};   // its surround panner settings, when panner is Panner::Surround
 		SpeakerStates speakers = {}; // that panner's speaker states, a linked send's from its channel
+		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs sideChain means
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,

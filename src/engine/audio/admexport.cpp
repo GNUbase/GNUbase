@@ -9,6 +9,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "platform/files.h"
 
 #include <algorithm>
 #include <cmath>
@@ -199,7 +200,7 @@ namespace gnubase::engine
 					writer->write(block.data(), count);
 				}
 				writer->close();
-				fs::rename(part, path);
+				files::replaceDurably(part, path);
 			}
 			catch (...)
 			{

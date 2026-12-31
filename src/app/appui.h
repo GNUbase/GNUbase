@@ -529,6 +529,9 @@ namespace gnubase::app
 		void insertMedia(const std::vector<ui::MediaItem>& items);
 		void dropMedia(const std::vector<ui::MediaItem>& items, float x, float y);
 		void addMediaPlugin(const ui::MediaItem& item);
+		// The dialog with the attributes of media files (resources/ui/media-attributes.rml), for those the rack
+		// selected: the files, the values they share and the names of those they don't. The dialog reads the
+		// user's own attributes, with their types, from the library itself.
 		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();

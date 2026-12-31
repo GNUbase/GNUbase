@@ -242,6 +242,8 @@ namespace gnubase::engine
 						channel.input = destination(original.input, false);
 					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
+					channel.directRouting.sideChainInputs[0] =
+						isSideChainDestination(m_to, channel.output) ? original.directRouting.sideChainInputs[0] : 0;
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
 					for (Send& send : channel.sends)
@@ -252,6 +254,8 @@ namespace gnubase::engine
 						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
 						if (channel.output == 0 && original.output != 0)
 							channel.output = mainMix(m_to);
+						if (!isSideChainDestination(m_to, channel.output))
+							channel.directRouting.sideChainInputs[0] = 0;
 						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
 							channel.directRouting.destinations[repeat->slot - 2] = 0;
 						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
@@ -374,6 +378,7 @@ namespace gnubase::engine
 				channel.input = original.input;
 				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
+				channel.directRouting.sideChainInputs[0] = original.directRouting.sideChainInputs[0];
 				channel.id = m_to.newId();
 				channel.track = track;
 				channel.sample = clip(original.sample, samplerPoolFolder); // a sampler's (#180), with the instrument
@@ -1942,8 +1947,9 @@ namespace gnubase::engine
 				"project. The project's sample rate, tempo, time signatures, fader top and busses come along so that "
 				"positions, volumes and routing mean the same. Child destinations follow exported parents. "
 				"copyMedia (default true) copies the media files into "
-				"the archive, otherwise it refers to them where they are; those that are missing it refers to where "
-				"they were (missing). Marker and ruler tracks can be exported; "
+				"the archive, otherwise it refers to them where they are, and they are no new files "
+				"(project.newFiles) any more; those that are missing it refers to where they were (missing). "
+				"Marker and ruler tracks can be exported; "
 				"tempo, signature, arranger, transpose, chord and VCA tracks not yet: listed, also inside a listed "
 				"folder, they are refused, otherwise they stay behind. Changes nothing in the project. Returns the "
 				"file, the tracks that stayed behind (skipped) and the media files that are missing.",
@@ -1957,8 +1963,11 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const fs::path file = fs::u8path(parameters.at("path").get<std::string>());
 				Json skipped;
-				Json missing = save(tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped), file,
-					parameters.value("copyMedia", true));
+				const bool copyMedia = parameters.value("copyMedia", true);
+				const Project archive = tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped);
+				Json missing = save(archive, file, copyMedia);
+				if (!copyMedia)
+					model.keepUsedFiles(archive); // it refers to them where they are
 				return Json{
 					{"file", file.u8string()}, {"skipped", std::move(skipped)}, {"missing", std::move(missing)}};
 			});

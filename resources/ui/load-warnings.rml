@@ -42,7 +42,7 @@
 		<div class="row" data-i18n="files.loadWarnings"/>
 		<div class="row" id="load-warnings-list"/>
 		<div class="row buttons">
-			<button class="primary" result="ok" data-i18n="common.ok"/>
+			<button class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.loadWarnings.ok"/>
 		</div>
 	</dialog>
 </body>

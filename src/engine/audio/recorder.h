@@ -234,7 +234,8 @@ namespace gnubase::engine
 	class Recorder
 	{
 	public:
-		// Disk thread: "recording.finished" with recording.add's parameters, or "recording.failed" with a reason.
+		// Disk thread: "recording.finished" with recording.add's parameters, "recording.failed" with a reason, or
+		// "recording.inputLost" after a recording that lost input, with its frames, their seconds and its midiEvents.
 		using Notify = std::function<void(const std::string& name, const Json& data)>;
 		// Creates the writer of each file: AudioFileWriter::create, but in tests.
 		using CreateWriter =
@@ -287,6 +288,10 @@ namespace gnubase::engine
 		// False once the audio thread has sent the end, which prepare handles before it closes the files.
 		bool receiving() const { return m_receiving.load(std::memory_order_acquire); }
 
+		// Any thread, once the transport no longer records: whether a recording's input is still to come in, or its end
+		// isn't announced yet. Only what the audio thread calls process for comes in and ends it.
+		bool busy() const;
+
 		// Command thread: the recording in progress, as recording.get and recording.changed report it.
 		Json state() const;
 		// Command thread, before the next recording: where the tracks' peaks go while their files grow.
@@ -296,9 +301,10 @@ namespace gnubase::engine
 		// that was still on its way when the transport stopped recording.
 		bool sending() const { return m_sending.load(std::memory_order_acquire); }
 
-		// Input frames lost because the disk thread fell behind.
+		// Input frames that recordings lost because the disk thread fell behind.
 		uint64_t dropped() const { return m_dropped.load(std::memory_order_relaxed); }
-		// MIDI input events lost because the disk thread fell behind: a block found no free MIDI chunk.
+		// MIDI input events that came while recording and were lost because the disk thread fell behind: a block found
+		// no free MIDI chunk. Those of every MIDI and instrument track, also of one that only monitors.
 		uint64_t droppedMidi() const { return m_droppedMidi.load(std::memory_order_relaxed); }
 
 		// Command thread: what the retrospective buffer of the channel holds, oldest first; channel 0 for all MIDI
@@ -333,6 +339,7 @@ namespace gnubase::engine
 			time::Samples position = -1;
 			uint32_t frames = 0;
 			int64_t midiLatency = 0; // MIDI: the latency to compensate when the track's switch is on
+			uint64_t ended = 0;      // MIDI: the device frame after the recorded run that was handed over before it
 			// audio: every input channel and every graph channel (Recorder::stride), interleaved
 			std::vector<float> samples;
 			bool midi = false; // MIDI input instead
@@ -410,6 +417,8 @@ namespace gnubase::engine
 		void end(bool discard = false);
 		void keepHistory(const Chunk& chunk);
 		void fail(const std::string& reason);
+		// Holding m_mutex: announces the input that was lost since the last time, unless a recording runs.
+		void reportLost();
 		void handleMidi(const Chunk& chunk);
 		void beginMidi(const Chunk& chunk);
 		// Adds the catch range's input before the chunk to its take.
@@ -471,9 +480,12 @@ namespace gnubase::engine
 
 		// Audio thread.
 		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
-		std::atomic<bool> m_sending{false}; // the command thread reads it (sending)
-		bool m_midiSending = false;         // the same for MIDI
-		int64_t m_discardedAt = -1;         // PlayedPositions::discardedAt, once the disk thread was told of it
+		std::atomic<bool> m_sending{false};     // the command thread reads it (sending)
+		std::atomic<bool> m_midiSending{false}; // the same for MIDI
+		uint64_t m_sent = 0;                    // chunks sent
+		std::atomic<uint64_t> m_endSent{0};     // m_sent with the last chunk that ended a recording
+		std::atomic<uint64_t> m_handled{0};     // chunks the disk thread has handled
+		int64_t m_discardedAt = -1;             // PlayedPositions::discardedAt, once the disk thread was told of it
 		// Where the recorded MIDI run that was handed over last goes on, or -1 or g_punchedOut after one that wasn't
 		// recorded.
 		time::Samples m_midiNext = -1;
@@ -523,6 +535,8 @@ namespace gnubase::engine
 		size_t m_historyStart = 0;         // the oldest frame's index
 		uint64_t m_historyEnd = 0;         // the device frame after its newest one
 		std::vector<float> m_trackSamples; // one track's frames, interleaved
+		uint64_t m_reportedDropped = 0;    // m_dropped and m_droppedMidi at the last reportLost
+		uint64_t m_reportedDroppedMidi = 0;
 		// MIDI recording: the setup it started with, its takes and what each track recorded, by channel.
 		RecordSetup m_midiCurrent;
 		bool m_midiRecording = false;
