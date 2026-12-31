@@ -1475,6 +1475,11 @@ namespace gnubase::app
 			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
+		m_keys.add({"window.headTracking",
+			"Opens or closes the Head Tracking window (reference manual pp. 862-863), which sets the tracking device, "
+			"its OSC server's port and the orientation the Ambisonics decoder turns the sound field by.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleHeadTracking(); }); }});
 		m_keys.add({"window.videoPlayer",
 			"Opens or closes the video player window (reference manual p. 1533), which "
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
@@ -4450,6 +4455,17 @@ namespace gnubase::app
 		m_docking.saveWindows();
 	}
 
+	void AppUi::toggleHeadTracking()
+	{
+		if (m_shell.find(m_headTrackingWindow) != nullptr)
+			m_shell.close(m_headTrackingWindow);
+		else
+			openWindow(m_headTrackingWindow, "headTracking", m_strings.text("headTracking.title"), {320, 240},
+				"head-tracking.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
 	Rml::ElementDocument& AppUi::openWindow(
 		ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document)
 	{
@@ -6229,8 +6245,9 @@ namespace gnubase::app
 					{
 						const uint64_t channel = track.at("channel").get<uint64_t>();
 						engine::Json options = engine::Json::array();
-						for (const auto& [value, text] : ui::outputChoices(project, "group", channel))
-							if (!ui::routesTo(project, std::stoull(value), channel))
+						for (const auto& [value, text] : ui::outputChoices(project, "group", channel, m_strings))
+							if (!ui::routesTo(
+									project, ui::routeFields(value).at("destination").get<uint64_t>(), channel))
 							{
 								const bool fixed = value == "0";
 								options.push_back({{"value", value},

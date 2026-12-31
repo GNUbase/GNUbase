@@ -59,6 +59,9 @@ namespace gnubase::app
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(
+			"headTracking", [this] { return m_headTrackingWindow; },
+			opener([this] { return m_shell.find(m_headTrackingWindow) != nullptr; }, [this] { toggleHeadTracking(); }));
+		m_docking.addWindow(
 			"videoPlayer", [this] { return m_videoPlayerWindow; },
 			opener([this] { return videoPlayer() != nullptr; }, [this] { toggleVideoPlayer(); }));
 		m_docking.addWindow(
