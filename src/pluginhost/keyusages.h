@@ -6,10 +6,13 @@
 
 namespace gnubase::pluginhost
 {
-	// A key's USB HID usage by its virtual key code on macOS, which is the key's place too. 0 for the modifiers, media
-	// keys and codes no key has.
-	inline uint32_t usageOfMacKeyCode(uint32_t code)
+	// A key's USB HID usage by its virtual key code on macOS, which is the key's place, except that an ISO keyboard has
+	// the codes of the key under Escape and the one next to the left Shift swapped. 0 for the modifiers, media keys and
+	// codes no key has.
+	inline uint32_t usageOfMacKeyCode(uint32_t code, bool isoKeyboard)
 	{
+		if (isoKeyboard && (code == 10 || code == 50))
+			code = 60 - code;
 		// clang-format off: a row for 16 codes
 		static constexpr std::array<uint8_t, 0x80> usages = {
 			4, 22, 7, 9, 11, 10, 29, 27, 6, 25, 100, 5, 20, 26, 8, 21, // A S D F H G Z X C V, the ISO key, B Q W E R

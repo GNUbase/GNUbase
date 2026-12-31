@@ -32,7 +32,8 @@
 
 #import <AppKit/AppKit.h>
 
-// An editor's view: it uses the letter X, plain and with Command, and no other key.
+// An editor's view: it uses the letters X and Z, plain and with Command, and no other key. With Command it takes X as a
+// key equivalent, and Z in keyDown: only, as the views of common plugin frameworks do.
 @interface GnubaseTestKeyView : NSView
 @property(nonatomic) int used;
 @end
@@ -44,7 +45,7 @@
 }
 - (void)keyDown:(NSEvent*)event
 {
-	if (event.keyCode == 7)
+	if (event.keyCode == 7 || event.keyCode == 6)
 		++self.used;
 	else
 		[super keyDown:event];
@@ -987,7 +988,7 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 	using Keys = std::vector<std::array<uint32_t, 4>>;
 	@autoreleasepool
 	{
-		const pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
 		Listener listener;
 		const std::unique_ptr<plugin::remote::EditorFrame> frame =
 			frames.factory()(plugin::WindowApi::Cocoa, "Keys", listener);
@@ -1033,14 +1034,41 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		[NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
 		CHECK(listener.heard() == Keys{{58, 0, 0, 0}});
 
-		// With Command, whose keys AppKit sends no release of.
-		CHECK([window performKeyEquivalent:key(NSEventTypeKeyDown, 7, NSEventModifierFlagCommand)]);
+		// With Command: a key equivalent first, and as every other key if nobody took that, as the application does it.
+		const auto press = [&](unsigned short code)
+		{
+			NSEvent* const event = key(NSEventTypeKeyDown, code, NSEventModifierFlagCommand);
+			const bool taken = [window performKeyEquivalent:event];
+			if (!taken)
+				[window sendEvent:event];
+			return taken;
+		};
+		CHECK(press(7));
 		CHECK(view.used == 2);
+		CHECK(!press(6));
+		CHECK(view.used == 3);
 		CHECK(listener.heard().empty());
-		CHECK([window performKeyEquivalent:key(NSEventTypeKeyDown, 1, NSEventModifierFlagCommand)]); // Cmd+S
-		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 1, 0}, {22, 0, 0, 0}});
-		CHECK(![window performKeyEquivalent:key(NSEventTypeKeyDown, space)]); // keyDown: gets it
-		CHECK(listener.heard().empty());
+		CHECK(!press(1)); // Cmd+S
+		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 1, 0}});
+
+		// A release while Command is down, of a key pressed with it and of one that was held before.
+		const auto releaseWithCommand = [&](unsigned short code)
+		{
+			[NSApp postEvent:key(NSEventTypeKeyUp, code, NSEventModifierFlagCommand) atStart:NO];
+			// AppKit may hand out a posted event only in a later pass.
+			return eventually(
+				[&]
+				{
+					frames.pump([] {});
+					return !listener.keys.empty();
+				});
+		};
+		REQUIRE(releaseWithCommand(1));
+		CHECK(listener.heard() == Keys{{22, plugin::KeyEvent::Command, 0, 0}});
+		[window sendEvent:key(NSEventTypeKeyDown, space)];
+		CHECK(listener.heard() == Keys{{44, 0, 1, 0}});
+		REQUIRE(releaseWithCommand(space));
+		CHECK(listener.heard() == Keys{{44, plugin::KeyEvent::Command, 0, 0}});
 	}
 }
 

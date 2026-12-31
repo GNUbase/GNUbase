@@ -251,7 +251,7 @@ a hung host stalls a command at most once.
   removed or reordered) is applied only while the plugin is inactive; a list change asked for while active is ignored
   until the plugin is made again, as the proxy ignores it in a host process. A rescan asked for from an audio thread is
   ignored.
-- **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
+- **Bypass:** the slot's bypass switch is the engine's for every format: a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing. A plugin's own bypass (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is a parameter with the bypass flag, which the switch doesn't touch.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
 - **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of a `patch:` property's URI for those (#3082). A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
 

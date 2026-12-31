@@ -46,10 +46,12 @@ Keys of floating editors stay in the plug-in.
 ## Finding them on macOS
 
 A key that a plug-in's view doesn't use travels up the responder chain and arrives at the frame, which passes it to
-Kuhbeat. With Command, AppKit offers a key to the views as a key equivalent first, and tells nobody of its release, so
-the release follows the press at once. The scancode comes from the key's virtual key code, which is its place on the
-keyboard, and the character is the one on the key in the active layout; keys such as Return, the arrows and F1
-have none. When another window gets the keys, those that are down are released, as on Windows. Keys of floating editors
+Kuhbeat. With Command, AppKit offers a key to the views as a key equivalent first and sends it like every other key if
+none takes it, so a view that reads its keys in `keyDown:` only keeps those with Command too. AppKit tells no window of
+a key's release while Command is down: the host process's event loop passes it to the window itself. The scancode comes
+from the key's virtual key code, which is its place on the keyboard, except that an ISO keyboard has the codes of the
+key under Escape and the one next to the left Shift swapped, which is undone as SDL does it. The character is the one
+on the key in the active layout; keys such as Return, the arrows and F1 have none. When another window gets the keys, those that are down are released, as on Windows. Keys of floating editors
 stay in the plug-in.
 
 ## Across processes
@@ -83,8 +85,10 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   doesn't select, sent by the X server's keyboard, with their characters, modifiers and repeats, which window has the
   focus, the releases when another window gets it, and that a view that selects keys keeps them.
 - `tests/au_adapter_tests.mm` (`the keys an editor doesn't use reach the engine on macOS`): keys to a view that uses
-  one of them, plain and with Command, with repeats, releases, modifiers, and the release when another window gets the
-  keys.
+  two of them, one with Command as a key equivalent and one in `keyDown:` only, with repeats, modifiers, releases, also
+  while Command is down, and the release when another window gets the keys.
+- `tests/pluginhost_tests.cpp` (`a key code on macOS is the key's place on ANSI and ISO keyboards`): the two codes that
+  an ISO keyboard swaps, and others that it doesn't.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
