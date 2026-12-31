@@ -405,6 +405,40 @@ TEST_CASE("a click into the placeholder of an empty text field puts the cursor w
 	CHECK(field->GetValue() == "ab");
 }
 
+TEST_CASE("an element moved out of a removed one forgets it before the next layout", "[unit]")
+{
+	OneWindow fixture;
+	show(fixture.window, R"(<rml><head><style>
+			body, div { display: block; }
+			body { width: 300dp; }
+			#panel, #other { height: 100dp; }
+		</style></head>
+		<body><div id="old"><div id="panel"><div id="inner"><div id="innermost"/></div></div></div><div id="other"/></body></rml>)");
+	fixture.ui.shell.step(milliseconds(0));
+	Rml::Context& context = fixture.window.context();
+	Rml::Element& old = find(fixture.window, "old");
+	Rml::Element& panel = find(fixture.window, "panel");
+	Rml::Element& inner = find(fixture.window, "inner");
+	Rml::Element& innermost = find(fixture.window, "innermost");
+	context.ProcessMouseMove(10, 10, 0);
+	REQUIRE(context.GetHoverElement()->GetId() == "panel");
+	REQUIRE(panel.GetOffsetParent() == &old);
+	REQUIRE(innermost.GetOffsetParent() == &inner);
+
+	// As docking moves a panel to another zone, whose old one goes. The update looks for the element under the mouse
+	// before it lays out (#3320).
+	Rml::ElementPtr moved = old.RemoveChild(&panel);
+	CHECK(panel.GetOffsetParent() == nullptr);
+	CHECK(inner.GetOffsetParent() == &panel);
+	CHECK(innermost.GetOffsetParent() == &inner);
+	Rml::Element& other = find(fixture.window, "other");
+	other.AppendChild(std::move(moved));
+	old.GetParentNode()->RemoveChild(&old).reset();
+	context.Update();
+	CHECK(panel.GetOffsetParent() == &other);
+	CHECK(context.GetHoverElement()->GetId() == "panel");
+}
+
 TEST_CASE("the shell runs periodic tasks between its waits for events", "[unit]")
 {
 	OneWindow fixture;
