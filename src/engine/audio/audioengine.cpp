@@ -5996,8 +5996,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.resetPerformance", 1,
 				"Starts a new performance measurement, like clicking the overload indicator: clears the peak, the "
-				"average, the overloads, the cycles, maxJitter and the peaks of plugin.performance; the averaged loads "
-				"and the history go on. Immediately while the device is stopped, "
+				"average, the overloads, the cycles, maxJitter, the disk dropouts and the peaks of plugin.performance; "
+				"the averaged loads and the history go on. Immediately while the device is stopped, "
 				"otherwise with its next block. Returns the measurement that ended, as audio.performance does, and "
 				"sends it as the event audio.performanceReset.",
 				noParameters(), performanceSchema, false},

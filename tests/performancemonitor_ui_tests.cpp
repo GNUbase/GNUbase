@@ -269,6 +269,7 @@ TEST_CASE("the audio performance monitor shows the disk's dropouts since the las
 
 	// It stays out when the window opens again.
 	toggle(app);
+	REQUIRE(app.waitUntil([&] { return app.appUi().performanceMonitor() == nullptr; }));
 	open(app);
 	REQUIRE(app.waitUntil([&] { return !text(app, "disk").empty(); }));
 	CHECK(!overloaded(app, "disk"));
