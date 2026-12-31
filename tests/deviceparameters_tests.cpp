@@ -627,25 +627,33 @@ TEST_CASE("a panel of a node belongs to the nodes that share its parameters, eac
 	Rack rack;
 	// The reference's identical channels (MIDI Devices p. 19): channels 2 and 3 have channel 1's parameters, with a
 	// channel and values of their own, so one panel of channel 1 is every channel's.
-	const Json nodes = {{{"path", ""}},
+	const Json nodes = {
+		{{"path", ""},
+			{"parameters", {{{"name", "Master"}, {"controller", 11}}, {{"name", "Mode"}, {"controller", 12}}}}},
 		{{"path", "Ch 1"}, {"channel", 1},
 			{"parameters",
 				{{{"name", "Volume"}, {"controller", 7}}, {{"name", "Pan"}, {"controller", 10}, {"default", 64}}}}},
 		{{"path", "Ch 2"}, {"channel", 2}, {"sameAs", "Ch 1"}}, {{"path", "Ch 3"}, {"channel", 3}, {"sameAs", "Ch 1"}},
 		{{"path", "Drums"}, {"channel", 10}, {"parameters", {{{"name", "Level"}, {"controller", 7}}}}}};
+	// The Edit Panel window writes the node of the parameter that a control is assigned to (midi-panel-editor.rml),
+	// which is the panel's own node for a parameter of a channel.
 	const Json channel = {{"name", "Channel"}, {"node", "Ch 1"}, {"channel", 1},
 		{"controls",
-			{{{"name", "Volume"}, {"parameter", "Volume"}}, {{"name", "Pan"}, {"parameter", "Pan"}},
-				{{"name", "Cutoff"}, {"controller", 74}}}}};
+			{{{"name", "Volume"}, {"parameter", "Volume"}, {"node", "Ch 1"}},
+				{{"name", "Pan"}, {"parameter", "Pan"}, {"node", "Ch 1"}}, {{"name", "Cutoff"}, {"controller", 74}},
+				{{"name", "Mode"}, {"parameter", "Mode"}}}}};
 	// A panel of the device itself embeds that one once per channel (MIDI Devices p. 20): each subpanel names the
-	// node whose channel it shows, and one that names none shows the node of the panel that it embeds.
+	// node whose channel it shows, and one that names none shows the node of the panel that it embeds. Its control
+	// without a node of its own is one of the device's own parameters, as it was before panels had views.
 	const Json mixer = {{"name", "Mixer"},
 		{"controls",
 			{{{"name", "Ch 1"}, {"kind", "subpanel"}, {"panel", "Channel"}},
 				{{"name", "Ch 2"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 2"}},
-				{{"name", "Ch 3"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 3"}}}}};
+				{{"name", "Ch 3"}, {"kind", "subpanel"}, {"panel", "Channel"}, {"node", "Ch 3"}},
+				{{"name", "Master"}, {"parameter", "Master"}}}}};
 	const Json device = rack.set({{"nodes", nodes}, {"panels", {channel, mixer}}});
 	REQUIRE(device.at("panels")[1].at("controls")[1].at("node") == "Ch 2");
+	CHECK(!device.at("panels")[1].at("controls")[3].contains("node"));
 
 	// Every view of the channel panel has its own values, which start at the parameters' defaults.
 	const auto shown = [&](const std::string& node)
@@ -655,10 +663,10 @@ TEST_CASE("a panel of a node belongs to the nodes that share its parameters, eac
 			parameters["node"] = node;
 		return rack.run("midiDevice.panelValues", parameters).at("panels");
 	};
-	const Json defaults = Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 0}};
-	CHECK(shown("") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
-	CHECK(shown("Ch 1") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
-	CHECK(shown("Ch 2") == Json{{"Channel", defaults}, {"Mixer", Json::object()}});
+	const Json defaults = Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 0}, {"Mode", 0}};
+	CHECK(shown("") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
+	CHECK(shown("Ch 1") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
+	CHECK(shown("Ch 2") == Json{{"Channel", defaults}, {"Mixer", {{"Master", 0}}}});
 
 	// A move on a shared panel sends on the channel of the node whose view it is, and keeps that view's value: the
 	// channels' faders work independently.
@@ -671,7 +679,7 @@ TEST_CASE("a panel of a node belongs to the nodes that share its parameters, eac
 	};
 	CHECK(rack.run("midiDevice.sendControl", move("Volume", 100, "Ch 2")) == Json{{"sent", true}});
 	CHECK(rack.take(1) == Bytes{{0xB1, 7, 100}});
-	CHECK(shown("Ch 2").at("Channel") == Json{{"Volume", 100}, {"Pan", 64}, {"Cutoff", 0}});
+	CHECK(shown("Ch 2").at("Channel") == Json{{"Volume", 100}, {"Pan", 64}, {"Cutoff", 0}, {"Mode", 0}});
 	CHECK(shown("Ch 1").at("Channel") == defaults);
 	CHECK(shown("Ch 3").at("Channel") == defaults);
 	CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
@@ -679,13 +687,45 @@ TEST_CASE("a panel of a node belongs to the nodes that share its parameters, eac
 	// A control with a controller of its own, which a parameter doesn't move, is each view's too.
 	CHECK(rack.run("midiDevice.sendControl", move("Cutoff", 3, "Ch 3")) == Json{{"sent", true}});
 	CHECK(rack.take(1) == Bytes{{0xB2, 74, 3}});
-	CHECK(shown("Ch 3").at("Channel") == Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 3}});
+	CHECK(shown("Ch 3").at("Channel") == Json{{"Volume", 0}, {"Pan", 64}, {"Cutoff", 3}, {"Mode", 0}});
 	CHECK(shown("Ch 2").at("Channel").at("Cutoff") == 0);
 	// Without a node, the panel's own node's view is meant, as a panel of one node has always been.
 	CHECK(rack.run("midiDevice.sendControl", move("Volume", 20, "")) == Json{{"sent", true}});
 	CHECK(rack.take(1) == Bytes{{0xB0, 7, 20}});
 	CHECK(shown("").at("Channel").at("Volume") == 20);
 	CHECK(shown("Ch 2").at("Channel").at("Volume") == 100);
+
+	// A control without a node of its own on a node's panel is one of the device's own parameters, as a panel saved
+	// before panels had views has it: the device's set takes it and the control sends on the device's channel, every
+	// view of the panel showing its value.
+	CHECK(rack.run("midiDevice.sendControl", move("Mode", 5, "Ch 2")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 12, 5}});
+	CHECK(shown("Ch 1").at("Channel").at("Mode") == 5);
+	CHECK(shown("Ch 2").at("Channel").at("Mode") == 5);
+	CHECK(shown("").at("Channel").at("Volume") == 20); // its own moves stay its own
+
+	// A panel of the device itself belongs to no node, so a move on it is one view and one event, and a node that
+	// shares nothing with it is refused rather than sent on its channel (MIDI Devices pp. 19-20).
+	const auto master = [&](int value, const std::string& node)
+	{
+		Json parameters = {{"device", "Rack"}, {"panel", "Mixer"}, {"control", "Master"}, {"value", value}};
+		if (!node.empty())
+			parameters["node"] = node;
+		return parameters;
+	};
+	CHECK_THAT(rack.reject("midiDevice.sendControl", master(1, "Drums")),
+		ContainsSubstring("the panel Mixer of Rack is not shown for node Drums"));
+	while (
+		gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged", nullptr, std::chrono::milliseconds(100)))
+	{
+	} // whatever the moves above announced
+	CHECK(rack.run("midiDevice.sendControl", master(7, "")) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB0, 11, 7}});
+	CHECK(shown("").at("Mixer") == Json{{"Master", 7}});
+	CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
+		Json{{"device", "Rack"}, {"panel", "Mixer"}, {"control", "Master"}, {"value", 7}});
+	CHECK(!gnubase::test::waitForEvent(
+		rack.client, "midiDevice.controlChanged", nullptr, std::chrono::milliseconds(100)));
 
 	// A node that the device doesn't have, and one that doesn't share the panel's node, are refused.
 	CHECK_THAT(

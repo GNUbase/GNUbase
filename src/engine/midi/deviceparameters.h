@@ -47,8 +47,9 @@ namespace gnubase::engine::midi
 	// The MIDI channel that a node's messages go on: its own, or the nearest parent's with one, 1 without any.
 	int nodeChannel(const Json& device, const std::string& node);
 
-	// The node that a panel's control acts on: the one it names, or the device itself for a control of a panel's own
-	// node, which has no node of its own, else the node whose view of the panel it is.
+	// The node that a panel's control acts on: the node it names, or the device itself for a control without one. A
+	// control that names the node of its panel acts on the node whose view of the panel it is, shownFor, which is the
+	// panel's own node when left out.
 	std::string controlNode(const Json& panel, const Json& control, const std::string& shownFor);
 
 	// The panel of a device by its name, or null: the one that a subpanel control of another panel embeds, and that

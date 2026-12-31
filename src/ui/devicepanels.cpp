@@ -68,6 +68,13 @@ namespace gnubase::ui
 			return embedded;
 		}
 
+		// The node that a panel of the device belongs to: empty for the device itself.
+		std::string ownNode(const Json& device, const std::string& name)
+		{
+			const Json* panel = engine::midi::devicePanel(device, name);
+			return panel == nullptr ? std::string() : panel->value("node", std::string());
+		}
+
 		// A panel's name, with the path of its node before it when it belongs to one.
 		std::string panelLabel(const Json& panel)
 		{
@@ -125,17 +132,34 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const auto device = event.data.at("device").get<std::string>();
-				const auto values = m_values.find(device);
-				if (values == m_values.end())
+				const auto known = m_values.find(device);
+				if (known == m_values.end())
 					return; // read when a section shows the device
-				// A panel of identical nodes has a value for each node that shares it; a section shows the panel's own
-				// node's view (MIDI Devices p. 19).
-				if (const auto node = event.data.find("node");
-					node != event.data.end() && !node->get<std::string>().empty())
-					return;
-				values->second[event.data.at("panel").get<std::string>()][event.data.at("control").get<std::string>()] =
-					event.data.at("value");
-				if (m_sending == 0)
+				// A panel of identical nodes has a value for each node that shares it, so the event names the view that
+				// changed when it isn't the panel's own node's (MIDI Devices p. 19). Both of its own node's are that
+				// one view: the panels without a node, and the panel that the node belongs to.
+				const auto panel = event.data.at("panel").get<std::string>();
+				const auto control = event.data.at("control").get<std::string>();
+				const auto named = event.data.find("node");
+				std::vector<std::string> views;
+				if (named == event.data.end())
+				{
+					const auto devices = m_devices.find(device);
+					views.push_back(devices == m_devices.end() ? std::string() : ownNode(*devices, panel));
+					views.push_back(std::string());
+				}
+				else
+					views.push_back(named->get<std::string>());
+				bool changed = false;
+				for (const std::string& view : views)
+				{
+					const auto values = known->second.find(view);
+					if (values == known->second.end())
+						continue; // no section shows that view
+					values->second[panel][control] = event.data.at("value");
+					changed = true;
+				}
+				if (changed && m_sending == 0)
 					fillAll(device);
 			}));
 		// The settings as they are now; a change that came before the answer wins.
@@ -168,7 +192,8 @@ namespace gnubase::ui
 			m_devices = *devices;
 			m_devicesKnown = true;
 			for (const auto& entry : m_values) // a panel's controls and their ranges may have changed
-				readValues(entry.first);
+				for (const auto& view : entry.second)
+					readValues(entry.first, view.first);
 		}
 		if (shown != values.end())
 		{
@@ -179,16 +204,20 @@ namespace gnubase::ui
 			fillAll();
 	}
 
-	void DevicePanels::readValues(const std::string& device)
+	void DevicePanels::readValues(const std::string& device, const std::string& node)
 	{
 		if (!m_devices.contains(device))
 			return;
-		m_binding.send("midiDevice.panelValues", {{"device", device}},
-			[this, device, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		Json parameters = {{"device", device}};
+		if (!node.empty())
+			parameters["node"] = node;
+		m_values[device][node] = Json::object(); // asked for, so that a second section doesn't ask again
+		m_binding.send("midiDevice.panelValues", std::move(parameters),
+			[this, device, node, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())
 					return;
-				m_values[device] = result.value.at("panels");
+				m_values[device][node] = result.value.at("panels");
 				fillAll(device);
 			});
 	}
@@ -227,11 +256,6 @@ namespace gnubase::ui
 			return;
 		}
 		section->device = device;
-		if (!device.empty() && m_values.count(device) == 0)
-		{
-			m_values[device] = Json::object();
-			readValues(device);
-		}
 		fill(*section);
 	}
 
@@ -244,15 +268,16 @@ namespace gnubase::ui
 
 	// The objects of a panel and of the panels that its subpanels embed, as RML, each at its place on the panel shown
 	// and added to the section's objects: the panel it belongs to (the section's panels, which starts with the one
-	// shown), its control there and its place, a subpanel's objects moved by the subpanel's place. path holds the
-	// panels on the way down, so that a setting that loops can't here.
+	// shown), its control there and its place, a subpanel's objects moved by the subpanel's place. Each is the node
+	// whose view of its panel it is, which a shared panel has one of per node (MIDI Devices pp. 19-20). path holds
+	// the panels on the way down, so that a setting that loops can't here.
 	std::string DevicePanels::objectsRml(
-		const Json& device, Json panel, Section& section, std::vector<std::string>& path, int x, int y)
+		const Json& device, ShownPanel panel, Section& section, std::vector<std::string>& path, int x, int y)
 	{
 		std::string rml;
 		// This panel's own place among the section's panels, which a subpanel before them has just changed.
 		const size_t own = section.panels.size() - 1;
-		const Json& controls = panel.at("controls");
+		const Json& controls = panel.panel.at("controls");
 		for (size_t i = 0; i < controls.size(); ++i)
 		{
 			const Json& control = controls[i];
@@ -261,14 +286,17 @@ namespace gnubase::ui
 				const Json* embedded = embeddedPanel(device, control, path);
 				if (embedded == nullptr)
 					continue;
-				section.panels.push_back(engine::midi::resolvedPanel(device, *embedded));
+				// The node whose view of it the subpanel shows: the one it names, else the node of the panel that it
+				// embeds.
+				const std::string shown = control.value("node", embedded->value("node", std::string()));
+				section.panels.push_back({engine::midi::resolvedPanel(device, *embedded, shown), shown});
 				path.push_back(embedded->at("name").get<std::string>());
 				rml += objectsRml(
 					device, section.panels.back(), section, path, x + control.value("x", 0), y + control.value("y", 0));
 				path.pop_back();
 				continue;
 			}
-			section.objects.push_back({own, i, x + control.value("x", 0), y + control.value("y", 0)});
+			section.objects.push_back({own, i, x + control.value("x", 0), y + control.value("y", 0), panel.node});
 			rml += controlRml(control, section.objects.size() - 1);
 		}
 		return rml;
@@ -277,16 +305,17 @@ namespace gnubase::ui
 	// The panels that a panel's subpanels embed, below the panel in the order that objectsRml follows, each resolved
 	// as it shows. path holds the panels on the way down.
 	void DevicePanels::collectPanels(
-		const Json& device, Json panel, std::vector<Json>& panels, std::vector<std::string>& path)
+		const Json& device, ShownPanel panel, std::vector<ShownPanel>& panels, std::vector<std::string>& path)
 	{
-		for (const Json& control : panel.at("controls"))
+		for (const Json& control : panel.panel.at("controls"))
 		{
 			if (control.value("kind", std::string("knob")) != "subpanel")
 				continue;
 			const Json* embedded = embeddedPanel(device, control, path);
 			if (embedded == nullptr)
 				continue;
-			panels.push_back(engine::midi::resolvedPanel(device, *embedded));
+			const std::string shown = control.value("node", embedded->value("node", std::string()));
+			panels.push_back({engine::midi::resolvedPanel(device, *embedded, shown), shown});
 			path.push_back(embedded->at("name").get<std::string>());
 			collectPanels(device, panels.back(), panels, path);
 			path.pop_back();
@@ -329,11 +358,12 @@ namespace gnubase::ui
 				open->SetAttribute("disabled", "");
 		}
 		// The panels that the panel shown and its subpanels embed: a rebuild also when that list changed, as an
-		// embedded panel's own objects do while the panel that embeds it stays as it was.
-		std::vector<Json> resolved;
+		// embedded panel's own objects do while the panel that embeds it stays as it was. The panel shown is the one
+		// that its own node sees it as.
+		std::vector<ShownPanel> resolved;
 		if (panel.is_object())
 		{
-			resolved.push_back(panel);
+			resolved.push_back({panel, panel.value("node", std::string())});
 			std::vector<std::string> path{panel.at("name").get<std::string>()};
 			collectPanels(m_devices.at(section.device), resolved.front(), resolved, path);
 		}
@@ -344,7 +374,7 @@ namespace gnubase::ui
 			std::string rml = "<div class=\"device-panel-area\">";
 			if (panel.is_object())
 			{
-				section.panels.push_back(panel);
+				section.panels.push_back(resolved.front());
 				std::vector<std::string> path{panel.at("name").get<std::string>()};
 				rml += objectsRml(m_devices.at(section.device), section.panels.front(), section, path, 0, 0);
 			}
@@ -368,7 +398,7 @@ namespace gnubase::ui
 					const Object& object = section.objects[i];
 					if (object.panel >= section.panels.size())
 						continue; // the panel changed under a rebuild that came late
-					const Json& embedded = section.panels[object.panel];
+					const Json& embedded = section.panels[object.panel].panel;
 					const Json& control = embedded.at("controls").at(object.control);
 					const auto kind = control.value("kind", std::string("knob"));
 					Rml::Element* objectElement =
@@ -399,6 +429,19 @@ namespace gnubase::ui
 			}
 			section.panel = std::move(panel);
 		}
+		// The values of each view that the section's objects are, read once for each node, also when another section
+		// of the device shows it or the panel stays as it was.
+		if (m_devices.contains(section.device))
+		{
+			std::vector<std::string> nodes;
+			for (const Object& object : section.objects)
+				if (std::find(nodes.begin(), nodes.end(), object.node) == nodes.end())
+					nodes.push_back(object.node);
+			const auto& known = m_values[section.device];
+			for (const std::string& node : nodes)
+				if (known.find(node) == known.end())
+					readValues(section.device, node);
+		}
 		fillValues(section);
 		m_filling = false;
 		if (Rml::Context* context = element.GetContext())
@@ -415,11 +458,12 @@ namespace gnubase::ui
 			const Object& object = section.objects[i];
 			if (object.panel >= section.panels.size())
 				continue; // the panel changed under an answer that came late
-			const Json& panel = section.panels[object.panel];
+			const Json& panel = section.panels[object.panel].panel;
 			const Json& control = panel.at("controls").at(object.control);
-			const Json values = device != m_values.end()
-				? device->second.value(panel.at("name").get<std::string>(), Json::object())
-				: Json::object();
+			Json values = Json::object();
+			if (device != m_values.end())
+				if (const auto view = device->second.find(object.node); view != device->second.end())
+					values = view->second.value(panel.at("name").get<std::string>(), Json::object());
 			const std::string number = std::to_string(i);
 			Rml::Element* widget = section.element->QuerySelector("[device-control=\"" + number + "\"]");
 			if (widget == nullptr)
@@ -540,7 +584,7 @@ namespace gnubase::ui
 		const Object& object = section->objects[index];
 		if (object.panel >= section->panels.size())
 			return; // the panel changed under a move that came late
-		const Json& panel = section->panels[object.panel];
+		const Json& panel = section->panels[object.panel].panel;
 		const Json& control = panel.at("controls").at(object.control);
 		int value = 0;
 		if (target->GetTagName() == "input")
@@ -549,10 +593,14 @@ namespace gnubase::ui
 			value = static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)));
 		if (Rml::Element* text = section->element->QuerySelector("[device-value=\"" + std::to_string(index) + "\"]"))
 			text->SetInnerRML(std::to_string(value));
+		Json parameters = {{"device", section->device}, {"panel", panel.at("name")}, {"control", control.at("name")},
+			{"value", value}};
+		// The node whose view of the panel it is, on whose channel a controller goes, as the panel window sends it
+		// (MIDI Devices pp. 19-20).
+		if (!object.node.empty())
+			parameters["node"] = object.node;
 		++m_sending;
-		m_binding.send("midiDevice.sendControl",
-			{{"device", section->device}, {"panel", panel.at("name")}, {"control", control.at("name")},
-				{"value", value}},
+		m_binding.send("midiDevice.sendControl", std::move(parameters),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())

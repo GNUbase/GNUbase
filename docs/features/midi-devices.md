@@ -123,8 +123,11 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   the panel it embeds — the panel's own node or one that shares it, below the panel's own node too, and refused
   otherwise — so that a panel of the device embeds one channel's panel once per channel. `midiDevice.sendControl` takes
   `node`, the node whose view of the panel it moves: a controller goes on that node's MIDI channel, which leaves the
-  panel's own `channel` to the panel's own view, and a parameter is that node's, as a control without a node of its own
-  is the one of the node that its panel is shown for. `midiDevice.panelValues` takes `node`
+  panel's own `channel` to the panel's own view, and a parameter is that node's. A control's own `node`, which the Edit
+  Panel window writes for the parameter that it is assigned to, is the node it acts on — a panel's own node means the
+  node whose view of the panel it is, so that one panel of a channel sets and sends each channel's parameters — and a
+  control without one acts on the device itself, as those saved before panels had views do. `midiDevice.panelValues`
+  takes `node`
   too, the view whose values are wanted: a panel that the node has shows its values, and the others as their own nodes
   show them. The event `midiDevice.controlChanged` names the view as `node` when it isn't the panel's own, and panels
   and controls move together as they do anywhere else. Snapshots keep a shared panel as its own node shows it.
@@ -134,8 +137,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   device's panels, No Panel at first, a panel of a node shown as "Node / Panel", the panel chosen with its controls, and
   Open Device Panels, which opens the device's window on the chosen panel; Ctrl/Cmd-click on it opens a menu of all the
   device's panels, named with their nodes, and picking one opens the window on that panel. A panel of identical nodes
-  shows as its own node sees it; the panel window shows it for every node that shares that one. The choice is the user's
-  for
+  shows as its own node sees it, and each panel that its subpanels embed as the node that they name sees it, with that
+  node's range, value, channel for a send and `node` in the event, as the panel window shows and sends it. The choice is
+  the user's for
   the device (`ui.devicePanels`), so both sections show the same panel. The area the panel's objects are placed on is
   the panel's size when it has one, so that a panel wider than the section scrolls its list of controls, and clips the
   objects at it; without a size it keeps the controls that have no place flowing and wrapping as before.
@@ -237,8 +241,9 @@ and undo.
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): Depth Focus, the red rectangle around the level that is
   edited, which needs the edit area to show the objects of the panels that subpanels embed first (MIDI Devices pp. 12,
   20); importing bitmaps as backgrounds (p. 12); and the MIDI Device Automation track that Write Automation writes from
-  the panel, which waits for the automation write modes. Snapshots keep a shared panel as its own node shows it, and the
-  Device Panel sections show it that way too, as their choice is a panel and not a node of the device.
+  the panel, which waits for the automation write modes; Test Template (p. 12), which makes a panel live in the Edit
+  Panel window's edit area; and a snapshot's values for the controls of a shared panel in each node's view, which it
+  keeps and recalls as the panel's own node shows them.
 
 ## Checks
 
@@ -250,8 +255,9 @@ and undo.
   Structure window building nodes and SysEx parameters with Create Multiple, assigning one to a control, storing
   snapshots of the device and of a node (and refusing a node not applied yet), the panel window's snapshots' row (also
   with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
-  elsewhere, recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters
-  renamed, moved and removed, which controls and snapshots follow.
+  elsewhere, recalls that fail and another device, and a recall of identical channels with values of their own, after
+  which the snapshot stays chosen), an Apply that is refused after a Remove, and nodes and parameters renamed, moved
+  and removed, which controls and snapshots follow.
 - `tests/deviceparameters_tests.cpp`: a panel embedding the panel of a node below it as a subpanel, which keeps the
   panel it embeds and its place and has no value of its own, the embedded panel's control sending on the embedded
   panel's channel, a panel that the device doesn't have, one of the same node or of a node above, a subpanel without a
@@ -268,19 +274,21 @@ and undo.
   the panel window, which takes a click and the key after it and sends.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (a panel of identical nodes): a panel of a
   channel sent for the view of each channel that shares its node's, on that channel and with its parameter values,
-  without a node for the panel's own, a control with a controller of its own per view, the views' values, a node the
-  device doesn't have and one that shares nothing with the panel's refused, a subpanel's node accepted for a node that
-  shares the embedded panel's and refused for another, for one the device doesn't have and for one that isn't below the
-  panel's node, Export Setup and Import Setup carrying it, the panel window listing a shared panel for the node chosen
-  and sending in that node's view, and the Edit Panel window's subpanel row listing the panel once per channel and
-  writing the node whose view it shows.
+  without a node for the panel's own, a control with a controller of its own per view, the views' values, a control
+  that names its panel's node acting on the node whose view the panel is shown for and, without a node of its own, on
+  the device's own parameter, a move on the panel of the device itself announcing one event, without a node, a node
+  the device doesn't have and one that shares nothing with the panel's refused, a subpanel's node accepted for a node
+  that shares the embedded panel's and refused for another, for one the device doesn't have and for one that isn't
+  below the panel's node, Export Setup and Import Setup carrying it, the panel window listing a shared panel for the
+  node chosen, showing its value and sending in its view, and Apply in the Edit Panel window writing the subpanel's
+  node, which its row lists once per channel, and the channel's control with its parameter and that node.
 - `tests/deviceparameters_tests.cpp`, `tests/mididevices_ui_tests.cpp` (panels of nodes): a panel's node accepted and
   one that the device doesn't have refused, Export Setup and Import Setup carrying it, the panel window's node list
   showing a node's panels, New Panel assigning the chosen node, the Edit Panel window's Node list reassigning the panel
   and All Templates opening another panel while keeping the working copy of each edited panel, Apply writing every
   edited panel in one `midiDevice.set`, a node renamed in the Device Structure window taking its panels' node paths
-  along, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that opens the chosen panel, and Open
-  Device Panels opening the panel chosen in the section.
+  along and the node that a subpanel names, Ctrl/Cmd-click on Open Device Panels opening the panel browser menu that
+  opens the chosen panel, and Open Device Panels opening the panel chosen in the section.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's
@@ -288,7 +296,8 @@ and undo.
   shows when it is selected, external edits update it, and without a device it is disabled. `tests/inspector_tests.cpp`
   covers choosing an installed device in Output Routing and the resulting patch list, including Shift+Alt and undo.
   The Device Panel sections of the inspector and the mixer: none without a device, the panel chosen with its controls,
-  their moves and another client's in both and in the device's window, and a panel that goes.
+  their moves and another client's in both and in the device's window, each embedded panel of a shared node sending on
+  its own channel and showing its own value, and a panel that goes.
 - `tests/automation_tests.cpp`: newer automation arriving while the old graph still plays does not consume a new MIDI
   destination; its patch and controllers go out when the graph changes destination, while stopped and playing.
 - `tests/midipatches_tests.cpp`: installing a GM device and an empty one, a taken or empty name refused, removing,

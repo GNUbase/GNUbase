@@ -413,7 +413,9 @@ namespace gnubase::engine::midi
 			shared = found->at("sameAs").get<std::string>();
 		std::vector<std::string> group{shared};
 		for (const Json& each : nodes)
-			if (each.at("path") != shared && each.value("sameAs", std::string()) == shared)
+			// Only a node that shares another one's parameters does: the device itself shares nobody's, although its
+			// path is empty as a node without sameAs looks.
+			if (each.contains("sameAs") && each.at("path") != shared && each.at("sameAs").get<std::string>() == shared)
 				group.push_back(each.at("path").get<std::string>());
 		return group;
 	}
@@ -446,11 +448,19 @@ namespace gnubase::engine::midi
 
 	std::string controlNode(const Json& panel, const Json& control, const std::string& shownFor)
 	{
+		const auto own = panel.value("node", std::string());
 		if (const auto node = control.find("node"); node != control.end())
-			return node->get<std::string>();
-		// A control without a node of its own acts on the node that the panel is shown for, its own unless the
-		// caller names another one of the nodes that share its parameters.
-		return shownFor.empty() ? panel.value("node", std::string()) : shownFor;
+		{
+			const auto named = node->get<std::string>();
+			// A control that names the node of its panel acts on the node whose view of the panel it is, as the Edit
+			// Panel window writes the node of the parameter that a control is assigned to: one panel serves every
+			// node that shares its node's parameters, and each of them sets and sends its own.
+			if (named == own)
+				return shownFor.empty() ? own : shownFor;
+			return named;
+		}
+		// A control without a node of its own acts on the device itself, as it always has.
+		return {};
 	}
 
 	const Json* devicePanel(const Json& device, const std::string& name)

@@ -129,7 +129,8 @@
 		end
 
 		-- The snapshot whose values the device has, its folder and name, until a control moves, the values that the
-		-- controls got with it (midiDevice.panelValues), and the device it belongs to.
+		-- controls got with it (midiDevice.panelValues) in the view of each node that the window shows, and the device
+		-- it belongs to.
 		local snapshot, snapshotFolder, snapshotValues, snapshotDevice = "", "", {}, nil
 
 		local function deviceOf(document)
@@ -173,14 +174,21 @@
 		end
 
 		-- The controls with the range and default of the parameter that they are assigned to, if any, as the node
-		-- shownFor sees the panel: a control without a node of its own is that node's.
+		-- shownFor sees the panel. The node of a control is the one it names, which is the node of its panel for the
+		-- parameter that the Edit Panel window assigns there and so the node that the panel is shown for here; a
+		-- control without a node of its own is one of the device's, as it was before panels had views.
 		local function resolved(device, panel, shownFor, list)
 			local nodes = {}
 			for _, node in ipairs(device.nodes or {}) do
 				nodes[node.path] = node
 			end
+			local own = panel.node or ""
 			for _, control in ipairs(list) do
-				local node = control.parameter and nodes[control.node or shownFor] or {}
+				local path = control.node or ""
+				if control.node ~= nil and control.node == own then
+					path = shownFor
+				end
+				local node = control.parameter and nodes[path] or {}
 				node = nodes[node.sameAs] or node
 				for _, parameter in ipairs(node.parameters or {}) do
 					if parameter.name == control.parameter then
@@ -199,6 +207,12 @@
 				end
 			end
 			return nil
+		end
+
+		-- The node that a panel belongs to, "" for the device itself.
+		local function ownNodeOf(document, panelName)
+			local panel = panelByName(deviceOf(document), panelName)
+			return panel ~= nil and (panel.node or "") or ""
 		end
 
 		-- The values that the engine has, as one node's view of the panels has them, by panel and control: those of
@@ -295,7 +309,18 @@
 		-- removed.
 		local function setSnapshot(document, folder, name)
 			snapshot, snapshotFolder = name, folder
-			snapshotValues = name ~= "" and viewValues(document, nodePath) or {}
+			-- The values that the controls got with it, in the view of each node that the window shows: a panel of
+			-- identical nodes has one view per node, and each of them recalls its own (MIDI Devices p. 19).
+			snapshotValues = {}
+			if name ~= "" then
+				views = {}
+				for _, object in ipairs(objects) do
+					local node = object.node or ""
+					if snapshotValues[node] == nil then
+						snapshotValues[node] = viewValues(document, node)
+					end
+				end
+			end
 			local remove = document:GetElementById("remove-snapshot")
 			if name ~= "" then
 				remove:RemoveAttribute("disabled")
@@ -672,9 +697,12 @@
 				return
 			end
 			views = {}
-			local value = valuesOf(document, moved.panel, moved.node)[moved.control]
-			-- Recalling a snapshot sends the event too, with the values that it gave the controls.
-			if snapshot ~= "" and value ~= (snapshotValues[moved.panel] or {})[moved.control] then
+			-- The node whose view changed, which an event of the panel's own node's view doesn't name.
+			local node = moved.node or ownNodeOf(document, moved.panel)
+			local value = valuesOf(document, moved.panel, node)[moved.control]
+			-- Recalling a snapshot sends the event too, with the values that it gave the controls in that node's
+			-- view.
+			if snapshot ~= "" and value ~= ((snapshotValues[node] or {})[moved.panel] or {})[moved.control] then
 				forgetSnapshot(document)
 			end
 			for i, object in ipairs(objects) do
