@@ -260,7 +260,7 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 	// side-chain input after their main input.
 	for (const char* id :
 		{"builtin:autoPan", "builtin:chorus", "builtin:compressor", "builtin:delay", "builtin:flanger", "builtin:gate",
-			"builtin:phaser", "builtin:studioChorus", "builtin:tremolo", "builtin:vibrato"})
+			"builtin:phaser", "builtin:tremolo", "builtin:twoStageChorus", "builtin:vibrato"})
 	{
 		const std::unique_ptr<Plugin> plugin = factory.create(id, host);
 		REQUIRE(plugin);

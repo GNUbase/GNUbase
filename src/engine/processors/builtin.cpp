@@ -496,12 +496,6 @@ namespace gnubase::engine::processors
 					 {number(Sine::Frequency, "Frequency", 1.0, 20000.0, 440.0, "Hz"),
 						 number(Sine::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Sine>()},
-				{{"studioChorus", "Studio chorus",
-					 "A two-stage chorus: two independent, cascaded chorus stages that double the signal with "
-					 "detuned copies, swept by a sine or triangle in Hz or synced to the tempo. Its side-chain "
-					 "input drives the sweep by the envelope of its signal above the threshold.",
-					 false, modulation::studioChorusParameters(), 1},
-					make<modulation::StudioChorusEffect>()},
 				{{"testSynth", "Test synth",
 					 "A simple polyphonic sine synth with 16 voices, linear attack and release, for tests.", true,
 					 {number(TestSynth::Level, "Level", 0.0, 1.0, 0.25),
@@ -514,6 +508,12 @@ namespace gnubase::engine::processors
 					 "above the threshold.",
 					 false, modulation::tremoloParameters(), 1},
 					make<modulation::TremoloEffect>()},
+				{{"twoStageChorus", "Two-stage chorus",
+					 "A two-stage chorus: two independent, cascaded chorus stages that double the signal with "
+					 "detuned copies, swept by a sine or triangle in Hz or synced to the tempo. Its side-chain "
+					 "input drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::twoStageChorusParameters(), 1},
+					make<modulation::TwoStageChorusEffect>()},
 				{{"vibrato", "Vibrato",
 					 "Pitch modulation by a modulated delay, with a sine wave in Hz or synced to the tempo and "
 					 "stereo spatial spread. Its side-chain input drives the modulation by the envelope of its "

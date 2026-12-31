@@ -19,7 +19,7 @@ namespace gnubase::engine
 
 // GNUbase's built-in processors: they run inside the engine, unlike third-party plugins. The mixing effects (EQ,
 // gate, compressor, limiter, delay, reverb, dither, drum chain, voice chain; effects.h), the modulation effects
-// (chorus, studio chorus, flanger, phaser, tremolo, chopper, vibrato, auto pan; modulation.h), and test processors
+// (chorus, two-stage chorus, flanger, phaser, tremolo, chopper, vibrato, auto pan; modulation.h), and test processors
 // (generators, gain and pan, a simple synth), so MIDI-to-audio paths can be tested before plugin hosting.
 // builtinplugin.h offers them all through the plugin API.
 namespace gnubase::engine::processors

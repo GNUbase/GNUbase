@@ -2,9 +2,11 @@
 #include "engine/processors/modulation.h"
 
 #include "engine/dsp/delay.h"
+#include "engine/time/tempomap.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -26,22 +28,66 @@ namespace gnubase::engine::processors::modulation
 
 		float DelayLine::read(double delay) const noexcept
 		{
-			const double whole = std::floor(delay);
-			const auto fraction = static_cast<float>(delay - whole);
-			const auto back = static_cast<size_t>(whole);
 			const size_t length = buffer.size();
-			const size_t at = write >= back ? write - back : write + length - back;
-			const float newer = buffer[at];
+			if (length < 4)
+				return 0.0f;
+			const double clamped = std::clamp(delay, 2.0, static_cast<double>(length - 2));
+			const double whole = std::floor(clamped);
+			const auto fraction = static_cast<float>(clamped - whole);
+			const auto back = static_cast<size_t>(whole);
+			const auto at = [this, length](size_t samples) -> double
+			{
+				const size_t offset = samples % length;
+				return buffer[write >= offset ? write - offset : write + length - offset];
+			};
+			const double y0 = at(back);
 			if (fraction == 0.0f)
-				return newer;
-			const float older = buffer[at == 0 ? length - 1 : at - 1];
-			return newer + ((older - newer) * fraction);
+				return static_cast<float>(y0);
+			const double ym1 = at(back - 1);
+			const double y1 = at(back + 1);
+			const double y2 = at(back + 2);
+			const double t = fraction;
+			const double a = (-0.5 * ym1) + (1.5 * y0) - (1.5 * y1) + (0.5 * y2);
+			const double b = ym1 - (2.5 * y0) + (2.0 * y1) - (0.5 * y2);
+			const double c = (-0.5 * ym1) + (0.5 * y1);
+			return static_cast<float>(((a * t + b) * t + c) * t + y0);
 		}
 
 		void DelayLine::push(float sample) noexcept
 		{
 			buffer[write] = sample;
 			write = write + 1 == buffer.size() ? 0 : write + 1;
+		}
+
+		void JumpSmoother::prepare(double rate) noexcept
+		{
+			coefficient = dsp::smoothingCoefficient(dsp::g_smoothingSeconds, rate);
+		}
+
+		void JumpSmoother::reset() noexcept
+		{
+			offset = 0.0;
+			last = 0.0;
+			started = false;
+		}
+
+		double JumpSmoother::next(double target, bool jump) noexcept
+		{
+			if (!started)
+			{
+				started = true;
+				last = target;
+				offset = 0.0;
+				return target;
+			}
+			if (jump)
+				offset = last - target;
+			const double value = target + offset;
+			offset *= coefficient;
+			if (std::abs(offset) < 1e-12)
+				offset = 0.0;
+			last = value;
+			return value;
 		}
 
 		void Lfo::prepare(double rate) noexcept
@@ -52,6 +98,10 @@ namespace gnubase::engine::processors::modulation
 		void Lfo::reset() noexcept
 		{
 			cycles = 0.0;
+			lastPosition = 0;
+			hadPosition = false;
+			started = false;
+			jumped = false;
 		}
 
 		void Lfo::setRate(double hz, bool useSync, int noteValue) noexcept
@@ -66,33 +116,115 @@ namespace gnubase::engine::processors::modulation
 			factor = std::max(factorValue, 1);
 		}
 
-		void Lfo::setTransport(int64_t positionFrames, bool isPlaying, double bpm) noexcept
+		void Lfo::setTransport(const graph::TransportBlock& transport) noexcept
 		{
-			position = positionFrames;
-			playing = isPlaying;
-			tempo = bpm > 0.0 ? bpm : 120.0;
+			position = transport.position;
+			playing = transport.playing;
+			tempo = transport.tempo > 0.0 ? transport.tempo : 120.0;
+			segments = transport.segments;
+			segmentCount = transport.segmentCount;
+			tempoMap = transport.tempoMap;
 		}
 
-		double Lfo::periodFrames() const noexcept
+		namespace
+		{
+			double noteQuarters(int noteValue, int factorValue) noexcept
+			{
+				const auto& values = dsp::Delay::noteValues();
+				const int index = std::clamp(noteValue, 0, static_cast<int>(values.size()) - 1);
+				return values[static_cast<size_t>(index)].quarters * static_cast<double>(std::max(factorValue, 1));
+			}
+
+			double quartersAt(
+				const gnubase::time::TempoMap* tempoMap, int64_t pos, double sampleRate, double tempo) noexcept
+			{
+				if (tempoMap != nullptr)
+					return static_cast<double>(tempoMap->toTicks(pos, sampleRate)) /
+						static_cast<double>(gnubase::time::g_ticksPerQuarter);
+				return static_cast<double>(pos) / sampleRate * tempo / 60.0;
+			}
+		}
+
+		double Lfo::periodSeconds() const noexcept
 		{
 			if (sync)
 			{
-				const auto& values = dsp::Delay::noteValues();
-				const int index = std::clamp(note, 0, static_cast<int>(values.size()) - 1);
-				const double period = values[static_cast<size_t>(index)].quarters * 60.0 / tempo * sampleRate;
-				return std::max(period * static_cast<double>(std::max(factor, 1)), 1.0);
+				double bpm = tempo;
+				if (tempoMap != nullptr && hadPosition)
+					bpm = tempoMap->bpmAt(tempoMap->toTicks(lastPosition, sampleRate));
+				return noteQuarters(note, factor) * 60.0 / std::max(bpm, 1e-6);
 			}
-			return std::max(sampleRate / std::max(rateHz, 1e-6), 1.0);
+			return 1.0 / std::max(rateHz, 1e-6);
+		}
+
+		double Lfo::squareEdge() const noexcept
+		{
+			return std::clamp(0.002 / std::max(periodSeconds(), 1e-6), 0.0, 0.25);
 		}
 
 		double Lfo::next(uint32_t offset) noexcept
 		{
-			const double period = periodFrames();
-			if (sync && playing)
-				return static_cast<double>(position + static_cast<int64_t>(offset)) / period;
-			const double current = cycles;
-			cycles += 1.0 / period;
-			return current;
+			jumped = false;
+			if (!playing)
+			{
+				hadPosition = false;
+				double period = sampleRate;
+				if (sync)
+					period = noteQuarters(note, factor) * 60.0 / std::max(tempo, 1e-6) * sampleRate;
+				else
+					period = sampleRate / std::max(rateHz, 1e-6);
+				period = std::max(period, 1.0);
+				const double current = cycles;
+				cycles += 1.0 / period;
+				started = true;
+				return current;
+			}
+			int64_t pos = position + static_cast<int64_t>(offset);
+			for (size_t s = 0; s < segmentCount; ++s)
+			{
+				const graph::TransportSegment& segment = segments[s];
+				if (offset < segment.offset + segment.frames)
+				{
+					pos = segment.position + static_cast<int64_t>(offset) - static_cast<int64_t>(segment.offset);
+					break;
+				}
+			}
+			const bool discontinuity = hadPosition && pos != lastPosition + 1;
+			double value = 0.0;
+			if (sync)
+			{
+				if ((!hadPosition && started) || discontinuity)
+					jumped = true;
+				value = quartersAt(tempoMap, pos, sampleRate, tempo) / noteQuarters(note, factor);
+				cycles = value;
+			}
+			else
+			{
+				if (!hadPosition || discontinuity)
+				{
+					if (started)
+						jumped = true;
+					cycles = static_cast<double>(pos) / sampleRate * rateHz;
+				}
+				value = cycles;
+				cycles += rateHz / sampleRate;
+			}
+			lastPosition = pos;
+			hadPosition = true;
+			started = true;
+			return value;
+		}
+
+		uint32_t tailFrames(double feedback, double longestFrames) noexcept
+		{
+			constexpr auto endless = std::numeric_limits<uint32_t>::max();
+			const double magnitude = std::abs(feedback);
+			if (magnitude >= 1.0)
+				return endless;
+			double repeats = 1.0;
+			if (magnitude > 0.0)
+				repeats += std::ceil(std::log(std::pow(10.0, -90.0 / 20.0)) / std::log(magnitude));
+			return static_cast<uint32_t>(std::clamp(repeats * longestFrames, 1.0, static_cast<double>(endless - 1)));
 		}
 
 		namespace
@@ -107,7 +239,7 @@ namespace gnubase::engine::processors::modulation
 			}
 		}
 
-		double lfoValue(int waveform, double cycles, double offset, uint64_t seed) noexcept
+		double lfoValue(int waveform, double cycles, double offset, uint64_t seed, double edge) noexcept
 		{
 			const double total = cycles + offset;
 			const double p = total - std::floor(total);
@@ -122,17 +254,32 @@ namespace gnubase::engine::processors::modulation
 				return 1.0 - (4.0 * std::abs(x - 0.5));
 			}
 			case Waveform::Square:
-				return p < 0.5 ? 1.0 : -1.0;
+			{
+				if (edge <= 0.0)
+					return p < 0.5 ? 1.0 : -1.0;
+				const double width = std::min(edge, 0.5);
+				const double half = 0.5 * width;
+				if (p < half)
+					return -1.0 + (2.0 * ((p + half) / width));
+				if (p < 0.5 - half)
+					return 1.0;
+				if (p < 0.5 + half)
+					return 1.0 - (2.0 * ((p - (0.5 - half)) / width));
+				if (p < 1.0 - half)
+					return -1.0;
+				return -1.0 + (2.0 * ((p - (1.0 - half)) / width));
+			}
 			case Waveform::RandomOneShot:
 			case Waveform::RandomContinuous:
 			{
-				const int64_t which =
-					waveform == static_cast<int>(Waveform::RandomOneShot) ? static_cast<int64_t>(0) : cycle;
+				const bool oneShot = waveform == static_cast<int>(Waveform::RandomOneShot);
+				const int64_t which = oneShot ? static_cast<int64_t>(0) : cycle;
 				const double x = p * 8.0;
 				const auto segment = static_cast<int64_t>(std::floor(x));
 				const double fraction = x - static_cast<double>(segment);
+				const int64_t nextSegment = oneShot && segment == 7 ? 0 : segment + 1;
 				const double a = randomBipolar(seed, (which * 8) + segment);
-				const double b = randomBipolar(seed, (which * 8) + segment + 1);
+				const double b = randomBipolar(seed, (which * 8) + nextSegment);
 				return a + ((b - a) * fraction);
 			}
 			}
@@ -143,13 +290,15 @@ namespace gnubase::engine::processors::modulation
 		{
 			attack = dsp::smoothingCoefficient(0.001, sampleRate);
 			release = dsp::smoothingCoefficient(0.05, sampleRate);
-			fall = 1.0 - dsp::smoothingCoefficient(0.005, sampleRate);
-			rise = 1.0 - dsp::smoothingCoefficient(0.1, sampleRate);
+			rise = 1.0 - dsp::smoothingCoefficient(0.005, sampleRate);
+			fall = 1.0 - dsp::smoothingCoefficient(0.1, sampleRate);
+			smooth = 1.0 - dsp::smoothingCoefficient(0.015, sampleRate);
 		}
 
 		void SideChain::reset() noexcept
 		{
 			envelope.fill(0.0);
+			smoothed.fill(0.0);
 			blend.fill(0.0);
 		}
 
@@ -161,29 +310,52 @@ namespace gnubase::engine::processors::modulation
 		double SideChain::next(const float* const* sideChain, int sideChainChannels, int channel, bool routed,
 			uint32_t frame, double& level) noexcept
 		{
-			level = 0.0;
-			if (!routed || sideChain == nullptr || sideChainChannels <= 0)
-				return 0.0;
 			const size_t index = channel >= 0 && static_cast<size_t>(channel) < envelope.size()
 				? static_cast<size_t>(channel)
 				: envelope.size() - 1;
-			const int source = std::min(std::max(channel, 0), sideChainChannels - 1);
-			const double peak = std::abs(sideChain[source][frame]);
+			double peak = 0.0;
+			if (routed && sideChain != nullptr && sideChainChannels > 0)
+			{
+				const int source = std::min(std::max(channel, 0), sideChainChannels - 1);
+				peak = std::abs(sideChain[source][frame]);
+			}
 			double& env = envelope[index];
 			const double coefficient = peak > env ? attack : release;
 			env = peak + ((env - peak) * coefficient);
 			const bool active = env > threshold;
 			double& mix = blend[index];
-			mix += ((active ? 1.0 : 0.0) - mix) * (active ? fall : rise);
-			level = std::clamp(env, 0.0, 1.0);
+			mix += ((active ? 1.0 : 0.0) - mix) * (active ? rise : fall);
+			double& smoothLevel = smoothed[index];
+			smoothLevel += (env - smoothLevel) * smooth;
+			level = std::clamp(smoothLevel, 0.0, 1.0);
 			return mix;
 		}
 
-		void WetFilter::update(double sampleRate, double lowHz, double highHz)
+		void WetFilter::prepare(double rate) noexcept
+		{
+			sampleRate = rate;
+			lowOctaves.setTime(dsp::g_smoothingSeconds, rate);
+			highOctaves.setTime(dsp::g_smoothingSeconds, rate);
+			frame = 0;
+			for (dsp::BiquadState& state : lowState)
+				state = {};
+			for (dsp::BiquadState& state : highState)
+				state = {};
+		}
+
+		void WetFilter::setFrequencies(double lowHz, double highHz, bool glide) noexcept
 		{
 			const double nyquist = 0.45 * sampleRate;
-			lowCut = dsp::Biquad::highPass1(sampleRate, std::clamp(lowHz, 20.0, nyquist));
-			highCut = dsp::Biquad::lowPass1(sampleRate, std::clamp(highHz, 20.0, nyquist));
+			const double low = std::clamp(lowHz, 20.0, nyquist);
+			const double high = std::clamp(highHz, 20.0, nyquist);
+			lowOctaves.set(std::log2(low), glide);
+			highOctaves.set(std::log2(high), glide);
+			if (!glide)
+			{
+				lowOctaves.finish();
+				highOctaves.finish();
+				design();
+			}
 		}
 
 		void WetFilter::reset() noexcept
@@ -192,6 +364,31 @@ namespace gnubase::engine::processors::modulation
 				state = {};
 			for (dsp::BiquadState& state : highState)
 				state = {};
+			frame = 0;
+			lowOctaves.finish();
+			highOctaves.finish();
+			design();
+		}
+
+		void WetFilter::design() noexcept
+		{
+			const double nyquist = 0.45 * sampleRate;
+			const double low = std::clamp(std::exp2(lowOctaves.value()), 20.0, nyquist);
+			const double high = std::clamp(std::exp2(highOctaves.value()), 20.0, nyquist);
+			lowCut = dsp::Biquad::highPass1(sampleRate, low);
+			highCut = dsp::Biquad::lowPass1(sampleRate, high);
+		}
+
+		void WetFilter::advance() noexcept
+		{
+			if (!lowOctaves.settled() || !highOctaves.settled())
+			{
+				lowOctaves.next();
+				highOctaves.next();
+				if ((lowOctaves.settled() && highOctaves.settled()) || frame % 16 == 0)
+					design();
+			}
+			++frame;
 		}
 
 		double WetFilter::process(int channel, double x) noexcept
@@ -223,10 +420,14 @@ namespace gnubase::engine::processors::modulation
 		for (detail::Lfo& lfo : m_lfo)
 			lfo.prepare(sampleRate);
 		m_sideChain.prepare(sampleRate);
+		m_filter.prepare(sampleRate);
 		m_delaySm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_widthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_spatialSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (std::array<detail::JumpSmoother, 2>& stage : m_jump)
+			for (detail::JumpSmoother& smoother : stage)
+				smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -240,6 +441,10 @@ namespace gnubase::engine::processors::modulation
 				line.clear();
 		for (detail::Lfo& lfo : m_lfo)
 			lfo.reset();
+		for (std::array<detail::JumpSmoother, 2>& stage : m_jump)
+			for (detail::JumpSmoother& smoother : stage)
+				smoother.reset();
+		m_jumpPending = false;
 		m_sideChain.reset();
 		m_filter.reset();
 		m_delaySm.finish();
@@ -270,12 +475,15 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Waveform:
 			m_waveform = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			m_jumpPending = true;
 			break;
 		case LoFilter:
 			m_loHz = dsp::clampParameter(value, 20.0, 20000.0);
@@ -295,7 +503,7 @@ namespace gnubase::engine::processors::modulation
 	template <int Stages> void ChorusCore<Stages>::setTransport(const graph::TransportBlock& transport) noexcept
 	{
 		for (detail::Lfo& lfo : m_lfo)
-			lfo.setTransport(transport.position, transport.playing, transport.tempo);
+			lfo.setTransport(transport);
 	}
 
 	template <int Stages> void ChorusCore<Stages>::update() noexcept
@@ -303,8 +511,8 @@ namespace gnubase::engine::processors::modulation
 		for (detail::Lfo& lfo : m_lfo)
 			lfo.setRate(m_rateHz, m_sync, m_note);
 		m_sideChain.setThreshold(m_thresholdDb);
-		m_filter.update(m_sampleRate, m_loHz, m_hiHz);
 		const bool glide = !m_fresh;
+		m_filter.setFrequencies(m_loHz, m_hiHz, glide);
 		m_delaySm.set(m_delayMs, glide);
 		m_widthSm.set(m_width, glide);
 		m_spatialSm.set(m_spatial, glide);
@@ -322,11 +530,19 @@ namespace gnubase::engine::processors::modulation
 		const int count = std::min(channels, 2);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
+		const double maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			std::array<double, static_cast<size_t>(Stages)> cycles{};
+			bool lfoJump = false;
 			for (size_t stage = 0; stage < cycles.size(); ++stage)
+			{
 				cycles[stage] = m_lfo[stage].next(i);
+				lfoJump = lfoJump || m_lfo[stage].jumped;
+			}
+			const bool jump = lfoJump || m_jumpPending;
+			m_jumpPending = false;
+			m_filter.advance();
 			const double delayMs = m_delaySm.next();
 			const double width = m_widthSm.next();
 			const double spatial = m_spatialSm.next();
@@ -335,11 +551,9 @@ namespace gnubase::engine::processors::modulation
 			for (int c = 0; c < count; ++c)
 			{
 				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
+				const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
 				const double spatialOffset = c == 1 ? spatial * 0.25 : 0.0;
 				double signal = audio[c][i];
-				double wet = 0.0;
 				for (size_t stage = 0; stage < static_cast<size_t>(Stages); ++stage)
 				{
 					const double lfo = detail::lfoValue(
@@ -349,18 +563,18 @@ namespace gnubase::engine::processors::modulation
 						u = (u * (1.0 - blend)) + (sideLevel * blend);
 					const double mod = (2.0 * u) - 1.0;
 					const double swing = delayMs * 0.5 * width;
-					const double frames = std::clamp(
-						(delayMs + (swing * mod)) * 0.001 * m_sampleRate, 1.0, static_cast<double>(m_length - 2));
+					const double raw = std::clamp((delayMs + (swing * mod)) * 0.001 * m_sampleRate, 1.0, maxFrames);
+					const double frames =
+						std::clamp(m_jump[stage][static_cast<size_t>(c)].next(raw, jump), 1.0, maxFrames);
 					detail::DelayLine& line = m_lines[stage][static_cast<size_t>(c)];
 					const double delayed = line.read(frames);
 					line.push(static_cast<float>(signal));
-					if constexpr (Stages == 1)
+					if (stage + 1 == static_cast<size_t>(Stages))
 						signal = delayed;
 					else
 						signal = 0.5 * (signal + delayed);
 				}
-				wet = signal;
-				const double filtered = m_filter.process(c, wet);
+				const double filtered = m_filter.process(c, signal);
 				audio[c][i] = static_cast<float>((dry * audio[c][i]) + (mix * filtered));
 			}
 		}
@@ -382,6 +596,7 @@ namespace gnubase::engine::processors::modulation
 			line.allocate(m_length);
 		m_lfo.prepare(sampleRate);
 		m_sideChain.prepare(sampleRate);
+		m_filter.prepare(sampleRate);
 		m_delaySm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_feedbackSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_manualSm.setTime(dsp::g_smoothingSeconds, sampleRate);
@@ -389,6 +604,8 @@ namespace gnubase::engine::processors::modulation
 		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_loSweepSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_hiSweepSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -399,6 +616,9 @@ namespace gnubase::engine::processors::modulation
 			return;
 		for (detail::DelayLine& line : m_lines)
 			line.clear();
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_lfo.reset();
 		m_sideChain.reset();
 		m_filter.reset();
@@ -424,15 +644,18 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Mode:
 			m_mode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			m_jumpPending = true;
 			break;
 		case Rate:
 			m_rateHz = dsp::clampParameter(value, 0.01, 20.0);
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Manual:
 			m_manual = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -451,6 +674,7 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Waveform:
 			m_waveform = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			m_jumpPending = true;
 			break;
 		case LoFilter:
 			m_loHz = dsp::clampParameter(value, 20.0, 20000.0);
@@ -469,15 +693,15 @@ namespace gnubase::engine::processors::modulation
 
 	void Flanger::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void Flanger::update() noexcept
 	{
 		m_lfo.setRate(m_rateHz, m_sync, m_note);
 		m_sideChain.setThreshold(m_thresholdDb);
-		m_filter.update(m_sampleRate, m_loHz, m_hiHz);
 		const bool glide = !m_fresh;
+		m_filter.setFrequencies(m_loHz, m_hiHz, glide);
 		const double feedback = std::clamp(m_feedback, -0.95, 0.95);
 		m_delaySm.set(m_delayMs, glide);
 		m_feedbackSm.set(feedback, glide);
@@ -486,7 +710,10 @@ namespace gnubase::engine::processors::modulation
 		m_mixSm.set(m_mix, glide);
 		m_loSweepSm.set(1000.0 / (2.0 * m_loRange), glide);
 		m_hiSweepSm.set(1000.0 / (2.0 * m_hiRange), glide);
-		m_tail.store(static_cast<uint32_t>(std::min<size_t>(m_length, 0xFFFFFFFFu)), std::memory_order_relaxed);
+		const double longestMs = m_delayMs + (1000.0 / (2.0 * std::max(m_loRange, 1.0)));
+		const double longest =
+			std::clamp(std::round(longestMs * 0.001 * m_sampleRate), 1.0, std::max(1.0, static_cast<double>(m_length)));
+		m_tail.store(detail::tailFrames(feedback, longest), std::memory_order_relaxed);
 	}
 
 	void Flanger::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/,
@@ -497,9 +724,13 @@ namespace gnubase::engine::processors::modulation
 		const int count = std::min(channels, 2);
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
+		const double maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
+			m_filter.advance();
 			const double delayMs = m_delaySm.next();
 			const double feedback = m_feedbackSm.next();
 			const double manual = m_manualSm.next();
@@ -508,23 +739,23 @@ namespace gnubase::engine::processors::modulation
 			const double loSweep = m_loSweepSm.next();
 			const double hiSweep = m_hiSweepSm.next();
 			const double dry = 1.0 - mix;
+			const double effectGain = std::sqrt(std::max(0.0, 1.0 - (feedback * feedback)));
 			for (int c = 0; c < count; ++c)
 			{
 				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
+				const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
 				double mod = m_mode == 1 ? ((2.0 * manual) - 1.0)
 										 : detail::lfoValue(m_waveform, cycles, c == 1 ? spatial * 0.25 : 0.0, 1);
 				if (blend > 0.0)
 					mod = (mod * (1.0 - blend)) + (((2.0 * sideLevel) - 1.0) * blend);
 				const double sweep = loSweep + ((hiSweep - loSweep) * (0.5 + (0.5 * mod)));
-				const double frames =
-					std::clamp((delayMs + sweep) * 0.001 * m_sampleRate, 1.0, static_cast<double>(m_length - 2));
+				const double raw = std::clamp((delayMs + sweep) * 0.001 * m_sampleRate, 1.0, maxFrames);
+				const double frames = std::clamp(m_jump[static_cast<size_t>(c)].next(raw, jump), 1.0, maxFrames);
 				const float x = audio[c][i];
 				detail::DelayLine& line = m_lines[static_cast<size_t>(c)];
 				const double delayed = line.read(frames);
 				line.push(dsp::flushDenormal(static_cast<float>(x + (feedback * delayed))));
-				const double wet = m_filter.process(c, delayed);
+				const double wet = m_filter.process(c, delayed) * effectGain;
 				audio[c][i] = static_cast<float>((dry * x) + (mix * wet));
 			}
 		}
@@ -540,11 +771,14 @@ namespace gnubase::engine::processors::modulation
 		m_sampleRate = sampleRate;
 		m_lfo.prepare(sampleRate);
 		m_sideChain.prepare(sampleRate);
+		m_filter.prepare(sampleRate);
 		m_feedbackSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_widthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_manualSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_spatialSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -557,6 +791,9 @@ namespace gnubase::engine::processors::modulation
 		for (auto& channel : m_state)
 			channel.fill(0.0);
 		m_feedbackState.fill(0.0);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_feedbackSm.finish();
 		m_widthSm.finish();
 		m_manualSm.finish();
@@ -577,15 +814,18 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Mode:
 			m_mode = static_cast<int>(dsp::clampParameter(value, 0.0, 1.0, true));
+			m_jumpPending = true;
 			break;
 		case Rate:
 			m_rateHz = dsp::clampParameter(value, 0.01, 20.0);
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Manual:
 			m_manual = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -613,20 +853,24 @@ namespace gnubase::engine::processors::modulation
 
 	void Phaser::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void Phaser::update() noexcept
 	{
 		m_lfo.setRate(m_rateHz, m_sync, m_note);
 		m_sideChain.setThreshold(m_thresholdDb);
-		m_filter.update(m_sampleRate, m_loHz, m_hiHz);
 		const bool glide = !m_fresh;
-		m_feedbackSm.set(std::clamp(m_feedback, -0.95, 0.95), glide);
+		m_filter.setFrequencies(m_loHz, m_hiHz, glide);
+		const double feedback = std::clamp(m_feedback, -0.95, 0.95);
+		m_feedbackSm.set(feedback, glide);
 		m_widthSm.set(m_width, glide);
 		m_manualSm.set(m_manual, glide);
 		m_spatialSm.set(m_spatial, glide);
 		m_mixSm.set(m_mix, glide);
+		const double minHz = std::clamp(1000.0 * std::pow(2.0, -2.5 * m_width), 20.0, 0.45 * m_sampleRate);
+		const double stageDelay = 1.0 / std::max(std::tan(dsp::g_pi * minHz / m_sampleRate), 1e-6);
+		m_tail.store(detail::tailFrames(feedback, stageDelay * detail::g_apStages), std::memory_order_relaxed);
 	}
 
 	void Phaser::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/,
@@ -640,21 +884,25 @@ namespace gnubase::engine::processors::modulation
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
+			m_filter.advance();
 			const double feedback = m_feedbackSm.next();
 			const double width = m_widthSm.next();
 			const double manual = m_manualSm.next();
 			const double spatial = m_spatialSm.next();
 			const double mix = m_mixSm.next();
 			const double dry = 1.0 - mix;
+			const double effectGain = std::sqrt(std::max(0.0, 1.0 - (feedback * feedback)));
 			for (int c = 0; c < count; ++c)
 			{
 				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
+				const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
 				double mod = m_mode == 1 ? ((2.0 * manual) - 1.0)
 										 : detail::lfoValue(0, cycles, c == 1 ? spatial * 0.25 : 0.0, 1);
 				if (blend > 0.0)
 					mod = (mod * (1.0 - blend)) + (((2.0 * sideLevel) - 1.0) * blend);
+				mod = m_jump[static_cast<size_t>(c)].next(mod, jump);
 				const double frequency =
 					std::clamp(1000.0 * std::pow(2.0, width * 2.5 * mod), 20.0, std::min(20000.0, 0.45 * m_sampleRate));
 				const double k = std::tan(dsp::g_pi * frequency / m_sampleRate);
@@ -668,7 +916,7 @@ namespace gnubase::engine::processors::modulation
 					signal = y;
 				}
 				m_feedbackState[static_cast<size_t>(c)] = dsp::flushDenormal(signal);
-				const double wet = m_filter.process(c, signal);
+				const double wet = m_filter.process(c, signal) * effectGain;
 				audio[c][i] = static_cast<float>((dry * x) + (mix * wet));
 			}
 		}
@@ -687,6 +935,8 @@ namespace gnubase::engine::processors::modulation
 		m_depthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_spatialSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_outputSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -695,6 +945,9 @@ namespace gnubase::engine::processors::modulation
 	{
 		m_lfo.reset();
 		m_sideChain.reset();
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_depthSm.finish();
 		m_spatialSm.finish();
 		m_outputSm.finish();
@@ -710,9 +963,11 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Depth:
 			m_depth = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -734,7 +989,7 @@ namespace gnubase::engine::processors::modulation
 
 	void Tremolo::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void Tremolo::update() noexcept
@@ -758,19 +1013,21 @@ namespace gnubase::engine::processors::modulation
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
 			const double depth = m_depthSm.next();
 			const double spatial = m_spatialSm.next();
 			const double output = m_outputSm.next();
 			for (int c = 0; c < count; ++c)
 			{
 				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
+				const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
 				double u = 0.5 + (0.5 * detail::lfoValue(0, cycles, c == 1 ? spatial * 0.5 : 0.0, 1));
 				if (blend > 0.0)
 					u = (u * (1.0 - blend)) + (sideLevel * blend);
-				const double gain = 1.0 - (depth * (1.0 - u));
-				audio[c][i] = static_cast<float>(audio[c][i] * gain * output);
+				const double raw = (1.0 - (depth * (1.0 - u))) * output;
+				const double gain = m_jump[static_cast<size_t>(c)].next(raw, jump);
+				audio[c][i] = static_cast<float>(audio[c][i] * gain);
 			}
 		}
 	}
@@ -786,6 +1043,8 @@ namespace gnubase::engine::processors::modulation
 		m_lfo.prepare(sampleRate);
 		m_depthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_mixSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -793,6 +1052,9 @@ namespace gnubase::engine::processors::modulation
 	void Chopper::reset() noexcept
 	{
 		m_lfo.reset();
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_depthSm.finish();
 		m_mixSm.finish();
 		m_fresh = true;
@@ -804,21 +1066,25 @@ namespace gnubase::engine::processors::modulation
 		{
 		case Waveform:
 			m_waveform = static_cast<int>(dsp::clampParameter(value, 0.0, 2.0, true));
+			m_jumpPending = true;
 			break;
 		case Depth:
 			m_depth = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Speed:
 			m_speedHz = dsp::clampParameter(value, 0.01, 20.0);
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Mono:
 			m_mono = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Mix:
 			m_mix = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -831,7 +1097,7 @@ namespace gnubase::engine::processors::modulation
 
 	void Chopper::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void Chopper::update() noexcept
@@ -852,14 +1118,18 @@ namespace gnubase::engine::processors::modulation
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
+			const double edge = m_lfo.squareEdge();
 			const double depth = m_depthSm.next();
 			const double mix = m_mixSm.next();
 			const double dry = 1.0 - mix;
 			for (int c = 0; c < count; ++c)
 			{
 				const double offset = !m_mono && c == 1 ? 0.5 : 0.0;
-				const double u = 0.5 + (0.5 * detail::lfoValue(m_waveform, cycles, offset, 1));
-				const double gain = 1.0 - (depth * (1.0 - u));
+				const double u = 0.5 + (0.5 * detail::lfoValue(m_waveform, cycles, offset, 1, edge));
+				const double raw = 1.0 - (depth * (1.0 - u));
+				const double gain = m_jump[static_cast<size_t>(c)].next(raw, jump);
 				const float x = audio[c][i];
 				audio[c][i] = static_cast<float>((dry * x) + (mix * (x * gain)));
 			}
@@ -882,6 +1152,8 @@ namespace gnubase::engine::processors::modulation
 		m_sideChain.prepare(sampleRate);
 		m_depthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
 		m_spatialSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -894,6 +1166,9 @@ namespace gnubase::engine::processors::modulation
 			line.clear();
 		m_lfo.reset();
 		m_sideChain.reset();
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_depthSm.finish();
 		m_spatialSm.finish();
 		m_fresh = true;
@@ -911,9 +1186,11 @@ namespace gnubase::engine::processors::modulation
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Spatial:
 			m_spatial = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -929,7 +1206,7 @@ namespace gnubase::engine::processors::modulation
 
 	void Vibrato::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void Vibrato::update() noexcept
@@ -947,28 +1224,37 @@ namespace gnubase::engine::processors::modulation
 	{
 		if (m_length == 0 || audio == nullptr || channels <= 0)
 			return;
-		const int count = std::min(channels, 2);
+		const int count = std::min(channels, static_cast<int>(m_lines.size()));
 		const bool routed = sideChain != nullptr && sideChainChannels > 0;
 		m_fresh = m_fresh && begin == end;
+		const double maxFrames = static_cast<double>(m_length - 3);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
 			const double depth = m_depthSm.next();
 			const double spatial = m_spatialSm.next();
 			for (int c = 0; c < count; ++c)
 			{
-				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
-				double mod = detail::lfoValue(0, cycles, c == 1 ? spatial * 0.25 : 0.0, 1);
-				if (blend > 0.0)
-					mod = (mod * (1.0 - blend)) + (((2.0 * sideLevel) - 1.0) * blend);
-				const double delayMs = std::clamp(10.0 + (depth * 2.0 * mod), 0.5, 49.0);
-				const double frames =
-					std::clamp(delayMs * 0.001 * m_sampleRate, 1.0, static_cast<double>(m_length - 2));
 				const float x = audio[c][i];
 				detail::DelayLine& line = m_lines[static_cast<size_t>(c)];
-				audio[c][i] = line.read(frames);
+				if (c < 2)
+				{
+					double sideLevel = 0.0;
+					const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
+					double mod = detail::lfoValue(0, cycles, c == 1 ? spatial * 0.25 : 0.0, 1);
+					if (blend > 0.0)
+						mod = (mod * (1.0 - blend)) + (((2.0 * sideLevel) - 1.0) * blend);
+					const double delayMs = std::clamp(10.0 + (depth * 2.0 * mod), 0.5, 49.0);
+					const double raw = std::clamp(delayMs * 0.001 * m_sampleRate, 1.0, maxFrames);
+					const double frames = std::clamp(m_jump[static_cast<size_t>(c)].next(raw, jump), 1.0, maxFrames);
+					audio[c][i] = line.read(frames);
+				}
+				else
+				{
+					audio[c][i] = line.read(static_cast<double>(m_baseFrames));
+				}
 				line.push(x);
 			}
 		}
@@ -985,6 +1271,8 @@ namespace gnubase::engine::processors::modulation
 		m_lfo.prepare(sampleRate);
 		m_sideChain.prepare(sampleRate);
 		m_widthSm.setTime(dsp::g_smoothingSeconds, sampleRate);
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.prepare(sampleRate);
 		update();
 		reset();
 	}
@@ -993,6 +1281,9 @@ namespace gnubase::engine::processors::modulation
 	{
 		m_lfo.reset();
 		m_sideChain.reset();
+		for (detail::JumpSmoother& smoother : m_jump)
+			smoother.reset();
+		m_jumpPending = false;
 		m_widthSm.finish();
 		m_smoothed = 0.0;
 		m_smoothedInit = false;
@@ -1005,24 +1296,30 @@ namespace gnubase::engine::processors::modulation
 		{
 		case Waveform:
 			m_waveform = static_cast<int>(dsp::clampParameter(value, 0.0, 4.0, true));
+			m_jumpPending = true;
 			break;
 		case Phase:
 			m_phase = dsp::clampParameter(value, 0.0, 360.0) / 360.0;
+			m_jumpPending = true;
 			break;
 		case Factor:
 			m_factor = static_cast<int>(dsp::clampParameter(value, 1.0, 16.0, true));
+			m_jumpPending = true;
 			break;
 		case Rate:
 			m_rateHz = dsp::clampParameter(value, 0.01, 20.0);
 			break;
 		case Sync:
 			m_sync = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Note:
 			m_note = static_cast<int>(dsp::clampParameter(value, 0.0, 15.0, true));
+			m_jumpPending = true;
 			break;
 		case Link:
 			m_link = dsp::clampParameter(value, 0.0, 1.0, true) != 0.0;
+			m_jumpPending = true;
 			break;
 		case Width:
 			m_width = dsp::clampParameter(value, 0.0, 100.0) / 100.0;
@@ -1041,7 +1338,7 @@ namespace gnubase::engine::processors::modulation
 
 	void AutoPan::setTransport(const graph::TransportBlock& transport) noexcept
 	{
-		m_lfo.setTransport(transport.position, transport.playing, transport.tempo);
+		m_lfo.setTransport(transport);
 	}
 
 	void AutoPan::update() noexcept
@@ -1066,8 +1363,11 @@ namespace gnubase::engine::processors::modulation
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const double cycles = m_lfo.next(i);
+			const bool jump = m_lfo.jumped || m_jumpPending;
+			m_jumpPending = false;
+			const double edge = m_lfo.squareEdge();
 			const double width = m_widthSm.next();
-			double u = 0.5 + (0.5 * detail::lfoValue(m_waveform, cycles, m_phase, 1));
+			double u = 0.5 + (0.5 * detail::lfoValue(m_waveform, cycles, m_phase, 1, edge));
 			if (!m_smoothedInit)
 			{
 				m_smoothed = u;
@@ -1078,29 +1378,30 @@ namespace gnubase::engine::processors::modulation
 				m_smoothed += (u - m_smoothed) * m_smoothCoefficient;
 			}
 			u = m_smoothed;
-			double widthScale = 1.0;
+			std::array<double, 2> scales{1.0, 1.0};
 			for (int c = 0; c < count; ++c)
 			{
 				double sideLevel = 0.0;
-				const double blend =
-					routed ? m_sideChain.next(sideChain, sideChainChannels, c, true, i, sideLevel) : 0.0;
-				const double scale = blend > 0.0 ? (1.0 - blend) + (sideLevel * blend) : 1.0;
-				if (c == 0)
-					widthScale = scale;
-				if (m_link)
-				{
-					const double gain = 1.0 - (width * scale * (1.0 - u));
-					audio[c][i] = static_cast<float>(audio[c][i] * gain);
-				}
+				const double blend = m_sideChain.next(sideChain, sideChainChannels, c, routed, i, sideLevel);
+				scales[static_cast<size_t>(c)] = blend > 0.0 ? (1.0 - blend) + (sideLevel * blend) : 1.0;
 			}
-			if (!m_link && channels >= 2)
+			std::array<double, 2> gains{1.0, 1.0};
+			if (m_link)
 			{
-				const double channelWidth = width * widthScale;
+				for (int c = 0; c < count; ++c)
+					gains[static_cast<size_t>(c)] = 1.0 - (width * scales[static_cast<size_t>(c)] * (1.0 - u));
+			}
+			else if (channels >= 2 && count >= 2)
+			{
+				const double channelWidth = width * scales[0];
 				const double pan = std::clamp(((2.0 * u) - 1.0) * channelWidth, -1.0, 1.0);
-				const double left = pan > 0.0 ? 1.0 - pan : 1.0;
-				const double right = pan < 0.0 ? 1.0 + pan : 1.0;
-				audio[0][i] = static_cast<float>(audio[0][i] * left);
-				audio[1][i] = static_cast<float>(audio[1][i] * right);
+				gains[0] = pan > 0.0 ? 1.0 - pan : 1.0;
+				gains[1] = pan < 0.0 ? 1.0 + pan : 1.0;
+			}
+			for (int c = 0; c < count; ++c)
+			{
+				const double gain = m_jump[static_cast<size_t>(c)].next(gains[static_cast<size_t>(c)], jump);
+				audio[c][i] = static_cast<float>(audio[c][i] * gain);
 			}
 		}
 	}
@@ -1157,9 +1458,9 @@ namespace gnubase::engine::processors::modulation
 			number(E::Threshold, "Threshold", -80.0, 0.0, -40.0, "dB")};
 	}
 
-	std::vector<ParameterInfo> studioChorusParameters()
+	std::vector<ParameterInfo> twoStageChorusParameters()
 	{
-		using E = StudioChorus;
+		using E = TwoStageChorus;
 		return {number(E::Delay, "Delay", 1.0, 100.0, 15.0, "ms"), number(E::Width, "Width", 0.0, 100.0, 50.0, "%"),
 			number(E::Spatial, "Spatial", 0.0, 100.0, 50.0, "%"), number(E::Mix, "Mix", 0.0, 100.0, 50.0, "%"),
 			number(E::Rate, "Rate", 0.01, 20.0, 0.4, "Hz"), onOff(E::Sync, "Sync", false), noteParameter(E::Note),
@@ -1237,7 +1538,7 @@ namespace gnubase::engine::processors::modulation
 	const std::vector<ProgramInfo>* modulationPrograms(const std::string& id)
 	{
 		using Ch = Chorus;
-		using St = StudioChorus;
+		using St = TwoStageChorus;
 		using Fl = Flanger;
 		using Ph = Phaser;
 		using Tr = Tremolo;
@@ -1250,7 +1551,7 @@ namespace gnubase::engine::processors::modulation
 				{{Ch::Delay, 20.0}, {Ch::Width, 70.0}, {Ch::Spatial, 70.0}, {Ch::Mix, 50.0}, {Ch::Rate, 0.15}}},
 			{"Fast shimmer",
 				{{Ch::Delay, 5.0}, {Ch::Width, 40.0}, {Ch::Spatial, 80.0}, {Ch::Mix, 40.0}, {Ch::Rate, 2.0}}}};
-		static const std::vector<ProgramInfo> studioChorus = {
+		static const std::vector<ProgramInfo> twoStageChorus = {
 			{"Classic", {{St::Delay, 15.0}, {St::Width, 50.0}, {St::Spatial, 50.0}, {St::Mix, 50.0}, {St::Rate, 0.4}}},
 			{"Rich", {{St::Delay, 25.0}, {St::Width, 70.0}, {St::Spatial, 80.0}, {St::Mix, 60.0}, {St::Rate, 0.25}}}};
 		static const std::vector<ProgramInfo> flanger = {
@@ -1283,8 +1584,8 @@ namespace gnubase::engine::processors::modulation
 			{"Random one shot", {{Au::Waveform, 3.0}}}, {"Random continuous", {{Au::Waveform, 4.0}}}};
 		if (id == "chorus")
 			return &chorus;
-		if (id == "studioChorus")
-			return &studioChorus;
+		if (id == "twoStageChorus")
+			return &twoStageChorus;
 		if (id == "flanger")
 			return &flanger;
 		if (id == "phaser")

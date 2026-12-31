@@ -173,7 +173,6 @@ add_executable(gnubase-tests
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
 	livereload_ui_tests.cpp
-	modulationeffects_tests.cpp
 	lockrecord_tests.cpp
 	localization_tests.cpp
 	localizeddialogs_ui_tests.cpp
@@ -229,6 +228,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulation_ui_tests.cpp
+	modulationeffects_tests.cpp
 	modulators_tests.cpp
 	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
