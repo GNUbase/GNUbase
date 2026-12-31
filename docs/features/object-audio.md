@@ -34,9 +34,9 @@ The commands, in `src/engine/document/admstructure.cpp`:
 - **`adm.applySourceTrackName`** names each item in `objects` after its source track (p. 849); items without one keep
   their names.
 - **`adm.setGroups`** replaces the object groups with unique non-empty names. Items in a removed group lose it.
-- **`adm.setTrimDownmix`** changes the renderer's trim and downmix settings (pp. 845-846, 850): `automatic`,
-  `stereoMode`, `surround51Mode` and partial `downmixes` entries. An empty change is no edit; each edit is an undo
-  step and announces `adm.changed`.
+- **`adm.setTrimDownmix`** changes the renderer's trim and downmix settings (pp. 845-846, 850): `stereoMode`,
+  `surround51Mode` and partial `downmixes` entries, each with `automatic` and its trims and balances. An empty change
+  is no edit; each edit is an undo step and announces `adm.changed`.
 
 Removing a track leaves its item in the structure without a source track and announces `adm.changed`, as the other
 changes to the structure do. A saved structure is checked on load: items without a usable id, a second bed, unknown
@@ -76,24 +76,31 @@ one content, an audio object for the bed (type DirectSpeakers, with BS.2051's sp
 Objects), with their pack, channel, stream and track formats, all defined in the file. Each audio object's ID is `AO_`
 plus 0x1000 and its renderer input in hex, so the inputs follow the structure's object IDs. The `chna` chunk (BS.2088)
 ties each file channel to its track, format and pack. Files over 4 GB are RF64, as other exports. The renderer's trim
-and downmix settings go in a `rendererTrimDownmix` element of `audioFormatExtended` with `automatic`, `stereoMode` and
-`surround51Mode` attributes and a `downmix` child for each configuration with its `name`, `surroundTrim`,
-`heightTrim`, `overheadBalance` and `listenerBalance` attributes, in dB and from -1 to 1 with three decimals.
+and downmix settings go in an application-specific `audioFormatCustomSet` of an `audioFormatCustom` element next to
+`audioFormatExtended` inside `format` (ITU-R BS.2388-6, section 6.3), so `audioFormatExtended` holds only the standard's
+elements (BS.2076-3, table A1-60). The set has ID `AFC_1001`, the name `GNUbase renderer trim and downmix`, the type
+`CUSTOM_SET_TYPE_GNUBASE_RENDERER_TRIM_DOWNMIX` and version `1`, and holds a `rendererTrimDownmix` element with
+`stereoMode` and `surround51Mode` attributes and a `downmix` child for each configuration with its `name`, `automatic`,
+`surroundTrim`, `heightTrim`, `overheadBalance` and `listenerBalance` attributes, in dB and from -1 to 1 with three
+decimals. Other programs' renderers don't read this set.
 
 ## Renderer trim and downmix
 
 The project keeps the ADM renderer's static trim and downmix settings (`AdmTrimDownmix` in `document.h`, pp. 845-846,
-850), saved with the project in `gnubase.json` (`adm.trimDownmix`) and exported in its ADM files. `automatic` is on by
-default and uses the renderer's default trim and balance values; when it is off the five downmixes of the Trim and
-Balance Settings, `stereoDirect`, `surround51Stereo`, `surround512`, `surround514` and `surround71` (Stereo Direct,
-5.1/Stereo, 5.1.2, 5.1.4 and 7.1), each have `surroundTrim` and `heightTrim` from -12 to 0 dB, lowering the surround
-and height channels, and `overheadBalance` and `listenerBalance` from -1 to 1, the balance of the overhead and
-listener plane. The downmix control settings are `stereoMode`, the rendering mode for stereo downmixes from 5.1
-(`loro` or `ltrt`, by default `loro`), and `surround51Mode`, the rendering mode for downmixes to 5.1 (`direct` or
-`surround`, by default `direct`). `adm.setTrimDownmix` changes any of them, with partial entries for a downmix; the
-settings are an undo step, announce `adm.changed` and `adm.get` has them as `trimDownmix`. A saved value that isn't a
-number, out of range or not one of the modes is reset to its default with a warning, as the other repairs of the
-structure. `adm.export` writes the project's settings, with or without `structure`.
+850), saved with the project in `gnubase.json` (`adm.trimDownmix`) and exported in its ADM files. The downmixes are
+those of the Trim and Balance Settings, `stereoDirect`, `surround51Stereo`, `surround512`, `surround514` and
+`surround71` (Stereo Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1). Each has `automatic`, on by default, which uses the
+renderer's default trim and balance values, and when it is off `surroundTrim` and `heightTrim` from -12 to 0 dB,
+lowering the surround and height channels, and `overheadBalance` and `listenerBalance` from -1 to 1, which move the
+overhead or listener-plane surround content towards the front at 1 or the rear at -1 when it is folded down, as the
+panner's `front`. The downmix control settings are `stereoMode`, the rendering mode for stereo downmixes from 5.1:
+`loro` (Lo/Ro, the default), `ltrt` (Lt/Rt) or `direct` (rendered to stereo directly); and `surround51Mode`, the
+rendering mode for downmixes to 5.1: `standard` (the default, a 7.1 render whose side and rear surrounds are added),
+`matrix` (the same with matrix coefficients) or `direct` (rendered to 5.1 directly). `adm.setTrimDownmix` changes any of
+them, with partial entries for a downmix; the settings are an undo step, announce `adm.changed` and `adm.get` has them
+as `trimDownmix`. A saved value that isn't a number, out of range or not one of the modes is reset to its default with a
+warning, as the other repairs of the structure. `adm.export` writes the project's settings, with or without `structure`,
+into an application-specific set that other programs' renderers don't read (see above).
 
 ## ADM authoring window
 
@@ -125,7 +132,8 @@ job that fails later shows its progress with Cancel and its error in the project
   moving when its source becomes wider, exporting the saved structure with the object IDs of its renderer inputs and
   its refusals, the Object Mode's zones, Speaker Snap and Object Size in the metadata, and the renderer's trim and
   downmix settings: their defaults, changes, refusals, `adm.changed`, undo and redo, saving and loading, repairs on
-  load, and their `rendererTrimDownmix` element in exported ADM files.
+  load, their `audioFormatCustomSet` in exported ADM files and that `audioFormatExtended` has only the standard's
+  children.
 - `tests/adm_ui_tests.cpp`: the ADM authoring window opened by `window.admAuthoring`, with Create Objects from Selected
   Tracks and Apply Source Track Name, Source Track, Object Group and Object ID choices with a refused ID's message,
   Export ADM File with the OS's save dialog and a refused structure's message, through the UI automation API.
@@ -138,8 +146,10 @@ job that fails later shows its progress with Cancel and its error in the project
 
 The setup assistant (pp. 840–842); the renderer's own panel, object view, loudness and binaural settings and their
 metadata (pp. 845–852); the Trim and Downmix Editor, Binaural Render Mode for Beds, Object Group Editor and Settings
-dialogs, and the Open/Close Source Track Panner column (pp. 850–853); objects from surround channels (p. 845);
-external renderers over object busses, the object bus column and auto-connect; multi-objects from sources with more
-than two channels (p. 844); the object groups and other window settings in the ADM file; choosing a source track
-doesn't take its signal out of the bed (p. 838), so an object whose track still plays into the bed's group is refused
-at the export. The panner's Object Mode panel and its tests are in [surround.md](surround.md).
+dialogs, and the Open/Close Source Track Panner column (pp. 850–853); a renderer that applies the saved trim and downmix
+settings for playback or encoding (p. 850), which our export writes into an application-specific `audioFormatCustomSet`
+that other programs' renderers don't read; objects from surround channels (p. 845); external renderers over object
+busses, the object bus column and auto-connect; multi-objects from sources with more than two channels (p. 844); the
+object groups and other window settings in the ADM file; choosing a source track doesn't take its signal out of the
+bed (p. 838), so an object whose track still plays into the bed's group is refused at the export. The panner's Object
+Mode panel and its tests are in [surround.md](surround.md).

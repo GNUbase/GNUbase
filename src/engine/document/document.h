@@ -2571,10 +2571,12 @@ namespace gnubase::engine
 	};
 
 	// One downmix configuration's trim and balance of the ADM renderer (#189, docs/features/object-audio.md, reference
-	// manual pp. 845-846, 850): surroundTrim and heightTrim lower the surround and height channels, in dB from -12 to
-	// 0, and overheadBalance and listenerBalance set the balance of the overhead and listener plane, from -1 to 1.
+	// manual pp. 845-846, 850): automatic uses the renderer's default trim and balance values; surroundTrim and
+	// heightTrim lower the surround and height channels, in dB from -12 to 0; overheadBalance and listenerBalance
+	// move the overhead or listener-plane content towards the front (1) or the rear (-1) when it is folded down.
 	struct AdmTrimBalance
 	{
+		bool automatic = true;
 		double surroundTrim = 0.0;
 		double heightTrim = 0.0;
 		double overheadBalance = 0.0;
@@ -2582,31 +2584,32 @@ namespace gnubase::engine
 
 		bool operator==(const AdmTrimBalance& other) const
 		{
-			return surroundTrim == other.surroundTrim && heightTrim == other.heightTrim &&
-				overheadBalance == other.overheadBalance && listenerBalance == other.listenerBalance;
+			return automatic == other.automatic && surroundTrim == other.surroundTrim &&
+				heightTrim == other.heightTrim && overheadBalance == other.overheadBalance &&
+				listenerBalance == other.listenerBalance;
 		}
 	};
 
-	// The ADM renderer's static trim and downmix settings (#189, reference manual pp. 845-846, 850): automatic uses
-	// the renderer's default trim and balance values; the downmixes are those of the Trim and Balance Settings, Stereo
-	// Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1; stereoMode is the rendering mode for stereo downmixes from 5.1 ("loro"
-	// or "ltrt") and surround51Mode that for downmixes to 5.1 ("direct" or "surround").
+	// The ADM renderer's static trim and downmix settings (#189, reference manual pp. 845-846, 850): the downmixes are
+	// those of the Trim and Balance Settings, Stereo Direct, 5.1/Stereo, 5.1.2, 5.1.4 and 7.1; stereoMode is the
+	// rendering mode for stereo downmixes from 5.1 ("loro" for Lo/Ro, "ltrt" for Lt/Rt or "direct", rendered to stereo
+	// directly) and surround51Mode that for downmixes to 5.1 ("standard", a 7.1 render whose side and rear surrounds
+	// are added, "matrix", the same with matrix coefficients, or "direct", rendered to 5.1 directly).
 	struct AdmTrimDownmix
 	{
-		bool automatic = true;
 		AdmTrimBalance stereoDirect;
 		AdmTrimBalance surround51Stereo;
 		AdmTrimBalance surround512;
 		AdmTrimBalance surround514;
 		AdmTrimBalance surround71;
 		std::string stereoMode = "loro";
-		std::string surround51Mode = "direct";
+		std::string surround51Mode = "standard";
 
 		bool operator==(const AdmTrimDownmix& other) const
 		{
-			return automatic == other.automatic && stereoDirect == other.stereoDirect &&
-				surround51Stereo == other.surround51Stereo && surround512 == other.surround512 &&
-				surround514 == other.surround514 && surround71 == other.surround71 && stereoMode == other.stereoMode &&
+			return stereoDirect == other.stereoDirect && surround51Stereo == other.surround51Stereo &&
+				surround512 == other.surround512 && surround514 == other.surround514 &&
+				surround71 == other.surround71 && stereoMode == other.stereoMode &&
 				surround51Mode == other.surround51Mode;
 		}
 	};

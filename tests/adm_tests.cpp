@@ -145,18 +145,19 @@ namespace
 		return node.text().as_double();
 	}
 
-	Json zeroTrimBalance()
+	Json automaticTrimBalance()
 	{
-		return {{"surroundTrim", 0.0}, {"heightTrim", 0.0}, {"overheadBalance", 0.0}, {"listenerBalance", 0.0}};
+		return {{"automatic", true}, {"surroundTrim", 0.0}, {"heightTrim", 0.0}, {"overheadBalance", 0.0},
+			{"listenerBalance", 0.0}};
 	}
 
 	Json defaultTrimDownmix()
 	{
-		const Json zero = zeroTrimBalance();
-		return {{"automatic", true}, {"stereoMode", "loro"}, {"surround51Mode", "direct"},
+		const Json balance = automaticTrimBalance();
+		return {{"stereoMode", "loro"}, {"surround51Mode", "standard"},
 			{"downmixes",
-				{{"stereoDirect", zero}, {"surround51Stereo", zero}, {"surround512", zero}, {"surround514", zero},
-					{"surround71", zero}}}};
+				{{"stereoDirect", balance}, {"surround51Stereo", balance}, {"surround512", balance},
+					{"surround514", balance}, {"surround71", balance}}}};
 	}
 }
 
@@ -337,23 +338,46 @@ TEST_CASE("adm.export writes the renderer's trim and downmix settings into the m
 	const auto load = [&session](pugi::xml_document& document)
 	{
 		REQUIRE(document.load_string(chunksOf(session.path()).at("axml").c_str()));
-		return document.child("ebuCoreMain").child("coreMetadata").child("format").child("audioFormatExtended");
+		return document.child("ebuCoreMain").child("coreMetadata").child("format");
+	};
+	const auto customSet = [](const pugi::xml_node& format)
+	{
+		const pugi::xml_node set = format.child("audioFormatCustom").child("audioFormatCustomSet");
+		REQUIRE(!set.empty());
+		return set;
 	};
 
-	// At their defaults the settings are written as such.
+	// At their defaults the settings are written as such, and audioFormatExtended has only the standard's
+	// children (BS.2076-3, table A1-60): the settings are application-specific metadata in an
+	// audioFormatCustomSet next to it (ITU-R BS.2388-6, section 6.3).
+	const std::vector<std::string> standardChildren = {"audioProgramme", "audioContent", "audioObject",
+		"audioPackFormat", "audioChannelFormat", "audioStreamFormat", "audioTrackFormat", "audioTrackUID",
+		"profileList", "tagList"};
 	session.exported({{"objects", object}, {"start", 0}, {"end", 100}});
 	{
 		pugi::xml_document document;
 		const pugi::xml_node format = load(document);
-		const pugi::xml_node settings = format.child("rendererTrimDownmix");
+		const pugi::xml_node extended = format.child("audioFormatExtended");
+		REQUIRE(!extended.empty());
+		for (const pugi::xml_node& child : extended.children())
+		{
+			INFO("audioFormatExtended child " << child.name());
+			CHECK(std::find(standardChildren.begin(), standardChildren.end(), child.name()) != standardChildren.end());
+		}
+		const pugi::xml_node set = customSet(format);
+		CHECK(set.attribute("audioFormatCustomSetID").value() == std::string("AFC_1001"));
+		CHECK(std::string(set.attribute("audioFormatCustomSetName").value()).size() > 0);
+		CHECK(std::string(set.attribute("audioFormatCustomSetType").value()).size() > 0);
+		CHECK(set.attribute("audioFormatCustomSetVersion").value() == std::string("1"));
+		const pugi::xml_node settings = set.child("rendererTrimDownmix");
 		REQUIRE(!settings.empty());
-		CHECK(settings.attribute("automatic").value() == std::string("1"));
 		CHECK(settings.attribute("stereoMode").value() == std::string("loro"));
-		CHECK(settings.attribute("surround51Mode").value() == std::string("direct"));
+		CHECK(settings.attribute("surround51Mode").value() == std::string("standard"));
 		std::vector<std::string> names;
 		for (const pugi::xml_node& downmix : settings.children("downmix"))
 		{
 			names.emplace_back(downmix.attribute("name").value());
+			CHECK(downmix.attribute("automatic").value() == std::string("1"));
 			CHECK(downmix.attribute("surroundTrim").value() == std::string("0.000"));
 			CHECK(downmix.attribute("heightTrim").value() == std::string("0.000"));
 			CHECK(downmix.attribute("overheadBalance").value() == std::string("0.000"));
@@ -364,21 +388,21 @@ TEST_CASE("adm.export writes the renderer's trim and downmix settings into the m
 	}
 
 	run(client, "adm.setTrimDownmix",
-		{{"automatic", false}, {"stereoMode", "ltrt"}, {"surround51Mode", "surround"},
+		{{"stereoMode", "direct"}, {"surround51Mode", "matrix"},
 			{"downmixes",
 				{{"stereoDirect",
-					 {{"surroundTrim", -3.0}, {"heightTrim", -6.0}, {"overheadBalance", 0.5},
+					 {{"automatic", false}, {"surroundTrim", -3.0}, {"heightTrim", -6.0}, {"overheadBalance", 0.5},
 						 {"listenerBalance", -0.25}}},
 					{"surround514", {{"surroundTrim", -12.0}, {"heightTrim", -1.25}}}}}});
 	session.exported({{"objects", object}, {"start", 0}, {"end", 100}});
 	{
 		pugi::xml_document document;
 		const pugi::xml_node format = load(document);
-		const pugi::xml_node settings = format.child("rendererTrimDownmix");
+		const pugi::xml_node set = customSet(format);
+		const pugi::xml_node settings = set.child("rendererTrimDownmix");
 		REQUIRE(!settings.empty());
-		CHECK(settings.attribute("automatic").value() == std::string("0"));
-		CHECK(settings.attribute("stereoMode").value() == std::string("ltrt"));
-		CHECK(settings.attribute("surround51Mode").value() == std::string("surround"));
+		CHECK(settings.attribute("stereoMode").value() == std::string("direct"));
+		CHECK(settings.attribute("surround51Mode").value() == std::string("matrix"));
 		const auto downmixNamed = [&settings](const char* name)
 		{
 			for (const pugi::xml_node& downmix : settings.children("downmix"))
@@ -387,11 +411,13 @@ TEST_CASE("adm.export writes the renderer's trim and downmix settings into the m
 			FAIL("no downmix " << name);
 		};
 		const pugi::xml_node direct = downmixNamed("stereoDirect");
+		CHECK(direct.attribute("automatic").value() == std::string("0"));
 		CHECK(direct.attribute("surroundTrim").value() == std::string("-3.000"));
 		CHECK(direct.attribute("heightTrim").value() == std::string("-6.000"));
 		CHECK(direct.attribute("overheadBalance").value() == std::string("0.500"));
 		CHECK(direct.attribute("listenerBalance").value() == std::string("-0.250"));
 		const pugi::xml_node surround514 = downmixNamed("surround514");
+		CHECK(surround514.attribute("automatic").value() == std::string("1"));
 		CHECK(surround514.attribute("surroundTrim").value() == std::string("-12.000"));
 		CHECK(surround514.attribute("heightTrim").value() == std::string("-1.250"));
 		const pugi::xml_node surround512 = downmixNamed("surround512");
@@ -858,9 +884,9 @@ TEST_CASE("a loaded ADM structure drops what can't be used", "[unit]")
 	objects.push_back(
 		Json{{"id", 9999}, {"bed", true}, {"name", "Bad Bed"}, {"track", first}, {"group", ""}, {"objectId", 9999}});
 	Json& trim = project.at("adm").at("trimDownmix");
-	trim["automatic"] = "yes";
 	trim["stereoMode"] = "quad";
 	trim["surround51Mode"] = "quad";
+	trim.at("downmixes").at("stereoDirect")["automatic"] = "yes";
 	trim.at("downmixes").at("stereoDirect")["surroundTrim"] = 3.0;
 	trim.at("downmixes").at("surround512")["heightTrim"] = "loud";
 	trim.at("downmixes").at("surround514")["overheadBalance"] = 2.0;
@@ -878,9 +904,9 @@ TEST_CASE("a loaded ADM structure drops what can't be used", "[unit]")
 	CHECK(loaded.adm.objects.at(2).objectId != 9999);
 	CHECK((loaded.adm.objects.at(2).objectId >= 1 && loaded.adm.objects.at(2).objectId <= 128));
 	CHECK(loaded.adm.objects.at(2).objectId != loaded.adm.objects.at(0).objectId);
-	CHECK(loaded.adm.trimDownmix.automatic);
 	CHECK(loaded.adm.trimDownmix.stereoMode == "loro");
-	CHECK(loaded.adm.trimDownmix.surround51Mode == "direct");
+	CHECK(loaded.adm.trimDownmix.surround51Mode == "standard");
+	CHECK(loaded.adm.trimDownmix.stereoDirect.automatic);
 	CHECK(loaded.adm.trimDownmix.stereoDirect.surroundTrim == 0.0);
 	CHECK(loaded.adm.trimDownmix.surround512.heightTrim == 0.0);
 	CHECK(loaded.adm.trimDownmix.surround514.overheadBalance == 0.0);
@@ -908,21 +934,22 @@ TEST_CASE("the ADM renderer's trim and downmix settings are saved, announced and
 		});
 
 	const Json settings = f.call("adm.setTrimDownmix",
-							   {{"automatic", false}, {"stereoMode", "ltrt"}, {"surround51Mode", "surround"},
+							   {{"stereoMode", "ltrt"}, {"surround51Mode", "matrix"},
 								   {"downmixes",
 									   {{"stereoDirect",
-											{{"surroundTrim", -3.0}, {"heightTrim", -6.0}, {"overheadBalance", 0.5},
-												{"listenerBalance", -0.25}}},
+											{{"automatic", false}, {"surroundTrim", -3.0}, {"heightTrim", -6.0},
+												{"overheadBalance", 0.5}, {"listenerBalance", -0.25}}},
 										   {"surround71", {{"heightTrim", -1.5}}}}}})
 							  .at("trimDownmix");
-	CHECK(settings.at("automatic") == false);
 	CHECK(settings.at("stereoMode") == "ltrt");
-	CHECK(settings.at("surround51Mode") == "surround");
+	CHECK(settings.at("surround51Mode") == "matrix");
 	CHECK(settings.at("downmixes").at("stereoDirect") ==
-		Json{{"surroundTrim", -3.0}, {"heightTrim", -6.0}, {"overheadBalance", 0.5}, {"listenerBalance", -0.25}});
+		Json{{"automatic", false}, {"surroundTrim", -3.0}, {"heightTrim", -6.0}, {"overheadBalance", 0.5},
+			{"listenerBalance", -0.25}});
 	CHECK(settings.at("downmixes").at("surround71") ==
-		Json{{"surroundTrim", 0.0}, {"heightTrim", -1.5}, {"overheadBalance", 0.0}, {"listenerBalance", 0.0}});
-	CHECK(settings.at("downmixes").at("surround512") == zeroTrimBalance());
+		Json{{"automatic", true}, {"surroundTrim", 0.0}, {"heightTrim", -1.5}, {"overheadBalance", 0.0},
+			{"listenerBalance", 0.0}});
+	CHECK(settings.at("downmixes").at("surround512") == automaticTrimBalance());
 	{
 		const std::scoped_lock lock(mutex);
 		REQUIRE(!changes.empty());
@@ -937,6 +964,7 @@ TEST_CASE("the ADM renderer's trim and downmix settings are saved, announced and
 	CHECK(!f.fails("adm.setTrimDownmix", {{"downmixes", {{"stereoDirect", {{"listenerBalance", -2.0}}}}}}).empty());
 	CHECK(!f.fails("adm.setTrimDownmix", {{"stereoMode", "quad"}}).empty());
 	CHECK(!f.fails("adm.setTrimDownmix", {{"surround51Mode", "quad"}}).empty());
+	CHECK(!f.fails("adm.setTrimDownmix", {{"automatic", false}}).empty());
 	CHECK(f.call("adm.get") == before);
 
 	// Undo and redo, and saving and loading with the project.
