@@ -912,7 +912,7 @@ TEST_CASE("a linked send's pan on a Mackie Control strip loses none of the batch
 {
 	Engine engine(gnubase::audio::makeBackends());
 	Client client(engine);
-	const TestTrack first = addTrack(client);
+	addTrack(client);
 	const TestTrack second = addTrack(client);
 	addDevice(client);
 	// Its first send follows its channel's pan, as audio.linkSendPanners gives new tracks.
