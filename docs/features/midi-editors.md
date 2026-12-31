@@ -207,8 +207,7 @@ Visibility tab's checks with the check box skins.
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the other editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
-Mode's effect on a selection rectangle, the independent track loop in the key and drum editors'
-rulers and status lines and for audio parts, the global tracks' events and
+Mode's effect on a selection rectangle, the independent track loop for audio parts, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors
 in a Window/in Lower Zone (p. 1603: the Audio and MIDI menus' open commands, such as Mod+E, which here is Open/Close
