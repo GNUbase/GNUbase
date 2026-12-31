@@ -59,6 +59,8 @@ namespace gnubase::test
 		// The user drags the window's border, or closes it.
 		void resize(const std::string& title, int width, int height);
 		void close(const std::string& title);
+		// Ends the connections of all clients, as it does with one that breaks the protocol.
+		void dropClients();
 		// Exports a window that no client has, and returns its handle.
 		std::string exportWindow(const std::string& title);
 

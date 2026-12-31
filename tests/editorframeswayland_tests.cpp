@@ -234,6 +234,20 @@ TEST_CASE("resizing and closing a Wayland frame reaches the plugin and the engin
 	CHECK(f.host.closed == 1); // reported before the frame hid, for the engine to destroy the editor
 }
 
+TEST_CASE("a Wayland editor closes when the compositor ends the connection, and opens again", "[integration]")
+{
+	Fixture f;
+	f.open();
+	f.compositor.dropClients();
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (f.host.closed == 0 && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(5ms);
+	CHECK(f.host.closed == 1);
+	f.gui->guiDestroy(); // as the engine does then
+	f.open();
+	CHECK(f.inFrontOf("Project"));
+}
+
 TEST_CASE("an open Wayland editor follows the window that the engine names", "[integration]")
 {
 	Fixture f;

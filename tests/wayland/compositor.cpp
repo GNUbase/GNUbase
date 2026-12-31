@@ -870,6 +870,11 @@ namespace gnubase::test
 			});
 	}
 
+	void Compositor::dropClients()
+	{
+		m_state->run([this] { wl_display_destroy_clients(m_state->display); });
+	}
+
 	std::string Compositor::exportWindow(const std::string& title)
 	{
 		std::string handle;

@@ -197,10 +197,10 @@ X server's events before it serves the engine's requests, 50 times a second; no 
 
 - **In front of Kuhbeat:** each frame is transient for one of Kuhbeat's windows (`WM_TRANSIENT_FOR`), so the window
   manager keeps it in front of that and minimizes it along with it, and it asks to be left off the taskbar
-  (`_NET_WM_STATE_SKIP_TASKBAR`). That only needs the window's id and ties nothing between the processes. The host process finds the window itself: SDL names the process
-  on each (`_NET_WM_PID`), and the window manager lists the windows and the active one on the root window
-  (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`). When another window of Kuhbeat's becomes the active one, such as the
-  mixer's, all frames follow it.
+  (`_NET_WM_STATE_SKIP_TASKBAR`). That only needs the window's id and ties nothing between the processes. The host
+  process finds the window itself: SDL names the process on each (`_NET_WM_PID`), and the window manager lists the
+  windows and the active one on the root window (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`). When another window of
+  Kuhbeat's becomes the active one, such as the mixer's, all frames follow it.
 - A **floating** editor gets the same window with `guiSetTransient` each time it is shown. It doesn't follow a change
   while it shows.
 - While Kuhbeat runs natively on Wayland, the X server knows none of its windows. The frames of the editors that need
@@ -273,13 +273,14 @@ FST have none. The host process loads libwayland-client and connects to the comp
   the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
   resizing and closing by the user, the engine and the plug-in, the keys the view doesn't use, the focus, XEmbed, the
   picture on no monitor and of a frame that the window manager shows late, a floating editor's owner, and embedded CLAP,
-  LV2 and VST3 editors. What real window managers do with the hints has no test; KWin
-  6 was checked by hand: it keeps the frames in front of Kuhbeat's window without giving them the focus, minimizes and
-  restores them with it, and follows their size hints.
+  LV2 and VST3 editors. What real window managers do with the hints has no test. KWin 6 was checked by hand, with the
+  frames on X11 and on Wayland: it keeps them in front of Kuhbeat's window, minimizes and restores them with it, moves
+  them on to the mixer's window and back, and follows their size hints. On X11 a new frame leaves Kuhbeat the keyboard
+  focus; on Wayland KWin gives it the focus.
 - `tests/editorframeswayland_tests.cpp` (Linux) runs a compositor of its own (`tests/wayland/compositor.h`) with a VST3
   editor that draws there: the frame's size, title bar and view, the window it stays in front of and how it follows
-  another one, resizing and closing by the user, the engine and the plug-in, hiding and showing, and no frame without a
-  title bar. `tests/pluginslots_tests.cpp` checks which window system an editor opens on and the way back to X11,
+  another one, resizing and closing by the user, the engine and the plug-in, hiding and showing, the end of the
+  connection, and no frame without a title bar. `tests/pluginslots_tests.cpp` checks which window system an editor opens on and the way back to X11,
   `tests/wayland_tests.cpp` that Kuhbeat's windows have handles, `tests/plugincommands_tests.cpp`
   `plugin.setEditorOwner`, and `tests/inserts_ui_tests.cpp` that the UI sends it.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
