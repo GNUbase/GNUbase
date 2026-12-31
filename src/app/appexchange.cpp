@@ -47,14 +47,15 @@ namespace gnubase::app
 		};
 		for (const Kind& kind : {Kind{"AAF", "Aaf", "aaf", "aaf"}, Kind{"OMF", "Omf", "omf", "omf;omfi"}})
 		{
-			const std::vector<ui::FileFilter> filters = {{kind.name + " files", kind.patterns}, {"All files", "*"}};
+			const std::vector<ui::FileFilter> filters = {
+				{m_strings.text("fileDialog.exchangeFiles", {{"kind", kind.name}}), kind.patterns}, allFilesFilter()};
 			m_keys.add({"file.import" + kind.id,
 				"Imports the audio tracks of an " + kind.name +
 					" file, into a new project or the open one, as the user chooses.",
 				[this, choose, filters, kind](ui::Window& window, Rml::Element* /*zone*/)
 				{
 					ui::FileDialog dialog;
-					dialog.title = "Import " + kind.name + " File";
+					dialog.title = m_strings.text("fileDialog.importExchangeFile", {{"kind", kind.name}});
 					dialog.filters = filters;
 					choose(window, dialog,
 						[this, kind](ui::Window& found, const std::filesystem::path& file)
@@ -91,7 +92,7 @@ namespace gnubase::app
 				{
 					ui::FileDialog dialog;
 					dialog.kind = ui::FileDialogKind::Save;
-					dialog.title = "Export " + kind.name + " File";
+					dialog.title = m_strings.text("fileDialog.exportExchangeFile", {{"kind", kind.name}});
 					dialog.filters = filters;
 					dialog.location = "Export." + kind.prefix;
 					choose(callingWindow(), dialog,
