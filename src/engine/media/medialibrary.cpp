@@ -407,25 +407,37 @@ namespace gnubase::engine
 
 		// The media type of a file whose extension names none, with Scan Unknown File Types on (reference manual p.
 		// 807): what the file can be read as, audio first and then MIDI, or null for one that can't be recognized.
-		const char* probedType(const fs::path& file)
+		// Whether the file can be read as an audio file.
+		bool readsAsAudio(const fs::path& file)
 		{
 			try
 			{
-				if (AudioFileReader::open(file.u8string())->info().sampleRate > 0.0)
-					return "audio";
+				return AudioFileReader::open(file.u8string())->info().sampleRate > 0.0;
 			}
 			catch (const std::exception&)
 			{
+				return false;
 			}
+		}
+
+		// The same as a MIDI file.
+		bool readsAsMidi(const fs::path& file)
+		{
 			try
 			{
-				if (!midifile::load(file.u8string()).tracks.empty())
-					return "midi";
+				return !midifile::load(file.u8string()).tracks.empty();
 			}
 			catch (const std::exception&)
 			{
+				return false;
 			}
-			return nullptr;
+		}
+
+		const char* probedType(const fs::path& file)
+		{
+			if (readsAsAudio(file))
+				return "audio";
+			return readsAsMidi(file) ? "midi" : nullptr;
 		}
 
 		// Looks through the folders for media files, on a job's thread: "files" has those that are new or changed
@@ -457,7 +469,7 @@ namespace gnubase::engine
 					const char* type = typeOf(entry->path());
 					if ((type == nullptr && !unknownTypes) || !entry->is_regular_file(ignored))
 						continue;
-					else if (const std::optional<std::string> path = utf8(entry->path()))
+					if (const std::optional<std::string> path = utf8(entry->path()))
 						found.emplace_back(entry->path(), paths.find(*path), type);
 					else
 						++unreadable;
