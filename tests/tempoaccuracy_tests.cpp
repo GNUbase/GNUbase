@@ -468,15 +468,14 @@ TEST_CASE("tempo detection hears the level of material it was not fitted to", "[
 	// or keep the level the periods fit before the rule, where they hear the eighths as the beats of their own:
 	// plain eighths as loud as the beats are not the rule's to move. The table gives that level, 0 where it is the
 	// material's own tempo.
-	enum Kind
+	enum class Kind : uint8_t
 	{
-		plain,
-		broken,
-		rests,
-		kindCount
+		Plain,
+		Broken,
+		Rests,
+		Count
 	};
-	const char* names[kindCount] = {
-		"straight eighths", "a break of five seconds", "rests on every sixth and eighth beat"};
+	const char* const names[] = {"straight eighths", "a break of five seconds", "rests on every sixth and eighth beat"};
 	constexpr double weights[] = {0.5, 0.6, 0.7, 0.8, 0.9};
 	struct Periods
 	{
@@ -484,34 +483,36 @@ TEST_CASE("tempo detection hears the level of material it was not fitted to", "[
 		double bpm;
 		double main[5]; // what the periods fit before the rule, by weight, 0 for the material's own tempo
 	};
-	const std::vector<Periods> heard{{plain, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}},
-		{plain, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}}, {plain, 84.0, {0.0, 0.0, 0.0, 0.0, 168.0}},
-		{plain, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {plain, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{plain, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {plain, 150.0, {0.0, 0.0, 0.0, 0.0, 100.0}},
-		{plain, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}}, {plain, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}},
-		{broken, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}}, {broken, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}},
-		{broken, 84.0, {0.0, 0.0, 0.0, 168.0, 168.0}}, {broken, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{broken, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {broken, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{broken, 150.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {broken, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}},
-		{broken, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}}, {rests, 60.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{rests, 72.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {rests, 84.0, {168.0, 168.0, 168.0, 168.0, 168.0}},
-		{rests, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
-		{rests, 138.0, {0.0, 0.0, 0.0, 92.0, 92.0}}, {rests, 150.0, {0.0, 0.0, 100.0, 100.0, 100.0}},
-		{rests, 168.0, {84.0, 84.0, 84.0, 112.0, 112.0}}, {rests, 180.0, {90.0, 90.0, 90.0, 90.0, 120.0}}};
-	REQUIRE(heard.size() == static_cast<size_t>(kindCount) * 9);
+	const std::vector<Periods> heard{{Kind::Plain, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}},
+		{Kind::Plain, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}}, {Kind::Plain, 84.0, {0.0, 0.0, 0.0, 0.0, 168.0}},
+		{Kind::Plain, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Plain, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Plain, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Plain, 150.0, {0.0, 0.0, 0.0, 0.0, 100.0}},
+		{Kind::Plain, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}}, {Kind::Plain, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}},
+		{Kind::Broken, 60.0, {120.0, 120.0, 120.0, 120.0, 120.0}},
+		{Kind::Broken, 72.0, {144.0, 144.0, 144.0, 144.0, 144.0}}, {Kind::Broken, 84.0, {0.0, 0.0, 0.0, 168.0, 168.0}},
+		{Kind::Broken, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Broken, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Broken, 138.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Broken, 150.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Broken, 168.0, {0.0, 0.0, 112.0, 112.0, 112.0}},
+		{Kind::Broken, 180.0, {90.0, 90.0, 120.0, 120.0, 120.0}}, {Kind::Rests, 60.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Rests, 72.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Rests, 84.0, {168.0, 168.0, 168.0, 168.0, 168.0}},
+		{Kind::Rests, 90.0, {0.0, 0.0, 0.0, 0.0, 0.0}}, {Kind::Rests, 120.0, {0.0, 0.0, 0.0, 0.0, 0.0}},
+		{Kind::Rests, 138.0, {0.0, 0.0, 0.0, 92.0, 92.0}}, {Kind::Rests, 150.0, {0.0, 0.0, 100.0, 100.0, 100.0}},
+		{Kind::Rests, 168.0, {84.0, 84.0, 84.0, 112.0, 112.0}}, {Kind::Rests, 180.0, {90.0, 90.0, 90.0, 90.0, 120.0}}};
+	REQUIRE(heard.size() == static_cast<size_t>(Kind::Count) * std::size(weights));
 	for (const Periods& each : heard)
 	{
 		for (size_t w = 0; w < std::size(weights); ++w)
 		{
 			LevelCase material{each.bpm, weights[w], 0.0, {}};
-			if (each.kind == broken)
+			if (each.kind == Kind::Broken)
 				material.leaveOut = 5.0;
-			if (each.kind == rests)
+			if (each.kind == Kind::Rests)
 				material.rests = {6, 8};
 			const double found = tempoOf(pulsesOf(material));
 			const double expected = each.main[w] > 0.0 ? each.main[w] : each.bpm;
-			UNSCOPED_INFO(names[each.kind] << " at " << each.bpm << " BPM with the eighths at " << weights[w] << ": "
-										   << found << " BPM, at most " << expected);
+			UNSCOPED_INFO(names[static_cast<size_t>(each.kind)] << " at " << each.bpm << " BPM with the eighths at "
+																<< weights[w] << ": " << found << " BPM, at most "
+																<< expected);
 			CHECK(std::abs((found / expected) - 1.0) < 0.03);
 		}
 	}

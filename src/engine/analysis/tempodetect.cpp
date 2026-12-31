@@ -53,7 +53,7 @@ namespace gnubase::engine::analysis
 		constexpr double g_levelEqual = 0.95;   // up to which they only make it: as strong, the level is either
 		constexpr double g_levelSwung = 0.25;   // share of the faster beats a sound two thirds between them is under
 		constexpr double g_levelPlain = 0.25;   // of the beats' weight: up to which nothing sounds between them
-		constexpr double g_levelStretch = 2;    // beats without a sound in a row up to which they are scattered
+		constexpr size_t g_levelStretch = 2;    // beats without a sound in a row up to which they are scattered
 		constexpr int g_levelSteps = 2;         // how often the level of the beats may be corrected
 
 		// The onset envelope: the pulses' weights at their frames, blurred and scaled to a standard deviation of 1.
@@ -282,7 +282,9 @@ namespace gnubase::engine::analysis
 					level.longest = std::max(level.longest, ++missing);
 				}
 				else
+				{
 					missing = 0;
+				}
 				if (i + 1 < beats.size())
 				{
 					const double gap = beats[i + 1] - beats[i];
