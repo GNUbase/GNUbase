@@ -1483,13 +1483,6 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".drum-group.selected, .drum-page-tab.selected", {"color": c["accent"]}),
         (".drum-message.error", {"color": c["danger"]}),
         (".modulators-message.error", {"color": c["danger"]}),
-        # A modulator's waveform display (docs/features/modulators.md): what it plays over one cycle in the accent, its
-        # nodes the raised surface with a border, and the one under the mouse in the accent
-        ("modulator-graph", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
-        ("modulator-graph curve", {"stroke-color": c["accent"]}),
-        ("modulator-graph .modulator-node", {"background-color": c["surfaceRaised"], "border-color": c["border"],
-                                              "border-radius": f"{theme['radii']['round']}dp"}),
-        ("modulator-graph .modulator-node:hover", {"background-color": c["accent"]}),
         # The Control Room panel (docs/features/control-room.md): the speakers of the main mix it displays as
         # chips and its message line
         (".room-panel-speaker", {"color": c["textMuted"], "background-color": c["surface"],

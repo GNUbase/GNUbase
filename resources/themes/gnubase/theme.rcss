@@ -2156,25 +2156,6 @@
 	{
 		color: #ff5270;
 	}
-	modulator-graph
-	{
-		background-color: #090b18;
-		border-radius: 3dp;
-	}
-	modulator-graph curve
-	{
-		stroke-color: #10dff2;
-	}
-	modulator-graph .modulator-node
-	{
-		background-color: #171c32;
-		border-color: #303754;
-		border-radius: 999dp;
-	}
-	modulator-graph .modulator-node:hover
-	{
-		background-color: #10dff2;
-	}
 	.room-panel-speaker
 	{
 		color: #aeb7d0;

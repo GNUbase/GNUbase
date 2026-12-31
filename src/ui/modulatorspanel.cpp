@@ -44,6 +44,19 @@ namespace gnubase::ui
 				element->SetInnerRML(rml);
 		}
 
+		// The help text of a modulator's waveform display: the two editors' own, the Envelope Follower's, which
+		// shows no waveform, and the general one of the rest, which play a cycle of their speed (four, for Random).
+		const char* graphTipId(const std::string& type)
+		{
+			if (type == "step")
+				return "modulators.graphStepTip";
+			if (type == "shaper")
+				return "modulators.graphShapeTip";
+			if (type == "envelopeFollower")
+				return "modulators.graphFollowerTip";
+			return "modulators.graphTip";
+		}
+
 		void setChecked(Rml::Element& element, bool set)
 		{
 			if (element.HasAttribute("checked") == set)
@@ -793,11 +806,7 @@ namespace gnubase::ui
 				encode(m_strings.text("modulators.functions")) +
 				R"(</button></div>)"
 				R"(<modulator-graph class="modulator-graph" title=")" +
-				encode(m_strings.text(type == "step" ? "modulators.graphStepTip"
-						: type == "shaper"           ? "modulators.graphShapeTip"
-													 : "modulators.graphTip")) +
-				R"("/>")+
-				R"(<div class="modulator-parameters">)";
+				encode(m_strings.text(graphTipId(type))) + R"("/>)" + R"(<div class="modulator-parameters">)";
 			if (info != nullptr)
 				for (const Json& parameter : info->at("parameters"))
 					rml += parameterRml(modulator, parameter);

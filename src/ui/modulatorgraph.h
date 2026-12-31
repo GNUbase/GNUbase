@@ -18,6 +18,7 @@
 namespace gnubase::ui
 {
 	class Curve;
+	struct CurvePoint;
 	class RmlUi;
 
 	// <modulator-graph>: what a modulator plays over one cycle of its speed, drawn as its waveform display shows it
@@ -25,11 +26,13 @@ namespace gnubase::ui
 	// curve, with a node for each step of a Step Modulator and for each of a Shaper's envelope nodes. A Step
 	// Modulator's levels and a Shaper's envelope are edited here: a press sets a step's level or takes a node, a drag
 	// moves it, and what changes goes to the change the graph was given as the parameters of modulator.set, one
-	// gesture for a press and its drag. The modifiers are the manual's: for a step, Ctrl-click resets it to 0 and
-	// Shift-Ctrl-click resets all of them, Shift-drag moves all of them by as much, and Alt-drag draws a ramp over the
-	// steps it crosses; for a shaper, a double click adds a node, or on a node deletes it, Shift makes a drag finer,
-	// Ctrl keeps it to the time axis and Alt to the level axis, a drag between two nodes bends their segment, and
-	// Ctrl-click on a node makes it straight again.
+	// gesture for a press and its drag, which goes from the levels it found. The modifiers are the manual's: for a
+	// step, Ctrl/Cmd-click resets it to 0 and Shift-Ctrl/Cmd-click resets all of them, Shift-drag moves all of them by
+	// as much, and Alt-drag draws a ramp over the steps it crosses; for a shaper, a double click adds a node, or on a
+	// node deletes it, Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis, a drag
+	// between two nodes bends their segment, and Ctrl/Cmd-click on the segment makes it straight again. A Step
+	// Modulator's steps and a Shaper's envelope are drawn without the phase the engine plays them with, so that the
+	// nodes and the steps are where the curve is, and a drag shows before the engine answers.
 	class ModulatorGraph final : public Rml::Element
 	{
 	public:
@@ -62,6 +65,8 @@ namespace gnubase::ui
 		void doubleClick(const Rml::Event& event);
 		void letGo();
 		void show();
+		// The curve: what the engine says the modulator plays, or, for the two editors, their own steps and nodes.
+		std::vector<CurvePoint> curvePoints() const;
 		void showNodes();
 		// Where the mouse is: 0 to 1 from the left edge and from the bottom.
 		Rml::Vector2<double> position(const Rml::Event& event);
@@ -76,8 +81,12 @@ namespace gnubase::ui
 		void resetLevels();
 		void moveLevelsBy(double by);
 		void rampTo(size_t fromStep, double fromLevel, size_t toStep, double toLevel);
+		// Every level the press and its drag changed since the press, which goes with the gesture.
+		void sendLevels();
 		void moveNode(size_t index, double across, double value);
 		void bendNode(size_t index, double curve);
+		// What the segment after that node bends to when the mouse has moved that far from the press.
+		double bentCurve(size_t index, double moved) const;
 		void addNode(double across, double value);
 		void removeNode(size_t index);
 		void send(const engine::Json& parameters);
@@ -88,6 +97,8 @@ namespace gnubase::ui
 		std::string m_type;
 		std::vector<double> m_wave;                 // modulator.list's waveform
 		std::vector<double> m_levels;               // the step modulator's, by step
+		std::vector<double> m_pressLevels;          // theirs at the press, which its drag goes from
+		std::vector<bool> m_changed;                // the steps the press and its drag changed
 		int m_count = 16;                           // its Number of Steps
 		std::vector<engine::ModulatorNode> m_nodes; // the shaper's
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_nodesShown;
@@ -96,6 +107,10 @@ namespace gnubase::ui
 		bool m_segment = false;           // the press took the segment after the grabbed node
 		std::optional<size_t> m_rampFrom; // Alt-drag: the step it started at
 		double m_rampLevel = 0.0;
+		double m_pressCurve = 0.0;    // the curve the segment had at the press
+		double m_moveBy = 0.0;        // Shift-drag: how far the press has moved the steps so far
+		bool m_sideChained = false;   // the modulator takes its input from a side-chain source
+		Rml::Vector2<double> m_press; // where the press was
 		Rml::Vector2<double> m_last;
 		int m_gesture = 0; // of the press, 0 until it changes something
 	};

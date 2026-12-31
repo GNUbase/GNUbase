@@ -24,8 +24,10 @@ namespace gnubase::ui
 
 	namespace
 	{
-		constexpr double g_grabRadius = 8.0;     // dp around a node where a press takes it
-		constexpr double g_curvePerHeight = 2.0; // what a drag over the height adds to a segment's curve, -1 to 1
+		constexpr double g_grabRadius = 8.0; // dp around a node where a press takes it
+		constexpr double g_nodeGap = 0.005;  // how far a node keeps from its neighbours, of the cycle
+		constexpr int g_stepPoints = 8;      // curve points per step of a Step Modulator
+		constexpr int g_segmentPoints = 16;  // curve points per segment of a Shaper's envelope
 
 		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick};
@@ -94,6 +96,8 @@ namespace gnubase::ui
 		m_modulator = id;
 		m_type = type;
 		m_wave = modulator.value("waveform", Json::array()).get<std::vector<double>>();
+		// A side-chained Sample & Hold takes its input from the audio, not from its Input parameter.
+		m_sideChained = !modulator.value("sideChain", Json::array()).empty();
 		// What a press and its drag change stays theirs until they let go, so that what comes back meanwhile doesn't
 		// take the node out from under the mouse.
 		if (m_gesture == 0)
@@ -106,6 +110,8 @@ namespace gnubase::ui
 				for (int step = 0; step < m_count; ++step)
 					m_levels.at(static_cast<size_t>(step)) =
 						std::clamp(parameters.value(stepKey(static_cast<size_t>(step)), 0.0), 0.0, 1.0);
+				m_pressLevels = m_levels;
+				m_changed.assign(m_levels.size(), false);
 			}
 			else if (m_type == "shaper")
 			{
@@ -121,21 +127,54 @@ namespace gnubase::ui
 	void ModulatorGraph::show()
 	{
 		if (m_curve != nullptr)
-		{
-			std::vector<CurvePoint> points;
-			if (m_wave.empty())
-				points = {{0.0, 0.5}, {1.0, 0.5}}; // nothing plays, as an Envelope Follower's output says
-			for (size_t i = 0; i < m_wave.size(); ++i)
-			{
-				CurvePoint point;
-				point.position =
-					m_wave.size() > 1 ? static_cast<double>(i) / static_cast<double>(m_wave.size() - 1) : 0.5;
-				point.value = m_wave.at(i);
-				points.push_back(point);
-			}
-			m_curve->setPoints(std::move(points));
-		}
+			m_curve->setPoints(curvePoints());
 		showNodes();
+	}
+
+	std::vector<CurvePoint> ModulatorGraph::curvePoints() const
+	{
+		std::vector<CurvePoint> points;
+		// The two editors draw their own curve, without the phase the engine plays it with: their nodes, their steps
+		// and the segment a press takes are at the curve's own positions, and a drag shows before the engine answers.
+		if (m_type == "step")
+		{
+			const auto count = static_cast<size_t>(steps());
+			if (count == 0 || m_levels.size() < count)
+				return points;
+			for (size_t point = 0; point < count * static_cast<size_t>(g_stepPoints); ++point)
+			{
+				const size_t step = std::min(point / static_cast<size_t>(g_stepPoints), count - 1);
+				points.push_back({static_cast<double>(point) / static_cast<double>(count * g_stepPoints),
+					std::clamp(m_levels.at(step), 0.0, 1.0)});
+			}
+			points.push_back({1.0, std::clamp(m_levels.at(count - 1), 0.0, 1.0)});
+			return points;
+		}
+		if (m_type == "shaper")
+		{
+			for (size_t index = 0; index + 1 < m_nodes.size(); ++index)
+			{
+				const engine::ModulatorNode& from = m_nodes.at(index);
+				const engine::ModulatorNode& to = m_nodes.at(index + 1);
+				for (int part = 0; part < g_segmentPoints; ++part)
+				{
+					const double share = static_cast<double>(part) / g_segmentPoints;
+					points.push_back({from.position + ((to.position - from.position) * share),
+						from.value + ((to.value - from.value) * engine::automationBend(share, from.curve))});
+				}
+			}
+			if (!m_nodes.empty())
+				points.push_back({m_nodes.back().position, m_nodes.back().value});
+			return points;
+		}
+		// What the engine says the modulator plays, and nothing for one without a waveform: an Envelope Follower plays
+		// the envelope of the audio it hears and a side-chained Sample & Hold its input, which only playback has.
+		if (m_wave.empty() || (m_type == "sampleHold" && m_sideChained))
+			return points;
+		for (size_t i = 0; i < m_wave.size(); ++i)
+			points.push_back({m_wave.size() > 1 ? static_cast<double>(i) / static_cast<double>(m_wave.size() - 1) : 0.5,
+				m_wave.at(i)});
+		return points;
 	}
 
 	void ModulatorGraph::showNodes()
@@ -261,12 +300,18 @@ namespace gnubase::ui
 		letGo();
 		if (!editable() || m_change == nullptr)
 			return;
-		const Rml::Vector2<double> at = position(event);
+		m_press = position(event);
 		const bool command = held(event, "ctrl_key") || held(event, "meta_key");
-		m_last = at;
+		m_last = m_press;
+		// The press and its drag go from where they found the levels, not from where the drag left them: a step that
+		// reached 0 or 1 gets its difference back, and a ramp drawn back gives the steps it no longer crosses their
+		// levels again (p. 1054).
+		m_pressLevels = m_levels;
+		m_changed.assign(m_levels.size(), false);
+		m_moveBy = 0.0;
 		if (m_type == "step")
 		{
-			const auto step = stepAt(at.x);
+			const auto step = stepAt(m_press.x);
 			m_grabbed = step;
 			if (command)
 			{
@@ -281,23 +326,29 @@ namespace gnubase::ui
 			{
 				// Alt-drag draws a line over the steps it crosses.
 				m_rampFrom = step;
-				m_rampLevel = at.y;
+				m_rampLevel = m_press.y;
+				setLevel(step, m_press.y);
+				return;
 			}
-			setLevel(step, at.y);
+			// A Shift press changes nothing: its drag moves all of the steps from the levels it found (p. 1054).
+			if (held(event, "shift_key"))
+				return;
+			setLevel(step, m_press.y);
 			return;
 		}
-		// A Shaper's node, the curve segment after it, or nothing.
-		if (const std::optional<size_t> node = nodeAt(at))
+		// A Shaper's node, or the curve segment after it.
+		if (const std::optional<size_t> node = nodeAt(m_press))
 		{
 			m_grabbed = node;
-			if (command) // Ctrl-click makes the segment after it straight again (p. 1056)
-				bendNode(*node, 0.0);
 			return;
 		}
-		if (const std::optional<size_t> segment = segmentAt(at))
+		if (const std::optional<size_t> segment = segmentAt(m_press))
 		{
 			m_grabbed = segment;
 			m_segment = true;
+			m_pressCurve = m_nodes.at(*segment).curve;
+			if (command) // Ctrl-click makes the segment straight again (p. 1056)
+				bendNode(*segment, 0.0);
 		}
 	}
 
@@ -317,25 +368,22 @@ namespace gnubase::ui
 			}
 			if (held(event, "shift_key"))
 			{
-				// Shift-drag moves all of them by as much (p. 1054).
-				if (by.y == 0.0)
-					return;
-				moveLevelsBy(by.y);
+				// Shift-drag moves all of them by as much, from the levels the press found (p. 1054).
+				m_moveBy += by.y;
+				moveLevelsBy(m_moveBy);
 				return;
 			}
 			setLevel(*m_grabbed, at.y);
 			return;
 		}
-		if (m_nodes.empty())
+		if (*m_grabbed >= m_nodes.size())
 			return;
 		if (m_segment)
 		{
-			if (by.y == 0.0)
-				return;
-			bendNode(*m_grabbed, m_nodes.at(*m_grabbed).curve + (by.y * g_curvePerHeight));
+			bendNode(*m_grabbed, bentCurve(*m_grabbed, at.y - m_press.y));
 			return;
 		}
-		engine::ModulatorNode& node = m_nodes.at(*m_grabbed);
+		const engine::ModulatorNode& node = m_nodes.at(*m_grabbed);
 		// Shift makes the drag finer, Ctrl keeps it to the time axis and Alt to the level axis (p. 1056).
 		const double scale = held(event, "shift_key") ? 0.25 : 1.0;
 		double across = node.position;
@@ -345,6 +393,19 @@ namespace gnubase::ui
 		if (!held(event, "ctrl_key") && !held(event, "meta_key"))
 			up += by.y * scale;
 		moveNode(*m_grabbed, across, up);
+	}
+
+	double ModulatorGraph::bentCurve(size_t index, double moved) const
+	{
+		// As a curve point's handle does in the event display (ui/automationtracks.cpp): the segment's middle moves
+		// with the mouse, by as much of the segment's rise as that is of the height, so a falling segment bends the way
+		// the mouse goes too. A level segment has no rise to bend.
+		if (index + 1 >= m_nodes.size())
+			return m_pressCurve;
+		const double rise = m_nodes.at(index + 1).value - m_nodes.at(index).value;
+		if (rise == 0.0)
+			return m_pressCurve;
+		return engine::automationCurveAt(engine::automationBend(0.5, m_pressCurve) + (moved / rise));
 	}
 
 	void ModulatorGraph::doubleClick(const Rml::Event& event)
@@ -386,35 +447,37 @@ namespace gnubase::ui
 		if (step >= m_levels.size() || m_levels.at(step) == value)
 			return;
 		m_levels.at(step) = value;
+		m_changed.at(step) = true;
 		showNodes();
-		send({{"parameters", {{stepKey(step), value}}}});
+		sendLevels();
 	}
 
 	void ModulatorGraph::resetLevels()
 	{
-		Json parameters = Json::object();
 		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
+			if (m_levels.at(step) != 0.0)
+				m_changed.at(step) = true;
 			m_levels.at(step) = 0.0;
-			parameters[stepKey(step)] = 0.0;
 		}
 		showNodes();
-		send({{"parameters", std::move(parameters)}});
+		sendLevels();
 	}
 
 	void ModulatorGraph::moveLevelsBy(double by)
 	{
-		Json parameters = Json::object();
+		// Shift-drag moves the steps from the levels the press found, so that one at 0 or 1 gets its difference back
+		// when the drag returns.
 		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
-			const double value = std::clamp(m_levels.at(step) + by, 0.0, 1.0);
+			const double value = std::clamp(m_pressLevels.at(step) + by, 0.0, 1.0);
 			if (value == m_levels.at(step))
 				continue;
 			m_levels.at(step) = value;
-			parameters[stepKey(step)] = value;
+			m_changed.at(step) = true;
 		}
 		showNodes();
-		send({{"parameters", std::move(parameters)}});
+		sendLevels();
 	}
 
 	void ModulatorGraph::rampTo(size_t fromStep, double fromLevel, size_t toStep, double toLevel)
@@ -423,18 +486,38 @@ namespace gnubase::ui
 		const size_t high = std::max(fromStep, toStep);
 		const double lowLevel = fromStep <= toStep ? fromLevel : toLevel;
 		const double highLevel = fromStep <= toStep ? toLevel : fromLevel;
-		Json parameters = Json::object();
-		for (size_t step = low; step <= high && step < m_levels.size(); ++step)
+		for (size_t step = 0; step < m_levels.size(); ++step)
 		{
-			const double part =
-				high == low ? lowLevel : static_cast<double>(step - low) / static_cast<double>(high - low);
-			const double value = std::clamp(lowLevel + ((highLevel - lowLevel) * part), 0.0, 1.0);
+			// The steps that the ramp no longer crosses go back to the levels the press found.
+			double value = m_pressLevels.at(step);
+			if (step >= low && step <= high)
+			{
+				// Ramp and mouse on one step: it takes the mouse's level, which is both ends of the line then.
+				const double part =
+					high == low ? 1.0 : static_cast<double>(step - low) / static_cast<double>(high - low);
+				value = std::clamp(lowLevel + ((highLevel - lowLevel) * part), 0.0, 1.0);
+			}
 			if (value == m_levels.at(step))
 				continue;
 			m_levels.at(step) = value;
-			parameters[stepKey(step)] = value;
+			m_changed.at(step) = true;
 		}
 		showNodes();
+		sendLevels();
+	}
+
+	void ModulatorGraph::sendLevels()
+	{
+		// Every level the press and its drag changed, each time: EngineBinding::sendStep keeps only the newer waiting
+		// step of a gesture, so the levels that differ from the last step's alone would go missing (p. 1054).
+		if (m_changed.size() != m_levels.size())
+			return;
+		Json parameters = Json::object();
+		for (size_t step = 0; step < m_levels.size(); ++step)
+			if (m_changed.at(step))
+				parameters[stepKey(step)] = m_levels.at(step);
+		if (parameters.empty())
+			return;
 		send({{"parameters", std::move(parameters)}});
 	}
 
@@ -443,12 +526,18 @@ namespace gnubase::ui
 		if (index >= m_nodes.size())
 			return;
 		engine::ModulatorNode& node = m_nodes.at(index);
-		const double before = node.position;
 		const double was = node.value;
+		const double before = node.position;
 		node.value = std::clamp(value, 0.0, 1.0);
 		// The first and the last node stay at the ends of the cycle, their levels linked (p. 1055).
 		if (index > 0 && index + 1 < m_nodes.size())
-			node.position = std::clamp(across, m_nodes.at(index - 1).position, m_nodes.at(index + 1).position);
+		{
+			// A node keeps a gap to the ones beside it, which the engine needs to tell them apart; neighbours that
+			// are closer than that leave it where it is.
+			const double low = m_nodes.at(index - 1).position + g_nodeGap;
+			const double high = m_nodes.at(index + 1).position - g_nodeGap;
+			node.position = low > high ? before : std::clamp(across, low, high);
+		}
 		if (index == 0)
 			m_nodes.back().value = node.value;
 		else if (index + 1 == m_nodes.size())
