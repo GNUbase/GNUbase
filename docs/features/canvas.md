@@ -34,8 +34,8 @@ Direct3D 12 and Vulkan, [render-backend.md](../render-backend.md)). The code is 
   `own-color-tint` (`none` by default, or a color) is laid over the own color by its alpha, for the event's outline
   and for a `<waveform>` with an own color, which otherwise use `stroke-color` and `color`; `event-inset` (a length,
   default 0) keeps `<event-lanes>` events that far off their lane's top and bottom, in lanes higher than twice the
-  inset. The defaults draw as before, so only style sheets that ask change. The default theme tints the event
-  display's events this way, after the project window mockup (`art/mockups/main-window.webp`).
+  inset. The defaults draw as before, so only style sheets that ask change. The themes tint the event
+  display's events this way (#1312).
   - **The tint outlines on its own** (#1332): an event with an own color is outlined in the tinted color whenever
     `own-color-tint` isn't `none`, `stroke-width` wide, even if `stroke-color` is transparent and events without a
     color have no outline. A tint asks for the own color's outline; a style sheet that wants none sets the tint to
@@ -128,9 +128,8 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
-- `tests/theme_tests.cpp`: only the default theme sets `own-fill-opacity`, `own-color-tint` and `event-inset` to
-  something other than their defaults, so the other themes draw events as before, and no theme pads waveforms; every
-  theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
+- `tests/theme_tests.cpp`: every theme sets `own-fill-opacity`, `own-color-tint` and `event-inset` to something other
+  than their defaults, and none pads waveforms; every theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
 - `tests/uiapp_tests.cpp` compares the project window with golden images: `event-display.png` with an uncolored part,
   `event-colors.png` with a colored audio event and its waveform, colored parts plain, selected and muted, a part in
   the theme's look, parts' notes as notation in `event-scores.png`, and a drum part's in `event-drum-scores.png`.

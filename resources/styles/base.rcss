@@ -3320,7 +3320,7 @@ splitter.column .splitter-grip-horizontal
 	margin-left: 4dp;
 }
 
-/* The selected event's color swatch before its name (#1316), which only the default theme shows. */
+/* The selected event's color swatch before its name (#1316), which the themes show for an event with a color. */
 .info-color
 {
 	display: none;
@@ -3402,7 +3402,7 @@ splitter.column .splitter-grip-horizontal
 	min-width: 24dp;
 }
 
-/* The track's color swatch before its name (#1316), which only the default theme shows. */
+/* The track's color swatch before its name (#1316), which the themes show for a track with a color. */
 .inspector-color
 {
 	display: none;

@@ -35,8 +35,7 @@ zones, the status line and the transport bar, which come in that order in the re
 (p. 73) has the panel Channel, empty until the channel strip fills it with the selected track's channel (#107). The
 lower zone has its tabs at its bottom, with a Close Lower Zone button to their left that hides it (p. 83); the other
 zones have theirs at the top. The active tab of tabs at the bottom has its marker on its top edge, next to the panels
-(`[tabbar=bottom]`, #521): the flat default theme moves its accent line from the tab's bottom to its top, and the other
-themes use their own skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide Left, Lower
+(`[tabbar=bottom]`, #521), the skin `tab-active-bottom`. The project window's toolbar has Show/Hide Channel, Show/Hide Left, Lower
 and Right Zone and the Set up Window Layout menu, which shows or hides the menu bar (the reference's Show Menu Bar, p.
 55), the zones and the info line, overview line, status line and transport bar (p. 65). The overview line is part of the
 event display: while a strip is hidden, the body has the class `no-<strip>`, which the style sheet uses to hide it. A line
