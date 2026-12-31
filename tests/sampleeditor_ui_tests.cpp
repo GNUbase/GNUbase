@@ -5,8 +5,10 @@
 // the engine's side.
 #include "testutils/heldjob.h"
 #include "testutils/layoutprobe.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
+#include "ui/pseudolocale.h"
 #include "ui/rmlui.h"
 #include "ui/sampleeditor.h"
 #include "ui/sdlwindowsystem.h"
@@ -45,7 +47,8 @@ namespace
 	// frames, selected in the project window and open in the sample editor.
 	struct Fixture
 	{
-		explicit Fixture(int sampleRate = 48000, int channels = 1) : display(app.appUi().showProject())
+		explicit Fixture(int sampleRate = 48000, int channels = 1, bool pseudoLocalized = false)
+			: app({1200, 800}, pseudoLocalized), display(app.appUi().showProject())
 		{
 			test::Audio sine;
 			sine.sampleRate = sampleRate;
@@ -175,6 +178,36 @@ namespace
 
 		static bool near(double a, double b, double tolerance = 1.5) { return std::abs(a - b) <= tolerance; }
 
+		// The element and everything below it come from the string table (#52): no plain English words and no unknown
+		// ids, in visible text, tooltips and drop-down options, except what is marked data-i18n-user.
+		void audit(const std::string& selector)
+		{
+			const Json found = app.ui().dom(window, selector, 32).at("elements");
+			REQUIRE(found.size() == 1);
+			Json shown = found.at(0);
+			reveal(shown);
+			INFO(selector << ": " << shown.dump());
+			CHECK(test::translatedTree(shown));
+		}
+
+	private:
+		// Every node shown, and the keys that key commands show beside a menu item left as they are: they are not text
+		// that the table translates.
+		static void reveal(Json& node)
+		{
+			if (!node.is_object())
+				return;
+			if (node.contains("visible"))
+				node["visible"] = true;
+			const Json classes = node.value("classes", Json::array());
+			if (std::find(classes.begin(), classes.end(), "menu-keys") != classes.end())
+				node["attributes"]["data-i18n-user"] = "";
+			if (const auto children = node.find("children"); children != node.end())
+				for (Json& child : *children)
+					reveal(child);
+		}
+
+	public:
 		// The parameters the last time the command ran, or null.
 		Json lastParameters(const std::string& command)
 		{
@@ -1854,4 +1887,54 @@ TEST_CASE("the zoom keys act on the sample editor in its window and on the proje
 	REQUIRE(f.app.waitUntil([&] { return f.display.view().scale != Catch::Approx(project); }));
 	CHECK(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
 	CHECK(f.editor().scale() == Catch::Approx(full));
+}
+
+TEST_CASE("the sample editor's toolbar, info line, sections and menus take their text from the string table", "[ui]")
+{
+	Fixture f(48000, 1, true);
+	const auto pseudo = [](const char* text) { return ui::pseudoLocalize(text); };
+	f.open();
+
+	// The toolbar: the tools, the snap, grid and zoom controls, the layout buttons and the sections' own.
+	f.audit(".sample-editor-toolbar");
+	CHECK(f.text(".se-tool[se-tool=range]") == pseudo("Range Selection"));
+	CHECK(f.text(".se-tool[se-tool=scrub]") == pseudo("Scrub"));
+	CHECK(f.text(".se-layout[layout=info]") == pseudo("Info Line"));
+	CHECK(f.text(".se-layout[layout=overview]") == pseudo("Overview"));
+	CHECK(f.text("#se-zero-crossing") == pseudo("Snap to Zero Crossing"));
+	CHECK(f.text("#se-show-grid") == pseudo("Grid"));
+	// The button shows the project's grid type from the table, and the menu behind it lists them from it.
+	CHECK(f.text("#se-grid-type") == pseudo("Bar"));
+
+	// The info line: its labels and every field's value.
+	f.audit(".se-info");
+	// The fields' labels, in the order the line shows them: Format, Length, the three selection fields and Zoom.
+	const Json labels = f.elements(".se-info .info-label");
+	REQUIRE(labels.size() == 6);
+	CHECK(labels.at(2).value("text", "") == pseudo("Selection Start"));
+	CHECK(labels.at(5).value("text", "") == pseudo("Zoom"));
+	// The fields' readouts are the engine's data, with its units.
+	CHECK(f.text(".se-info [field=format]").find(" Hz, ") != std::string::npos);
+
+	// Every section of the inspector, from the Range section to the Pitch one, with the options of Convert
+	// Hitpoints to MIDI Notes.
+	f.audit(".se-inspector");
+	CHECK(f.text("#se-add-region") == pseudo("Add Region"));
+
+	// The regions list: the toolbar and a region's row, whose name stays as the user typed it.
+	f.app.call("clip.addRegion", {{"clip", f.clip}, {"name", "Excerpt"}, {"start", 2000}, {"end", 3500}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".se-region").empty(); }));
+	f.audit(".se-regions");
+	CHECK(f.text(".se-region-name") == "Excerpt");
+
+	// The menus: what the editor opens them for.
+	for (const char* menu : {"#se-process-menu", "#se-processes-menu", "#se-level-units", "#se-zoom-actions",
+			 "#se-beats-menu", "#se-pitch-snap-menu", "#se-grid-type-menu", "#se-toolbox"})
+		f.audit(menu);
+	CHECK(f.text("#se-process-menu [process=cut]") == pseudo("Cut"));
+	CHECK(f.text("#se-processes-menu [command='audio.processNormalize']") == pseudo("Normalize"));
+	CHECK(f.text("#se-level-units [level-unit=db]") == pseudo("dB"));
+	CHECK(f.text("#se-zoom-actions [zoom=inVertical]") == pseudo("Zoom In Vertically"));
+	CHECK(f.text("#se-beats-menu [beats='1/16T']") == pseudo("1/16 Triplet"));
+	CHECK(f.text("#se-pitch-snap-menu [pitch-snap=relative]") == pseudo("Relative"));
 }

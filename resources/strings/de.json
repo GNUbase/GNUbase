@@ -669,6 +669,7 @@
 	"nudge.linkGrid": "Mit Raster verknüpfen",
 	"nudge.linkPrimaryTimeFormat": "Mit primärem Zeitformat verknüpfen",
 	"plugin.builtIn": "Integriert",
+	"pool.cleanupNothing": "In den Medienordnern ist keine Datei unbenutzt.",
 	"preferences.language": "Sprache (nach einem Neustart)",
 	"preferences.linkSendPanners": "Panner-Verknüpfung für neue Spuren einschalten",
 	"project.window": "Projekt",

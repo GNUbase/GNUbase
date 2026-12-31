@@ -125,7 +125,8 @@ namespace gnubase::ui
 		void showRevealed();
 		void addFolder();
 		// Sends a command of the panel's own; a failure shows in the message line as the action's.
-		void send(const char* action, const std::string& command, const engine::Json& parameters);
+		// action is the id of the message that says what the command does, for when it fails.
+		void send(const char* actionId, const std::string& command, const engine::Json& parameters);
 		// Opens prepare-archive.rml, which asks whether to copy the external files that are there, as many as
 		// external, and says how many others are missing.
 		void askPrepareArchive(int external, int missing);
