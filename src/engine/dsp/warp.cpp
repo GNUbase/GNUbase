@@ -222,14 +222,18 @@ namespace gnubase::engine::dsp
 				m_gains.begin());
 		for (size_t f = 0; f < frames; ++f)
 		{
-			const double frame = static_cast<double>(first + static_cast<time::Samples>(f));
+			const auto frame = static_cast<double>(first + static_cast<time::Samples>(f));
 			while (next < m_gains.size() && m_gains[next].target <= frame)
 				++next;
 			double gain = 1.0;
 			if (next == 0)
+			{
 				gain = m_gains.front().gain;
+			}
 			else if (next >= m_gains.size())
+			{
 				gain = m_gains.back().gain;
+			}
 			else
 			{
 				const GainPoint& a = m_gains[next - 1];

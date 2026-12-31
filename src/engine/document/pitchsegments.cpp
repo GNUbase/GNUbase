@@ -638,14 +638,15 @@ namespace gnubase::engine
 		for (size_t i = 0; i < clip.pitchSegments.size(); ++i)
 		{
 			const ClipPitchSegment& segment = clip.pitchSegments[i];
-			if (segment.formant == 0.0 || segment.start >= map.back().source || segment.end <= map.front().source)
+			if (segment.formant == 0.0 || static_cast<double>(segment.start) >= map.back().source ||
+				static_cast<double>(segment.end) <= map.front().source)
 				continue;
-			changes.push_back({dsp::warpTarget(map, static_cast<double>(segment.start)), segment.formant * 0.12});
+			changes.emplace_back(dsp::warpTarget(map, static_cast<double>(segment.start)), segment.formant * 0.12);
 			double after = 0.0;
 			if (i + 1 < clip.pitchSegments.size() && clip.pitchSegments[i + 1].start == segment.end &&
 				clip.pitchSegments[i + 1].formant != 0.0)
 				after = clip.pitchSegments[i + 1].formant * 0.12;
-			changes.push_back({dsp::warpTarget(map, static_cast<double>(segment.end)), after});
+			changes.emplace_back(dsp::warpTarget(map, static_cast<double>(segment.end)), after);
 		}
 		std::stable_sort(
 			changes.begin(), changes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -676,7 +677,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < segments.size(); ++i)
 		{
 			const ClipPitchSegment& segment = segments[i];
-			if (segment.end <= map.front().source || segment.start >= map.back().source)
+			if (static_cast<double>(segment.end) <= map.front().source ||
+				static_cast<double>(segment.start) >= map.back().source)
 				continue;
 			const double gain = segmentGain(segment);
 			const bool joinedBefore = i > 0 && segments[i - 1].end == segment.start;
@@ -802,7 +804,7 @@ namespace gnubase::engine
 	// Extract MIDI (reference manual pp. 687-689): makes a MIDI part from an audio event's pitch segments, with
 	// pitch bends or note expression curves and a velocity or volume from the audio. One undo step, or the range
 	// clipboard without one.
-	Json extractMidi(ProjectModel& model, Project& project, CommandContext& context)
+	static Json extractMidi(ProjectModel& model, Project& project, CommandContext& context)
 	{
 		const Json& parameters = context.parameters();
 		const auto id = parameters.at("event").get<ObjectId>();

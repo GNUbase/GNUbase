@@ -1902,8 +1902,7 @@ namespace gnubase::ui
 		{
 			const Json* current = clip();
 			m_binding.send("clip.setPitchBypass",
-				{{"clip", m_view.at("clip")},
-					{"bypass", !(current != nullptr && current->value("pitchBypass", false))}});
+				{{"clip", m_view.at("clip")}, {"bypass", current == nullptr || !current->value("pitchBypass", false)}});
 		}
 		else if (hasEvent() && id == "se-pitch-analyze")
 		{

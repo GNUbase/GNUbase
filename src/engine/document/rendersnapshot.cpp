@@ -853,7 +853,7 @@ namespace gnubase::engine
 			event.length = frozen.length;
 			channel.audioEvents.push_back(std::move(event));
 			snapshot.media.push_back(
-				{channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {}, {}, {}});
+				{channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {}, {}, {}, {}, {}});
 		}
 
 		// Whether a folder around a track has the state: folders without a group channel mute and solo the tracks
@@ -2054,7 +2054,8 @@ namespace gnubase::engine
 		for (const auto& [id, media] : project.media)
 		{
 			mediaIndex[id] = static_cast<int>(snapshot->media.size());
-			snapshot->media.push_back({id, media.path, media.sampleRate, media.channels, media.length, {}, {}, {}});
+			snapshot->media.push_back(
+				{id, media.path, media.sampleRate, media.channels, media.length, {}, {}, {}, {}, {}});
 		}
 		for (const auto& [id, clip] : project.clips)
 			snapshot->clips.push_back({id, clip.media, clip.fadeIn, clip.fadeOut});
