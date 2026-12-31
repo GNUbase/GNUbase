@@ -412,7 +412,8 @@ jobs:
         # with 259 and 300 of their 1936 tests left, and one of asan-ubsan's took 145 (03ea4dc9, 28 Dec 2026), so main
         # has six. Pull requests leave out the [ui] tests, most of the test time, and keep to two jobs. A sanitizer's
         # shards share one compiler cache, which the first saves; the sanitizer-checks job below gives the checks that
-        # main requires, and counts these shards.
+        # main requires, and counts these shards. asan-ubsan checks the RmlUi fork too (CMakeLists.txt), which makes the
+        # [ui] tests about 8 % slower (Dec 2026).
         key: [asan-ubsan, tsan]
         shards: ["${{ github.event_name == 'pull_request' && 2 || 6 }}"]
         shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4, 5, 6]') }}
