@@ -219,7 +219,8 @@ namespace gnubase::engine
 		// The node whose view of the panel is moved: the panel's own, or one that shares its parameters.
 		const auto own = shown.value("node", std::string());
 		const auto shownFor = parameters.value("node", own);
-		if (!midi::deviceHasNode(device, shownFor))
+		// The device itself is no node, and a device without a structure has panels of it alone.
+		if (!shownFor.empty() && !midi::deviceHasNode(device, shownFor))
 			throw CommandError(name + " has no node " + shownFor);
 		if (!midi::panelShownFor(device, shown, shownFor))
 			throw CommandError("the panel " + panelName + " of " + name + " is not shown for node " + shownFor);
