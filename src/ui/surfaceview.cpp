@@ -11,10 +11,12 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <string_view>
 
 namespace gnubase::ui
 {
@@ -75,6 +77,40 @@ namespace gnubase::ui
 				layout.maxY = std::max(layout.maxY, place.y + place.height);
 			}
 			return layout;
+		}
+
+		// Where the first sentence of a description ends: at its first ". " outside parentheses, but not the one of an
+		// abbreviation.
+		size_t sentenceEnd(const std::string& text)
+		{
+			constexpr std::array<std::string_view, 6> abbreviations = {"Max", "Exp", "e.g", "i.e", "p", "pp"};
+			int depth = 0;
+			for (size_t i = 0, word = 0; i < text.size(); ++i)
+			{
+				const char c = text[i];
+				if (c == ')')
+					depth = std::max(0, depth - 1);
+				else if (c == '(')
+					++depth;
+				else if (c == '.' && depth == 0 && text.compare(i, 2, ". ") == 0 &&
+					std::find(abbreviations.begin(), abbreviations.end(),
+						std::string_view(text).substr(word, i - word)) == abbreviations.end())
+					return i;
+				if (c == ' ' || c == '(')
+					word = i + 1;
+			}
+			return text.size();
+		}
+
+		// Takes the citations of the reference manual out of a description: they tell a user nothing.
+		void removeCitations(std::string& text)
+		{
+			constexpr std::string_view citation = " (reference manual p";
+			for (size_t start = text.find(citation); start != std::string::npos; start = text.find(citation, start))
+			{
+				const size_t end = text.find(')', start);
+				text.erase(start, end == std::string::npos ? end : end + 1 - start);
+			}
 		}
 	}
 
@@ -207,7 +243,8 @@ namespace gnubase::ui
 		std::string text = keys.description(command);
 		if (text.empty())
 			return command;
-		text.erase(std::min(text.find(". "), text.size()));
+		text.erase(sentenceEnd(text));
+		removeCitations(text);
 		if (text.size() > longest)
 		{
 			size_t end = std::min(text.rfind(' ', longest), longest);

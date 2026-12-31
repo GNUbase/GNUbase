@@ -114,6 +114,17 @@ namespace gnubase::ui
 			return target == "page" ? "mappingAssistant.typeAction" : "mappingAssistant.typeCommand";
 		}
 
+		// What decides which parameters a channel has and changes with channel.changed alone: its instrument and the
+		// MIDI effects in its slots.
+		Json devicesOf(const Json& channel)
+		{
+			Json effects = Json::array();
+			for (const char* section : {"midiInserts", "midiSends"})
+				for (const Json& slot : channel.value(section, Json::object()).value("slots", Json::array()))
+					effects.push_back(slot.value("effect", std::string()));
+			return {channel.value("instrument", std::string()), std::move(effects)};
+		}
+
 		uint64_t trackOf(const Json& remote)
 		{
 			const Json track = remote.value("track", Json());
@@ -147,6 +158,8 @@ namespace gnubase::ui
 				if (!changedOnly(event, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					requestProject();
 			}));
+		m_subscriptions.push_back(
+			binding.on("channel.changed", [this](const engine::Event& event) { channelChanged(event); }));
 		m_subscriptions.push_back(binding.on("project.reset",
 			[this](const engine::Event&)
 			{
@@ -246,6 +259,9 @@ namespace gnubase::ui
 			std::none_of(shown->at("controls").begin(), shown->at("controls").end(),
 				[this](const Json& control) { return control.at("name") == m_control; }))
 			m_control.clear();
+		// A control that was chosen before the list was here selects its mapping now, as chooseControl does.
+		if (shown != nullptr && m_mapping.empty() && activeMapping(*shown, m_control) != nullptr)
+			m_mapping = m_control;
 		render();
 	}
 
@@ -256,11 +272,15 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
+				std::map<uint64_t, Json> devices;
+				for (const Json& channel : result.value.value("channels", Json::array()))
+					devices[channel.value("id", uint64_t{0})] = devicesOf(channel);
 				m_channels.clear();
 				for (const Json& track : result.value.value("tracks", Json::array()))
 					if (const auto channel = track.value("channel", uint64_t{0}); channel != 0)
-						m_channels.push_back({channel, track.value("id", uint64_t{0}),
-							track.value("name", std::string()), track.value("type", std::string()) == "midi"});
+						m_channels.push_back(
+							{channel, track.value("id", uint64_t{0}), track.value("name", std::string()),
+								track.value("type", std::string()) == "midi", devices[channel]});
 				m_parametersAsked.clear(); // an insert may have come or gone; the names shown stay until the answer
 				render();
 			});
@@ -285,6 +305,28 @@ namespace gnubase::ui
 				m_parameters[channel] = std::move(names);
 				render();
 			});
+	}
+
+	void MappingAssistant::channelChanged(const engine::Event& event)
+	{
+		const auto described = event.data.find("channel");
+		if (described == event.data.end() || !described->is_object())
+			return;
+		const auto id = described->value("id", uint64_t{0});
+		const auto found = std::find_if(
+			m_channels.begin(), m_channels.end(), [id](const Channel& channel) { return channel.id == id; });
+		Json devices = devicesOf(*described);
+		if (found == m_channels.end() || found->devices == devices)
+			return;
+		found->devices = std::move(devices);
+		// A parameter of the instrument or an effect that the user chose may mean another one now.
+		if (m_function.is_object() && m_function.value("type", std::string()) == "parameter" &&
+			channelAt(m_function.value("channel", Json())) == id)
+			if (const auto type = m_function.at("target").value("type", std::string());
+				type == "instrument" || type == "midiEffect")
+				pick(nullptr);
+		m_parametersAsked.erase(id);
+		render();
 	}
 
 	const Json* MappingAssistant::surface() const

@@ -10,6 +10,7 @@
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
+#include "ui/surfaceview.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -17,6 +18,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -45,6 +47,12 @@ namespace
 			{"message", {{"status", "cc"}, {"number", number}}}};
 	}
 
+	Json instrumentParameter(const Json& channel, int id)
+	{
+		return {{"target",
+			{{"type", "parameter"}, {"channel", channel}, {"target", {{"type", "instrument"}, {"parameter", id}}}}}};
+	}
+
 	// The project window with two audio tracks and the surface Acme/Mini: a knob mapped to the first one's pan by the
 	// script, a fader and a button, on the page Mix.
 	struct Assistant
@@ -71,6 +79,12 @@ namespace
 		void open()
 		{
 			app.keys().run("window.mappingAssistant", Json::object(), app.main(), nullptr);
+			waitForWindow();
+		}
+
+		// Waits for the assistant's window that something other than open opens, with its list.
+		void waitForWindow()
+		{
 			REQUIRE(app.waitUntil([&] { return app.appUi().mappingAssistantWindow() != 0; }));
 			window = app.appUi().mappingAssistantWindow();
 			REQUIRE(app.waitUntil([&] { return elements(controlAt("Knob")).size() == 1; }));
@@ -427,19 +441,15 @@ TEST_CASE("the mapping assistant adds, duplicates, renames and deletes mapping p
 TEST_CASE("Pick for MIDI Remote Mapping and the MIDI Remote tab open the mapping assistant", "[ui]")
 {
 	Assistant assistant;
-	const auto openWindow = [&]
-	{
-		REQUIRE(assistant.app.waitUntil([&] { return assistant.app.appUi().mappingAssistantWindow() != 0; }));
-		assistant.window = assistant.app.appUi().mappingAssistantWindow();
-	};
-	// A double click on a control in the tab chooses it in the assistant.
+	// A double click on a control in the tab chooses it in the assistant and selects its mapping.
 	assistant.app.appUi().docking().open("midiRemote");
 	const std::string knob = ".midi-remote-panel .midi-control[control=\"Knob\"]";
 	REQUIRE(assistant.app.waitUntil([&] { return assistant.elements(knob).size() == 1; }));
 	assistant.step();
 	assistant.click(knob, 2);
-	openWindow();
+	assistant.waitForWindow();
 	REQUIRE(assistant.shows("Knob", "No Function"));
+	REQUIRE(assistant.app.waitUntil([&] { return assistant.text("#mapping-configured-control") == "Knob"; }));
 
 	// The context menu of a parameter: the mixer's pan of the second track.
 	assistant.app.call("controllerSurface.pick", {{"track", assistant.tracks.at(1)}, {"target", {{"type", "pan"}}}});
@@ -465,6 +475,183 @@ TEST_CASE("Pick for MIDI Remote Mapping and the MIDI Remote tab open the mapping
 	assistant.app.ui().click(
 		mixer, {"#mixer-parameter-menu .pick-mapping", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	REQUIRE(assistant.shows("Knob", "Channel 1: Volume"));
+}
+
+TEST_CASE("the MIDI Remote tab's info line and the project toolbar open the mapping assistant", "[ui]")
+{
+	Assistant assistant;
+	std::string button;
+	SECTION("the info line's button")
+	{
+		assistant.app.appUi().docking().open("midiRemote");
+		button = ".midi-remote-panel [action=mappingAssistant]";
+	}
+	SECTION("the toolbar's button, in a section that is hidden by default")
+	{
+		CHECK(assistant.has("#toolbar [section=midiRemote]", "hidden"));
+		assistant.app.appUi().docking().setSectionHidden("project", "toolbar", "midiRemote", false);
+		button = "#open-mapping-assistant";
+	}
+	REQUIRE(assistant.app.waitUntil(
+		[&]
+		{
+			const Json found = assistant.elements(button);
+			return found.size() == 1 && found[0].value("visible", false);
+		}));
+	assistant.step();
+	assistant.click(button);
+	assistant.waitForWindow();
+	REQUIRE(assistant.shows("No Control", "No Function"));
+	CHECK(assistant.text("#mapping-surface-name") == g_surface);
+}
+
+TEST_CASE("Pick for MIDI Remote Mapping in the instrument panel chooses the instrument's parameter", "[ui]")
+{
+	Assistant assistant;
+	const Json synth = assistant.app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	assistant.app.keys().run("window.instrumentRack", Json::object(), assistant.app.main(), nullptr);
+	const std::string edit =
+		"#instrument-" + std::to_string(synth.at("track").at("id").get<uint64_t>()) + " .instrument-edit";
+	REQUIRE(assistant.app.waitUntil([&] { return assistant.elements(edit).size() == 1; }));
+	assistant.step();
+	assistant.click(edit);
+	const std::string level = "#instrument-panel valuefield[parameter=0]";
+	REQUIRE(assistant.app.waitUntil(
+		[&]
+		{
+			for (const ui::Window* each : assistant.app.shell().windows())
+				if (assistant.app.ui().dom(each->id(), level, 0).at("elements").size() == 1)
+					assistant.window = each->id();
+			return assistant.window.has_value();
+		}));
+	assistant.step();
+	assistant.app.ui().click(assistant.window, {level, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	REQUIRE(assistant.app.waitUntil([&] { return assistant.elements("#instrument-parameter-menu.open").size() == 1; }));
+	assistant.step();
+	assistant.click("#instrument-parameter-menu .pick-mapping");
+	assistant.waitForWindow();
+	REQUIRE(assistant.shows("No Control", "Channel 3: Level"));
+	assistant.click(Assistant::controlAt("Fader"));
+	assistant.click("#mapping-apply");
+	REQUIRE(assistant.app.waitUntil([&] { return !assistant.mapping("Fader").is_null(); }));
+	CHECK(assistant.mapping("Fader").at("target") == instrumentParameter(2, 0).at("target"));
+}
+
+TEST_CASE("the mapping assistant takes over the parameters of a channel's new instrument and MIDI effects", "[ui]")
+{
+	const char* section = GENERATE("midiInserts", "midiSends"); // where the effects go
+	Assistant assistant;
+	const Json added = assistant.app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json channel = added.at("channel").at("id");
+	Json fader = instrumentParameter(2, 0);
+	fader["surface"] = g_surface;
+	fader["control"] = "Fader";
+	assistant.app.call("controllerSurface.map", fader);
+	assistant.open();
+	const auto mapped = [&](const std::string& function)
+	{
+		return assistant.app.waitUntil(
+			[&] { return assistant.text(Assistant::controlAt("Fader") + " .midi-control-function") == function; });
+	};
+	const auto lists = [&](const std::string& name)
+	{
+		const Json rows = assistant.elements("#mapping-function-list listitem.function");
+		return std::any_of(
+			rows.begin(), rows.end(), [&](const Json& row) { return row.value("text", std::string()) == name; });
+	};
+	REQUIRE(mapped("Channel 3: Level"));
+	assistant.expand("Mixer");
+	assistant.expand("3: " + added.at("track").at("name").get<std::string>());
+	assistant.click(assistant.function("Level"));
+	REQUIRE(assistant.shows("No Control", "Channel 3: Level"));
+
+	// The chosen function was the old instrument's.
+	assistant.app.call("channel.set", {{"channel", channel}, {"instrument", "sampler"}});
+	REQUIRE(assistant.shows("No Control", "No Function"));
+	REQUIRE(mapped("Channel 3: Root key"));
+	REQUIRE(assistant.app.waitUntil([&] { return lists("Root key") && !lists("Level"); }));
+
+	// The MIDI effects.
+	const auto effect = [&](const std::string& id)
+	{
+		assistant.app.call(
+			"channel.set", {{"channel", channel}, {section, {{"slots", Json::array({{{"effect", id}}})}}}});
+	};
+	effect("chordGenerator");
+	REQUIRE(assistant.app.waitUntil([&] { return lists("Chord"); }));
+	assistant.click(assistant.function("Chord"));
+	REQUIRE(assistant.shows("No Control", "Channel 3: Chord"));
+	effect("arpeggiator");
+	REQUIRE(assistant.shows("No Control", "No Function"));
+	REQUIRE(assistant.app.waitUntil([&] { return !lists("Chord"); }));
+	// Another setting of the channel keeps the chosen function.
+	assistant.click(assistant.function("Root key"));
+	REQUIRE(assistant.shows("No Control", "Channel 3: Root key"));
+	assistant.app.call("channel.set", {{"channel", channel}, {"monitor", true}});
+	assistant.app.call("controllerSurface.map", fader); // announced after it
+	assistant.step();
+	CHECK(assistant.text("#mapping-function") == "Channel 3: Root key");
+}
+
+TEST_CASE("the mapping assistant zooms the surface with its buttons and G and H", "[ui]")
+{
+	Assistant assistant;
+	assistant.open();
+	const auto width = [&]
+	{ return assistant.elements(Assistant::controlAt("Knob")).at(0).at("box").at("width").get<double>(); };
+	const double fitted = width();
+	const auto wider = [&](double than) { return assistant.app.waitUntil([&] { return width() > than + 1.0; }); };
+	const auto fits = [&] { return assistant.app.waitUntil([&] { return std::abs(width() - fitted) <= 1.0; }); };
+	assistant.click("#mapping-zoom-in");
+	REQUIRE(wider(fitted));
+	assistant.click("#mapping-zoom-out");
+	REQUIRE(fits());
+
+	// Reference manual p. 1035: G zooms in, H out.
+	assistant.app.ui().key(assistant.window, "G");
+	REQUIRE(wider(fitted));
+	const double once = width();
+	assistant.app.ui().key(assistant.window, "G");
+	REQUIRE(wider(once));
+	assistant.app.ui().key(assistant.window, "H");
+	assistant.app.ui().key(assistant.window, "H");
+	REQUIRE(fits());
+	assistant.app.ui().key(assistant.window, "G");
+	REQUIRE(wider(fitted));
+	assistant.click("#mapping-zoom-fit");
+	REQUIRE(fits());
+}
+
+TEST_CASE("a mapped command shows the first sentence of its description", "[ui]")
+{
+	Assistant assistant;
+	const ui::KeyCommands& keys = assistant.app.keys();
+	const std::string expected =
+		"Shows or hides the Max. Record Time window: the remaining record time, as the status line shows it";
+	CHECK(ui::commandText(keys, "window.maxRecordTime") == expected + ".");
+	CHECK(ui::commandText(keys, "window.videoPlayer").rfind("Opens or closes the video player window, which", 0) == 0);
+	CHECK(ui::commandText(keys, "midi.reset").rfind("MIDI > Reset: ends held instrument notes", 0) == 0);
+	for (const Json& command : keys.commands())
+	{
+		const std::string text = ui::commandText(keys, command.at("command").get<std::string>());
+		INFO(text);
+		CHECK(!text.empty());
+		CHECK(text.find("(reference manual") == std::string::npos);
+		// Cut off in the middle only when the sentence is too long.
+		if (text.size() < 3 || text.compare(text.size() - 3, 3, "...") != 0)
+			CHECK(std::count(text.begin(), text.end(), '(') == std::count(text.begin(), text.end(), ')'));
+	}
+
+	// The MIDI Remote tab and the assistant both show it.
+	assistant.app.call("controllerSurface.map",
+		{{"surface", g_surface}, {"control", "Play"},
+			{"target", {{"type", "uiCommand"}, {"command", "window.maxRecordTime"}}}});
+	assistant.app.appUi().docking().open("midiRemote");
+	const std::string play = ".midi-remote-panel .midi-control[control=\"Play\"] .midi-control-function";
+	REQUIRE(assistant.app.waitUntil([&] { return assistant.text(play) == expected + "."; }));
+	assistant.open();
+	REQUIRE(assistant.app.waitUntil(
+		[&] { return assistant.text(Assistant::controlAt("Play") + " .midi-control-function") == expected + "."; }));
 }
 
 TEST_CASE("Remove Mapping in a control's context menu removes the user's mapping in the MIDI Remote tab", "[ui]")

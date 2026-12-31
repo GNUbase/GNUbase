@@ -52,8 +52,9 @@ namespace gnubase::ui
 		double zoom, const std::function<std::string(const engine::Json* mapping)>& describe,
 		const std::function<std::string(const std::string& control)>& classes);
 
-	// What a command does, in short: the first sentence of its description, or its id without one. Whole descriptions
-	// can be thousands of characters long, which RmlUi takes seconds to cut off with an ellipsis.
+	// What a command does, in short: the first sentence of its description without citations of the reference manual,
+	// or its id without one. Whole descriptions can be thousands of characters long, which RmlUi takes seconds to cut
+	// off with an ellipsis.
 	std::string commandText(const KeyCommands& keys, const std::string& command);
 	// The function that a mapping, which may be null, maps, for the user. parameterName names the parameter of a
 	// parameter target.

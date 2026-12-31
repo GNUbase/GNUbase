@@ -128,8 +128,8 @@ manual pp. 1014-1018, `resources/styles/midiremote.rcss`). It follows `controlle
   controller first shows, and the zoom limits are relative to that. The surface is fitted to the tab again whenever its
   size changes, such as when the lower zone's splitter moves. A control that moved is marked, and so is the one under
   the mouse. Small controls stay within their places, so the gap and the 12 dp minimum size don't make them overlap. A
-  mapping with a parameter target shows the channel and the parameter's name, a command the command's description and a
-  page its number or Next Page and Previous Page.
+  mapping with a parameter target shows the channel and the parameter's name, a command the first sentence of the command's
+  description and a page its number or Next Page and Previous Page.
 - **The controllers overview** lists every surface with whether its input is connected. Clicking one shows its
   surface; Previous and Next cycle through them. The indicator between them lights while another controller sends MIDI
   data and goes out shortly after its last movement. Add MIDI Controller Surface opens the dialog that adds a surface
@@ -279,5 +279,6 @@ The engine refuses to change the controls of a surface that a script defined wit
   success, and that they have no untranslated text in pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader
   drag with the MIDI Remote tab open reads the project at most once. `tests/mappingassistant_ui_tests.cpp` covers the
   mapping assistant: choosing by touching a control and moving a parameter, also when the control moves its own, both
-  bypasses, Pick for MIDI Remote Mapping, the functions browser with its search and double clicks, sorting, configuring
-  and removing mappings, the mapping pages, opening it from the tab, no surface and pseudo mode.
+  bypasses, Pick for MIDI Remote Mapping, the functions browser with its search and double clicks, a channel's new
+  instrument and MIDI effects, the zoom, sorting, configuring and removing mappings, the mapping pages, opening it from
+  the tab and the toolbar, no surface, the texts of commands and pseudo mode.

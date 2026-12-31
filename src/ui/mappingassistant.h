@@ -57,6 +57,7 @@ namespace gnubase::ui
 			uint64_t track = 0;
 			std::string name;
 			bool midi = false;
+			engine::Json devices; // what gives it parameters of its own (devicesOf)
 		};
 
 		// A row of the functions browser: a category, or a function with its target.
@@ -82,6 +83,8 @@ namespace gnubase::ui
 		void takeList(const engine::Json& list);
 		void requestProject();
 		void requestParameters(uint64_t channel);
+		// Asks for the parameters again when the channel has another instrument or other MIDI effects.
+		void channelChanged(const engine::Event& event);
 		void functionTouched(const engine::Event& event);
 		void controlTouched(const engine::Event& event);
 		void chooseControl(const std::string& control);
