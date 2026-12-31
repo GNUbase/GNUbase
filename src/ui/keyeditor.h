@@ -410,7 +410,8 @@ namespace gnubase::ui
 		void takeClickPatterns(const engine::Json& metronome);
 		// The ruler over the note display with the locators and the part borders' flags (#2883, #2900): showRuler gives
 		// it the time format and the project's time, placeRuler the stretch shown. placeLocators places the locator
-		// range in the note display, which shows it only without the part borders (p. 313).
+		// range in the note display, which shows it only without the part borders (p. 313) and not while the
+		// independent track loop is on, which hides the locators in the ruler too (p. 1142).
 		void addRuler(Rml::Element& root);
 		void showRuler();
 		void showRulerMenu();

@@ -816,6 +816,7 @@ TEST_CASE("the independent track loop shows in the key and drum editors' ruler, 
 	CHECK(f.elements(".ruler-track-loop").size() == 1);
 	CHECK(!f.has(".ruler-track-loop", "shown"));
 	CHECK(shows(".ruler-locator-range"));
+	REQUIRE(f.app.waitUntil([&] { return shows(".key-editor-locators"); }));
 	f.snapOn();
 
 	// Turned on without a range, the loop takes the active part's: the bar spans the stretch shown, and the project's
@@ -824,6 +825,8 @@ TEST_CASE("the independent track loop shows in the key and drum editors' ruler, 
 	REQUIRE(f.app.waitUntil([&] { return loop() == Range{0, 2 * g_bar}; }));
 	REQUIRE(f.app.waitUntil([&] { return spans(0, 8); }));
 	REQUIRE(f.app.waitUntil([&] { return !shows(".ruler-locator-range") && !shows(".ruler-locator[edge=left]"); }));
+	// The band across the notes shows the same locators, so it goes with them while the loop is on (p. 1142).
+	REQUIRE(f.app.waitUntil([&] { return !shows(".key-editor-locators"); }));
 
 	// Ctrl (Cmd) and a click set its start, Alt (Opt) and a click its end, snapped, and the project's locators stay
 	// where they were.
@@ -856,6 +859,7 @@ TEST_CASE("the independent track loop shows in the key and drum editors' ruler, 
 	f.app.call("editor.set", {{"editor", "window"}, {"trackLoop", false}});
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".ruler-track-loop", "shown"); }));
 	REQUIRE(f.app.waitUntil([&] { return shows(".ruler-locator-range"); }));
+	REQUIRE(f.app.waitUntil([&] { return shows(".key-editor-locators"); }));
 	f.click(f.ruler(1.04 * g_quarter, 0.25), {"ctrl"});
 	REQUIRE(f.app.waitUntil([&] { return transport("left") == g_beatSamples; }));
 }

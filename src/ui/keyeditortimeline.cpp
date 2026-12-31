@@ -230,7 +230,9 @@ namespace gnubase::ui
 		const auto [left, right] = m_ruler->locators();
 		const double from = std::clamp(fraction(std::min(left, right)), 0.0, 1.0);
 		const double to = std::clamp(fraction(std::max(left, right)), 0.0, 1.0);
-		setClass(band, "off", bordersShown() || !(to > from));
+		// The ruler hides the locators while the track loop is on (p. 1142): so does the band across the notes, which
+		// could be taken for the loop's range.
+		setClass(band, "off", bordersShown() || m_view.value("trackLoop", false) || !(to > from));
 		setClass(band, "cycle", m_ruler->cycle());
 		setClass(band, "reversed", right < left);
 		band->SetProperty(Rml::PropertyId::Left, percent(from));

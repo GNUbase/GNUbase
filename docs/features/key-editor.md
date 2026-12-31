@@ -151,8 +151,9 @@ the edits of several parts go in one `history.transaction`.
       .key-editor-keys-zoom           the keyboard's left part, where a drag zooms and scrolls (below); the pointer
                                       is the four-point arrow over it
     .key-editor-grid                  128 .key-editor-row (.black); .editor-grid with the canvases .grid-bars,
-                                      .grid-beats and .grid-steps; .key-editor-locators, the locator range;
-                                      .part-border-lines (midi-editors.md); .project-cursor (.off out of view);
+                                      .grid-beats and .grid-steps; .key-editor-locators, the locator range, .off
+                                      out of view with the part borders shown or the loop on; .part-border-lines
+                                      (midi-editors.md); .project-cursor (.off out of view);
                                       .key-editor-notes with a .key-note[part][note]
                                       per note (.selected, .inactive outside the part editing mode, .drawing,
                                       .muted, .other-part while Show Part Borders grays it out);
@@ -219,8 +220,9 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   the project window's ruler, a press there is a drag once it moved 3 dp, and one with both ends at the same position
   defines no range. A drag sends its `transport.set` when it is released. While the project's Snap is on (`snap.set`),
   the cursor and the locators snap to the editor's grid. The locator range also shows across the note display while Show
-  Part Borders is off (p. 313). With the view's Independent Track Loop on, the ruler shows the loop's bar along its upper
-  edge in a color of its own (`.ruler-track-loop`, [midi-editors.md](midi-editors.md)) and hides the project's locators
+  Part Borders is off (p. 313), and only while the loop is off: with the view's Independent Track Loop on, the ruler
+  shows the loop's bar along its upper edge in a color of its own (`.ruler-track-loop`,
+  [midi-editors.md](midi-editors.md)) and hides the project's locators, and the band across the notes goes with them
   (p. 1142): Ctrl (Cmd) and a click in the ruler set the loop's start and Alt (Opt) and a click its end, both in the
   lower half too, and a press in the upper half sets neither the loop nor, its locators hidden, the project's range.
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
@@ -446,13 +448,13 @@ the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one s
 time format menu in both editors; each gesture on the locators, a click that slips by less than a drag, cycle mode, a
 reversed range and following the transport; the independent track loop's bar in the key and drum editors' ruler, which
 takes the active part's range at first and shows what of the loop lies in the stretch, the loop's start and end set by
-Ctrl (Cmd) and Alt (Opt) clicks while the project's locators stay where they were, the locators hidden while the loop is
-on with a press in the ruler's upper half then setting nothing and its lower half still locating, and the locators back
-once it is off, with the loop's start and end in the key and drum editors' status line, in the ruler's time format and
-gone once it is off; the project cursor in both editors, after a tempo change, zoomed, scrolled and during playback,
-Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F and after a restart; the
-part borders dragged and undone, a note drawn in the added stretch, a locked part and track, the other parts' notes
-grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
+Ctrl (Cmd) and Alt (Opt) clicks while the project's locators stay where they were, the locators and the band across the
+notes hidden while the loop is on with a press in the ruler's upper half then setting nothing and its lower half still
+locating, and both back once it is off, with the loop's start and end in the key and drum editors' status line, in the
+ruler's time format and gone once it is off; the project cursor in both editors, after a tempo change, zoomed, scrolled
+and during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with
+F and after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part and track,
+the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
 `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
   editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,
