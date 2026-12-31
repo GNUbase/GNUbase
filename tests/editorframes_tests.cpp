@@ -69,6 +69,14 @@ namespace
 			const std::scoped_lock lock(m_mutex);
 			m_keys.push_back(key);
 		}
+		void guiFrameMoved(int32_t x, int32_t y, uint32_t width, uint32_t height) override
+		{
+			frameX.store(x);
+			frameY.store(y);
+			frameWidth.store(width);
+			frameHeight.store(height);
+			frameMoves.fetch_add(1);
+		}
 		std::vector<plugin::KeyEvent> keys() const
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -77,6 +85,11 @@ namespace
 
 		std::atomic<uint64_t> size{0}; // width in the high half
 		std::atomic<int> closed{0};    // 1: closed, 2: closed and destroyed
+		std::atomic<int32_t> frameX{0};
+		std::atomic<int32_t> frameY{0};
+		std::atomic<uint32_t> frameWidth{0};
+		std::atomic<uint32_t> frameHeight{0};
+		std::atomic<int> frameMoves{0};
 
 	private:
 		mutable std::mutex m_mutex;
@@ -1059,4 +1072,86 @@ TEST_CASE("the host process answers the engine while Windows moves a frame", "[i
 	CHECK(f.gui->guiCreate(plugin::WindowApi::Win32, false));
 }
 
+TEST_CASE("an editor's frame reports where it is on the desktop and follows a move", "[integration]")
+{
+	Fixture f;
+	auto* frame = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frame != nullptr);
+	plugin::EditorArea bounds;
+	CHECK(!frame->guiFrameBounds(bounds)); // no editor is open
+
+	HWND window = f.open();
+	REQUIRE(frame->guiFrameBounds(bounds));
+	// The frame's outer rectangle, also where no monitor shows it.
+	const auto outerOf = [](HWND each)
+	{
+		const DPI_AWARENESS_CONTEXT before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+		RECT outer = {};
+		GetWindowRect(each, &outer);
+		SetThreadDpiAwarenessContext(before);
+		return std::array<LONG, 4>{outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top};
+	};
+	const std::array<LONG, 4> outer = outerOf(window);
+	CHECK(bounds.x == outer[0]);
+	CHECK(bounds.y == outer[1]);
+	CHECK(bounds.width == static_cast<uint32_t>(outer[2]));
+	CHECK(bounds.height == static_cast<uint32_t>(outer[3]));
+	// The engine hears of it, and of a move by the user.
+	REQUIRE(eventually([&] { return f.host.frameMoves.load() > 0; }));
+	CHECK(f.host.frameX.load() == outer[0]);
+	CHECK(f.host.frameY.load() == outer[1]);
+	CHECK(f.host.frameWidth.load() == static_cast<uint32_t>(outer[2]));
+	CHECK(f.host.frameHeight.load() == static_cast<uint32_t>(outer[3]));
+	const int moves = f.host.frameMoves.load();
+	SetWindowPos(window, nullptr, outer[0] + 40, outer[1] + 30, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	REQUIRE(eventually([&] { return f.host.frameMoves.load() > moves; }));
+	CHECK(f.host.frameX.load() == outer[0] + 40);
+	CHECK(f.host.frameY.load() == outer[1] + 30);
+	// A floating editor has no frame.
+	f.gui->guiDestroy();
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	REQUIRE(f.gui->guiShow());
+	CHECK(!frame->guiFrameBounds(bounds));
+	f.gui->guiDestroy();
+}
+
+TEST_CASE(
+	"Allow Window to be Resized runs an editor that takes a scale without per-monitor DPI awareness", "[integration]")
+{
+	const auto aware = [](HWND window)
+	{
+		return AreDpiAwarenessContextsEqual(
+				   GetWindowDpiAwarenessContext(window), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE;
+	};
+	const auto awareness = [](HWND view) { return reinterpret_cast<uintptr_t>(RemovePropW(view, L"awareness")); };
+	Fixture f("test:editor");
+	auto* frameExtension = plugin::extension<plugin::GuiFrame>(*f.remote);
+	REQUIRE(frameExtension != nullptr);
+	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	f.set({{g_scale, 1.0}}); // follows the scale and would take it
+	REQUIRE(frameExtension->guiSetAllowWindowResize(true));
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!f.gui->guiSetScale(0.75));
+	REQUIRE(f.gui->guiShow());
+	HWND frame = frameOf(*f.remote);
+	REQUIRE(frame != nullptr);
+	CHECK(!aware(frame));
+	// The editor gets no scale and is unaware too, so Windows scales the whole frame as the OS does.
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(640, 480));
+	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	CHECK(awareness(view) == 1);
+	f.gui->guiDestroy();
+
+	// Off again, the same editor takes the scale.
+	REQUIRE(frameExtension->guiSetAllowWindowResize(false));
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(f.gui->guiSetScale(0.75));
+	REQUIRE(f.gui->guiShow());
+	frame = frameOf(*f.remote);
+	REQUIRE(frame != nullptr);
+	CHECK(aware(frame));
+	f.gui->guiDestroy();
+	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+}
 #endif

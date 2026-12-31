@@ -312,8 +312,11 @@ namespace gnubase::ui
 		};
 
 		// The element under the mouse after input, which the window draws again, once the shell's input handler ran.
-		Json under(Shell& shell, Window& window)
+		// pressed tells it that a mouse button went down, the only input that a menu open elsewhere closes with.
+		Json under(Shell& shell, Window& window, bool pressed = false)
 		{
+			if (pressed)
+				shell.input(window);
 			shell.inputHandled();
 			window.requestRender();
 			return {{"element", nodeOrNull(window.context().GetHoverElement())}};
@@ -339,6 +342,10 @@ namespace gnubase::ui
 		Json list = Json::array();
 		for (const Window* open : m_shell.windows())
 		{
+			// A tool window, such as the plugin editor's header, is no window of GNUbase's to activate, minimize or
+			// close: it goes with what it is glued to (#69).
+			if (open->utility())
+				continue;
 			Rml::Context& context = open->context();
 			Json documents = Json::array();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
@@ -460,7 +467,7 @@ namespace gnubase::ui
 			context.ProcessMouseButtonDown(buttonIndex(button), state);
 			buttonUp(shown, buttonIndex(button), state);
 		}
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::drag(
@@ -482,7 +489,7 @@ namespace gnubase::ui
 			context.ProcessMouseMove(start.x + ((end.x - start.x) * step / g_dragSteps),
 				start.y + ((end.y - start.y) * step / g_dragSteps), state);
 		buttonUp(shown, 0, state);
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::press(
@@ -494,7 +501,7 @@ namespace gnubase::ui
 		Rml::Context& context = movedTo(shown, at, state);
 		shown.holdButton(buttonIndex(button));
 		context.ProcessMouseButtonDown(buttonIndex(button), state);
-		return under(m_shell, shown);
+		return under(m_shell, shown, true);
 	}
 
 	Json Automation::release(

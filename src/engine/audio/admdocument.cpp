@@ -166,8 +166,8 @@ namespace gnubase::engine::adm
 		declaration.append_attribute("encoding") = "UTF-8";
 		pugi::xml_node root = document.append_child("ebuCoreMain");
 		root.append_attribute("xmlns") = "urn:ebu:metadata-schema:ebucore";
-		pugi::xml_node format =
-			root.append_child("coreMetadata").append_child("format").append_child("audioFormatExtended");
+		pugi::xml_node formatElement = root.append_child("coreMetadata").append_child("format");
+		pugi::xml_node format = formatElement.append_child("audioFormatExtended");
 		format.append_attribute("version") = "ITU-R_BS.2076-2";
 
 		const auto named = [&format](const char* element, const char* id, const std::string& value, const char* name,
@@ -353,6 +353,33 @@ namespace gnubase::engine::adm
 			add(uid, "audioTrackFormatIDRef", trackId);
 			add(uid, "audioPackFormatIDRef", idOf("AP", track.type, track.pack));
 		}
+
+		// Application-specific metadata goes in an audioFormatCustom element next to audioFormatExtended, whose
+		// audioFormatCustomSet carries a unique type (ITU-R BS.2388-6, section 6.3); audioFormatExtended itself
+		// holds only the standard's elements (BS.2076-3, table A1-60).
+		pugi::xml_node customSet = formatElement.append_child("audioFormatCustom").append_child("audioFormatCustomSet");
+		customSet.append_attribute("audioFormatCustomSetID") = "AFC_1001";
+		customSet.append_attribute("audioFormatCustomSetName") = "GNUbase renderer trim and downmix";
+		customSet.append_attribute("audioFormatCustomSetType") = "CUSTOM_SET_TYPE_GNUBASE_RENDERER_TRIM_DOWNMIX";
+		customSet.append_attribute("audioFormatCustomSetVersion") = "1";
+		pugi::xml_node trims = customSet.append_child("rendererTrimDownmix");
+		trims.append_attribute("stereoMode") = scene.trimDownmix.stereoMode.c_str();
+		trims.append_attribute("surround51Mode") = scene.trimDownmix.surround51Mode.c_str();
+		const auto addDownmix = [&trims](const char* name, const AdmTrimBalance& balance)
+		{
+			pugi::xml_node node = trims.append_child("downmix");
+			node.append_attribute("name") = name;
+			node.append_attribute("automatic") = balance.automatic ? "1" : "0";
+			node.append_attribute("surroundTrim") = fixed(balance.surroundTrim, 3).c_str();
+			node.append_attribute("heightTrim") = fixed(balance.heightTrim, 3).c_str();
+			node.append_attribute("overheadBalance") = fixed(balance.overheadBalance, 3).c_str();
+			node.append_attribute("listenerBalance") = fixed(balance.listenerBalance, 3).c_str();
+		};
+		addDownmix("stereoDirect", scene.trimDownmix.stereoDirect);
+		addDownmix("surround51Stereo", scene.trimDownmix.surround51Stereo);
+		addDownmix("surround512", scene.trimDownmix.surround512);
+		addDownmix("surround514", scene.trimDownmix.surround514);
+		addDownmix("surround71", scene.trimDownmix.surround71);
 
 		std::ostringstream text;
 		document.save(text, "", pugi::format_raw, pugi::encoding_utf8);

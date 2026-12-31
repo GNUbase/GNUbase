@@ -180,7 +180,12 @@
 			end
 			local hosted = instrument == nil
 			if hosted then
-				instrument = {name = instrumentId}
+				-- An external instrument is no plugin that plugins.get lists: its name is the part of its id after the
+				-- prefix, also while it isn't set up any more (reference manual pp. 49, 51).
+				local prefix = "externalInstrument:"
+				local name = instrumentId
+				if instrumentId:sub(1, #prefix) == prefix then name = instrumentId:sub(#prefix + 1) end
+				instrument = {name = name}
 				for _, plugin in ipairs(gnubase.plugins.get().plugins) do
 					if plugin.id == instrumentId then instrument = plugin; break end
 				end

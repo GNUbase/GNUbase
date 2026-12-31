@@ -1850,6 +1850,11 @@ namespace gnubase::engine::graph
 		chain.claimed = false;
 		chain.restarts = false;
 		chain.silent = false;
+		const auto publishMeters = [&]
+		{
+			if (chain.desc.meters != nullptr)
+				chain.desc.meters->publishMeters(next + frames);
+		};
 		const auto ready = [&]
 		{
 			return link.epoch.load(std::memory_order_acquire) == epoch &&
@@ -1858,6 +1863,7 @@ namespace gnubase::engine::graph
 		if (ready())
 		{
 			chain.resetOnRestart = false;
+			publishMeters();
 			return;
 		}
 		// A prefetch thread may be processing these very frames: it is done sooner than this block's side would be if
@@ -1868,6 +1874,7 @@ namespace gnubase::engine::graph
 			if (ready())
 			{
 				chain.resetOnRestart = false;
+				publishMeters();
 				return;
 			}
 			if (m_stream->waitedTooLong(start, frames / m_sampleRate))
@@ -1886,6 +1893,9 @@ namespace gnubase::engine::graph
 			chain.restarts = true;
 			chain.frames = frames;
 			chain.transport = transport;
+			// What ran ahead measured for frames of another timeline, which won't play.
+			if (chain.desc.meters != nullptr)
+				chain.desc.meters->restartMeters();
 			const uint64_t ahead = head > next ? head - next : 0;
 			const auto longest = static_cast<uint64_t>(m_sampleRate * g_restartFade);
 			chain.fade = static_cast<uint32_t>(std::min({ahead, uint64_t{frames}, longest}));
@@ -1897,11 +1907,15 @@ namespace gnubase::engine::graph
 		}
 		chain.resetOnRestart = false;
 		if (head >= next + frames)
+		{
+			publishMeters();
 			return; // it was done meanwhile
+		}
 		const auto ahead = static_cast<uint32_t>(head - next);
 		chain.ahead = ahead;
 		chain.frames = frames - ahead;
 		chain.transport = ahead > 0 ? m_stream->partOf(transport, ahead, chain.segments) : transport;
+		publishMeters();
 	}
 
 	void CompiledGraph::endChain(Chain& chain, uint32_t frames) const noexcept
@@ -2069,10 +2083,15 @@ namespace gnubase::engine::graph
 			if (still)
 			{
 				const uint64_t head = link.head.load(std::memory_order_relaxed);
+				MeterSink* const sink = furthest->desc.meters.get();
+				MeterPublication* meters = nullptr;
+				uint64_t meterSlot = 0;
+				if (sink != nullptr)
+					meters = sink->beginMeters(head, meterSlot);
 				TransportSegment segment;
 				const TransportBlock transport = m_stream->transportAt(head, frames, segment);
 				for (const int node : furthest->desc.nodes)
-					runNode(static_cast<size_t>(node), frames, transport, true, head);
+					runNode(static_cast<size_t>(node), frames, transport, true, head, meters);
 				for (const ChainOutput& output : furthest->outputs)
 				{
 					const Node& node = m_nodes[static_cast<size_t>(output.node)];
@@ -2089,6 +2108,8 @@ namespace gnubase::engine::graph
 				}
 				pushEvents(*furthest, head);
 				link.position.store(positionAfter(transport), std::memory_order_release);
+				if (sink != nullptr)
+					sink->endMeters(meterSlot);
 				link.head.store(head + frames, std::memory_order_release);
 			}
 			link.claimed.store(false, std::memory_order_release);
@@ -2098,8 +2119,8 @@ namespace gnubase::engine::graph
 		return false;
 	}
 
-	void CompiledGraph::runNode(
-		size_t i, uint32_t frames, const TransportBlock& transport, bool ahead, uint64_t frame) const noexcept
+	void CompiledGraph::runNode(size_t i, uint32_t frames, const TransportBlock& transport, bool ahead, uint64_t frame,
+		MeterPublication* meters) const noexcept
 	{
 		const Node& node = m_nodes[i];
 		float* const* audio = m_channels.data() + node.firstChannel;
@@ -2172,7 +2193,7 @@ namespace gnubase::engine::graph
 			node.processor->process({audio, node.channels, frames, eventsIn, eventsOut, transport,
 				node.sideChains.empty() ? nullptr : m_sideChainBuses.data() + node.firstSideChain,
 				static_cast<int>(node.sideChains.size()),
-				node.routedMidiNotes.empty() ? nullptr : &node.routedMidiNotes});
+				node.routedMidiNotes.empty() ? nullptr : &node.routedMidiNotes, meters});
 		else
 			for (const ProcessEvent& event : eventsIn)
 				eventsOut.add(event);

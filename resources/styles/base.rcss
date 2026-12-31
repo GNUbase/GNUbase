@@ -3570,6 +3570,18 @@ splitter.column .splitter-grip-horizontal
 	clip: always;
 }
 
+/* The picture that a panel has as its background (MIDI Devices p. 12), behind its objects and across the whole
+   panel. A picture that the folder of the pictures no longer has is left out, so that the panel shows an empty
+   background with its own border. */
+.device-panel-bitmap
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+}
+
 .device-control
 {
 	display: flex;
