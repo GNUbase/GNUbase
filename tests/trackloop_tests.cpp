@@ -628,7 +628,7 @@ TEST_CASE("a track loop repeats an audio part's events up to the project's lengt
 	const auto projectEnd = [&f]
 	{ return f.call("transport.locate", {{"target", "projectEnd"}}).at("position").get<int64_t>(); };
 	const int64_t plainEnd = projectEnd();
-	CHECK(plainEnd == 3 * g_audioSecond + 12000); // the last event ends at 3.25 s
+	CHECK(plainEnd == (3 * g_audioSecond) + 12000); // the last event ends at 3.25 s
 	f.set({{"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", g_quarter}});
 	std::vector<std::pair<int64_t, int64_t>> expected;
 	for (int64_t start = 0; start < 4 * g_audioSecond; start += 24000)

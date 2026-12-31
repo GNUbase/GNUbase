@@ -836,6 +836,24 @@ namespace gnubase::engine
 				out.push_back(std::move(render));
 		}
 
+		// Points the crossfades of looped events at the pieces of their own repeat.
+		void resolveLoopCrossfades(RenderSnapshot& snapshot, const LoopPieces& pieces)
+		{
+			std::map<ObjectId, std::pair<ObjectId, int64_t>> crossfadesOf;
+			for (const LoopPieces::CrossfadePiece& piece : pieces.crossfades)
+				crossfadesOf[piece.piece] = {piece.from, piece.repeat};
+			for (RenderChannel& channel : snapshot.channels)
+				for (RenderAudioEvent& event : channel.audioEvents)
+				{
+					const auto pending = crossfadesOf.find(event.id);
+					if (pending == crossfadesOf.end())
+						continue;
+					const auto target = pieces.ids.find(pending->second);
+					if (target != pieces.ids.end())
+						event.crossfade.from = target->second;
+				}
+		}
+
 		// Whether anything can shift an audio event's pitch: its own Transpose, or, while it follows global
 		// transposition, a step from its root key or transpose events that play (#1555). Others get no pitch map, so
 		// that projects without global transposition pay nothing for it.
@@ -2615,20 +2633,7 @@ namespace gnubase::engine
 			playAudio(project, event, clip, render, nextLoopId,
 				snapshot->channels[trackChannel.at(event.track)].audioEvents, loopPieces);
 		}
-		// A crossfade between looped events points at the piece of its own repeat.
-		std::map<ObjectId, std::pair<ObjectId, int64_t>> crossfadesOf;
-		for (const LoopPieces::CrossfadePiece& piece : loopPieces.crossfades)
-			crossfadesOf[piece.piece] = {piece.from, piece.repeat};
-		for (RenderChannel& channel : snapshot->channels)
-			for (RenderAudioEvent& event : channel.audioEvents)
-			{
-				const auto pending = crossfadesOf.find(event.id);
-				if (pending == crossfadesOf.end())
-					continue;
-				const auto target = loopPieces.ids.find(pending->second);
-				if (target != loopPieces.ids.end())
-					event.crossfade.from = target->second;
-			}
+		resolveLoopCrossfades(*snapshot, loopPieces);
 		// MIDI sends before the modifiers (p. 1106) get the parts' notes without them, where the modifiers play.
 		const auto preNotes = [](const RenderChannel& channel)
 		{
