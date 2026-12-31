@@ -343,7 +343,15 @@ handles are `<curve>` elements over it (classes `line` and `handles`), which the
 automation curves, so the widget needs no colors of its own. Behind them, `peaks` (`low:high` pairs of the fade's
 stretch, as `media.peaks` gives columns) is drawn by two `<waveform>` elements: `unfaded`, as it is, which the shared
 style sheet makes lighter, and `faded`, as the fade plays it (p. 386). The fade dialog and the crossfade editor use it
-([fades.md](fades.md)).
+([fades.md](fades.md)), and the offline processing window's Fade In and Fade Out panels.
+
+`<envelopedisplay>` shows the Envelope process's curve (reference manual p. 589): `points` as `position:volume:curve`
+triples separated by spaces, a position from 0 to 1 across the display, the volume in dB from -144 to 20, and the curve
+bend, with `interpolation` (`spline`, `dampedSpline` or `linear`) as the engine plays them. A press grabs a point or
+adds one, a drag moves it within its neighbours and the volume range, and a release outside removes it, unless it is
+the only point. Each change sets `points` and sends `change` with them as `value`. The curve and the points' handles
+are `<curve>` elements over it (classes `line` and `handles`). The Envelope panel of the offline processing window uses
+it ([offline-processing.md](offline-processing.md)).
 
 `<crossfadedisplay>` shows both events of a crossfade in one display (reference manual pp. 389-393): behind everything
 a `<div class="area">` shades the crossfade area, then for each event (`out` and `in`) a `unfaded` and a `faded`

@@ -22,6 +22,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/processors/builtinplugin.h"
+#include "engine/rulepresets.h"
 #include "engine/settings/usersettings.h"
 #include "platform/log.h"
 #include "plugin/extensions.h"
@@ -231,9 +232,29 @@ namespace gnubase::engine
 			}
 			if (type == "fadeIn" || type == "fadeOut")
 			{
-				allowOnly(settings, {"shape"}, type);
-				const std::string shape = nameSetting(settings, "shape", "linear", fadeShapeNames());
-				return {{"shape", shape}};
+				allowOnly(settings, {"shape", "points", "interpolation"}, type);
+				Json fadeSettings = settings;
+				if (!fadeSettings.contains("shape"))
+					fadeSettings["shape"] = "linear";
+				Fade fade;
+				try
+				{
+					fade = fadeFromJson(fadeSettings);
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(error.what());
+				}
+				Json normalized{{"shape", fadeShapeName(fade.shape)}};
+				if (!fade.points.empty())
+				{
+					Json points = Json::array();
+					for (const FadePoint& point : fade.points)
+						points.push_back({{"position", point.position}, {"gain", point.gain}});
+					normalized["points"] = std::move(points);
+					normalized["interpolation"] = fadeInterpolationName(fade.interpolation);
+				}
+				return normalized;
 			}
 			if (type == "invertPhase")
 			{
@@ -250,7 +271,7 @@ namespace gnubase::engine
 			}
 			if (type == "envelope")
 			{
-				allowOnly(settings, {"points"}, type);
+				allowOnly(settings, {"points", "interpolation"}, type);
 				require(
 					settings.contains("points") && settings.at("points").is_array() && !settings.at("points").empty(),
 					"an envelope needs points: [{position, volume, curve}]");
@@ -281,7 +302,16 @@ namespace gnubase::engine
 				}
 				std::stable_sort(points.begin(), points.end(),
 					[](const Json& a, const Json& b) { return positionLess(pointPosition(a), pointPosition(b)); });
-				return {{"points", points}};
+				Json normalized{{"points", points}};
+				if (settings.contains("interpolation"))
+				{
+					require(settings.at("interpolation").is_string(), "interpolation must be a string");
+					const std::string name = settings.at("interpolation").get<std::string>();
+					require(fadeInterpolationFromName(name).has_value(),
+						"interpolation must be one of " + Json(fadeInterpolationNames()).dump());
+					normalized["interpolation"] = name;
+				}
+				return normalized;
 			}
 			if (type == "pitchShift")
 			{
@@ -362,6 +392,26 @@ namespace gnubase::engine
 			}
 			allowOnly(settings, {}, type); // reverse, silence and dcOffset have none
 			return Json::object();
+		}
+
+		// A user preset of a process panel's curve (reference manual pp. 589-590): a fade's curve or an envelope's
+		// curve with positions from 0 to 1 across the process's section.
+		struct ProcessPreset
+		{
+			std::string name;
+			Json rules;
+		};
+
+		Json normalizedCurvePresetSettings(const std::string& type, const Json& settings)
+		{
+			if (type == "fade")
+			{
+				Json given = settings;
+				if (!given.contains("shape"))
+					given["shape"] = "linear";
+				return normalizedSettings("fadeIn", given, 2, 1, nullptr);
+			}
+			return normalizedSettings("envelope", settings, 2, 1, nullptr);
 		}
 
 		// How much longer a process that resamples its section makes it, as a change of the playback speed does; none
@@ -1197,14 +1247,13 @@ namespace gnubase::engine
 			}
 			else if (type == "fadeIn" || type == "fadeOut")
 			{
-				const FadeShape shape =
-					fadeShapeFromName(settings.at("shape").get<std::string>()).value_or(FadeShape::Linear);
+				const Fade curve = fadeFromJson(settings);
 				if (type == "fadeIn")
 					scale([&](time::Samples frame)
-						{ return fadeGain(shape, static_cast<double>(frame - start) / frameCount); });
+						{ return fadeGain(curve, static_cast<double>(frame - start) / frameCount); });
 				else
 					scale([&](time::Samples frame)
-						{ return fadeGain(shape, 1.0 - (static_cast<double>(frame - start + 1) / frameCount)); });
+						{ return fadeGain(curve, 1.0 - (static_cast<double>(frame - start + 1) / frameCount)); });
 			}
 			else if (type == "invertPhase")
 			{
@@ -1246,7 +1295,12 @@ namespace gnubase::engine
 				}
 				std::stable_sort(points.begin(), points.end(),
 					[](const GainPoint& a, const GainPoint& b) { return a.position < b.position; });
-				scale([&points](time::Samples frame) { return curveGain(points, static_cast<double>(frame)); });
+				const FadeInterpolation interpolation = settings.contains("interpolation")
+					? fadeInterpolationFromName(settings.at("interpolation").get<std::string>())
+						  .value_or(FadeInterpolation::Linear)
+					: FadeInterpolation::Linear;
+				scale([&points, interpolation](time::Samples frame)
+					{ return curveGain(points, static_cast<double>(frame), interpolation); });
 			}
 			else if (type == "stereoFlip")
 			{
@@ -2118,8 +2172,11 @@ namespace gnubase::engine
 			"settings by type (what isn't given has its default): gain {gain: dB, -50 to 20, 0}; normalize {mode: "
 			"peak or loudness, level: dBFS -50 to 0 (0) or LUFS -34 to 0 (-23); loudness leaves audio shorter than "
 			"0.4 s as it is}; reverse, silence and dcOffset have none; fadeIn and fadeOut {shape: a fade shape "
-			"name, linear}; invertPhase {channels: all, left or right}; envelope {points: [{position: clip frame, "
-			"volume: dB, curve: -1 to 1}], the clip's gain along them}; stereoFlip {mode: flipLeftRight, "
+			"name, linear; points: [{position from 0 to 1, gain from 0 to 1}] and interpolation: spline, "
+			"dampedSpline or linear, as audioEvent.setFades has a fade's curve}; invertPhase {channels: all, left "
+			"or right}; envelope {points: [{position: clip frame, volume: dB, curve: -1 to 1}], the clip's gain "
+			"along them, and interpolation: linear (the default, with the points' curve bends), spline or "
+			"dampedSpline, drawn through the points' gains}; stereoFlip {mode: flipLeftRight, "
 			"leftToStereo, rightToStereo, merge (the mean) or subtract (half of right minus left)}; pitchShift "
 			"{semitones, cents, timeCorrection: true keeps the length, false changes it with the pitch as another "
 			"playback speed does, preset: a stretch preset name, formants: keeps the spectral envelope, window, "
@@ -2489,6 +2546,110 @@ namespace gnubase::engine
 						require(found != list.end(), "no favorite " + std::to_string(id));
 						list.erase(found);
 					});
+				return Json::object();
+			});
+
+		static const std::vector<ProcessPreset> noProcessPresets;
+		static const settings::Format processPresetsFormat{"offline-process-presets", 1,
+			{{"clip.processPresets", "The user's offline process curve presets.", Json{{"type", "array"}},
+				Json::array()}},
+			{}};
+		const Json presetRulesSchema = objectSchema(
+			{{"type", {{"type", "string"}, {"enum", {"fade", "envelope"}}}}, {"settings", {{"type", "object"}}}},
+			{"type", "settings"});
+		const auto presets = std::make_shared<RulePresets<ProcessPreset>>(
+			RulePresetKind<ProcessPreset>{"clip.processPresets", &processPresetsFormat, "offline process preset",
+				"clip.processPresetsChanged", &noProcessPresets, [](const Json& rules) { return rules; },
+				[presetRulesSchema](const Json& rules)
+				{
+					const std::string problem = validate(rules, presetRulesSchema, "preset");
+					if (!problem.empty())
+						throw std::invalid_argument(problem);
+					try
+					{
+						normalizedCurvePresetSettings(rules.at("type").get<std::string>(), rules.at("settings"));
+					}
+					catch (const std::exception& error)
+					{
+						throw std::invalid_argument(error.what());
+					}
+					return rules;
+				},
+				"preset"},
+			engine.settingsDirectory());
+		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"factory", {{"type", "boolean"}}},
+											 {"type", {{"type", "string"}}}, {"settings", {{"type", "object"}}}},
+			{"name", "factory", "type", "settings"});
+		const auto listedPresets = [presets]()
+		{
+			Json listed = presets->toJson();
+			for (Json& item : listed.at("presets"))
+			{
+				const Json rules = item.at("preset");
+				item["type"] = rules.at("type");
+				item["settings"] = rules.at("settings");
+				item.erase("preset");
+			}
+			return listed;
+		};
+		engine.registerCommand(
+			{"clip.processPresets", 1,
+				"The user's presets of the offline processing panels' curves (reference manual pp. 589-590), kept "
+				"in the settings folder, so they come back when Kuhbeat starts again. Each has its name, factory "
+				"(false: they are all the user's), type (fade for Fade In and Fade Out, envelope for Envelope) and "
+				"settings: a fade's shape, points and interpolation, or an envelope's points with positions from 0 "
+				"to 1 across the section, and its interpolation. file is where they are kept (null if in memory "
+				"only), readOnly whether changes are saved, and problems what was wrong with the file.",
+				objectSchema({}, {}),
+				objectSchema(
+					{{"presets", {{"type", "array"}, {"items", preset}}}, {"file", {{"type", {"string", "null"}}}},
+						{"readOnly", {{"type", "boolean"}}}, {"problems", {{"type", "array"}}}},
+					{"presets", "file", "readOnly", "problems"}),
+				true},
+			[listedPresets](CommandContext&) { return listedPresets(); });
+		engine.registerCommand(
+			{"clip.saveProcessPreset", 1,
+				"Saves the curve of an offline process panel's preset (reference manual pp. 589-590) as the preset "
+				"named name, replacing the one of that name. type is fade (settings: shape, points and "
+				"interpolation, as a fadeIn process has them) or envelope (settings: points with positions from 0 to "
+				"1 across the section, volumes in dB and curve bends, and interpolation). Emits "
+				"clip.processPresetsChanged with the presets' names. Returns the preset.",
+				objectSchema(
+					{{"name", {{"type", "string"}}}, {"type", {{"type", "string"}, {"enum", {"fade", "envelope"}}}},
+						{"settings", {{"type", "object"}}}},
+					{"name", "type", "settings"}),
+				objectSchema({{"preset", preset}}, {"preset"}), false},
+			[presets, listedPresets](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string name = parameters.at("name").get<std::string>();
+				const std::string type = parameters.at("type").get<std::string>();
+				Json settings;
+				try
+				{
+					settings = normalizedCurvePresetSettings(type, parameters.at("settings"));
+				}
+				catch (const std::exception& error)
+				{
+					throw CommandError(error.what());
+				}
+				presets->save(ProcessPreset{name, {{"type", type}, {"settings", settings}}});
+				presets->announce(context);
+				const Json listed = listedPresets();
+				for (const Json& item : listed.at("presets"))
+					if (item.at("name") == name)
+						return Json{{"preset", item}};
+				throw CommandError("the preset " + name + " was not saved");
+			});
+		engine.registerCommand(
+			{"clip.removeProcessPreset", 1,
+				"Removes the offline process curve preset named name (reference manual pp. 589-590). Emits "
+				"clip.processPresetsChanged with the presets' names.",
+				objectSchema({{"name", {{"type", "string"}}}}, {"name"}), objectSchema({}), false},
+			[presets](CommandContext& context)
+			{
+				presets->remove(context.parameters().at("name").get<std::string>());
+				presets->announce(context);
 				return Json::object();
 			});
 	}

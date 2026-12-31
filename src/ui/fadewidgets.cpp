@@ -87,6 +87,47 @@ namespace gnubase::ui
 			return out.str();
 		}
 
+		// The range of the Envelope process's volumes (reference manual p. 589).
+		constexpr double g_envelopeMinVolume = -144.0;
+		constexpr double g_envelopeMaxVolume = 20.0;
+		constexpr size_t g_maxEnvelopePoints = 256;
+
+		struct EnvelopePoint
+		{
+			double position = 0.0;
+			double volume = 0.0;
+			double curve = 0.0;
+		};
+
+		std::optional<std::vector<EnvelopePoint>> parseEnvelopePoints(const std::string& text)
+		{
+			std::istringstream in(text);
+			in.imbue(std::locale::classic());
+			std::vector<EnvelopePoint> points;
+			EnvelopePoint point;
+			char first = 0;
+			char second = 0;
+			while (in >> point.position >> first >> point.volume >> second >> point.curve)
+			{
+				if (first != ':' || second != ':')
+					return std::nullopt;
+				points.push_back(point);
+			}
+			if (!in.eof() || points.size() > g_maxEnvelopePoints)
+				return std::nullopt;
+			return points;
+		}
+
+		std::string formatEnvelopePoints(const std::vector<EnvelopePoint>& points)
+		{
+			std::ostringstream out;
+			out.imbue(std::locale::classic());
+			out.precision(9);
+			for (const EnvelopePoint& point : points)
+				out << (out.tellp() > 0 ? " " : "") << point.position << ':' << point.volume << ':' << point.curve;
+			return out.str();
+		}
+
 		// Where a fade's curve is at x through its stretch: straight, or with its two halves stretched from its
 		// splice point as the engine plays them (GainRamp::splice); a splice point at 0.5 is straight.
 		double splicedThrough(double x, double splice)
@@ -478,6 +519,215 @@ namespace gnubase::ui
 			bool m_changing = false;         // the widget sets its own points attribute
 		};
 
+		// <envelopedisplay>: the curve of the Envelope process (reference manual p. 589) from its points (points, see
+		// parseEnvelopePoints) and interpolation. A press on a point grabs it, elsewhere it adds one; a drag moves it
+		// between its neighbours and vertically across the volume range, and a release outside removes it. Each change
+		// sets points and sends a "change" event with them as "value". A disabled display takes no edits. The curve
+		// and the handles are <curve> elements, which the themes style.
+		class EnvelopeDisplay final : public Rml::Element
+		{
+		public:
+			explicit EnvelopeDisplay(const Rml::String& tag) : Rml::Element(tag)
+			{
+				m_line = appendCanvas<Curve>(*this, "curve", "line");
+				m_handles = appendCanvas<Curve>(*this, "curve", "handles");
+				if (m_handles != nullptr)
+					m_handles->setVirginTerritory(true);
+				for (const Rml::EventId id : g_events)
+					AddEventListener(id, &m_listener);
+				read();
+				show();
+			}
+
+			~EnvelopeDisplay() override
+			{
+				for (const Rml::EventId id : g_events)
+					RemoveEventListener(id, &m_listener);
+			}
+
+			EnvelopeDisplay(const EnvelopeDisplay&) = delete;
+			EnvelopeDisplay& operator=(const EnvelopeDisplay&) = delete;
+			EnvelopeDisplay(EnvelopeDisplay&&) = delete;
+			EnvelopeDisplay& operator=(EnvelopeDisplay&&) = delete;
+
+		protected:
+			void OnAttributeChange(const Rml::ElementAttributes& changed) override
+			{
+				Rml::Element::OnAttributeChange(changed);
+				if (m_changing)
+					return;
+				if (changed.count("points") != 0 || changed.count("interpolation") != 0)
+				{
+					read();
+					show();
+				}
+			}
+
+		private:
+			static constexpr std::array<Rml::EventId, 3> g_events = {
+				Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend};
+
+			static double volumeAt(double y)
+			{
+				return g_envelopeMinVolume + ((g_envelopeMaxVolume - g_envelopeMinVolume) * std::clamp(y, 0.0, 1.0));
+			}
+
+			static double yAt(double volume)
+			{
+				return (std::clamp(volume, g_envelopeMinVolume, g_envelopeMaxVolume) - g_envelopeMinVolume) /
+					(g_envelopeMaxVolume - g_envelopeMinVolume);
+			}
+
+			void read()
+			{
+				m_points =
+					parseEnvelopePoints(GetAttribute<Rml::String>("points", "")).value_or(std::vector<EnvelopePoint>{});
+				m_interpolation =
+					engine::fadeInterpolationFromName(GetAttribute<Rml::String>("interpolation", "spline"))
+						.value_or(engine::FadeInterpolation::Spline);
+				m_grabbed.reset();
+			}
+
+			// The points as they play now: without a grabbed one that is outside the display.
+			std::vector<EnvelopePoint> playing() const
+			{
+				if (m_grabbed && m_outside && m_points.size() > 1)
+				{
+					std::vector<EnvelopePoint> points = m_points;
+					points.erase(points.begin() + static_cast<std::ptrdiff_t>(*m_grabbed));
+					return points;
+				}
+				return m_points;
+			}
+
+			void show()
+			{
+				if (m_line == nullptr || m_handles == nullptr)
+					return;
+				const std::vector<EnvelopePoint> points = playing();
+				const double scale = 1000000.0;
+				std::vector<engine::GainPoint> curve;
+				curve.reserve(points.size());
+				for (const EnvelopePoint& point : points)
+					curve.push_back({static_cast<time::Samples>(std::llround(point.position * scale)),
+						point.volume <= g_envelopeMinVolume ? 0.0 : std::pow(10.0, point.volume / 20.0), point.curve});
+				std::vector<CurvePoint> line;
+				for (int i = 0; i <= g_curvePieces; ++i)
+				{
+					const double x = static_cast<double>(i) / g_curvePieces;
+					const double gain = engine::curveGain(curve, x * scale, m_interpolation);
+					const double volume = gain > 0.0 ? 20.0 * std::log10(gain) : g_envelopeMinVolume;
+					line.push_back({x, yAt(volume), engine::AutomationShape::Linear, 0.0, false, false});
+				}
+				m_line->setPoints(std::move(line));
+				std::vector<CurvePoint> handles;
+				for (size_t i = 0; i < points.size(); ++i)
+					handles.push_back({points[i].position, yAt(points[i].volume), engine::AutomationShape::Linear, 0.0,
+						m_grabbed == i && !m_outside, true});
+				m_handles->setPoints(std::move(handles), true);
+			}
+
+			// Where the mouse is, from 0 to 1 across the display left to right and bottom to top, and whether it is
+			// inside.
+			EnvelopePoint mouse(const Rml::Event& event, bool& inside)
+			{
+				const Rml::Vector2f origin = GetAbsoluteOffset(Rml::BoxArea::Content);
+				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+				const double x = (event.GetParameter("mouse_x", 0.0F) - origin.x) / std::max(size.x, 1.0F);
+				const double y = 1.0 - ((event.GetParameter("mouse_y", 0.0F) - origin.y) / std::max(size.y, 1.0F));
+				inside = x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0;
+				return {x, volumeAt(y), 0.0};
+			}
+
+			void listen(Rml::Event& event)
+			{
+				if (HasAttribute("disabled"))
+				{
+					m_grabbed.reset();
+					m_outside = false;
+					return;
+				}
+				if (event == Rml::EventId::Mousedown && event.GetParameter("button", 0) == 0)
+				{
+					press(event);
+				}
+				else if (event == Rml::EventId::Drag && m_grabbed)
+				{
+					move(event);
+				}
+				else if (event == Rml::EventId::Dragend && m_grabbed)
+				{
+					move(event);
+					m_points = playing();
+					m_grabbed.reset();
+					m_outside = false;
+					show();
+				}
+			}
+
+			// Grabs the point near the mouse, or adds one there.
+			void press(const Rml::Event& event)
+			{
+				bool inside = false;
+				const EnvelopePoint at = mouse(event, inside);
+				const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+				const float radius =
+					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
+				m_grabbed.reset();
+				m_outside = false;
+				for (size_t i = 0; i < m_points.size(); ++i)
+					if (std::hypot((m_points[i].position - at.position) * size.x,
+							(yAt(m_points[i].volume) - yAt(at.volume)) * size.y) <= radius)
+						m_grabbed = i;
+				if (!m_grabbed && inside && m_points.size() < g_maxEnvelopePoints)
+				{
+					const double position = std::clamp(at.position, 0.0, 1.0);
+					auto next = std::lower_bound(m_points.begin(), m_points.end(), position,
+						[](const EnvelopePoint& point, double p) { return point.position < p; });
+					next = m_points.insert(next, {position, at.volume, 0.0});
+					m_grabbed = static_cast<size_t>(next - m_points.begin());
+				}
+				if (m_grabbed)
+					change();
+			}
+
+			// Moves the grabbed point to the mouse, between its neighbours.
+			void move(const Rml::Event& event)
+			{
+				bool inside = false;
+				const EnvelopePoint at = mouse(event, inside);
+				const size_t index = m_grabbed.value_or(0);
+				const double low = index > 0 ? m_points[index - 1].position : 0.0;
+				const double high = index + 1 < m_points.size() ? m_points[index + 1].position : 1.0;
+				m_points[index].position = std::clamp(at.position, low, high);
+				m_points[index].volume = at.volume;
+				m_outside = !inside;
+				change();
+			}
+
+			// Shows the points as they play now and tells the document.
+			void change()
+			{
+				const std::string value = formatEnvelopePoints(playing());
+				m_changing = true;
+				SetAttribute("points", value);
+				m_changing = false;
+				show();
+				Rml::Dictionary parameters;
+				parameters["value"] = value;
+				DispatchEvent(Rml::EventId::Change, parameters);
+			}
+
+			widgets::Listener m_listener{[this](Rml::Event& event) { listen(event); }};
+			Curve* m_line = nullptr;
+			Curve* m_handles = nullptr;
+			std::vector<EnvelopePoint> m_points;
+			engine::FadeInterpolation m_interpolation = engine::FadeInterpolation::Spline;
+			std::optional<size_t> m_grabbed; // the point the mouse holds
+			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
+			bool m_changing = false;         // the widget sets its own points attribute
+		};
+
 		// <crossfadedisplay>: the two events of a crossfade in one display (reference manual pp. 389-393): the event
 		// fading out up to the end of the crossfade area and the event fading in from its start, each as it is in a
 		// <waveform class="unfaded"> and as its fade plays it in a <waveform class="faded">, the fades' curves over
@@ -801,6 +1051,7 @@ namespace gnubase::ui
 	void registerFadeWidgets(RmlUi& rmlui)
 	{
 		rmlui.registerElement<FadeDisplay>("fadedisplay");
+		rmlui.registerElement<EnvelopeDisplay>("envelopedisplay");
 		rmlui.registerElement<CrossfadeDisplay>("crossfadedisplay");
 	}
 }

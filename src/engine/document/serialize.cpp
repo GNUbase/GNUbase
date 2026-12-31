@@ -464,6 +464,22 @@ namespace gnubase::engine
 		return names;
 	}
 
+	const char* fadeInterpolationName(FadeInterpolation interpolation)
+	{
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (entry.interpolation == interpolation)
+				return entry.name;
+		return "spline"; // not reached: every interpolation is in the table
+	}
+
+	std::optional<FadeInterpolation> fadeInterpolationFromName(const std::string& name)
+	{
+		for (const auto& entry : g_fadeInterpolationNames)
+			if (name == entry.name)
+				return entry.interpolation;
+		return std::nullopt;
+	}
+
 	const char* crossfadeModeName(CrossfadeMode mode)
 	{
 		for (const auto& entry : g_crossfadeModeNames)

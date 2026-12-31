@@ -187,6 +187,66 @@ namespace gnubase::engine
 		return from.gain + ((next->gain - from.gain) * automationBend(x, from.curve));
 	}
 
+	namespace
+	{
+		double envelopeSlope(const std::vector<GainPoint>& points, size_t i) noexcept
+		{
+			const double h = static_cast<double>(points[i + 1].position - points[i].position);
+			return h > 0.0 ? (points[i + 1].gain - points[i].gain) / h : 0.0;
+		}
+
+		double envelopeTangent(const std::vector<GainPoint>& points, size_t i, bool damped) noexcept
+		{
+			const size_t n = points.size();
+			if (n == 1)
+				return 0.0;
+			if (i == 0)
+				return envelopeSlope(points, 0);
+			if (i + 1 == n)
+				return envelopeSlope(points, n - 2);
+			const double before = envelopeSlope(points, i - 1);
+			const double next = envelopeSlope(points, i);
+			const double h = static_cast<double>(points[i + 1].position - points[i - 1].position);
+			const double m = h > 0.0 ? (points[i + 1].gain - points[i - 1].gain) / h : 0.0;
+			if (!damped)
+				return m;
+			if (before * next <= 0.0)
+				return 0.0;
+			const double limit = 3.0 * std::min(std::abs(before), std::abs(next));
+			return std::clamp(m, -limit, limit);
+		}
+	}
+
+	double curveGain(const std::vector<GainPoint>& points, double position, FadeInterpolation interpolation) noexcept
+	{
+		if (interpolation == FadeInterpolation::Linear)
+			return curveGain(points, position);
+		if (points.empty())
+			return 1.0;
+		const auto next = after(points, position);
+		if (next == points.begin())
+			return next->gain;
+		if (next == points.end())
+			return points.back().gain;
+		const size_t i = static_cast<size_t>((next - points.begin()) - 1);
+		const GainPoint& a = points[i];
+		const GainPoint& b = points[i + 1];
+		const double h = static_cast<double>(b.position - a.position);
+		if (h <= 0.0)
+			return b.gain;
+		const double t = (position - static_cast<double>(a.position)) / h;
+		const bool damped = interpolation == FadeInterpolation::DampedSpline;
+		const double t2 = t * t;
+		const double t3 = t2 * t;
+		const double h00 = (2.0 * t3) - (3.0 * t2) + 1.0;
+		const double h10 = t3 - (2.0 * t2) + t;
+		const double h01 = (3.0 * t2) - (2.0 * t3);
+		const double h11 = t3 - t2;
+		const double gain = (h00 * a.gain) + (h10 * h * envelopeTangent(points, i, damped)) + (h01 * b.gain) +
+			(h11 * h * envelopeTangent(points, i + 1, damped));
+		return std::max(0.0, gain);
+	}
+
 	bool curveChanges(const std::vector<GainPoint>& points, time::Samples position, time::Samples frames) noexcept
 	{
 		if (points.empty())
