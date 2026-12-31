@@ -276,15 +276,16 @@ namespace gnubase::engine
 		StereoPanner panner = StereoPanner::Balance;
 		bool linkPan = false;        // follows the channel's pan values instead of this send's
 		SurroundPan surround = {};   // its surround panner, when its destination is wider than stereo
+		SpeakerStates speakers = {}; // that panner's destination speakers' solo, mute and disable (p. 829)
 		uint32_t sideChainInput = 0; // which of the plugin's side-chain inputs, when its destination is one (#74)
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
 	{
 		return std::tie(a.destination, a.on, a.level, a.preFader, a.pan, a.panLeft, a.panRight, a.panner, a.linkPan,
-				   a.surround, a.sideChainInput) ==
+				   a.surround, a.speakers, a.sideChainInput) ==
 			std::tie(b.destination, b.on, b.level, b.preFader, b.pan, b.panLeft, b.panRight, b.panner, b.linkPan,
-				b.surround, b.sideChainInput);
+				b.surround, b.speakers, b.sideChainInput);
 	}
 
 	// An audio channel has this many sends: the reference has eight (reference manual p. 542), GNUbase sixteen (#1864).
@@ -295,16 +296,17 @@ namespace gnubase::engine
 	struct CueSend
 	{
 		bool on = false;
-		double level = 0.0;        // dB, from g_minChannelVolume (silence) to the project's maximum volume
-		double pan = 0.0;          // -1 left, 0 center, 1 right
-		bool preFader = false;     // before the fader, so it doesn't follow the fader or the mute button
-		SurroundPan surround = {}; // its surround panner, when its cue mix is wider than stereo
+		double level = 0.0;          // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		double pan = 0.0;            // -1 left, 0 center, 1 right
+		bool preFader = false;       // before the fader, so it doesn't follow the fader or the mute button
+		SurroundPan surround = {};   // its surround panner, when its cue mix is wider than stereo
+		SpeakerStates speakers = {}; // that panner's destination speakers' solo, mute and disable (p. 829)
 	};
 
 	inline bool operator==(const CueSend& a, const CueSend& b)
 	{
-		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround) ==
-			std::tie(b.on, b.level, b.pan, b.preFader, b.surround);
+		return std::tie(a.on, a.level, a.pan, a.preFader, a.surround, a.speakers) ==
+			std::tie(b.on, b.level, b.pan, b.preFader, b.surround, b.speakers);
 	}
 
 	// A project has at most this many cue mixes (#1865).

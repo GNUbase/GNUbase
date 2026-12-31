@@ -108,6 +108,10 @@ namespace gnubase::engine
 	// std::invalid_argument for values out of range.
 	Json pannerSurroundToJson(const SurroundPan& settings);
 	void readPannerSurround(const Json& json, SurroundPan& settings, const std::string& name);
+	// A panner's speaker states (p. 829) as channel.set's speakerStates, without the speakers that have none, and back;
+	// readSpeakerStates changes the flags the JSON has and throws std::invalid_argument for an unknown speaker.
+	Json speakerStatesToJson(const SpeakerStates& states);
+	void readSpeakerStates(const Json& json, SpeakerStates& states, const std::string& name);
 	Json toJson(const CueMix& cue);
 	// After the first `count` sends came from a file: files from before sixteen sends (#1864) have eight or fewer. When
 	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of

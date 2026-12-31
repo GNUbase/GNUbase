@@ -45,6 +45,10 @@ namespace gnubase::engine
 	// semitone closest to it, relative, by whole semitones, or off, as it is.
 	double movedPitch(double pitch, double semitones, const std::string& snap);
 
+	// The pitch a segment plays at a clip frame, in MIDI notes with fractions: its pitch and shift, with its curve,
+	// straightened over its range, and its tilt.
+	double playedPitch(const ClipPitchSegment& segment, double frame);
+
 	// The pitch map of an event of the clip that plays by a warp map: the event's own, such as global transposition's,
 	// with what its clip's segments add. Straightening glides through a segment, in steps of a few milliseconds.
 	std::vector<dsp::PitchPoint> withPitchEdits(

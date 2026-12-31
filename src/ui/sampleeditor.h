@@ -136,7 +136,8 @@ namespace gnubase::ui
 		void renderWarp();
 		void pressWarp(Rml::Event& event, Rml::Element& target);
 		// Audio pitch editing (docs/features/pitch-editing.md).
-		std::vector<engine::ClipPitchSegment> pitchSegments() const; // the clip's that the event reaches
+		std::vector<engine::ClipPitchSegment> clipPitchSegments() const; // all of the clip's
+		std::vector<engine::ClipPitchSegment> pitchSegments() const;     // the clip's that the event reaches
 		void detectPitch();
 		bool clickPitch(Rml::Element& target, const std::string& id);
 		// Sends a command for the segments selected, or without one for all that the event reaches.
@@ -144,6 +145,7 @@ namespace gnubase::ui
 		std::optional<engine::Json> withPitchSelection(engine::Json parameters) const;
 		bool pressPitch(const Rml::Event& event, Rml::Element& target); // false beside the segments
 		void movePitch(const Rml::Event& event);
+		void movePitchHandle(const Rml::Event& event);
 		void resizePitch(const Rml::Event& event);
 		std::vector<int64_t> selectedPitchStarts() const;
 		void selectPitch(int64_t start);
@@ -245,8 +247,13 @@ namespace gnubase::ui
 		double m_pitchPressY = 0.0;                    // where the drag of segments started, in pixels
 		double m_pitchMoved = 0.0;                     // semitones it goes, before snapping
 		std::string m_pitchDragSnap;                   // the snap mode it has with the modifier keys held
+		std::string m_pitchHandle;                     // the control dragged: resize, warp, tilt, rotate, anchor, range
 		std::string m_pitchEdge;                       // "start" or "end" while a segment's edge is dragged
 		int64_t m_pitchEdgeSegment = 0;                // the segment whose edge is dragged, by start
+		double m_pitchHandleStart = 0.0;               // where the control's drag started: mouse y or a clip frame
+		double m_pitchHandlePressX = 0.0;              // where the control's drag started across, in pixels
+		double m_pitchHandleValue = 0.0;               // how far it moved it: semitones, frames or a fraction
+		bool m_pitchHandleActive = false;              // the drag passed the drag threshold; a click selects instead
 		std::optional<int64_t> m_pitchSplitAt;         // the frame clicked to split on release if no drag
 		std::string m_pitchGlue;                       // "previous" or "next": gluing clicked on release if no drag
 		bool m_pitchControl = false;                   // the press was on a segment's split or glue control

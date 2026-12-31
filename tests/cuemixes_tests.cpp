@@ -246,6 +246,19 @@ TEST_CASE("cue sends to a surround cue mix pan in the room", "[integration]")
 	CHECK_THAT(reject(mono.client, "channel.set",
 				   {{"channel", mono.track}, {"cueSends", {{{"cue", 1}, {"surround", {{"bogus", 1.0}}}}}}}),
 		ContainsSubstring("surround.bogus is not allowed"));
+
+	// Its speakers are soloed, muted and disabled on their own (p. 829).
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}}})));
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	run(mono.client, "audio.render", {{"frames", 1000}});
+	for (const int speaker : {2, 3, 4, 5, 6, 7})
+		checkGain(mono.output(speaker, 500, 3500), 0.0, 3500);
+	const Json muted = channelOf(mono.client, mono.track).at("cueSends")[0].at("speakerStates");
+	CHECK(muted == Json{{"Ls", {{"solo", false}, {"mute", true}, {"disabled", false}}}});
+	const Project again = projectFromJson(toJson(projectFromJson(run(mono.client, "project.get"))));
+	CHECK(again.channels.at(mono.track).cueSends[0].speakers.at(Speaker::Ls) == SpeakerStates::Mute);
+	run(mono.client, "history.undo");
+	CHECK(!channelOf(mono.client, mono.track).at("cueSends")[0].contains("speakerStates"));
 }
 
 TEST_CASE("a cue send's pan change glides", "[integration]")

@@ -1966,6 +1966,18 @@
 	{
 		background-color: #0969da;
 	}
+	.se-pitch-tilt
+	{
+		background-color: #0969da;
+	}
+	.se-pitch-range
+	{
+		background-color: #6554c0;
+	}
+	.se-pitch-anchor
+	{
+		background-color: #17202d;
+	}
 	.se-pitch-name
 	{
 		color: #17202d;
