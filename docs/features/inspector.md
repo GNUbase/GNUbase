@@ -297,7 +297,7 @@ no editor is displayed in the lower zone.
   undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
   and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
   RML parse errors.
-- **Channel strip** (pp. 473–488, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
+- **Channel strip** (pp. 473–489, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
   audio channel (audio, instrument, group and effect tracks and folders with a group channel), with the same settings,
   ranges and choices as the mixer's sections. The controls have the mixer's `param` paths (`pre.lowCut.slope`,
   `eq.bands.1.gain`, `strip.compressor.ratio` etc.) and send `channel.set` with `pre`, `eq` or `strip` objects, each
