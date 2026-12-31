@@ -13,8 +13,10 @@ part editing menus, their chord editing section and Visibility tab, the in-place
 panels' and strips' titles, the windows' native titles, the undo step names the UI gives its transactions, the Track
 Versions pop-up menu, the Tap Tempo message, the titles and filter names of the file and folder dialogs that the OS
 shows, the time signature lane's click pattern questions, the color menu's reset item, the notices after a save that
-left media files out and after an export that left tracks or files out, and the safe start mode's questions. The rest
-of the UI follows in later slices of #52.
+left media files out and after an export that left tracks or files out, the safe start mode's questions, the exported
+key command assignments document and the ADM authoring window. The Modulators tab, whose modulator types, parameters
+and choices are the engine's text and still need the audit's user-data marks, the messages that the project files show
+around a failure, and how engine errors are presented, follow in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -235,7 +237,11 @@ of the UI follows in later slices of #52.
   spans. The color picker's H, S, V, R, G and B labels come from the table too (`colorPicker.*`), so the picker in
   preferences and other dialogs follows the language. `tests/localizeddialogs_ui_tests.cpp` audits every preferences
   page, its tool modifiers question and messages, the key commands dialog with selected commands, assigned keys, Press
-  Key, Remove and Defaults questions and macros in pseudo mode, and checks the channel settings window's title.
+  Key, Remove and Defaults questions and macros in pseudo mode, and checks the channel settings window's title. The key
+  command assignments document that File > Export > Key Command Assignments writes takes its title, its heading and its
+  column heads from the table (`keyCommands.assignments*`), while the categories, command names and keys it lists are
+  the engine's and the platform's; when the file can't be written, the notice's title names the export and its message
+  is the error that the write gave (`tests/keycommandsdialog_tests.cpp`).
 - **Mixer strips, snapshots and channel settings window.** The mixer's toolbar, channel type filter, visibility agents
   and their menus, zoom palette, level and link controls, the strips' sections (Routing, Pre, Inserts, Equalizer, Strip,
   Surround Pan, Ambisonics Decoder, Sends, Cue Sends, Direct Routing and Channel Latency), their controls, tooltips,
@@ -667,5 +673,6 @@ of the UI follows in later slices of #52.
   event selected; `tests/projectfiles_tests.cpp` audits the notice after a save that left a missing media file out,
   with the file's name in the span that the audit leaves as it is; `tests/mixerwindow_tests.cpp` drags a panner knob and
   `tests/extensions_ui_tests.cpp` makes an extension permanent, both checking that the step the UI names is the
-  table's. `tests/app_tests.cpp` checks the safe start mode's questions against the table and in pseudo mode, which
-  is all a test can see of the message boxes that come before the UI.
+  table's. `tests/app_tests.cpp` checks the safe start mode's questions against the table and in pseudo mode, which is
+  all a test can see of the message boxes that come before the UI. `tests/adm_ui_tests.cpp` audits the ADM authoring
+  window in pseudo mode, with its toolbar, the object list's headings and the objects and bed it shows.

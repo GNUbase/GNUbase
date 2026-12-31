@@ -170,8 +170,9 @@ namespace gnubase::app
 		}
 
 		// The key command assignments as an HTML table (reference manual p. 1560): every command with the keys that run
-		// it, by category. File > Export > Key Command Assignments writes it.
-		std::string keyAssignmentsHtml(const engine::Json& assignments)
+		// it, by category. File > Export > Key Command Assignments writes it, in the language the UI speaks: its title,
+		// heading and column heads are the table's, while command names and keys are the engine's and the platform's.
+		std::string keyAssignmentsHtml(const ui::StringTable& strings, const engine::Json& assignments)
 		{
 			const auto escape = [](const std::string& text)
 			{
@@ -211,15 +212,23 @@ namespace gnubase::app
 				}
 				return text + ")";
 			};
+			const std::string title = escape(strings.text("keyCommands.assignmentsTitle"));
 			std::ostringstream html;
 			html << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-					"<title>Key Command Assignments</title>\n<style>\n"
+					"<title>"
+				 << title
+				 << "</title>\n<style>\n"
 					"body { font-family: sans-serif; margin: 2em; }\n"
 					"table { border-collapse: collapse; }\n"
 					"th, td { border: 1px solid #808080; padding: 0.3em 0.8em; text-align: left; vertical-align: top; "
 					"}\n"
-					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>Key Command Assignments</h1>\n"
-					"<table>\n<thead><tr><th>Category</th><th>Command</th><th>Key</th></tr></thead>\n<tbody>\n";
+					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>"
+				 << title
+				 << "</h1>\n"
+					"<table>\n<thead><tr><th>"
+				 << escape(strings.text("keyCommands.assignmentsCategory")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsCommand")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsKey")) << "</th></tr></thead>\n<tbody>\n";
 			for (const engine::Json& entry : assignments)
 			{
 				const std::string command = entry.at("command").get<std::string>();
@@ -3282,12 +3291,12 @@ namespace gnubase::app
 							file += ".html";
 						try
 						{
-							files::writeAtomically(file, keyAssignmentsHtml(m_keys.assignments()));
+							files::writeAtomically(file, keyAssignmentsHtml(m_strings, m_keys.assignments()));
 						}
 						catch (const std::exception& error)
 						{
-							showKeyCommandsError(id, title, "notices.exportKeyAssignments",
-								std::string("Can't write the key command assignments: ") + error.what());
+							// The notice's title names the export; the message is the write's own error.
+							showKeyCommandsError(id, title, "notices.exportKeyAssignments", error.what());
 						}
 					});
 			}});
