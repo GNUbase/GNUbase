@@ -60,11 +60,29 @@ namespace gnubase::engine
 
 		const audio::MidiBuffer& clock() const { return m_clock; }
 		const audio::MidiBuffer& mtc() const { return m_mtc; }
+		// Whether the clock ran in the last block, so that a receiver follows it.
+		bool clockRunning() const noexcept { return m_clockRunning; }
 
 		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
 		// position if it ran — and if the cursor moved while stopped, so that a locate positions a receiver that
 		// stands still — and the next block that plays starts the clock and MTC afresh.
 		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
+
+		// Nothing to the destinations this block, as a render through external hardware drives them instead (#3334):
+		// the clock and MTC start afresh once it ended.
+		void silence() noexcept
+		{
+			m_clock.clear();
+			m_mtc.clear();
+			m_clockRunning = false;
+			m_clockStarted = false;
+			m_mtcRunning = false;
+			m_stopPhase = 0.0;
+			m_stoppedAt = -1;
+		}
+
+		// The same, and Stop in clock(), once the render that drove the destinations ended.
+		void silenceStop() noexcept;
 
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
@@ -107,6 +125,15 @@ namespace gnubase::engine
 		// Command thread: the user setting sync.setup, all settings or some; the others get their defaults. Emits
 		// sync.changed if they changed.
 		void apply(const Json& setup, CommandContext* context);
+		// Command thread: a render's own destinations and their preferences, as the setup names them, so that the
+		// hardware follows the render's playback instead of the live engine's (#3334, p. 51). It follows no timecode
+		// and sends no machine control.
+		void applyForRender(const Json& setup);
+		// Command thread: the MIDI output ports that the destinations name, the MIDI clock's and the timecode's.
+		std::vector<std::string> destinations() const;
+		// Command thread: the ports the destinations open through, for an engine that registers no commands, such as
+		// a render's.
+		void usePorts(MidiPorts& midi) { m_midi = &midi; }
 		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it,
 		// posts the machine control SysEx that came in at the machine control inputs (sync.machineControl), and polls
 		// the machine that the MMC Master Panel has online (sync.pollMachine).
@@ -117,6 +144,16 @@ namespace gnubase::engine
 		void process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 			double sampleRate, time::FrameRate rate, double startTime, MidiPorts& midi, HostTime time,
 			double deviceRate) noexcept;
+		// Audio thread, instead of process: the destinations get nothing this block, because a render plays through
+		// the external hardware and drives them itself (#3334). At the render's first block the settings that came
+		// since the last block are taken over, as process does, as no block of the live engine takes them while the
+		// render plays: a clock that ran until now gets Stop on the ports it ran on, so that a receiver stands while
+		// the render positions it with its Song Position Pointer, and the ports that have the clock now are the ones
+		// the render drives.
+		void handOverToRender(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
+		// Audio thread, and the job's thread under the engine's hardware mutex: Stop to the clock ports that the
+		// render drove, once it ended. The clock and the timecode start afresh with the next block that plays.
+		void stopDestinations(MidiPorts& midi, HostTime time, double deviceRate) noexcept;
 
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
 		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
@@ -184,6 +221,8 @@ namespace gnubase::engine
 		};
 
 		Json status() const; // the settings with the status, as sync.get returns them
+		// The clock and the timecode destinations of settings, and their preferences, in config.
+		void readDestinations(const Json& settings, Config& config);
 		// Command thread: applies what came in at the machine control inputs (the sync.machineControl command the cue
 		// thread posts): a master's commands, or a machine's response.
 		void applyMachineControl(CommandContext& context);
@@ -221,6 +260,12 @@ namespace gnubase::engine
 		int m_polled = -1;                      // cue thread: as it last saw that
 		rt::TripleBuffer<Config> m_config;
 		SyncGenerator m_generator;
+		// Audio thread: the clock ports that a render through external hardware took over (#3334), and whether it
+		// drives them now. It keeps them whatever the settings say meanwhile, and gets its Stop on them once it
+		// ended, so that the final Stop goes to the ports that it drove.
+		bool m_rendering = false;
+		std::array<int, g_maxPorts> m_renderClock{};
+		size_t m_renderClockCount = 0;
 		SyncFollower m_follower;
 		Source m_following = Source::Internal; // audio thread: the follower's config.follow
 		// Command thread: the machine control (MMC master) settings, and the output port they name, kept open.
