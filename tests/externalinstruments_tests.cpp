@@ -289,10 +289,11 @@ namespace
 			return received.size();
 		}
 
-		// Waits until ready holds, at most 10 s.
+		// Waits until ready holds, at most test::g_waitTimeout: the waits below reach a render's start and a second
+		// of its audio, which takes several seconds under the sanitizers on a busy machine.
 		static bool waitUntil(const std::function<bool()>& ready)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 			for (;;)
 			{
 				if (ready())
