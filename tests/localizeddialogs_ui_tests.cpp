@@ -150,6 +150,7 @@ namespace
 		CHECK((!plainText || test::translated(dialog.title)));
 		CHECK(dialog.title == title);
 		std::vector<std::string> names;
+		names.reserve(dialog.filters.size());
 		for (const ui::FileFilter& filter : dialog.filters)
 			names.push_back(filter.name);
 		CHECK(names == filters);
