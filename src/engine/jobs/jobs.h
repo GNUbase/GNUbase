@@ -54,7 +54,7 @@ namespace gnubase::engine
 		// Tells that the job waits before it goes on, such as a media library scan while the transport plays or
 		// records, and what it waits for; false once it goes on. job.get and job.list say so meanwhile, and
 		// job.progress announces the change.
-		virtual void waiting(bool, const std::string&) {}
+		virtual void waiting(bool /*waiting*/, const std::string& /*detail*/) {}
 
 		// Runs a command on the command thread, after the ones already waiting, and returns its result: how a job
 		// changes the project. Its events reach every client before job.finished. Throws CommandError if it fails or
