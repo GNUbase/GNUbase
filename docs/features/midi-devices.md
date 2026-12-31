@@ -177,16 +177,19 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   and a subpanel shows the objects of the panel that it embeds as the node that it names sees it (pp. 19–20), its own
   values and channel in that view. The panel says so when the device has no output. While it is live, objects can't be
   edited: the edit area takes no selection, no drag, no resize, no marquee and no key commands, and Add Control, Remove,
-  To Front and To Background are disabled. Test Template off brings the objects back as they were, with the values the
+  To Front and To Background are disabled. It plays the panel as it was applied, since its changes wait for Apply: a
+  control added since then sends nothing ("no control"), and one whose controller changed sends the
+  controller that the device has. Test Template off brings the objects back as they were, with the values the
   device kept, so that a move in it can be stored as a snapshot (pp. 21–22).
   A panel's background picture (MIDI Devices p. 12): Import Bitmap in the edit area's context menu opens the OS's
   file dialog for a PNG or BMP picture and imports it with `midiDevice.importBitmap`, which copies it into the folder
   "MIDI Device Bitmaps" beside the user settings under the name of its bytes, sixteen hexadecimal digits of an FNV-1a
   hash and the format's extension, so that the same picture is kept once and no picture overwrites another. The
-  command refuses a file that GNUBase doesn't read as a picture, one larger than 4 MiB and one whose side is beyond
+  command refuses a file that Kuhbeat doesn't read as a picture, one larger than 4 MiB and one whose side is beyond
   8192 pixels, and nothing is copied then. The panel keeps only the picture's name (`bitmap`) and the name of the file
   it came from (`bitmapName`), which the window shows; `midiDevice.bitmaps` lists the folder and each picture by the
-  name that a panel of the device shows it by. A double click on the panel's background opens those pictures, Select
+  name that a panel of the device shows it by, by the names that the imports gave them, so that a file of another
+  name in that folder is the user's and stays out. A double click on the panel's background opens those pictures, Select
   Resource, to choose another one, or None, and the choice waits for Apply like the panel's other changes. The edit
   area, the panel window and the Device Panel sections draw the picture across the whole panel behind its objects; a
   picture that the folder no longer has is an empty background with the panel's border, and nothing says why. Unused
@@ -261,7 +264,8 @@ and undo.
 - More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): Depth Focus, the red rectangle around the level that is
   edited, which needs the edit area to show the objects of the panels that subpanels embed first (MIDI Devices pp. 12,
   20); PSD pictures as backgrounds, which the decoder that draws track pictures doesn't read (p. 12; PNG and BMP are
-  in); and the MIDI Device Automation track that Write Automation writes from
+  in); a picture of a panel that a subpanel embeds, which the panel that embeds it doesn't draw yet, neither live nor
+  in the panel window and the sections (p. 12); and the MIDI Device Automation track that Write Automation writes from
   the panel, which waits for the automation write modes; and a snapshot's values for the controls of a shared panel in
   each node's view, which it keeps and recalls as the panel's own node shows them, and which the panel window holds for
   every view that an event can name, also of a panel that it doesn't show, so that a recall leaves the snapshot chosen.

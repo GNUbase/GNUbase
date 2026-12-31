@@ -1219,6 +1219,21 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
 	CHECK(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
 
+	// A click on an empty part of the edit area selects nothing: the objects lose their class and their handles
+	// without the edit area's elements being made again, and Delete takes nothing out.
+	{
+		REQUIRE(!elements(app, "#panel-stage .panel-handle", panel).empty());
+		app.ui().click(panel,
+			{"", 0, ui::Point{stageBox().at("x").get<int>() + 340, stageBox().at("y").get<int>() + 190}},
+			ui::MouseButton::Left, 1, {});
+		REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).empty(); }));
+		CHECK(elements(app, "#panel-stage .panel-handle", panel).empty());
+		const size_t rows = controls().size();
+		app.ui().key(panel, "Delete");
+		apply();
+		CHECK(controls().size() == rows);
+	}
+
 	// To Front and To Background reorder the objects, the panel's z-order.
 	click(app, objectOf("Back"), 1, panel);
 	click(app, "#to-front", 1, panel);
@@ -3741,19 +3756,16 @@ TEST_CASE("a panel's picture is its background in the panel window and in the ed
 	REQUIRE(app.waitUntil([&] { return !devices(app).at("Rack").at("panels")[0].contains("bitmap"); }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).empty(); }));
 
-	// Import Bitmap: the file that the user chose comes into the window's attribute file, and the window imports
-	// it and shows it as the panel's background; Apply writes the picture and the file's name to show.
+	// Import Bitmap in the edit area's context menu opens the OS's file dialog for a picture, whose title comes from
+	// the string table; the file that the user chose comes into the window's document, which imports it and shows it
+	// as the panel's background. Apply writes the picture and the file's name to show.
 	const std::string chosen = writePicture(dir.path() / "Background.png");
-	{
-		Rml::Context& context = app.shell().find(panel)->context();
-		Rml::ElementDocument* document = nullptr;
-		for (int i = 0; i < context.GetNumDocuments(); ++i)
-			if (text::endsWith(context.GetDocument(i)->GetSourceURL(), "midi-panel-editor.rml"))
-				document = context.GetDocument(i);
-		REQUIRE(document != nullptr);
-		document->SetAttribute("file", chosen);
-		document->DispatchEvent("bitmapchosen", Rml::Dictionary());
-	}
+	app.ui().click(panel, {"#panel-stage", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#menu-import-bitmap", 1, panel);
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.title == app.appUi().strings().text("panelEditor.importBitmap"));
+	REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {std::filesystem::u8path(chosen)}));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage img.panel-bitmap", panel).size() == 1; }));
 	click(app, "#panel-editor-apply", 1, panel);
 	REQUIRE(app.waitUntil([&]
@@ -3761,6 +3773,10 @@ TEST_CASE("a panel's picture is its background in the panel window and in the ed
 	const auto imported = devices(app).at("Rack").at("panels")[0].at("bitmap").get<std::string>();
 	CHECK(std::filesystem::exists(folder / imported));
 	CHECK(attribute(app, "#panel-stage img.panel-bitmap", "src", panel) == (folder / imported).generic_u8string());
+	// The panel window, which stayed open, shows the picture too: it reads the pictures again when the panel takes one.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-panel-bitmap", panel).size() == 1; }));
+	CHECK(attribute(app, "#device-controls .device-panel-bitmap", "src", panel) ==
+		(folder / imported).generic_u8string());
 
 	// A picture that the folder no longer has is an empty background, and nothing says why.
 	click(app, "#panel-editor-close", 1, panel);

@@ -691,6 +691,18 @@
 		end
 
 		-- One object of the edit area.
+		-- What an object of the edit area holds: its name and, while it is selected, the handles at its corners.
+		local function objectInnerRml(control)
+			local handles = ""
+			if isSelected(control) and not control.removed and control.kind ~= "background" and
+				control.kind ~= "subpanel" then
+				for _, corner in ipairs({"nw", "ne", "sw", "se"}) do
+					handles = handles .. '<div class="panel-handle ' .. corner .. '" handle="' .. corner .. '"/>'
+				end
+			end
+			return '<span class="panel-object-name" data-i18n-user="">' .. escape(control.name) .. "</span>" .. handles
+		end
+
 		local function objectRml(document, i, control)
 			local w, h = sizeOf(document, control)
 			local class = "panel-object list-item kind-" .. (control.kind ~= "" and control.kind or "knob")
@@ -702,15 +714,21 @@
 			end
 			local style = string.format("left:%ddp;top:%ddp;width:%ddp;height:%ddp", control.x or 0, control.y or 0,
 				w, h)
-			local handles = ""
-			if isSelected(control) and not control.removed and control.kind ~= "background" and
-				control.kind ~= "subpanel" then
-				for _, corner in ipairs({"nw", "ne", "sw", "se"}) do
-					handles = handles .. '<div class="panel-handle ' .. corner .. '" handle="' .. corner .. '"/>'
+			return '<div class="' .. class .. '" object="' .. i .. '" style="' .. style .. '">' ..
+				objectInnerRml(control) .. "</div>"
+		end
+
+		-- The selection as the objects show it, on the elements that are already there: a press on the edit area
+		-- that empties the selection mustn't make them again (PanelEditor.up).
+		local function updateSelection(document)
+			local stage = document:GetElementById("panel-stage")
+			for i, control in ipairs(controls) do
+				local element = stage:QuerySelector('.panel-object[object="' .. i .. '"]')
+				if element ~= nil then
+					element:SetClass("selected", isSelected(control))
+					element.inner_rml = objectInnerRml(control)
 				end
 			end
-			return '<div class="' .. class .. '" object="' .. i .. '" style="' .. style .. '"><span class="panel-object-name" data-i18n-user="">' ..
-				escape(control.name) .. "</span>" .. handles .. "</div>"
 		end
 
 		-- The edit area's size and each object's place and size, set on the elements that are already there.
@@ -1666,11 +1684,13 @@
 				return
 			end
 			local stage = document:GetElementById("panel-stage")
-			-- A press on the panel's background that came up without a drag leaves the edit area's objects as they
-			-- are: the second click of a double click on the background lands on the same element then, and opens
-			-- the pictures (PanelEditor.openAssignment).
+			-- A press on the panel's background that came up without a drag selects nothing, which the objects show
+			-- without being made again: the second click of a double click on the background lands on the same
+			-- element then, and opens the pictures (PanelEditor.openAssignment).
 			if not drag.moved and drag.mode == "marquee" then
 				drag = nil
+				updateSelection(document)
+				document.context:Update()
 				return
 			end
 			if drag.mode == "marquee" then
@@ -2021,7 +2041,8 @@
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.midiPanelEditor" onshow="PanelEditor.load(document)" onunload="PanelEditor.unload()"
+<body id="midi-panel-editor-document" data-i18n-help="help.dialog.midiPanelEditor"
+	onshow="PanelEditor.load(document)" onunload="PanelEditor.unload()"
 	onbitmapchosen="PanelEditor.bitmapChosen(document)"
 	onmousemove="PanelEditor.move(document, event)" onmouseup="PanelEditor.up(document, event)"
 	onkeydown="PanelEditor.key(document, event)" data-i18n-document-title="panelEditor.title">

@@ -138,7 +138,9 @@
 			if file == nil or file == "" then
 				return ""
 			end
-			if pictures == nil then
+			-- Read them again for a name that the last read didn't have: a picture comes into the folder with an
+			-- Import Bitmap in the Edit Panel window, which this window follows when the panel takes it.
+			if pictures == nil or pictures[file] == nil then
 				loadPictures()
 			end
 			if pictures[file] == nil then
@@ -745,6 +747,8 @@
 
 		function DevicePanel.follow(event)
 			if DevicePanel.document ~= nil and event.data.values["midi.devices"] ~= nil then
+				-- The panels' pictures as they are now: an Import Bitmap in the Edit Panel window came in with them.
+				pictures = nil
 				DevicePanel.load(DevicePanel.document)
 			end
 		end
