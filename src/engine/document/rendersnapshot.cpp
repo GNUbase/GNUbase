@@ -2307,6 +2307,8 @@ namespace gnubase::engine
 			{
 				render.panner = pannerFor(render.format, formatOf(width));
 				render.panned = pannerOutput(render.panner, formatOf(width));
+				if (render.panner == Panner::Converter)
+					render.converter = project.channels.at(render.id).sections.converter;
 			}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;

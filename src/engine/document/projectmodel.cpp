@@ -3930,10 +3930,12 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround") || parameters.contains("speakerStates"))
+				parameters.contains("surround") || parameters.contains("speakerStates") ||
+				parameters.contains("converter"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
+					"a MIDI channel has no pre, eq or strip section, surround panner, speaker states or format "
+					"converter");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -9267,6 +9269,19 @@ namespace gnubase::engine
 					Json{{"type", "number"}, {"minimum", info.minimum}, {"maximum", info.maximum}};
 			}
 		const Json pannerSurroundSchema = objectSchema(std::move(pannerSurroundFields));
+		// The format converter's settings (#188, reference manual pp. 834-835): the levels of the channels a downmix
+		// folds, the solo and mute states of its input and output channels, and its solo buttons, listens, low-pass
+		// and Lt/Rt encoding.
+		const Json converterStatesSchema =
+			objectSchema({{"solo", arraySchema(stringSchema)}, {"mute", arraySchema(stringSchema)}});
+		const Json converterLevel = {{"type", "number"}, {"minimum", -144.0}, {"maximum", 12.0}};
+		const Json converterSchema = objectSchema(
+			{{"centerLevel", converterLevel}, {"lfeLevel", converterLevel}, {"surroundLevel", converterLevel},
+				{"sideLevel", converterLevel}, {"topLevel", converterLevel}, {"gain", converterLevel},
+				{"inputs", converterStatesSchema}, {"outputs", converterStatesSchema}, {"soloFront", booleanSchema},
+				{"soloSurround", booleanSchema}, {"soloSide", booleanSchema}, {"soloTop", booleanSchema},
+				{"soloLfe", booleanSchema}, {"listenToCenter", booleanSchema}, {"listenSurroundFront", booleanSchema},
+				{"lfeLowPass", booleanSchema}, {"ltRt", booleanSchema}, {"ltRtPhaseShift", booleanSchema}});
 		const Json sendsSchema = arraySchema(
 			objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 							 {"sideChainInput", integerSchema}, {"level", numberSchema}, {"preFader", booleanSchema},
@@ -10005,8 +10020,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"converter", converterSchema},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -10024,12 +10039,14 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema},
+								{"converter", converterSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema},
-												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema}},
+												 {"surround", pannerSurroundSchema}, {"speakerStates", speakersSchema},
+												 {"converter", converterSchema}},
 									{"cue"}))},
 						{"cueSendsBypass", booleanSchema},
 						{"directRouting",

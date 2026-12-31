@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/downmix.h"
 #include "engine/audio/heardagain.h"
 #include "engine/audio/hrtf.h"
 #include "engine/audio/meters.h"
@@ -323,6 +324,19 @@ namespace gnubase::engine
 		bool m_chaseDelayed = false; // a block without frames took new automation, which late lanes couldn't play
 	};
 
+	// The format converter as a graph plays it (#188, reference manual pp. 834-835): the gains of its downmix,
+	// gains[(to * inputs) + from], and the filters of its LFE low-pass and its phase shift. Worked out off the audio
+	// thread, when the graph is built.
+	struct ConverterMatrix
+	{
+		std::vector<float> gains;
+		size_t inputs = 0;
+		size_t outputs = 0;
+		ChannelFormat from = ChannelFormat::None; // the channel's format, which the filters' states are laid out by
+		double sampleRate = 48000.0;              // what the filters were built for
+		downmix::Filters filters;
+	};
+
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
 	// channel's panner, pan bypass, the project's pan law and what the panner puts out.
 	struct Panning
@@ -344,6 +358,10 @@ namespace gnubase::engine
 		SpeakerStates speakers =
 			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
+		// For Panner::Converter: the downmix and the filters of the channel's format converter, and their states, which
+		// outlive the graphs as the Control Room's do.
+		std::shared_ptr<const ConverterMatrix> converter;
+		std::shared_ptr<downmix::FilterStates> converterState;
 	};
 
 	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
@@ -614,6 +632,8 @@ namespace gnubase::engine
 		// Whether the channel's strip processed a block, written by the audio thread: a send that gets a destination
 		// after that glides in from silence (AudioEngine::attachStrips).
 		std::atomic<bool> played{false};
+		// The channel's format converter's filters' states (#188), across graph rebuilds, as its binaural ones.
+		std::shared_ptr<downmix::FilterStates> converter;
 		// Two gains per send number, so that a send that moves to another destination glides out of the old one while
 		// it glides into the new one. gain: the send node's gain after the last block (SendStrip), -1 before the
 		// first, written by the audio thread; the command thread keeps a node that went on gliding out while it is

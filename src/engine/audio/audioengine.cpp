@@ -3391,9 +3391,27 @@ namespace gnubase::engine
 			}
 			if (!binauralState)
 				state->binauralState.reset();
+			// The format converter, where it takes the place of the channel's panner (#188, p. 835): its downmix and
+			// the filters of its LFE low-pass and phase shift, built here and nowhere near the audio thread.
+			std::shared_ptr<const ConverterMatrix> converter;
+			if (channel.panner == Panner::Converter && channel.panned != ChannelFormat::None)
+			{
+				auto matrix = std::make_shared<ConverterMatrix>();
+				matrix->inputs = static_cast<size_t>(std::max(channelCount(channel.format), 0));
+				matrix->outputs = static_cast<size_t>(std::max(channelCount(channel.panned), 0));
+				matrix->from = channel.format;
+				matrix->sampleRate = snapshot.sampleRate;
+				matrix->gains = formatConverterGains(
+					channel.format, channel.panned, channel.converter, panGains(snapshot.panLaw, 0.0).first);
+				matrix->filters.build(channel.format, snapshot.sampleRate, channel.converter.lfeLowPass,
+					channel.converter.ltRt && channel.converter.ltRtPhaseShift);
+				converter = std::move(matrix);
+				if (!state->converter)
+					state->converter = std::make_shared<downmix::FilterStates>();
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
 				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
-				channel.objectMode};
+				channel.objectMode, converter, converter != nullptr ? state->converter : nullptr};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),

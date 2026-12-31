@@ -411,6 +411,7 @@ namespace gnubase::engine
 		double pan = 0.0;                           // the static pan, -1 to 1
 		Panner panner = Panner::None;               // by its format and its destination's
 		ChannelFormat panned = ChannelFormat::None; // what the panner puts out if it is wider (pannerOutput)
+		FormatConverter converter;                  // when panner is Panner::Converter (#188)
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;

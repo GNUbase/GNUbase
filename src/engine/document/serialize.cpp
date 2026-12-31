@@ -3121,6 +3121,7 @@ namespace gnubase::engine
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
 			json["speakerStates"] = speakerStatesToJson(sections.speakers);
+			json["converter"] = formatConverterToJson(sections.converter);
 		}
 		return json;
 	}
@@ -3448,6 +3449,8 @@ namespace gnubase::engine
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
+		if (json.contains("converter"))
+			sections.converter = formatConverterFromJson(json.at("converter"), sections.converter, "converter");
 		return sections;
 	}
 

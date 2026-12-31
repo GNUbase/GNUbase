@@ -3,6 +3,7 @@
 
 #include "engine/audio/arranger.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/formatconverter.h"
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/document/surroundpan.h"
@@ -174,6 +175,9 @@ namespace gnubase::engine
 		StripLimiter limiter;
 		SurroundPan surround;   // an audio channel's; busses have no panner
 		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
+		// The format converter that takes the place of the panner where the channel is wider than its destination
+		// (#188, reference manual p. 835). Busses have none.
+		FormatConverter converter;
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -256,9 +260,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.surround, a.speakers) ==
+				   a.surround, a.speakers, a.converter) ==
 			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
-				b.surround, b.speakers);
+				b.surround, b.speakers, b.converter);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,

@@ -121,6 +121,51 @@ namespace gnubase::engine
 			}
 		}
 
+		// Applies the channel's format converter to frames begin to end (#188, reference manual pp. 834-835): the
+		// channel's channels, filtered by its LFE low-pass and its phase shift, become its downmix's output channels,
+		// which start at the node's first one. The gains are the converter's, so it adds nothing up; whatever the
+		// channel's own channels are beyond the downmix's output stay silent.
+		void applyConverter(const graph::ProcessContext& context, const Panning& panning, uint32_t begin, uint32_t end,
+			double gain, PreFaderTap* unpanned) noexcept
+		{
+			const ConverterMatrix& converter = *panning.converter;
+			const downmix::Filters& filters = converter.filters;
+			downmix::FilterStates& states = *panning.converterState;
+			const size_t inputs = std::min(converter.inputs, static_cast<size_t>(std::max(context.channels, 0)));
+			const size_t outputs = std::min(converter.outputs, static_cast<size_t>(g_maxFormatSpeakers));
+			if (inputs == 0 || outputs == 0)
+				return;
+			const auto factor = static_cast<float>(gain);
+			states.settle(converter.from, converter.sampleRate, filters);
+			// The tap without the panner gets the channel's own channels; the fader scales it by its gain afterwards.
+			for (int c = 0; c < std::min(context.channels, unpanned != nullptr ? unpanned->channels() : 0); ++c)
+				std::memcpy(unpanned->channel(c) + begin, context.audio[c] + begin, (end - begin) * sizeof(float));
+			std::array<float, g_maxFormatSpeakers> source{};
+			for (uint32_t frame = begin; frame < end; ++frame)
+			{
+				for (size_t c = 0; c < inputs; ++c)
+				{
+					const float sample = context.audio[c][frame];
+					source[c] = filters.active() ? states.filter(filters, c, sample) : sample;
+				}
+				for (size_t t = 0; t < outputs; ++t)
+				{
+					float sum = 0.0f;
+					const float* row = converter.gains.data() + (t * converter.inputs);
+					for (size_t c = 0; c < inputs; ++c)
+					{
+						const float tap = row[c];
+						if (tap != 0.0f)
+							sum += source[c] * tap;
+					}
+					context.audio[t][frame] = sum * factor;
+				}
+				for (int c = static_cast<int>(outputs); c < context.channels; ++c)
+					context.audio[c][frame] = 0.0f;
+			}
+			states.flush();
+		}
+
 		bool pannerRampsGliding(const PannerRamps& ramps) noexcept
 		{
 			return std::any_of(ramps.pan.begin(), ramps.pan.end(),
@@ -1572,6 +1617,8 @@ namespace gnubase::engine
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
 		const bool surround = panning.panner == Panner::Surround;
+		const bool converter =
+			panning.panner == Panner::Converter && panning.converter != nullptr && panning.converterState != nullptr;
 		// Object Mode's gains glide over g_faderSmoothing while it is on (p. 854).
 		const bool objectGlides = surround && panning.objectMode && !panning.bypass;
 		if (!surround)
@@ -1884,7 +1931,15 @@ namespace gnubase::engine
 					std::fill_n(positions->channel(static_cast<int>(3 + field)) + i, until - i,
 						static_cast<float>(shown.*g_surroundFields[field].member));
 			}
-			if (decoder)
+			if (converter)
+			{
+				applyConverter(context, panning, i, until, volume * audible, unpanned);
+				if (pannedChannels > 0)
+					for (size_t c = 0; c < std::min(static_cast<size_t>(pannedChannels), panning.converter->outputs);
+						++c)
+						std::memcpy(pannedAudio[c] + i, context.audio[c] + i, (until - i) * sizeof(float));
+			}
+			else if (decoder)
 			{
 				const size_t from = decodeFrom;
 				const size_t to = decodeTo;

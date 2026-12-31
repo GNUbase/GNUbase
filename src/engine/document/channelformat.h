@@ -171,13 +171,21 @@ namespace gnubase::engine
 		Stereo,   // the balance or the combined panner of a stereo channel
 		Surround, // the surround panner of a mono or stereo channel: its output has the destination's format
 		Decoder,  // the Ambisonics decoder of an Ambisonics channel on a speaker destination: its output has its format
+		Converter, // the format converter of a wider channel on a narrower destination: its output has the
+				   // destination's format (reference manual p. 835, #188)
 	};
 
 	Panner pannerFor(ChannelFormat channel, ChannelFormat destination);
-	// A send's or cue send's panner: as pannerFor, but None instead of Decoder, as sends have no Ambisonics decoder.
-	// Mono and stereo sends into a wider destination have the surround panner.
+	// A send's or cue send's panner: as pannerFor, but None instead of Decoder and Converter, as their audio is
+	// converted where it sums into the destination. Mono and stereo sends into a wider destination have the surround
+	// panner.
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination);
 	// What a channel with the panner outputs if it is wider than the channel: stereo for Mono, the destination's format
-	// for Surround, else None.
+	// for Surround, Decoder and Converter, else None.
 	ChannelFormat pannerOutput(Panner panner, ChannelFormat destination);
+
+	// Whether a channel of the format from reaches one of the format to through the format converter (#188): it has
+	// more channels than the destination, and neither is Ambisonics, which decodes instead. A stereo channel into a
+	// mono destination keeps its panner (reference manual p. 831), as do mono and stereo channels on wider ones.
+	bool formatConverterNeeded(ChannelFormat from, ChannelFormat to) noexcept;
 }
