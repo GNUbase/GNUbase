@@ -328,7 +328,8 @@ namespace gnubase::engine
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, std::optional<double> scale);
+		plugins::SlotInstances::PendingEditor openSlotEditor(
+			ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
@@ -1236,7 +1237,9 @@ namespace gnubase::engine
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
-			bool ahead = false; // the newest graph lets it run ahead
+			std::shared_ptr<graph::MeterSink> meters; // what ran ahead measured, kept with the chain
+			std::shared_ptr<ChannelState> meterState; // whose meters they are
+			bool ahead = false;                       // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;
 		size_t m_prefetchedChannels = 0;
