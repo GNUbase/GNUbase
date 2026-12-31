@@ -975,6 +975,8 @@ TEST_CASE("the keys an editor doesn't use reach the engine on macOS", "[integrat
 		void frameClosed() override {}
 		void frameScaled(double /*scale*/) override {}
 		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
+		void frameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) override {}
+		void framePressed() override {}
 		// Scancode, modifiers, down and repeat of the keys since the last call.
 		std::vector<std::array<uint32_t, 4>> heard()
 		{
