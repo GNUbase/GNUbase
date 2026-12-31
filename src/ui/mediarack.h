@@ -304,9 +304,10 @@ namespace gnubase::ui
 		bool m_autoPlay = false;
 		bool m_waitForPlay = false; // Wait for Project Play (p. 784)
 		bool m_transportPlaying = false;
-		bool m_linkTempo = false; // Link to Project Tempo (p. 785)
-		double m_speed = 1.0;     // Half Speed 0.5, Double Speed 2 (p. 785)
-		double m_transpose = 0.0; // semitones (p. 784)
+		bool m_scanWaiting = false; // the scan waits for the transport to stop (p. 807)
+		bool m_linkTempo = false;   // Link to Project Tempo (p. 785)
+		double m_speed = 1.0;       // Half Speed 0.5, Double Speed 2 (p. 785)
+		double m_transpose = 0.0;   // semitones (p. 784)
 		double m_level = 1.0;
 		std::optional<std::pair<int64_t, int64_t>> m_selection; // the selection range, in the file's frames
 		std::string m_waveFile;                                 // the file whose waveform shows

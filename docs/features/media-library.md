@@ -15,7 +15,14 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   and the length and first tempo of MIDI files and MIDI loops, and leaves out hidden files and folders (names that
   begin with a dot, among them the `._` files that macOS writes on foreign drives) and files that can't be read or
   whose names aren't valid text (Linux allows any bytes, Windows invalid UTF-16), which its result counts as
-  `unreadable`. Files whose size and modification time are the library's aren't opened again.
+  `unreadable`. Files whose size and modification time are the library's aren't opened again. With `unknownTypes`
+  (Scan Unknown File Types, p. 807) a file whose extension names no media type is tried as audio and then as MIDI,
+  and only what can be read joins the library, as `audio` or `midi`; a file that can't be recognized is left out
+  without counting as `unreadable`. `mediaLibrary.addFavorite` takes the option too.
+- A scan never reads a folder while the transport plays, counts in or records, as the reference doesn't (p. 807): it
+  waits for the transport to stop, and its `waiting` in `job.get` and `job.list`, whose `detail` names what it waits
+  for, says so until it goes on. A scan that starts while nothing runs goes on at once. `Engine::transportRunning` is
+  where it looks, without a command and without waiting.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
 - On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
@@ -95,7 +102,7 @@ files, which is quick enough for some ten thousand; a much larger library needs 
 ## Not yet
 
 In #196: attributes written into the files and read from them, with write protection and pending tags (p. 799); volume
-databases on external drives (pp. 804-806); a scan that waits while the project plays or records (p. 807).
+databases on external drives (pp. 804-806); the media browser's other settings (pp. 806-807).
 
 ## Checks
 
@@ -109,4 +116,6 @@ one that can't be removed; the media types of p. 781 beside audio and MIDI files
 logical filter's operators, Any Attribute and the numbers it leaves to the lines that name them, words of other scripts
 and a value without one, several attributes in a line, its seven lines and the mistakes it refuses; the attributes the
 user defines, a name with a colon and a comma, one of sixty letters, the values by type, the searches that find them,
-and taking one away with its values.
+and taking one away with its values; a scan that waits while the transport plays, reads the folders once it stops and
+waits for a recording too; the files whose extension names no media type, which only a scan asked to try them reads,
+as audio and as MIDI, and which a text file isn't.

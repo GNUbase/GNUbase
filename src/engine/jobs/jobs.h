@@ -51,6 +51,11 @@ namespace gnubase::engine
 		// job.progress event when it moved on by a percent or the detail changed.
 		virtual void progress(double fraction, const std::string& detail) = 0;
 
+		// Tells that the job waits before it goes on, such as a media library scan while the transport plays or
+		// records, and what it waits for; false once it goes on. job.get and job.list say so meanwhile, and
+		// job.progress announces the change.
+		virtual void waiting(bool, const std::string&) {}
+
 		// Runs a command on the command thread, after the ones already waiting, and returns its result: how a job
 		// changes the project. Its events reach every client before job.finished. Throws CommandError if it fails or
 		// the engine stops first. It waits for the command even if the job is cancelled meanwhile.
@@ -74,6 +79,7 @@ namespace gnubase::engine
 		{
 			m_job.progress((m_index + fraction) / m_count, detail);
 		}
+		void waiting(bool waiting, const std::string& detail) override { m_job.waiting(waiting, detail); }
 		Json command(std::string name, Json parameters) override
 		{
 			return m_job.command(std::move(name), std::move(parameters));

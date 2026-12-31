@@ -115,9 +115,11 @@ namespace gnubase::ui
 			bool on;
 		};
 
-		constexpr std::array<ViewSetting, 2> g_viewSettings = {{
+		constexpr std::array<ViewSetting, 4> g_viewSettings = {{
 			{"allowEditing", "mediaRack.allowEditing", "mediaRack.allowEditingHelp", false},
 			{"showExtensions", "mediaRack.showExtensions", "mediaRack.showExtensionsHelp", true},
+			{"hideUnscannedFolders", "mediaRack.hideUnscannedFolders", "mediaRack.hideUnscannedFoldersHelp", false},
+			{"scanUnknownTypes", "mediaRack.scanUnknownTypes", "mediaRack.scanUnknownTypesHelp", false},
 		}};
 
 		// Whether a setting of the media browser is on: what the user saved, or else its default.
@@ -131,6 +133,10 @@ namespace gnubase::ui
 
 		// The setting that lets the user type a value in the results list (p. 807).
 		constexpr const char* g_editSetting = "allowEditing";
+
+		// The settings that the File Browser's folders and a scan go by (p. 807).
+		constexpr const char* g_hideUnscannedSetting = "hideUnscannedFolders";
+		constexpr const char* g_unknownTypesSetting = "scanUnknownTypes";
 
 		// Show in File Explorer, Reveal in Finder or Show in File Manager: the name the platform's file manager has.
 #ifdef __APPLE__
@@ -557,6 +563,7 @@ namespace gnubase::ui
 				}
 				if (job.at("kind") != "mediaLibrary.scan")
 					return;
+				m_scanWaiting = false;
 				if (job.at("state") == "failed")
 					showMessage(job.at("error").get<std::string>(), true);
 				else if (m_place.page != Page::Library)
@@ -568,7 +575,23 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				if (event.data.at("job").at("kind") == "mediaLibrary.scan")
+				{
+					m_scanWaiting = false;
 					showMessage(m_strings.text("mediaRack.scanning"), false);
+				}
+			}));
+		// A scan waits while the transport plays or records (p. 807), and the message line says so until it goes
+		// on.
+		m_subscriptions.push_back(binding.on("job.progress",
+			[this](const engine::Event& event)
+			{
+				if (event.data.value("kind", std::string()) != "mediaLibrary.scan")
+					return;
+				const bool waiting = event.data.value("waiting", false);
+				if (waiting == m_scanWaiting)
+					return;
+				m_scanWaiting = waiting;
+				showMessage(m_strings.text(waiting ? "mediaRack.scanWaiting" : "mediaRack.scanning"), false);
 			}));
 		const auto takePreview = [this](const Json& value)
 		{
@@ -970,18 +993,21 @@ namespace gnubase::ui
 		{
 			const std::string folder = browsedFolder().id;
 			if (!folder.empty())
-				send("mediaLibrary.addFavorite", {{"folder", folder}});
+				send("mediaLibrary.addFavorite",
+					{{"folder", folder}, {"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
 			else
 				m_actions.chooseFolder(
 					[this, alive = std::weak_ptr<bool>(m_alive)](const std::string& chosen)
 					{
 						if (!alive.expired())
-							send("mediaLibrary.addFavorite", {{"folder", chosen}});
+							send("mediaLibrary.addFavorite",
+								{{"folder", chosen},
+									{"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
 					});
 		}
 		else if (id == "media-rescan")
 		{
-			send("mediaLibrary.scan", Json::object());
+			send("mediaLibrary.scan", {{"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
 		}
 		else if (id == "media-play")
 		{
@@ -1153,8 +1179,13 @@ namespace gnubase::ui
 		else if (id == "media-scan")
 		{
 			if (const std::string folder = browsedFolder().id; !folder.empty())
-				send(event.GetParameter("value", false) ? "mediaLibrary.scan" : "mediaLibrary.removeFolder",
-					{{"folder", folder}});
+			{
+				if (!event.GetParameter("value", false))
+					send("mediaLibrary.removeFolder", {{"folder", folder}});
+				else
+					send("mediaLibrary.scan",
+						{{"folder", folder}, {"unknownTypes", viewSettingOn(m_viewSettings, g_unknownTypesSetting)}});
+			}
 		}
 		else if (id == "media-loop")
 		{
@@ -1650,6 +1681,9 @@ namespace gnubase::ui
 			return;
 		m_root->SetAttribute("parent", folder.at("parent").is_null() ? "" : folder.at("parent").get<std::string>());
 		std::vector<MediaItem> items;
+		// Hide Folders That Are Not Scanned (p. 807): the folders that no scan covers stay out of the list.
+		const bool hideUnscanned = viewSettingOn(m_viewSettings, g_hideUnscannedSetting);
+		size_t folderCount = 0;
 		for (const Json& each : folder.at("folders"))
 		{
 			MediaItem item;
@@ -1658,13 +1692,16 @@ namespace gnubase::ui
 			item.name = each.at("name").get<std::string>();
 			item.scanned = each.at("scanned").get<bool>();
 			item.within = each.at("within").get<bool>();
+			if (hideUnscanned && !item.scanned && !item.within)
+				continue;
+			++folderCount;
 			items.push_back(std::move(item));
 		}
 		for (const Json& file : folder.at("files"))
 			items.push_back(fileItem(file));
 		m_shownFolder.scanned = folder.at("scanned").get<bool>();
 		m_shownFolder.within = folder.at("within").get<bool>();
-		const size_t total = folder.at("folders").size() + folder.at("total").get<size_t>();
+		const size_t total = folderCount + folder.at("total").get<size_t>();
 		showItems(std::move(items), total);
 	}
 
@@ -2380,6 +2417,9 @@ namespace gnubase::ui
 		m_viewSettings[name] = on;
 		checkColumns();
 		renderItems();
+		// The File Browser's folders show or stay out at once.
+		if (name == g_hideUnscannedSetting && m_place.page == Page::Browser)
+			refresh();
 		m_binding.send("settings.set", {{"key", g_viewSetting}, {"value", m_viewSettings}});
 	}
 

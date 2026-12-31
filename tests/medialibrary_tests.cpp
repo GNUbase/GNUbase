@@ -13,10 +13,12 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace gnubase::engine;
@@ -115,6 +117,19 @@ namespace
 	};
 
 	using Names = std::vector<std::string>;
+
+	// Waits until the condition holds, 30 seconds at most: tests wait for the state itself, never for a time.
+	template <typename Condition> bool eventually(Condition condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return true;
+	}
 }
 
 TEST_CASE("a text search combines words with and, or, not, parentheses and quotation marks", "[unit]")
@@ -219,6 +234,85 @@ TEST_CASE("scanning a folder puts its media files into the library and keeps the
 	CHECK(run(client, "mediaLibrary.get").at("folders") == Json::array({library.loops.u8string()}));
 	CHECK(run(client, "mediaLibrary.search", {{"text", "category"}}).at("total") == 0);
 	CHECK(run(client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 2);
+}
+
+TEST_CASE("a scan waits while the transport plays or records, and reads the folders once it stops", "[integration]")
+{
+	Library library;
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	const auto job = [&library](const Json& started)
+	{ return run(library.client, "job.get", {{"job", started.at("job").at("id").get<uint64_t>()}}).at("job"); };
+	const auto shown = [&library](const std::string& name)
+	{
+		const Names names = library.names();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+
+	// Nothing plays: the scan goes on at once and says that it doesn't wait.
+	const Json started = run(library.client, "mediaLibrary.scan");
+	CHECK(started.at("job").at("waiting") == false);
+	REQUIRE(library.scanned(started).at("added") == 0);
+
+	// While the transport plays, a scan waits for it (reference manual p. 807): it reads nothing until it stops.
+	writeAudio(library.loops / "New.wav", 100);
+	run(library.client, "transport.play");
+	REQUIRE(run(library.client, "transport.get").at("playing") == true);
+	const Json waiting = run(library.client, "mediaLibrary.scan");
+	REQUIRE(eventually([&] { return job(waiting).at("waiting") == true; }));
+	CHECK_THAT(job(waiting).at("detail").get<std::string>(), ContainsSubstring("playback"));
+	CHECK(job(waiting).at("state") == "running");
+	CHECK(!shown("New.wav"));
+	run(library.client, "transport.stop");
+	const Json done = test::waitForJob(library.client, waiting.at("job").at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("waiting") == false);
+	CHECK(done.at("result").at("added") == 1);
+	CHECK(shown("New.wav"));
+
+	// A recording holds it back too.
+	writeAudio(library.loops / "Take.wav", 100);
+	run(library.client, "transport.record", {{"on", true}});
+	REQUIRE(run(library.client, "transport.get").at("recording") == true);
+	const Json recorded = run(library.client, "mediaLibrary.scan");
+	REQUIRE(eventually([&] { return job(recorded).at("waiting") == true; }));
+	CHECK(!shown("Take.wav"));
+	run(library.client, "transport.stop");
+	CHECK(test::waitForJob(library.client, recorded.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(shown("Take.wav"));
+}
+
+TEST_CASE("a scan reads the files whose extension names no media type only when it is asked to", "[integration]")
+{
+	Library library;
+	// A Wave file named .dat and a MIDI file named .song, beside a text file that no scan can read as media.
+	fs::copy_file(library.loops / "Drums 01.wav", library.loops / "Loop.dat");
+	fs::copy_file(library.loops / "deep" / "Groove.mid", library.loops / "Song.song");
+	REQUIRE(library.scan(library.loops).at("added") == 4);
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "loop.dat"}}).at("total") == 0);
+
+	// Scan Unknown File Types (p. 807) tries every file and keeps those that it can read, as audio or as MIDI.
+	const Json result = library.scanned(run(library.client, "mediaLibrary.scan", {{"unknownTypes", true}}));
+	CHECK(result.at("added") == 2);
+	CHECK(result.at("unreadable") == 1); // the file named as audio that isn't, not the text file
+	const Json found = run(library.client, "mediaLibrary.search", {{"types", {"audio", "midi"}}}).at("files");
+	const auto file = [&found](const std::string& name) -> Json
+	{
+		for (const Json& each : found)
+			if (each.at("name") == name)
+				return each;
+		return {};
+	};
+	REQUIRE(file("Loop.dat").at("type") == "audio");
+	CHECK(file("Loop.dat").at("length") == 1.0);
+	CHECK(file("Loop.dat").at("sampleRate") == 48000.0);
+	REQUIRE(file("Song.song").at("type") == "midi");
+	CHECK(file("Song.song").at("length") == 3.0);
+	CHECK(file("Song.song").at("attributes") == Json{{"tempo", 60.0}});
+	CHECK(run(library.client, "mediaLibrary.search", {{"text", "notes"}}).at("total") == 0);
+
+	// The files stay in the library, as the files of a known type do.
+	CHECK(library.scanned(run(library.client, "mediaLibrary.scan")).at("added") == 0);
+	CHECK(file("Loop.dat") == run(library.client, "mediaLibrary.search", {{"text", "loop.dat"}}).at("files").at(0));
 }
 
 #ifdef _WIN32

@@ -1222,6 +1222,79 @@ TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui
 	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
 }
 
+TEST_CASE("the media browser leaves out the folders that no scan covers when its setting says so", "[ui]")
+{
+	Fixture f;
+	// A folder beside the favorite's, which no scan covers.
+	const fs::path loose = f.dir.path() / "loose";
+	fs::create_directories(loose);
+	writeAudio(loose / "Take.wav", 4800);
+	f.addFavorite();
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-up");
+	const auto shown = [&f](const std::string& name)
+	{
+		const Names names = f.rows();
+		return std::find(names.begin(), names.end(), name) != names.end();
+	};
+	REQUIRE(f.app.waitUntil([&] { return shown("loose"); }));
+
+	// Hide Folders That Are Not Scanned (p. 807) leaves out the folder that no scan covers, while the favorite's
+	// stays.
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", false); }));
+	CHECK(f.app.waitUntil([&] { return !shown("loose") && shown("loops"); }));
+
+	// Off again, the folder is back.
+	f.click("#media-settings");
+	f.click("#media-settings-menu menuitem[media-setting=hideUnscannedFolders]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("hideUnscannedFolders", true) == false; }));
+	CHECK(f.app.waitUntil([&] { return shown("loose"); }));
+}
+
+TEST_CASE("the media browser keeps Scan Unknown File Types as a setting of its own", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
+
+	// Scan Unknown File Types (p. 807) is off at first, and Settings shows it.
+	const auto setting = [&f] { return f.app.call("settings.get", {{"key", "ui.mediaSettings"}}).at("value"); };
+	CHECK(setting().value("scanUnknownTypes", false) == false);
+	f.click("#media-settings");
+	REQUIRE(f.wait("#media-settings-menu"));
+	f.click("#media-settings-menu menuitem[media-setting=scanUnknownTypes]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("scanUnknownTypes", false); }));
+	f.click("#media-settings");
+	f.click("#media-settings-menu menuitem[media-setting=scanUnknownTypes]");
+	REQUIRE(f.app.waitUntil([&setting] { return setting().value("scanUnknownTypes", true) == false; }));
+}
+
+TEST_CASE("the media rack says that a scan waits for the transport", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
+	// A scan that starts while the transport plays waits for it, and the message line says so (p. 807).
+	const std::string waiting = "Waiting for playback or recording to stop before scanning...";
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("transport.get").at("playing") == true; }));
+	f.app.call("mediaLibrary.scan");
+	REQUIRE(f.app.waitUntil([&f, &waiting] { return f.message() == waiting; }));
+	f.app.call("transport.stop");
+	// Once it goes on, the message goes, and the results stay as the library has them.
+	CHECK(f.app.waitUntil([&f, &waiting] { return f.message() != waiting; }));
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+}
+
 TEST_CASE("the media rack's file browser finds files past those it shows", "[ui]")
 {
 	Fixture f;
