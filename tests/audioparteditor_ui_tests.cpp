@@ -5717,7 +5717,7 @@ TEST_CASE("the audio part editor's independent track loop works from the toolbar
 	const auto onRuler = [&](double seconds)
 	{
 		const Json ruler = f.box(".ape-ruler");
-		const double x = ruler.at("x").get<double>() + (seconds / 2.0) * ruler.at("width").get<double>();
+		const double x = ruler.at("x").get<double>() + ((seconds / 2.0) * ruler.at("width").get<double>());
 		const double y = ruler.at("y").get<double>() + (ruler.at("height").get<double>() * 0.25);
 		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
 	};
@@ -5879,7 +5879,7 @@ TEST_CASE("the audio part editor's info line shows and edits the selection range
 	const double laneHeight = f.box(".ape-lane[lane=\"0\"]").at("height").get<double>();
 	f.app.keys().run("edit.nudgeBottomDown", Json::object(), *window, zone);
 	REQUIRE(f.app.waitUntil(
-		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - 2.0 * laneHeight) <= 1.5; }));
+		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - (2.0 * laneHeight)) <= 1.5; }));
 	f.app.keys().run("edit.nudgeTopDown", Json::object(), *window, zone);
 	REQUIRE(f.app.waitUntil(
 		[&]
@@ -5890,7 +5890,7 @@ TEST_CASE("the audio part editor's info line shows and edits the selection range
 		}));
 	f.app.keys().run("edit.nudgeTopUp", Json::object(), *window, zone);
 	REQUIRE(f.app.waitUntil(
-		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - 2.0 * laneHeight) <= 1.5; }));
+		[&] { return std::abs(f.box(".ape-range").at("height").get<double>() - (2.0 * laneHeight)) <= 1.5; }));
 	f.app.keys().run("edit.nudgeBottomUp", Json::object(), *window, zone);
 	REQUIRE(
 		f.app.waitUntil([&] { return std::abs(f.box(".ape-range").at("height").get<double>() - laneHeight) <= 1.5; }));
