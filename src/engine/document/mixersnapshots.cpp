@@ -237,9 +237,13 @@ namespace gnubase::engine
 		void keepSendableDestinations(Project& project, ObjectId id)
 		{
 			for (Send& send : project.channels.at(id).sends)
+			{
 				if (send.destination != 0 &&
 					(!isRouteDestination(project, send.destination) || routingLoops(project, id, send.destination)))
 					send.destination = 0;
+				if (!isSideChainDestination(project, send.destination))
+					send.sideChainInput = 0;
+			}
 		}
 
 		// Whether the channel's track has automation data: a lane with points (pp. 452-453: a recall to a channel

@@ -81,7 +81,10 @@ namespace gnubase::engine
 				if (send.destination != 0 &&
 					(clipboard.project != model.openedRevision() || !isRouteDestination(project, send.destination) ||
 						routingLoops(project, id, send.destination)))
+				{
 					send.destination = 0;
+					send.sideChainInput = 0;
+				}
 			}
 			replaceSlots(project, context, id, clipboard.slots);
 			context.emit("channel.changed", {{"channel", toJson(channel)}});
