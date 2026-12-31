@@ -35,7 +35,9 @@ Direct3D 12 and Vulkan, [render-backend.md](../render-backend.md)). The code is 
   and for a `<waveform>` with an own color, which otherwise use `stroke-color` and `color`; `event-inset` (a length,
   default 0) keeps `<event-lanes>` events that far off their lane's top and bottom, in lanes higher than twice the
   inset. The defaults draw as before, so only style sheets that ask change. The themes tint the event
-  display's events this way (#1312).
+  display's events this way (#1312). `event-radius` (a length, default 0) rounds the corners of `<event-lanes>` events,
+  bodies and outlines, inside the same box, and of the plates that `<event-names>` puts behind the names when it has a
+  `stroke-color`, so that a name reads over its event's waveform (#3365).
   - **The tint outlines on its own** (#1332): an event with an own color is outlined in the tinted color whenever
     `own-color-tint` isn't `none`, `stroke-width` wide, even if `stroke-color` is transparent and events without a
     color have no outline. A tint asks for the own color's outline; a style sheet that wants none sets the tint to
@@ -128,6 +130,8 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
+- `tests/canvas_tests.cpp` also checks that `event-radius` keeps an event's extent and leaves its box's corners empty, and
+  that a name's plate is as wide as the name with its margin and none without a `stroke-color` (#3365).
 - `tests/theme_tests.cpp`: every theme sets `own-fill-opacity`, `own-color-tint` and `event-inset` to something other
   than their defaults, and none pads waveforms; every theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
 - `tests/uiapp_tests.cpp` compares the project window with golden images: `event-display.png` with an uncolored part,

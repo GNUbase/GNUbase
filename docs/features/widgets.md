@@ -80,7 +80,9 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 
 The widgets:
 
-- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees.
+- `<knob>`: the theme's `.knob` with its `.knob-pointer` turned from -135 to 135 degrees, and between them a
+  `<knob-arc>`, which draws the value in its `color` over the skin's ring (#3365): from the default for a pan, from 0 on
+  a scale with a middle, such as a gain's, else from the least value.
 - `<fader>`: vertical, the `.fader` track with its `.fader-cap`.
 - `<slider>`: horizontal, `.slider-track` filled up to the `.slider-thumb` (`.slider-fill`).
 - `<valuefield>`: the value as text, with `decimals` (2) and a `unit`, drawn like a display. A double click, or Enter

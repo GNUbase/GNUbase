@@ -3124,7 +3124,13 @@ splitter.column .splitter-grip-horizontal
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
-	padding: 0 6dp 4dp 6dp;
+	padding: 0 4dp 4dp 4dp;
+}
+
+/* A zone's toolbars start where the zone does, its margin in the window taken off their padding. */
+.docking [zone] .toolbar
+{
+	padding: 0 2dp;
 }
 
 .docking .zone-column

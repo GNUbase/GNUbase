@@ -340,7 +340,8 @@
 .list-value-lane
 {
 	position: relative;
-	flex: 0 0 100dp;
+	flex: 0 1 100dp; /* the default window has less room (#3365) */
+	min-width: 60dp;
 }
 
 .list-value

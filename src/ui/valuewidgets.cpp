@@ -642,9 +642,13 @@ namespace gnubase::ui
 			}
 
 		private:
-			// Where the arc starts: at 0 on a scale with a middle, such as pan's or a gain's, else at the least value.
+			// Where the arc starts: a pan's at its default, also on MIDI's scale of 0 to 127, another at 0 on a scale
+			// with a middle, such as a gain's, else at the least value.
 			float origin() const
 			{
+				if (GetAttribute<Rml::String>("unit", "") == "pan" && maximum() > minimum())
+					return std::clamp(
+						(number(*this, "default", 0.0F) - minimum()) / (maximum() - minimum()), 0.0F, 1.0F);
 				const bool middle = minimum() < 0.0F && maximum() > 0.0F && !volumeScale();
 				return middle ? -minimum() / (maximum() - minimum()) : 0.0F;
 			}

@@ -365,6 +365,12 @@ TEST_CASE("a knob shows its value as an arc on its ring, from the middle of a sc
 	const std::vector<float> whole = arc("99.9");
 	CHECK(whole[0] == Approx(left[0]).margin(1.0));
 	CHECK(whole[2] == Approx(right[2]).margin(1.0));
+
+	// A MIDI channel's pan, from 0 to 127, is centred at its default.
+	fixture.show("knob { display: inline-block; position: relative; width: 80dp; height: 80dp; } "
+				 "knob-arc { position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #00ff00; }",
+		R"(<knob unit="pan" min="0" max="127" default="64" value="64"/>)");
+	CHECK(count(fixture.draw(), green()) == 0);
 }
 
 TEST_CASE("an event with a color of its own is filled with it, outlined by stroke-color", "[unit]")

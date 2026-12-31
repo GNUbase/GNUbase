@@ -26,11 +26,14 @@
 	white-space: nowrap;
 }
 
-/* Link, Edit and the zoom buttons: as wide as their words. */
+/* Link, Edit, the zoom buttons and the menus: as wide as their words, narrower in a window without the room. */
 .mixer-toolbar button:not(.toggle):not(.icon-only)
 {
+	flex-shrink: 1;
 	min-width: 28dp;
-	padding: 4dp 6dp;
+	padding-left: 6dp;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 /* Sus, Abs and Q-Link are words, not one-letter toggles. */

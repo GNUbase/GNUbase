@@ -2452,11 +2452,11 @@ TEST_CASE("the divider beside the track list sizes it, and the width comes back 
 	REQUIRE(app.waitUntil([&] { return width("#track-list") == 600; }));
 	const ui::Rect bounds = app.shell().bounds(app.main().id());
 	app.shell().setBounds(app.main().id(), {bounds.x, bounds.y, 500, bounds.height});
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500 - (2 * 4); })); // 4 dp to either side
 	app.shell().step(std::chrono::milliseconds(0));
-	follows(500 - width("splitter[for=trackList]") - 72);
+	follows(500 - (2 * 4) - width("splitter[for=trackList]") - 72);
 	app.shell().setBounds(app.main().id(), bounds);
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000 - (2 * 4); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	follows(600);
 
