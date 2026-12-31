@@ -973,6 +973,8 @@ namespace gnubase::engine
 				require(knownAttribute(library, filter.at("attribute").get<std::string>()),
 					"there is no attribute " + filter.at("attribute").get<std::string>());
 			const LogicalFilter logical(library, parameters.value("logical", Json::array()));
+			// The Rating Filter (reference manual p. 781): the fewest stars a file has, 0 for any.
+			const int rating = parameters.value("rating", 0);
 			std::optional<Inside> inside;
 			if (const auto folder = parameters.find("folder"); folder != parameters.end())
 				inside.emplace(folderPath(folder->get<std::string>()));
@@ -994,6 +996,12 @@ namespace gnubase::engine
 				Json found = media(item.key(), type.c_str(), &item.value());
 				if (!text.matches(searchable(found)) || !logical.matches(found))
 					continue;
+				if (rating > 0)
+				{
+					const Json stars = attributeOf(found, "rating");
+					if (!stars.is_number() || stars.get<double>() < static_cast<double>(rating))
+						continue;
+				}
 				// An attribute's column shows what the other columns leave (p. 794), so that further values of its
 				// own can be chosen.
 				for (auto& [name, values] : counted)
@@ -1353,6 +1361,8 @@ namespace gnubase::engine
 		// An attribute's name, which a search can name and a filter column counts by: one of the library's or one the
 		// user defined (reference manual pp. 793-800), which mediaLibrary.get lists.
 		const Json attributeName = {{"type", "string"}, {"minLength", 1}, {"maxLength", 100}};
+		// The Rating Filter's stars (reference manual p. 781).
+		const Json ratingSchema = {{"type", "integer"}, {"minimum", 1}, {"maximum", 5}};
 		const Json favorite = object({{"name", text}, {"folder", text}}, {"name", "folder"});
 		const Json jobResult = object({{"job", Jobs::schema()}}, {"job"});
 
@@ -1544,7 +1554,8 @@ namespace gnubase::engine
 				"each of filters, one of the values of the attribute, which is one that mediaLibrary.get lists. "
 				"count names such attributes to count the values of (the Attribute Filter, pp. 793-794): counts has, "
 				"for each, the values found and how many files have them, regardless of a filter by the same "
-				"attribute. length is in seconds. A filter line of logical names the attributes it looks at, or the "
+				"attribute. rating is the Rating Filter (p. 781): files with at least as many stars, and files without "
+				"one fit none. length is in seconds. A filter line of logical names the attributes it looks at, or the "
 				"file's name and attributes without any, and an operator: contains and omits a text or a number, in "
 				"any case; matchesWords the words of it; equals the whole value, with the file's extension for its "
 				"name; "
@@ -1554,7 +1565,7 @@ namespace gnubase::engine
 				object({{"text", {{"type", "string"}, {"maxLength", 1000}}}, {"folder", path},
 					{"types", listOf(mediaTypesSchema())}, {"filters", listOf(filter)},
 					{"logical", {{"type", "array"}, {"items", condition}, {"maxItems", 7}}},
-					{"count", listOf(attributeName)}, {"limit", limit}}),
+					{"count", listOf(attributeName)}, {"rating", ratingSchema}, {"limit", limit}}),
 				object({{"files", listOf(mediaSchema())}, {"total", integer},
 						   {"counts", {{"type", "object"}, {"additionalProperties", listOf(countSchema)}}}},
 					{"files", "total", "counts"}),

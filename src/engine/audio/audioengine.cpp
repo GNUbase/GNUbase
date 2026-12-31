@@ -301,6 +301,8 @@ namespace gnubase::engine
 	{
 		for (audio::MidiBuffer& buffer : m_padOutput)
 			buffer = audio::MidiBuffer(graph::g_maxEventsPerBlock);
+		// A render's engine registers no commands, so it is handed its ports here (#3334).
+		m_sync.usePorts(m_midi);
 	}
 
 	AudioEngine::~AudioEngine()
@@ -3522,7 +3524,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
+						saved.speakers},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3588,7 +3591,7 @@ namespace gnubase::engine
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
 					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None);
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
@@ -4358,8 +4361,12 @@ namespace gnubase::engine
 			followed ? 0 : m_transport.steadyFrames(arranger), renew || !news);
 		captureControllerAutomation(block, program, transport);
 		sendToPorts(program, transport, portTime, format.sampleRate, hardware);
-		m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate, program.startTime,
-			m_midi, portTime, format.sampleRate);
+		// A render through the external hardware clocks and timecodes the destinations itself meanwhile (#3334).
+		if (hardware != nullptr)
+			m_sync.handOverToRender(m_midi, portTime, format.sampleRate);
+		else
+			m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate,
+				program.startTime, m_midi, portTime, format.sampleRate);
 		// What the graph fed the tracks that record a channel or an output bus, after their faders, which the recorder
 		// copies in this block: the graph plays them before those tracks, as their input's connections say.
 		for (size_t s = 0; s < program.recordSources.size(); ++s)
