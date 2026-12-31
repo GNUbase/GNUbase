@@ -280,6 +280,35 @@ TEST_CASE("a cue send's pan change glides", "[integration]")
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
+TEST_CASE("a cue send's speaker states glide its panner's gains", "[integration]")
+{
+	Cues mono(8, "mono");
+	mono.addCue({"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}, "5.1");
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"on", true}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}})));
+	run(mono.client, "audio.render", {{"frames", 4800}});
+	checkGain(mono.output(6, 1000, 3000), 1.0, 3000); // Ls
+	// Muting Ls takes its gain from 1 to 0 over 5 ms, not in one step (p. 829).
+	mono.set(cueSends(Json::array({{{"cue", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}}})));
+	run(mono.client, "audio.render", {{"frames", 4800}});
+	const std::vector<float> rear = mono.output(6, 3000, 4700);
+	double most = 0.0;
+	double peak = 0.0;
+	for (size_t i = 0; i < rear.size(); ++i)
+	{
+		peak = std::max(peak, static_cast<double>(std::abs(rear[i])));
+		if (i > 0)
+			most = std::max(most, static_cast<double>(std::abs(rear[i] - rear[i - 1])));
+	}
+	INFO("peak " << peak << " step " << most);
+	CHECK(peak > 0.1);
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	const std::vector<float> after = mono.output(6, 3000, 7000);
+	float loudest = 0.0f;
+	for (const float sample : after)
+		loudest = std::max(loudest, std::abs(sample));
+	CHECK(loudest < 1e-4f);
+}
+
 TEST_CASE("cue.set clears ports that no longer fit a new format", "[integration]")
 {
 	Engine engine;

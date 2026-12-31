@@ -515,6 +515,54 @@ TEST_CASE("a send's surround panner change while playing glides", "[integration]
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
+TEST_CASE("a send's speaker states glide its panner's gains", "[integration][send-panners]")
+{
+	const auto checkGlided = [](const std::vector<float>& samples)
+	{
+		double most = 0.0;
+		double peak = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		CHECK(peak > 0.1);
+		CHECK(most < 0.05); // the sine's steepest is 0.029; a gain that jumped would step by 0.5
+	};
+	const auto capture = [](SurroundSend& mixer, int channel, int64_t start, int64_t frames)
+	{
+		return run(mixer.client, "audio.capture", {{"channel", channel}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const auto setSend = [](SurroundSend& mixer, Json settings)
+	{ mixer.set({{"sends", Json::array({std::move(settings)})}}); };
+	{
+		// A send's own speaker states, muted while the send plays (p. 829).
+		SurroundSend mixer(false);
+		setSend(mixer, {{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}});
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+		setSend(mixer, {{"send", 1}, {"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+		checkLevels(mixer.levels(7000), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	}
+	{
+		// A linked send takes its channel's change, and glides there too.
+		SurroundSend mixer(true);
+		run(mixer.client, "transport.play");
+		mixer.render(4800);
+		checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, the channel's left rear
+		mixer.set({{"speakerStates", {{"Ls", {{"mute", true}}}}}});
+		mixer.render(4800);
+		checkGlided(capture(mixer, 6, 4700, 3000));
+	}
+}
+
 TEST_CASE("send schemas take only the surround panner fields", "[unit]")
 {
 	const Engine engine;

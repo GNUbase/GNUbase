@@ -218,11 +218,15 @@ Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. 
 processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
 instrument outputs, so their main signal can briefly pass through an insert unchanged or be silent on an instrument.
 
-Built-in effects that detect their input have side-chain inputs too: the compressor and the gate each have one, which
-`BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
+Built-in effects that a signal can drive have side-chain inputs too: the compressor, the gate and the delay each have
+one, which `BuiltinPlugin` adds as an input port after the main one (`BuiltinInfo::sideChainInputs`, `processor.list`'s
 `sideChainInputs`). The slot feeds it like any plugin's side-chain input and switches the port with
-`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the effect's detection and the
-main signal gets its gain; off, which is the default, the detector follows the main input.
+`AudioPortsActivation` between blocks. While the port is on, the side-chain signal drives the detection of the
+compressor and the gate, so the main signal gets the gain that gives, and ducks the delay's echoes while it is above the
+delay's Threshold, which return once it drops below it (reference manual p. 559); off, which is the default, the
+detector follows the main input and the echoes play. Set up Side-Chain Routing, the switch and the routes work for them
+as for any plugin, and so does routing a channel's output or a send to the port. Built-in instruments have no side-chain
+input, and hosted instruments bring their own ([instrument-rack.md](instrument-rack.md)).
 
 In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
 its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
@@ -974,7 +978,12 @@ again only when tracks, channels or routes change, and closes when its plugin go
   [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
-- Side-chains of built-in instruments and of the other built-in effects are still to come.
+- Built-in instruments take no side-chain input, as the reference manual has them: its chapters on the sampler track
+  (pp. 711-738) and on the drum machine (pp. 931-980) name none, and the option it shows for an instrument (p. 988) is
+  for the instruments that support one, its example (p. 997) a separate synthesizer with an audio input in its
+  oscillator mix, which the sampler and the drum machine have no counterpart to. Hosted instruments bring their own
+  side-chain inputs (#2521, #2620, #3234). There are no built-in modulation or filter effects to give one to either; an
+  effect that is built later brings its own. Auto gain for the EQ is not part of #74.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

@@ -126,7 +126,58 @@ namespace gnubase::engine
 			return std::any_of(ramps.pan.begin(), ramps.pan.end(),
 					   [](const ParameterRamp& ramp) { return ramp.length != 0; }) ||
 				std::any_of(ramps.surround.begin(), ramps.surround.end(),
-					[](const ParameterRamp& ramp) { return ramp.length != 0; });
+					[](const ParameterRamp& ramp) { return ramp.length != 0; }) ||
+				ramps.gainRampLength != 0;
+		}
+
+		// Sets the gains that a send's or cue send's surround panner applies: with glide, they go there over smoothing
+		// frames from the ones the frame before had, which a change of the destination speakers' states calls for
+		// (reference manual p. 829).
+		void setSendGains(PannerRamps& ramps, const SurroundGains& gains, uint32_t smoothing, bool glide) noexcept
+		{
+			if (!ramps.gainsPrimed || !glide)
+			{
+				ramps.gains = gains;
+				ramps.gainTarget = gains;
+				ramps.gainRampLength = 0;
+				ramps.gainRampDone = 0;
+				ramps.gainsPrimed = true;
+				return;
+			}
+			if (gains == ramps.gainTarget)
+				return;
+			if (smoothing == 0)
+			{
+				ramps.gains = gains;
+				ramps.gainTarget = gains;
+				ramps.gainRampLength = 0;
+				ramps.gainRampDone = 0;
+				return;
+			}
+			ramps.gainStart = ramps.gains;
+			ramps.gainTarget = gains;
+			ramps.gainRampLength = smoothing;
+			ramps.gainRampDone = 0;
+		}
+
+		// The step of that glide that the frames after begin take.
+		void stepSendGains(PannerRamps& ramps) noexcept
+		{
+			if (ramps.gainRampLength == 0)
+				return;
+			++ramps.gainRampDone;
+			if (ramps.gainRampDone >= ramps.gainRampLength)
+			{
+				ramps.gains = ramps.gainTarget;
+				ramps.gainRampLength = 0;
+				ramps.gainRampDone = 0;
+				return;
+			}
+			const float t = static_cast<float>(ramps.gainRampDone) / static_cast<float>(ramps.gainRampLength);
+			for (size_t source = 0; source < ramps.gains.size(); ++source)
+				for (size_t c = 0; c < ramps.gains[source].size(); ++c)
+					ramps.gains[source][c] =
+						ramps.gainStart[source][c] + ((ramps.gainTarget[source][c] - ramps.gainStart[source][c]) * t);
 		}
 
 		void setPannerRamps(PannerRamps& ramps, double pan, double panLeft, double panRight,
@@ -148,7 +199,7 @@ namespace gnubase::engine
 		// Applies a send's or cue send's panner ramps to frames begin to end. Bypassed, the surround panner plays as
 		// the channel's does: pan at the center and the default surround settings.
 		void applySendPanner(const graph::ProcessContext& context, const Panning& panning, PannerRamps& ramps,
-			uint32_t begin, uint32_t end) noexcept
+			uint32_t begin, uint32_t end, uint32_t smoothing) noexcept
 		{
 			const double pan = ramps.pan[0].next();
 			const double panLeft = ramps.pan[1].next();
@@ -158,11 +209,16 @@ namespace gnubase::engine
 				settings.*g_surroundFields[field].member = ramps.surround[field].next();
 			if (panning.panner == Panner::Surround)
 			{
+				const SpeakerStates states = panning.bypass ? SpeakerStates{} : panning.speakers;
+				const bool statesMoved = !panning.bypass && ramps.statesPrimed && !(states == ramps.states);
+				ramps.states = states;
+				ramps.statesPrimed = true;
 				SurroundGains gains{};
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
-					panning.bypass ? SurroundPan{} : settings, gains,
-					panning.bypass ? SpeakerStates{} : panning.speakers);
-				applySurround(context, panning.output, begin, end, 1.0, gains);
+					panning.bypass ? SurroundPan{} : settings, gains, states);
+				setSendGains(ramps, gains, smoothing, statesMoved || ramps.gainRampLength != 0);
+				applySurround(context, panning.output, begin, end, 1.0, ramps.gains);
+				stepSendGains(ramps);
 			}
 			else
 			{
@@ -1577,9 +1633,18 @@ namespace gnubase::engine
 		if (!surround)
 		{
 			m_gainsPrimed = false;
+			m_statesPrimed = false;
 			m_gainRampLength = 0;
 			m_gainRampDone = 0;
 		}
+		// The destination speakers' states change the gains too, and a change of them glides there as the pan does:
+		// they come with the graph that a change builds, so the ones the gains were worked out for are kept
+		// (reference manual p. 829).
+		const SpeakerStates states = panning.bypass ? SpeakerStates{} : panning.speakers;
+		const bool statesMoved = surround && !panning.bypass && m_statesPrimed && !(states == m_states);
+		m_states = states;
+		m_statesPrimed = true;
+		const bool gainsGlide = objectGlides || statesMoved || m_gainRampLength != 0;
 		const size_t decodeTo =
 			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
 		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
@@ -1622,7 +1687,7 @@ namespace gnubase::engine
 			}
 		}
 		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides() || objectGlides || matrixGlides();
+			m_audible.length != 0 || surroundGlides() || gainsGlide || matrixGlides();
 		const auto effectiveHead = [this, &tracking]() noexcept
 		{
 			const double amount =
@@ -1684,9 +1749,8 @@ namespace gnubase::engine
 			if (surround && moved)
 			{
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
-					panning.bypass ? SurroundPan{} : settings, gains,
-					panning.bypass ? SpeakerStates{} : panning.speakers);
-				if (objectGlides)
+					panning.bypass ? SurroundPan{} : settings, gains, states);
+				if (gainsGlide)
 				{
 					if (!m_gainsPrimed)
 					{
@@ -2003,7 +2067,7 @@ namespace gnubase::engine
 				for (int c = 0; c < std::min(context.channels, unpanned->channels()); ++c)
 					for (uint32_t frame = i; frame < until; ++frame)
 						unpanned->channel(c)[frame] *= static_cast<float>(volume * audible);
-			if (objectGlides && m_gainRampLength > 0)
+			if (gainsGlide && m_gainRampLength > 0)
 			{
 				++m_gainRampDone;
 				if (m_gainRampDone >= m_gainRampLength)
@@ -2302,14 +2366,14 @@ namespace gnubase::engine
 				for (size_t field = 0; field < g_pannerFieldCount; ++field)
 					ramps.surround[field].set(m_positions->channel(static_cast<int>(3 + field))[frame], 0);
 				// Constant linked positions need the panning gains only once per run, not once per sample.
-				while (until < context.frames && positionsMatch(until))
+				while (until < context.frames && ramps.gainRampLength == 0 && positionsMatch(until))
 					++until;
 			}
 			else if (!pannerRampsGliding(ramps))
 			{
 				until = context.frames;
 			}
-			applySendPanner(raw, m_panning, ramps, frame, until);
+			applySendPanner(raw, m_panning, ramps, frame, until, m_smoothing);
 			frame = until;
 		}
 		const bool fadeIn = m_fromSilence ||
@@ -2371,7 +2435,7 @@ namespace gnubase::engine
 		for (uint32_t frame = 0; frame < context.frames;)
 		{
 			const uint32_t until = pannerRampsGliding(ramps) ? frame + 1 : context.frames;
-			applySendPanner(context, m_panning, ramps, frame, until);
+			applySendPanner(context, m_panning, ramps, frame, until, m_smoothing);
 			frame = until;
 		}
 	}

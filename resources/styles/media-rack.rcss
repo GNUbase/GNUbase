@@ -207,7 +207,7 @@ listview.media-list
 }
 
 .media-rack .media-filters, .media-rack .media-folders, #media-up, #media-scan, #media-rescan, #media-columns,
-#media-settings, .media-tiles, .media-previewer, #media-columns-head
+#media-settings, #media-shuffle, .media-tiles, .media-previewer, #media-columns-head
 {
 	display: none;
 }
@@ -221,7 +221,8 @@ listview.media-list
 }
 
 .page-browser #media-up, .page-browser #media-scan, .page-favorites #media-rescan, .page-library #media-columns,
-.page-library #media-settings, .page-browser #media-columns, .page-browser #media-settings
+.page-library #media-settings, .page-library #media-shuffle, .page-browser #media-columns,
+.page-browser #media-settings, .page-browser #media-shuffle
 {
 	display: inline-block;
 }
@@ -277,6 +278,19 @@ listview.media-list
 .media-columns span.col-tempo, .media-list listitem span.col-tempo
 {
 	width: 68dp;
+}
+
+/* Allow Editing in Results List (reference manual p. 807): the field that edits a value where its cell shows it, as
+   wide as the cell. */
+.media-list listitem span.col[media-attribute]
+{
+	border-radius: 2dp;
+}
+
+.media-list listitem span.col .media-cell-edit
+{
+	width: 100%;
+	min-width: 40dp;
 }
 
 /* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */

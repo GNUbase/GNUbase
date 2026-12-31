@@ -2215,6 +2215,15 @@ TEST_CASE("recording.finish ends the recording and returns with its takes in the
 			REQUIRE(std::chrono::steady_clock::now() < deadline);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
+		// The take is there from the recording's start on, the note from the next block: a stop before it leaves an
+		// empty take, which makes no part.
+		const auto position = [&client] { return run(client, "audio.get").at("position").get<int64_t>(); };
+		const int64_t injected = position();
+		while (position() < injected + 128)
+		{
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		CHECK(run(client, "recording.finish").at("finished") == true);
 		CHECK(!recording());
 		const Json parts = run(client, "project.get").at("midiParts");

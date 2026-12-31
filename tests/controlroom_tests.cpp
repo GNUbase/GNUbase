@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -47,6 +48,37 @@ namespace
 		return std::pow(10.0, decibels / 20.0);
 	}
 
+	// The amplitude of the sine at frequency in samples that start at the frame from, which the dummy device's inputs
+	// all carry: exactly the device's level, split between them, when they are whole periods of it.
+	double amplitude(const std::vector<float>& samples, int64_t from, double frequency)
+	{
+		double sine = 0.0;
+		double cosine = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			const double phase = 2.0 * 3.14159265358979323846 * frequency *
+				static_cast<double>(from + static_cast<int64_t>(i)) / 48000.0;
+			sine += samples[i] * std::sin(phase);
+			cosine += samples[i] * std::cos(phase);
+		}
+		return 2.0 * std::sqrt((sine * sine) + (cosine * cosine)) / static_cast<double>(samples.size());
+	}
+
+	// The phase of the sine at frequency in those samples, in degrees from -180 to 180: what a filter turned it by.
+	double turned(const std::vector<float>& samples, int64_t from, double frequency)
+	{
+		double sine = 0.0;
+		double cosine = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			const double phase = 2.0 * 3.14159265358979323846 * frequency *
+				static_cast<double>(from + static_cast<int64_t>(i)) / 48000.0;
+			sine += samples[i] * std::sin(phase);
+			cosine += samples[i] * std::cos(phase);
+		}
+		return std::atan2(cosine, sine) * 180.0 / 3.14159265358979323846;
+	}
+
 	// An audio track that monitors a sine from the dummy device's inputs, at -6 dB into the main mix on outputs 1 and
 	// 2, with a control room that has a stereo monitor on outputs 3 and 4.
 	class Studio
@@ -79,12 +111,12 @@ namespace
 		}
 
 		// The device input's samples from from to to, which every output that plays an input carries.
-		static std::vector<float> sine(int64_t from, int64_t to)
+		static std::vector<float> sine(int64_t from, int64_t to, double frequency = 441.0)
 		{
 			std::vector<float> samples;
 			for (int64_t i = from; i < to; ++i)
 				samples.push_back(static_cast<float>(
-					0.5 * std::sin(2.0 * 3.14159265358979323846 * 441.0 * static_cast<double>(i) / 48000.0)));
+					0.5 * std::sin(2.0 * 3.14159265358979323846 * frequency * static_cast<double>(i) / 48000.0)));
 			return samples;
 		}
 
@@ -131,9 +163,11 @@ namespace
 	class SurroundStudio
 	{
 	public:
-		SurroundStudio(const std::string& monitorFormat, int monitorChannels, const std::string& mainFormat = "5.1")
+		SurroundStudio(const std::string& monitorFormat, int monitorChannels, const std::string& mainFormat = "5.1",
+			double frequency = 441.0)
+			: m_frequency(frequency), m_main(formatFromName(mainFormat).value_or(ChannelFormat::Surround51))
 		{
-			const int main = channelCount(formatFromName(mainFormat).value_or(ChannelFormat::Surround51));
+			const int main = channelCount(m_main);
 			Json inputs = Json::array();
 			Json outputs = Json::array();
 			for (int c = 1; c <= main; ++c)
@@ -143,9 +177,10 @@ namespace
 			}
 			run(client, "audio.setDevice",
 				{{"blockSize", g_block}, {"inputChannels", main}, {"outputChannels", 2 * main}, {"captureSeconds", 1},
-					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", frequency}, {"Level", 0.5}}}}}});
 			const Json input = run(
 				client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", mainFormat}, {"ports", inputs}});
+			m_input = input.at("bus").at("id").get<ObjectId>();
 			const Json bus = run(client, "bus.add",
 				{{"direction", "output"}, {"name", "Room"}, {"format", mainFormat}, {"ports", outputs}});
 			run(client, "bus.set", {{"bus", bus.at("bus").at("id")}, {"mainMix", true}});
@@ -163,6 +198,21 @@ namespace
 
 		Json set(Json parameters) { return run(client, "controlRoom.set", std::move(parameters)); }
 		Json setChannel(Json parameters) { return run(client, "controlRoom.setChannel", std::move(parameters)); }
+
+		// The main mix's channels that carry the device's input, by speaker name: the other channels have no port, so
+		// that a signal in one speaker alone is heard.
+		void playsInputs(const std::vector<std::string>& carriers)
+		{
+			Json ports = Json::array();
+			const std::vector<Speaker>& layout = speakers(m_main);
+			for (size_t c = 0; c < layout.size(); ++c)
+			{
+				const bool carries =
+					std::find(carriers.begin(), carriers.end(), speakerName(layout[c])) != carriers.end();
+				ports.push_back(carries ? "Input " + std::to_string(c + 1) : "");
+			}
+			run(client, "bus.set", {{"bus", m_input}, {"ports", ports}});
+		}
 
 		void render(int64_t frames = g_block)
 		{
@@ -183,7 +233,7 @@ namespace
 		{
 			render();
 			render();
-			const std::vector<float> input = Studio::sine(end - g_block, end);
+			const std::vector<float> input = Studio::sine(end - g_block, end, m_frequency);
 			for (const auto& [output, expected] : gains)
 			{
 				INFO("output " << output << " at " << expected);
@@ -198,6 +248,11 @@ namespace
 		Engine engine;
 		Client client{engine};
 		int64_t end = 0;
+
+	private:
+		double m_frequency = 441.0;
+		ChannelFormat m_main = ChannelFormat::Surround51;
+		ObjectId m_input = 0;
 	};
 }
 
@@ -1037,6 +1092,157 @@ TEST_CASE("a monitor keeps several downmix presets and plays the one selected", 
 	studio.plays({{7, folded * gain(-3.0)}, {8, folded * gain(-3.0)}});
 }
 
+TEST_CASE("a monitor's downmix preset low-passes the LFE channel of the main mix alone", "[integration]")
+{
+	SurroundStudio studio("stereo", 2);
+	const double mid = std::sqrt(0.5);
+	// The LFE channel alone, folded to left and right at -3.01 dB: the filter is off at first.
+	studio.set({{"soloLfe", true}});
+	studio.plays({{7, mid}, {8, mid}});
+	// A second-order Butterworth low-pass at 120 Hz leaves the device's 441 Hz sine at -22.6 dB.
+	const double through = 1.0 / std::sqrt(1.0 + std::pow(441.0 / 120.0, 4.0));
+	const auto level = [&studio](int output)
+	{
+		const int64_t from = studio.end - 4800;
+		return amplitude(studio.capture(output, from, studio.end), from, 441.0);
+	};
+	const auto lowPasses = [&](double expected)
+	{
+		studio.render(960); // the graph built, the monitor glided in and the filter settled
+		studio.render(4800);
+		CHECK(std::abs((level(7) / expected) - 1.0) < 0.02);
+		CHECK(std::abs((level(8) / expected) - 1.0) < 0.02);
+	};
+	const uint64_t builds = studio.engine.graphBuilds();
+	Json room = studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"lfeLowPass", true}}}});
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("lfeLowPass") == true);
+	// The filter turns the LFE channel down, and the graph is built again: it is no level that glides.
+	lowPasses(mid * 0.5 * through);
+	CHECK(studio.engine.graphBuilds() > builds);
+	// The speakers, and the LFE level of the preset, stay as they are.
+	studio.set({{"soloLfe", false}, {"soloLeftRight", true}});
+	studio.render(960); // the filtered LFE rings out
+	studio.plays({{7, 1.0}, {8, 1.0}});
+	room = studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"lfeLevel", -12.0}}}});
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("lfeLevel") == -12.0);
+	studio.set({{"soloLeftRight", false}, {"soloLfe", true}});
+	lowPasses(mid * 0.5 * gain(-12.0) * through);
+	// Off again, the LFE channel plays as it is.
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"lfeLowPass", false}}}});
+	lowPasses(mid * 0.5 * gain(-12.0));
+}
+
+TEST_CASE("a monitor's downmix preset encodes the surround channels as Lt/Rt downmixing 5.1 to stereo", "[integration]")
+{
+	SurroundStudio studio("stereo", 2);
+	const double mid = std::sqrt(0.5);
+	// The encoding is a matrix (p. 835): each surround channel plays in both outputs, at a and b with opposite signs,
+	//   left = L + 0.707 C - a Ls - b Rs, right = R + 0.707 C + b Ls + a Rs,
+	// so that a decoder finds it by what lies in both. Its own gains are 1 and b / a, and the preset's surround level,
+	// which the encoding sets to -1.2 dB as it switches on, is a.
+	const double a = std::sqrt(19.0 / 25.0);
+	const double b = std::sqrt(6.0 / 25.0);
+	const double level = gain(-1.2);
+	CHECK(std::abs(level - a) < 1e-3);
+	// The left surround channel alone: both outputs carry it.
+	studio.playsInputs({"Ls"});
+	Json room = studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"ltRt", true}}}});
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("ltRt") == true);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == -1.2);
+	studio.plays({{7, -level}, {8, level * (b / a)}});
+	// The right surround channel alone: the same, the other way around.
+	studio.playsInputs({"Rs"});
+	studio.plays({{7, -(level * (b / a))}, {8, level}});
+	// The front speakers fold as they do without the encoding.
+	studio.playsInputs({"L", "R", "C"});
+	studio.set({{"soloFront", true}});
+	const double front = 1.0 + mid;
+	studio.plays({{7, front}, {8, front}});
+	// A surround level given with the switch stays the one given.
+	room =
+		studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"ltRt", false}, {"surroundLevel", 0.0}}}});
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == 0.0);
+	room =
+		studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"ltRt", true}, {"surroundLevel", -6.0}}}});
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == -6.0);
+	// Only a 5.1 main mix that the preset downmixes to stereo is encoded: its output configuration that keeps the
+	// surround channels folds them as before.
+	studio.set({{"soloFront", false}, {"soloSurround", true}});
+	studio.playsInputs({"Ls", "Rs"});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"format", "5.1"}}}});
+	studio.plays({{7, 0.5 * gain(-6.0)}, {8, 0.5 * gain(-6.0)}});
+}
+
+TEST_CASE("a monitor's filters keep their states when the graph is built again during playback", "[integration]")
+{
+	// A 100 Hz sine, whose period is a whole number of frames, so that a settled window of the monitor lines up with
+	// one that comes later.
+	SurroundStudio studio("stereo", 2, "5.1", 100.0);
+	constexpr int64_t period = 480;
+	studio.set({{"soloLfe", true}});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"lfeLowPass", true}}}});
+	studio.render(4800); // the monitor glided in and the low-pass settled
+	studio.render(period);
+	const int64_t beforeStart = studio.end - period - g_block;
+	const std::vector<float> before = studio.capture(7, beforeStart, studio.end);
+	// A track added during playback builds a graph again: the low-pass goes on where it was, so the monitor plays the
+	// sine it played, without a jump (the states start at zero with a new graph, a click).
+	const uint64_t builds = studio.engine.graphBuilds();
+	run(studio.client, "track.add", {{"type", "audio"}});
+	studio.render(2 * g_block); // the block that builds the graph, then one of the new graph
+	CHECK(studio.engine.graphBuilds() > builds);
+	const int64_t afterStart = studio.end - (2 * g_block);
+	const std::vector<float> after = studio.capture(7, afterStart, studio.end);
+	REQUIRE(after.size() == static_cast<size_t>(2 * g_block));
+	size_t wrong = 0;
+	for (int64_t block = 0; block < 2; ++block)
+	{
+		// The frame of the settled window that the block's first one lines up with, a whole period before it.
+		int64_t align = ((afterStart + (block * g_block)) - beforeStart) % period;
+		if (align < 0)
+			align += period;
+		REQUIRE(align + g_block <= static_cast<int64_t>(before.size()));
+		for (int64_t i = 0; i < g_block; ++i)
+			wrong += std::abs(after[static_cast<size_t>((block * g_block) + i)] -
+						 before[static_cast<size_t>(align + i)]) > 1e-6
+				? 1
+				: 0;
+	}
+	CHECK(wrong == 0);
+	const auto peak =
+		*std::max_element(after.begin(), after.end(), [](float x, float y) { return std::abs(x) < std::abs(y); });
+	CHECK(std::abs(peak) > 0.2);
+}
+
+TEST_CASE("a monitor's downmix preset turns the surround channels by 90 degrees for Lt/Rt encoding", "[integration]")
+{
+	SurroundStudio studio("stereo", 2, "5.1", 1000.0);
+	const auto turnedBy = [&studio](int output)
+	{
+		const int64_t from = studio.end - 4800;
+		return turned(studio.capture(output, from, studio.end), from, 1000.0);
+	};
+	// Without the phase shift a surround channel reaches the monitor as it is.
+	studio.set({{"soloSurround", true}});
+	studio.render(4800);
+	const double plain = turnedBy(7);
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"ltRt", true}, {"ltRtPhaseShift", true}}}});
+	studio.render(4800);
+	const double surround = turnedBy(7);
+	// The front speakers go through the other branch of the network, so that the surrounds stay 90 degrees from them.
+	studio.set({{"soloSurround", false}, {"soloFront", true}});
+	studio.render(4800);
+	const double front = turnedBy(7);
+	const double turn = std::abs(std::remainder(surround - front, 360.0));
+	CHECK(std::abs(turn - 90.0) < 12.0);
+	// Without the Lt/Rt encoding the phase shift does nothing.
+	studio.set({{"soloFront", false}, {"soloSurround", true}});
+	studio.setChannel({{"type", "monitor"}, {"number", 1}, {"downmix", {{"ltRt", false}}}});
+	studio.render(4800);
+	const double unencoded = turnedBy(7);
+	CHECK(std::abs(std::remainder(unencoded - plain, 360.0)) < 12.0);
+}
+
 TEST_CASE("downmix levels and speaker solos glide over a block without building a graph", "[integration]")
 {
 	SurroundStudio studio("5.1", 6);
@@ -1110,6 +1316,9 @@ TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos
 		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("lfeLevel") == 0.0);
 		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("surroundLevel") == 0.0);
 		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("gain") == 0.0);
+		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("lfeLowPass") == false);
+		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("ltRt") == false);
+		CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("ltRtPhaseShift") == false);
 		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "phones"}, {"downmix", {{"gain", -3.0}}}}),
 			ContainsSubstring("has no downmix"));
 		CHECK_THAT(
@@ -1117,6 +1326,11 @@ TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos
 			ContainsSubstring("centerLevel"));
 		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "monitor"}, {"downmix", {{"sideshow", 0.0}}}}),
 			ContainsSubstring("sideshow"));
+		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "monitor"}, {"downmix", {{"ltRt", 1}}}}),
+			ContainsSubstring("ltRt"));
+		CHECK_THAT(
+			reject(client, "controlRoom.setChannel", {{"type", "monitor"}, {"downmix", {{"lfeLowPass", "yes"}}}}),
+			ContainsSubstring("lfeLowPass"));
 
 		// A setting saved before the solos and downmix presets existed gets their defaults.
 		run(client, "settings.set",
@@ -1155,7 +1369,10 @@ TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos
 		// A second preset, selected, with a level of its own.
 		run(client, "controlRoom.addDownmixPreset", {{"number", 1}});
 		run(client, "controlRoom.setChannel",
-			{{"type", "monitor"}, {"number", 1}, {"downmix", {{"format", "LRC"}, {"topLevel", -3.0}}}});
+			{{"type", "monitor"}, {"number", 1},
+				{"downmix",
+					{{"format", "LRC"}, {"topLevel", -3.0}, {"lfeLowPass", true}, {"ltRt", true},
+						{"ltRtPhaseShift", true}}}});
 	}
 	Engine engine(gnubase::audio::makeBackends(), dir.path());
 	Client client(engine);
@@ -1175,6 +1392,10 @@ TEST_CASE("a monitor's downmix preset survives a restart while the speaker solos
 	CHECK(room.at("monitors")[0].at("downmixPreset") == 2);
 	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("format") == "LRC");
 	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("topLevel") == -3.0);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("lfeLowPass") == true);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("ltRt") == true);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[1].at("ltRtPhaseShift") == true);
+	CHECK(room.at("monitors")[0].at("downmixPresets")[0].at("ltRt") == false);
 }
 
 TEST_CASE("Exclusive Device Ports for Monitor Channels keeps monitors from sharing their ports", "[integration]")
@@ -1272,4 +1493,118 @@ TEST_CASE("auditions and previews play on the phones channel when Use Phones Cha
 	plays(5, 0.25F);
 	plays(6, 0.25F);
 	run(client, "audition.stop");
+}
+
+TEST_CASE("the control room keeps its channels as presets of its own and applies them", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		run(client, "audio.setDevice", {{"inputChannels", 3}, {"outputChannels", 6}});
+		CHECK(run(client, "controlRoom.presets").at("presets").empty());
+		CHECK_THAT(reject(client, "controlRoom.applyPreset", {{"name", "Studio A"}}),
+			ContainsSubstring("no control room preset Studio A"));
+
+		// A studio: a stereo monitor on its own ports, the phones, an external input and the talkback.
+		run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+		run(client, "controlRoom.setChannel", {{"type", "monitor"}, {"number", 1}, {"gain", 3.0}, {"phase", true}});
+		run(client, "controlRoom.setChannel",
+			{{"type", "monitor"}, {"number", 1}, {"downmix", {{"centerLevel", -3.0}}}});
+		run(client, "controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 5", "Output 6"}}});
+		run(client, "controlRoom.addChannel",
+			{{"type", "external"}, {"name", "Tape"}, {"ports", {"Input 1", "Input 2"}}});
+		run(client, "controlRoom.addChannel", {{"type", "talkback"}, {"ports", {"Input 3"}}});
+		run(client, "controlRoom.set", {{"enabled", true}});
+		REQUIRE(gnubase::test::waitForEvent(
+			client, "controlRoom.changed", [](const Json& event) { return event.at("enabled") == true; }));
+		CHECK_THAT(reject(client, "controlRoom.savePreset", {{"name", ""}}), ContainsSubstring("must not be empty"));
+		run(client, "controlRoom.savePreset", {{"name", "Studio A"}});
+
+		// The preset keeps what the Control Room page sets up, not what each channel plays (pp. 523-528).
+		Json presets = run(client, "controlRoom.presets").at("presets");
+		REQUIRE(presets.size() == 1);
+		CHECK(presets[0].at("name") == "Studio A");
+		CHECK(presets[0].at("exclusiveMonitorPorts") == false);
+		REQUIRE(presets[0].at("monitors").size() == 1);
+		CHECK(presets[0].at("monitors")[0].at("format") == "stereo");
+		CHECK(presets[0].at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+		CHECK(presets[0].at("monitors")[0].at("gain") == 3.0);
+		CHECK(presets[0].at("monitors")[0].at("phase") == true);
+		CHECK(presets[0].at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -3.0);
+		CHECK(!presets[0].at("monitors")[0].contains("level"));
+		CHECK(!presets[0].at("monitors")[0].contains("source"));
+		CHECK(presets[0].at("phones")[0].at("ports") == Json{"Output 5", "Output 6"});
+		CHECK(presets[0].at("externals")[0].at("name") == "Tape");
+		CHECK(presets[0].at("externals")[0].at("ports") == Json{"Input 1", "Input 2"});
+		CHECK(presets[0].at("talkbacks")[0].at("ports") == Json{"Input 3"});
+		CHECK(run(client, "settings.get", {{"key", "audio.controlRoomPresets"}}).at("value").contains("Studio A"));
+
+		// Another studio: a second monitor, an external input that is gone and the monitor elsewhere.
+		run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 1", "Output 2"}}});
+		run(client, "controlRoom.removeChannel", {{"type", "external"}, {"number", 1}});
+		run(client, "controlRoom.setChannel",
+			{{"type", "monitor"}, {"number", 1}, {"ports", {"Output 5", "Output 6"}}, {"gain", 0.0}, {"phase", false}});
+		run(client, "controlRoom.setChannel", {{"type", "phones"}, {"name", "Headphones"}});
+		run(client, "settings.set", {{"key", "audio.controlRoomExclusiveMonitorPorts"}, {"value", true}});
+		run(client, "controlRoom.set", {{"level", -10.0}, {"source", "cue1"}});
+		run(client, "controlRoom.savePreset", {{"name", "Studio B"}});
+		CHECK(run(client, "controlRoom.presets").at("presets").size() == 2);
+
+		// The phones are listening at -30 dB, off, on cue1: applying a preset leaves that alone, as it leaves the
+		// control room channel's level and source (p. 521).
+		run(client, "controlRoom.setChannel",
+			{{"type", "phones"}, {"number", 1}, {"on", false}, {"level", -30.0}, {"source", "cue1"}});
+
+		// Applying one brings back its channels, and the ports that it had them on.
+		const Json applied = run(client, "controlRoom.applyPreset", {{"name", "Studio A"}});
+		CHECK(gnubase::test::waitForEvent(client, "controlRoom.changed",
+			[](const Json& event)
+			{
+				const Json& monitors = event.at("monitors");
+				return monitors.size() == 1 && monitors[0].at("ports") == Json{"Output 3", "Output 4"};
+			}));
+		CHECK(applied.at("monitors").size() == 1);
+		CHECK(applied.at("monitors")[0].at("gain") == 3.0);
+		CHECK(applied.at("monitors")[0].at("phase") == true);
+		CHECK(applied.at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+		CHECK(applied.at("monitors")[0].at("downmixPresets")[0].at("centerLevel") == -3.0);
+		CHECK(applied.at("phones")[0].at("name") == "Phones");
+		CHECK(applied.at("externals").size() == 1);
+		CHECK(applied.at("externals")[0].at("ports") == Json{"Input 1", "Input 2"});
+		CHECK(applied.at("monitor") == 1);
+		// What the channels play is the user's, not the preset's.
+		CHECK(applied.at("level") == -10.0);
+		CHECK(applied.at("source") == "cue1");
+		CHECK(applied.at("phones")[0].at("on") == false);
+		CHECK(applied.at("phones")[0].at("level") == -30.0);
+		CHECK(applied.at("phones")[0].at("source") == "cue1");
+		CHECK(applied.at("enabled") == true);
+		CHECK(run(client, "settings.get", {{"key", "audio.controlRoomExclusiveMonitorPorts"}}).at("value") == false);
+		CHECK(run(client, "audio.ports").at("outputs")[2].at("controlRoom") == Json{"Monitor 1"});
+
+		// Saving one of the same name replaces it; removing one it doesn't have is refused.
+		run(client, "controlRoom.savePreset", {{"name", "Studio B"}});
+		CHECK(run(client, "controlRoom.presets").at("presets").size() == 2);
+		CHECK_THAT(reject(client, "controlRoom.removePreset", {{"name", "Studio C"}}),
+			ContainsSubstring("no control room preset Studio C"));
+		run(client, "controlRoom.removePreset", {{"name", "Studio B"}});
+		presets = run(client, "controlRoom.presets").at("presets");
+		REQUIRE(presets.size() == 1);
+		CHECK(presets[0].at("name") == "Studio A");
+	}
+	// The presets belong to the user: they come back with the next start.
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json presets = run(client, "controlRoom.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Studio A");
+	CHECK(presets[0].at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+	CHECK(run(client, "controlRoom.get").at("monitors").size() == 1);
+	run(client, "controlRoom.removeChannel", {{"type", "monitor"}, {"number", 1}});
+	CHECK(run(client, "controlRoom.get").at("monitors").empty());
+	const Json applied = run(client, "controlRoom.applyPreset", {{"name", "Studio A"}});
+	CHECK(applied.at("monitors").size() == 1);
+	CHECK(applied.at("monitors")[0].at("ports") == Json{"Output 3", "Output 4"});
+	CHECK(applied.at("monitors")[0].at("format") == "stereo");
 }

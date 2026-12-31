@@ -66,10 +66,9 @@ namespace gnubase::ui
 			return list;
 		}
 
-		// The text of the control room's string ids, which the Control Room window shows too.
-		std::string text(const StringTable& strings, const std::string& name)
+		// The text of a control room string id, which the Control Room window shows too.
+		std::string text(const StringTable& strings, const std::string& id)
 		{
-			const std::string id = "controlRoom." + name;
 			return encode(strings.text(id));
 		}
 
@@ -105,8 +104,8 @@ namespace gnubase::ui
 		{
 			const std::string tip = field == "on" ? "on" : field + "Tip";
 			return R"(<button type="toggle" class="toggle text")" + target(channel, field) +
-				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, tip) + R"(">)" +
-				text(strings, field) + "</button>";
+				(disabled ? R"( disabled="")" : std::string()) + R"( title=")" + text(strings, "controlRoom." + tip) +
+				R"(">)" + text(strings, "controlRoom." + field) + "</button>";
 		}
 
 		std::string option(const std::string& value, const std::string& label, bool user)
@@ -118,10 +117,11 @@ namespace gnubase::ui
 		std::string level(const StringTable& strings, const Revealed& channel, const std::string& field,
 			const std::string& label, float reference)
 		{
-			return R"(<div class="room-panel-row"><span class="room-panel-label">)" + text(strings, label) +
-				R"(</span><valuefield)" + target(channel, field) +
+			return R"(<div class="room-panel-row"><span class="room-panel-label">)" +
+				text(strings, "controlRoom." + label) + R"(</span><valuefield)" + target(channel, field) +
 				R"( min="-144" max="6" step="0.5" decimals="1" default=")" + widgets::format(reference) +
-				R"(" unit=")" + text(strings, "decibels") + R"(" title=")" + text(strings, label) + R"("/></div>)";
+				R"(" unit=")" + text(strings, "controlRoom.decibels") + R"(" title=")" +
+				text(strings, "controlRoom." + label) + R"("/></div>)";
 		}
 
 		// The project's cue mixes, in slot order.
@@ -159,7 +159,8 @@ namespace gnubase::ui
 			bool found = false;
 			for (const auto& [value, name] : list)
 			{
-				options += option(value, value == "mix" ? text(strings, "mix") : encode(name), value != "mix");
+				options +=
+					option(value, value == "mix" ? text(strings, "controlRoom.mix") : encode(name), value != "mix");
 				found = found || value == current;
 			}
 			if (!found && !current.empty())
@@ -170,7 +171,7 @@ namespace gnubase::ui
 				options += option(current, encode(strings.text(id, {{"number", current.substr(digits)}})), false);
 			}
 			return R"(<div class="room-panel-row"><select)" + target(channel, "source") + R"( title=")" +
-				text(strings, "source") + R"(">)" + options +
+				text(strings, "controlRoom.source") + R"(">)" + options +
 				R"(</select><span class="event-indicator" room-indicator="source"/></div>)";
 		}
 
@@ -221,8 +222,9 @@ namespace gnubase::ui
 		element.SetInnerRML(
 			R"(<div id="control-room-panel" class="control-room-panel" data-i18n-help="help.dialog.controlRoom")"
 			R"( help-link="control-room.md"><div id="room-panel-off" class="room-panel-off"><span>)" +
-			text(strings, "disabled") + R"(</span><button id="room-panel-enable" class="panel-button" title=")" +
-			text(strings, "enable") + R"(">)" + text(strings, "enable") +
+			text(strings, "controlRoom.disabled") +
+			R"(</span><button id="room-panel-enable" class="panel-button" title=")" +
+			text(strings, "controlRoom.enable") + R"(">)" + text(strings, "controlRoom.enable") +
 			R"(</button></div><div id="room-panel-sections"/><div id="room-panel-message" class="room-panel-message"/></div>)");
 		m_root = element.QuerySelector("#control-room-panel")->GetObserverPtr();
 		localize(element, m_strings); // the panel's help text (#1869)
@@ -302,7 +304,7 @@ namespace gnubase::ui
 		// signal meter.
 		const Revealed channel{"room", 0, "room"};
 		std::string markup =
-			channelSection(m_strings, channel, text(m_strings, "channel"), false, room, list, reference);
+			channelSection(m_strings, channel, text(m_strings, "controlRoom.channel"), false, room, list, reference);
 		if (const auto monitors = room.find("monitors");
 			monitors != room.end() && monitors->is_array() && !monitors->empty())
 		{
@@ -311,15 +313,15 @@ namespace gnubase::ui
 				options += option(std::to_string(i), encode((*monitors)[i - 1].value("name", std::string())), true);
 			markup +=
 				R"(<div class="room-panel-section" room="monitors"><div class="room-panel-row"><span class="room-panel-label">)" +
-				text(m_strings, "monitor") + R"(</span><select)" + target(channel, "monitor") + R"( title=")" +
-				text(m_strings, "monitor") + R"(">)" + options + "</select></div></div>";
+				text(m_strings, "controlRoom.monitor") + R"(</span><select)" + target(channel, "monitor") +
+				R"( title=")" + text(m_strings, "controlRoom.monitor") + R"(">)" + options + "</select></div></div>";
 		}
 		markup += g_meter;
 		// The Channels section: the main mix's speakers, and the solos that listen to them (pp. 524-525), off for the
 		// speakers the main mix lacks.
 		const std::vector<std::string> speakers = mainMixSpeakers(project);
 		markup += R"(<div class="room-panel-section" room="speakers"><div class="room-panel-title">)" +
-			text(m_strings, "channels") + R"(</div><div class="room-panel-row room-panel-speakers">)";
+			text(m_strings, "controlRoom.channels") + R"(</div><div class="room-panel-row room-panel-speakers">)";
 		for (const std::string& speaker : speakers)
 			markup += R"(<span class="room-panel-speaker" speaker=")" + encode(speaker) + R"(" data-i18n-user="">)" +
 				encode(speaker) + "</span>";
