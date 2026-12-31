@@ -1930,7 +1930,7 @@ namespace gnubase::ui
 				sendPropertyChange();
 				if (textField(target))
 				{
-					const std::string field = target->GetAttribute<Rml::String>("data-field", "");
+					const auto field = target->GetAttribute<Rml::String>("data-field", "");
 					const auto found = m_edit.propertyValues.find(field);
 					if (found != m_edit.propertyValues.end() &&
 						target->GetAttribute<Rml::String>("value", "") != found->second)
