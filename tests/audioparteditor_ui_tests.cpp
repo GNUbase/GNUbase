@@ -5729,6 +5729,12 @@ TEST_CASE("the audio part editor's independent track loop works from the toolbar
 	f.click(of(".audio-part-editor-toolbar [setting=trackLoop]"));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("trackLoop") == true; }));
 	CHECK(loop() == std::pair{int64_t{0}, 4 * quarter});
+	// MIDI > Repeat Loop stays disabled for the audio part editor.
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	CHECK(!f.app.keys().canRun("editor.repeatLoop", *window, zone));
 	REQUIRE(f.app.waitUntil([&] { return f.has(".ruler-track-loop", "shown"); }));
 	REQUIRE(f.app.waitUntil(
 		[&]
@@ -5863,8 +5869,13 @@ TEST_CASE("the audio part editor's info line shows and edits the selection range
 		INFO(command);
 		CHECK(f.app.keys().canRun(command, *window, zone));
 	}
-	// Move Right moves the range without its contents, by 100 samples.
-	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
+	// The toolbar's nudge buttons are enabled for the range alone, and Move Right moves the range without its
+	// contents, by 100 samples.
+	f.click(of(".ape-nudge-toggle"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-nudge-buttons", "hidden"); }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !f.elements(".ape-nudge[ape-nudge=right]").at(0).at("attributes").contains("disabled"); }));
+	f.click(of(".ape-nudge[ape-nudge=right]"));
 	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6100" && f.value("end") == "18100"; }));
 	f.app.keys().run("edit.nudgeStartLeft", Json::object(), *window, zone);
 	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "6000" && f.value("end") == "18100"; }));
@@ -5952,7 +5963,7 @@ TEST_CASE("the audio part editor's draw tool selects, nudges and deletes curve p
 			return curve.size() == 1 && curve.at(0).at("position") == 18000;
 		}));
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 2; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").size() == 2; });
 
 	// Shift and a click adds the second point to the selected ones; Delete removes both in one undo step.
 	f.click(pointAt(6000, 0.0));
@@ -5962,19 +5973,19 @@ TEST_CASE("the audio part editor's draw tool selects, nudges and deletes curve p
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").empty(); }));
 	CHECK(f.steps() == before); // one undo step, which replaces the undone one in the history
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 2; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").size() == 2; });
 
 	// Move Right and Left nudge the selected point by the nudge grid, keeping it selected for the next nudge.
 	f.app.call("nudge.set", {{"linkToGrid", false}, {"format", "samples"}, {"grid", "100samples"}});
 	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-nudge-grid=100samples]", "checked"); }));
 	f.click(pointAt(6000, 0.0));
 	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6100; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").at(0).at("position") == 6100; });
 	CHECK(f.event(f.first).at("volumeCurve").at(1).at("position") == 18000);
 	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6200; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").at(0).at("position") == 6200; });
 	f.app.keys().run("edit.nudgeLeft", Json::object(), *window, zone);
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").at(0).at("position") == 6100; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").at(0).at("position") == 6100; });
 
 	// Dragging the bend handle half way between the points bends the line there, as one undo step.
 	const Json curve = f.event(f.first).at("volumeCurve");
@@ -5997,12 +6008,12 @@ TEST_CASE("the audio part editor's draw tool selects, nudges and deletes curve p
 	CHECK(f.steps() == beforeBend + 1);
 	CHECK(f.event(f.first).at("volumeCurve").at(0).at("position") == 6100);
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil(
-		[&]
+	f.knows(f.first,
+		[](const Json& each)
 		{
-			const Json now = f.event(f.first).at("volumeCurve");
+			const Json& now = each.at("volumeCurve");
 			return now.size() == 2 && now.at(0).at("curve").get<double>() == 0.0;
-		}));
+		});
 	// A level line has no bend handle: a drag there adds a point and moves it, as the Draw tool does off the points.
 	f.app.call("audioEvent.setVolumeCurve",
 		{{"event", f.first},
@@ -6021,6 +6032,6 @@ TEST_CASE("the audio part editor's draw tool selects, nudges and deletes curve p
 	f.press(levelHandle);
 	f.moveTo(ui::Target{"", 0, ui::Point{pointOf(levelHandle).x, pointOf(levelHandle).y - 8}});
 	f.release();
-	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve").size() == 3; }));
+	f.knows(f.first, [](const Json& each) { return each.at("volumeCurve").size() == 3; });
 	CHECK(f.steps() == level + 1);
 }

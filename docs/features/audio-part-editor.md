@@ -241,11 +241,13 @@ engine has answered it, which may be older than it, leaves that selection as it 
   `trackLoopEnd` (`editor.set`, `editor.get`, `editor.changed`, [midi-editors.md](midi-editors.md)): while the loop
   is on and the editor is open, the events of the parts it shows that lie from its start to its end play again and
   again up to the project's length, and start anew with each cycle of the project; events after the loop don't play.
-  Turned on without a range it takes the active part's range. The ruler draws the loop as a bar along its upper edge
-  (`.ruler-track-loop`, `.shown` while it is on and in sight) in a color of its own; Ctrl (Cmd) and a click in the
-  ruler set its start and Alt (Opt) and a click its end, snapped as the display's positions are. It adds no undo step.
-  Link Project and Lower Zone Editor Cursors turns off when the loop goes on and cannot be turned on while it is on
-  (pp. 694, 697).
+  The repeats follow the tempo map in ticks, keep the part's cuts and the events' fades and crossfades (each crossfade
+  pointing at the piece of its own repeat), and don't make the project longer. Turned on without a range it takes the
+  active part's range. The ruler draws the loop as a bar along its upper edge (`.ruler-track-loop`, `.shown` while it
+  is on and in sight) in a color of its own; Ctrl (Cmd) and a click in the ruler set its start and Alt (Opt) and a
+  click its end, snapped as the display's positions are. It adds no undo step. Link Project and Lower Zone Editor
+  Cursors turns off when the loop goes on and cannot be turned on while it is on (pp. 694, 697); MIDI > Repeat Loop
+  stays disabled for this editor.
 - **Zoom and scrolling** (pp. 101, 699), through `ui::TimelineZoom` as in the list editor: the display shows the parts'
   whole range at first and zooms and scrolls as the project window does. The Zoom tool zooms in by 2 around a click,
   with Alt (Opt) out; Ctrl (Cmd) and the wheel over the display or the ruler zoom around the mouse, 1.25 per line, Ctrl
@@ -555,13 +557,15 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
   (docs/features/localization.md).
 - `tests/audioparteditor_ui_tests.cpp`: Independent Track Loop from the toolbar button, taking the active part's range,
   its bar in the ruler spanning the stretch shown, its start and end in the ruler's format and typed there, Ctrl (Cmd)
-  and Alt (Opt) clicks in the ruler setting them, turned off again, and Link Project and Lower Zone Editor Cursors
-  turning off when the loop goes on in the lower zone; the selection range's Range Start, Range End and Range Length
-  on the info line and typed there, a start past the end refused, and the nudge keys moving the range and its edges
-  and lanes without undo steps; the Draw tool selecting a point and two with Shift, Delete removing the selected
-  points in one undo step, Move Left and Right nudging them, and the bend handle bending the line between two points,
-  with a level line having none.
+  and Alt (Opt) clicks in the ruler setting them, turned off again, Repeat Loop disabled, and Link Project and Lower
+  Zone Editor Cursors turning off when the loop goes on in the lower zone; the selection range's Range Start, Range
+  End and Range Length on the info line and typed there, a start past the end refused, and the nudge keys and a
+  toolbar nudge button moving the range and its edges and lanes without undo steps; the Draw tool selecting a point
+  and two with Shift, Delete removing the selected points in one undo step, Move Left and Right nudging them, and the
+  bend handle bending the line between two points, with a level line having none.
 - `tests/trackloop_tests.cpp`: the audio part editor's loop taking the active audio part's range, repeating its part's
-  audio events up to the project's length while its editor is open, cutting them at the loop's edges, hiding those
-  after the loop and leaving other events alone, starting anew with the project's cycle, and stopping when the loop is
-  turned off or the editor closes.
+  audio events up to the project's length while its editor is open, cutting them at the loop's edges and at their
+  part's, keeping a long fade in, the crossfades of its repeats, repeating in ticks after a tempo change, hiding those
+  after the loop and leaving other events alone, the project's end not growing, lane cleanup ignoring the loop,
+  starting anew with the project's cycle, and stopping when the loop is turned off or the editor closes.
+  `tests/bounce_tests.cpp` bounces an event whole while a loop is on.

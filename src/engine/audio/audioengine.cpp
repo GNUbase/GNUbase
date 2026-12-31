@@ -7243,6 +7243,8 @@ namespace gnubase::engine
 		{
 			for (const RenderAudioEvent& event : channel.audioEvents)
 			{
+				if (event.repeated)
+					continue;
 				// The event's length is in media frames; the project may run at another rate. In doubles, so that an
 				// event however late or long can't overflow (#596).
 				double ratio = 1.0;

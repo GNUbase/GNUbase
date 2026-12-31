@@ -693,40 +693,61 @@ namespace gnubase::engine
 			return event.length > 0;
 		}
 
+		// The pieces that the Independent Track Loop makes of an audio event, by the event they came from and the
+		// repeat they are for, so that a crossfade points at the piece of its own repeat.
+		struct LoopPieces
+		{
+			// (the event's id, the repeat's start tick or the one before the loop): the piece's id.
+			std::map<std::pair<ObjectId, int64_t>, ObjectId> ids;
+			struct CrossfadePiece
+			{
+				ObjectId from = 0;
+				ObjectId piece = 0;
+				int64_t repeat = 0;
+			};
+			std::vector<CrossfadePiece> crossfades;
+		};
+
 		// The Independent Track Loop of an editor that shows the audio part (#719, reference manual pp. 697, 1142): the
 		// event plays the part's audio from the loop's start to its end again and again, as a MIDI part's events do.
 		// The event as the part lets it play is cut into pieces: what lies before the loop stays, what lies in it
 		// repeats up to until, and what lies after it doesn't play; each piece is in out, the first with the event's
 		// id, the repeats with new ids.
 		void loopAudio(const Project& project, const AudioPart& part, const TrackLoop& loop, double ratio,
-			const RenderAudioEvent& source, ObjectId& nextId, std::vector<RenderAudioEvent>& out)
+			const RenderAudioEvent& source, ObjectId& nextId, std::vector<RenderAudioEvent>& out, LoopPieces& pieces)
 		{
-			const time::Samples loopStart = toSamples(project, loop.start);
-			const time::Samples loopEnd = toSamples(project, loop.end);
-			const time::Samples period = loopEnd - loopStart;
+			const time::Ticks loopStartTick = loop.start;
+			const time::Ticks loopEndTick = loop.end;
+			const time::Ticks periodTick = loopEndTick - loopStartTick;
 			const auto span = static_cast<time::Samples>(std::llround(static_cast<double>(source.length) * ratio));
-			if (!(period > 0) || span <= 0)
+			if (!(periodTick > 0) || span <= 0)
 			{
 				out.push_back(source);
 				return;
 			}
-			auto until = static_cast<time::Samples>(std::llround(project.setup.length * project.sampleRate));
-			std::optional<std::pair<time::Samples, time::Samples>> cycle;
+			time::Ticks until = project.tempo.toTicks(project.setup.length);
+			std::optional<std::pair<time::Ticks, time::Ticks>> cycle;
 			if (project.cycle && project.cycle->first < project.cycle->second)
 			{
-				cycle = *project.cycle;
-				until = std::max(until, cycle->second);
+				const time::Ticks left = project.tempo.toTicks(project.cycle->first, project.sampleRate);
+				const time::Ticks right = project.tempo.toTicks(project.cycle->second, project.sampleRate);
+				until = std::max(until, right);
+				cycle.emplace(left, right);
 			}
-			const time::Samples partEnd =
-				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
-			const auto longest = static_cast<time::Samples>(std::llround(g_maxProjectLength * project.sampleRate));
-			until = std::max(partEnd, std::min(until, longest));
+			const time::Ticks partEnd =
+				time::toTicks(time::Position{part.position.base, part.position.value + part.length}, project.tempo,
+					project.sampleRate);
+			until = std::max(partEnd, std::min(until, project.tempo.toTicks(g_maxProjectLength)));
+			const time::Samples loopStart = toSamples(project, loopStartTick);
+			const time::Samples loopEnd = toSamples(project, loopEndTick);
 			const time::Samples eventStart = source.start;
 			const time::Samples eventEnd = eventStart + span;
 			bool first = true;
+			constexpr time::Ticks beforeLoop = std::numeric_limits<time::Ticks>::min();
 			// A piece of the event from contentFrom to contentTo (project samples after its start) placed at
-			// destination.
-			const auto emit = [&](time::Samples contentFrom, time::Samples contentTo, time::Samples destination)
+			// destination, for a repeat whose start tick is repeatKey (beforeLoop for the part before the loop).
+			const auto emit = [&](time::Samples contentFrom, time::Samples contentTo, time::Samples destination,
+								  time::Ticks repeatKey, bool repeated)
 			{
 				contentFrom = std::clamp<time::Samples>(contentFrom, 0, span);
 				contentTo = std::clamp<time::Samples>(contentTo, contentFrom, span);
@@ -743,54 +764,60 @@ namespace gnubase::engine
 				copy.start = destination;
 				copy.offset = source.offset + frameFrom;
 				copy.length = frameTo - frameFrom;
-				copy.partEnd = std::numeric_limits<time::Samples>::max();
-				copy.cutStart = contentFrom == 0 ? source.cutStart : 0;
-				copy.cutEnd = contentTo == span ? source.cutEnd : 0;
-				copy.crossfade = contentFrom == 0 && destination == eventStart ? source.crossfade : Crossfade();
-				if (contentFrom != 0)
-					copy.fadeIn = Fade{};
-				if (contentTo != span)
-					copy.fadeOut = Fade{};
-				copy.fadedIn = contentFrom == 0 ? source.fadedIn : true;
-				copy.fadedOut = contentTo == span ? source.fadedOut : true;
+				copy.cutStart = source.cutStart + frameFrom;
+				copy.cutEnd = source.cutEnd + (source.length - frameTo);
+				copy.fadedIn = frameFrom == 0 ? source.fadedIn : false;
+				copy.fadedOut = frameTo == source.length ? source.fadedOut : false;
+				copy.partEnd =
+					destination + static_cast<time::Samples>(std::llround(static_cast<double>(copy.length) * ratio));
+				copy.repeated = repeated;
+				if (frameFrom != 0)
+					copy.crossfade = Crossfade();
+				pieces.ids[{source.id, repeatKey}] = copy.id;
+				if (copy.crossfade.from != 0)
+					pieces.crossfades.push_back({copy.crossfade.from, copy.id, repeatKey});
 				out.push_back(std::move(copy));
 			};
 			if (loopStart > eventStart)
-				emit(0, std::min(span, loopStart - eventStart), eventStart);
+				emit(0, std::min(span, loopStart - eventStart), eventStart, beforeLoop, false);
 			const time::Samples contentFrom = std::max(eventStart, loopStart);
 			const time::Samples contentTo = std::min(eventEnd, loopEnd);
 			if (contentTo <= contentFrom)
 				return;
-			const time::Samples phaseFrom = contentFrom - loopStart;
-			const time::Samples phaseTo = contentTo - loopStart;
-			const time::Samples inEventFrom = contentFrom - eventStart;
-			const auto repeat = [&](time::Samples from, time::Samples to)
+			const time::Ticks phaseFrom = project.tempo.toTicks(contentFrom, project.sampleRate) - loopStartTick;
+			const time::Ticks phaseTo = project.tempo.toTicks(contentTo, project.sampleRate) - loopStartTick;
+			const time::Samples contentOffset = contentFrom - eventStart;
+			const time::Samples contentLength = contentTo - contentFrom;
+			const auto repeat = [&](time::Ticks from, time::Ticks to)
 			{
-				for (time::Samples at = from; at < to; at += period)
+				for (time::Ticks at = from; at < to; at += periodTick)
 				{
-					const time::Samples start = at + phaseFrom;
-					const time::Samples stop = std::min(at + phaseTo, to);
-					if (stop > start)
-						emit(inEventFrom, inEventFrom + (stop - start), start);
+					const time::Ticks stopTick = std::min(at + periodTick, to);
+					const time::Samples start = toSamples(project, at + phaseFrom);
+					const time::Samples limit =
+						std::min(toSamples(project, at + phaseTo), toSamples(project, stopTick));
+					const time::Samples length = std::min(contentLength, limit - start);
+					if (length > 0)
+						emit(contentOffset, contentOffset + length, start, at, at != loopStartTick);
 				}
 			};
-			if (cycle && cycle->first > loopStart && cycle->first < until)
+			if (cycle && cycle->first > loopStartTick && cycle->first < until)
 			{
-				repeat(loopStart, cycle->first);
+				repeat(loopStartTick, cycle->first);
 				repeat(cycle->first, std::min(cycle->second, until));
 				if (cycle->second < until)
 					repeat(cycle->second, until);
 			}
 			else
 			{
-				repeat(loopStart, until);
+				repeat(loopStartTick, until);
 			}
 		}
 
 		// Puts an audio event where it plays: cut to its part (inPart) and, in the Independent Track Loop of an editor
 		// that shows its part, repeated (loopAudio); otherwise as it is.
 		void playAudio(const Project& project, const AudioEvent& event, const Clip& clip, RenderAudioEvent& render,
-			ObjectId& nextId, std::vector<RenderAudioEvent>& out)
+			ObjectId& nextId, std::vector<RenderAudioEvent>& out, LoopPieces& pieces)
 		{
 			const double ratio = project.sampleRate / project.media.at(clip.media).sampleRate;
 			const auto part = project.audioParts.find(event.part);
@@ -804,7 +831,7 @@ namespace gnubase::engine
 					break;
 				}
 			if (loop != nullptr && part != project.audioParts.end())
-				loopAudio(project, part->second, *loop, ratio, render, nextId, out);
+				loopAudio(project, part->second, *loop, ratio, render, nextId, out, pieces);
 			else
 				out.push_back(std::move(render));
 		}
@@ -2568,6 +2595,7 @@ namespace gnubase::engine
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
 		ObjectId nextLoopId = midi::g_lastEventId;
+		LoopPieces loopPieces;
 		for (const auto& [id, event] : project.audioEvents)
 		{
 			if (!plays(event.track))
@@ -2584,9 +2612,23 @@ namespace gnubase::engine
 			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
-			playAudio(
-				project, event, clip, render, nextLoopId, snapshot->channels[trackChannel.at(event.track)].audioEvents);
+			playAudio(project, event, clip, render, nextLoopId,
+				snapshot->channels[trackChannel.at(event.track)].audioEvents, loopPieces);
 		}
+		// A crossfade between looped events points at the piece of its own repeat.
+		std::map<ObjectId, std::pair<ObjectId, int64_t>> crossfadesOf;
+		for (const LoopPieces::CrossfadePiece& piece : loopPieces.crossfades)
+			crossfadesOf[piece.piece] = {piece.from, piece.repeat};
+		for (RenderChannel& channel : snapshot->channels)
+			for (RenderAudioEvent& event : channel.audioEvents)
+			{
+				const auto pending = crossfadesOf.find(event.id);
+				if (pending == crossfadesOf.end())
+					continue;
+				const auto target = loopPieces.ids.find(pending->second);
+				if (target != loopPieces.ids.end())
+					event.crossfade.from = target->second;
+			}
 		// MIDI sends before the modifiers (p. 1106) get the parts' notes without them, where the modifiers play.
 		const auto preNotes = [](const RenderChannel& channel)
 		{

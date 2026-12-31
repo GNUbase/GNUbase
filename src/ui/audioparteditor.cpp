@@ -267,11 +267,10 @@ namespace gnubase::ui
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// this editor's own (docs/features/docking.md). The info line's switch stays on the right. A hidden section
 		// starts hidden in its setup pane (default="hidden").
-		const auto section = [&text](
-								 const char* id, const char* labelId, const std::string& content, bool hidden = false)
+		const auto section = [&text](const char* id, const char* labelId, const std::string& content)
 		{
 			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + text(labelId) +
-				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
+				R"(">)" + content + "</div>";
 		};
 		root.SetInnerRML(
 			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
@@ -1312,14 +1311,12 @@ namespace gnubase::ui
 				m_waveforms->show(
 					{m_zoom.from(), m_zoom.length() / width, 0.0, tops, width, count * laneHeight(), dpRatio()});
 		}
-		renderInfo();
 		renderRuler();
 		placeCursor();
 		Rml::ElementList eventElements;
 		root->QuerySelectorAll(eventElements, ".ape-event");
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
-		renderNudge();
 		renderSolo();
 		showAutoScroll();
 		showTrackLoop(*root, m_view, projectTime(m_project, m_userFrames.framesPerSecond()), rulerFormat());
@@ -1592,6 +1589,7 @@ namespace gnubase::ui
 			}
 		}
 		renderInfo();
+		renderNudge();
 	}
 
 	std::pair<double, double> AudioPartEditor::displayPoint(Rml::Vector2f mouse) const
@@ -3200,7 +3198,6 @@ namespace gnubase::ui
 			}
 			m_range = range;
 			renderRange();
-			renderInfo();
 			return;
 		}
 		if (action == "left" || action == "right")

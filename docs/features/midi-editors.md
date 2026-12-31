@@ -196,7 +196,8 @@ sends `editor.*` commands.
   list editor's and the audio part editor's ruler a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click set
   its start and Alt (Opt) and a click its end, snapped, and the list editor's status line has Track Loop Start/End
   while it is on (p. 1250); the audio part editor's is in [audio-part-editor.md](audio-part-editor.md). MIDI > Repeat
-  Loop (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while that is on.
+  Loop (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while that is on
+  in the key, drum and list editor; the audio part editor has no MIDI part for it.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events, the pattern editor's steps or the audio part editor's selected volume curve points,
   in the editor window from anywhere in it, never what the project window has selected. The audio part editor has no
@@ -225,8 +226,9 @@ Editor), and saving the global track setup with the project.
 - Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
   part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
   release phases at the loop's end, Repeat Loop with its undo and Reset Quantize after it, and the audio part editor's
-  loop of an audio part's events; `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status
-  line and the menu, and `tests/audioparteditor_ui_tests.cpp` the audio part editor's.
+  loop of an audio part's events, their cuts, fades, crossfades, tempo changes and project end;
+  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu, and
+  `tests/audioparteditor_ui_tests.cpp` the audio part editor's.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
   `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.

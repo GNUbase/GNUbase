@@ -138,6 +138,8 @@ namespace gnubase::engine
 		time::Samples partEnd = std::numeric_limits<time::Samples>::max();
 		// In event.bounce's render, which has only the events bounced: where it plays among all of its track's.
 		std::optional<RenderPlace> place = std::nullopt;
+		// A repeat of an editor's Independent Track Loop (#146): it doesn't make the project any longer.
+		bool repeated = false;
 	};
 
 	struct RenderNoteRoll
