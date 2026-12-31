@@ -1315,6 +1315,8 @@ namespace gnubase::engine
 			result["fadedIn"] = true;
 		if (clip.fadedOut)
 			result["fadedOut"] = true;
+		if (clip.pitchBypass)
+			result["pitchBypass"] = true;
 		if (!clip.pitchSegments.empty())
 		{
 			Json& segments = result["pitchSegments"] = Json::array();
@@ -1654,6 +1656,8 @@ namespace gnubase::engine
 			{"controllers", toJsonArray(part.controllers)}};
 		if (part.fromHitpoints)
 			json["fromHitpoints"] = true;
+		if (part.fromPitchSegments)
+			json["fromPitchSegments"] = true;
 		if (!part.hiddenNotes.empty())
 			json["hiddenNotes"] = toJsonArray(part.hiddenNotes);
 		if (!part.hiddenControllers.empty())
@@ -4675,7 +4679,8 @@ namespace gnubase::engine
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
 				item.value("trash", false), item.value("fadedIn", false), item.value("fadedOut", false),
-				pitchSegmentsFromJson(item.value("pitchSegments", Json::array()), length)};
+				pitchSegmentsFromJson(item.value("pitchSegments", Json::array()), length),
+				item.value("pitchBypass", false)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
@@ -4809,6 +4814,7 @@ namespace gnubase::engine
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			part.fromHitpoints = item.value("fromHitpoints", false);
+			part.fromPitchSegments = item.value("fromPitchSegments", false);
 			const auto readNotes = [&part](const Json& from, std::map<ObjectId, Note>& into)
 			{
 				for (const Json& n : from)

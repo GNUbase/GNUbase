@@ -939,3 +939,120 @@ TEST_CASE("the pitch curve draws the tilt and the straighten range", "[ui]")
 		}
 	CHECK(high - low > 0.01);
 }
+
+TEST_CASE("Bypass, Shift Formant, Volume, Mute and their resets change the selected segments", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const auto slide = [&](const char* selector, bool high)
+	{
+		f.app.ui().move(f.window, of(selector));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const Json box = f.elements(selector).at(0).at("box");
+		const auto y =
+			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)));
+		const auto from =
+			static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)));
+		const auto to =
+			static_cast<int>(std::lround(high ? box.at("x").get<double>() + box.at("width").get<double>() + 20.0
+											  : box.at("x").get<double>() - 20.0));
+		f.app.ui().drag(f.window, {"", 0, ui::Point{from, y}}, {"", 0, ui::Point{to, y}});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto bypassed = [&]()
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& clip : project.at("clips"))
+			if (clip.at("id") == f.clip)
+				return clip.value("pitchBypass", false);
+		return false;
+	};
+
+	f.click(f.segment(0));
+	slide("#se-pitch-formant", true);
+	REQUIRE(
+		f.app.waitUntil([&] { return f.segments().at(0).at("formant").get<double>() == Approx(100.0).margin(1.0); }));
+	CHECK(f.segments().at(1).at("formant") == 0.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Shift formant");
+	slide("#se-pitch-volume", false);
+	REQUIRE(
+		f.app.waitUntil([&] { return f.segments().at(0).at("volume").get<double>() == Approx(-24.0).margin(1.0); }));
+	CHECK(f.segments().at(1).at("volume") == 0.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Set pitch volume");
+
+	f.click(of("#se-pitch-mute"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("muted") == true; }));
+	CHECK(f.has("#se-pitch-mute", "checked"));
+	CHECK(f.segments().at(1).at("muted") == false);
+	f.click(of("#se-pitch-mute"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("muted") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#se-pitch-mute", "checked"); }));
+
+	// Bypassing shows as on and is saved with the clip; off again.
+	f.click(of("#se-pitch-bypass"));
+	REQUIRE(f.app.waitUntil([&] { return bypassed(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#se-pitch-bypass", "checked"); }));
+	f.click(of("#se-pitch-bypass"));
+	REQUIRE(f.app.waitUntil([&] { return !bypassed(); }));
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#se-pitch-bypass", "checked"); }));
+
+	// Reset Formant Shift Changes leaves the volume, and Reset Volume Changes takes it back.
+	f.click(of("#se-pitch-reset"));
+	f.click(of("#se-pitch-reset-menu [pitch-reset=formant]"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("formant") == 0.0; }));
+	CHECK(f.segments().at(0).at("volume").get<double>() == Approx(-24.0).margin(1.0));
+	f.click(of("#se-pitch-reset"));
+	f.click(of("#se-pitch-reset-menu [pitch-reset=volume]"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("volume") == 0.0; }));
+	CHECK(f.segments().at(0).at("muted") == false);
+
+	// A segment's own formant and mute, and Reset All Changes.
+	f.click(f.segment(1));
+	slide("#se-pitch-formant", false);
+	REQUIRE(
+		f.app.waitUntil([&] { return f.segments().at(1).at("formant").get<double>() == Approx(-100.0).margin(1.0); }));
+	f.click(of("#se-pitch-mute"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(1).at("muted") == true; }));
+	f.click(of("#se-pitch-reset"));
+	f.click(of("#se-pitch-reset-menu [pitch-reset=all]"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.segments().at(1).at("formant") == 0.0 && f.segments().at(1).at("muted") == false; }));
+}
+
+TEST_CASE("Extract MIDI opens its dialog and makes a MIDI part", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	CHECK(f.has(".se-extract-options", "off"));
+	f.click(of("#se-pitch-extract"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".se-extract-options", "off"); }));
+	f.click(of("[extract-pitch-mode=staticPitchBend]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("[extract-pitch-mode=staticPitchBend]", "checked"); }));
+	CHECK(!f.has("[extract-pitch-mode=notes]", "checked"));
+	f.click(of("[extract-volume-mode=dynamic]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("[extract-volume-mode=dynamic]", "checked"); }));
+	f.click(of("#se-extract-ok"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json project = f.app.call("project.get");
+			return project.at("midiParts").size() == 1;
+		}));
+	CHECK(f.has(".se-extract-options", "off"));
+	const Json project = f.app.call("project.get");
+	const Json& part = project.at("midiParts").at(0);
+	CHECK(part.at("notes").size() == 2);
+	CHECK(part.at("controllers").size() == 2);
+	bool midiTrack = false;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == part.at("track"))
+			midiTrack = track.at("type") == "midi";
+	CHECK(midiTrack);
+
+	// Cancel opens and closes the dialog without making anything.
+	f.click(of("#se-pitch-extract"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".se-extract-options", "off"); }));
+	f.click(of("#se-extract-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".se-extract-options", "off"); }));
+	CHECK(f.app.call("project.get").at("midiParts").size() == 1);
+}

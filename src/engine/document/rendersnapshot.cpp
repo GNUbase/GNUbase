@@ -731,13 +731,15 @@ namespace gnubase::engine
 		// its own (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve
 		// where its audio plays. ponytail: its own fades keep their length in clip frames, whatever the stretch there.
 		void warpEvent(const Project& project, const AudioEvent& event, const Clip& pitched,
-			std::vector<dsp::WarpPoint> map, std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot,
+			std::vector<dsp::WarpPoint> map, std::vector<dsp::PitchPoint> pitch,
+			std::vector<dsp::FormantPoint> formants, std::vector<dsp::GainPoint> gains, RenderSnapshot& snapshot,
 			RenderAudioEvent& render)
 		{
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				playedAlgorithm(pitched, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
+				playedAlgorithm(pitched, event, stretchAlgorithm(clip.warp)), std::move(pitch), std::move(formants),
+				std::move(gains)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -774,10 +776,17 @@ namespace gnubase::engine
 			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
 				return;
 			std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
+			std::vector<dsp::FormantPoint> formants;
+			std::vector<dsp::GainPoint> gains;
 			if (pitchEdits)
+			{
 				pitch = withPitchEdits(played, map, pitch);
-			if (warped(clip) || !pitch.empty())
-				warpEvent(project, event, played, std::move(map), std::move(pitch), snapshot, render);
+				formants = withFormantEdits(played, map);
+				gains = withGainEdits(played, map, project.media.at(played.media).sampleRate);
+			}
+			if (warped(clip) || !pitch.empty() || pitchEdits)
+				warpEvent(project, event, played, std::move(map), std::move(pitch), std::move(formants),
+					std::move(gains), snapshot, render);
 		}
 
 		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the

@@ -47,8 +47,10 @@ namespace gnubase::engine::dsp
 	}
 
 	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
-		const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch, time::Samples tail)
-		: m_source(std::move(source)), m_map(std::move(map))
+		const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch, time::Samples tail,
+		const std::vector<FormantPoint>& formants, const std::vector<GainPoint>& gains)
+		: m_source(std::move(source)), m_map(std::move(map)), m_baseFormant(algorithm.formantShift),
+		  m_formants(formants), m_gains(gains)
 	{
 		if (m_map.size() < 2)
 			throw std::invalid_argument("a warp map needs two points at least");
@@ -113,6 +115,10 @@ namespace gnubase::engine::dsp
 		m_input = std::llround(source) - static_cast<time::Samples>(m_stretcher->startPad());
 		m_drop = m_stretcher->latency();
 		m_stretcher->setPitch(semitones, 0.0);
+		const auto nextFormant = std::upper_bound(m_formants.begin(), m_formants.end(), static_cast<double>(frame),
+			[](double at, const FormantPoint& point) { return at < point.target; });
+		const double formant = nextFormant != m_formants.begin() ? std::prev(nextFormant)->semitones : 0.0;
+		m_stretcher->setFormantShift(m_baseFormant + formant);
 		m_output = frame - static_cast<time::Samples>(m_drop);
 		m_chunk = 0;
 		m_position = frame;
@@ -190,6 +196,7 @@ namespace gnubase::engine::dsp
 					m_chunk = made;
 				continue;
 			}
+			const time::Samples at = m_output;
 			const size_t got =
 				m_stretcher->retrieve(m_pointers.data(), std::min({available, g_blockFrames, m_drop + frames - done}));
 			const size_t dropped = std::min(got, m_drop);
@@ -198,9 +205,45 @@ namespace gnubase::engine::dsp
 			for (size_t f = dropped; f < got; ++f)
 				for (size_t c = 0; c < channels; ++c)
 					buffer[((done + f - dropped) * channels) + c] = m_planar[c][f];
+			applyGain(buffer + (done * channels), got - dropped, at + static_cast<time::Samples>(dropped));
 			done += got - dropped;
 		}
 		return done;
+	}
+
+	void WarpReader::applyGain(float* buffer, size_t frames, time::Samples first) const
+	{
+		if (m_gains.empty())
+			return;
+		const auto channels = static_cast<size_t>(m_info.channels);
+		size_t next =
+			static_cast<size_t>(std::upper_bound(m_gains.begin(), m_gains.end(), static_cast<double>(first),
+									[](double frame, const GainPoint& point) { return frame < point.target; }) -
+				m_gains.begin());
+		for (size_t f = 0; f < frames; ++f)
+		{
+			const double frame = static_cast<double>(first + static_cast<time::Samples>(f));
+			while (next < m_gains.size() && m_gains[next].target <= frame)
+				++next;
+			double gain = 1.0;
+			if (next == 0)
+				gain = m_gains.front().gain;
+			else if (next >= m_gains.size())
+				gain = m_gains.back().gain;
+			else
+			{
+				const GainPoint& a = m_gains[next - 1];
+				const GainPoint& b = m_gains[next];
+				const double span = b.target - a.target;
+				gain = span <= 0.0 ? b.gain
+								   : a.gain + ((b.gain - a.gain) * std::clamp((frame - a.target) / span, 0.0, 1.0));
+			}
+			if (gain == 1.0)
+				continue;
+			const auto level = static_cast<float>(gain);
+			for (size_t c = 0; c < channels; ++c)
+				buffer[(f * channels) + c] *= level;
+		}
 	}
 
 	void WarpReader::fadeIn(float* buffer, size_t frames)

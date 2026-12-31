@@ -2,8 +2,8 @@
 
 Changing the notes of monophonic audio, such as a sung line, without rendering it (#183, reference manual pp. 659-689).
 A clip's audio is analyzed into **segments**, one for each note. Segments move up and down, snap to semitones or a
-scale, get their pitch curve tilted, rotated, straightened or warped in time, and every event of the clip plays them so
-at once.
+scale, get their pitch curve tilted, rotated, straightened or warped in time, their formants shifted, their volume
+changed or muted, and every event of the clip plays them all at once.
 
 ## In the document
 
@@ -18,6 +18,9 @@ A clip's `pitchSegments` (`ClipPitchSegment` in `document.h`), by start, never o
 | `straighten`, `straightenFrom`, `straightenTo` | How much of the curve is taken out, 0 to 1, and the range of the segment it applies to, as fractions of its length from its start to its end: 0 and 1 by default |
 | `tiltStart`, `tiltEnd` | The semitones the curve is tilted up at its start and its end, up to 24 either way; both 0 by default. A tilt changes one end's side of the anchor, and rotating the curve changes both |
 | `anchor` | Where tilting and rotating pivot, as a fraction of the segment from its start to its end: 0.5 (its center) by default |
+| `formant` | How far its formants are shifted, in percent from -100 to 100, without changing its pitch or timing: 0 leaves them as they are, 100 shifts them an octave up (pp. 684-685) |
+| `volume` | How much its level changes, in dB from -24 to 24; 0 leaves it as it is (p. 685) |
+| `muted` | Whether it is silent, whatever its volume is (p. 685) |
 
 The first three are the analysis, the rest are the edits; resetting sets these to 0 and the straighten range to 0 and
 1, while the anchor stays until it is set again. The curve's values have no positions of their own, so that they follow
@@ -28,6 +31,10 @@ copies of the clip and track presets keep them. They are saved with the clip in 
 spaces between the values, as a song's vocals have ten thousands of them. A clip without segments has no
 `pitchSegments` there. Loading leaves out segments that don't fit the clip. `project.xml` has no place for them, so
 another DAWproject application plays the audio without them; `event.flatten` puts them into the audio.
+
+A clip's `pitchBypass` plays its events as their audio is, without the pitch, formant and volume changes, so that they
+can be compared with the original (p. 660); the changes stay stored. It is saved with the clip only when it is on, and
+`event.flatten` while it is on renders the audio without them.
 
 When the audio moves inside the file, as with the sample editor's Cut, Paste and Insert Silence, an offline process that
 changes the length, or a conversion to another sample rate, the segments move with it as regions do.
@@ -58,12 +65,17 @@ starts of the segments to change, by default all; each returns the clip's segmen
 | `clip.tiltPitchSegments` | Tilts the curve's start or end (`edge`) by `semitones`, pivoting at its anchor | p. 680 |
 | `clip.rotatePitchSegments` | Rotates the curve around its anchor: the `edge` dragged moves by `semitones`, the other end the opposite way in proportion | p. 681 |
 | `clip.setPitchSegmentAnchor` | Moves the tilt/rotate `anchor` along the segment, 0 to 1; 0.5 without it resets it to the center | p. 680 |
+| `clip.setPitchSegmentFormant` | Sets the formants of the chosen segments, `percent` from -100 to 100, 100 an octave up; added to the clip's `formantShift` | pp. 684-685 |
+| `clip.setPitchSegmentVolume` | Sets their volume, `volume` in dB from -24 to 24 | p. 685 |
+| `clip.setPitchSegmentMute` | Mutes or unmutes them, `muted` | p. 685 |
+| `clip.setPitchBypass` | Bypasses the clip's pitch, formant and volume changes while `bypass` is true | p. 660 |
 | `clip.warpPitchSegments` | Moves one segment's start or end (`edge`) in time by `frames` clip frames through the clip's free warp markers, anchoring its neighbour | pp. 682-683 |
-| `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes, the warp changes or all of them | p. 686 |
+| `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes, the formant shift changes, the volume changes, the warp changes or all of them | p. 686 |
 | `clip.splitPitchSegments` | Splits the chosen segments that span frame `at` into two notes meeting there | p. 669 |
 | `clip.gluePitchSegments` | Joins one chosen segment to the next one (default) or with `direction` `previous` to the one before it, or several contiguous chosen segments into one; the first's edits stay | p. 670 |
 | `clip.deletePitchSegments` | Deletes them, so they play as their audio does | p. 670 |
 | `clip.resizePitchSegments` | Moves one segment's `start` and/or `end` in clip frames, stopping at the clip's bounds and its neighbours | p. 671 |
+| `clip.extractMidi` | Extracts a MIDI part from an event's pitch segments, with `pitchMode`, `pitchBendRange`, `volumeMode`, `velocity` and `controller`, to a `track`, a new MIDI track or the `clipboard` | pp. 687-689 |
 
 Splitting, gluing and resizing recalculate a segment's `pitch` as the median of the stored pitches and curves of the
 pieces over it and its `curve` from that. Splitting also divides the `shift`, `tiltStart`, `tiltEnd`, `anchor` and
@@ -81,28 +93,48 @@ markers that warp the chosen segments, and those on the map at segment boundarie
 that too. A marker whose target is its position warps nothing and stays. Undo and redo and saving and loading cover
 both, as for the other pitch edits.
 
+`clip.extractMidi` makes a MIDI part from the segments of an audio event: one note per segment where it plays, at the
+nearest semitone to its pitch and shift, over the event's whole section. `pitchMode` `notes` (the default) writes only
+the notes; `staticPitchBend` sets a pitch bend at each note to its segment's pitch; `continuousPitchBend` writes pitch
+bends along each segment's curve; `noteExpressionPitchBend` and `noteExpressionTuning` put that curve into each note's
+`pitchBend` or `tuning` expression instead. `pitchBendRange`, 1 to 24 semitones (default 2), sets the range the bends
+use. `volumeMode` `fixed` (default) gives every note `velocity` (0 to 1, default 100/127); `dynamic` gives each note a
+velocity from its audio's level; `controller` writes a control change curve of the audio's level (controller 0 to 127,
+default 7), and `noteExpressionController` and `noteExpressionVolume` put that level into each note's `cc<number>` or
+`volume` expression. The level is the audio's RMS in 10 ms windows, times the segment's volume or mute. The destination
+is `track`, a MIDI or instrument track where earlier extractions are replaced, none, a new MIDI track named after the
+clip, or `clipboard`, the range clipboard with no undo step.
+
 ## Playback
 
 Pitch edits play in real time through the warp reader, as musical mode and global transposition do
 ([warp.md](warp.md#playback)); nothing is rendered beforehand. An event with an edited segment in its section gets a
-media entry of its own in the render snapshot, with a pitch map (`withPitchEdits` in `pitchsegments.cpp`):
+media entry of its own in the render snapshot, with a pitch map (`withPitchEdits` in `pitchsegments.cpp`), a formant
+map (`withFormantEdits`) and a gain map (`withGainEdits`):
 
-- A point where each edited segment starts and one where it ends. `dsp::WarpReader` starts over there with a crossfade of
-  5 ms, so each note is exactly in place, whatever the shift does to the stretcher's latency. Segments that follow each
-  other and move alike play on without that.
+- A point where each edited segment starts and one where it ends. `dsp::WarpReader` starts over there with a crossfade
+  of 5 ms, so each note is exactly in place, whatever the shift does to the stretcher's latency. Segments that follow
+  each other and move alike play on without that, unless their formants differ.
 - In a segment whose curve is straightened, tilted or rotated, a point about every 5 ms with the shift and that curve
   edit (`PitchPoint::glide`). The reader doesn't start over there: it sets the stretcher's pitch a chunk of its output
   ahead (with the spectral presets its latency), where a pitch set is heard from. Measured on a voice with 0.8
   semitones of vibrato, that leaves 0.03 semitones (RMS) with the Quality preset, 0.04 to 0.07 with Efficient, Solo and
   Spectral; 5 ms earlier or later leave two to three times as much. The stretcher's latency goes with the pitch, so the
   note is in time at its middle pitch and a few milliseconds off where its curve is semitones from that.
+- A formant point at each segment's start and back to zero at its end (`FormantPoint`) shifts the stretcher's formant
+  envelope on top of the clip's own `formantShift`. Presets that can't shift formants on their own (drums, plucked,
+  pads, vocals, mix and solo) play with Quality instead while a segment shifts its formants.
+- A gain point (`GainPoint`) multiplies the reader's output by each segment's volume, zero when muted, with ramps of
+  5 ms around its boundaries; outside the segments it leaves the audio as it is.
 - Global transposition and the event's own Transpose add to it.
 
 The clip's algorithm preset plays them (`clip.setWarp`), Quality by default, with formants kept, so that a moved voice
 still sounds like the same singer. The reference switches to its Solo algorithm on a pitch change (pp. 675-677). GNUbase
 keeps the clip's preset: Quality follows a voice's pitch at least as closely as Solo (see above), and another preset
-would also change how the clip's warp sounds, in every event of it. The disk threads do the work, so the audio thread reads finished frames, and renders
-are bit-identical for any number of threads. An event without edited segments in its section plays the file as it is.
+would also change how the clip's warp sounds, in every event of it. The disk threads do the work, so the audio thread
+reads finished frames, and renders are bit-identical for any number of threads. While the clip's `pitchBypass` is on,
+its events play as they would without the segments, with only the clip's warp and global transposition. An event
+without edited segments in its section plays the file as it is.
 
 `event.flatten` renders the edits into a new file, exactly as they play, with the warp.
 
@@ -111,12 +143,20 @@ are bit-identical for any number of threads. An event without edited segments in
 The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch section:
 
 ```
+#se-pitch-bypass       Bypass Changes, .checked while the clip's pitch, formant and volume changes are bypassed
 #se-edit-pitch         Edit Pitch, .checked while on; finds the notes if the event has none; the editor gets .edit-pitch
 #se-pitch-snap         Pitch Snap Mode: menu#se-pitch-snap-menu with a menuitem[pitch-snap] per mode
 #se-pitch-quantize     Correct Pitch: the selected segments, or all, to the nearest semitone
 #se-pitch-straighten   Straighten Curve, a value field in percent, of the selected segments, or all
-#se-pitch-reset        Reset, a menu#se-pitch-reset-menu with a menuitem[pitch-reset] for pitch, curve, warp and all
+#se-pitch-formant      Shift Formant, a slider in percent from -100 to 100, of the selected segments, or all
+#se-pitch-volume       Volume, a slider in dB from -24 to 24, of the selected segments, or all
+#se-pitch-mute         Mute, .checked while all the selected segments are muted; a click mutes or unmutes them
+#se-pitch-reset        Reset, a menu#se-pitch-reset-menu with a menuitem[pitch-reset] for pitch, curve, formant,
+                       volume, warp and all
 #se-pitch-analyze      Reanalyze Audio
+#se-pitch-extract      Extract MIDI, which opens .se-extract-options: buttons[extract-pitch-mode] and
+                       buttons[extract-volume-mode] (each .checked), #se-extract-bend-range, #se-extract-velocity,
+                       #se-extract-controller, buttons[extract-destination], #se-extract-ok and #se-extract-cancel
 .se-pitch              over the waveform while Edit Pitch is on
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
     .se-pitch-tilt[edge]       its upper start or end, which a drag tilts, and Alt and a drag rotates
@@ -134,7 +174,12 @@ The display's height covers the pitches the event's segments have and play, at l
 segment, with Shift one more or one less, and a click beside them none; turning Edit Pitch off or opening another event
 selects none either. A drag moves the segment pressed and the others selected with it up or down by the Pitch Snap Mode;
 during the drag, or from its start, Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
-arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after.
+arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after. The
+Shift Formant slider sets the formant shift of the selected segments, or all, in percent, the Volume slider their
+volume in dB, and the Mute button mutes them, or unmutes them if all are muted (pp. 684-685); Bypass Changes plays the
+clip as it is while .checked (p. 660). Extract MIDI opens its dialog (pp. 687-689): a Pitch Extraction Mode, the
+Pitchbend Range, a Volume Mode, Velocity and Controller values, and the destination (First Selected Track, New MIDI
+Track or Project Clipboard); OK runs `clip.extractMidi` and Cancel closes it.
 While the mouse is over a segment its controls show (p. 667), though not on segments narrower than 40 dp: its bottom
 edge splits it at the frame clicked, or Alt and a click anywhere on it does (p. 669); its bottom corners glue it to the
 previous or next segment, or the selected contiguous segments into one (p. 670); and its ends, with Alt and a drag, move
@@ -150,27 +195,27 @@ starts or ends, for all the segments selected (p. 682). A drag of a segment's st
 frames dragged, through the clip's warp markers, and its stored extent stays as it is (pp. 682-683); the drag stops
 within the clip, the neighbour's outer end and the clip's stretch preset's real-time range, and the editor shows the
 engine's message when it refuses the warp; Alt and a drag resizes it instead (p. 671). The Reset menu's Reset Pitch
-Changes, Reset Pitch Curve Changes, Reset Warp Changes and Reset All Changes reset the selected segments, or all, as
-their names say (p. 686). The curve shows the pitch each segment's audio plays, with its tilt, rotation and straighten
-range; the display's height covers the pitches they play with their tilts. Beside the segments the tools work as
-before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
+Changes, Reset Pitch Curve Changes, Reset Formant Shift Changes, Reset Volume Changes, Reset Warp Changes and Reset
+All Changes reset the selected segments, or all, as their names say (p. 686). The curve shows the pitch each segment's
+audio plays, with its tilt, rotation and straighten range; the display's height covers the pitches they play with their
+tilts. Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 
 ## Not yet
 
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
 - The Straighten Pitch Curve smart control on a segment (p. 681); the inspector's Straighten Curve field sets it.
-- Formant shift and volume of a segment, muting it and resetting those changes (pp. 684-686): the segments have no
-  fields for them, nor commands or playback.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
   (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
 - Correct Pitch as an amount (p. 676) in the UI; the command takes it.
 - Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
-- Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
-  piano keyboard beside the display, the smart controls' pop-up menu and their other controls (pp. 659-668, 674-676,
-  683). The segment's controls for splitting, gluing, resizing, warping, tilting, rotating, the anchor and the
-  straighten range show while the mouse is over it.
-- Extracting MIDI (pp. 687-689).
+- MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the piano keyboard beside the
+  display, the smart controls' pop-up menu and their other controls (pp. 659-668, 674-676, 683). The segment's controls
+  for splitting, gluing, resizing, warping, tilting, rotating, the anchor and the straighten range show while the mouse
+  is over it.
+- The Shift Formant, Volume and Mute smart controls on a segment (pp. 667-668, 684-685); the inspector sets them.
+- Registered (RPN) and assignable (NRPN) controllers for the extracted volume controller curve (p. 688); `controller`
+  takes a MIDI 1.0 control change 0 to 127.
 - Notes shorter than about 90 ms go to their neighbours.
 - Offline processes that change the pitch or reverse the audio leave the segments' pitches and curves as they were:
   reanalyze the audio after them. Auditioning in the sample editor plays the clip without pitch edits, as without warp.
@@ -183,17 +228,22 @@ their curves, in a section, with undo; the job returned while it runs, cancelled
 another project; moving with each snap mode, quantizing to semitones and scales; splitting, gluing, deleting and
 resizing segments with their pitches recalculated from the stored curves across notes, their edits kept and bounded by
 their neighbours and the clip; splitting a tilted and partially straightened note without changing how it plays; tilting
-and rotating around the anchor, straightening a range and resetting the curve; warping segment starts and ends through
-the clip's warp markers with the neighbour anchored, Reset Warp Changes for a selection leaving markers that moved
-nothing and a neutral anchor on a neighbour's map, and Reset All Changes removing warp markers; a render in tune and in
-time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an event without an edited note as it was;
-pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from elsewhere
-refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
-segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
-within the clip and its neighbours, warping an end in time and Reset Warp Changes, the range controls inside their
-segment and the anchor above it, a warp stopping at the neighbour's outer end and a refused warp's message, the
-selection kept after resizing a start, deleting with Backspace, tilting, rotating, moving the anchor and setting the
-straighten range, the curve drawn with tilt and range, the controls' height, clicks and drags in a low display, the
-controls shown on hover, and the pointers over the controls and with Alt. Segments of a conformed file are tested in
+and rotating around the anchor, straightening a range and resetting the curve; formant shifts, volumes and mutes with
+their resets and values out of range refused; their playback, including a render with bypass playing the clip as it
+was; extracting MIDI in each pitch and volume mode, the earlier extraction replaced and the clipboard taking it with
+no undo step;
+warping segment starts and ends through the clip's warp markers with the neighbour anchored, Reset Warp Changes
+for a selection leaving markers that moved nothing and a neutral anchor on a neighbour's map, and Reset All Changes
+removing warp markers; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset,
+and an event without an edited note as it was; pitch edits through warp markers; saving and loading; segments following
+inserted silence; and segments from elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the
+gestures, with the modifier keys; splitting at a segment's bottom edge and with Alt and a click, gluing it to its
+neighbours and the selected segments, resizing its ends within the clip and its neighbours, warping an end in time and
+Reset Warp Changes, the range controls inside their segment and the anchor above it, a warp stopping at the neighbour's
+outer end and a refused warp's message, the selection kept after resizing a start, deleting with Backspace, tilting,
+rotating, moving the anchor and setting the straighten range, Bypass Changes, the Shift Formant and Volume sliders,
+Mute and their resets, the Extract MIDI dialog and its choice of modes, the curve drawn with tilt and range, the
+controls' height, clicks and drags in a low display,
+the controls shown on hover, and the pointers over the controls and with Alt. Segments of a conformed file are tested in
 `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them
 in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.
