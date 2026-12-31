@@ -3114,6 +3114,14 @@ TEST_CASE("a panel of one identical channel is every channel's, and a parent pan
 		(std::vector<std::string>{"Ch 1 / Channel", "Ch 2 / Channel"}));
 	CHECK(chosen(R"sel(.control-subpanel[control="2"])sel") == "Ch 2 / Channel");
 
+	// Apply writes the node of each subpanel, which the row of the channel that shares the panel names.
+	type("#panel-width", "353");
+	click(app, "#panel-editor-apply", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("panels")[1].at("width") == 353; }));
+	const Json mixed = devices(app).at("Rack").at("panels")[1];
+	CHECK(!mixed.at("controls")[0].contains("node")); // the panel's own node, which a subpanel needn't name
+	CHECK(mixed.at("controls")[1].at("node") == "Ch 2");
+
 	// Apply writes a channel's panel with the parameter of its control and that node, which the window reads as the
 	// node of the panel that it shows it for.
 	click(app, "#panel-template", 1, panel);
