@@ -3656,7 +3656,22 @@ TEST_CASE("the expression editor lists a plugin instrument's own expressions wit
 	const std::string item = "#key-expression-menu > menuitem[expression-type=plugin65536]";
 	REQUIRE(f.app.waitUntil([&] { return f.elements(item).size() == 1; }));
 	CHECK(f.elements(item).at(0).at("text") == "Own");
+	CHECK(f.elements(item).at(0).at("attributes").contains("data-i18n-user"));
 	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65536"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "Own"; }));
+	CHECK(f.elements(".key-expression-type").at(0).at("attributes").contains("data-i18n-user"));
+
+	// An edited plugin expression that the instrument doesn't list and no selected note has is listed and checked.
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65537"}});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65537"; }));
+	const std::string unlisted = "#key-expression-menu > menuitem[expression-type=plugin65537]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(unlisted).size() == 1; }));
+	CHECK(f.elements(unlisted).at(0).at("text") == "plugin65537");
+	CHECK(f.elements(unlisted).at(0).at("attributes").contains("data-i18n-user"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(unlisted, "checked"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "plugin65537"; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"expressionType", "plugin65536"}});
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionType") == "plugin65536"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-expression-type").at(0).at("text") == "Own"; }));
 

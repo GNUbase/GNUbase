@@ -2496,6 +2496,18 @@ namespace gnubase::ui
 			m_expressionTarget.clear();
 		setClass(editor, "off", !m_expressionOpen);
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
+		// A plugin's name is user data; a common expression's is translated.
+		const auto showType = [&](const std::string& text, bool user)
+		{
+			Rml::Element* label = editor->QuerySelector(".key-expression-type");
+			if (label == nullptr)
+				return;
+			setInner(label, Rml::StringUtilities::EncodeRml(text));
+			if (user)
+				label->SetAttribute("data-i18n-user", "");
+			else
+				label->RemoveAttribute("data-i18n-user");
+		};
 		// Parameter Selection lists the expressions the selected notes have points of, those their tracks' setups
 		// don't hide (p. 1309, #2120) and the one the editor edits.
 		std::string items;
@@ -2503,8 +2515,7 @@ namespace gnubase::ui
 		{
 			const std::string name = engine::g_pointExpressionNames[i];
 			if (type == name)
-				setInner(editor->QuerySelector(".key-expression-type"),
-					Rml::StringUtilities::EncodeRml(knownExpressionLabel(m_strings, i)));
+				showType(knownExpressionLabel(m_strings, i), false);
 			const bool listed = name == type ||
 				std::any_of(notes.begin(), notes.end(),
 					[&](const Note* note)
@@ -2522,17 +2533,21 @@ namespace gnubase::ui
 		for (const PluginExpression& each : m_pluginExpressions)
 		{
 			if (type == each.type)
-				setInner(editor->QuerySelector(".key-expression-type"),
-					Rml::StringUtilities::EncodeRml(expressionLabel(each.type)));
+				showType(expressionLabel(each.type), true);
 			if (each.type == type || !notes.empty())
 			{
-				items += R"(<menuitem type="toggle" expression-type=")" + each.type + R"(">)" +
+				items += R"(<menuitem type="toggle" data-i18n-user="" expression-type=")" + each.type + R"(">)" +
 					Rml::StringUtilities::EncodeRml(expressionLabel(each.type)) + "</menuitem>";
 				listedPlugins.insert(each.type);
 			}
 		}
-		// Plugin expressions the selected notes have points of that the instrument no longer lists.
+		// Plugin expressions the selected notes have points of that the instrument no longer lists, and the edited
+		// one when nothing lists it.
 		std::set<std::string> unlisted;
+		const bool knownType = std::find(engine::g_pointExpressionNames.begin(), engine::g_pointExpressionNames.end(),
+								   type) != engine::g_pointExpressionNames.end();
+		if (!knownType && listedPlugins.count(type) == 0)
+			unlisted.insert(type);
 		for (const Note* note : notes)
 			for (const Json& point : note->expressions)
 			{
@@ -2547,9 +2562,8 @@ namespace gnubase::ui
 		for (const std::string& pointType : unlisted)
 		{
 			if (type == pointType)
-				setInner(editor->QuerySelector(".key-expression-type"),
-					Rml::StringUtilities::EncodeRml(expressionLabel(pointType)));
-			items += R"(<menuitem type="toggle" expression-type=")" + pointType + R"(">)" +
+				showType(expressionLabel(pointType), true);
+			items += R"(<menuitem type="toggle" data-i18n-user="" expression-type=")" + pointType + R"(">)" +
 				Rml::StringUtilities::EncodeRml(expressionLabel(pointType)) + "</menuitem>";
 		}
 		for (const Rml::ObserverPtr<Rml::Element>& menu : m_menus)

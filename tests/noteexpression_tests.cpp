@@ -1278,7 +1278,7 @@ TEST_CASE("note.replaceExpression refuses what it can't do and changes nothing t
 	CHECK_THAT(reject(client, "note.replaceExpression",
 				   {{"part", part}, {"type", "wobble"},
 					   {"notes", Json::array({{{"id", id}, {"from", 0}, {"to", 10}, {"points", Json::array()}}})}}),
-		ContainsSubstring("type"));
+		ContainsSubstring("there is no expression wobble"));
 	CHECK_THAT(reject(client, "note.replaceExpression",
 				   {{"part", 999999}, {"type", "tuning"},
 					   {"notes", Json::array({{{"id", id}, {"from", 0}, {"to", 10}, {"points", Json::array()}}})}}),

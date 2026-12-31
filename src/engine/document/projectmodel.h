@@ -817,11 +817,12 @@ namespace gnubase::engine
 		double m_remoteTime = 0.0;              // when the remote controls last changed something, see remoteMovement
 		uint64_t m_remoteMovement = 0;
 		std::atomic<bool> m_playsAutomation{false};
-		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
-		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
-		void registerSlotEditorCommands(Engine& engine);   // slotcommands.cpp: the plugin.* commands of plugin editors
-		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
-		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
+		void registerQuickControlCommands(Engine& engine);   // parameters.cpp: quickControl.* (#195)
+		void registerSlotCommands(Engine& engine);           // slotcommands.cpp: plugin.*
+		void registerNoteExpressionCommands(Engine& engine); // slotcommands.cpp: plugin.noteExpressions (#1516)
+		void registerSlotEditorCommands(Engine& engine); // slotcommands.cpp: the plugin.* commands of plugin editors
+		void registerEventEditCommands(Engine& engine);  // eventedits.cpp: event.*, parts and events (#85)
+		void registerRangeEditCommands(Engine& engine);  // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
 		void registerProjectFileCommands(Engine& engine, Jobs& jobs);
 		// chordpads.cpp, the rest of chordPads.* by topic (#1585): the pads' chords, patterns and presets; step input

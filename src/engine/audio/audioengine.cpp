@@ -2390,7 +2390,7 @@ namespace gnubase::engine
 	std::vector<plugin::NoteExpressionInfo> AudioEngine::slotNoteExpressions(
 		ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel) const
 	{
-		return m_slots ? m_slots->noteExpressions(slot, plugin, port, channel)
+		return m_slots ? m_slots->liveNoteExpressions(slot, plugin, port, channel)
 					   : std::vector<plugin::NoteExpressionInfo>{};
 	}
 
@@ -5983,8 +5983,7 @@ namespace gnubase::engine
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
 					Json noteExpressions = Json::array();
-					for (const plugin::NoteExpressionInfo& each :
-						m_slots->noteExpressions(slot, channel.instrument, 0, 0))
+					for (const plugin::NoteExpressionInfo& each : m_slots->noteExpressions(slot, channel.instrument))
 						noteExpressions.push_back(noteExpressionJson(each));
 					// A plugin that runs may have none, also as it took its names back.
 					const std::string made = m_slots->status(slot);

@@ -55,7 +55,8 @@ other note has no point of it, it gets no default, as vibrato and expression, be
 entry of a DAWproject file keeps it; `project.xml` has no type for it and leaves it out. The key editor's expression
 lanes take it: its Parameter Selection lists the own expressions of the view's instruments with the plugin's names,
 and its overlay and expression editor use the plugin's range. `plugin.parameters` carries an instrument's own
-expressions to the document, and the editor view lists them in `noteExpressions`.
+expressions to the document: the engine reads them when it reads the instrument's note names and announces them when
+they changed, so `audio.updatePlugins` never asks a plugin for them. The editor view lists them in `noteExpressions`.
 
 **In DAWproject files** (#1516). GNUbase's entry (`gnubase.json`) has every note's `expressions` as they are, and
 GNUbase's own files load from it. `project.xml` has them too, inside the `Note` elements, for other applications and

@@ -3136,14 +3136,7 @@ namespace gnubase::engine
 
 	Json expressionTypeSchema()
 	{
-		std::string pattern = "^(";
-		for (const char* name : g_pointExpressionNames)
-		{
-			pattern += name;
-			pattern += '|';
-		}
-		pattern += "plugin[0-9]{1,10})$";
-		return {{"type", "string"}, {"pattern", std::move(pattern)}, {"maxLength", 64},
+		return {{"type", "string"}, {"maxLength", 64},
 			{"description",
 				"A common expression (volume, pan, tuning, vibrato, expression, brightness, pressure), a MIDI kind "
 				"(pitchBend, aftertouch, polyPressure, cc0 to cc127), or plugin<id> for a plugin's own expression "
