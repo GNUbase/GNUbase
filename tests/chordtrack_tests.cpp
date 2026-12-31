@@ -605,6 +605,63 @@ TEST_CASE("voicing libraries, This Track's Voicings and Single Voice with a mast
 	CHECK(run(client, "chord.get").at("follow")[0].at("master") == 0);
 }
 
+TEST_CASE("a chord event's own voicing inverts its voicing in the chord track's library", "[integration]")
+{
+	// Reference manual p. 1333 (#3372).
+	Song song;
+	Client& client = song.client;
+	song.chords({"X", "C", "G"});
+	const auto event = [&client](size_t index) { return run(client, "chord.get").at("events")[index]; };
+	const auto set = [&](size_t index, int voicing) -> Json
+	{ return {{"events", {{{"event", event(index).at("id")}, {"voicing", voicing}}}}}; };
+	CHECK(event(1).at("voicing") == 0);
+	CHECK(event(1).at("pitches") == Json{48, 60, 64, 67});
+	CHECK(event(2).at("pitches") == Json{55, 59, 62, 67});
+
+	// With Adaptive Voicings only the first chord's voicing changes, and the others follow it.
+	run(client, "chord.set", set(1, 1));
+	CHECK(event(1).at("pitches") == Json{48, 64, 67, 72});
+	CHECK(event(2).at("pitches") == Json{55, 62, 67, 71});
+	CHECK(reject(client, "chord.set", set(2, 1)).find("Adaptive") != std::string::npos);
+	CHECK(event(2).at("voicing") == 0);
+
+	run(client, "chord.setTrack", {{"adaptiveVoicings", false}});
+	run(client, "chord.set", set(2, -1));
+	CHECK(event(1).at("pitches") == Json{48, 64, 67, 72});
+	CHECK(event(2).at("pitches") == Json{55, 62, 67, 71});
+	CHECK(reject(client, "chord.set", set(2, 13)).find("-12 to 12") != std::string::npos);
+	const auto scale = run(client, "chord.add", {{"position", 0}, {"scale", "C major"}}).at("event").at("id");
+	CHECK(reject(client, "chord.set", {{"events", {{{"event", scale}, {"voicing", 1}}}}}).find("scale event") !=
+		std::string::npos);
+
+	// The part of the voicings plays as it is: its source chords have the events' voicings too, which another
+	// library's voicings leave out.
+	const Json converted = run(client, "chord.toMidi", {{"track", song.track}});
+	CHECK(converted.at("part").at("notes").size() == 8);
+	CHECK(song.pitches() == Bars{{}, {48, 64, 67, 72}, {55, 62, 67, 71}, {}});
+	run(client, "chord.set", set(1, 0));
+	CHECK(song.pitches()[1] == std::vector<int>{48, 60, 64, 67});
+	run(client, "chord.follow", {{"track", song.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 71));
+	run(client, "chord.follow", {{"track", song.track}, {"voicings", "piano"}});
+	CHECK(song.pitches()[2] == std::vector<int>(4, 74));
+
+	// Pitches stay MIDI notes.
+	run(client, "chord.setTrack", {{"octaveOffset", 3}});
+	run(client, "chord.set", set(1, 12));
+	CHECK(event(1).at("pitches").back().get<int>() <= 127);
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Song.dawproject").u8string();
+	run(client, "chord.setTrack", {{"resolveDisplayConflicts", true}});
+	const Json saved = run(client, "chord.get");
+	CHECK(saved.at("resolveDisplayConflicts") == true);
+	run(client, "project.save", {{"path", path}});
+	Song loaded;
+	run(loaded.client, "project.load", {{"path", path}});
+	CHECK(run(loaded.client, "chord.get") == saved);
+}
+
 TEST_CASE("Create Chord Events with Detect Arpeggios and Interpret Sustain Pedal", "[integration]")
 {
 	Song song;

@@ -495,6 +495,34 @@ TEST_CASE("the chord assistant suggests chords after a pad's and shows the circl
 	CHECK(minor.at("inner")[0] == Json{{"chord", "Am"}, {"degree", "i"}});
 }
 
+TEST_CASE("the List assistant suggests chords between two chords, in a key of its own", "[unit]")
+{
+	// Reference manual pp. 1324, 1327 (#3372): Previous & Next Chord, and Use as Origin.
+	Engine engine;
+	Client client(engine);
+	const auto chords = [&client](Json parameters)
+	{
+		parameters["kind"] = "list";
+		std::vector<std::string> names;
+		for (const Json& each : run(client, "chordPads.assistant", std::move(parameters)).at("suggestions"))
+			names.push_back(each.at("chord").get<std::string>());
+		return names;
+	};
+	// After C the fifth down, F, comes first; between C and F it is G, as a chord on F leads nowhere.
+	CHECK(chords({{"chord", "C"}}).front() == "F");
+	const std::vector<std::string> between = chords({{"chord", "C"}, {"next", "F"}});
+	CHECK(between.front() == "G");
+	CHECK(std::find(between.begin(), between.end(), "F") == between.end());
+	const std::vector<std::string> common =
+		chords({{"chord", "C"}, {"next", "Am"}, {"algorithm", "commonNotes"}, {"commonNotes", 2}});
+	CHECK(common == std::vector<std::string>{"A7"});
+
+	const Json circle = run(client, "chordPads.assistant", {{"kind", "circle"}, {"rootKey", 7}});
+	CHECK(circle.at("outer")[0] == Json{{"chord", "G"}, {"degree", "I"}});
+	CHECK(run(client, "chordPads.get").at("rootKey") == 0);
+	CHECK(!client.call("chordPads.assistant", {{"kind", "circle"}, {"rootKey", 12}}).ok());
+}
+
 TEST_CASE("the Proximity assistant and the List assistant's cadence types", "[unit]")
 {
 	// Reference manual pp. 1373-1374 (#1089).

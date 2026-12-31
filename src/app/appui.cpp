@@ -6,6 +6,7 @@
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/automationpanel.h"
+#include "ui/chordassistant.h"
 #include "ui/chordpads.h"
 #include "ui/controlroompanel.h"
 #include "ui/displays.h"
@@ -1320,8 +1321,7 @@ namespace gnubase::app
 					{
 						m_markerLines->deselect();
 						deselectTempoEvents();
-						if (m_arrangerLane)
-							m_arrangerLane->deselect();
+						deselectLanes();
 						if (m_signatureLane)
 							m_signatureLane->row().setSelection({});
 					}
@@ -1342,8 +1342,7 @@ namespace gnubase::app
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
-					if (m_arrangerLane)
-						m_arrangerLane->deselect();
+					deselectLanes();
 					if (m_signatureLane && !m_signatureLane->row().selection().empty())
 						m_signatureLane->row().setSelection({});
 				}
@@ -1363,14 +1362,15 @@ namespace gnubase::app
 						{
 							m_markerLines->deselect();
 							deselectTempoEvents();
-							if (m_arrangerLane)
-								m_arrangerLane->deselect();
+							deselectLanes();
 							if (m_signatureLane)
 								m_signatureLane->row().setSelection({});
 						}
 					}
 				}
 				updateInfoLines();
+				if (const std::shared_ptr<ui::ChordEditorPanel> editor = m_chordEditor.lock())
+					editor->update();
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
@@ -1716,6 +1716,17 @@ namespace gnubase::app
 							});
 					});
 			}});
+		// The chord track's chord editor and assistant (reference manual pp. 1321-1329, docs/features/chord-track.md).
+		// Its tab starts hidden: Project > Chord Track > Show/Hide Chord Editor shows it.
+		m_docking.add({"chordEditor", "panel.chordEditor", "project", "lower",
+			[this](Rml::Element& element)
+			{
+				auto editor = std::make_shared<ui::ChordEditorPanel>(
+					m_binding, m_strings, element, [this] { return m_chordLane.get(); });
+				m_chordEditor = editor;
+				return editor;
+			},
+			true});
 		// The editor of the selected event's extension (reference manual pp. 707-708, docs/features/extensions.md).
 		m_docking.add({"extension", "panel.extension", "project", "lower",
 			[this](Rml::Element& element) { return createExtensionPanel(element); }, true});
@@ -1833,6 +1844,15 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.chordEditor",
+			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower zone.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_docking.showing("chordEditor") && m_docking.windowOf("chordEditor") == nullptr)
+					m_docking.setVisible("project", "lower", false);
+				else
+					m_docking.open("chordEditor");
+			}});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -3208,6 +3228,7 @@ namespace gnubase::app
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+		floating->line->followChords([this] { return selectedChordEvents(); });
 		floating->line->followSignatures([this]
 			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		floating->line->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
@@ -3885,6 +3906,21 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
+	void AppUi::deselectLanes(const ui::GlobalEventLane* except)
+	{
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && lane != except)
+				lane->deselect();
+	}
+
+	std::vector<uint64_t> AppUi::selectedChordEvents() const
+	{
+		for (const ui::GlobalEventLane* lane : {m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && !lane->selection().empty())
+				return lane->selection();
+		return {};
+	}
+
 	void AppUi::deselectTempoEvents()
 	{
 		if (m_tempoLane && !m_tempoLane->curve().selection().empty())
@@ -4066,6 +4102,7 @@ namespace gnubase::app
 				[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 			m_infoLine->followArranger(
 				[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+			m_infoLine->followChords([this] { return selectedChordEvents(); });
 			m_infoLine->followSignatures([this]
 				{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		}
@@ -4086,8 +4123,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 			});
 		// So do time signature events selected: the markers, the arranger events, the automation points and the
@@ -4098,8 +4134,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 				if (m_eventDisplay && m_eventDisplay->range())
 					m_eventDisplay->setRange(std::nullopt);
@@ -4118,8 +4153,7 @@ namespace gnubase::app
 					return;
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				deselectPoints();
@@ -4130,23 +4164,26 @@ namespace gnubase::app
 						m_eventDisplay->setRange(std::nullopt);
 				}
 			});
-		// And arranger events selected on their lane: the events and the time signature events too (#2076).
-		m_arrangerLane->onSelect(
-			[this, deselectPoints]
-			{
-				deselectTempoEvents();
-				if (m_markerLines)
-					m_markerLines->deselect();
-				if (m_signatureLane)
-					m_signatureLane->row().setSelection({});
-				if (m_eventDisplay)
+		// And arranger, chord and scale events selected on their lanes: the events and the time signature events too
+		// (#2076, #3372).
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			lane->onSelect(
+				[this, lane, deselectPoints]
 				{
-					m_eventDisplay->select({});
-					if (m_eventDisplay->range())
-						m_eventDisplay->setRange(std::nullopt);
-				}
-				deselectPoints();
-			});
+					deselectLanes(lane);
+					deselectTempoEvents();
+					if (m_markerLines)
+						m_markerLines->deselect();
+					if (m_signatureLane)
+						m_signatureLane->row().setSelection({});
+					if (m_eventDisplay)
+					{
+						m_eventDisplay->select({});
+						if (m_eventDisplay->range())
+							m_eventDisplay->setRange(std::nullopt);
+					}
+					deselectPoints();
+				});
 		if (m_trackList)
 		{
 			m_trackList->onSelected(
@@ -4240,8 +4277,7 @@ namespace gnubase::app
 				if (!m_eventDisplay->selection().empty())
 					m_eventDisplay->select({});
 				deselectTempoEvents();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				if (m_eventDisplay->automationSelected())
@@ -6601,7 +6637,7 @@ namespace gnubase::app
 				return;
 			}
 		}
-		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
+		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
 			return;
@@ -6609,8 +6645,9 @@ namespace gnubase::app
 			return;
 		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
 			return;
-		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
-			return;
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (id == "edit.delete" && lane != nullptr && lane->removeSelected())
+				return;
 		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
 		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), and Cut, Copy and Paste on its focused
 		// controller lane (p. 1160, #2866), before the project window's selected events.

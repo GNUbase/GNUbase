@@ -183,6 +183,10 @@ namespace gnubase::ui
 		// saving the track's assignments when it is empty.
 		void openQuickPresetDialog(const std::string& renaming);
 		void closedQuickPresetDialog(Rml::Event& event);
+		// The Follow Chord Track dialog (follow-chord-track.rml, reference manual p. 1341), which asks what the track's
+		// notes were played over the first time a mode is chosen for it.
+		void openFollowDialog(const std::string& mode);
+		void closedFollowDialog(Rml::Event& event);
 		// The automation lanes of the assigned slots' parameters, for the section's R and W (p. 1007): each slot's
 		// track and target as automation lanes name them, with its lane from the project or null.
 		struct QuickLane
@@ -361,6 +365,11 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_quickTargetMenu;   // the selector openQuickTargets fills
 		int m_quickTargetSlot = 0;                          // the slot it assigns
 		Rml::ObserverPtr<Rml::Element> m_quickPresetDialog; // quick-control-preset.rml while it is open
+		Rml::ObserverPtr<Rml::Element> m_followDialog;      // follow-chord-track.rml while it is open
+		uint64_t m_followTrack = 0;                         // the track it is for
+		std::string m_followMode;                           // and the mode chosen
+		bool m_followSynced = false; // the track shown has chords its notes were played over
+		bool m_noteTrack = false;    // and is a MIDI or instrument track, no audio track
 		std::string m_quickRenaming;                        // the preset it renames, empty when it saves one
 		bool m_quickLearning = false;                       // QC Learn Mode is on
 		int m_quickLearnSlot = -1;                          // the slot it assigns, -1 before one is selected

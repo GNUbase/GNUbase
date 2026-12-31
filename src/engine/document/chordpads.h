@@ -73,6 +73,9 @@ namespace gnubase::engine
 		// then by the distance on the circle of fifths); "commonNotes" keeps those that share exactly commonNotes notes
 		// with it. cadenceType (reference manual p. 1373) keeps the chords of one harmonic function in the key, by the
 		// scale degree of their root: tonic (I, iii, vi), subdominant (ii, IV) or dominant (V, vii); all keeps all.
+		// With next, the chord after them (p. 1324, Previous & Next Chord), they also lead to it: cadence orders by how
+		// strongly both steps follow, commonNotes keeps those that share commonNotes notes with both, and next itself is
+		// none of them.
 		struct Suggestion
 		{
 			midi::ChordSymbol chord;
@@ -80,7 +83,8 @@ namespace gnubase::engine
 			int distance = 0; // proximity's
 		};
 		std::vector<Suggestion> suggestions(const midi::ChordSymbol& reference, int key, const std::string& scale,
-			const std::string& algorithm, int commonNotes, const std::string& cadenceType = "all");
+			const std::string& algorithm, int commonNotes, const std::string& cadenceType = "all",
+			const midi::ChordSymbol& next = {});
 
 		// The Proximity assistant's suggestions (reference manual p. 1374): the same chords as the List assistant's, at
 		// most 24, with their distance from the reference, the nearest first: how many of their notes the reference

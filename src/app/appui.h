@@ -985,6 +985,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::ChordEditorPanel> m_chordEditor;  // the chord track's chord editor
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
@@ -1199,6 +1200,10 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		// Deselects the arranger, chord and scale events on their lanes, but one lane's.
+		void deselectLanes(const ui::GlobalEventLane* except = nullptr);
+		// The chord or scale event selected on the chord track's lanes.
+		std::vector<uint64_t> selectedChordEvents() const;
 		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);

@@ -503,6 +503,7 @@
 				<menuitem command="track.createChordEventsSelected" data-i18n="menu.project.createChordEvents">Create Chord Events...</menuitem>
 				<menuitem command="track.mapToChordTrackSelected" data-i18n="menu.project.mapToChordTrack">Map to Chord Track...</menuitem>
 				<menuitem command="track.assignVoicesSelected" data-i18n="menu.project.assignVoicesToNotes">Assign Voices to Notes</menuitem>
+				<menuitem command="window.chordEditor" data-i18n="menu.project.showHideChordEditor">Show/Hide Chord Editor</menuitem>
 			</menu>
 		</menuitem>
 		<!-- The chord pads (reference manual p. 1346, docs/features/chord-pads.md) -->

@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Follow Chord Track dialog (docs/features/chord-track.md, reference manual p. 1341): ui::Inspector opens it the
+     first time a Follow Chord Track mode is chosen for a track, and on OK sends the mode with chord.follow and what
+     its notes were played over: the chord track as it is (sync direct), the chords found in them (analyze; not for
+     audio tracks, whose dialog comes without it) or one chord throughout (known). -->
+<rml>
+<head>
+	<title>Follow Chord Track</title>
+	<style>
+		dialog
+		{
+			width: 340dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row label, .row select
+		{
+			margin-left: 8dp;
+		}
+
+		.row select
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		FollowChordTrack = {}
+
+		-- The root note and chord type belong to Apply a Known Chord.
+		function FollowChordTrack.choose(document)
+			local known = document:GetElementById("follow-chord-known"):HasAttribute("checked")
+			for _, id in ipairs({"follow-chord-root", "follow-chord-type"}) do
+				local list = document:GetElementById(id)
+				if known then
+					list:RemoveAttribute("disabled")
+				else
+					list:SetAttribute("disabled", "")
+				end
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.followChordTrack" data-i18n-document-title="inspector.followChordTrack">
+	<dialog id="follow-chord-track-dialog">
+		<div class="dialog-titlebar" data-i18n="inspector.followChordTrack"/>
+		<div class="row">
+			<input type="radio" id="follow-chord-direct" name="follow-chord-sync" value="direct" checked="" onchange="FollowChordTrack.choose(document)" data-i18n-title="followChordTrack.direct" data-i18n-help="help.dialog.followChordTrack.direct"/>
+			<label for="follow-chord-direct" data-i18n="followChordTrack.direct"/>
+		</div>
+		<div class="row" data-i18n="followChordTrack.synchronize"/>
+		<div class="row" id="follow-chord-analyze-row">
+			<input type="radio" id="follow-chord-analyze" name="follow-chord-sync" value="analyze" onchange="FollowChordTrack.choose(document)" data-i18n-title="followChordTrack.analyze" data-i18n-help="help.dialog.followChordTrack.analyze"/>
+			<label for="follow-chord-analyze" data-i18n="followChordTrack.analyze"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="follow-chord-known" name="follow-chord-sync" value="known" onchange="FollowChordTrack.choose(document)" data-i18n-title="followChordTrack.known" data-i18n-help="help.dialog.followChordTrack.known"/>
+			<label for="follow-chord-known" data-i18n="followChordTrack.known"/>
+		</div>
+		<div class="row">
+			<select id="follow-chord-root" disabled="" data-i18n-title="infoLine.scaleRoot" data-i18n-help="help.dialog.followChordTrack.root">
+				<option value="0" selected="" data-i18n="chordPads.noteC"/>
+				<option value="1" data-i18n="chordPads.noteCSharp"/>
+				<option value="2" data-i18n="chordPads.noteD"/>
+				<option value="3" data-i18n="chordPads.noteDSharp"/>
+				<option value="4" data-i18n="chordPads.noteE"/>
+				<option value="5" data-i18n="chordPads.noteF"/>
+				<option value="6" data-i18n="chordPads.noteFSharp"/>
+				<option value="7" data-i18n="chordPads.noteG"/>
+				<option value="8" data-i18n="chordPads.noteGSharp"/>
+				<option value="9" data-i18n="chordPads.noteA"/>
+				<option value="10" data-i18n="chordPads.noteASharp"/>
+				<option value="11" data-i18n="chordPads.noteB"/>
+			</select>
+			<select id="follow-chord-type" disabled="" data-i18n-title="followChordTrack.type" data-i18n-help="help.dialog.followChordTrack.type">
+				<option value="maj" selected="" data-i18n="chordPads.typeMaj"/>
+				<option value="min" data-i18n="chordPads.typeMin"/>
+				<option value="dim" data-i18n="chordPads.typeDim"/>
+				<option value="aug" data-i18n="chordPads.typeAug"/>
+				<option value="sus2" data-i18n="chordPads.typeSus2"/>
+				<option value="sus4" data-i18n="chordPads.typeSus4"/>
+			</select>
+		</div>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel" data-i18n-help="help.dialog.followChordTrack.cancel"/>
+			<button id="follow-chord-track" class="primary" result="ok" data-i18n="common.ok" data-i18n-help="help.dialog.followChordTrack.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>
