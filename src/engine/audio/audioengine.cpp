@@ -3524,7 +3524,8 @@ namespace gnubase::engine
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
 						saved.linkPan && channel.panBypass, snapshot.panLaw,
-						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {}, {}},
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}, {}, {},
+						saved.speakers},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3590,7 +3591,7 @@ namespace gnubase::engine
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
 					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None);
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
