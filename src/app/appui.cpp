@@ -3190,8 +3190,8 @@ namespace gnubase::app
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
-			floating->colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+			floating->colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		if (!floating->trackVisibility)
 			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
@@ -4014,8 +4014,8 @@ namespace gnubase::app
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
-			m_colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
+			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, document);
 		// The color tool's color on its button and its Choose Event Color pane (reference manual pp. 114-115).
 		m_eventDisplay->onToolColor(
 			[this]
@@ -5020,7 +5020,7 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the panner window from " + file.u8string());
 			}
 			document->Show();
-			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, m_strings, *root);
 		}
 		else if (!m_hidden)
 		{
@@ -6109,8 +6109,8 @@ namespace gnubase::app
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
 			return {inspector};
-		auto colors = std::make_shared<ui::ColorMenu>(
-			[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+		auto colors = std::make_shared<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+			[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		return {std::make_shared<std::pair<std::shared_ptr<ui::Inspector>, std::shared_ptr<ui::ColorMenu>>>(
 			std::move(inspector), std::move(colors))};
 	}

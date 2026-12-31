@@ -389,7 +389,8 @@ namespace
 	// The project window of the app (test::UiApp), driven with ui::Automation as MCP's UI tools drive it.
 	struct ProjectWindow
 	{
-		ProjectWindow() : display(app.appUi().showProject())
+		explicit ProjectWindow(bool pseudoLocalized = false, ui::Size size = {1024, 500})
+			: app(size, pseudoLocalized), display(app.appUi().showProject())
 		{
 			app.setDpRatio(1.0F);
 			app.shell().step(std::chrono::milliseconds(0));
@@ -428,7 +429,7 @@ namespace
 
 		Json project() { return app.call("project.get"); }
 
-		test::UiApp app{{1024, 500}}; // with room for the toolbar's color menu
+		test::UiApp app; // 1024 by 500, with room for the toolbar's color menu
 		ui::EventDisplay& display;
 	};
 }
@@ -685,6 +686,48 @@ TEST_CASE("the color menu colors the selected events, or else the selected track
 	window.click("#color-menu menuitem[color=\"\"]");
 	REQUIRE(window.app.waitUntil([&] { return window.project().at("tracks")[1].at("color").is_null(); }));
 	CHECK(window.project().at("tracks")[0].at("color") == "#2040e0");
+}
+
+TEST_CASE("the color menu's reset item takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: Set Track Color to Default and Set Event Color to Track come from the
+	// colorMenu.* messages, so that a translation and pseudo mode reach them.
+	ProjectWindow window{true, {1400, 500}}; // room for the color section, its texts longer in pseudo mode
+	const auto audio = window.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto midi = window.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const auto part = window.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 3840}})
+						  .at("part")
+						  .at("id")
+						  .get<uint64_t>();
+	REQUIRE(window.app.waitUntil([&] { return window.elements("#track-list listitem").size() == 2; }));
+	window.app.appUi().docking().setSectionHidden("project", "toolbar", "quantize", true);
+	window.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(window.app.waitUntil([&] { return !window.elements("#select-color").empty(); }));
+
+	// The item that resets, the only one without a color of its own.
+	const auto resetItem = [&window]() -> Json
+	{
+		for (const Json& item : window.elements("#color-menu menuitem"))
+			if (item.value("attributes", Json::object()).value("color", "#ffffff").empty())
+				return item;
+		return Json();
+	};
+
+	// With tracks selected and no events: the reset item resets the tracks.
+	window.app.appUi().trackList()->select({audio, midi});
+	window.click("#select-color");
+	REQUIRE(window.app.waitUntil([&resetItem] { return !resetItem().is_null(); }));
+	INFO(resetItem().dump());
+	CHECK(test::translated(resetItem().value("text", "")));
+	window.click("#color-menu menuitem[color=\"\"]"); // closes the menu
+
+	// With an event selected, the reset item makes it follow its track again.
+	window.display.select({part});
+	window.click("#select-color");
+	REQUIRE(window.app.waitUntil([&resetItem] { return !resetItem().is_null(); }));
+	INFO(resetItem().dump());
+	CHECK(test::translated(resetItem().value("text", "")));
+	window.click("#color-menu menuitem[color=\"\"]");
 }
 
 TEST_CASE("Select Colors by Name lists the color panes' colors by name, else they show swatches", "[ui]")

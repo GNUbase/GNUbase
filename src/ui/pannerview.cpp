@@ -6,6 +6,7 @@
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -1068,18 +1069,19 @@ namespace gnubase::ui
 		moveTo(pan, front, m_state.settings.height, m_state.settings.rotation, gesture, false);
 	}
 
-	PannerPanel::PannerPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& root)
-		: m_binding(binding), m_reads(reads), m_stepOwner(binding.stepOwner("panner")), m_root(root.GetObserverPtr()),
-		  m_reset(binding.on("project.reset",
-			  [this](const engine::Event&)
-			  {
-				  m_channel = 0;
-				  m_channelData = engine::Json();
-				  m_destination.reset();
-				  m_hasPanner = false;
-				  m_stale = true;
-				  fill();
-			  })),
+	PannerPanel::PannerPanel(
+		EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root)
+		: m_binding(binding), m_reads(reads), m_strings(strings), m_stepOwner(binding.stepOwner("panner")),
+		  m_root(root.GetObserverPtr()), m_reset(binding.on("project.reset",
+											 [this](const engine::Event&)
+											 {
+												 m_channel = 0;
+												 m_channelData = engine::Json();
+												 m_destination.reset();
+												 m_hasPanner = false;
+												 m_stale = true;
+												 fill();
+											 })),
 		  m_automation(binding.on("automation.values",
 			  [this](const engine::Event&)
 			  {
@@ -1436,7 +1438,7 @@ namespace gnubase::ui
 	void PannerPanel::sendPanner(Json parameters, int gesture)
 	{
 		const std::string what = stepKey(m_stepOwner, m_channel, "panner");
-		m_binding.sendStep(gesture, what, "Pan in Surround",
+		m_binding.sendStep(gesture, what, m_strings.text("undo.panInSurround"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 			{

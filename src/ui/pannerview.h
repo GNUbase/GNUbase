@@ -22,6 +22,7 @@
 namespace gnubase::ui
 {
 	class RmlUi;
+	class StringTable;
 
 	// What a <panner> shows: the destination's format and the channel's state in the panner.
 	struct PannerState
@@ -145,7 +146,7 @@ namespace gnubase::ui
 	class PannerPanel final : private Rml::EventListener
 	{
 	public:
-		PannerPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& root);
+		PannerPanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& root);
 		~PannerPanel() override;
 		PannerPanel(const PannerPanel&) = delete;
 		PannerPanel& operator=(const PannerPanel&) = delete;
@@ -173,6 +174,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
+		const StringTable& m_strings;
 		std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Subscription m_reset;      // project.reset: the channel may be gone

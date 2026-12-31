@@ -1828,6 +1828,46 @@ TEST_CASE("a save that refers to missing media files instead of having them in i
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
 }
 
+TEST_CASE("the missing media notice takes its text from the string table", "[ui]")
+{
+	// #52, docs/features/localization.md: the notice names the files that a save left out as user data in a span of
+	// its own, while its words come from notices.missingMediaFiles, which a translation and pseudo mode reach.
+	test::UiApp app({900, 640}, true);
+	app.appUi().showProject();
+	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
+	const test::TempDir dir;
+	const fs::path gone = dir.path() / "gone.wav";
+	app.call("media.add", {{"path", utf8(gone)}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 10}});
+	app.call("project.save", {{"path", utf8(dir.path() / "Song.dawproject")}});
+	fileMenu(app, "file.save");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	const Json title = elements(app, "#project-error-title");
+	REQUIRE(title.size() == 1);
+	INFO(title.dump());
+	CHECK(test::translated(title.at(0).value("text", "")));
+	// The message is the table's, with the missing file's name as it is in a span of its own.
+	const Json message = app.ui().dom(std::nullopt, "#project-error-message", 4).at("elements");
+	REQUIRE(message.size() == 1);
+	INFO(message.dump());
+	std::string plain;
+	std::string named;
+	for (const Json& child : message.at(0).value("children", Json::array()))
+	{
+		if (!child.contains("tag"))
+		{
+			plain += child.value("text", "");
+			continue;
+		}
+		CHECK(child.value("attributes", Json::object()).contains("data-i18n-user"));
+		for (const Json& inside : child.value("children", Json::array()))
+			named += inside.value("text", "");
+	}
+	CHECK(test::translated(plain));
+	CHECK(named.find("gone.wav") != std::string::npos);
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
 TEST_CASE("a save or backup that fails shows its error", "[ui]")
 {
 	test::UiApp app({900, 640});

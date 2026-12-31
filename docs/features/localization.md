@@ -11,8 +11,9 @@ the pattern editor, the history panel, the pool panel, the meter display and the
 Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the MIDI editors' toolbar, their
 part editing menus, their chord editing section and Visibility tab, the in-place editor's multiple part controls, the
 panels' and strips' titles, the windows' native titles, the undo step names the UI gives its transactions, the Track
-Versions pop-up menu, the Tap Tempo message and the titles and filter names of the file and folder dialogs that the OS
-shows. The rest of the UI follows in later slices of #52.
+Versions pop-up menu, the Tap Tempo message, the titles and filter names of the file and folder dialogs that the OS
+shows, the time signature lane's click pattern questions, the color menu's reset item, the notice after a save that
+left media files out and the safe start mode's questions. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -320,6 +321,24 @@ shows. The rest of the UI follows in later slices of #52.
 - **Plugins that weren't loaded.** The notice after a project opened and the tooltips of the slots and instruments it is
   about ([plugin-slots.md](plugin-slots.md)) come from `plugin.notLoaded.*` and `notices.pluginsNotLoaded`; the plugins'
   and tracks' names and an engine error are arguments. `tests/pluginproblems_ui_tests.cpp` checks them in pseudo mode.
+- **The last text the UI built in C++.** The remaining surfaces whose text C++ wrote as English literals take it from
+  the table too.
+  - The time signature lane ([signature-track.md](signature-track.md)) asks its click pattern questions with
+    `clickPattern.selectSignature`, `clickPattern.copyFirst` and `clickPattern.copiedFor`, the last with the signature
+    as an argument, and the plus sign that Show Click Patterns adds carries `clickPattern.title` as its tooltip: the
+    row's markup has the id and `ui::localize` translates it once it is in place, since the row rebuilds it as the
+    project changes.
+  - The color menu's reset item ([colors.md](colors.md)) is `colorMenu.setEventToTrack` or
+    `colorMenu.setTrackToDefault`, depending on whether it takes the color from the selected events or resets the
+    tracks', so both constructors of `ui::ColorMenu` take the table.
+  - The notice after a save that left missing media files out ([project-files.md](project-files.md)) is
+    `notices.missingMediaFiles`, with the missing files in a `data-i18n-user` span; `ProjectFiles::showNotice` shows
+    RML when its caller passes it, and encoded plain text otherwise.
+  - The safe start mode's questions (#163, reference manual pp. 1584-1586) are `safeMode.*`: its title, both questions
+    and their buttons. The mode comes before the engine and the UI, so `windowed.cpp` reads the table where it found
+    the resources and passes `app::safeModeTexts`' texts to the OS's message boxes; without resources, or with a
+    catalog that can't be read, they stay English, which `SafeModeTexts` holds. The language preference isn't read
+    yet then, so the questions are English in every language.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -634,3 +653,11 @@ shows. The rest of the UI follows in later slices of #52.
   Import and Export MIDI File, Quick Audio Export, Import Tracks, Export Selected Tracks, the AAF and OMF imports, the
   key commands files and assignments, the MIDI devices' setup file, Load Drum Map, the mixdown's and the video export's
   folders.
+  The text this slice moved to the table is audited where it shows: `tests/signaturetrack_ui_tests.cpp` asks the click
+  pattern questions without a selected event, without a copied pattern and into another signature, and audits the plus
+  signs' tooltips, in pseudo mode; `tests/color_tests.cpp` audits the color menu's reset item with tracks and with an
+  event selected; `tests/projectfiles_tests.cpp` audits the notice after a save that left a missing media file out,
+  with the file's name in the span that the audit leaves as it is; `tests/mixerwindow_tests.cpp` drags a panner knob and
+  `tests/extensions_ui_tests.cpp` makes an extension permanent, both checking that the step the UI names is the
+  table's. `tests/app_tests.cpp` checks the safe start mode's questions against the table and in pseudo mode, which
+  is all a test can see of the message boxes that come before the UI.

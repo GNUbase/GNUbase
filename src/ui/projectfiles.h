@@ -90,8 +90,9 @@ namespace gnubase::ui
 		// commands that read or write files, such as importing and exporting tracks. then runs once the user closed it.
 		void showError(WindowId window, const std::string& error, std::function<void()> then = {});
 		// Shows a message in the same dialog under another title, for a command that worked but left something out,
-		// such as File > Export > Selected Tracks.
-		void showNotice(WindowId window, const std::string& titleId, const std::string& message);
+		// such as File > Export > Selected Tracks. The message is plain text, unless markup says that it is RML
+		// already, such as localizedRml's, which puts user data in spans of its own.
+		void showNotice(WindowId window, const std::string& titleId, const std::string& message, bool markup = false);
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer (AppUi's
 		// revealWith).
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal) { m_reveal = std::move(reveal); }

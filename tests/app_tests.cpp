@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "app/appsafemode.h"
 #include "app/headless.h"
 #include "app/options.h"
 #include "app/resources.h"
@@ -8,11 +9,13 @@
 #include "platform/audio/dummydevice.h"
 #include "platform/files.h"
 #include "testutils/testutils.h"
+#include "ui/stringtable.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -175,6 +178,30 @@ TEST_CASE("GNUbase finds its resources next to the program, else in the source t
 	const std::optional<std::filesystem::path> own = findResources();
 	REQUIRE(own.has_value());
 	CHECK(std::filesystem::is_regular_file(own.value_or(std::filesystem::path()) / "fonts" / "fonts.json"));
+}
+
+TEST_CASE("the safe start mode's questions take their text from the string table", "[unit]")
+{
+	// #52, docs/features/localization.md: the mode comes before the engine and the UI, so windowed.cpp reads the
+	// table first; its questions and buttons are safeMode.* messages, which a translation and pseudo mode reach.
+	const gnubase::ui::StringTable strings(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	const gnubase::app::SafeModeTexts texts = gnubase::app::safeModeTexts(strings);
+	CHECK(texts.title == strings.text("safeMode.title"));
+	CHECK(texts.plugins == strings.text("safeMode.plugins"));
+	CHECK(texts.preferences == strings.text("safeMode.preferences"));
+	CHECK(texts.pluginButtons ==
+		std::array<std::string, 2>{strings.text("safeMode.keepPlugins"), strings.text("safeMode.deactivatePlugins")});
+	CHECK(texts.preferenceButtons ==
+		std::array<std::string, 3>{
+			strings.text("safeMode.useCurrent"), strings.text("safeMode.disable"), strings.text("safeMode.delete")});
+
+	// In pseudo mode they are the mode's transformed text, so that a question that got longer shows as such.
+	gnubase::ui::StringTable pseudo(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
+	pseudo.setPseudoLocalized(true);
+	const gnubase::app::SafeModeTexts shown = gnubase::app::safeModeTexts(pseudo);
+	CHECK(shown.title == pseudo.text("safeMode.title"));
+	CHECK(shown.title != texts.title);
+	CHECK(shown.preferences == pseudo.text("safeMode.preferences"));
 }
 
 TEST_CASE("MCP clients run Lua scripts in a sandbox with script_run", "[unit]")
