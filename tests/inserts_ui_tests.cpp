@@ -2730,7 +2730,7 @@ namespace
 
 TEST_CASE("the plugin editor's header follows its editor and offers its controls", "[ui]")
 {
-	test::UiApp app({1280, 800});
+	test::UiApp app({1024, 700}); // as small as on CI's monitors, where the transport bar's end is cut off
 	app.setDpRatio(1.0F);
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	const test::TempDir dir;
@@ -2920,7 +2920,7 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	// it closes it, as a click outside the menu in it does (#69).
 	click(app, header, "#plugin-header-functions");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
-	click(app, std::nullopt, "#primary-time");
+	click(app, std::nullopt, "#track-list");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").empty(); }));
 	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == still; }));
 	// Its window is no window of GNUbase's to activate, minimize or close: Window > Windows leaves it out.
@@ -3108,7 +3108,7 @@ TEST_CASE("the plugin editor's header has no untranslated text in pseudo mode", 
 
 TEST_CASE("the plugin editor's header closes a menu with a press outside it, not with a move", "[ui]")
 {
-	test::UiApp app({1280, 800});
+	test::UiApp app({1024, 700}); // as small as on CI's monitors, where the transport bar's end is cut off
 	app.setDpRatio(1.0F);
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	const test::TempDir dir;
@@ -3140,13 +3140,13 @@ TEST_CASE("the plugin editor's header closes a menu with a press outside it, not
 	REQUIRE(app.waitUntil(open));
 	REQUIRE(app.waitUntil(grown));
 	const ui::Rect tall = app.shell().bounds(header);
-	app.ui().move(app.main().id(), {"#primary-time", 0, std::nullopt});
+	app.ui().move(app.main().id(), {"#track-list", 0, std::nullopt});
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(open());
 	CHECK(app.shell().bounds(header) == tall);
 
 	// A press there closes it, as one outside a menu does, and the window gets its bounds back.
-	click(app, std::nullopt, "#primary-time");
+	click(app, std::nullopt, "#track-list");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, menu + ".open").empty(); }));
 	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == normal; }));
 
