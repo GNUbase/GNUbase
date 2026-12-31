@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/settings/usersettings.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1117,5 +1118,48 @@ TEST_CASE("every theme draws the pitchbend lane's middle semitone line stronger 
 		REQUIRE(colors.count(".semitone-line") == 1);
 		REQUIRE(colors.count(".semitone-line.zero") == 1);
 		CHECK(contrast(colors.at(".semitone-line.zero"), surface) > contrast(colors.at(".semitone-line"), surface));
+	}
+}
+
+TEST_CASE("a selected note stands out from the default velocity colors in every theme", "[unit]")
+{
+	// A selected note loses its velocity color for the theme's (#3365): its fill differs from each of the default ones
+	// by more than a neighbour among them does, and its lyric is legible on it.
+	const auto distance = [](const std::string& a, const std::string& b)
+	{
+		double sum = 0.0;
+		for (size_t i = 1; i < 7; i += 2)
+			sum += std::pow(std::stoi(a.substr(i, 2), nullptr, 16) - std::stoi(b.substr(i, 2), nullptr, 16), 2.0);
+		return std::sqrt(sum);
+	};
+	std::vector<std::string> velocities;
+	for (const auto& definition : gnubase::engine::settings::userFormat().definitions)
+		if (definition.key == "ui.eventColors")
+			velocities = definition.defaultValue.at("velocity").get<std::vector<std::string>>();
+	REQUIRE(velocities.size() == 8);
+	double step = 0.0;
+	for (size_t i = 1; i < velocities.size(); ++i)
+		step = std::max(step, distance(velocities[i - 1], velocities[i]));
+	for (const std::string& theme : themes())
+	{
+		INFO("theme " << theme);
+		std::map<std::string, std::string> colors;
+		for (const auto& [selector, declarations] : rules(gnubase::test::readText(themesDir() / theme / "theme.rcss")))
+		{
+			const size_t first = selector.find_first_not_of(" \t");
+			const std::string name = selector.substr(first, selector.find_last_not_of(" \t\r") + 1 - first);
+			for (const char* property : {"\tbackground-color: ", "\tcolor: "})
+				if (const size_t at = declarations.find(property); at != std::string::npos)
+					colors[name] = declarations.substr(at + std::string(property).size(), 7);
+		}
+		REQUIRE(colors.count(".key-note.selected") == 1);
+		REQUIRE(colors.count(".key-note.selected .key-note-lyric") == 1);
+		const std::string& selected = colors.at(".key-note.selected");
+		for (const std::string& velocity : velocities)
+		{
+			INFO(selected << " and " << velocity);
+			CHECK(distance(selected, velocity) > 1.5 * step);
+		}
+		CHECK(contrast(colors.at(".key-note.selected .key-note-lyric"), selected) >= 7.0);
 	}
 }

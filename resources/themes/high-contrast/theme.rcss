@@ -1480,8 +1480,8 @@
 	}
 	.key-note.selected
 	{
-		background-color: #00ffff;
-		border-color: #ffffff;
+		background-color: #ffffff;
+		border-color: #00ffff;
 	}
 	.key-note.inactive
 	{
@@ -1499,12 +1499,16 @@
 	}
 	.key-note.muted.selected
 	{
-		background-color: #82dbdb;
+		background-color: #dbdbdb;
 	}
 	.key-note-lyric
 	{
 		color: #ffffff;
 		font-size: 8dp;
+	}
+	.key-note.selected .key-note-lyric
+	{
+		color: #000000;
 	}
 	.key-editor-velocity
 	{
@@ -1619,6 +1623,10 @@
 	{
 		height: 1px;
 		background-color: #ffffff;
+	}
+	.key-note.selected .key-expression-step
+	{
+		background-color: #000000;
 	}
 	.key-expression-type
 	{
