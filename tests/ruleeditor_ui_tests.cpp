@@ -184,6 +184,8 @@ TEST_CASE("the rule editor and the input transformers have no untranslated text 
 	CHECK(f.text("#rule-editor-title") == ui::pseudoLocalize("Project Input Transformer"));
 	CHECK(f.documentTitle() == title);
 	f.audit("#rule-editor");
+	f.click("#rule-editor-edit");
+	f.audit("#rule-editor");
 	f.click("#rule-editor-insert-filter");
 	f.choose("#rule-editor-filter-1-open", 1);
 	f.click("#rule-editor-apply");
@@ -210,6 +212,8 @@ TEST_CASE("the rule editor and the input transformers have no untranslated text 
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.text("#rule-editor-title") == ui::pseudoLocalize("Track Input Transformer"));
 	CHECK(f.documentTitle() == title);
+	f.audit("#rule-editor");
+	f.click("#rule-editor-edit");
 	f.audit("#rule-editor");
 	f.cancel();
 }

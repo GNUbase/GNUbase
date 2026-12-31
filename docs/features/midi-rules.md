@@ -84,24 +84,24 @@ input plays (the input transformers). A preset library holds named rules for bot
 ## In the UI
 
 MIDI > Rule Editor... (`midi.ruleEditor`) opens the rule editor (`resources/ui/rule-editor.rml`) for what the MIDI
-functions work on ([midi-functions.md](midi-functions.md)): an editor's selected notes, or the selected MIDI parts.
-The rule editor, the input transformers and the project rule editor share the document, whose Lua keeps its state in one
-table, so one of them is open at a time in all windows (`AppUi::openOnce`).
-Project > Project Input Transformer... (`project.inputTransformer`) opens the same document for the project's
-modules, with a Module list (1 to 4) and its On switch; the inspector's Input Transformer, Open Panel..., opens it for
-the project's modules or, in track mode, as Track Input Transformer for the track's own ([inspector.md](inspector.md)).
-A module keeps its edits while another one shows, and OK sets every module edited (`midi.setInputTransformer`, or
-`channel.set` `inputTransformer` for the track's). The input transformers' preset list leaves out the presets they
-can't apply: those that select or have position or length in a line (#969). The document shows the presets (choosing
-one shows its rules and puts its name into the name field, and an asterisk after it shows while the lines differ from
-it, p. 1395), the filter lines (brackets, target, condition, parameters, and/or), the
-function (Filter instead of Delete for the input transformer, which has no Select) and the action lines. Insert adds a
-line, Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a drop-down list.
-Save Preset saves what it shows under the name. Apply runs `midi.applyRules`, or for select shows how many events
-`midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or rules the engine
-refuses, keep the dialog open with the message; for a value that isn't a number the module shown stays too, and for
-rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing another module
-puts that module's preset into the name field (#1143).
+functions work on ([midi-functions.md](midi-functions.md)): an editor's selected notes, or the selected MIDI parts. The
+rule editor, the input transformers and the project rule editor share the document, whose Lua keeps its state in one
+table, so one of them is open at a time in all windows (`AppUi::openOnce`). Project > Project Input Transformer...
+(`project.inputTransformer`) opens the same document for the project's modules, with a Module list (1 to 4) and its On
+switch; the inspector's Input Transformer, Open Panel..., opens it for the project's modules or, in track mode, as Track
+Input Transformer for the track's own ([inspector.md](inspector.md)). A module keeps its edits while another one shows,
+and OK sets every module edited (`midi.setInputTransformer`, or `channel.set` `inputTransformer` for the track's). The
+input transformers' preset list leaves out the presets they can't apply: those that select or have position or length in
+a line (#969). Its Edit button shows and hides the Event Target Filters and Event Transform Actions sections, which
+start hidden (pp. 1098, 1395); the function stays visible. The document shows the presets (choosing one shows its rules
+and puts its name into the name field, and an asterisk after it shows while the lines differ from it, p. 1395), the
+filter lines (brackets, target, condition, parameters, and/or), the function (Filter instead of Delete for the input
+transformer, which has no Select) and the action lines. Insert adds a line, Remove removes the lines whose check box is
+on, or the last one; a type or scale parameter is a drop-down list. Save Preset saves what it shows under the name.
+Apply runs `midi.applyRules`, or for select shows how many events `midi.findByRules` found; the input transformer's OK
+sets its modules. A value that isn't a number, or rules the engine refuses, keep the dialog open with the message; for a
+value that isn't a number the module shown stays too, and for rules the engine refuses the module it names shows (its
+messages say `modules[i]`, from 0). Choosing another module puts that module's preset into the name field (#1143).
 
 ## Not yet
 
@@ -110,26 +110,26 @@ and the position conditions that need the transport (bar ranges, cursor, cycle, 
 than ticks; the operations for note expression, VST 3 values, the score editor, loop range ramps and Move to Cursor;
 the functions Copy, Extract to Track, Extract to Lanes and Deselect, and select changing an editor's selection; type
 changes between notes and other events in parts; dragging events into the filter list; a presets browser with folders,
-search and Show User Presets Location; MIDI > Rule Editor > Apply Preset; the input transformer's Edit button and
-resizable sections.
+search and Show User Presets Location; MIDI > Rule Editor > Apply Preset; the input transformer's resizable sections.
 
 ## Checks
 
 `tests/logical_tests.cpp`: filter conditions, and before or, nested brackets; every operation, the value ranges and
-repeatable random values; every factory preset round-tripping through JSON and the rules JSON refuses;
-`midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive, a note selection,
-pitches leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo; the preset library
-(listing, saving, removing, the file in the settings folder, a preset that can't be read); input transformers in track
-and project mode through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change,
-modules in order, filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and
-what `channel.set` refuses; the rule editor finding, changing, retyping and deleting registered and assignable
-controllers with their 14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it plays;
-fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that
-`midi.setInputTransformer`'s message names (#1143); the rule commands' descriptions naming the bracket depth (#1203).
-`tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.
-`tests/rtcheck_tests.cpp` runs input transformers without allocating. `tests/midirules_ui_tests.cpp` drives MIDI > Rule
-Editor (a factory preset, lines put together, Remove, select, a value that isn't a number, the asterisk, Save Preset),
-Project > Project Input Transformer (its preset list, modules keeping their edits, OK setting a module's edits while
-another one shows, the module the engine refuses showing with its message, the name field following the module) and the
-inspector's Input Transformer (modes, Open Panel..., the track's modules, a value that isn't a number and the module
-`channel.set` refuses showing with its message) in the app with `ui::Automation`.
+repeatable random values; every factory preset round-tripping through JSON and the rules JSON refuses; `midi.applyRules`
+with presets and rules (delete, transform, positions, insert, insert exclusive, a note selection, pitches leaving the
+range, seeds), on controllers with type changes, `midi.findByRules` and undo; the preset library (listing, saving,
+removing, the file in the settings folder, a preset that can't be read); input transformers in track and project mode
+through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change, modules in order,
+filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what `channel.set`
+refuses; the rule editor finding, changing, retyping and deleting registered and assignable controllers with their
+14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer
+inserting past its buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at the longest
+project and refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143); the rule
+commands' descriptions naming the bracket depth (#1203). `tests/midieffects_tests.cpp`'s golden files check that the
+transformer effect plays as before. `tests/rtcheck_tests.cpp` runs input transformers without allocating.
+`tests/midirules_ui_tests.cpp` drives MIDI > Rule Editor (a factory preset, lines put together, Remove, select, a value
+that isn't a number, the asterisk, Save Preset), Project > Project Input Transformer (its preset list, modules keeping
+their edits, OK setting a module's edits while another one shows, the module the engine refuses showing with its
+message, the name field following the module) and the inspector's Input Transformer (modes, Open Panel..., the track's
+modules, a value that isn't a number and the module `channel.set` refuses showing with its message) in the app with
+`ui::Automation`, and the input transformers' Edit button showing and hiding the filters and actions.
