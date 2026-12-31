@@ -5441,10 +5441,9 @@ TEST_CASE("the expression editor selects points with a rectangle, deletes, copie
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			for (const Json& point : f.note(ids[1]).value("expressions", Json::array()))
-				if (point.at("type") == "pressure")
-					return true;
-			return false;
+			const Json points = f.note(ids[1]).value("expressions", Json::array());
+			return std::any_of(
+				points.begin(), points.end(), [](const Json& point) { return point.at("type") == "pressure"; });
 		}));
 	int pressure = 0;
 	const Json pasted = f.note(ids[1]);
@@ -5518,10 +5517,9 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			for (const Json& point : f.note(ids[0]).value("expressions", Json::array()))
-				if (point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2)
-					return true;
-			return false;
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(), [](const Json& point)
+				{ return point.at("type") == "tuning" && point.at("position") == 3 * g_quarter / 2; });
 		}));
 	CHECK(moved().is_null());
 
@@ -5529,7 +5527,7 @@ TEST_CASE("the expression editor moves selected points, with Horizontal Snap and
 	f.click(of(".key-input[setting=expressionHorizontalSnap]"));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("expressionHorizontalSnap") == false; }));
 	const double before = findPoint(3 * g_quarter / 2).at("value").get<double>();
-	const ui::Target from = f.expressionArea(static_cast<double>(3 * g_quarter / 2) / (2 * g_quarter), 0.5);
+	const ui::Target from = f.expressionArea(0.75, 0.5);
 	const ui::Target to = f.expressionArea(0.97, 0.55);
 	f.app.ui().drag(f.window, from, to, {"ctrl"});
 	f.app.shell().step(std::chrono::milliseconds(0));
@@ -5585,15 +5583,15 @@ TEST_CASE("the expression editor's One-Shot Mode and Horizontal Snap change what
 		[&]
 		{
 			const Json points = f.note(ids[0]).value("expressions", Json::array());
-			int tuning = 0;
-			for (const Json& point : points)
-				if (point.at("type") == "tuning")
-				{
-					++tuning;
-					if (point.at("position") != 0 || std::abs(point.at("value").get<double>() - 24.0) > 1.0)
-						return false;
-				}
-			return tuning == 1 && points.size() == 2;
+			const auto tuning = std::count_if(
+				points.begin(), points.end(), [](const Json& point) { return point.at("type") == "tuning"; });
+			return tuning == 1 && points.size() == 2 &&
+				std::any_of(points.begin(), points.end(),
+					[](const Json& point)
+					{
+						return point.at("type") == "tuning" && point.at("position") == 0 &&
+							std::abs(point.at("value").get<double>() - 24.0) <= 1.0;
+					});
 		}));
 	// Off again: a normal draw adds a point where it clicks.
 	f.click(of(oneShot));
@@ -5602,11 +5600,9 @@ TEST_CASE("the expression editor's One-Shot Mode and Horizontal Snap change what
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			int tuning = 0;
-			for (const Json& point : f.note(ids[0]).value("expressions", Json::array()))
-				if (point.at("type") == "tuning")
-					++tuning;
-			return tuning == 2;
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::count_if(points.begin(), points.end(),
+					   [](const Json& point) { return point.at("type") == "tuning"; }) == 2;
 		}));
 	// Horizontal Snap: the click at 0.61 of the note's time lands on the 16th-note grid at 600 ticks.
 	f.click(of(snap));
@@ -5616,10 +5612,9 @@ TEST_CASE("the expression editor's One-Shot Mode and Horizontal Snap change what
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			for (const Json& point : f.note(ids[0]).value("expressions", Json::array()))
-				if (point.at("type") == "tuning" && point.at("position") == 5 * g_quarter / 4)
-					return true;
-			return false;
+			const Json points = f.note(ids[0]).value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(), [](const Json& point)
+				{ return point.at("type") == "tuning" && point.at("position") == 5 * g_quarter / 4; });
 		}));
 
 	// An expression the plugin marks one-shot only always has One-Shot Mode on, and its range maps the height.
@@ -5639,11 +5634,13 @@ TEST_CASE("the expression editor's One-Shot Mode and Horizontal Snap change what
 			const Json note = f.note(ids[0]);
 			if (note.is_null())
 				return false;
-			for (const Json& point : note.value("expressions", Json::array()))
-				if (point.at("type") == "plugin65536" && point.at("position") == 0 &&
-					std::abs(point.at("value").get<double>() - 1.0) <= 0.05)
-					return true;
-			return false;
+			const Json points = note.value("expressions", Json::array());
+			return std::any_of(points.begin(), points.end(),
+				[](const Json& point)
+				{
+					return point.at("type") == "plugin65536" && point.at("position") == 0 &&
+						std::abs(point.at("value").get<double>() - 1.0) <= 0.05;
+				});
 		}));
 }
 
@@ -5702,7 +5699,7 @@ TEST_CASE("the expression editor's border smart controls transform the curve", "
 	REQUIRE(f.app.waitUntil([&] { return near(points().at(0).at("value"), -10.4, 3.0); }));
 	CHECK(near(points().at(1).at("value"), 0.0));
 	CHECK(near(points().at(2).at("value"), 20.0));
-	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning(2 * g_quarter - 1, 20.0)}));
+	setPoints(Json::array({tuning(0, -20.0), tuning(g_quarter, 0.0), tuning((2 * g_quarter) - 1, 20.0)}));
 	REQUIRE(f.app.waitUntil([&] { return points().size() == 3 && points().at(0).at("value") == -20.0; }));
 	drag(0.9, 0.12, 0.9, 0.02);
 	REQUIRE(f.app.waitUntil([&] { return near(points().at(2).at("value"), 29.6, 3.0); }));
@@ -5766,8 +5763,8 @@ TEST_CASE("MIDI > Note Expression > Trim Note Expression to Note Length and Remo
 					  std::string("#midi-menu #midi-note-expression-submenu menuitem[command=") + command + "]", 0)
 				  .at("elements")
 				  .size() == 1);
-	REQUIRE(f.window.has_value());
-	ui::Window* window = f.app.shell().find(*f.window);
+	const ui::WindowId windowId = f.window.value_or(0);
+	ui::Window* window = f.app.shell().find(windowId);
 	REQUIRE(window != nullptr);
 	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("main-zone");
 	REQUIRE(zone != nullptr);

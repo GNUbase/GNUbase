@@ -2774,12 +2774,12 @@ namespace gnubase::ui
 				if (position < 0 || position >= note->length)
 					continue;
 				const float x = box.x +
-					static_cast<float>(static_cast<double>(note->start + position - box.from) /
-						static_cast<double>(box.to - box.from)) *
-						box.width;
+					(static_cast<float>(static_cast<double>(note->start + position - box.from) /
+						 static_cast<double>(box.to - box.from)) *
+						box.width);
 				const float value =
 					std::clamp(static_cast<float>((point.at("value").get<double>() - low) / (high - low)), 0.0F, 1.0F);
-				const float y = box.y + (1.0F - value) * box.height;
+				const float y = box.y + ((1.0F - value) * box.height);
 				const float distance = ((mouseX - x) * (mouseX - x)) + ((mouseY - y) * (mouseY - y));
 				if (distance <= bestDistance)
 				{
@@ -2790,7 +2790,7 @@ namespace gnubase::ui
 		return best;
 	}
 
-	KeyEditor::ExpressionSmart KeyEditor::expressionSmartAt(float x, float y, bool alt) const
+	KeyEditor::ExpressionSmart KeyEditor::expressionSmartAt(float x, float y, bool alt)
 	{
 		if (x < 0.0F || x > 1.0F || y < 0.0F || y > 1.0F)
 			return ExpressionSmart::None;
@@ -2814,10 +2814,8 @@ namespace gnubase::ui
 	bool KeyEditor::oneShotOnly() const
 	{
 		const std::string type = m_view.value("expressionType", std::string("tuning"));
-		for (const PluginExpression& each : m_pluginExpressions)
-			if (each.type == type && each.oneShot)
-				return true;
-		return false;
+		return std::any_of(m_pluginExpressions.begin(), m_pluginExpressions.end(),
+			[&type](const PluginExpression& each) { return each.type == type && each.oneShot; });
 	}
 
 	bool KeyEditor::oneShotActive() const
@@ -3002,7 +3000,7 @@ namespace gnubase::ui
 			}
 			const double originalValue = point.at("value").get<double>();
 			double value = originalValue;
-			double newPosition = static_cast<double>(position);
+			auto newPosition = static_cast<double>(position);
 			const double u = static_cast<double>(position) / static_cast<double>(length);
 			switch (m_expressionSmart)
 			{
@@ -3123,10 +3121,10 @@ namespace gnubase::ui
 					continue;
 				const double value = std::clamp((point.at("value").get<double>() - low) / (high - low), 0.0, 1.0);
 				const float x = box.x +
-					static_cast<float>(static_cast<double>(note->start + position - box.from) /
-						static_cast<double>(box.to - box.from)) *
-						box.width;
-				const float y = box.y + static_cast<float>(1.0 - value) * box.height;
+					(static_cast<float>(static_cast<double>(note->start + position - box.from) /
+						 static_cast<double>(box.to - box.from)) *
+						box.width);
+				const float y = box.y + (static_cast<float>(1.0 - value) * box.height);
 				if (x < x0 || x > x1 || y < y0 || y > y1)
 					continue;
 				const ExpressionPointKey key{note->part, note->id, position};

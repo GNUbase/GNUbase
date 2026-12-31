@@ -570,7 +570,7 @@ namespace gnubase::ui
 		bool expressionPointSelected(uint64_t part, uint64_t id, int64_t position) const;
 		std::optional<ExpressionPointKey> expressionPointAt(float mouseX, float mouseY) const;
 		// The smart control on the editor's border at a point of its area, or None inside it (p. 1310).
-		ExpressionSmart expressionSmartAt(float x, float y, bool alt) const;
+		static ExpressionSmart expressionSmartAt(float x, float y, bool alt);
 		// One-Shot Mode is on, or the edited expression is one-shot only in its plugin (#1516, p. 1309).
 		bool oneShotOnly() const;
 		bool oneShotActive() const;

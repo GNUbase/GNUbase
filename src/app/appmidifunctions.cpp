@@ -639,13 +639,16 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("midi.convertToNoteExpression", hasTarget);
 		// MIDI > Note Expression > Trim Note Expression to Note Length and Remove Note Expression (p. 1314).
-		for (const auto& [id, engine, description] :
+		for (const auto& entry :
 			{std::tuple{"midi.trimNoteExpression", "noteExpression.trim",
 				 "Removes the selected notes' or parts' expression points that lie at or after their notes' ends, and "
 				 "after a release phase ends, where they don't play."},
 				std::tuple{"midi.removeNoteExpression", "noteExpression.remove",
 					"Removes all note expression data from the selected notes or parts."}})
 		{
+			const char* id = std::get<0>(entry);
+			const char* engine = std::get<1>(entry);
+			const char* description = std::get<2>(entry);
 			m_keys.add({id, description, [this, targetOf, engine](ui::Window& window, Rml::Element* zone)
 				{
 					const auto [target, parameters] = targetOf(window, zone, true);
