@@ -46,9 +46,9 @@ nothing in the project at all.
 - **Video events** (#198) on a range's video tracks are cut, moved, deleted, copied and pasted with the events, in
   samples: `range.split`, `range.crop`, `range.delete`, Delete Time, `range.insertSilence`, `range.copy`, `range.cut`,
   Cut Time, `range.paste`, Paste Time, `range.move`, `range.fill`, `range.cutHead` and `range.cutTail` take them along,
-  and the clipboard keeps their media, `offset` and lock; a pasted copy is unlocked with a new id. A split advances the
-  piece after it to the frame the cut lies in. `range.set` (Mute and Invert Phase on a range) leaves video events as they
-  are and doesn't split them, since they can't be muted or phase-inverted.
+  and the clipboard keeps their media, `offset` and lock; a pasted copy is unlocked with a new id. A split advances
+  the piece after it to the frame the cut lies in. `range.set` (Mute and Invert Phase on a range) leaves video events
+  as they are and doesn't split them, since they can't be muted or phase-inverted.
 - **Automation.** The automation lanes of the range's tracks are edited with their events, and the curve outside the
   range stays as it was: points are added at the edges with the curve's values there (p. 288 does this for controller
   curves). Deleting the range removes its points and holds the value the curve arrives at the start with up to the end;
