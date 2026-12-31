@@ -2195,6 +2195,15 @@
 	{
 		border-color: #6554c0;
 	}
+	.midi-control.shape-circular
+	{
+		border-radius: 999dp;
+	}
+	.midi-controller-editor-grid
+	{
+		background-color: #eef1f5;
+		decorator: repeating-linear-gradient(to right, #b9c1cc 0, #b9c1cc 1px, transparent 1px, transparent 36dp), repeating-linear-gradient(to bottom, #b9c1cc 0, #b9c1cc 1px, transparent 1px, transparent 36dp);
+	}
 	.midi-overview-item
 	{
 		color: #17202d;

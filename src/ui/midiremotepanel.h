@@ -69,6 +69,17 @@ namespace gnubase::ui
 			double cursorWidth = 1.0;
 			double cursorHeight = 1.0;
 			std::string selected;
+			std::string propertiesKey;
+			int gridColumns = 8;
+			int gridRows = 4;
+			bool placed = false;
+			std::string placedSurface;
+			std::string placedControl;
+			double placedX = 0.0;
+			double placedY = 0.0;
+			double placedWidth = 1.0;
+			double placedHeight = 1.0;
+			uint64_t placeSequence = 0;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -93,6 +104,7 @@ namespace gnubase::ui
 		void renderSurface();
 		void renderEditor();
 		void renderProperties(Rml::Element* fields, const engine::Json& control);
+		void renderPropertiesMarkup(Rml::Element* fields, const engine::Json& control);
 		void fillPages(const engine::Json* shown);
 		void showLastTouched();
 		void showLastHovered();
@@ -106,6 +118,8 @@ namespace gnubase::ui
 		void selectControl(const std::string& name);
 		void addEditorControl();
 		void learnPlacementControl();
+		bool isLearning() const;
+		void cancelLearn();
 		void sendPropertyChange();
 		void stepController(int step);
 		void stepPage(int step);

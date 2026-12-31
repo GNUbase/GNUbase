@@ -112,8 +112,8 @@ that the script no longer has is kept for when it comes back.
   another one, as the message that the control itself would send: motor faders, LED rings and lights follow changes from
   anywhere, undo, the page and what the automation plays. What a control sent itself doesn't come back. A control that
   loses its parameter with the page goes to its minimum. Everything is sent again when the ports change.
-- **Events.** `controllerSurface.changed` with the surface, or null for any; `controllerSurface.touched` with the control
-  that moved last (Last Touched Control, p. 1017); `controllerSurface.failed` when a mapped command fails;
+- **Events.** `controllerSurface.changed` with the surface, or null for any; `controllerSurface.touched` with the
+  control that moved last (Last Touched Control, p. 1017); `controllerSurface.failed` when a mapped command fails;
   `controllerSurface.uiCommand` for the app; and `controllerSurface.reload` for what runs the scripts.
 
 ## The MIDI Remote tab
@@ -160,31 +160,40 @@ pp. 1020, 1024-1032). Such a surface is a Lua script in the controllers folder, 
 definition; `controllerSurface.create` writes it and every edit writes it again, so it stays when GNUbase starts again.
 The engine refuses to change the controls of a surface that a script defined without the editor.
 
-- **Commands.** `controllerSurface.addControl` adds a control with its name, type, place, transmit, shape, first and
-  last key and message; `controllerSurface.updateControl` changes its place, message, transmit, shape or key range;
-  `controllerSurface.removeControl` takes it out, and the user's mapping of it waits for it to come back. Undo and redo
-  (`controllerSurface.undo`, `controllerSurface.redo`) take the definition a step back or forward. The surface says
-  `editor`, `canUndo`, `canRedo` and `learn`, the control that waits for a MIDI message, or null.
-- **MIDI Learn.** `controllerSurface.learn` with a control waits for the next channel message on the surface's input:
-  a note, control change, poly pressure, channel pressure or pitch bend gives the control its status, channel and
-  number, its message range absolute from the message's type (pitch bend 14 bits wide). With `type` (and `x`, `y`,
-  `width`, `height`) the message adds a control; controls that are only drawn, piano keys and blind panels, learn
-  nothing. Without a control, learning ends. The message also comes through `controllerSurface.remoteInput` with the
-  surface, so a client or a test can move it.
+- **Commands.** `controllerSurface.addControl` adds a control, or several in one undo step, with its name, type, place,
+  transmit, shape, first and last key and message; `controllerSurface.updateControl` changes its place, message,
+  transmit, shape or key range; `controllerSurface.removeControl` takes it out, and the user's mapping of it waits for
+  it to come back. Undo and redo (`controllerSurface.undo`, `controllerSurface.redo`) take the definition a step back or
+  forward. The surface says `editor`, `canUndo`, `canRedo` and `learn`, the control that waits for a MIDI message, or
+  null. `controllerSurface.create`, `remove` and `deleteScript` keep the scripts list up to date without running the
+  scripts again. When a reload defines an editor surface with the same definition, its undo, redo and learn stay; a
+  surface that was edited since the scripts began to run keeps the engine's definition.
+- **MIDI Learn.** `controllerSurface.learn` with a control waits for the next channel message on the surface's input: a
+  note, control change, poly pressure, channel pressure or pitch bend gives the control its status, channel and number,
+  its message range absolute from the message's type (pitch bend 14 bits wide). With `type` (and `x`, `y`, `width`,
+  `height`) the message adds a control; controls that are only drawn, piano keys and blind panels, learn nothing.
+  Without a control, learning ends; a second click on MIDI Learn or MIDI Monitor cancels it, and so do closing the
+  editor, choosing another control or surface and opening the overview. The message also comes through
+  `controllerSurface.remoteInput` with the surface, so a client or a test can move it.
 - **Placement Mode and Edit Mode.** The editor has the message board, the control types (pp. 1029-1030), the surface
   display on its fixed grid and the properties of the selected control. In Placement Mode a click on a cell places the
   cursor, the arrow keys move it and Shift+arrows resize it; Add to Surface adds the chosen type there, where an X/Y
-  pad, an X/Y joystick and a push encoder are two controls, and MIDI Learn arms the next message to add one. Clicking a
-  control enters Edit Mode: the arrow keys move it, Shift+arrows resize it, and the properties change its place, its
-  message with channel, number, resolution and value mode, its range, Transmit to Hardware, its shape (lamps and blind
-  panels) and its key range (piano keys). MIDI Monitor learns the selected control's message. Remove from Surface
-  removes it. Escape or Go to MIDI Controller Surface closes the editor, and Undo and Redo on the info line step through
-  the edits.
-- **Removing a surface and managing scripts.** `controllerSurface.remove` removes a disconnected surface with its
-  saved settings; the script of a surface made by the editor goes too (Remove Controller Surface, pp. 1032, 1043).
+  pad, an X/Y joystick and a push encoder are two controls in one undo step, and MIDI Learn arms the next message to add
+  one. Clicking a control enters Edit Mode: the arrow keys move it, Shift+arrows resize it, and the properties change
+  its place, its message with channel (shown from 1 to 16), number, resolution and value mode, its range, Transmit to
+  Hardware, its shape (lamps and blind panels) and its key range (piano keys). A text field applies its value on Enter
+  or when it loses the focus, and only if it changed; the fields stay as they are while they are typed into, and one
+  edit is one undo step. Choosing a 14-bit message sets the range to its full width. The grid is a repeating background
+  in the theme, without an element per cell, and a click's cell comes from the mouse position, so a control at a place
+  of 1000 by 1000 costs no more elements than one at the start. MIDI Monitor learns the selected control's message.
+  Remove from Surface removes it. Escape or Go to MIDI Controller Surface closes the editor, and Undo and Redo on the
+  info line step through the edits.
+- **Removing a surface and managing scripts.** `controllerSurface.remove` removes a disconnected surface with its saved
+  settings; the script of a surface made by the editor goes too (Remove Controller Surface, pp. 1032, 1043).
   `controllerSurface.importScript` copies a `.lua` script into the controllers folder and announces
   `controllerSurface.reload`; `controllerSurface.exportScript` writes a script to a file;
   `controllerSurface.deleteScript` removes a script with its surfaces and their saved settings (pp. 1021, 1045-1046).
+  The scripts list follows a created or removed script at once, without running the scripts.
 
 ## Not yet
 
@@ -196,7 +205,8 @@ The engine refuses to change the controls of a surface that a script defined wit
 - The MIDI Remote script console with a script's log and the ports in use (p. 1047), and the programmer's guide, as
   well as Open Setup Information on a surface.
 - In the surface editor: dragging controls and resize handles, Create Label Field, choosing several controls at once,
-  and MIDI Learn in Placement Mode for the types that add two controls.
+  and MIDI Learn in Placement Mode for the types that add two controls. The surface display doesn't yet draw the key
+  range of piano keys, and the vendor is a text field rather than the pop-up menu with Add Vendor (p. 1025).
 - The Quick Control Focus group with its focus setup and lock (pp. 1017, 1039-1041), and banks of channels that a
   button moves on.
 - Mappings that are saved with the project (Project scope, p. 1038).
@@ -209,18 +219,23 @@ The engine refuses to change the controls of a surface that a script defined wit
 ## Tests
 
 `tests/controllersurfaces_tests.cpp` covers what `controllerSurface.define` checks and fills in, the user's settings
-across runs and changed scripts, the modes and ranges, every message and relative mode, pages, commands, failures and
-the focused track, the ports with their detection, input and feedback on dummy MIDI ports, scripts: several in the
-folder, a failing one, the sandbox and a reload, and the surface editor's commands: creating a surface and its script,
-adding, changing and removing controls, shape and key range, undo and redo, MIDI Learn and learning a new control,
-removing a surface with its settings and script, and importing, exporting and deleting scripts.
-`tests/studiosetup_tests.cpp` checks that the app runs a surface's UI command. `tests/midiremote_ui_tests.cpp` covers
-the MIDI Remote tab: the surface's controls and mappings in any unit, the info line's controller and page selection, the
-overview and its incoming indicator, the last touched and hovered controls and their value, the info line's sections and
-context menu, zoom and Fit, a mapping to an inserted plug-in's parameter that keeps its name while channel parameters
-change, a mapping that shows a channel's new instrument's parameter and asks for the parameter names again when a hosted
-instrument reports them, what the tab takes up after being hidden, the surface following the lower zone's splitter, the
-scripting tools, opening it in a separate window, the surface editor (placement and edit mode, arrow keys, properties,
-MIDI Learn, two-control types and undo), the Add MIDI Controller Surface dialog, and that they have no untranslated text
-in pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader drag with the MIDI Remote tab open reads the project
-at most once.
+  across runs and changed scripts, the modes and ranges, every message and relative mode, pages, commands, failures and
+  the focused track, the ports with their detection, input and feedback on dummy MIDI ports, scripts: several in the
+  folder, a failing one, the sandbox and a reload, and the surface editor's commands: creating a surface and its script,
+  adding one or several controls in one undo step, changing and removing controls, shape and key range, undo and redo,
+  MIDI Learn and learning a new control, a reload that keeps the history and learn of the same definition and keeps an
+  edit made while the scripts run, an edit whose script can't be saved changing nothing, a written script that runs
+  again with the same controls, messages, places and pages, removing a surface with its settings and script, and
+  importing, exporting and deleting scripts. `tests/studiosetup_tests.cpp` checks that the app runs a surface's UI
+  command. `tests/midiremote_ui_tests.cpp` covers the MIDI Remote tab: the surface's controls and mappings in any unit,
+  the info line's controller and page selection, the overview and its incoming indicator, the last touched and hovered
+  controls and their value, the info line's sections and context menu, zoom and Fit, a mapping to an inserted plug-in's
+  parameter that keeps its name while channel parameters change, a mapping that shows a channel's new instrument's
+  parameter and asks for the parameter names again when a hosted instrument reports them, what the tab takes up after
+  being hidden, the surface following the lower zone's splitter, the scripting tools, opening it in a separate window,
+  the surface editor (placement and edit mode, arrow keys that keep their places until the list answers, properties
+  typed one character at a time and one undo step, shape, 14-bit range and channel from 1, MIDI Learn and its
+  cancelling, two-control types in one undo step, a grid without cell elements at 1000 by 1000, and undo), the Add MIDI
+  Controller Surface dialog with its import errors and closing on success, and that they have no untranslated text in
+  pseudo mode. `tests/mixerwindow_tests.cpp` checks that a fader drag with the MIDI Remote tab open reads the project at
+  most once.

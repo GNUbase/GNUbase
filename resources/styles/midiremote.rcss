@@ -208,7 +208,7 @@
 
 /* The MIDI Controller Surface Editor (#193, reference manual pp. 1026-1032): the message board, the control types
    and actions above the grid of the surface display and the properties of the selected control beside it. The
-   controls, cells and the placement cursor take the colors of the surface's controls from the themes. */
+   controls, the grid and the placement cursor take their colors from the themes. */
 .midi-controller-editor
 {
 	display: flex;
@@ -294,14 +294,6 @@
 .midi-controller-editor-grid
 {
 	position: relative;
-}
-
-.midi-controller-editor-cell
-{
-	position: absolute;
-	box-sizing: border-box;
-	padding: 0;
-	border-width: 1dp;
 }
 
 .midi-controller-editor-control

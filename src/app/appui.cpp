@@ -6342,11 +6342,6 @@ namespace gnubase::app
 
 	void AppUi::showMidiRemoteEditor(const std::string& surface)
 	{
-		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
-		{
-			panel->editSurface(surface);
-			return;
-		}
 		m_docking.open("midiRemote");
 		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock())
 		{
@@ -6364,25 +6359,38 @@ namespace gnubase::app
 
 	void AppUi::importMidiRemoteScript()
 	{
+		const auto showError = [this](const std::string& error)
+		{
+			if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+				if (Rml::Element* message = document->GetElementById("add-surface-error"))
+					message->SetInnerRML(Rml::StringUtilities::EncodeRml(error));
+		};
 		ui::FileDialog dialog;
 		dialog.title = m_strings.text("addMidiSurface.importScript");
 		dialog.filters = {{"Controller scripts", "lua"}, {"All files", "*"}};
 		dialog.parent = callingWindow().id();
 		m_shell.showFileDialog(dialog,
-			[this](const ui::FileDialogResult& result)
+			[this, showError](const ui::FileDialogResult& result)
 			{
 				if (!result.error.empty())
 				{
 					logging::warning("The file dialog failed: {}", result.error);
+					showError(result.error);
 					return;
 				}
 				if (result.files.empty())
 					return;
 				m_binding.send("controllerSurface.importScript", {{"path", result.files.front().u8string()}},
-					[](const engine::Result& read)
+					[this, showError](const engine::Result& read)
 					{
 						if (!read.ok())
+						{
 							logging::warning("A controller script can't be imported: {}", read.error);
+							showError(read.error);
+							return;
+						}
+						if (auto* document = dynamic_cast<Rml::ElementDocument*>(m_addMidiSurface.get()))
+							document->Close();
 					});
 			});
 	}
