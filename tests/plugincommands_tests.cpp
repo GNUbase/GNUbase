@@ -3,6 +3,7 @@
 // plugin.get, the parameters of the plugins in them, and how they are saved.
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/serialize.h"
+#include "engine/dsp/delay.h"
 #include "engine/dsp/dynamics.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
@@ -1342,28 +1343,28 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 	const gnubase::test::TempDir dir;
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 
-	// A track that plays a constant sample level for the whole export.
-	const auto addConstant = [&](const char* name, float level)
+	// A track that plays a constant sample level for the whole export, 100 ms unless frames says otherwise.
+	const auto addConstant = [&](const char* name, float level, uint32_t length = 4800)
 	{
 		const TestTrack track = addTrack(client, "audio");
 		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
 		gnubase::test::Audio audio;
-		audio.samples.assign(4800, level);
+		audio.samples.assign(length, level);
 		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
 		gnubase::test::writeWav(file, audio);
 		const ObjectId media =
 			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
 		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
 		run(client, "audioEvent.add",
-			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", length}});
 		return track;
 	};
 
 	// The peak of the export's last 10 ms, once the effect has settled.
-	const auto exportedPeak = [&](const char* name)
+	const auto exportedPeak = [&](const char* name, uint32_t end = 2400)
 	{
 		const Json started = run(client, "mixdown.export",
-			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", 2400},
+			{{"folder", dir.path().u8string()}, {"name", name}, {"start", 0}, {"end", end},
 				{"sampleFormat", "float32"}});
 		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 		INFO(job.dump());
@@ -1459,6 +1460,38 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 
 		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
 		CHECK(exportedPeak("gate-off") < 1e-4);
+	}
+
+	SECTION("the delay's echoes are ducked by its side-chain signal")
+	{
+		// Reference manual pp. 558-559: a delay that plays only in the gaps of another track. Its echoes take 100 ms,
+		// so their first repeat arrives once the duck is all the way down, and the source outlasts them.
+		const TestTrack source = addConstant("delay-source", 0.5f, 9600); // -6 dB, above the -40 dB threshold
+		const TestTrack destination = addConstant("delay-destination", 0.1f);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+		const ObjectId slot = insert(client, destination.channel, "builtin:delay");
+		gnubase::test::waitForPlugin(client, slot);
+		setParameter(destination.channel, slot, dsp::Delay::Time, 100.0);
+		setParameter(destination.channel, slot, dsp::Delay::Sync, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Feedback, 0.0);
+		setParameter(destination.channel, slot, dsp::Delay::Mix, 100.0);
+		setParameter(destination.channel, slot, dsp::Delay::PingPong, 0.0);
+
+		// Without a side-chain the echoes play the sample's level.
+		const float plain = exportedPeak("delay-plain", 9600);
+		CHECK(plain > 0.099);
+		CHECK(plain < 0.101);
+
+		run(client, "plugin.set",
+			{{"slot", slot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		CHECK(exportedPeak("delay-ducked", 9600) < 1e-4);
+
+		// Switching the side-chain off brings the echoes back.
+		run(client, "plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		const float restored = exportedPeak("delay-restored", 9600);
+		CHECK(restored > 0.099);
+		CHECK(restored < 0.101);
 	}
 }
 

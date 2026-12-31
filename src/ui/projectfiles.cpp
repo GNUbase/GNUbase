@@ -59,10 +59,11 @@ namespace gnubase::ui
 					focus->Blur();
 		}
 
-		const std::vector<FileFilter>& projectFilters()
+		// The project files that the OS's dialogs show, the first one selected.
+		std::vector<FileFilter> projectFilters(const StringTable& strings)
 		{
-			static const std::vector<FileFilter> filters{{"DAWproject", "dawproject"}, {"All files", "*"}};
-			return filters;
+			return {{strings.text("fileDialog.projectFileFilter"), "dawproject"},
+				{strings.text("fileDialog.allFiles"), "*"}};
 		}
 
 		// A file chosen to save a project as, with the DAWproject extension unless it has it already, in any case:
@@ -781,7 +782,7 @@ namespace gnubase::ui
 			{
 				FileDialog dialog;
 				dialog.kind = FileDialogKind::Folder;
-				dialog.title = "Back up Project";
+				dialog.title = m_strings.text("fileDialog.backUpProject");
 				dialog.parent = window.id();
 				m_shell.showFileDialog(dialog,
 					[this, id = window.id()](const FileDialogResult& chosen)
@@ -1644,7 +1645,7 @@ namespace gnubase::ui
 		// Asks for the project folder (reference manual p. 120); Cancel goes back to the start screen.
 		FileDialog dialog;
 		dialog.kind = FileDialogKind::Folder;
-		dialog.title = "Select Project Folder";
+		dialog.title = m_strings.text("fileDialog.selectProjectFolder");
 		dialog.parent = window.id();
 		dialog.location = std::filesystem::u8path(m_hub.value("hub.defaultLocation", std::string()));
 		m_shell.showFileDialog(dialog,
@@ -2647,8 +2648,8 @@ namespace gnubase::ui
 	void ProjectFiles::open(Window& window)
 	{
 		FileDialog dialog;
-		dialog.title = "Open Project";
-		dialog.filters = projectFilters();
+		dialog.title = m_strings.text("fileDialog.openProject");
+		dialog.filters = projectFilters(m_strings);
 		dialog.parent = window.id();
 		if (!m_file.empty())
 			dialog.location = std::filesystem::u8path(m_file).parent_path();
@@ -2871,8 +2872,8 @@ namespace gnubase::ui
 		endTyping(m_shell);
 		FileDialog dialog;
 		dialog.kind = FileDialogKind::Save;
-		dialog.title = "Save Project As";
-		dialog.filters = projectFilters();
+		dialog.title = m_strings.text("fileDialog.saveProjectAs");
+		dialog.filters = projectFilters(m_strings);
 		dialog.parent = window.id();
 		// A project opened from an auto save proposes the project file it was made of, which the OS's dialog asks
 		// before it replaces.
