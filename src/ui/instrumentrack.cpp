@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/instrumentrack.h"
 
+#include "engine/audio/externalinstruments.h"
 #include "platform/text.h"
 #include "ui/collectionmenu.h"
 #include "ui/instrumentchoices.h"
@@ -98,7 +99,7 @@ namespace gnubase::ui
 		  m_addRack(std::move(addRack)), m_editInstrument(std::move(editInstrument)),
 		  m_selectTrack(std::move(selectTrack)), m_freezeInstrument(std::move(freezeInstrument)),
 		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack")),
-		  m_problems(binding, strings, [this] { show(); })
+		  m_problems(binding, strings, [this] { show(); }), m_choices(binding, [this] { fillSelector(); })
 	{
 		const auto text = [this](const char* id) { return localizedText(m_strings, id); };
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
@@ -276,6 +277,10 @@ namespace gnubase::ui
 
 	std::string InstrumentRack::displayName(const std::string& id) const
 	{
+		// An external instrument is neither a processor that processor.list lists nor a plugin of plugins.get: its
+		// name is the part of its id after the prefix, also while it isn't set up any more (#1867).
+		if (const std::optional<std::string> external = engine::externalInstrumentName(id))
+			return *external;
 		if (const auto found = m_names.find(id); found != m_names.end())
 			return found->second;
 		if (m_plugins.is_object())
@@ -325,7 +330,7 @@ namespace gnubase::ui
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			localizedText(m_strings, "inserts.search") + R"("/><menuitem class="instrument-none">)" +
 			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem>";
-		std::string offered; // the active collection's instruments
+		std::string offered; // the active collection's instruments and the external ones
 		const Json* collection = activeCollection(m_plugins, "instrument");
 		const bool isDefault = collection != nullptr && collection->at("default") == true;
 		if (collection != nullptr && isDefault && !m_sort.empty())
@@ -353,6 +358,15 @@ namespace gnubase::ui
 		{
 			offered = collectionRml(*collection, "instrument", item);
 		}
+		// The hardware instruments this computer has set up follow the collection's, tagged External (reference manual
+		// p. 49); the search matches their name.
+		for (const OfferedInstrument& external : m_choices.externals())
+			offered += R"(<menuitem class="instrument-choice" instrument=")" +
+				Rml::StringUtilities::EncodeRml(external.id) + R"(" match=")" +
+				Rml::StringUtilities::EncodeRml(text::asciiLower(external.name)) + R"(")" +
+				(external.id == loaded ? " checked" : "") + R"( data-i18n-user="">)" +
+				Rml::StringUtilities::EncodeRml(external.name) + widgets::tagRml(m_strings.text("plugin.external")) +
+				"</menuitem>";
 		if (!offered.empty())
 			rml += "<menuseparator/>" + offered;
 		rml += R"(<menuseparator/><menuitem submenu="collections"><span>)" +

@@ -61,8 +61,10 @@ namespace gnubase::engine
 		// the limiter's look-ahead counts in the channel's latency (see latency), so the limiter runs only while it
 		// is set, bypassed while it is off: it never delays a channel by more than the latency the graph reports.
 		void processPre(const graph::EventBuffer& events, float* const* audio, int channels, uint32_t frames) noexcept;
+		// With meters, a prefetch thread's block that runs ahead: its gain reduction goes there for the live side to
+		// publish when the block plays (#3209).
 		void processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
-			uint32_t frames) noexcept;
+			uint32_t frames, MeterPublication* meters = nullptr) noexcept;
 
 		// How much the modules reduce the level now: processPost measures it.
 		ReductionMeter& reductions() { return m_reductions; }

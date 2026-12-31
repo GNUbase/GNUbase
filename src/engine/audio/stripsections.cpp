@@ -372,8 +372,8 @@ namespace gnubase::engine
 			});
 	}
 
-	void StripSections::processPost(
-		const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels, uint32_t frames) noexcept
+	void StripSections::processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
+		uint32_t frames, MeterPublication* meters) noexcept
 	{
 		const uint32_t measureFrom = m_reductions.leaveOut(frames);
 		std::array<float, StripModuleCount> reductions{}; // the strongest in the block from there on, in dB
@@ -418,6 +418,6 @@ namespace gnubase::engine
 		for (size_t i = 0; i < on.size(); ++i)
 			if (!on[i])
 				reductions[i] = -1.0f;
-		m_reductions.process(reductions, frames - measureFrom, m_sampleRate);
+		m_reductions.process(reductions, frames - measureFrom, m_sampleRate, meters);
 	}
 }
