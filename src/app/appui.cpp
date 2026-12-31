@@ -124,6 +124,32 @@ namespace gnubase::app
 			std::function<void()> m_reload;
 		};
 
+		// Listens to the menus a plugin editor's header opens (g_menuOpenEvent, #69): the header's window grows for the
+		// room a menu needs, as a floating strip's window does (#2443).
+		class HeaderMenu final : public Rml::EventListener
+		{
+		public:
+			explicit HeaderMenu(std::function<void(Rml::ElementDocument&, float)> opened) : m_opened(std::move(opened))
+			{
+			}
+			HeaderMenu(const HeaderMenu&) = delete;
+			HeaderMenu& operator=(const HeaderMenu&) = delete;
+			HeaderMenu(HeaderMenu&&) = delete;
+			HeaderMenu& operator=(HeaderMenu&&) = delete;
+			~HeaderMenu() override = default;
+
+			void ProcessEvent(Rml::Event& event) override
+			{
+				const Rml::Element* target = event.GetTargetElement();
+				Rml::ElementDocument* document = target != nullptr ? target->GetOwnerDocument() : nullptr;
+				if (document != nullptr && event.GetType() == ui::g_menuOpenEvent)
+					m_opened(*document, event.GetParameter("bottom", 0.0F));
+			}
+
+		private:
+			std::function<void(Rml::ElementDocument&, float)> m_opened;
+		};
+
 		// The frame window's outer rectangle of an editor event (plugin.editorOpened or plugin.editorFrame), if it has
 		// one.
 		std::optional<ui::Rect> editorFrameOf(const engine::Json& data)
@@ -1151,6 +1177,7 @@ namespace gnubase::app
 			spec.borderless = true;
 			spec.utility = true;
 			spec.focusable = false;
+			spec.frameLayer = true;
 			spec.hidden = m_hidden;
 			const ui::Window& window = m_shell.open(spec);
 			Rml::ElementDocument* document =
@@ -1162,13 +1189,86 @@ namespace gnubase::app
 			}
 			document->SetAttribute("slot", std::to_string(slot));
 			document->SetAttribute("window", std::to_string(window.id()));
+			document->AddEventListener(m_menuOpenEvent, m_headerMenus.get());
 			document->Show();
 			header.window = window.id();
 			return;
 		}
+		// A menu that grew the window keeps it grown while it is open, and the frame may move meanwhile: the window
+		// follows it, with the room the menu asked for.
+		ui::Rect shown{bounds};
+		const ui::Window* window = m_shell.find(header.window);
+		if (header.normal && window != nullptr)
+		{
+			header.normal = bounds;
+			shown = pluginEditorHeaderMenuBounds(bounds, header.bottom, window->context().GetDimensions().y);
+		}
 		const ui::Rect current = m_shell.bounds(header.window);
-		if (!(current == bounds))
-			m_shell.setBounds(header.window, bounds, false);
+		if (!(current == shown))
+			m_shell.setBounds(header.window, shown, false);
+	}
+
+	// The bounds a header's window needs for a menu whose bottom is bottom dp high, from the header's bounds without
+	// it: it grows down, as far as its monitor's usable area goes, and up for the rest. The menu opens where it would
+	// have: the window's pixels keep their place in it.
+	ui::Rect AppUi::pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const
+	{
+		if (pixels <= 0 || normal.height <= 0 || bottom <= static_cast<float>(pixels))
+			return normal;
+		ui::Rect grown = normal;
+		grown.height =
+			static_cast<int>(std::ceil(bottom * static_cast<float>(normal.height) / static_cast<float>(pixels)));
+		const std::vector<ui::Display> displays = m_shell.displays();
+		if (const ui::Display* display = ui::displayOf(normal, displays))
+		{
+			const ui::Rect& usable = display->usable;
+			grown.height = std::min(grown.height, usable.height);
+			grown.y = std::max(usable.y, std::min(normal.y, usable.y + usable.height - grown.height));
+		}
+		return grown;
+	}
+
+	// A menu that opens in a header's window, 32 dp high, gets the room it needs (#69), as a menu in a floating strip's
+	// window does (#2443): the window grows, and gets its bounds back once no menu is open in it (the step's
+	// afterUpdate, which also takes the bounds back from a header the user has closed meanwhile).
+	void AppUi::growPluginEditorHeader(Rml::ElementDocument& document, float bottom)
+	{
+		const auto id = document.GetAttribute<uint64_t>("window", 0);
+		const ui::Window* window = m_shell.find(static_cast<ui::WindowId>(id));
+		if (window == nullptr)
+			return;
+		const auto found = std::find_if(m_pluginEditorHeaders.begin(), m_pluginEditorHeaders.end(),
+			[id](const std::pair<const uint64_t, PluginEditorHeader>& entry) { return entry.second.window == id; });
+		if (found == m_pluginEditorHeaders.end())
+			return;
+		PluginEditorHeader& header = found->second;
+		const ui::Rect bounds = m_shell.bounds(header.window);
+		const ui::Rect grown = pluginEditorHeaderMenuBounds(bounds, bottom, window->context().GetDimensions().y);
+		if (grown == bounds)
+			return;
+		header.bottom = bottom;
+		header.normal = bounds;
+		m_shell.setBounds(header.window, grown, false);
+	}
+
+	// The header never has the keyboard focus, so a click into the editor or another window reaches no element of it,
+	// where it would close an open menu as a click outside the menu does (#69): the input of another window closes the
+	// menus a header has open, as if it had landed outside them.
+	void AppUi::closePluginEditorHeaderMenus(const ui::Window& window)
+	{
+		for (const auto& [slot, header] : m_pluginEditorHeaders)
+		{
+			const ui::Window* shown =
+				header.window != 0 && header.window != window.id() ? m_shell.find(header.window) : nullptr;
+			if (shown == nullptr || shown->context().GetNumDocuments() == 0)
+				continue;
+			Rml::ElementDocument* document = shown->context().GetDocument(0);
+			Rml::ElementList open;
+			document->QuerySelectorAll(open, "menu.open");
+			if (open.empty())
+				continue;
+			document->DispatchEvent(Rml::EventId::Mousedown, Rml::Dictionary());
+		}
 	}
 
 	void AppUi::editorKey(const engine::Json& data)
@@ -1354,6 +1454,8 @@ namespace gnubase::app
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
+		m_headerMenus = std::make_unique<HeaderMenu>(
+			[this](Rml::ElementDocument& document, float bottom) { growPluginEditorHeader(document, bottom); });
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();
 		setupShellHooks();
@@ -3100,6 +3202,29 @@ namespace gnubase::app
 				m_contextHelp.watch(window);
 				return false;
 			});
+		// A header's window gets its bounds back once no menu is open in it, which had it grow (#69, as a floating
+		// strip's, #2443).
+		m_shell.afterUpdate(
+			[this](ui::Window& window)
+			{
+				bool changed = false;
+				for (auto& [slot, header] : m_pluginEditorHeaders)
+				{
+					if (!header.normal || header.window != window.id())
+						continue;
+					Rml::Context& context = window.context();
+					Rml::ElementDocument* document = context.GetNumDocuments() > 0 ? context.GetDocument(0) : nullptr;
+					if (document != nullptr && document->QuerySelector("menu.open") != nullptr)
+						continue;
+					m_shell.setBounds(header.window, *header.normal, false);
+					header.normal.reset();
+					changed = true;
+				}
+				return changed;
+			});
+		// A header never has the keyboard focus, so a click into the editor or another window reaches none of it: it
+		// closes the menus the headers have open, as a click outside them would (#69).
+		m_shell.onInput([this](ui::Window& window) { closePluginEditorHeaderMenus(window); });
 		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
 		// expression lines follow the width the update of their own window gave them (#1671), not the box another
 		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as

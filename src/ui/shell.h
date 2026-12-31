@@ -35,6 +35,9 @@ namespace gnubase::ui
 	public:
 		WindowId id() const { return m_id; }
 		bool main() const { return m_main; }
+		// A tool window of GNUbase's own, such as the plugin editor's header, which Window > Windows leaves out
+		// (WindowSpec::utility).
+		bool utility() const { return m_utility; }
 		// What its title bar and the task bar show (Shell::setTitles).
 		const std::string& title() const { return m_title; }
 		Rml::Context& context() const { return *m_context; }
@@ -64,6 +67,7 @@ namespace gnubase::ui
 
 		WindowId m_id = 0;
 		bool m_main = false;
+		bool m_utility = false;
 		std::string m_ownTitle; // what it was opened with
 		std::string m_title;    // what it shows (Shell::setTitles)
 		std::string m_contextName;
@@ -260,6 +264,12 @@ namespace gnubase::ui
 		// (ui/keycommands.h). Elements that use a key stop its propagation.
 		void onUnusedKey(std::function<void(Window&, const KeyPress&)> handler) { m_unusedKey = std::move(handler); }
 
+		// Runs handler with the window that input reaches: the window system's clicks, keys and wheel, and the input
+		// ui::Automation hands to a window, which input tells. For what a click into another window closes elsewhere,
+		// such as an open menu of a window that never has the keyboard focus (#69).
+		void onInput(std::function<void(Window&)> handler) { m_input = std::move(handler); }
+		void input(Window& window);
+
 		// Hands a key that no element of the window used to that handler. The shell calls it for the window system's
 		// input, and ui::Automation for the keys it presses.
 		void unusedKey(Window& window, const KeyPress& keys);
@@ -376,6 +386,7 @@ namespace gnubase::ui
 		std::vector<std::function<void(const std::map<WindowId, Moved>&)>> m_displaysChanged;
 		Clock::time_point m_nextFrame = Clock::time_point::max(); // when a step task that follows values runs again
 		std::function<void(Window&, const KeyPress&)> m_unusedKey;
+		std::function<void(Window&)> m_input;
 		std::function<void(Window&, const KeyPress&)> m_keyReleased;
 		std::function<void()> m_inputHandled;
 		std::function<void(Window&)> m_closeRequest;

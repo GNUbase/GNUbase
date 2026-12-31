@@ -18,6 +18,8 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+
+#include <SDL3/SDL.h>
 #endif
 
 #include <catch2/catch_approx.hpp>
@@ -1095,6 +1097,46 @@ namespace
 			return found[0].at("children")[0].value("text", std::string());
 		return found[0].value("text", std::string());
 	}
+
+#ifdef _WIN32
+	HWND hwndOf(ui::WindowId window)
+	{
+		return static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(ui::SdlWindowSystem::sdlWindow(window)),
+			SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+	}
+
+	// Whether the window is in front of the other one, as Windows has the top-level windows.
+	bool inFrontOf(HWND window, HWND other)
+	{
+		std::vector<HWND> all;
+		EnumWindows(
+			[](HWND each, LPARAM list) -> BOOL
+			{
+				reinterpret_cast<std::vector<HWND>*>(list)->push_back(each);
+				return TRUE;
+			},
+			reinterpret_cast<LPARAM>(&all));
+		return std::find(all.begin(), all.end(), window) < std::find(all.begin(), all.end(), other);
+	}
+
+	bool topmostWindow(HWND window)
+	{
+		return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+	}
+
+	// Windows' events for a new active window and for a window of this process being minimized or restored, without
+	// doing it: this process is the engine's, so its windows are GNUbase's.
+	void notifyForeground(HWND window)
+	{
+		NotifyWinEvent(EVENT_SYSTEM_FOREGROUND, window, OBJID_WINDOW, CHILDID_SELF);
+	}
+
+	void notifyMinimize(HWND window, bool minimized)
+	{
+		NotifyWinEvent(
+			minimized ? EVENT_SYSTEM_MINIMIZESTART : EVENT_SYSTEM_MINIMIZEEND, window, OBJID_WINDOW, CHILDID_SELF);
+	}
+#endif
 }
 #endif
 
@@ -2722,6 +2764,22 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 			const ui::Rect moved = app.shell().bounds(header);
 			return moved.x == frame.at("x").get<int>() + 50 && moved.y + moved.height == frame.at("y").get<int>() + 40;
 		}));
+
+	// It stays with its frame, in the layer the plugin hosts keep their windows in (#69): topmost while GNUbase is the
+	// active application, so that the project window doesn't come in front of it, and put away while GNUbase is
+	// minimized, as the host puts its frames away.
+	const HWND headerWindow = hwndOf(header);
+	const HWND projectWindow = hwndOf(app.main().id());
+	REQUIRE(headerWindow != nullptr);
+	REQUIRE(projectWindow != nullptr);
+	notifyForeground(projectWindow);
+	REQUIRE(app.waitUntil([&] { return app.shell().windowSystem().frameLayer(header).topmost; }));
+	CHECK(topmostWindow(headerWindow));
+	CHECK(inFrontOf(headerWindow, projectWindow));
+	notifyMinimize(projectWindow, true);
+	REQUIRE(app.waitUntil([&] { return app.shell().windowSystem().frameLayer(header).putAway; }));
+	notifyMinimize(projectWindow, false);
+	REQUIRE(app.waitUntil([&] { return !app.shell().windowSystem().frameLayer(header).putAway; }));
 #endif
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
 	app.shell().step(std::chrono::milliseconds(0));
@@ -2744,15 +2802,18 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	click(app, header, "#plugin-header-active");
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel)[0].at("active") == true; }));
 
-	// A/B settings switch and show which bank is active.
+	// A/B settings switch and show which bank is active, and so does the apply button: it copies the active bank into
+	// the other one, B into A while B is active and A into B otherwise.
 	click(app, header, "#plugin-header-ab");
 	REQUIRE(app.waitUntil(
 		[&] { return slotsOf(app, guitar.channel)[0].at("settingsB") == true; }, std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab-apply") == "B\u2192A"; }));
 	click(app, header, "#plugin-header-ab");
 	REQUIRE(app.waitUntil(
 		[&] { return slotsOf(app, guitar.channel)[0].value("settingsB", false) == false; }, std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return headerText(app, header, "#plugin-header-ab-apply") == "A\u2192B"; }));
 
 	// Previous and next program load the factory presets, and the field names the current one.
 	click(app, header, "#plugin-header-step-next");
@@ -2811,10 +2872,28 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 		}));
 
 	// The Functions menu's Allow Window to be Resized keeps the setting per plugin and shows it checked.
+	const ui::Rect still = app.shell().bounds(header); // where the header is now, above the frame it followed
 	click(app, header, "#plugin-header-functions");
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	const std::string allowItem = "#plugin-header-functions-menu #plugin-header-allow-resize";
 	CHECK(!has(element(app, header, allowItem), "checked"));
+	// A menu needs more room than the header's 32 dp: its window grows to the menu's height, so that every item shows,
+	// and gets its bounds back once the menu closes (#69, as a floating strip's window does, #2443).
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header).height > 32; }));
+	const ui::Rect grown = app.shell().bounds(header);
+	CHECK(grown.y == still.y); // it grows down, over the editor
+	CHECK(grown.x == still.x);
+	CHECK(grown.width == still.width);
+	for (const char* item : {".plugin-header-open-presets", ".plugin-header-copy-settings",
+			 ".plugin-header-paste-settings", ".plugin-header-switch-settings", ".plugin-header-apply-settings",
+			 "#plugin-header-allow-resize", "#plugin-header-generic-editor"})
+	{
+		INFO(item);
+		const std::string found = std::string("#plugin-header-functions-menu ") + item;
+		CHECK(element(app, header, found).at("visible").get<bool>());
+	}
+	// Nothing of the menu is out of the window, which would make it scroll.
+	CHECK(!has(element(app, header, "#plugin-header-functions-menu"), "scrolls"));
 	click(app, header, allowItem);
 	REQUIRE(app.waitUntil(
 		[&]
@@ -2826,6 +2905,21 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, header, allowItem), "checked"); }));
 	app.ui().key(header, "Escape");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").empty(); }));
+	// No menu is open any more: the window has the header's 32 dp again.
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == still; }));
+
+	// The header never has the keyboard focus, so a click into the editor or another window would leave its menu open:
+	// it closes it, as a click outside the menu in it does (#69).
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
+	click(app, std::nullopt, "#primary-time");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").empty(); }));
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(header) == still; }));
+	// Its window is no window of GNUbase's to activate, minimize or close: Window > Windows leaves it out.
+	const Json listed = app.ui().windows().at("windows");
+	CHECK(std::none_of(listed.begin(), listed.end(),
+		[header](const Json& window) { return window.at("id").get<ui::WindowId>() == header; }));
 
 	// Window > Hide Plug-in Windows hides the header with the editor and shows it again.
 	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
@@ -2922,6 +3016,39 @@ TEST_CASE("the plugin editor's header is the instrument header for a hosted inst
 			return false;
 		}));
 	app.call("plugin.closeEditor", {{"slot", channel}});
+	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
+}
+
+TEST_CASE("the plugin editor's header has no panel to switch to for a bus without a track", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+	app.appUi().showProject();
+	addTrack(app, "audio", "Vox");
+	const uint64_t main = busId(app, "output");
+	const uint64_t slotId = insertEffect(app, main, "test:gain");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !app.call("plugin.presets", {{"slot", slotId}}).at("pending").get<bool>(); },
+		std::chrono::seconds(30)));
+	waitEditorOpen(app, slotId);
+	REQUIRE(app.waitUntil([&] { return pluginEditorHeader(app).has_value(); }, std::chrono::seconds(30)));
+	const ui::WindowId header = requirePluginEditorHeader(app);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, header, "#plugin-header-functions").size() == 1; }, std::chrono::seconds(30)));
+	// Switch to Generic Editor opens the rack's control panel on the slot's track, or the instrument panel: a bus has
+	// no track, so there is no panel to open, and the item says so instead of doing nothing.
+	click(app, header, "#plugin-header-functions");
+	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-functions-menu.open").size() == 1; }));
+	CHECK(element(app, header, "#plugin-header-generic-editor").at("attributes").contains("disabled"));
+	app.call("plugin.closeEditor", {{"slot", slotId}});
 	REQUIRE(app.waitUntil([&] { return !pluginEditorHeader(app).has_value(); }));
 }
 

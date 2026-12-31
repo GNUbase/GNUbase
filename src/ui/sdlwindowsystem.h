@@ -59,6 +59,7 @@ namespace gnubase::ui
 		bool maximized(WindowId window) const override;
 		void setMaximized(WindowId window, bool maximized) override;
 		bool covered(WindowId window, const Rect& area) const override;
+		FrameLayerState frameLayer(WindowId window) const override;
 		Size pixelSize(WindowId window) const override;
 		float scale(WindowId window) const override;
 		void setInputTarget(WindowId window, Rml::Context* context) override;
@@ -109,6 +110,28 @@ namespace gnubase::ui
 		};
 
 		std::optional<WindowEvent> translate(SDL_Event& event);
+
+		// A window of the layer of the plugin editors' frames, which follows the active application and GNUbase being
+		// minimized (#69), and what the layer did with it.
+		struct LayerWindow
+		{
+			bool topmost = false;
+			bool putAway = false;   // put away because every window GNUbase shows is minimized
+			bool hidItself = false; // and it was showing then, so it shows again once one is restored
+		};
+		// Puts a window into the layer, and installs what Windows tells it, once.
+		void addLayerWindow(WindowId window);
+		// What the active application and GNUbase's minimized state make of the layer windows, as the plugin host
+		// processes keep their frames (pluginhost/editorframes.cpp). Runs when Windows tells of a change.
+		void followLayerWindows();
+		// Whether every window of GNUbase's is minimized, the layer's left out and the one an event named as it said.
+		bool windowsMinimized() const;
+		std::map<WindowId, LayerWindow> m_layerWindows;
+		uint32_t m_layerEvent = 0; // the SDL event type that Windows' notifications push
+#ifdef _WIN32
+		void* m_foregroundHook = nullptr; // the WinEvent hooks while a layer window is open
+		void* m_minimizeHook = nullptr;
+#endif
 
 		struct DestroyCursor
 		{

@@ -54,6 +54,7 @@
 #include "ui/transposetrack.h"
 #include "ui/uisettings.h"
 #include "ui/videoplayer.h"
+#include "ui/widgets.h"
 #include "ui/workspacesmenu.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -446,16 +447,26 @@ namespace gnubase::app
 		void editorJobEnded(const engine::Json& job);
 		// The header of a plugin editor in a frame window of its host process (plugin-editor-header.rml, #69,
 		// docs/features/plugin-editor-windows.md): it opens with the editor, follows its frame, hides with the editor
-		// and closes with it.
+		// and closes with it. Its window grows for a menu that opens in it, and gets its bounds back afterwards.
 		struct PluginEditorHeader
 		{
 			bool floating = false;
 			bool shown = true;
-			std::optional<ui::Rect> frame; // the frame window's outer rectangle
-			ui::WindowId window = 0;       // its window, while open and shown
+			std::optional<ui::Rect> frame;  // the frame window's outer rectangle
+			std::optional<ui::Rect> normal; // its bounds without the menu that grew its window, while that is open
+			float bottom = 0.0F;            // how far the menu that grew it reaches, in the window's dp
+			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
+		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
+		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
+		// A menu opened in a header's window, which needs the window bottom pixels tall, as a floating strip's does
+		// (#2443): the window grows for it, and gets its bounds back once no menu is open in it.
+		void growPluginEditorHeader(Rml::ElementDocument& document, float bottom);
+		// Closes the menus a header's window has open, as a click outside them would: the header never has the keyboard
+		// focus, so a click into the editor or another window doesn't reach its document (#69).
+		void closePluginEditorHeaderMenus(const ui::Window& window);
 		// Opens a hosted plugin's own editor, or its generic control panel if it has none or can't open it: the
 		// instrument's of the channel slot, or with effectOf, a track, the insert effect's.
 		void openEditor(uint64_t slot, uint64_t effectOf);
@@ -835,6 +846,10 @@ namespace gnubase::app
 		scripting::Runtime m_lua;
 		ui::RmlUi m_rmlui;
 		ui::Themes m_themes;
+		// The headers' menus that open (g_menuOpenEvent), made once: they ask their window for the room. Before the
+		// shell, whose windows' documents hold it and detach their events as they go.
+		std::unique_ptr<Rml::EventListener> m_headerMenus;
+		Rml::String m_menuOpenEvent = ui::g_menuOpenEvent; // made once, so that removing the listener allocates nothing
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;

@@ -31,6 +31,7 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <tlhelp32.h>
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #endif
@@ -65,6 +66,93 @@ namespace gnubase::ui
 			return static_cast<HWND>(
 				SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 		}
+
+		// ---- The layer of the plugin editors' frames (WindowSpec::frameLayer, #69) ----
+		//
+		// A header over a frame is no window of GNUbase's to place: it has no owner that takes it along and nothing
+		// raises it, so it follows what the plugin hosts do with their frames (pluginhost/editorframes.cpp). Windows
+		// tells of the application that becomes the active one and of GNUbase's windows being minimized with
+		// notifications, which arrive on the UI thread while SDL waits for events: they only push the event that
+		// followLayerWindows takes the layer's state with.
+		HWND g_foreground = nullptr;         // the active window, of any process, as the notification last heard
+		HWND g_minimizedWindow = nullptr;    // the window the last minimize notification named,
+		bool g_minimizedWindowState = false; // and whether it was minimized or restored
+		bool g_minimizedHeard = false;
+		uint32_t g_layerEvent = 0; // the SDL event type the notifications push
+
+		void pushLayerEvent()
+		{
+			if (g_layerEvent == 0)
+				return;
+			SDL_Event event{};
+			event.type = g_layerEvent;
+			if (!SDL_PushEvent(&event))
+				logging::debug("Cannot hand a window's change to the UI: {}", SDL_GetError());
+		}
+
+		void CALLBACK foregroundChanged(HWINEVENTHOOK /*hook*/, DWORD /*event*/, HWND window, LONG /*object*/,
+			LONG /*child*/, DWORD /*thread*/, DWORD /*time*/)
+		{
+			if (window == nullptr)
+				return;
+			g_foreground = window;
+			pushLayerEvent();
+		}
+
+		void CALLBACK minimizeChanged(HWINEVENTHOOK /*hook*/, DWORD event, HWND window, LONG object, LONG /*child*/,
+			DWORD /*thread*/, DWORD /*time*/)
+		{
+			if (window == nullptr || object != OBJID_WINDOW)
+				return;
+			g_minimizedWindow = window;
+			g_minimizedWindowState = event == EVENT_SYSTEM_MINIMIZESTART;
+			g_minimizedHeard = true;
+			pushLayerEvent();
+		}
+
+		// Whether the process is this one or one it started, which the plugin host processes are: their frames are
+		// GNUbase's, as far as the header over one of them goes.
+		bool startedHere(DWORD process)
+		{
+			if (process == GetCurrentProcessId())
+				return true;
+			const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+			if (snapshot == INVALID_HANDLE_VALUE)
+				return false;
+			PROCESSENTRY32W entry{};
+			entry.dwSize = sizeof(entry);
+			bool child = false;
+			if (Process32FirstW(snapshot, &entry) != FALSE)
+			{
+				do
+				{
+					if (entry.th32ProcessID != process)
+						continue;
+					child = entry.th32ParentProcessID == GetCurrentProcessId();
+					break;
+				} while (Process32NextW(snapshot, &entry) != FALSE);
+			}
+			CloseHandle(snapshot);
+			return child;
+		}
+
+		// Whether GNUbase or one of its plugin hosts has the active window.
+		bool applicationActive()
+		{
+			const HWND active = g_foreground != nullptr ? g_foreground : GetForegroundWindow();
+			if (active == nullptr)
+				return false;
+			DWORD process = 0;
+			GetWindowThreadProcessId(active, &process);
+			return process != 0 && startedHere(process);
+		}
+
+		bool topmost(HWND window)
+		{
+			return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+		}
+
+		constexpr UINT g_keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
 #endif
 
 		void installSignalHandlers()
@@ -323,6 +411,10 @@ namespace gnubase::ui
 		m_dialogEvent = SDL_RegisterEvents(1);
 		m_wakeEvent = SDL_RegisterEvents(1);
 		m_menuBarEvent = SDL_RegisterEvents(1);
+		m_layerEvent = SDL_RegisterEvents(1);
+#ifdef _WIN32
+		g_layerEvent = m_layerEvent;
+#endif
 #ifdef __APPLE__
 		// AppKit runs the main run loop in this mode (NSEventTrackingRunLoopMode) while a menu is open or the user
 		// moves or resizes a window, and SDL never does: the timer costs nothing otherwise.
@@ -343,6 +435,13 @@ namespace gnubase::ui
 	SdlWindowSystem::~SdlWindowSystem()
 	{
 		restoreSignalHandlers();
+#ifdef _WIN32
+		if (m_foregroundHook != nullptr)
+			UnhookWinEvent(static_cast<HWINEVENTHOOK>(m_foregroundHook));
+		if (m_minimizeHook != nullptr)
+			UnhookWinEvent(static_cast<HWINEVENTHOOK>(m_minimizeHook));
+		g_layerEvent = 0;
+#endif
 		// Dialog results that nobody took.
 		SDL_Event event;
 		while (m_dialogEvent != 0 && SDL_PeepEvents(&event, 1, SDL_GETEVENT, m_dialogEvent, m_dialogEvent) == 1)
@@ -525,6 +624,8 @@ namespace gnubase::ui
 #endif
 		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
 			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
+		if (spec.frameLayer)
+			addLayerWindow(id);
 		return id;
 	}
 
@@ -824,6 +925,7 @@ namespace gnubase::ui
 	{
 		m_inputTargets.erase(window);
 		m_drops.erase(window);
+		m_layerWindows.erase(window);
 		if (m_dragSource == window)
 			m_dragSource = 0; // SDL no longer tells of its end
 		SDL_DestroyWindow(sdlWindow(window));
@@ -935,6 +1037,120 @@ namespace gnubase::ui
 #endif
 	}
 
+	FrameLayerState SdlWindowSystem::frameLayer(WindowId window) const
+	{
+		FrameLayerState state;
+		const auto found = m_layerWindows.find(window);
+		if (found == m_layerWindows.end())
+			return state;
+		state.topmost = found->second.topmost;
+		state.putAway = found->second.putAway;
+		return state;
+	}
+
+	// Puts a new window into the layer of the plugin editors' frames, with what Windows tells of the active
+	// application and of GNUbase's windows being minimized. Nothing elsewhere: the header shows over Windows' frames.
+	void SdlWindowSystem::addLayerWindow(WindowId window)
+	{
+		m_layerWindows[window] = LayerWindow{};
+#ifdef _WIN32
+		if (m_foregroundHook == nullptr)
+		{
+			g_foreground = GetForegroundWindow();
+			m_foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+				foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+		}
+		if (m_minimizeHook == nullptr)
+			m_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
+				minimizeChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+#endif
+		followLayerWindows();
+	}
+
+	// Whether every window of GNUbase's is minimized, the layer's left out: the one a notification named counts as it
+	// said, since Windows sends it before or after the change.
+	bool SdlWindowSystem::windowsMinimized() const
+	{
+		int count = 0;
+		SDL_Window** windows = SDL_GetWindows(&count);
+		bool any = false;
+		bool open = false;
+		for (int i = 0; i < count; ++i)
+		{
+			const WindowId id = SDL_GetWindowID(windows[i]);
+			if (m_layerWindows.count(id) != 0)
+				continue;
+			any = true;
+#ifdef _WIN32
+			const HWND window = nativeWindow(windows[i]);
+			bool minimized = (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_MINIMIZED) != 0 ||
+				(window != nullptr && IsIconic(window) != FALSE);
+			if (g_minimizedHeard && window != nullptr && window == g_minimizedWindow)
+				minimized = g_minimizedWindowState;
+			open = open || !minimized;
+#else
+			open = open || (SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_MINIMIZED) == 0;
+#endif
+		}
+		SDL_free(static_cast<void*>(windows));
+		return any && !open;
+	}
+
+	// Keeps the layer windows with the plugin editors' frames, as the hosts keep those (pluginhost/editorframes.cpp):
+	// topmost while GNUbase or one of its plugin hosts is the active application, otherwise right behind the active
+	// one's window, and put away while every window GNUbase shows is minimized. A window that was hidden before shows
+	// again as it was.
+	void SdlWindowSystem::followLayerWindows()
+	{
+		if (m_layerWindows.empty())
+			return;
+		const bool minimized = windowsMinimized();
+#ifdef _WIN32
+		const bool active = applicationActive();
+		const HWND activeWindow = g_foreground;
+#endif
+		for (auto& [id, state] : m_layerWindows)
+		{
+			SDL_Window* sdl = sdlWindow(id);
+			if (sdl == nullptr)
+				continue;
+#ifdef _WIN32
+			state.topmost = active;
+			if (HWND window = nativeWindow(sdl); window != nullptr)
+			{
+				if (active)
+				{
+					if (!topmost(window))
+						SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, g_keep);
+				}
+				else
+				{
+					if (topmost(window))
+						SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, g_keep);
+					// Behind the active application's window, which Windows puts in front of this application's.
+					if (activeWindow != nullptr && activeWindow != window)
+						SetWindowPos(window, activeWindow, 0, 0, 0, 0, g_keep);
+				}
+			}
+#endif
+			if (minimized != state.putAway)
+			{
+				state.putAway = minimized;
+				const bool showing = (SDL_GetWindowFlags(sdl) & SDL_WINDOW_HIDDEN) == 0;
+				if (minimized && showing)
+				{
+					SDL_HideWindow(sdl);
+					state.hidItself = true;
+				}
+				else if (!minimized && state.hidItself)
+				{
+					SDL_ShowWindow(sdl);
+					state.hidItself = false;
+				}
+			}
+		}
+	}
+
 	void SdlWindowSystem::raise(WindowId window)
 	{
 		SDL_Window* sdl = sdlWindow(window);
@@ -961,7 +1177,7 @@ namespace gnubase::ui
 					if (HWND other = nativeWindow(windows[i]); other != nullptr)
 						SetWindowPos(other, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 				}
-				SDL_free(windows);
+				SDL_free(static_cast<void*>(windows));
 			}
 		}
 #endif
@@ -1151,6 +1367,12 @@ namespace gnubase::ui
 	{
 		if (event.type == m_wakeEvent && m_wakeEvent != 0)
 			return WindowEvent{WindowEventKind::Wake};
+		if (event.type == m_layerEvent && m_layerEvent != 0)
+		{
+			// The active application or GNUbase's minimized state changed: the layer windows follow.
+			followLayerWindows();
+			return std::nullopt;
+		}
 		if (event.type == m_menuBarEvent && m_menuBarEvent != 0)
 			return WindowEvent{WindowEventKind::MenuBarToggled, event.user.windowID};
 		if (event.type == m_dialogEvent)

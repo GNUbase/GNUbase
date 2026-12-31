@@ -9,9 +9,9 @@
 	<script>
 		PluginEditorHeader = PluginEditorHeader or {}
 		local headers = PluginEditorHeader
-		local events = {"project.reset", "plugin.changed", "channel.changed", "bus.changed", "plugin.added",
-			"plugin.removed", "plugin.presetsChanged", "settings.changed", "automationLane.added",
-			"automationLane.changed", "automationLane.removed", "job.finished", "track.removed"}
+		local events = {"project.reset", "plugin.changed", "channel.changed", "plugin.presetsChanged", "settings.changed",
+			"automationLane.added", "automationLane.changed", "automationLane.removed", "track.removed",
+			"plugin.removed", "job.finished"}
 
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
@@ -53,14 +53,23 @@
 			end
 		end
 
-		local function call(st, command, parameters, result)
+		local function call(st, command, parameters)
 			local ok, answer = pcall(command, parameters)
-			if ok then
-				st.setMessage("")
-				return true, answer
+			if not ok then
+				st.setMessage(tostring(answer))
+				return false, answer
 			end
-			st.setMessage(tostring(answer))
-			return false, answer
+			st.setMessage("")
+			-- A job of the header's own: what it did to the slot shows when it ends.
+			if type(answer) == "table" and type(answer.job) == "table" and answer.job.id ~= nil then
+				st.jobs[answer.job.id] = true
+			end
+			return true, answer
+		end
+
+		-- What an element shows, unless it shows that already: a new text lays the header out again.
+		local function setText(element, text)
+			if element and element.inner_rml ~= text then element.inner_rml = text end
 		end
 
 		-- Finds the slot, its channel (or bus) and track as project.get has them, or nil when they are gone.
@@ -100,7 +109,7 @@
 		end
 
 		local function refreshPresets(st)
-			if not st.located then return end
+			if st.slot == nil then return end
 			local ok, listed = pcall(gnubase.plugin.presets, {slot = st.slot})
 			local presets = ok and (listed.presets or {}) or {}
 			st.presets = presets
@@ -147,50 +156,66 @@
 			if menu then menu.inner_rml = table.concat(items) end
 		end
 
-		local function refresh(document)
-			local st = state(document)
-			if not st then return end
-			local found = locate(st.slot)
-			if not found then
-				gnubase.ui.close{window = st.window}
-				return
-			end
-			st.located = found
-			local channel, slot = found.channel, found.slot
-			local active = found.instrument and channel.instrumentActive ~= false or (slot ~= nil and slot.active ~= false)
-			checked(byId(document, "plugin-header-active"), active)
-			local bypass = byId(document, "plugin-header-bypass")
-			setClass(bypass, "hidden", found.instrument)
-			checked(bypass, not found.instrument and slot ~= nil and slot.bypass == true)
-			local settingsB = found.instrument and channel.settingsB == true or (slot ~= nil and slot.settingsB == true)
-			byId(document, "plugin-header-ab").inner_rml =
-				escape(translate(settingsB and "pluginHeader.settingsB" or "pluginHeader.settingsA"))
+		-- What the A/B switch and its apply button say: the bank that is active, as the rack's panel shows it. Apply
+		-- copies the active bank into the other one (plugin.applyCompare), so its arrow turns with the bank.
+		local function banks(st)
+			local settingsB = (st.instrument and st.channel ~= nil and st.channel.settingsB == true) or
+				(st.slotState ~= nil and st.slotState.settingsB == true)
+			setText(byId(st.document, "plugin-header-ab"),
+				escape(translate(settingsB and "pluginHeader.settingsB" or "pluginHeader.settingsA")))
+			setText(byId(st.document, "plugin-header-ab-apply"),
+				escape(translate(settingsB and "pluginHeader.applyToA" or "pluginHeader.applyToB")))
+		end
+
+		-- The switches of the slot, or of the instrument's channel. Switch to Generic Editor opens the rack's control
+		-- panel on the slot's track or the instrument panel: a slot on a bus that has no track has neither, so the
+		-- item is disabled there.
+		local function switches(st)
+			local active = (st.instrument and (st.channel == nil or st.channel.instrumentActive ~= false)) or
+				(st.slotState ~= nil and st.slotState.active ~= false)
+			checked(byId(st.document, "plugin-header-active"), active)
+			local bypass = byId(st.document, "plugin-header-bypass")
+			setClass(bypass, "hidden", st.instrument)
+			checked(bypass, not st.instrument and st.slotState ~= nil and st.slotState.bypass == true)
+			banks(st)
+			setDisabled(byId(st.document, "plugin-header-generic-editor"), not st.instrument and st.track == nil)
+		end
+
+		-- The side-chain switch and Set up Side-Chain Routing, for the inputs the plugin has.
+		local function sideChainShown(st)
+			local toggle = byId(st.document, "plugin-header-sidechain")
+			setClass(toggle, "hidden", not st.sideChainApplicable)
+			setClass(byId(st.document, "plugin-header-sidechain-routing"), "hidden", not st.sideChainApplicable)
+			setClass(byId(st.document, "plugin-header-sidechain-menu"), "hidden", not st.sideChainApplicable)
+			if st.sideChainApplicable then checked(toggle, st.sideChainEnabled) end
+		end
+
+		local function sideChain(st)
 			local applicable, enabled = false, false
-			local okInfo, info = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
-			if okInfo then
+			local ok, info = pcall(gnubase.plugin.sideChainRouting, {slot = st.slot})
+			if ok then
 				applicable = #(info.inputs or {}) > 0
 				enabled = info.enabled == true
 			end
 			st.sideChainApplicable, st.sideChainEnabled = applicable, enabled
-			local sideChain = byId(document, "plugin-header-sidechain")
-			setClass(sideChain, "hidden", not applicable)
-			setClass(byId(document, "plugin-header-sidechain-routing"), "hidden", not applicable)
-			setClass(byId(document, "plugin-header-sidechain-menu"), "hidden", not applicable)
-			if applicable then checked(sideChain, enabled) end
-			local lanes = {}
+			sideChainShown(st)
+		end
+
+		-- Read and Write automation, for the lanes of the slot or the instrument on the header's track or bus.
+		local function lanes(st)
 			local okLanes, listed = false, nil
-			if found.track then
-				okLanes, listed = pcall(gnubase.automationLane.list, {track = found.track})
-			elseif found.bus then
-				okLanes, listed = pcall(gnubase.automationLane.list, {bus = channel.id})
+			if st.track then
+				okLanes, listed = pcall(gnubase.automationLane.list, {track = st.track})
+			elseif st.bus then
+				okLanes, listed = pcall(gnubase.automationLane.list, {bus = st.channelId})
 			end
 			local pluginLanes = {}
 			if okLanes then
 				for _, lane in ipairs(listed.lanes or {}) do
 					local target = lane.target or {}
-					if found.instrument and target.type == "instrument" then
+					if st.instrument and target.type == "instrument" then
 						pluginLanes[#pluginLanes + 1] = lane
-					elseif not found.instrument and target.type == "plugin" and target.slot == st.slot then
+					elseif not st.instrument and target.type == "plugin" and target.slot == st.slot then
 						pluginLanes[#pluginLanes + 1] = lane
 					end
 				end
@@ -201,15 +226,44 @@
 				reading = reading and lane.read == true
 				writing = writing or lane.write == true
 			end
-			checked(byId(document, "plugin-header-read"), #pluginLanes > 0 and reading)
-			checked(byId(document, "plugin-header-write"), writing)
-			setDisabled(byId(document, "plugin-header-write"), #pluginLanes == 0)
-			local okSetting, setting = pcall(gnubase.settings.get, {key = "plugins.allowWindowResize"})
-			local allowed = okSetting and type(setting.value) == "table" and setting.value[found.plugin] == true
+			checked(byId(st.document, "plugin-header-read"), #pluginLanes > 0 and reading)
+			checked(byId(st.document, "plugin-header-write"), writing)
+			setDisabled(byId(st.document, "plugin-header-write"), #pluginLanes == 0)
+		end
+
+		-- Allow Window to be Resized, which the setting keeps per plugin.
+		local function allowResize(st, value)
+			local allowed = st.plugin ~= nil and type(value) == "table" and value[st.plugin] == true
 			st.allowWindowResize = allowed
-			local allowItem = byId(document, "plugin-header-allow-resize")
-			if allowItem then setClass(allowItem, "checked", allowed) end
-			refreshPresets(st)
+			local item = byId(st.document, "plugin-header-allow-resize")
+			if item then setClass(item, "checked", allowed) end
+		end
+
+		-- Whether two lists, of side-chain sources or of parameters as the events have them, are the same: such a
+		-- change is what makes the side-chain routing or the preset's name read again.
+		local function sameItems(a, b, fields)
+			a, b = a or {}, b or {}
+			if #a ~= #b then return false end
+			for index, each in ipairs(a) do
+				local other = b[index]
+				if other == nil then return false end
+				for _, field in ipairs(fields) do
+					if other[field] ~= each[field] then return false end
+				end
+			end
+			return true
+		end
+
+		-- Whether an automation lane is one of the header's own, by the lane the event has, or by its id.
+		local function ownLane(st, lane, id)
+			if type(lane) == "table" then
+				if st.track ~= nil and lane.track == st.track then return true end
+				return st.bus and lane.bus == st.channelId
+			end
+			for _, each in ipairs(st.lanes or {}) do
+				if each.id == id then return true end
+			end
+			return false
 		end
 
 		local function close(st)
@@ -250,43 +304,40 @@
 
 		function PluginEditorHeader.openPresets(document)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			local parameters = {name = "instrument-presets.rml"}
-			if st.located.instrument then parameters.channel = st.located.channel.id
+			if st.instrument then parameters.channel = st.channelId
 			else parameters.slot = st.slot end
 			call(st, gnubase.ui.openMainDialog, parameters)
 		end
 
 		function PluginEditorHeader.activate(document)
 			local st = state(document)
-			if not st or not st.located then return end
-			local found = st.located
-			local active = found.instrument and found.channel.instrumentActive ~= false or
-				(found.slot ~= nil and found.slot.active ~= false)
-			if found.instrument then
-				call(st, gnubase.instrument.setActive, {channel = found.channel.id, active = not active})
+			if not st or st.channelId == nil then return end
+			local active = (st.instrument and (st.channel == nil or st.channel.instrumentActive ~= false)) or
+				(st.slotState ~= nil and st.slotState.active ~= false)
+			if st.instrument then
+				call(st, gnubase.instrument.setActive, {channel = st.channelId, active = not active})
 			else
 				call(st, gnubase.plugin.set, {slot = st.slot, active = not active})
 			end
-			refresh(document)
 		end
 
 		function PluginEditorHeader.bypass(document)
 			local st = state(document)
-			if not st or not st.located or not st.located.slot then return end
-			call(st, gnubase.plugin.set, {slot = st.slot, bypass = not (st.located.slot.bypass == true)})
-			refresh(document)
+			if not st or st.instrument or st.slotState == nil then return end
+			call(st, gnubase.plugin.set, {slot = st.slot, bypass = not (st.slotState.bypass == true)})
 		end
 
 		function PluginEditorHeader.switchSettings(document)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			call(st, gnubase.plugin.compare, {slot = st.slot})
 		end
 
 		function PluginEditorHeader.applySettings(document)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			call(st, gnubase.plugin.applyCompare, {slot = st.slot})
 		end
 
@@ -294,19 +345,19 @@
 			local st = state(document)
 			if not st or not st.sideChainApplicable then return end
 			local enabled = not st.sideChainEnabled
-			if st.located.instrument then
-				call(st, gnubase.instrument.setSideChain, {channel = st.located.channel.id, sideChainEnabled = enabled})
+			if st.instrument then
+				call(st, gnubase.instrument.setSideChain, {channel = st.channelId, sideChainEnabled = enabled})
 			else
 				call(st, gnubase.plugin.set, {slot = st.slot, sideChainEnabled = enabled})
 			end
-			refresh(document)
+			sideChain(st)
 		end
 
 		function PluginEditorHeader.sideChainRouting(document)
 			local st = state(document)
-			if not st or not st.sideChainApplicable or not st.located then return end
+			if not st or not st.sideChainApplicable then return end
 			call(st, gnubase.ui.openMainDialog, {name = "sidechain-routing.rml", slot = st.slot,
-				instrument = st.located.instrument and "true" or "false"})
+				instrument = st.instrument and "true" or "false"})
 		end
 
 		function PluginEditorHeader.automation(document, flag)
@@ -324,38 +375,35 @@
 				call(st, gnubase.history.transaction,
 					{description = translate("undo.dialog.pluginAutomation"), commands = commands})
 			end
-			refresh(document)
 		end
 
 		function PluginEditorHeader.step(document, direction)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			call(st, gnubase.plugin.stepPreset, {slot = st.slot, direction = direction})
 		end
 
 		function PluginEditorHeader.copySettings(document)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			call(st, gnubase.plugin.copySettings, {slot = st.slot})
 		end
 
 		function PluginEditorHeader.pasteSettings(document)
 			local st = state(document)
-			if not st or not st.located then return end
+			if not st or st.slot == nil then return end
 			call(st, gnubase.plugin.pasteSettings, {slot = st.slot})
 		end
 
 		function PluginEditorHeader.allowResize(document)
 			local st = state(document)
-			if not st or not st.located then return end
-			if call(st, gnubase.plugin.setAllowWindowResize, {slot = st.slot, allow = not st.allowWindowResize}) then
-				refresh(document)
-			end
+			if not st or st.slot == nil then return end
+			call(st, gnubase.plugin.setAllowWindowResize, {slot = st.slot, allow = not st.allowWindowResize})
 		end
 
 		function PluginEditorHeader.genericEditor(document)
 			local st = state(document)
-			if not st then return end
+			if not st or st.slot == nil or (not st.instrument and st.track == nil) then return end
 			call(st, gnubase.ui.switchToGenericEditor, {slot = st.slot})
 		end
 
@@ -364,7 +412,7 @@
 			if not key then return end
 			key = tostring(key)
 			if headers[key] then return end
-			local st = {document = document, window = tonumber(key), presets = {}, lanes = {}}
+			local st = {document = document, window = tonumber(key), presets = {}, lanes = {}, jobs = {}}
 			st.slot = tonumber(document:GetAttribute("slot") or "0")
 			st.setMessage = function(text)
 				local message = byId(document, "plugin-header-message")
@@ -376,44 +424,93 @@
 				close(st)
 				return
 			end
-			if not locate(st.slot) then
+			local found = locate(st.slot)
+			if not found then
 				headers[key] = nil
 				close(st)
 				return
 			end
+			st.slotState = found.slot
+			st.channelId = found.channel.id
+			st.channel = found.channel
+			st.bus = found.bus
+			st.track = found.track
+			st.instrument = found.instrument
+			st.plugin = found.plugin
+			-- What the events say of the slot, its channel or bus, its track and its lanes, each with its own data: the
+			-- project is read once, when the header opens, as the instrument panel does (#69). A fader being moved
+			-- reaches the header as the channel it is on, and changes only the switches of an instrument's header.
 			st.follow = function(event)
+				local data = event.data or {}
 				if event.name == "project.reset" then
 					close(st)
-					return
+				elseif event.name == "track.removed" then
+					if st.track ~= nil and data.track == st.track then close(st) end
+				elseif event.name == "plugin.removed" then
+					if data.slot == st.slot then close(st) end
+				elseif event.name == "channel.changed" then
+					local changed = data.channel
+					if type(changed) ~= "table" or st.bus or changed.id ~= st.channelId then return end
+					local before = st.channel
+					st.channel = changed
+					if st.instrument and changed.instrument == "" then
+						close(st)
+						return
+					end
+					switches(st)
+					if not st.instrument then return end
+					-- The instrument's own state names the preset it has, as a preset it loaded does.
+					if before == nil or before.instrumentState ~= changed.instrumentState or
+						before.otherInstrumentState ~= changed.otherInstrumentState or data.instrumentPresetLoaded then
+						refreshPresets(st)
+					end
+					if st.sideChainApplicable and changed.instrumentSideChainEnabled ~= nil then
+						st.sideChainEnabled = changed.instrumentSideChainEnabled == true
+						sideChainShown(st)
+					end
+				elseif event.name == "plugin.changed" then
+					local changed = data.slot
+					if type(changed) ~= "table" or changed.id ~= st.slot then return end
+					local before = st.slotState
+					st.slotState = changed
+					switches(st)
+					-- The side chain, or which plugin is in the slot: the routing's inputs or switch may be others.
+					if before == nil or before.plugin ~= changed.plugin or before.status ~= changed.status or
+						before.sideChainEnabled ~= changed.sideChainEnabled or
+						not sameItems(before.sideChain, changed.sideChain,
+							{"input", "channel", "level", "preFader", "enabled"}) then
+						sideChain(st)
+					end
+				elseif event.name == "plugin.presetsChanged" then
+					if data.plugin == st.plugin or data.slot == st.slot then refreshPresets(st) end
+				elseif event.name == "settings.changed" then
+					local values = data.values or {}
+					if values["plugins.allowWindowResize"] ~= nil then
+						allowResize(st, values["plugins.allowWindowResize"])
+					end
+				elseif event.name == "job.finished" then
+					local job = data.job or {}
+					if st.jobs[job.id] then
+						st.jobs[job.id] = nil
+						if job.state == "failed" then
+							st.setMessage(job.error or "")
+						else
+							-- A preset the slot loaded, or another program: it names the preset it has now.
+							refreshPresets(st)
+						end
+					end
+				elseif event.name == "automationLane.removed" then
+					if ownLane(st, nil, data.lane) then lanes(st) end
+				elseif ownLane(st, data.lane) then -- automationLane.added and automationLane.changed
+					lanes(st)
 				end
-				if event.name == "settings.changed" then
-					local values = event.data.values or {}
-					if values["plugins.allowWindowResize"] ~= nil then refresh(document) end
-					return
-				end
-				if event.name == "plugin.changed" then
-					local slot = event.data.slot
-					local id = type(slot) == "table" and slot.id or slot
-					if id == st.slot then refresh(document) end
-					return
-				end
-				if event.name == "channel.changed" then
-					local changed = event.data.channel or {}
-					if st.located and changed.id == st.located.channel.id then refresh(document) end
-					return
-				end
-				if event.name == "bus.changed" then
-					local changed = event.data.bus or {}
-					if st.located and st.located.bus and changed.id == st.located.channel.id then refresh(document) end
-					return
-				end
-				if event.name == "plugin.presetsChanged" then
-					if st.located and event.data.plugin == st.located.plugin then refreshPresets(st) end
-					return
-				end
-				refresh(document)
 			end
-			refresh(document)
+			switches(st)
+			sideChain(st)
+			lanes(st)
+			local okSetting, setting = pcall(gnubase.settings.get, {key = "plugins.allowWindowResize"})
+			allowResize(st, okSetting and setting.value or nil)
+			refreshPresets(st)
 			for _, name in ipairs(events) do gnubase.on(name, st.follow) end
 		end
 
@@ -478,8 +575,8 @@
 		<menuseparator/>
 		<menuitem id="plugin-header-allow-resize" onclick="PluginEditorHeader.allowResize(document)"
 			data-i18n="pluginHeader.allowResize"/>
-		<menuitem class="plugin-header-generic-editor" onclick="PluginEditorHeader.genericEditor(document)"
-			data-i18n="pluginHeader.genericEditor"/>
+		<menuitem id="plugin-header-generic-editor" class="plugin-header-generic-editor"
+			onclick="PluginEditorHeader.genericEditor(document)" data-i18n="pluginHeader.genericEditor"/>
 	</menu>
 </body>
 </rml>

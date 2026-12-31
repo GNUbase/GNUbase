@@ -112,6 +112,8 @@ namespace gnubase::test
 		const std::vector<std::pair<ui::WindowId, std::string>>& begunDrags() const { return m_begunDrags; }
 		void raise(ui::WindowId window) override;
 		bool covered(ui::WindowId window, const ui::Rect& area) const override;
+		// The layer of the plugin editors' frames is the real window system's, which Windows tells: the fake has none.
+		ui::FrameLayerState frameLayer(ui::WindowId /*window*/) const override { return {}; }
 		ui::Size pixelSize(ui::WindowId window) const override;
 		float scale(ui::WindowId window) const override { return m_windows.at(window).scale; }
 		void setInputTarget(ui::WindowId window, Rml::Context* context) override;

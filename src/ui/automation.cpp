@@ -314,6 +314,7 @@ namespace gnubase::ui
 		// The element under the mouse after input, which the window draws again, once the shell's input handler ran.
 		Json under(Shell& shell, Window& window)
 		{
+			shell.input(window);
 			shell.inputHandled();
 			window.requestRender();
 			return {{"element", nodeOrNull(window.context().GetHoverElement())}};
@@ -339,6 +340,10 @@ namespace gnubase::ui
 		Json list = Json::array();
 		for (const Window* open : m_shell.windows())
 		{
+			// A tool window, such as the plugin editor's header, is no window of GNUbase's to activate, minimize or
+			// close: it goes with what it is glued to (#69).
+			if (open->utility())
+				continue;
 			Rml::Context& context = open->context();
 			Json documents = Json::array();
 			for (int i = 0; i < context.GetNumDocuments(); ++i)
@@ -530,6 +535,7 @@ namespace gnubase::ui
 		Json result = {{"element",
 			nodeOrNull(context.GetElementAtPoint({static_cast<float>(at.x) + 0.5F, static_cast<float>(at.y) + 0.5F}))}};
 		dropFiles(shown, at, files);
+		m_shell.input(shown);
 		m_shell.inputHandled();
 		shown.requestRender();
 		return result;
@@ -548,6 +554,7 @@ namespace gnubase::ui
 			context.ProcessKeyUp(pressed.key, pressed.modifiers);
 			m_shell.keyReleased(shown, pressed);
 		}
+		m_shell.input(shown);
 		m_shell.inputHandled();
 		shown.requestRender();
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
@@ -572,6 +579,7 @@ namespace gnubase::ui
 				focus + "): click a text field first");
 		}
 		context.ProcessTextInput(text);
+		m_shell.input(shown);
 		m_shell.inputHandled();
 		shown.requestRender();
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
@@ -595,6 +603,7 @@ namespace gnubase::ui
 		if (!m_accessibility.perform(updated(shown), node, found->second))
 			throw std::invalid_argument(
 				"there is no node " + std::to_string(node) + " in the window that can " + action + " now");
+		m_shell.input(shown);
 		m_shell.inputHandled();
 		return Json::object();
 	}
@@ -608,6 +617,7 @@ namespace gnubase::ui
 			KeyPress lost;
 			lost.focusLost = true;
 			m_shell.keyReleased(shown, lost);
+			m_shell.input(shown);
 			m_shell.inputHandled();
 			return Json::object();
 		}
