@@ -3287,7 +3287,17 @@ splitter.column .splitter-grip-horizontal
 
 .docking [tabbar=bottom] > tabset > tabs
 {
+	flex-wrap: nowrap;
 	padding: 2dp 6dp 2dp 36dp;
+}
+
+/* The lower zone is low: its tabs stay on one line and shorten their names. */
+.docking [tabbar=bottom] > tabset > tabs > tab
+{
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .docking [tabbar=bottom] > .zone-close

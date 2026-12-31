@@ -3148,6 +3148,10 @@
 	{
 		color: #a0a5ab;
 	}
+	.mixer-readouts
+	{
+		font-size: 12dp;
+	}
 	.channel-settings .mixer-section, .channel-settings .mixer-fader
 	{
 		background-color: #26282c;

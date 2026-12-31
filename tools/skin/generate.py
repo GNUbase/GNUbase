@@ -615,6 +615,7 @@ def area_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")},
          skin("button-pressed")),
         (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}),
+        (".mixer-readouts", {"font-size": f"{FONT_SIZES['label']}dp"}),
         # The channel settings window's sections as plates side by side (#3365)
         (".channel-settings .mixer-section, .channel-settings .mixer-fader",
          {"background-color": mix(c["surface"], c["surfaceRaised"], .8), "border-radius": f"{r['control']}dp"}),

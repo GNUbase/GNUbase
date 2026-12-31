@@ -36,7 +36,8 @@
 
 		#toolbar button
 		{
-			flex-shrink: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
 		}
 
 		#marker-track
