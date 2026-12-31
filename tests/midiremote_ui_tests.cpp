@@ -19,6 +19,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -759,7 +760,7 @@ TEST_CASE("a MIDI Remote mapping asks for a hosted instrument's parameters when 
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
 	window.step();
-	const auto lists = std::make_shared<int>(0);
+	const auto lists = std::make_shared<std::atomic<int>>(0); // the hook runs on the engine's thread
 	window.app.engine().setCommandRanHook(
 		[lists](const std::string& command)
 		{
@@ -870,6 +871,13 @@ TEST_CASE("the MIDI Controller Surface Editor adds, places, learns and edits con
 	window.step();
 	window.clickEnabled(".midi-remote-info-line [action=redoEdit]");
 	REQUIRE(window.app.waitUntil([&] { return number() == 21; }));
+	// The next list opens once the window shows the redone edit: its refresh would close an open one.
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json field = window.elements("#midi-prop-number");
+			return field.size() == 1 && field.at(0).at("value") == "21";
+		}));
 	window.step();
 	window.pick("#midi-prop-valueMode", "relativeSignedBit");
 	REQUIRE(window.app.waitUntil(
