@@ -12,33 +12,32 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   ahead, scaled with the sample rate and at least two of the device's blocks. Extra (#1866) is for big projects with
   many heavy plugins. `audio.get` has them in `prefetch`: the `level`, its `latency` in frames, the `latencies` of all
   levels, on how many channels and busses `channels` run ahead, and the `dropouts`.
-- **What runs ahead.** A chain holds the nodes from what plays on a channel or output bus through its pre-fader
-  inserts, strip and fader, and on a channel its sends, cue sends and side-chain sends. On an audio track these are its
-  events, automation and pre section; on an instrument track its instrument, sequencer and MIDI parts; on a group or
-  effect channel its inputs' output; on an output bus its source, inserts, fader and output node. A channel's
-  post-fader inserts, a split insert, modulators, a side-chain input, an external effect or instrument, an open
-  insert editor, automated sends or direct routes, a render tap, a drum sound with a MIDI output port, a decoder that
-  head tracking turns or a lane can turn it on, or the MIDI click while it plays to a MIDI output port keeps it in
-  the device's block, and so do a bus with automated direct routes, an external effect or an open editor, and an
-  input bus. A group or effect channel
-  and an output bus run ahead only when every node that plays into them runs ahead too: one that sums a monitored
-  track stays in the device's block while the other tracks feeding it run ahead. A channel or bus without inserts
-  runs ahead when it feeds one that does, and the metronome runs ahead when it plays into an output bus that does.
-  Post-fader inserts run ahead on an output bus, but not on a channel. So a track stays in the device's block while
-  it monitors or is record-enabled; an instrument track receives live MIDI (MIDI thru, a MIDI port or the chord
+- **What runs ahead.** A chain holds the nodes from what plays on a channel or output bus through its pre-fader inserts,
+  strip and fader, and on a channel its sends, cue sends and side-chain sends. On an audio track these are its events,
+  automation and pre section; on an instrument track its instrument, sequencer and MIDI parts; on a group or effect
+  channel its inputs' output; on an output bus its source, inserts, fader and output node. A channel's post-fader
+  inserts, a split insert, modulators, a side-chain input, an external effect or instrument, an open insert editor,
+  automated sends or direct routes, a render tap, a drum sound with a MIDI output port, a decoder that head tracking
+  turns or a lane can turn it on, or the MIDI click while it plays to a MIDI output port keeps it in the device's block,
+  and so do a bus with automated direct routes, an external effect or an open editor, and an input bus. A group or
+  effect channel and an output bus run ahead only when every node that plays into them runs ahead too: one that sums a
+  monitored track stays in the device's block while the other tracks feeding it run ahead. A channel or bus without
+  inserts runs ahead when it feeds one that does, and the metronome runs ahead when it plays into an output bus that
+  does. Post-fader inserts run ahead on an output bus, but not on a channel. So a track stays in the device's block
+  while it monitors or is record-enabled; an instrument track receives live MIDI (MIDI thru, a MIDI port or the chord
   pads), a MIDI track, MIDI send or drum sound plays into it, it plays a further output of another instrument, is a
   layer, or routes a further output to a return; an audio track has a channel or an output bus playing into it, with
   which its clips are lined up; or while meters measure the input (`meter.position`). A PFL listen node or an event
-  connection out of a chain keeps its channel in the device's block too. Fader, send and strip changes are heard as
-  late as the chain is ahead, and its fader's automation events, also those of a moved fader or the mute button,
-  travel with the audio. A chain's meters measure it when it processes it, up to the latency early. Automation in a
-  write mode doesn't keep a channel there yet, so moves that a plugin makes itself while its editor is closed are
-  recorded early by what the chain is ahead. `midi.inject`'s notes, MIDI thru
-  and the keys and pedals MIDI thru holds reach a sequencer through a lock-free queue that the thread processing its
-  block empties at the start, after clearing its input; an injected note into a track that runs ahead is heard as
-  late as the chain is ahead while playback runs, on time while it stands, and the keys and pedals MIDI thru holds
-  are released when a monitored or record-enabled track starts running ahead. What its instrument played travels
-  with the audio for `midi.capture`, at the frames where it is heard.
+  connection out of a chain keeps its channel in the device's block too. Fader, send and strip changes are heard as late
+  as the chain is ahead, and its fader's automation events, also those of a moved fader or the mute button, travel with
+  the audio. A chain's meters, its gain reduction and its MIDI activity are measured with the block and published when
+  its frames play, so they show what is heard as the others do. Automation in a write mode doesn't keep a channel there
+  yet, so moves that a plugin makes itself while its editor is closed are recorded early by what the chain is ahead.
+  `midi.inject`'s notes, MIDI thru and the keys and pedals MIDI thru holds reach a sequencer through a lock-free queue
+  that the thread processing its block empties at the start, after clearing its input; an injected note into a track
+  that runs ahead is heard as late as the chain is ahead while playback runs, on time while it stands, and the keys and
+  pedals MIDI thru holds are released when a monitored or record-enabled track starts running ahead. What its instrument
+  played travels with the audio for `midi.capture`, at the frames where it is heard.
 - **The same blocks.** Chains run in blocks of the device's own size, along the transport as it goes on from the
   current block (`Transport::steadyFrames`). So a plugin gets exactly the blocks it would get without prefetching, and
   the output is bit-identical, whatever the level, the number of threads and how far they got. Changes of a parameter
@@ -92,15 +91,16 @@ in larger blocks, which nothing in the engine uses yet ([Prefetch links](#prefet
   instrument tracks, groups, effect channels, output busses and their live inputs, and plays edits, level changes, a
   track that goes live, a group with an insert that goes live reading the other track, a send that moves to another
   effect channel, two side-chain sends of one track into one input across graphs, a locate and a stop on a running
-  device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track starts
-  running ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a stop and
-  a locate, MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks which chains run
-  ahead and that a channel whose decoder follows the head and a track playing an external instrument stay in the
-  device's block (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on
-  the machine's load); `tests/midioutput_tests.cpp` checks that the MIDI click to a port and an instrument track's
-  drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of two device blocks into one
-  processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead: Extra has fewer
-  dropouts.
+  device, including MIDI injection while playing and stopped, a key held through MIDI thru as the track starts running
+  ahead, a short key press while a track that just went live plays out its ring, a sustain pedal at a stop and a locate,
+  MIDI inserts above the divider, `midi.capture` with and without prefetching, and checks which chains run ahead and
+  that a channel whose decoder follows the head and a track playing an external instrument stay in the device's block
+  (`Engine::waitForPrefetch` makes blocks wait as long as it takes, so that the tests don't depend on the machine's
+  load), and that the meters of a track and its group show the same levels, gain reduction and maxima as without
+  prefetching at the same played position; `tests/midioutput_tests.cpp` checks that the MIDI click to a port and an
+  instrument track's drum sound on a port stay in the device's block; `tests/midi_tests.cpp` queues input of two device
+  blocks into one processed block. The `[benchmark]` test plays an insert that stalls for longer than High's lead: Extra
+  has fewer dropouts.
 
 ## Prefetch links
 

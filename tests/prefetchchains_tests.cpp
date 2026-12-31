@@ -289,6 +289,81 @@ namespace
 			step = std::max(step, std::abs(samples[i + 1] - samples[i]));
 		return step;
 	}
+
+	// A processor that reports the project position of each block it processes as its channel's meter level (#3209).
+	class MeteredTrack : public Processor
+	{
+	public:
+		void process(const ProcessContext& context) noexcept override
+		{
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t i = 0; i < context.frames; ++i)
+					context.audio[c][i] = 0.0f;
+			if (context.meters == nullptr)
+				return;
+			context.meters->levelMeasured = true;
+			context.meters->level.channels = 1;
+			context.meters->level.peak[0] = static_cast<float>(context.transport.position);
+		}
+	};
+
+	struct RecordingMeterSink : MeterSink
+	{
+		void publishMeters(const MeterPublication& publication) noexcept override
+		{
+			if (publication.levelMeasured && count < published.size())
+				published[count++] = publication.level.peak[0];
+		}
+
+		std::array<float, 16> published{};
+		size_t count = 0;
+	};
+}
+
+TEST_CASE("a chain publishes its meters when its frames play, not when it runs ahead", "[unit]")
+{
+	const auto link = std::make_shared<PrefetchChain>(2, g_capacity, 16);
+	const auto sink = std::make_shared<RecordingMeterSink>();
+	auto track = std::make_shared<MeteredTrack>();
+	GraphDesc desc;
+	desc.nodes.push_back({NodeKind::OutputBus, 1, ChannelFormat::Stereo, nullptr});
+	desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, track});
+	desc.audio.push_back({1, 0});
+	desc.stream = std::make_shared<PrefetchStream>();
+	PrefetchChainDesc chain;
+	chain.nodes = {1};
+	chain.chain = link;
+	chain.meters = sink;
+	desc.chains.push_back(chain);
+	CompiledGraph graph(desc, g_rate, g_frames);
+	PrefetchStream& stream = *desc.stream;
+	stream.setLead(4 * g_frames);
+
+	// Plays one device block at position, as the audio engine does.
+	const auto play = [&](int64_t position)
+	{
+		TransportSegment segment{0, g_frames, position};
+		TransportBlock transport;
+		transport.playing = true;
+		transport.position = position;
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		const gnubase::rt::ScopedRealtimeContext realtime;
+		stream.begin(graph, transport, g_frames, g_rate);
+		graph.process(g_frames, transport);
+		stream.end(graph, g_frames, transport, position + g_frames, int64_t{1} << 40);
+	};
+
+	play(0);
+	CHECK(sink->count == 0);
+	work(stream, 4);
+	CHECK(sink->count == 0);
+	for (size_t block = 1; block <= 4; ++block)
+	{
+		play(static_cast<int64_t>(block * g_frames));
+		REQUIRE(sink->count == block);
+		CHECK(sink->published[block - 1] == static_cast<float>(block * g_frames));
+	}
 }
 
 TEST_CASE("chains that run ahead play what they play in the device's blocks, however far ahead they get", "[unit]")

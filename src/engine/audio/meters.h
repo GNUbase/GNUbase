@@ -34,12 +34,32 @@ namespace gnubase::engine
 	// Raises the reading's maxima to the other's.
 	void keepMaxima(LevelReading& reading, const LevelReading& other);
 
+	struct MeterPublication;
+
 	// The peak and RMS levels of a channel strip's output or the main mix.
 	class LevelMeter
 	{
 	public:
-		// Audio thread: measures a block of up to g_maxMeterChannels channels at the sample rate.
-		void process(const float* const* audio, int channels, uint32_t frames, double sampleRate) noexcept;
+		// What a block's measurements make visible, for publish: the values published at once, or kept with a chain's
+		// block that runs ahead and published when its frames play (#3209).
+		struct Publication
+		{
+			int channels = 0;
+			bool afterReset = false;
+			std::array<float, g_maxMeterChannels> peak{};
+			std::array<float, g_maxMeterChannels> rms{};
+			std::array<float, g_maxMeterChannels> peakMax{};
+			std::array<float, g_maxMeterChannels> rmsMax{};
+			std::array<float, g_maxMeterChannels> blockPeak{};
+		};
+
+		// Audio thread: measures a block of up to g_maxMeterChannels channels at the sample rate. With defer, the
+		// block runs ahead of the device on a prefetch thread and its values go to defer instead of the published
+		// ones, which publish applies when the block plays.
+		void process(const float* const* audio, int channels, uint32_t frames, double sampleRate,
+			MeterPublication* defer = nullptr) noexcept;
+		// Audio thread: publishes a block that was measured ahead, when its frames play.
+		void publish(const Publication& publication) noexcept;
 		// Not while the audio thread processes: the meter measures nothing of the next frames, as if they never came.
 		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
 
@@ -59,11 +79,14 @@ namespace gnubase::engine
 	private:
 		static constexpr int g_slices = 10; // that the RMS level's window is made of
 
+		void measure(const float* const* audio, int channels, uint32_t frames, double sampleRate,
+			Publication& publication) noexcept;
 		void endSlice(int channels) noexcept;
 		void endWindow(int channels) noexcept;
 
 		// Audio thread.
-		uint64_t m_startAfter = 0; // the frames still to leave out (startAfter)
+		uint64_t m_startAfter = 0;  // the frames still to leave out (startAfter)
+		int m_measuredChannels = 0; // channels the measurement state has
 		// The sums of squares of the last slices of the RMS window, a ring, and of the current one.
 		std::array<std::array<double, g_slices>, g_maxMeterChannels> m_squares{};
 		std::array<double, g_maxMeterChannels> m_sliceSquares{};
@@ -76,6 +99,8 @@ namespace gnubase::engine
 		int m_resolution = 0;                            // the RMS resolution in ms that the window is for
 		double m_sampleRate = 0.0;                       // and the sample rate
 		std::array<float, g_maxMeterChannels> m_windowPeak{};
+		std::array<float, g_maxMeterChannels> m_lastPeak{};
+		std::array<float, g_maxMeterChannels> m_lastRms{};
 		std::array<float, g_maxMeterChannels> m_peakMax{};
 		std::array<float, g_maxMeterChannels> m_rmsMax{};
 		uint32_t m_windowFrames = 0;
@@ -110,16 +135,28 @@ namespace gnubase::engine
 	// The gain reduction meters of a strip's modules (reference manual pp. 481-489).
 	class ReductionMeter
 	{
+		static constexpr float g_off = -1.0f;
+
 	public:
+		// What a block's measurements make visible, for publish: the strongest reductions of the last 100 ms, and
+		// the block's own, g_off for a module that is off.
+		struct Publication
+		{
+			std::array<float, StripModuleCount> published{g_off, g_off, g_off};
+			std::array<float, StripModuleCount> reduction{g_off, g_off, g_off};
+		};
+
 		// As LevelMeter::startAfter.
 		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
 
 		// Audio thread, once a block before process: how many of its first frames the meter leaves out (startAfter).
 		uint32_t leaveOut(uint32_t frames) noexcept;
 		// Audio thread: each module's strongest reduction in a block's other frames, in dB, below 0 for a module that
-		// is off, and how many frames those are.
-		void process(
-			const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept;
+		// is off, and how many frames those are. With defer, as LevelMeter::process.
+		void process(const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate,
+			MeterPublication* defer = nullptr) noexcept;
+		// Audio thread: publishes a block that was measured ahead, when its frames play.
+		void publish(const Publication& publication) noexcept;
 
 		// Any thread: the strongest reductions of the last 100 ms.
 		ReductionReading read() const noexcept;
@@ -127,13 +164,24 @@ namespace gnubase::engine
 		ReductionReading readFrame() noexcept;
 
 	private:
-		static constexpr float g_off = -1.0f;
-
 		uint64_t m_startAfter = 0;                      // audio thread: the frames still to leave out
 		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
 		uint32_t m_windowFrames = 0;
+		std::array<float, StripModuleCount> m_publishedState{g_off, g_off, g_off};
 		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off};
 		std::array<std::atomic<float>, StripModuleCount> m_frame{}; // since the last readFrame
+	};
+
+	// A channel's or bus's meter measurements of one block that its chain processed ahead of the device (#3209),
+	// kept with the block's frames and published when they play, so the meters show what is heard.
+	struct MeterPublication
+	{
+		bool levelMeasured = false;
+		LevelMeter::Publication level;
+		bool reductionsMeasured = false;
+		ReductionMeter::Publication reductions;
+		bool midiActivityMeasured = false;
+		bool midiActivity = false;
 	};
 
 	// The loudness meter's reading (EBU R 128, ITU-R BS.1770-4, EBU Tech 3341 and 3342). Loudness in LUFS, nothing

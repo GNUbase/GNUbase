@@ -75,6 +75,26 @@ namespace gnubase::engine
 					});
 		}
 
+		// Publishes a chain's meters when its blocks play (#3209).
+		class ChannelMeterSink : public graph::MeterSink
+		{
+		public:
+			explicit ChannelMeterSink(std::shared_ptr<ChannelState> state) : m_state(std::move(state)) {}
+
+			void publishMeters(const MeterPublication& publication) noexcept override
+			{
+				if (publication.levelMeasured)
+					m_state->meter.publish(publication.level);
+				if (publication.reductionsMeasured)
+					m_state->sections.reductions().publish(publication.reductions);
+				if (publication.midiActivityMeasured)
+					m_state->midiActivity.store(publication.midiActivity, std::memory_order_relaxed);
+			}
+
+		private:
+			std::shared_ptr<ChannelState> m_state;
+		};
+
 		// One channel, bus or the click that may run ahead, with its nodes and what keeps it in the device's block.
 		struct Unit
 		{
@@ -428,6 +448,7 @@ namespace gnubase::engine
 			units[u].ahead = can[u] && needed[u];
 
 		const uint32_t capacity = prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize);
+		const uint32_t meterBlocks = (capacity / m_device->format().blockSize) + 2;
 		for (size_t u = 0; u < units.size(); ++u)
 		{
 			const Unit& unit = units[u];
@@ -440,12 +461,15 @@ namespace gnubase::engine
 			const bool reuse = old != m_prefetchChains.end() && old->second.chain != nullptr &&
 				old->second.chain->main.channels == mainChannels;
 			const std::shared_ptr<graph::PrefetchChain> state =
-				reuse ? old->second.chain : std::make_shared<graph::PrefetchChain>(mainChannels, capacity);
+				reuse ? old->second.chain : std::make_shared<graph::PrefetchChain>(mainChannels, capacity, meterBlocks);
 			graph::PrefetchChainDesc chain;
 			chain.nodes = unit.nodes;
 			chain.chain = state;
 			chain.ahead = unit.ahead;
 			chain.channel = unit.key;
+			if (unit.key != 0)
+				if (const auto channelState = m_channelStates.find(unit.key); channelState != m_channelStates.end())
+					chain.meters = std::make_shared<ChannelMeterSink>(channelState->second);
 			chain.outputs.push_back({unit.mainNode, std::shared_ptr<graph::PrefetchRing>(state, &state->main)});
 			// Every node that other nodes read outside this chain has a ring of its own.
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> keptRings;

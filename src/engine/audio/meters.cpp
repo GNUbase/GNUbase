@@ -63,7 +63,20 @@ namespace gnubase::engine
 		constexpr float g_aes17 = 1.41421356f; // AES17's +3.01 dB on the RMS level
 	}
 
-	void LevelMeter::process(const float* const* audio, int channels, uint32_t frames, double sampleRate) noexcept
+	void LevelMeter::process(
+		const float* const* audio, int channels, uint32_t frames, double sampleRate, MeterPublication* defer) noexcept
+	{
+		Publication local;
+		Publication& publication = defer != nullptr ? defer->level : local;
+		measure(audio, channels, frames, sampleRate, publication);
+		if (defer != nullptr)
+			defer->levelMeasured = true;
+		else
+			publish(publication);
+	}
+
+	void LevelMeter::measure(
+		const float* const* audio, int channels, uint32_t frames, double sampleRate, Publication& publication) noexcept
 	{
 		channels = std::clamp(channels, 0, g_maxMeterChannels);
 		const uint32_t resets = m_resets.load(std::memory_order_acquire);
@@ -80,7 +93,7 @@ namespace gnubase::engine
 			m_rmsMax.fill(0.0f);
 		}
 		// Channels that come back, e.g. a mono channel's second side, start without what they measured before.
-		for (int c = m_channels.load(std::memory_order_relaxed); c < channels; ++c)
+		for (int c = m_measuredChannels; c < channels; ++c)
 		{
 			const auto index = static_cast<size_t>(c);
 			m_windowPeak[index] = 0.0f;
@@ -88,14 +101,10 @@ namespace gnubase::engine
 			m_squares[index] = {};
 			m_peakMax[index] = 0.0f;
 			m_rmsMax[index] = 0.0f;
-			m_peak[index].store(0.0f, std::memory_order_relaxed);
-			m_framePeak[index].store(0.0f, std::memory_order_relaxed);
-			m_rms[index].store(0.0f, std::memory_order_relaxed);
-			m_publishedPeakMax[index].store(0.0f, std::memory_order_relaxed);
-			m_publishedRmsMax[index].store(0.0f, std::memory_order_relaxed);
+			m_lastPeak[index] = 0.0f;
+			m_lastRms[index] = 0.0f;
 		}
-		// After the values it cleared: a reader that sees a channel come back doesn't read its old values (read).
-		m_channels.store(channels, std::memory_order_release);
+		m_measuredChannels = channels;
 		// The RMS window follows its resolution and the sample rate: a new one starts empty.
 		if (const int resolution = m_rmsResolution.load(std::memory_order_relaxed);
 			resolution != m_resolution || sampleRate != m_sampleRate)
@@ -146,21 +155,56 @@ namespace gnubase::engine
 			if (m_windowFrames == m_windowLength)
 				endWindow(channels);
 		}
-		// The maximum before the frame's held peak, so that a reader that takes this block's peak reads a maximum at
-		// least as large. The first block after a reset replaces the held peak instead of raising it: raising it, a
-		// quieter block would write nothing, and a reader that takes the peak from before the reset could read the
-		// reset's maximum of 0 instead of this block's (see raise) and limit the frame to it, so that this block's
-		// peak never reaches a frame. Replaced, the peak from before the reset is dropped here, and only a frame read
-		// before this block can take it, which the maximum it reads limits (readFrame), as it limits a channel this
-		// block doesn't measure until the channel comes back.
+		publication = Publication{};
+		publication.channels = channels;
+		publication.afterReset = afterReset;
 		for (size_t c = 0; c < static_cast<size_t>(channels); ++c)
 		{
 			m_peakMax[c] = std::max(m_peakMax[c], blockPeak[c]);
-			m_publishedPeakMax[c].store(m_peakMax[c], std::memory_order_relaxed);
-			if (afterReset)
-				m_framePeak[c].store(blockPeak[c], std::memory_order_release);
+			publication.peak[c] = m_lastPeak[c];
+			publication.rms[c] = m_lastRms[c];
+			publication.peakMax[c] = m_peakMax[c];
+			publication.rmsMax[c] = m_rmsMax[c];
+			publication.blockPeak[c] = blockPeak[c];
+		}
+	}
+
+	void LevelMeter::publish(const Publication& publication) noexcept
+	{
+		const int channels = std::clamp(publication.channels, 0, g_maxMeterChannels);
+		// Channels that come back start without what they measured before.
+		for (int c = m_channels.load(std::memory_order_relaxed); c < channels; ++c)
+		{
+			const auto index = static_cast<size_t>(c);
+			m_peak[index].store(0.0f, std::memory_order_relaxed);
+			m_framePeak[index].store(0.0f, std::memory_order_relaxed);
+			m_rms[index].store(0.0f, std::memory_order_relaxed);
+			m_publishedPeakMax[index].store(0.0f, std::memory_order_relaxed);
+			m_publishedRmsMax[index].store(0.0f, std::memory_order_relaxed);
+		}
+		for (int c = 0; c < channels; ++c)
+		{
+			const auto index = static_cast<size_t>(c);
+			m_peak[index].store(publication.peak[index], std::memory_order_relaxed);
+			m_rms[index].store(publication.rms[index], std::memory_order_relaxed);
+			m_publishedPeakMax[index].store(publication.peakMax[index], std::memory_order_relaxed);
+			m_publishedRmsMax[index].store(publication.rmsMax[index], std::memory_order_relaxed);
+		}
+		// After the values it cleared: a reader that sees a channel come back doesn't read its old values (read).
+		m_channels.store(channels, std::memory_order_release);
+		// The first block after a reset replaces the held peak instead of raising it: raising it, a quieter block
+		// would write nothing, and a reader that takes the peak from before the reset could read the reset's maximum
+		// of 0 instead of this block's (see raise) and limit the frame to it, so that this block's peak never reaches
+		// a frame. Replaced, the peak from before the reset is dropped here, and only a frame read before this block
+		// can take it, which the maximum it reads limits (readFrame), as it limits a channel this block doesn't
+		// measure until the channel comes back.
+		for (int c = 0; c < channels; ++c)
+		{
+			const auto index = static_cast<size_t>(c);
+			if (publication.afterReset)
+				m_framePeak[index].store(publication.blockPeak[index], std::memory_order_release);
 			else
-				raise(m_framePeak[c], blockPeak[c]);
+				raise(m_framePeak[index], publication.blockPeak[index]);
 		}
 	}
 
@@ -181,8 +225,7 @@ namespace gnubase::engine
 				sum += m_squares[c][s];
 			const auto rms = static_cast<float>(std::sqrt(sum / std::max<uint32_t>(m_squaresFrames, 1)));
 			m_rmsMax[c] = std::max(m_rmsMax[c], rms);
-			m_rms[c].store(rms, std::memory_order_relaxed);
-			m_publishedRmsMax[c].store(m_rmsMax[c], std::memory_order_relaxed);
+			m_lastRms[c] = rms;
 		}
 	}
 
@@ -191,7 +234,7 @@ namespace gnubase::engine
 		m_windowFrames = 0;
 		for (size_t c = 0; c < static_cast<size_t>(channels); ++c)
 		{
-			m_peak[c].store(m_windowPeak[c], std::memory_order_relaxed);
+			m_lastPeak[c] = m_windowPeak[c];
 			m_windowPeak[c] = 0.0f;
 		}
 	}
@@ -257,29 +300,53 @@ namespace gnubase::engine
 		return engine::leaveOut(m_startAfter, frames);
 	}
 
-	void ReductionMeter::process(
-		const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept
+	void ReductionMeter::process(const std::array<float, StripModuleCount>& reductions, uint32_t frames,
+		double sampleRate, MeterPublication* defer) noexcept
 	{
 		m_windowFrames += frames;
 		const bool ended = m_windowFrames >= g_publishSeconds * sampleRate;
 		if (ended)
 			m_windowFrames = 0;
+		Publication local;
+		Publication& publication = defer != nullptr ? defer->reductions : local;
+		publication = Publication{};
 		for (size_t i = 0; i < reductions.size(); ++i)
 		{
 			const float reduction = reductions[i];
 			if (reduction < 0.0f)
 			{
 				m_window[i] = 0.0f;
-				m_published[i].store(g_off, std::memory_order_relaxed);
-				m_frame[i].store(0.0f, std::memory_order_relaxed);
+				m_publishedState[i] = g_off;
 				continue;
 			}
 			m_window[i] = std::max(m_window[i], reduction);
 			// A module that came on shows at once.
-			if (ended || m_published[i].load(std::memory_order_relaxed) < 0.0f)
-				m_published[i].store(m_window[i], std::memory_order_relaxed);
+			if (ended || m_publishedState[i] < 0.0f)
+				m_publishedState[i] = m_window[i];
 			if (ended)
 				m_window[i] = 0.0f;
+			publication.published[i] = m_publishedState[i];
+			publication.reduction[i] = reduction;
+		}
+		if (defer != nullptr)
+			defer->reductionsMeasured = true;
+		else
+			publish(publication);
+	}
+
+	void ReductionMeter::publish(const Publication& publication) noexcept
+	{
+		for (size_t i = 0; i < publication.reduction.size(); ++i)
+		{
+			const float reduction = publication.reduction[i];
+			if (reduction < 0.0f)
+			{
+				m_published[i].store(g_off, std::memory_order_relaxed);
+				m_frame[i].store(0.0f, std::memory_order_relaxed);
+				continue;
+			}
+			if (m_published[i].load(std::memory_order_relaxed) != publication.published[i])
+				m_published[i].store(publication.published[i], std::memory_order_relaxed);
 			raise(m_frame[i], reduction);
 		}
 	}

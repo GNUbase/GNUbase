@@ -867,8 +867,9 @@ namespace gnubase::engine
 		void muteMidi(graph::EventBuffer& out, const graph::TransportBlock& transport) noexcept;
 		// A MIDI track's meter: the velocity of the loudest note that sounds, frame by frame, 127 as 1.
 		void meterMidi(const graph::ProcessContext& context) noexcept;
-		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity).
-		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept;
+		// The MIDI activity of what the instrument played in the block (ChannelState::midiActivity). With meters, a
+		// block that runs ahead: the value goes there to publish when the block plays (#3209).
+		void noteMidiActivity(const graph::EventBuffer& played, uint32_t frames, MeterPublication* meters) noexcept;
 		std::shared_ptr<ChannelState> m_state;
 		std::shared_ptr<const InstrumentChannel> m_instrument; // see playsInstrument
 		std::shared_ptr<graph::Processor> m_source;
@@ -1042,7 +1043,7 @@ namespace gnubase::engine
 
 		void process(const graph::ProcessContext& context) noexcept override
 		{
-			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
+			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate, context.meters);
 		}
 
 	protected:
