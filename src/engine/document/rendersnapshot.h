@@ -4,6 +4,7 @@
 #include "engine/audio/fades.h"
 #include "engine/document/document.h"
 #include "engine/dsp/warp.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/modifiers.h"
 #include "engine/midi/padvoices.h"
 
@@ -424,6 +425,8 @@ namespace gnubase::engine
 		std::string device; // MIDI channels: the MIDI device they name (Channel::device), whose output they may play to
 		int8_t inputChannel = -1;  // MIDI channels: the one the events played into it go out on, -1 (Any) for theirs
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
+		midi::HmtType hmtType = midi::HmtType::None; // Hermode tuning: the project's type and depth
+		int hmtDepth = 100;
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
 		// MIDI and instrument channels: NoteExpressionSetup's recordMidi, overdub and latchBuffer (#1515).
 		bool expressesMidi = false;

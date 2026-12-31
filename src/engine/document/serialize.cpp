@@ -23,6 +23,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/drumscore.h"
 #include "engine/midi/dynamics.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/patterns.h"
 #include "engine/processors/builtin.h"
@@ -815,7 +816,8 @@ namespace gnubase::engine
 	{
 		return {{"recordFileType", setup.recordFileType}, {"recordBitDepth", setup.recordBitDepth},
 			{"frameRate", time::frameRateName(setup.frameRate)}, {"startTime", setup.startTime},
-			{"length", setup.length}, {"barOffset", setup.barOffset}, {"timeFormat", setup.timeFormat}};
+			{"length", setup.length}, {"barOffset", setup.barOffset}, {"timeFormat", setup.timeFormat},
+			{"hmtType", setup.hmtType}, {"hmtDepth", setup.hmtDepth}};
 	}
 
 	ProjectSetup projectSetupFromJson(const Json& json, const ProjectSetup& fallback)
@@ -831,6 +833,7 @@ namespace gnubase::engine
 		setup.recordFileType = oneOf("recordFileType", setup.recordFileType, g_recordFileTypes);
 		setup.recordBitDepth = oneOf("recordBitDepth", setup.recordBitDepth, g_recordBitDepths);
 		setup.timeFormat = oneOf("timeFormat", setup.timeFormat, g_rulerTimeFormats);
+		setup.hmtType = oneOf("hmtType", setup.hmtType, midi::g_hmtTypes);
 		if (json.contains("frameRate"))
 		{
 			const std::string name = json.at("frameRate").get<std::string>();
@@ -842,6 +845,9 @@ namespace gnubase::engine
 		setup.startTime = json.value("startTime", setup.startTime);
 		setup.length = json.value("length", setup.length);
 		setup.barOffset = json.value("barOffset", setup.barOffset);
+		setup.hmtDepth = json.value("hmtDepth", setup.hmtDepth);
+		if (setup.hmtDepth < 0 || setup.hmtDepth > midi::g_hmtMaxDepth)
+			throw std::invalid_argument("hmtDepth must be from 0 to 100");
 
 		// What recording can write (AudioFileWriter): AIFF in integers, FLAC in 16 and 24 bits, Wave in every bit
 		// depth, 64-bit float among them.
@@ -3462,7 +3468,8 @@ namespace gnubase::engine
 		return {{"bypass", modifiers.bypass}, {"transpose", modifiers.transpose},
 			{"velocityShift", modifiers.velocityShift}, {"velocityCompression", modifiers.velocityCompression},
 			{"lengthCompression", modifiers.lengthCompression}, {"random", std::move(random)},
-			{"range", std::move(range)}};
+			{"range", std::move(range)}, {"applyTuning", modifiers.applyTuning},
+			{"useForAnalysis", modifiers.useForAnalysis}};
 	}
 
 	midi::Modifiers modifiersFromJson(const Json& json, const midi::Modifiers& fallback)
@@ -3501,6 +3508,8 @@ namespace gnubase::engine
 				if (range.minimum > range.maximum)
 					throw std::invalid_argument(name + ".minimum must not be above its maximum");
 			});
+		read(json, "applyTuning", modifiers.applyTuning, "modifiers");
+		read(json, "useForAnalysis", modifiers.useForAnalysis, "modifiers");
 		return modifiers;
 	}
 

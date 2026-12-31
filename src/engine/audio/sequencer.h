@@ -272,6 +272,8 @@ namespace gnubase::engine
 		// one output, channel and pitch (#1516).
 		uint32_t expressionTypeCount = 1;
 		midi::Modifiers modifiers; // for the notes played into the track (input); notes has them applied
+		midi::HmtType hmtType = midi::HmtType::None; // Hermode tuning: the project's type and depth
+		int hmtDepth = 100;
 		// The track's input transformer, which plays the input after the MIDI thru, and the rules it applies.
 		std::shared_ptr<processors::InputTransformerProcessor> inputTransformer;
 		std::vector<midi::LogicalRules> inputTransformerRules;
@@ -628,6 +630,9 @@ namespace gnubase::engine
 		// ends with the last of their note-offs (Live Input moves keys onto one note).
 		bool modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends,
 			uint32_t& endOutput) noexcept;
+		// Hermode tuning of the notes the input holds (#3375): retunes them as their tuning expressions when a note
+		// starts or ends, following the project's HMT type and depth.
+		void liveHermode(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// A note-on on the channel of its input: the keys there that aren't held lose the note their expression went
 		// to, which has faded as far as MPE is concerned.
 		void forgetReleased(uint8_t channel) noexcept;
@@ -779,6 +784,10 @@ namespace gnubase::engine
 		// the start of the next block, unless something else ended them first. m_inputEnding: any of them.
 		std::array<bool, g_notes> m_inputEnds{};
 		bool m_inputEnding = false;
+		// Hermode tuning of the input's notes: each held note's last offset in cents, NaN before its first tuning and
+		// while it isn't held; and Baroque mode's offsets of the harmony before, by pitch.
+		std::array<double, g_notes> m_liveHermode{};
+		std::array<double, 128> m_liveHermodePrevious{};
 		std::array<bool, g_notes> m_thruDown{};          // the keys MIDI thru holds (thru)
 		std::array<bool, size_t{16} * 3> m_thruPedals{}; // the pedals it holds, per channel (graph::holdsNotes)
 		bool m_thruHolds = false;                        // any of them

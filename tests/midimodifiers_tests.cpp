@@ -2,19 +2,24 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/modifiers.h"
+#include "plugin/events.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -365,7 +370,8 @@ TEST_CASE("channel.set changes a track's MIDI modifiers, which project.get shows
 					{{"target", "off"}, {"minimum", 0}, {"maximum", 0}}}},
 			{"range",
 				{{{"target", "off"}, {"minimum", 0}, {"maximum", 127}},
-					{{"target", "off"}, {"minimum", 0}, {"maximum", 127}}}}});
+					{{"target", "off"}, {"minimum", 0}, {"maximum", 127}}}},
+			{"applyTuning", false}, {"useForAnalysis", false}});
 
 	Json set = track.modify({{"transpose", 3}, {"random", {Json::object(), {{"target", "pitch"}, {"maximum", 2}}}}});
 	CHECK(set.at("transpose") == 3);
@@ -1333,4 +1339,215 @@ TEST_CASE("Freeze MIDI Modifiers takes shared copies and pattern events with not
 		CHECK(sounding(track) == played);
 		CHECK(partOf(track, track.part).value("hiddenNotes", Json::array()).empty());
 	}
+}
+
+namespace
+{
+	// A track's Hermode settings from project.get.
+	Json modifiersOf(Client& client, uint64_t channel)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each.at("modifiers");
+		return {};
+	}
+
+	// The tuning expressions a channel's render snapshot has, as [position, pitch, cents].
+	std::vector<std::tuple<int64_t, int, double>> tunings(Engine& engine, uint64_t channel)
+	{
+		std::vector<std::tuple<int64_t, int, double>> found;
+		const uint32_t tuning = gnubase::plugin::expressionId(gnubase::plugin::NoteExpression::Tuning);
+		for (const RenderChannel& render : engine.renderSnapshots().acquire().channels)
+			if (render.id == channel)
+				for (const RenderExpression& point : render.expressions)
+					if (point.type == tuning)
+						found.emplace_back(point.position, point.pitch, point.value * 100.0);
+		return found;
+	}
+}
+
+TEST_CASE("Hermode tuning retunes towards pure thirds, fifths and natural sevenths within its depth", "[unit]")
+{
+	using midi::HmtNote;
+	using midi::HmtType;
+	std::array<double, 2> offsets{};
+	const HmtNote fifth[2] = {{60, true, true}, {67, true, true}};
+	midi::hermodeOffsets(fifth, 2, HmtType::Reference, 100, nullptr, offsets.data());
+	CHECK(offsets[1] - offsets[0] == Catch::Approx(1.955).margin(0.02));
+	CHECK(std::abs(offsets[0]) <= midi::g_hmtMaxCents);
+	CHECK(std::abs(offsets[1]) <= midi::g_hmtMaxCents);
+
+	// Classic equalizes a little towards 12-tone equal temperament; depth scales it.
+	midi::hermodeOffsets(fifth, 2, HmtType::Classic, 100, nullptr, offsets.data());
+	const double classic = offsets[1] - offsets[0];
+	CHECK(classic > 1.85);
+	CHECK(classic < 1.955);
+	midi::hermodeOffsets(fifth, 2, HmtType::Classic, 50, nullptr, offsets.data());
+	CHECK(offsets[1] - offsets[0] == Catch::Approx(classic / 2.0).margin(0.001));
+	midi::hermodeOffsets(fifth, 2, HmtType::None, 100, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+	CHECK(offsets[1] == 0.0);
+	midi::hermodeOffsets(fifth, 2, HmtType::Classic, 0, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+	CHECK(offsets[1] == 0.0);
+
+	// A major third is tuned narrow, a minor third wide.
+	const HmtNote third[2] = {{60, true, true}, {64, true, true}};
+	midi::hermodeOffsets(third, 2, HmtType::Reference, 100, nullptr, offsets.data());
+	CHECK(offsets[1] - offsets[0] == Catch::Approx(-13.686).margin(0.05));
+	const HmtNote minorThird[2] = {{60, true, true}, {63, true, true}};
+	midi::hermodeOffsets(minorThird, 2, HmtType::Reference, 100, nullptr, offsets.data());
+	CHECK(offsets[1] - offsets[0] == Catch::Approx(15.641).margin(0.05));
+
+	// Only Pop Jazz tunes natural sevenths.
+	const HmtNote seventh[2] = {{60, true, true}, {70, true, true}};
+	midi::hermodeOffsets(seventh, 2, HmtType::PopJazz, 100, nullptr, offsets.data());
+	CHECK(offsets[1] - offsets[0] < -29.5);
+	CHECK(offsets[1] - offsets[0] > -31.2);
+	midi::hermodeOffsets(seventh, 2, HmtType::Classic, 100, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+	CHECK(offsets[1] == 0.0);
+
+	// Analysis only holds the reference at 0; a tuned note outside it moves the whole interval.
+	const HmtNote reference[2] = {{60, true, false}, {67, false, true}};
+	midi::hermodeOffsets(reference, 2, HmtType::Classic, 100, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+	CHECK(offsets[1] > 1.8);
+	CHECK(offsets[1] < 1.955);
+	// Analysis without Apply Tuning doesn't retune, and without analysis nothing retunes.
+	const HmtNote analyzeOnly[2] = {{60, true, false}, {67, true, false}};
+	midi::hermodeOffsets(analyzeOnly, 2, HmtType::Reference, 100, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+	CHECK(offsets[1] == 0.0);
+	const HmtNote tunedOnly[1] = {{67, false, true}};
+	midi::hermodeOffsets(tunedOnly, 1, HmtType::Reference, 100, nullptr, offsets.data());
+	CHECK(offsets[0] == 0.0);
+
+	// Baroque follows the harmony before: a note keeps its previous offset.
+	const HmtNote baroqueNote[1] = {{67, true, true}};
+	std::array<double, 128> previous{};
+	previous[67] = 20.0;
+	midi::hermodeOffsets(baroqueNote, 1, HmtType::Baroque, 100, previous.data(), offsets.data());
+	CHECK(offsets[0] == Catch::Approx(20.0));
+}
+
+TEST_CASE("Hermode tuning retunes a track's part notes that apply it from the tracks analyzed", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json piano = run(client, "track.add", {{"type", "instrument"}});
+	const Json synth = run(client, "track.add", {{"type", "instrument"}});
+	const uint64_t pianoTrack = piano.at("track").at("id").get<uint64_t>();
+	const uint64_t pianoChannel = piano.at("channel").at("id").get<uint64_t>();
+	const uint64_t synthTrack = synth.at("track").at("id").get<uint64_t>();
+	const uint64_t synthChannel = synth.at("channel").at("id").get<uint64_t>();
+	const uint64_t pianoPart =
+		run(client, "midiPart.add", {{"track", pianoTrack}, {"position", 0}, {"length", 4 * g_beatTicks}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t synthPart =
+		run(client, "midiPart.add", {{"track", synthTrack}, {"position", 0}, {"length", 4 * g_beatTicks}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	run(client, "note.add",
+		{{"part", pianoPart},
+			{"notes", {{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	run(client, "note.add",
+		{{"part", synthPart},
+			{"notes", {{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 67}, {"velocity", 0.5}}}}});
+	CHECK(tunings(engine, pianoChannel).empty());
+	CHECK(tunings(engine, synthChannel).empty());
+
+	// Without a Hermode type the settings change nothing.
+	run(client, "channel.set", {{"channel", pianoChannel}, {"modifiers", {{"useForAnalysis", true}}}});
+	run(client, "channel.set", {{"channel", synthChannel}, {"modifiers", {{"applyTuning", true}}}});
+	CHECK(modifiersOf(client, pianoChannel).at("useForAnalysis") == true);
+	CHECK(modifiersOf(client, synthChannel).at("applyTuning") == true);
+	CHECK(tunings(engine, synthChannel).empty());
+
+	run(client, "project.set", {{"hmtType", "classic"}, {"hmtDepth", 100}});
+	CHECK(run(client, "project.get").at("hmtType") == "classic");
+	CHECK(run(client, "project.get").at("hmtDepth") == 100);
+	// The piano only analyzes: it stays at 0, and the synth's fifth moves the whole interval.
+	CHECK(tunings(engine, pianoChannel).empty());
+	std::vector<std::tuple<int64_t, int, double>> played = tunings(engine, synthChannel);
+	REQUIRE(played.size() == 1);
+	CHECK(std::get<0>(played[0]) == 0);
+	CHECK(std::get<1>(played[0]) == 67);
+	CHECK(std::get<2>(played[0]) > 1.8); // cents
+	CHECK(std::get<2>(played[0]) < 1.955);
+
+	// With both tracks analyzed and applying tuning, both notes move and keep the pure interval between them.
+	run(client, "channel.set", {{"channel", pianoChannel}, {"modifiers", {{"applyTuning", true}}}});
+	run(client, "channel.set", {{"channel", synthChannel}, {"modifiers", {{"useForAnalysis", true}}}});
+	played = tunings(engine, synthChannel);
+	REQUIRE(played.size() == 1);
+	const std::vector<std::tuple<int64_t, int, double>> pianoTunings = tunings(engine, pianoChannel);
+	REQUIRE(pianoTunings.size() == 1);
+	CHECK(std::get<1>(pianoTunings[0]) == 60);
+	CHECK(std::get<2>(played[0]) - std::get<2>(pianoTunings[0]) > 1.85);
+	CHECK(std::get<2>(played[0]) - std::get<2>(pianoTunings[0]) < 1.955);
+	CHECK(std::get<2>(pianoTunings[0]) < 0.0);
+	CHECK(std::get<2>(played[0]) > 0.0);
+
+	// Depth scales the retuning; bypass plays the notes as they are.
+	const double tuned = std::get<2>(played[0]);
+	run(client, "project.set", {{"hmtDepth", 50}});
+	played = tunings(engine, synthChannel);
+	REQUIRE(played.size() == 1);
+	CHECK(std::get<2>(played[0]) == Catch::Approx(tuned / 2.0).margin(0.01));
+	run(client, "channel.set", {{"channel", synthChannel}, {"modifiers", {{"bypass", true}}}});
+	CHECK(tunings(engine, synthChannel).empty());
+	run(client, "history.undo");
+	CHECK(!tunings(engine, synthChannel).empty());
+	run(client, "project.set", {{"hmtType", "none"}});
+	CHECK(tunings(engine, synthChannel).empty());
+}
+
+TEST_CASE("Hermode tuning settings are saved with the project", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "hermode.dawproject").u8string();
+	ModifiedTrack track;
+	run(track.client, "project.set", {{"hmtType", "baroque"}, {"hmtDepth", 75}});
+	const Json set = track.modify({{"applyTuning", true}, {"useForAnalysis", true}});
+	CHECK(set.at("applyTuning") == true);
+	CHECK(set.at("useForAnalysis") == true);
+	run(track.client, "project.save", {{"path", file}});
+	run(track.client, "project.new");
+	run(track.client, "project.load", {{"path", file}});
+	const Json project = run(track.client, "project.get");
+	CHECK(project.at("hmtType") == "baroque");
+	CHECK(project.at("hmtDepth") == 75);
+	CHECK(project.at("channels")[0].at("modifiers") == set);
+}
+
+TEST_CASE("Hermode tuning retunes notes played into a track live", "[integration]")
+{
+	ModifiedTrack track;
+	run(track.client, "project.set", {{"hmtType", "classic"}, {"hmtDepth", 100}});
+	track.modify({{"applyTuning", true}, {"useForAnalysis", true}});
+	run(track.client, "midi.capture", {{"start", true}});
+	run(track.client, "midi.inject", {{"channel", track.channel}, {"messages", {message(10, {0x90, 60, 100})}}});
+	run(track.client, "audio.render", {{"frames", 64}});
+	run(track.client, "midi.inject", {{"channel", track.channel}, {"messages", {message(70, {0x90, 67, 100})}}});
+	run(track.client, "audio.render", {{"frames", 64}});
+	const auto played = captured(track.client);
+	// The first note starts at 0; the second note's start retunes both held notes.
+	const double half = 1.9073 / 2.0 / 100.0; // cents to semitones
+	const uint32_t low = midi::pitchBendToMidi1(midi::semitonesToBend(-half, midi::g_mpePitchRange));
+	const uint32_t high = midi::pitchBendToMidi1(midi::semitonesToBend(half, midi::g_mpePitchRange));
+	const uint32_t center = midi::pitchBendToMidi1(midi::semitonesToBend(0.0, midi::g_mpePitchRange));
+	const auto bend = [](uint32_t value)
+	{ return std::vector<int64_t>{static_cast<int64_t>(value & 0x7FU), static_cast<int64_t>((value >> 7U) & 0x7FU)}; };
+	const std::vector<int64_t> centerBytes = bend(center);
+	const std::vector<int64_t> highBytes = bend(high);
+	const std::vector<int64_t> lowBytes = bend(low);
+	const std::vector<std::vector<int64_t>> expected = {{10, 0xE0, centerBytes[0], centerBytes[1]}, {10, 0x90, 60, 100},
+		{70, 0xE0, highBytes[0], highBytes[1]}, {70, 0x90, 67, 100}, {70, 0xE0, lowBytes[0], lowBytes[1]}};
+	CHECK(played == expected);
 }

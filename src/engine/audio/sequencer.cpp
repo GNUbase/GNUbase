@@ -7,6 +7,7 @@
 #include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/expressionevent.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/midivalues.h"
 #include "engine/plugins/effectevents.h"
 #include "engine/plugins/pluginslot.h"
@@ -638,6 +639,7 @@ namespace gnubase::engine
 		  m_live(std::make_shared<LiveControls>()), m_overdubbed(graph::g_maxEventsPerBlock)
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
+		m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
 		for (graph::EventBuffer& held : m_routedEffectHeld)
 			held = graph::EventBuffer(g_notes);
 	}
@@ -955,6 +957,8 @@ namespace gnubase::engine
 		m_inputHeld.fill(false);
 		m_inputEnds.fill(false);
 		m_inputEnding = false;
+		m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
+		m_liveHermodePrevious.fill(0.0);
 		m_inputDown.fill(false);
 		m_inputKeys.fill(0);
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
@@ -1750,6 +1754,7 @@ namespace gnubase::engine
 		if (!transport.playing && m_jumps.playing()) // a stop: the instrument ends what the input held
 		{
 			m_inputHeld.fill(false);
+			m_liveHermode.fill(std::numeric_limits<double>::quiet_NaN());
 			for (size_t i = 0; i < g_notes; ++i)
 				if (m_routedLive[i] && !noteOff(static_cast<uint16_t>(g_notes + i), 0, out))
 				{
@@ -1839,6 +1844,9 @@ namespace gnubase::engine
 				continue;
 			const size_t index = ((event.channel % 16) * 128) + (event.key % 128);
 			m_inputHeld[index] = event.type == graph::ProcessEvent::Type::NoteOn;
+			if (event.type == graph::ProcessEvent::Type::NoteOff)
+				m_liveHermode[index] = std::numeric_limits<double>::quiet_NaN();
+			liveHermode(sequence, event.offset, out);
 		}
 		out.nextSource();
 		m_heldLive = m_live->held();
@@ -2288,6 +2296,48 @@ namespace gnubase::engine
 				chaseExpression(sequence, note, position, chase, offset, &out);
 		}
 		return true;
+	}
+
+	void MidiSequencer::liveHermode(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept
+	{
+		if (sequence.hmtType == midi::HmtType::None || sequence.hmtDepth <= 0 || sequence.modifiers.bypass ||
+			!sequence.modifiers.applyTuning || !sequence.modifiers.useForAnalysis)
+			return;
+		std::array<midi::HmtNote, midi::g_hmtMaxNotes> notes{};
+		std::array<uint16_t, midi::g_hmtMaxNotes> indices{};
+		size_t count = 0;
+		for (size_t index = 0; index < g_notes && count < notes.size(); ++index)
+			if (m_inputHeld[index])
+			{
+				notes[count] = {static_cast<int>(index % 128), true, true};
+				indices[count] = static_cast<uint16_t>(index);
+				++count;
+			}
+		if (count == 0)
+			return;
+		std::array<double, midi::g_hmtMaxNotes> cents{};
+		midi::hermodeOffsets(notes.data(), count, sequence.hmtType, sequence.hmtDepth,
+			sequence.hmtType == midi::HmtType::Baroque ? m_liveHermodePrevious.data() : nullptr, cents.data());
+		if (sequence.hmtType == midi::HmtType::Baroque)
+			for (size_t i = 0; i < count; ++i)
+				m_liveHermodePrevious[static_cast<size_t>(notes[i].pitch)] = cents[i];
+		const uint32_t tuning = plugin::expressionId(plugin::NoteExpression::Tuning);
+		for (size_t i = 0; i < count; ++i)
+		{
+			const uint16_t index = indices[i];
+			const bool fresh = std::isnan(m_liveHermode[index]);
+			if (!fresh && m_liveHermode[index] == cents[i])
+				continue;
+			m_liveHermode[index] = cents[i];
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::NoteExpression;
+			event.offset = offset;
+			event.channel = static_cast<uint8_t>(index / 128);
+			event.key = static_cast<uint8_t>(index % 128);
+			event.parameter = tuning;
+			event.parameterValue = cents[i] / 100.0;
+			out.add(event);
+		}
 	}
 
 	bool MidiSequencer::modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event,
@@ -2780,6 +2830,7 @@ namespace gnubase::engine
 		if (out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
 		{
 			m_inputHeld[index] = false;
+			m_liveHermode[index] = std::numeric_limits<double>::quiet_NaN();
 			return;
 		}
 		// No room: still held, it ends in the next block, as endAll's notes do (#870).

@@ -18,6 +18,7 @@
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
+#include "engine/midi/hermode.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -1858,6 +1859,105 @@ namespace gnubase::engine
 					point.gap = false; // its value is 0
 		}
 
+		// Hermode tuning (#3375, reference manual pp. 1101-1103): the project's HMT type and depth retune the notes of
+		// channels with Apply Tuning, following the notes of channels with Use for Analysis that sound at the same
+		// time. The retuning reaches the instrument as the notes' tuning expression points, at their start and whenever
+		// the sounding harmony changes it.
+		void applyHermode(const Project& project, RenderSnapshot& snapshot)
+		{
+			const midi::HmtType type = midi::hmtTypeFromString(project.setup.hmtType).value_or(midi::HmtType::None);
+			if (type == midi::HmtType::None || project.setup.hmtDepth <= 0)
+				return;
+			const uint32_t tuning = plugin::expressionId(plugin::NoteExpression::Tuning);
+			struct Voice
+			{
+				size_t channel = 0;
+				size_t note = 0;
+				bool analysis = false;
+				bool tuned = false;
+			};
+			std::vector<Voice> voices;
+			std::vector<int64_t> times;
+			for (size_t c = 0; c < snapshot.channels.size(); ++c)
+			{
+				const RenderChannel& channel = snapshot.channels[c];
+				if (channel.quiet || channel.muted || channel.modifiers.bypass)
+					continue;
+				const bool analysis = channel.modifiers.useForAnalysis;
+				const bool tuned = channel.modifiers.applyTuning;
+				if (!analysis && !tuned)
+					continue;
+				for (size_t n = 0; n < channel.notes.size(); ++n)
+				{
+					const RenderNote& note = channel.notes[n];
+					if (note.keySwitch || note.end <= note.start)
+						continue;
+					voices.push_back({c, n, analysis, tuned});
+					if (analysis)
+					{
+						times.push_back(note.start);
+						times.push_back(note.end);
+					}
+					else
+					{
+						times.push_back(note.start);
+					}
+				}
+			}
+			if (voices.empty())
+				return;
+			std::sort(times.begin(), times.end());
+			times.erase(std::unique(times.begin(), times.end()), times.end());
+			std::vector<double> last(voices.size(), std::numeric_limits<double>::quiet_NaN());
+			std::array<double, 128> previous{};
+			for (size_t t = 0; t + 1 < times.size(); ++t)
+			{
+				const int64_t at = times[t];
+				std::array<midi::HmtNote, midi::g_hmtMaxNotes> sounding{};
+				std::array<size_t, midi::g_hmtMaxNotes> which{};
+				size_t count = 0;
+				for (size_t v = 0; v < voices.size() && count < sounding.size(); ++v)
+				{
+					const RenderNote& note = snapshot.channels[voices[v].channel].notes[voices[v].note];
+					if (note.start <= at && note.end > at)
+					{
+						sounding[count] = {note.pitch, voices[v].analysis, voices[v].tuned};
+						which[count] = v;
+						++count;
+					}
+				}
+				if (count == 0)
+					continue;
+				std::array<double, midi::g_hmtMaxNotes> cents{};
+				midi::hermodeOffsets(sounding.data(), count, type, project.setup.hmtDepth,
+					type == midi::HmtType::Baroque ? previous.data() : nullptr, cents.data());
+				if (type == midi::HmtType::Baroque)
+					for (size_t i = 0; i < count; ++i)
+						if (sounding[i].analysis)
+							previous[static_cast<size_t>(sounding[i].pitch)] = cents[i];
+				for (size_t i = 0; i < count; ++i)
+				{
+					const size_t v = which[i];
+					if (!voices[v].tuned)
+						continue;
+					RenderChannel& channel = snapshot.channels[voices[v].channel];
+					RenderNote& note = channel.notes[voices[v].note];
+					if (!std::isnan(last[v]) && last[v] == cents[i])
+						continue;
+					if (std::isnan(last[v]) && cents[i] == 0.0)
+					{
+						last[v] = 0.0;
+						continue;
+					}
+					last[v] = cents[i];
+					channel.expressions.push_back(
+						{at, note.pitch, note.channel, tuning, cents[i] / 100.0, note.output});
+					if (at == note.start)
+						note.startsWith |= initialBit(tuning);
+				}
+			}
+		}
+
 		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
 		void finishChannel(const Project& project, RenderChannel& channel, bool early)
 		{
@@ -2132,6 +2232,8 @@ namespace gnubase::engine
 			render.device = channel.device;
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
+			render.hmtType = midi::hmtTypeFromString(project.setup.hmtType).value_or(midi::HmtType::None);
+			render.hmtDepth = project.setup.hmtDepth;
 			render.expressionBypass = channel.noteExpression.bypass;
 			render.expressesMidi = channel.noteExpression.recordMidi;
 			render.overdubsExpression = channel.noteExpression.overdub;
@@ -2720,6 +2822,7 @@ namespace gnubase::engine
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);
+		applyHermode(project, *snapshot);
 		for (RenderChannel& channel : snapshot->channels)
 			finishChannel(project, channel, channel.delay < 0 || early.count(channel.id) != 0);
 		for (auto& [track, feed] : layerFeeds)
