@@ -2447,6 +2447,13 @@ namespace gnubase::engine
 		return m_slots ? m_slots->keySwitches(slot, plugin) : std::vector<plugin::KeySwitch>{};
 	}
 
+	std::vector<plugin::NoteExpressionInfo> AudioEngine::slotNoteExpressions(
+		ObjectId slot, const std::string& plugin, uint32_t port, uint32_t channel) const
+	{
+		return m_slots ? m_slots->liveNoteExpressions(slot, plugin, port, channel)
+					   : std::vector<plugin::NoteExpressionInfo>{};
+	}
+
 	Json AudioEngine::slotLatency(ObjectId slot) const
 	{
 		// A slot latency constraining turned off adds none: its node passes the audio unchanged.
@@ -6086,12 +6093,17 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					// A plugin that runs may have neither, also as it took its names back.
+					Json noteExpressions = Json::array();
+					for (const plugin::NoteExpressionInfo& each : m_slots->noteExpressions(slot, channel.instrument))
+						noteExpressions.push_back(noteExpressionJson(each));
+					// A plugin that runs may have none, also as it took its names back.
 					const std::string made = m_slots->status(slot);
-					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
+					if (parameters.empty() && !rescanned && noteNames.empty() && noteExpressions.empty() &&
+						made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
-						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
+						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)},
+						{"noteExpressions", std::move(noteExpressions)}};
 					if (rescanned)
 						entry["rescan"] = true;
 					slots.push_back(std::move(entry));

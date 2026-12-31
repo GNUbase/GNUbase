@@ -1323,7 +1323,10 @@ namespace gnubase::ui
 				t("mixer.functionsTip") + R"("><svg class="icon" src="../icons/general-menu.svg"/></button>)";
 		if (m_kind == MixerKind::Window)
 			rml += R"(<button id="mixer-left-zone" type="toggle" toggle="left" class="icon-only" title=")" +
-				t("toolbar.showLeft") + R"("><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)";
+				t("toolbar.showLeft") + R"("><svg class="icon" src="../icons/layout-left-zone.svg"/></button>)" +
+				// The right zone, where the control room shows (reference manual p. 520).
+				R"(<button id="mixer-right-zone" type="toggle" toggle="right" class="icon-only" title=")" +
+				t("toolbar.showRight") + R"("><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)";
 		rml += R"(<button id="mixer-layout" menu="mixer-layout-pane" class="icon-only" title=")" +
 			t("toolbar.windowLayout") +
 			R"("><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
@@ -1355,7 +1358,8 @@ namespace gnubase::ui
 		std::string layout;
 		if (m_kind == MixerKind::Window)
 			layout += R"(<button type="toggle" toggle="menuBar">)" + t("windowLayout.menuBar") +
-				R"(</button><button type="toggle" toggle="left">)" + t("windowLayout.leftZone") + "</button>";
+				R"(</button><button type="toggle" toggle="left">)" + t("windowLayout.leftZone") +
+				R"(</button><button type="toggle" toggle="right">)" + t("windowLayout.rightZone") + "</button>";
 		layout += R"(<button type="toggle" trim-toggle="">)" + t("automation.showTrim") + "</button>" +
 			R"(<div setup-presets="channel"/><button setup-preset-save="channel">)" + t("setup.savePreset") +
 			R"(</button><button setup-all="channel">)" + t("setup.showAll") +

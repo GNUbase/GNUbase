@@ -585,8 +585,7 @@ namespace gnubase::engine
 		const Json controller = {{"type", "object"}, {"properties", {{"take", takeIndex}}}, {"required", {"position"}}};
 		const Json overdubbed = {{"type", "object"}, {"additionalProperties", false}, {"required", {"position"}},
 			{"properties",
-				{{"position", integer}, {"take", takeIndex},
-					{"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}}, {"value", number},
+				{{"position", integer}, {"take", takeIndex}, {"type", expressionTypeSchema()}, {"value", number},
 					{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}};
 		const Json track = {{"type", "object"}, {"additionalProperties", false},
 			{"properties",

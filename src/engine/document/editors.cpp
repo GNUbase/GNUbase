@@ -58,7 +58,8 @@ namespace gnubase::engine
 			bool announcedOpen = false;
 			std::vector<ObjectId> announced;
 			std::vector<ObjectId> announcedEventSelection;
-			uint64_t announcedNames = 0; // Project::noteNamesRevision: the sounds a view's soundsInUse comes from
+			uint64_t announcedNames = 0;       // Project::noteNamesRevision: the sounds a view's soundsInUse comes from
+			uint64_t announcedExpressions = 0; // Project::noteExpressionsRevision: the instrument's own expressions
 			ObjectId activePart = 0;
 			std::string editingMode = "allParts";
 			bool keepContents = false;
@@ -487,6 +488,36 @@ namespace gnubase::engine
 			return parts;
 		}
 
+		// The note expressions the instruments of the view's tracks list of their own (#1516): what the key editor's
+		// Parameter Selection and expression lanes can choose besides the common and MIDI kinds, in track order.
+		Json pluginExpressions(const Project& project, const EditorView& view)
+		{
+			Json list = Json::array();
+			std::set<uint32_t> seen;
+			for (const ObjectId partId : view.parts)
+			{
+				const auto part = project.midiParts.find(partId);
+				if (part == project.midiParts.end())
+					continue;
+				const auto track = project.trackById.find(part->second.track);
+				if (track == project.trackById.end())
+					continue;
+				auto channel = project.channels.find(track->second.channel);
+				if (channel != project.channels.end() && channel->second.format == ChannelFormat::None)
+					channel = project.channels.find(channel->second.output);
+				if (channel == project.channels.end() || channel->second.instrument.empty())
+					continue;
+				const auto found = project.instrumentNoteExpressions.find(channel->first);
+				if (found == project.instrumentNoteExpressions.end() ||
+					found->second.plugin != channel->second.instrument)
+					continue;
+				for (const plugin::NoteExpressionInfo& each : found->second.expressions)
+					if (each.id >= plugin::g_firstPluginExpression && seen.insert(each.id).second)
+						list.push_back(noteExpressionJson(each));
+			}
+			return list;
+		}
+
 		Json viewJson(
 			const Project& project, const std::string& editor, const EditorView& view, CommandContext& context)
 		{
@@ -529,8 +560,8 @@ namespace gnubase::engine
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
-				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
-				{"snap", view.snap}, {"eventColors", view.eventColors},
+				{"expressionType", view.expressionType}, {"noteExpressions", pluginExpressions(project, view)},
+				{"acousticFeedback", view.acousticFeedback}, {"snap", view.snap}, {"eventColors", view.eventColors},
 				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
@@ -885,8 +916,10 @@ namespace gnubase::engine
 						continue;
 					const EditorView view = current(*views, model, editor);
 					const uint64_t names = model.project().noteNamesRevision;
+					const uint64_t expressions = model.project().noteExpressionsRevision;
 					if (view.open == stored.announcedOpen && view.parts == stored.announced &&
-						view.eventSelection == stored.announcedEventSelection && names == stored.announcedNames)
+						view.eventSelection == stored.announcedEventSelection && names == stored.announcedNames &&
+						expressions == stored.announcedExpressions)
 						continue;
 					if (stored.project != model.openedRevision())
 						stored = view; // another project
@@ -894,6 +927,7 @@ namespace gnubase::engine
 					stored.announced = view.parts;
 					stored.announcedEventSelection = view.eventSelection;
 					stored.announcedNames = names;
+					stored.announcedExpressions = expressions;
 					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
 			});
@@ -916,7 +950,7 @@ namespace gnubase::engine
 		timeFormats.insert(timeFormats.end(), g_rulerTimeFormats.begin(), g_rulerTimeFormats.end());
 		const Json timeFormatSchema = {{"type", "string"}, {"enum", std::move(timeFormats)}};
 		const Json lanesHeightSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", 4000}};
-		const Json expressionTypeSchema = {{"type", "string"}, {"enum", g_pointExpressionNames}};
+		const Json expressionType = expressionTypeSchema();
 		const Json selectionSchema = {{"type", "array"},
 			{"items",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part", "note"}},
@@ -957,10 +991,11 @@ namespace gnubase::engine
 			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"trackLoop", boolean},
 			{"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema}, {"showNoteLength", boolean},
 			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
-			{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
-			{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-			{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}};
+			{"expressionType", expressionType},
+			{"noteExpressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}, {"acousticFeedback", boolean},
+			{"snap", boolean}, {"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean},
+			{"showFilters", boolean}, {"showValueDisplay", boolean}, {"showStatusLine", boolean},
+			{"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -974,9 +1009,9 @@ namespace gnubase::engine
 					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "trackLoop", "trackLoopStart",
 					"trackLoopEnd", "showNoteLength", "gridType", "lanes", "showLanes", "soundSlotsLane",
 					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
-					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback", "snap",
-					"eventColors", "indicateTranspositions", "transpositions", "showFilters", "showValueDisplay",
-					"showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"}}};
+					"showExpression", "expressionDoubleClick", "expressionType", "noteExpressions", "acousticFeedback",
+					"snap", "eventColors", "indicateTranspositions", "transpositions", "showFilters",
+					"showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -1060,7 +1095,9 @@ namespace gnubase::engine
 			"expression (pp. 1303-1313): showExpression shows the notes' expression over them, expressionDoubleClick "
 			"makes a double click on a note open the expression editor instead of deleting it, and expressionType is "
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
-			"aftertouch, polyPressure or a MIDI controller, cc0 to cc127. "
+			"aftertouch, polyPressure, a MIDI controller cc0 to cc127, or plugin<id> for a plugin's own expression "
+			"that noteExpressions lists. noteExpressions lists the own expressions of the instruments of the view's "
+			"tracks, with their names and ranges (#1516). "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
 			"velocity lane edits (pp. 1192, 1259). snap (p. 1141, on at first): editing notes and controller events "
 			"in the key and drum editor snaps to their grid; it is the editor's own, not the project window's "
@@ -1110,6 +1147,7 @@ namespace gnubase::engine
 			stored.announced = ordered(model.project(), stored.parts);
 			stored.announcedEventSelection = stored.eventSelection;
 			stored.announcedNames = model.project().noteNamesRevision;
+			stored.announcedExpressions = model.project().noteExpressionsRevision;
 			Json result = viewJson(model.project(), editor, stored, context);
 			if (takesInput(stored) && !took)
 				live->editor = editor;
@@ -1210,11 +1248,11 @@ namespace gnubase::engine
 					{"gridType", gridTypeSchema}, {"lanes", lanesSchema}, {"showLanes", boolean},
 					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
 					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
-					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
-					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
-					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
-					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
+					{"showExpression", boolean}, {"expressionDoubleClick", boolean}, {"expressionType", expressionType},
+					{"acousticFeedback", boolean}, {"snap", boolean}, {"eventColors", eventColorsSchema},
+					{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
+					{"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema},
+					{"showPartBorders", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1426,7 +1464,12 @@ namespace gnubase::engine
 				view.gridType = parameters.value("gridType", view.gridType);
 				view.showExpression = parameters.value("showExpression", view.showExpression);
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
-				view.expressionType = parameters.value("expressionType", view.expressionType);
+				if (parameters.contains("expressionType"))
+				{
+					const std::string type = parameters.at("expressionType").get<std::string>();
+					require(expressionFromName(type).has_value(), "expressionType must be an expression's name");
+					view.expressionType = type;
+				}
 				view.acousticFeedback = parameters.value("acousticFeedback", view.acousticFeedback);
 				view.snap = parameters.value("snap", view.snap);
 				view.eventColors = parameters.value("eventColors", view.eventColors);

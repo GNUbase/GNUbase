@@ -268,13 +268,14 @@ namespace gnubase::engine::plugins
 		mutable std::mutex mutex;
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
-		bool unknown = false;                    // it failed as the engine didn't know the plugin
-		std::string failedWith;                  // the error it failed with, for problem
-		std::vector<plugin::NoteName> noteNames; // an instrument's, as readNoteNames last read them
-		std::optional<EditorResult> editor;      // the open editor, while the slot's current plugin hosts it
-		uint64_t editorEpoch = 0;                // the plugin's host instance epoch when the editor opened
-		bool guiOpen = false;                    // the plugin's Gui editor was created and not destroyed yet
-		std::optional<LiveState> live;           // what the plugin saved last for saveStates
+		bool unknown = false;                                    // it failed as the engine didn't know the plugin
+		std::string failedWith;                                  // the error it failed with, for problem
+		std::vector<plugin::NoteName> noteNames;                 // an instrument's, as readNoteNames last read them
+		std::vector<plugin::NoteExpressionInfo> noteExpressions; // its own, as readNoteExpressions last read them
+		std::optional<EditorResult> editor; // the open editor, while the slot's current plugin hosts it
+		uint64_t editorEpoch = 0;           // the plugin's host instance epoch when the editor opened
+		bool guiOpen = false;               // the plugin's Gui editor was created and not destroyed yet
+		std::optional<LiveState> live;      // what the plugin saved last for saveStates
 
 		// Command thread.
 		uint64_t generation = 0;
@@ -328,6 +329,26 @@ namespace gnubase::engine::plugins
 					{ return a.key == b.key && a.name == b.name; }))
 				return false;
 			noteNames = std::move(read);
+			return true;
+		}
+		// [plugin job thread] Reads the note expressions an instrument's plugin lists for its first note port and
+		// channel 0; whether they changed.
+		bool readNoteExpressions()
+		{
+			const std::shared_ptr<PluginSlot> current = instrument ? currentProcessor() : nullptr;
+			if (!current)
+				return false;
+			std::vector<plugin::NoteExpressionInfo> read = current->noteExpressions(0, 0);
+			const std::scoped_lock lock(mutex);
+			if (std::equal(read.begin(), read.end(), noteExpressions.begin(), noteExpressions.end(),
+					[](const plugin::NoteExpressionInfo& a, const plugin::NoteExpressionInfo& b)
+					{
+						return a.id == b.id && a.name == b.name && a.shortName == b.shortName && a.unit == b.unit &&
+							a.minValue == b.minValue && a.maxValue == b.maxValue && a.defaultValue == b.defaultValue &&
+							a.stepCount == b.stepCount && a.flags == b.flags;
+					}))
+				return false;
+			noteExpressions = std::move(read);
 			return true;
 		}
 		// [plugin job thread] Saves the plugin's state into live; base is the slot's. A plugin that can't keeps live.
@@ -528,12 +549,13 @@ namespace gnubase::engine::plugins
 			const std::shared_ptr<PluginSlot> processor = instance->currentProcessor();
 			if (!processor || !processor->refreshParameters(what))
 				return;
-			const bool renamed = instance->readNoteNames(); // another preset may name other keys
+			const bool renamed = instance->readNoteNames();                  // another preset may name other keys
+			const bool expressionsChanged = instance->readNoteExpressions(); // and list other expressions
 			if (instance->pendingLoads.load(std::memory_order_acquire) != 0)
 			{
 				// The load's finish command brings its parameters to the document; don't pre-empt it. It brings no
 				// names, and the load job won't find these new again.
-				if (renamed)
+				if (renamed || expressionsChanged)
 					m_shared->changed();
 				return;
 			}
@@ -736,6 +758,7 @@ namespace gnubase::engine::plugins
 					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
 						shared->mode.load(), shared->changes, external.get(), externalInstrument.get()));
 					instance->readNoteNames();
+					instance->readNoteExpressions();
 				}
 				catch (const std::exception& error)
 				{
@@ -960,6 +983,26 @@ namespace gnubase::engine::plugins
 		return processor ? processor->keySwitches() : std::vector<plugin::KeySwitch>{};
 	}
 
+	std::vector<plugin::NoteExpressionInfo> SlotInstances::noteExpressions(
+		uint64_t slot, const std::string& plugin) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end() || found->second->plugin != plugin)
+			return {};
+		const std::scoped_lock lock(found->second->mutex);
+		return found->second->noteExpressions;
+	}
+
+	std::vector<plugin::NoteExpressionInfo> SlotInstances::liveNoteExpressions(
+		uint64_t slot, const std::string& plugin, uint32_t port, uint32_t channel) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end() || found->second->plugin != plugin)
+			return {};
+		const std::shared_ptr<PluginSlot> processor = found->second->currentProcessor();
+		return processor ? processor->noteExpressions(port, channel) : std::vector<plugin::NoteExpressionInfo>{};
+	}
+
 	std::map<uint64_t, uint32_t> SlotInstances::takeRescans()
 	{
 		std::map<uint64_t, uint32_t> rescans;
@@ -1009,6 +1052,7 @@ namespace gnubase::engine::plugins
 				if (!processor || !processor->restoreState(*before))
 					return;
 				static_cast<void>(instance->readNoteNames());
+				static_cast<void>(instance->readNoteExpressions());
 				// The plugin's own rescan may have come while the load's job still held it back.
 				instance->rescans.fetch_or(plugin::HostParams::Values, std::memory_order_release);
 				shared->changed();
@@ -1053,8 +1097,9 @@ namespace gnubase::engine::plugins
 							static_cast<void>(processor->saveState(result.state, plugin::StateContext::Project));
 						}
 						const bool renamed = result.ok && instance->readNoteNames();
+						const bool expressionsChanged = result.ok && instance->readNoteExpressions();
 						promise->set_value(std::move(result));
-						if (renamed && !shared->closing)
+						if ((renamed || expressionsChanged) && !shared->closing)
 							shared->changed();
 					}
 					catch (...)
