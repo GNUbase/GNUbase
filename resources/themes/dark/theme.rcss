@@ -2503,7 +2503,7 @@
 	{
 		color: #d76a73;
 	}
-	.media-list span.detail
+	.media-list span.detail, .media-list span.col, .media-columns
 	{
 		color: #b7bbc0;
 	}

@@ -64,6 +64,8 @@ style, subStyle, character, key, rating, tempo), `file` (author, comment) and `u
   `fxchainpreset`, `video` and `project`, by the extensions in `medialibrary.cpp`. Audio and MIDI files and loops are
   read for their length; video files are listed even when they can't be read (without a length, with `movie` when they
   have audio GNUbase can play); the preset, pattern and project files are listed without their content being read.
+- `rating` is the Rating Filter (p. 781): the files whose `rating` attribute has at least as many stars, and files
+  without one fit none. The rack sends the stars that its Rating Filter list shows.
 - `count` names attributes whose values the result counts in `counts`, for the filter's columns: what the text, the
   folder, the types and the other attributes' filters leave, so that further values of a filtered attribute can be seen.
 - `logical` is the logical filter (pp. 791-793): up to seven lines, each with the `attributes` it looks at, or the
@@ -96,9 +98,9 @@ databases on external drives (pp. 804-806); a scan that waits while the project 
 effects by their words; scans of new, changed, removed, hidden and unreadable files and names that aren't valid text,
 the library read again by another engine; a folder spelled in another case; a folder that isn't there; folders inside
 each other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder,
-type and attributes with their counts and limit; attributes set and taken away, all or none; favorites and browsing;
-the media types of p. 781 beside audio and MIDI files, in a search and in browsing; the logical filter's operators, Any
-Attribute and the numbers it leaves to the lines that name them, words of other scripts and a value without one,
-several attributes in a line, its seven lines and the mistakes it refuses; the attributes the user defines, a name with
-a colon and a comma, one of sixty letters, the values by type, the searches that find them, and taking one away with its
-values.
+type and attributes with their counts and limit, and the rating filter with its stars; attributes set and taken away,
+all or none; favorites and browsing; the media types of p. 781 beside audio and MIDI files, in a search and in
+browsing; the logical filter's operators, Any Attribute and the numbers it leaves to the lines that name them, words of
+other scripts and a value without one, several attributes in a line, its seven lines and the mistakes it refuses; the
+attributes the user defines, a name with a colon and a comma, one of sixty letters, the values by type, the searches
+that find them, and taking one away with its values.

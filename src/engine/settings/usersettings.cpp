@@ -1994,6 +1994,22 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaColumns",
+					"The columns of the media browser's results (reference manual p. 778), by media type (audio, midi "
+					"and so on), or all for every type: for each, the attributes that show as columns and whether "
+					"each does. The name has a column always, and what a set leaves out has its default: the length "
+					"and the tempo.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							Json{{"type", "object"}, {"additionalProperties", Json{{"type", "boolean"}}}}}},
+					Json::object()},
+				{"ui.mediaSettings",
+					"How the media browser shows its files (reference manual p. 807): showExtensions, "
+					"whether the results show the files' name extensions. What it leaves out has its default, which "
+					"shows them.",
+					Json{{"type", "object"}, {"properties", Json{{"showExtensions", Json{{"type", "boolean"}}}}},
+						{"additionalProperties", false}},
+					Json::object()},
 				{"ui.mediaPreview",
 					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
 					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
