@@ -165,9 +165,8 @@ namespace gnubase::engine::midi
 				model.runEdit(
 					"automation.release", project, {{"controls", Json::array({std::move(control)})}}, context);
 			}
-			catch (const CommandError&)
+			catch (const CommandError&) // NOLINT(bugprone-empty-catch): the lane is gone: nothing to let go of
 			{
-				// The lane is gone: nothing to let go of.
 			}
 		}
 
@@ -1268,7 +1267,7 @@ namespace gnubase::engine::midi
 				{
 					m_surface.winding = 0;
 				}
-				else if (data1 >= NoteFaderTouch && data1 <= NoteFaderTouch + g_strips)
+				else if (data1 >= NoteFaderTouch && data1 <= NoteFaderTouch + static_cast<int>(g_strips))
 				{
 					// A fader's touch and release (notes 104 to 111, and the master fader's 112, p. 8): it tells
 					// exactly how long the fader is held, for touch automation (pp. 885, 894).
