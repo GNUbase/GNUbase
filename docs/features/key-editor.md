@@ -122,6 +122,9 @@ the edits of several parts go in one `history.transaction`.
                                       (not in the drum editor); .checked while on
     button.key-input[setting=indicateTranspositions]
                                       Indicate Transpositions (not in the drum editor); .checked while on
+  .status-line.key-editor-status      the independent track loop's Track Loop Start and Track Loop End
+                                      (span.status-field[status=loopStart|loopEnd]) while it is on, below the toolbar
+                                      (pp. 1142, 1230); .shown then, not in the in-place editor
   .info-line.key-editor-info          the first selected note: textdisplay[field=start|end|length|pitch|velocity|
                                       releaseVelocity|channel]; .empty without, .multiple with several selected;
                                       its fields are the sections of the set keyEditorInfoLine, drumEditorInfoLine
@@ -222,6 +225,10 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   lower half too, and a press in the upper half sets neither the loop nor, its locators hidden, the project's range.
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
   a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
+- **Status line** (#719, pp. 1221, 1230): below the toolbar, `.status-line.key-editor-status` shows the loop's Track
+  Loop Start and Track Loop End (`.status-field[status=loopStart|loopEnd]`) while the view's Independent Track Loop is on,
+  in the ruler's time format, and hides while it is off (`KeyEditor::showStatusLine`). The in-place editors have none.
+  Mouse Time Position and Mouse Value, and the Set up Window Layout item that shows and hides the line, follow.
 - **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes
   at the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
   during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown
@@ -420,31 +427,33 @@ come before the project window's keys, so Delete deletes the notes, not the proj
 
 ## Not yet
 
-The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant,
-the status line and Set up Window Layout; the zoom sliders; drum map names in the key editor and articulation names;
-Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools; quantizing from the
-toolbar (#132) and the Length section's functions (#133); editing selection ranges (moving, resizing and splitting the
-notes at their edges, pp. 287-288) and the info line's Range Start, Range End and Range Length (p. 1199).
+The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant, the
+status line's Mouse Time Position and Mouse Value and the Set up Window Layout that shows and hides it; the zoom
+sliders; drum map names in the key editor and articulation names; Add to Chord Track, Match with Chord Track, Create
+Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length section's functions (#133);
+editing selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and the info line's
+Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
 - `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a
-  bar; the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed,
-  scrolled, with another grid and signature, and per sound in the drum editor; the key and drum editors' ruler menu item
-  for grid line emphasis and the lines on metronome clicks taking their click's accent in the note display and the
-  controller lanes, from the default pattern, a pattern with a muted click, the signature's changes and another client's
-  setting, and the rows of their own snaps; the drumstick and the draw tool on the lanes in 7/8 with a grid of quarters;
-  the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the zoom history, bar numbers
-  and time format menu in both editors; each gesture on the locators, a click that slips by less than a drag, cycle
-  mode, a reversed range and following the transport; the independent track loop's bar in the key and drum editors'
-  ruler, which takes the active part's range at first and shows what of the loop lies in the stretch, the loop's start
-  and end set by Ctrl (Cmd) and Alt (Opt) clicks while the project's locators stay where they were, the locators hidden
-  while the loop is on with a press in the ruler's upper half then setting nothing and its lower half still locating,
-  and the locators back once it is off; the project cursor in both editors, after a tempo change, zoomed, scrolled and
-  during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F and
-  after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part and track, the
-  other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
-  `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
+bar; the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed,
+scrolled, with another grid and signature, and per sound in the drum editor; the key and drum editors' ruler menu item
+for grid line emphasis and the lines on metronome clicks taking their click's accent in the note display and the
+controller lanes, from the default pattern, a pattern with a muted click, the signature's changes and another client's
+setting, and the rows of their own snaps; the drumstick and the draw tool on the lanes in 7/8 with a grid of quarters;
+the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the zoom history, bar numbers and
+time format menu in both editors; each gesture on the locators, a click that slips by less than a drag, cycle mode, a
+reversed range and following the transport; the independent track loop's bar in the key and drum editors' ruler, which
+takes the active part's range at first and shows what of the loop lies in the stretch, the loop's start and end set by
+Ctrl (Cmd) and Alt (Opt) clicks while the project's locators stay where they were, the locators hidden while the loop is
+on with a press in the ruler's upper half then setting nothing and its lower half still locating, and the locators back
+once it is off, with the loop's start and end in the key and drum editors' status line, in the ruler's time format and
+gone once it is off; the project cursor in both editors, after a tempo change, zoomed, scrolled and during playback,
+Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F and after a restart; the
+part borders dragged and undone, a note drawn in the added stretch, a locked part and track, the other parts' notes
+grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
+`tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
   editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,
   #2898): Select All, None, Invert, In Loop, From Start to Cursor and From Cursor to End by key and from both windows'

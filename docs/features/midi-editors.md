@@ -189,8 +189,9 @@ sends `editor.*` commands.
   and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`). In the ruler of all
   three editors a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click there set its start and Alt (Opt) and
   a click its end, snapped, and the key and drum editors hide the project's locators while the loop is on (p. 1142); the
-  list editor's status line has Track Loop Start/End while it is on (p. 1250). MIDI > Repeat Loop
-  (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while that is on.
+  key and drum editors' status line has its Track Loop Start and Track Loop End while it is on (pp. 1142, 1230,
+  [key-editor.md](key-editor.md)), and the list editor's (p. 1250). MIDI > Repeat Loop (`editor.repeatLoop`) fills the
+  active part up with the focused editor's loop, and is enabled while that is on.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
   the project window has selected. The audio part editor has no Delete, so the item is disabled there.

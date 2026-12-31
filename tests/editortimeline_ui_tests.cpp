@@ -860,6 +860,47 @@ TEST_CASE("the independent track loop shows in the key and drum editors' ruler, 
 	REQUIRE(f.app.waitUntil([&] { return transport("left") == g_beatSamples; }));
 }
 
+TEST_CASE("the independent track loop's start and end show in the key and drum editors' status line", "[ui]")
+{
+	// #719, reference manual pp. 1142, 1230: below the toolbar, the status line has Track Loop Start and Track Loop End
+	// while the loop is on, in the ruler's time format.
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	const auto line = [&] { return f.elements(".key-editor-status"); };
+	const auto text = [&](const char* side)
+	{
+		const Json found = f.elements(std::string(".key-editor-status .status-field[status=") + side + "]");
+		return found.empty() ? std::string() : found.at(0).value("text", "");
+	};
+	const auto shows = [&] { return !line().empty() && line().at(0).at("visible").get<bool>(); };
+
+	// The line is there, and shows nothing while the loop is off, also with a loop range set.
+	REQUIRE(line().size() == 1);
+	CHECK(!shows());
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"trackLoopStart", 2 * g_quarter}, {"trackLoopEnd", 6 * g_quarter}});
+	CHECK(!shows());
+
+	// Turned on, it shows the loop's start and end in the ruler's time format.
+	f.app.call("editor.set", {{"editor", "window"}, {"trackLoop", true}, {"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return shows(); }));
+	REQUIRE(f.app.waitUntil([&] { return text("loopStart") == "48000" && text("loopEnd") == "144000"; }));
+
+	// Another ruler format changes them, and a moved end follows.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "barsBeats"}});
+	REQUIRE(
+		f.app.waitUntil([&] { return text("loopStart") == "0001.03.01.000" && text("loopEnd") == "0002.03.01.000"; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"trackLoopEnd", 8 * g_quarter}});
+	REQUIRE(f.app.waitUntil([&] { return text("loopEnd") == "0003.01.01.000"; }));
+
+	// Turned off, the status line goes and its fields are emptied.
+	f.app.call("editor.set", {{"editor", "window"}, {"trackLoop", false}});
+	REQUIRE(f.app.waitUntil([&] { return !shows(); }));
+	CHECK(text("loopStart").empty());
+	CHECK(text("loopEnd").empty());
+}
+
 TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
 {
 	const std::string content = GENERATE(as<std::string>(), "key", "drum");

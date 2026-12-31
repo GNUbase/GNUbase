@@ -416,6 +416,9 @@ namespace gnubase::ui
 		void showRulerMenu();
 		void placeRuler();
 		void placeLocators();
+		// The status line below the toolbar (pp. 1221, 1230): Track Loop Start and Track Loop End while the view's
+		// independent track loop is on, in the ruler's time format.
+		void showStatusLine();
 		void setTimeFormat(const std::string& format, bool primary);
 		void setUserFrames(int framesPerSecond);
 		bool bordersShown() const { return !m_inPlace && m_view.value("showPartBorders", false); }
@@ -632,7 +635,8 @@ namespace gnubase::ui
 		bool m_linking = false; // applying the project window's range: don't report it back
 		std::unique_ptr<EditorRuler> m_ruler;
 		std::unique_ptr<PartBorders> m_borders;
-		TimeContext m_time;       // the project's, read once per show
+		Rml::ObserverPtr<Rml::Element> m_statusLine; // the key and drum editors' status line
+		TimeContext m_time;                          // the project's, read once per show
 		float m_gridWidth = 0.0F; // the note display's width in dp that placeGrid placed the lines for
 		std::function<void()> m_drumMapSetup;
 		KeyTool m_tool = KeyTool::ObjectSelection;

@@ -10,6 +10,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <functional>
@@ -150,6 +151,34 @@ namespace gnubase::ui
 		m_ruler->showTrackLoop(m_view.value("trackLoop", false), m_view.value("trackLoopStart", int64_t{0}),
 			m_view.value("trackLoopEnd", int64_t{0}));
 		showRulerMenu();
+	}
+
+	// The status line below the toolbar (pp. 1221, 1230): the independent track loop's start and end while the view's
+	// loop is on, in the ruler's time format, as the list editor's status line shows them (p. 1250). It shows only
+	// then: Mouse Time Position and Mouse Value follow.
+	void KeyEditor::showStatusLine()
+	{
+		Rml::Element* line = m_statusLine.get();
+		if (line == nullptr)
+			return;
+		const auto start = m_view.value("trackLoopStart", int64_t{0});
+		const auto end = m_view.value("trackLoopEnd", int64_t{0});
+		const bool shown = m_view.value("trackLoop", false) && end > start;
+		setClass(line, "shown", shown);
+		if (!shown)
+			return;
+		const TimeFormat format = editorTimeFormat(m_view, m_project); // the ruler's format (pp. 1132, 1199)
+		const auto field = [line](const char* side)
+		{ return line->QuerySelector(std::string(".status-field[status=") + side + "]"); };
+		const auto set = [this, format](Rml::Element* element, int64_t ticks)
+		{
+			const std::string rml =
+				Rml::StringUtilities::EncodeRml(formatTime(format, m_time.tempo.toSeconds(ticks), m_time));
+			if (element != nullptr && element->GetInnerRML() != rml)
+				element->SetInnerRML(rml);
+		};
+		set(field("loopStart"), start);
+		set(field("loopEnd"), end);
 	}
 
 	void KeyEditor::showRulerMenu()
