@@ -1926,7 +1926,7 @@ namespace gnubase::ui
 		if (row >= m_items.size())
 			return;
 		const MediaItem& item = m_items[row];
-		const std::string attribute = cell.GetAttribute<Rml::String>("media-attribute", "");
+		const auto attribute = cell.GetAttribute<Rml::String>("media-attribute", "");
 		if (!editableValue(item, attribute))
 			return;
 		if (m_editCell)
