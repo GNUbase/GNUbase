@@ -4,6 +4,8 @@
 // thread plays them (engine/audio/modulation.h).
 #include "engine/document/modulators.h"
 
+#include "engine/audio/modulation.h"
+
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -295,6 +297,17 @@ namespace gnubase::engine
 			return json;
 		}
 
+		// toJson with what the modulator plays over one cycle of its speed, which the waveform displays draw (pp.
+		// 1053-1054). Only the commands that describe a modulator have it, not the project file and the events.
+		Json describedJson(const Project& project, const Modulator& modulator)
+		{
+			Json json = toJson(project, modulator);
+			std::vector<double> waveform = modulatorWaveform(modulator);
+			if (!waveform.empty())
+				json["waveform"] = std::move(waveform);
+			return json;
+		}
+
 		void setParameters(Modulator& modulator, const Json& values)
 		{
 			const processors::BuiltinInfo& info = infoOf(modulator);
@@ -448,7 +461,7 @@ namespace gnubase::engine
 
 		Json resultOf(const Project& project, CommandContext& context, const Modulator& modulator)
 		{
-			return announce(project, context, {{"modulator", toJson(project, modulator)}});
+			return announce(project, context, {{"modulator", describedJson(project, modulator)}});
 		}
 		// Modulator presets (reference manual pp. 1066, 1074-1075): files named name.modpreset in "Modulator
 		// Presets/<type>" in the settings folder, each with the modulator type and its settings (parameters by their
@@ -1031,7 +1044,10 @@ namespace gnubase::engine
 				"name, "
 				"bypass, parameters by key, trigger, a shaper's nodes, its connections with id, target, depth, "
 				"bipolar and bypass, and settingsB (true while setting B is active); once it has two A/B settings, "
-				"otherParameters and, for a shaper, otherNodes hold the other bank.",
+				"otherParameters and, for a shaper, otherNodes hold the other bank. waveform is what it plays over "
+				"one cycle of its speed, 64 values from 0 to 1 for the waveform displays (reference manual pp. "
+				"1053-1054): a Step Modulator's whole sequence, four cycles of Random's speed, and none for an "
+				"Envelope Follower, whose output the audio it hears decides.",
 				schema({{"track", integer}}), schema({{"modulators", {{"type", "array"}}}}, {"modulators"}), true},
 			"List modulators",
 			[](Project& project, CommandContext& context)
@@ -1040,7 +1056,7 @@ namespace gnubase::engine
 				Json modulators = Json::array();
 				for (const Modulator& modulator : project.modulators)
 					if (track == 0 || modulator.track == track)
-						modulators.push_back(toJson(project, modulator));
+						modulators.push_back(describedJson(project, modulator));
 				return Json{{"modulators", std::move(modulators)}};
 			});
 

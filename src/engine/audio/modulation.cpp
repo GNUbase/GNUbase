@@ -272,6 +272,100 @@ namespace gnubase::engine
 		return 16.0 / static_cast<double>(1U << (index / 3)) * variants.at(index % 3);
 	}
 
+	namespace
+	{
+		// What a modulator plays, from 0 to 1, at a phase of its cycle, by the functions the audio thread plays it
+		// with. cycles counts the cycles since the display started, which a Step Modulator's steps and Random's values
+		// change with.
+		double waveformAt(ModulatorType type, ObjectId id, const std::vector<ModulatorNode>& nodes,
+			const std::array<double, g_modulatorParameters>& values, double phase, double cycles) noexcept
+		{
+			using P = ModulatorParameter;
+			switch (type)
+			{
+			case ModulatorType::Lfo:
+				return lfoWave(static_cast<int>(std::lround(values[P::LfoWave])), values[P::LfoShape], phase, 0, id);
+			case ModulatorType::Step:
+				return stepLevel(values, cycles);
+			case ModulatorType::Random:
+			{
+				const auto model = static_cast<RandomModel>(std::lround(values[P::RandomModels]));
+				const auto cycle = static_cast<int64_t>(std::floor(cycles));
+				const double within = cycles - std::floor(cycles);
+				if (model == RandomModel::Steps)
+					return randomAt(id, cycle);
+				const double glide = within * within * (3.0 - (2.0 * within));
+				const auto eitherEnd = [](double value) { return 0.5 + ((value - 0.5) * 0.5); };
+				// Drift goes on from the value its last cycle left, which the display has not: it starts at the
+				// middle.
+				const double from = model == RandomModel::Smooth ? randomAt(id, cycle) : eitherEnd(randomAt(id, cycle));
+				const double to =
+					model == RandomModel::Smooth ? randomAt(id, cycle + 1) : eitherEnd(randomAt(id, cycle + 1));
+				return lerp(from, to, glide);
+			}
+			case ModulatorType::Shaper:
+				return envelope(nodes, phase);
+			case ModulatorType::AttackDecay:
+			{
+				const double attack = std::clamp(values[P::AttackDecaySkew], 0.001, 0.999);
+				return automationBend(
+					phase < attack ? phase / attack : (1.0 - phase) / (1.0 - attack), values[P::AttackDecayCurve]);
+			}
+			case ModulatorType::MorphLfo:
+			{
+				const double second = phase + values[P::MorphPhase2];
+				return lerp(morphWave(values[P::MorphCurve1], phase),
+					morphWave(values[P::MorphCurve2], second - std::floor(second)), values[P::MorphAmount]);
+			}
+			case ModulatorType::WavefoldLfo:
+				return wavefold(phase, values[P::FoldAmount], values[P::FoldShape]);
+			case ModulatorType::Macro:
+				return values[P::MacroValue];
+			case ModulatorType::Crossfader:
+				return lerp(values[P::CrossfaderInput2], values[P::CrossfaderInput1], values[P::CrossfaderFade]);
+			case ModulatorType::SampleHold:
+				return values[P::SampleHoldInput];
+			case ModulatorType::EnvelopeFollower:
+				return 0.0;
+			}
+			return 0.0;
+		}
+	}
+
+	std::vector<double> modulatorWaveform(const Modulator& modulator, size_t points)
+	{
+		std::vector<double> waveform;
+		const std::optional<ModulatorType> type = modulatorType(modulator.type);
+		// An Envelope Follower has none: what it plays is the envelope of its audio input, which only playback has.
+		if (!type || points == 0 || *type == ModulatorType::EnvelopeFollower)
+			return waveform;
+		std::array<double, g_modulatorParameters> values{};
+		for (const processors::ParameterInfo& parameter : modulatorTypes().at(static_cast<size_t>(*type)).parameters)
+		{
+			const auto set = modulator.parameters.find(parameter.id);
+			values.at(parameter.id) = set == modulator.parameters.end() ? parameter.defaultValue : set->second;
+		}
+		// The cycles of its speed that the display covers: a Step Modulator's whole sequence, one step per cycle, and
+		// four cycles of Random's speed, as its values change with them.
+		const auto steps = std::clamp<int64_t>(std::llround(values[ModulatorParameter::StepCount]), 1, 32);
+		const double covered =
+			*type == ModulatorType::Step ? static_cast<double>(steps) : (*type == ModulatorType::Random ? 4.0 : 1.0);
+		const double phaseOffset = values[ModulatorParameter::Phase];
+		waveform.reserve(points);
+		for (size_t i = 0; i < points; ++i)
+		{
+			const double position = (static_cast<double>(i) + 0.5) / static_cast<double>(points);
+			const double cycles = position * covered;
+			// A Step Modulator's phase shifts by a step: its cycles are its steps.
+			const double phase = position + phaseOffset;
+			const double value = *type == ModulatorType::Step
+				? waveformAt(*type, modulator.id, modulator.nodes, values, phase, cycles + (phaseOffset * covered))
+				: waveformAt(*type, modulator.id, modulator.nodes, values, phase - std::floor(phase), cycles);
+			waveform.push_back(std::clamp(value, 0.0, 1.0));
+		}
+		return waveform;
+	}
+
 	bool ModulationPlan::operator==(const ModulationPlan& other) const
 	{
 		return sameButReported(other) &&
