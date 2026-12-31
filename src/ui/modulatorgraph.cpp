@@ -26,7 +26,6 @@ namespace gnubase::ui
 	{
 		constexpr double g_grabRadius = 8.0; // dp around a node where a press takes it
 		constexpr double g_nodeGap = 0.005;  // how far a node keeps from its neighbours, of the cycle
-		constexpr int g_stepPoints = 8;      // curve points per step of a Step Modulator
 		constexpr int g_segmentPoints = 16;  // curve points per segment of a Shaper's envelope
 
 		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
@@ -106,6 +105,10 @@ namespace gnubase::ui
 			if (m_type == "step")
 			{
 				m_count = std::clamp(static_cast<int>(std::lround(parameters.value("numberOfSteps", 16.0))), 1, 32);
+				// Slope and Slope Amount say which steps ramp, and how much of a step a ramp takes (p. 1053).
+				m_slope = static_cast<engine::StepSlope>(
+					std::clamp(static_cast<int>(std::lround(parameters.value("slope", 0.0))), 0, 3));
+				m_slopeAmount = std::clamp(parameters.value("slopeAmount", 0.5), 0.0, 1.0);
 				m_levels.assign(static_cast<size_t>(m_count), 0.0);
 				for (int step = 0; step < m_count; ++step)
 					m_levels.at(static_cast<size_t>(step)) =
@@ -141,13 +144,25 @@ namespace gnubase::ui
 			const auto count = static_cast<size_t>(steps());
 			if (count == 0 || m_levels.size() < count)
 				return points;
-			for (size_t point = 0; point < count * static_cast<size_t>(g_stepPoints); ++point)
+			// A step whose edge rises or falls as Slope says starts at the level of the step before it and ramps to
+			// its own over the first Slope Amount of it, as the engine plays it (p. 1053).
+			const double width = 1.0 / static_cast<double>(count);
+			for (size_t step = 0; step < count; ++step)
 			{
-				const size_t step = std::min(point / static_cast<size_t>(g_stepPoints), count - 1);
-				points.push_back({static_cast<double>(point) / static_cast<double>(count * g_stepPoints),
-					std::clamp(m_levels.at(step), 0.0, 1.0)});
+				const double now = std::clamp(m_levels.at(step), 0.0, 1.0);
+				const double before = std::clamp(m_levels.at((step + count - 1) % count), 0.0, 1.0);
+				const bool ramps = m_slope == engine::StepSlope::All ||
+					(m_slope == engine::StepSlope::Rising && now > before) ||
+					(m_slope == engine::StepSlope::Falling && now < before);
+				const double start = static_cast<double>(step) * width;
+				points.push_back({start, ramps ? before : now});
+				if (ramps && m_slopeAmount > 0.0)
+				{
+					points.push_back({start + (width * m_slopeAmount * 0.5), (before + now) * 0.5});
+					points.push_back({start + (width * m_slopeAmount), now});
+				}
+				points.push_back({start + width, now});
 			}
-			points.push_back({1.0, std::clamp(m_levels.at(count - 1), 0.0, 1.0)});
 			return points;
 		}
 		if (m_type == "shaper")
@@ -347,11 +362,17 @@ namespace gnubase::ui
 		}
 		if (const std::optional<size_t> segment = segmentAt(m_press))
 		{
-			m_grabbed = segment;
-			m_segment = true;
 			m_pressCurve = m_nodes.at(*segment).curve;
 			if (command) // Ctrl-click makes the segment straight again (p. 1056)
+			{
+				// It lets the segment go once it is straight: RmlUi starts a drag with the first movement of the
+				// mouse, however small, which would bend the segment again from the curve the press found.
 				bendNode(*segment, 0.0);
+				letGo();
+				return;
+			}
+			m_grabbed = segment;
+			m_segment = true;
 		}
 	}
 

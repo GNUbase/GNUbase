@@ -9,10 +9,14 @@
 #include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
 #include "ui/mixer.h"
 #include "ui/tracklist.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -169,6 +173,35 @@ namespace
 		}
 
 		Json modulators(uint64_t track) { return call("modulator.list", {{"track", track}}).at("modulators"); }
+
+		// The curve that a modulator graph draws: its steps or its nodes, as the display shows them.
+		const ui::Curve* graphCurve()
+		{
+			Rml::ElementDocument* document = app.main().context().GetDocument(0);
+			REQUIRE(document != nullptr);
+			return dynamic_cast<const ui::Curve*>(
+				document->QuerySelector("#modulators-slots .modulator-graph curve.wave"));
+		}
+
+		// What that curve shows at a position of the cycle, along the line it draws between its points.
+		double graphLevelAt(double across)
+		{
+			const ui::Curve* curve = graphCurve();
+			REQUIRE(curve != nullptr);
+			const std::vector<ui::CurvePoint> points = curve->points();
+			REQUIRE(!points.empty());
+			const auto next = std::lower_bound(points.begin(), points.end(), across,
+				[](const ui::CurvePoint& point, double at) { return point.position < at; });
+			if (next == points.begin())
+				return next->value;
+			if (next == points.end())
+				return points.back().value;
+			const ui::CurvePoint& from = *(next - 1);
+			const double span = next->position - from.position;
+			if (span <= 0.0)
+				return next->value;
+			return from.value + ((next->value - from.value) * ((across - from.position) / span));
+		}
 
 		test::UiApp app;
 	};
@@ -935,6 +968,37 @@ TEST_CASE("a modulator's waveform display shows what it plays and edits steps an
 	REQUIRE(settles([&](const Json& p)
 		{ return is(p, "step1", 0.25) && is(p, "step2", 0.5) && is(p, "step3", 0.75) && p.at("step4") == 1.0; }));
 
+	// Slope and Slope Amount ramp a step from the level of the one before it to its own over the first part of it,
+	// where Slope says that its edge rises or falls, as the engine plays it (p. 1053). A quarter of the width each
+	// here: step 2 ramps up from step 1's 0.0 and step 1 down from step 4's 1.0, halfway through its Slope Amount.
+	const auto sloped = [&](double slope, double amount)
+	{
+		window.call("modulator.set",
+			{{"modulator", step},
+				{"parameters",
+					{{"slope", slope}, {"slopeAmount", amount}, {"step1", 0.0}, {"step2", 0.5}, {"step3", 0.5},
+						{"step4", 1.0}}}});
+		window.step();
+	};
+	const auto drawn = [&](double across) { return window.graphLevelAt(across); };
+	sloped(3, 0.5); // all edges, over the first half of a step
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.3125) - 0.25) < 1e-6; }));
+	CHECK(std::abs(drawn(0.0625) - 0.5) < 1e-6); // step 1's falling edge, halfway down from 1.0
+	CHECK(std::abs(drawn(0.375) - 0.5) < 1e-6);  // step 2's own level, and flat after
+	CHECK(std::abs(drawn(0.5625) - 0.5) < 1e-6); // a level edge keeps the level it has
+	sloped(3, 1.0);                              // all edges, over the whole step
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.375) - 0.25) < 1e-6; }));
+	CHECK(std::abs(drawn(0.4375) - 0.375) < 1e-6);
+	sloped(0, 0.5); // no edge ramps
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.3125) - 0.5) < 1e-6; }));
+	CHECK(std::abs(drawn(0.0625)) < 1e-6);
+	sloped(1, 0.5); // the rising edges only
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.3125) - 0.25) < 1e-6; }));
+	CHECK(std::abs(drawn(0.0625)) < 1e-6);
+	sloped(2, 0.5); // the falling edges only
+	REQUIRE(window.wait([&] { return std::abs(drawn(0.0625) - 0.5) < 1e-6; }));
+	CHECK(std::abs(drawn(0.3125) - 0.5) < 1e-6);
+
 	// A Shaper shows a node at each end of its envelope and one in between (p. 1056).
 	window.call("modulator.remove", {{"modulator", step}});
 	window.call("modulator.add",
@@ -966,7 +1030,13 @@ TEST_CASE("a modulator's waveform display shows what it plays and edits steps an
 					{{"position", 0.5}, {"value", 1.0}, {"curve", 0.5}},
 					{{"position", 1.0}, {"value", 0.0}, {"curve", 0.0}}})}});
 	REQUIRE(window.wait([&] { return nodes().at(1).at("curve") == 0.5; }));
-	press(at(0.75, 0.18), 1, {"ctrl"});
+	// The press lets the segment go once it is straight, and moves again by one pixel before it lets go: RmlUi starts
+	// a drag with the mouse's first movement, however small, which would bend the segment from the curve the press
+	// found (p. 1056).
+	const ui::Point onSegment = at(0.75, 0.18);
+	hold(onSegment, {"ctrl"});
+	moveTo({onSegment.x + 1, onSegment.y}, {"ctrl"});
+	letGo({onSegment.x + 1, onSegment.y}, {"ctrl"});
 	REQUIRE(window.wait([&] { return nodes().at(1).at("curve") == 0.0; }));
 
 	// Ctrl-drag on a node keeps it to the time axis (p. 1056).

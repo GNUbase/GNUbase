@@ -31,8 +31,9 @@ namespace gnubase::ui
 	// as much, and Alt-drag draws a ramp over the steps it crosses; for a shaper, a double click adds a node, or on a
 	// node deletes it, Shift makes a drag finer, Ctrl/Cmd keeps it to the time axis and Alt to the level axis, a drag
 	// between two nodes bends their segment, and Ctrl/Cmd-click on the segment makes it straight again. A Step
-	// Modulator's steps and a Shaper's envelope are drawn without the phase the engine plays them with, so that the
-	// nodes and the steps are where the curve is, and a drag shows before the engine answers.
+	// Modulator's steps are drawn with the ramps that Slope and Slope Amount give them (p. 1053). Its steps and a
+	// Shaper's envelope are drawn without the phase the engine plays them with, so that the nodes and the steps are
+	// where the curve is, and a drag shows before the engine answers.
 	class ModulatorGraph final : public Rml::Element
 	{
 	public:
@@ -95,12 +96,14 @@ namespace gnubase::ui
 		Change m_change;
 		uint64_t m_modulator = 0;
 		std::string m_type;
-		std::vector<double> m_wave;                 // modulator.list's waveform
-		std::vector<double> m_levels;               // the step modulator's, by step
-		std::vector<double> m_pressLevels;          // theirs at the press, which its drag goes from
-		std::vector<bool> m_changed;                // the steps the press and its drag changed
-		int m_count = 16;                           // its Number of Steps
-		std::vector<engine::ModulatorNode> m_nodes; // the shaper's
+		std::vector<double> m_wave;                          // modulator.list's waveform
+		std::vector<double> m_levels;                        // the step modulator's, by step
+		std::vector<double> m_pressLevels;                   // theirs at the press, which its drag goes from
+		std::vector<bool> m_changed;                         // the steps the press and its drag changed
+		int m_count = 16;                                    // its Number of Steps
+		engine::StepSlope m_slope = engine::StepSlope::None; // which of its steps ramp
+		double m_slopeAmount = 0.0;                          // how much of a step a ramp takes
+		std::vector<engine::ModulatorNode> m_nodes;          // the shaper's
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_nodesShown;
 		Curve* m_curve = nullptr;
 		std::optional<size_t> m_grabbed;  // the step or the node the mouse holds
