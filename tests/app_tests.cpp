@@ -194,6 +194,13 @@ TEST_CASE("the safe start mode's questions take their text from the string table
 	CHECK(texts.preferenceButtons ==
 		std::array<std::string, 3>{
 			strings.text("safeMode.useCurrent"), strings.text("safeMode.disable"), strings.text("safeMode.delete")});
+	// The English texts it falls back to are the table's English ones, so that the two can't drift apart.
+	const gnubase::app::SafeModeTexts english;
+	CHECK(texts.title == english.title);
+	CHECK(texts.plugins == english.plugins);
+	CHECK(texts.preferences == english.preferences);
+	CHECK(texts.pluginButtons == english.pluginButtons);
+	CHECK(texts.preferenceButtons == english.preferenceButtons);
 
 	// In pseudo mode they are the mode's transformed text, so that a question that got longer shows as such.
 	gnubase::ui::StringTable pseudo(std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json");
