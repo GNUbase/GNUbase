@@ -1438,8 +1438,9 @@ namespace gnubase::engine
 	}
 
 	Json exportExchangeFile(
-		const Project& project, CommandContext& context, const std::function<void(const omf::Export&)>& write)
+		ProjectModel& model, CommandContext& context, const std::function<void(const omf::Export&)>& write)
 	{
+		const Project& project = model.project();
 		const bool mutedLikeDeleted =
 			context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}}).at("value").get<bool>();
 		// Media files converted for embedding, removed when the export ends, whether it succeeds or not.
@@ -1461,6 +1462,18 @@ namespace gnubase::engine
 			{
 				throw CommandError(error.what());
 			}
+			// The media files that the file refers to where they are stay with it: closing or reverting the project
+			// without saving deletes its new files, and those it points at wouldn't be there any more (#3318). Not
+			// those it has in it, nor the copies and the files it made for consolidating, another sample size or a
+			// format that it embeds as WAV.
+			std::set<std::string> own; // the project's media files, as fileKey names them
+			for (const auto& [id, media] : project.media)
+				own.insert(fileKey(fs::u8path(media.path)));
+			std::vector<std::string> referred;
+			for (const omf::Export::Media& media : contents.media)
+				if (!media.embedded && own.count(fileKey(media.file)) != 0)
+					referred.push_back(media.file.u8string());
+			model.keepFiles(referred);
 			size_t events = 0;
 			for (const omf::Export::Track& track : contents.tracks)
 				events += track.clips.size();
@@ -1557,7 +1570,7 @@ namespace gnubase::engine
 				true, false, true},
 			[&model](CommandContext& context)
 			{
-				return exportExchangeFile(model.project(), context,
+				return exportExchangeFile(model, context,
 					[&context](const omf::Export& contents) { writeOmf(contents, context.parameters()); });
 			});
 
