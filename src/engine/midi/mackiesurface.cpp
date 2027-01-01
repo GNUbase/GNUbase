@@ -675,6 +675,19 @@ namespace gnubase::engine::midi::mackie
 		jogUntil = 0.0;
 		for (Device& device : devices)
 			device.held.clear();
+		// The faders: nobody holds them any more, so that a move of one doesn't count as held and a jump doesn't
+		// block its lane.
+		touched.clear();
+		masterTouched = false;
+	}
+
+	std::vector<FaderWrite> Surface::takeWritten()
+	{
+		std::vector<FaderWrite> writes;
+		for (const auto& [fader, records] : written)
+			writes.insert(writes.end(), records.begin(), records.end());
+		written.clear();
+		return writes;
 	}
 
 	std::vector<ObjectId> channelsOf(const Surface& surface, const Project& project)
@@ -1247,6 +1260,8 @@ namespace gnubase::engine::midi::mackie
 				device.sent.clear();
 				device.meterMode = -1; // the device may be back, without what it showed or its meter modes
 			}
+			// A fader that was held is no longer held: the device may come back. What it wrote stays, so that its
+			// next touch or release lets go of it (p. 894).
 			surface.releaseButtons();
 		}
 		// Nothing to send without a device that has an output.

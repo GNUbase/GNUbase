@@ -139,6 +139,25 @@
 			{"blues", gnubase.ui.translate{id="ruleEditor.blues"}},
 			{"wholeTone", gnubase.ui.translate{id="ruleEditor.wholeTone"}}
 		}
+		-- The conditions that need the transport, for positions only (reference manual pp. 1414-1415, 1436), and the
+		-- bases a position or a length line reads its parameters in (p. 1409).
+		local transportConditions = {
+			{"insideBarRange", gnubase.ui.translate{id="ruleEditor.insideBarRange"}},
+			{"outsideBarRange", gnubase.ui.translate{id="ruleEditor.outsideBarRange"}},
+			{"beforeCursor", gnubase.ui.translate{id="ruleEditor.beforeCursor"}},
+			{"beyondCursor", gnubase.ui.translate{id="ruleEditor.beyondCursor"}},
+			{"insideCycle", gnubase.ui.translate{id="ruleEditor.insideCycle"}},
+			{"outsideCycle", gnubase.ui.translate{id="ruleEditor.outsideCycle"}},
+			{"insideTrackLoop", gnubase.ui.translate{id="ruleEditor.insideTrackLoop"}},
+			{"exactlyMatchingCycle", gnubase.ui.translate{id="ruleEditor.exactlyMatchingCycle"}},
+			{"insideSelectedMarker", gnubase.ui.translate{id="ruleEditor.insideSelectedMarker"}}
+		}
+		local timeBases = {
+			{"ticks", gnubase.ui.translate{id="ruleEditor.ticks"}},
+			{"seconds", gnubase.ui.translate{id="ruleEditor.seconds"}},
+			{"samples", gnubase.ui.translate{id="ruleEditor.samples"}},
+			{"frames", gnubase.ui.translate{id="ruleEditor.frames"}}
+		}
 		local opens = {{"0", "", true}, {"1", "("}, {"2", "(("}, {"3", "((("}}
 		local closes = {{"0", "", true}, {"1", ")"}, {"2", "))"}, {"3", ")))"}}
 		local joins = {
@@ -170,6 +189,46 @@
 			{"contains", gnubase.ui.translate{id="ruleEditor.contains"}},
 			{"containsNot", gnubase.ui.translate{id="ruleEditor.containsNot"}}
 		}
+		-- The conditions a target has: the positions also have those that need the transport.
+		local function withTransport(list)
+			local all = {}
+			for _, condition in ipairs(list) do
+				all[#all + 1] = condition
+			end
+			for _, condition in ipairs(transportConditions) do
+				all[#all + 1] = condition
+			end
+			return all
+		end
+
+		local positionConditions = withTransport(conditions)
+		local projectPositionConditions = withTransport(projectConditions)
+
+		local function conditionsFor(target)
+			if target == "position" then
+				return editor.project and projectPositionConditions or positionConditions
+			end
+			return editor.project and projectConditions or conditions
+		end
+
+		-- Whether a line tests a zone or the transport: those have no parameters of their own.
+		local function needsTransport(target, condition)
+			if target ~= "position" then
+				return false
+			end
+			for _, each in ipairs(transportConditions) do
+				if each[1] == condition then
+					return true
+				end
+			end
+			return false
+		end
+
+		local function hasParameters(target, condition)
+			return not needsTransport(target, condition) or condition == "insideBarRange" or
+				condition == "outsideBarRange"
+		end
+
 		local mediaTypes = {
 			{"audio", gnubase.ui.translate{id="ruleEditor.audio"}},
 			{"midi", gnubase.ui.translate{id="ruleEditor.midi"}},
@@ -383,15 +442,23 @@
 			return line.operation == "setFixed" and textField(prefix .. "p1", p1) or ""
 		end
 
-		-- A line's parameters, whose fields depend on its target and operation.
+		-- A line's parameters, whose fields depend on its target, condition and operation, and the base of a position
+		-- or a length.
 		local function filterValues(prefix, line)
-			if editor.project then
-				return projectFilterValues(prefix, line)
+			local fields = ""
+			if hasParameters(line.target, line.condition) then
+				if editor.project then
+					fields = projectFilterValues(prefix, line)
+				elseif line.target == "type" then
+					fields = dropDown(prefix .. "p1", types, line.parameter1) .. text(prefix .. "p2", 0)
+				else
+					fields = text(prefix .. "p1", line.parameter1) .. text(prefix .. "p2", line.parameter2)
+				end
 			end
-			if line.target == "type" then
-				return dropDown(prefix .. "p1", types, line.parameter1) .. text(prefix .. "p2", 0)
+			if line.target == "position" or line.target == "length" then
+				fields = fields .. dropDown(prefix .. "timeBase", timeBases, line.timeBase or "ticks", "join")
 			end
-			return text(prefix .. "p1", line.parameter1) .. text(prefix .. "p2", line.parameter2)
+			return fields
 		end
 
 		local function actionValues(prefix, line)
@@ -409,19 +476,23 @@
 		-- parameters' fields anew (RuleEditor.retarget), leaving the drop-down list that announced it in place.
 		local function filterRow(index, line)
 			local prefix = "filter-" .. index .. "-"
-			local retarget = "RuleEditor.retarget(document, 'filter', " .. index .. ")"
+			-- A new target makes the line's conditions and its parameters anew; a new condition its parameters.
+			local retarget = "RuleEditor.retarget(document, 'filter', " .. index .. ", true)"
+			local revalue = "RuleEditor.retarget(document, 'filter', " .. index .. ", false)"
 			return '<div class="rule-row"><input type="checkbox" id="rule-editor-' .. prefix .. 'pick"/>' ..
 				dropDown(prefix .. "open", opens, line.open or 0, "bracket") ..
 				dropDown(prefix .. "target", targetsFor(line.target), line.target, nil, retarget) ..
-				dropDown(prefix .. "condition", editor.project and projectConditions or conditions, line.condition) .. '<span id="rule-editor-' .. prefix ..
-				'values">' .. filterValues(prefix, line) .. "</span>" ..
+				'<span id="rule-editor-' .. prefix .. 'conditions">' ..
+				dropDown(prefix .. "condition", conditionsFor(line.target), line.condition, nil, revalue) ..
+				"</span>" ..
+				'<span id="rule-editor-' .. prefix .. 'values">' .. filterValues(prefix, line) .. "</span>" ..
 				dropDown(prefix .. "close", closes, line.close or 0, "bracket") ..
 				dropDown(prefix .. "join", joins, line.join or "and", "join") .. "</div>"
 		end
 
 		local function actionRow(index, line)
 			local prefix = "action-" .. index .. "-"
-			local retarget = "RuleEditor.retarget(document, 'action', " .. index .. ")"
+			local retarget = "RuleEditor.retarget(document, 'action', " .. index .. ", false)"
 			return '<div class="rule-row"><input type="checkbox" id="rule-editor-' .. prefix .. 'pick"/>' ..
 				dropDown(prefix .. "target", editor.project and actionTargets or targetsFor(line.target), line.target,
 					nil, retarget) ..
@@ -504,7 +575,9 @@
 					close = number(document, prefix .. "close", name, false), join = valueOf(document, prefix .. "join"),
 					parameter2 = 0}
 				local choices = filterChoices(line.target)
-				if choices then
+				if not hasParameters(line.target, line.condition) then
+					line.parameter1 = 0 -- a zone or the transport, whose line has no parameters
+				elseif choices then
 					local value = valueOf(document, prefix .. "p1")
 					line.parameter1 = isOneOf(value, choices) and value or choices[1][1]
 				elseif isTextTarget(line.target) then
@@ -512,6 +585,10 @@
 				else
 					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
 					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
+					local base = valueOf(document, prefix .. "timeBase")
+					if base ~= "" then
+						line.timeBase = base
+					end
 				end
 				rules.filters[index] = line
 			end
@@ -553,11 +630,20 @@
 					target = valueOf(document, prefix .. "target"),
 					condition = valueOf(document, prefix .. "condition"),
 					close = number(document, prefix .. "close", name, false), join = valueOf(document, prefix .. "join")}
-				local isType = line.target == "type"
-				line.parameter1 = parameter(document, prefix .. "p1", parameter1, isType and types or nil,
-					"note", strict)
-				line.parameter2 = parameter(document, prefix .. "p2", parameter2, nil, 0,
-					strict and not isType)
+				if hasParameters(line.target, line.condition) then
+					local isType = line.target == "type"
+					line.parameter1 = parameter(document, prefix .. "p1", parameter1, isType and types or nil,
+						"note", strict)
+					line.parameter2 = parameter(document, prefix .. "p2", parameter2, nil, 0,
+						strict and not isType)
+				else
+					line.parameter1 = 0 -- a zone or the transport, whose line has no parameters
+					line.parameter2 = 0
+				end
+				local base = valueOf(document, prefix .. "timeBase")
+				if base ~= "" then
+					line.timeBase = base
+				end
 				rules.filters[index] = line
 			end
 			for index = 1, #editor.rules.actions do
@@ -769,8 +855,10 @@
 			end
 		end
 
-		-- Makes a line's parameters' fields anew for its target and operation.
-		function editor.retarget(document, kind, index)
+		-- Makes a line's parameters' fields anew for its target, condition and operation and, with conditions, a
+		-- filter line's condition list, which depends on its target. The list that announced the change stays: a
+		-- drop-down rebuilt while its own change runs loses what it changed to.
+		function editor.retarget(document, kind, index, conditions)
 			if editor.building then
 				return
 			end
@@ -778,6 +866,20 @@
 			local rules = read(document, false)
 			local line = (kind == "filter" and rules.filters or rules.actions)[index]
 			editor.building = true
+			if kind == "filter" and conditions then
+				local choices = conditionsFor(line.target)
+				local known = false
+				for _, choice in ipairs(choices) do
+					if choice[1] == line.condition then
+						known = true
+						break
+					end
+				end
+				-- The target the line got may have no such condition.
+				local revalue = "RuleEditor.retarget(document, 'filter', " .. index .. ", false)"
+				element(document, prefix .. "conditions").inner_rml =
+					dropDown(prefix .. "condition", choices, known and line.condition or "equal", nil, revalue)
+			end
 			element(document, prefix .. "values").inner_rml =
 				kind == "filter" and filterValues(prefix, line) or actionValues(prefix, line)
 			editor.building = false
@@ -900,6 +1002,15 @@
 			end
 		end
 
+		-- The project window's selected cycle marker, whose zone insideSelectedMarker tests: the engine finds nothing
+		-- for a marker that is no cycle marker, or for none. The project rule editor and the MIDI rule editor both pass
+		-- it (midi-rules.md, project-rules.md).
+		local function marked(parameters, markers)
+			if #(markers or {}) > 0 then
+				parameters.marker = markers[1]
+			end
+		end
+
 		-- The pre commands, the rules on the project window's selection as it is then, and the post commands.
 		local function applyProject(rules)
 			runCommands(rules.pre)
@@ -914,6 +1025,7 @@
 			if #selected > 0 then
 				parameters.selected = selected
 			end
+			marked(parameters, selection.markers)
 			if rules["function"] == "deselect" then
 				gnubase.ui.selectInProject({})
 			elseif rules["function"] == "select" then
@@ -974,6 +1086,9 @@
 			if #editor.notes > 0 then
 				parameters.notes = editor.notes
 			end
+			-- A rule that tests where an event lies by a cycle marker finds the notes in the zone of the one the
+			-- project window selects, as in the project rule editor.
+			marked(parameters, gnubase.ui.projectSelection().markers)
 			if rules["function"] == "select" then
 				local found = gnubase.midi.findByRules(parameters)
 				message(document, gnubase.ui.translate{id="ruleEditor.eventsFound",
