@@ -391,6 +391,13 @@ namespace gnubase::engine
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
 								midi.controllersToAutomation.set(controller);
+					const auto edited = std::find_if(project.recordParts.begin(), project.recordParts.end(),
+						[&project, id](ObjectId part)
+						{
+							const auto found = project.midiParts.find(part);
+							return found != project.midiParts.end() && found->second.track == id;
+						});
+					midi.part = edited != project.recordParts.end() ? *edited : 0;
 					setup.midiTracks.push_back(midi);
 				}
 			}
