@@ -1558,8 +1558,11 @@ namespace gnubase::engine
 					Json left;
 					if (complete)
 					{
-						alone =
-							toJson(completeSignalPath(project, track.channel, mode == "completeSignalPathMasterFx"));
+						Project heard = project;
+						for (auto& entry : heard.trackById) // as withoutSolo; a mixdown of the path follows it
+							entry.second.soloLanes.clear();
+						alone = toJson(
+							completeSignalPath(std::move(heard), track.channel, mode == "completeSignalPathMasterFx"));
 						left = leftOutTracks(project, track.channel);
 					}
 					else if (split) // the notes that restart its modulators, whatever parts are selected

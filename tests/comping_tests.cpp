@@ -390,7 +390,8 @@ TEST_CASE("the takes at a split that event.resize moves go on in each other at a
 			f.call("event.resize", {{"events", {first}}, {"edge", "end"}, {"delta", delta}, {"takes", true}});
 		CHECK(sized.at("events").size() == 4);
 		std::map<int, std::vector<std::pair<int64_t, int64_t>>> frames; // of the clip, by lane
-		for (const Json& event : f.call("project.get").at("audioEvents"))
+		const Json project = f.call("project.get");
+		for (const Json& event : project.at("audioEvents"))
 			frames[event.at("lane").get<int>()].emplace_back(event.at("offset").get<int64_t>(),
 				event.at("offset").get<int64_t>() + event.at("length").get<int64_t>());
 		for (auto& [lane, pieces] : frames)
@@ -402,8 +403,8 @@ TEST_CASE("the takes at a split that event.resize moves go on in each other at a
 			CHECK(pieces[0].second == pieces[1].first);
 			CHECK(pieces[1].second == (2000 * lane) + 1000);
 		}
-		// So a comp over the split glues it.
-		CHECK(f.call("event.comp", {{"track", track}, {"lane", 0}, {"start", 0}, {"end", 1088}}).at("events").size() ==
+		// So a comp over the split glues it. The takes end at 1088 or, by the rounding, 1089.
+		CHECK(f.call("event.comp", {{"track", track}, {"lane", 0}, {"start", 0}, {"end", 1090}}).at("events").size() ==
 			1);
 		CHECK(f.onLanes(track).size() == 2);
 		f.call("history.undo");
@@ -498,6 +499,7 @@ TEST_CASE("a MIDI take in the background plays while its lane is soloed (#3371)"
 	f.call("track.set", {{"track", track}, {"soloLanes", {0}}});
 	CHECK(plays());
 	f.call("track.set", {{"track", track}, {"soloLanes", {1}}});
+	f.render(4800); // the release of the note that played
 	CHECK(!plays());
 	// Muted with nothing over it, it is no take in the background but just muted.
 	f.call("track.set", {{"track", track}, {"soloLanes", {0}}});
