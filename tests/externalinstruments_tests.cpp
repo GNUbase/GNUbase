@@ -401,6 +401,7 @@ TEST_CASE(
 		reject(client, "externalInstrument.set", {{"name", "Synth"}}), ContainsSubstring("no external instrument"));
 	const Json added = run(client, "externalInstrument.add", {{"name", "Synth"}}).at("instrument");
 	CHECK(added.at("returnPorts") == Json{"", ""});
+	CHECK(added.at("furtherReturns") == Json::array());
 	CHECK(added.at("delay") == 0.0);
 	CHECK(added.at("returnGain") == 0.0);
 	CHECK(added.at("midiDevice") == "");
@@ -408,8 +409,11 @@ TEST_CASE(
 	CHECK_THAT(reject(client, "externalInstrument.add", {{"name", "Synth"}}), ContainsSubstring("already"));
 	reject(client, "externalInstrument.set", {{"name", "Synth"}, {"returnPorts", Json::array()}});
 	reject(client, "externalInstrument.set", {{"name", "Synth"}, {"returnGain", 30.0}});
+	const Json surround = Json::array({Json{"", "", ""}}); // a further return is mono or stereo
+	reject(client, "externalInstrument.set", {{"name", "Synth"}, {"furtherReturns", surround}});
 	run(client, "externalInstrument.set",
-		{{"name", "Synth"}, {"returnPorts", {rig.inputs[2], "Gone 1"}}, {"midiDevice", "Rack"}, {"delay", 2.5}});
+		{{"name", "Synth"}, {"returnPorts", {rig.inputs[2], "Gone 1"}}, {"midiDevice", "Rack"}, {"delay", 2.5},
+			{"furtherReturns", Json::array({Json{rig.inputs[3], "Gone 2"}})}});
 
 	// A track can only play an external instrument that is set up.
 	const Json track = run(client, "track.add", {{"type", "instrument"}});
@@ -421,7 +425,7 @@ TEST_CASE(
 	const Json listed = run(client, "externalInstrument.list");
 	REQUIRE(listed.at("instruments").size() == 1);
 	CHECK(listed.at("instruments").at(0).at("used") == true);
-	CHECK(listed.at("instruments").at(0).at("missingPorts") == Json{"Gone 1"});
+	CHECK(listed.at("instruments").at(0).at("missingPorts") == Json{"Gone 1", "Gone 2"});
 	CHECK(listed.at("missing").empty());
 
 	// Another engine on the same settings has it.
@@ -464,10 +468,126 @@ TEST_CASE(
 	waitForInstrument(client, channel);
 	CHECK(run(client, "externalInstrument.list").at("missing").empty());
 
-	// Settings entries from before the MIDI device association still load, with no MIDI device.
+	// Settings entries from before the MIDI device association and further returns still load, without either.
 	const Json old = {{"returnPorts", {""}}, {"delay", 0.0}, {"returnGain", 0.0}};
 	run(client, "settings.set", {{"key", "audio.externalInstruments"}, {"value", {{"Old", old}}}});
 	CHECK(run(client, "externalInstrument.list").at("instruments").at(0).at("midiDevice").get<std::string>().empty());
+	CHECK(run(client, "externalInstrument.list").at("instruments").at(0).at("furtherReturns").empty());
+}
+
+TEST_CASE(
+	"each return of an external instrument plays on a channel of its own, and all bypass with it", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	// The main return, a stereo one with the sides the other way round and a mono one.
+	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
+	const Json further = {{rig.inputs[3], rig.inputs[2]}, Json::array({rig.inputs[2]})};
+	run(client, "externalInstrument.set", {{"name", "Synth"}, {"furtherReturns", further}});
+	rig.addFeed();
+	const ObjectId instrument = rig.addInstrumentTrack("Synth");
+	waitForInstrument(client, instrument);
+
+	const Json outputs = run(client, "instrument.outputs", {{"channel", instrument}}).at("outputs");
+	REQUIRE(outputs.size() == 3);
+	CHECK(outputs.at(0) == Json{{"output", 0}, {"name", "Return"}, {"channels", 2}, {"main", true}, {"return", 0}});
+	CHECK(outputs.at(1) == Json{{"output", 1}, {"name", "Return 2"}, {"channels", 2}, {"main", false}, {"return", 0}});
+	CHECK(outputs.at(2) == Json{{"output", 2}, {"name", "Return 3"}, {"channels", 1}, {"main", false}, {"return", 0}});
+	const auto activate = [&](int output)
+	{
+		const Json added =
+			run(client, "instrument.setOutputActive", {{"channel", instrument}, {"output", output}, {"active", true}});
+		waitForInstrument(client, instrument);
+		return added.at("channel").get<ObjectId>();
+	};
+	const ObjectId stereo = activate(1);
+	const ObjectId mono = activate(2);
+
+	// Each channel has its own return, in line with the others.
+	const auto alone = [&](ObjectId channel)
+	{
+		for (const ObjectId each : {instrument, stereo, mono})
+			run(client, "channel.set", {{"channel", each}, {"mute", each != channel}});
+		return rig.play();
+	};
+	const auto at = [](int64_t frame) { return static_cast<size_t>(g_roundTrip + frame); };
+	const std::vector<float> first = alone(instrument);
+	const std::vector<float> second = alone(stereo);
+	const std::vector<float> third = alone(mono);
+	CHECK(first.at(at(0) - 1) == 0.0f);
+	CHECK(second.at(at(0) - 1) == 0.0f);
+	for (int64_t f = 0; f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(first.at(at(f)) == ramp(f));
+		REQUIRE(second.at(at(f)) == -ramp(f));
+	}
+	CHECK(third.at(at(0) - 1) == 0.0f);
+	CHECK(third.at(at(500)) > 0.5f * ramp(500));
+
+	// The return gain is that of all returns.
+	run(client, "externalInstrument.set", {{"name", "Synth"}, {"returnGain", -6.0}});
+	waitForInstrument(client, instrument);
+	CHECK_THAT(alone(stereo).at(at(500)), WithinAbs(-ramp(500) * std::pow(10.0, -6.0 / 20.0), 1e-6));
+	run(client, "externalInstrument.set", {{"name", "Synth"}, {"returnGain", 0.0}});
+
+	// Bypassed, all returns are silent, while the hardware still gets the notes. Delay compensation stays.
+	rig.forget();
+	const Json bypassed = run(client, "instrument.setBypass", {{"channel", instrument}, {"bypass", true}});
+	CHECK(bypassed.at("channel").at("instrumentBypass") == true);
+	for (const ObjectId each : {instrument, stereo, mono})
+		run(client, "channel.set", {{"channel", each}, {"mute", false}});
+	const ObjectId plain = rig.addTrack();
+	const std::vector<float> silent = rig.play();
+	for (int64_t f = 0; f < g_ramp; ++f)
+	{
+		CAPTURE(f);
+		REQUIRE(silent.at(at(f)) == ramp(f)); // the added track alone
+	}
+	CHECK(Rig::waitUntil([&] { return rig.hasMessage(0x90, 60, true); }));
+
+	// A render has the returns too, and needs no hardware for a bypassed instrument.
+	const auto sample = [](const Json& job, size_t frame)
+	{
+		return gnubase::test::readWav(
+			std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()))
+			.samples.at(2 * frame);
+	};
+	Json request = rig.exportRequest("bypassed", 4800);
+	request["channels"] = {stereo};
+	const Json dry = run(client, "mixdown.export", request).at("job");
+	const Json ended = gnubase::test::waitForJob(client, dry.at("id").get<uint64_t>());
+	REQUIRE(ended.at("state") == "done");
+	CHECK(sample(ended, 500) == 0.0f);
+	run(client, "instrument.setBypass", {{"channel", instrument}, {"bypass", false}});
+	for (const ObjectId each : {instrument, mono})
+		run(client, "channel.set", {{"channel", each}, {"mute", true}});
+	run(client, "channel.set", {{"channel", plain}, {"mute", true}});
+	const Json mix = run(client, "mixdown.export", rig.exportRequest("mix", 4800)).at("job");
+	CHECK(sample(rig.drive(mix), 500) == -ramp(500));
+	run(client, "instrument.setBypass", {{"channel", instrument}, {"bypass", true}});
+
+	// The bypass is saved with the project, one undo step, and only an external instrument's.
+	const std::string saved = (rig.dir.path() / "song.dawproject").u8string();
+	run(client, "project.save", {{"path", saved}});
+	run(client, "project.load", {{"path", saved}});
+	const auto channelOf = [&client](ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+	CHECK(channelOf(instrument).at("instrumentBypass") == true);
+	run(client, "instrument.setBypass", {{"channel", instrument}, {"bypass", false}});
+	CHECK(channelOf(instrument).at("instrumentBypass") == false);
+	run(client, "history.undo");
+	CHECK(channelOf(instrument).at("instrumentBypass") == true);
+	run(client, "channel.set", {{"channel", instrument}, {"instrument", "testSynth"}});
+	CHECK(channelOf(instrument).at("instrumentBypass") == false);
+	CHECK_THAT(reject(client, "instrument.setBypass", {{"channel", instrument}, {"bypass", true}}),
+		ContainsSubstring("only an external instrument"));
 }
 
 TEST_CASE("exports, freezes and previews play an external instrument and have its return", "[integration]")
@@ -1529,10 +1649,12 @@ TEST_CASE("an external instrument's settings are kept as a favorite and set up a
 	CHECK_THAT(reject(client, "externalInstrument.removeFavorite", unit),
 		ContainsSubstring("no external instrument favorite"));
 	rig.addInstrument("Synth", {rig.inputs[2], rig.inputs[3]});
-	run(client, "externalInstrument.set", {{"name", "Synth"}, {"delay", 3.0}, {"returnGain", -6.0}});
+	run(client, "externalInstrument.set",
+		{{"name", "Synth"}, {"delay", 3.0}, {"returnGain", -6.0}, {"furtherReturns", Json::array({Json{"", ""}})}});
 	const Json kept = run(client, "externalInstrument.saveFavorite", unit).at("instrument");
 	CHECK(kept.at("delay") == 3.0);
 	CHECK(kept.at("midiDevice") == "Rack");
+	CHECK(kept.at("furtherReturns").size() == 1);
 	CHECK(run(client, "externalInstrument.list").at("favorites") == Json::array({kept}));
 
 	// Neither a change of the instrument nor its removal touches the favorite, which replaces the settings or sets the

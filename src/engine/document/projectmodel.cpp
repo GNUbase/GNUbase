@@ -2087,6 +2087,7 @@ namespace gnubase::engine
 				{
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
+					changed.instrumentBypass = false;
 					changed.instrumentParameters.clear();
 					changed.clearInstrumentSideChain();
 					changed.instrumentState.reset();
