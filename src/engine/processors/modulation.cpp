@@ -140,7 +140,7 @@ namespace gnubase::engine::processors::modulation
 				const gnubase::time::TempoMap* tempoMap, int64_t pos, double sampleRate, double tempo) noexcept
 			{
 				if (tempoMap != nullptr)
-					return static_cast<double>(tempoMap->toTicks(pos, sampleRate)) /
+					return tempoMap->toTicksExact(static_cast<double>(pos) / sampleRate) /
 						static_cast<double>(gnubase::time::g_ticksPerQuarter);
 				return static_cast<double>(pos) / sampleRate * tempo / 60.0;
 			}
@@ -1119,7 +1119,7 @@ namespace gnubase::engine::processors::modulation
 			const double cycles = m_lfo.next(i);
 			const bool jump = m_lfo.jumped || m_jumpPending;
 			m_jumpPending = false;
-			const double edge = m_lfo.squareEdge();
+			const double edge = m_waveform == static_cast<int>(detail::Waveform::Square) ? m_lfo.squareEdge() : 0.0;
 			const double depth = m_depthSm.next();
 			const double mix = m_mixSm.next();
 			const double dry = 1.0 - mix;
@@ -1364,7 +1364,7 @@ namespace gnubase::engine::processors::modulation
 			const double cycles = m_lfo.next(i);
 			const bool jump = m_lfo.jumped || m_jumpPending;
 			m_jumpPending = false;
-			const double edge = m_lfo.squareEdge();
+			const double edge = m_waveform == static_cast<int>(detail::Waveform::Square) ? m_lfo.squareEdge() : 0.0;
 			const double width = m_widthSm.next();
 			double u = 0.5 + (0.5 * detail::lfoValue(m_waveform, cycles, m_phase, 1, edge));
 			if (!m_smoothedInit)

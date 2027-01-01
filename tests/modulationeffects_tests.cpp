@@ -696,6 +696,25 @@ TEST_CASE("tempo-synced modulation follows the tempo map and cycle jumps", "[uni
 	CHECK(std::abs(jumped[21000] - expected) < 1e-3);
 }
 
+TEST_CASE("a synced sweep with a constant tempo map matches the one without a map", "[unit]")
+{
+	const gnubase::time::TempoMap map(120.0);
+	const Signal input = sine(2, 24000, 400.0, 0.5);
+	const auto render = [&](bool withMap)
+	{
+		const std::shared_ptr<Processor> processor = createBuiltin("chorus");
+		Runner runner(*processor, 120.0, g_block);
+		runner.set({{Chorus::Delay, 20.0}, {Chorus::Width, 100.0}, {Chorus::Spatial, 0.0}, {Chorus::Mix, 100.0},
+			{Chorus::Rate, 1.0}, {Chorus::Sync, 1.0}, {Chorus::Note, 1.0}, {Chorus::Waveform, 0.0},
+			{Chorus::LoFilter, 20.0}, {Chorus::HiFilter, 20000.0}, {Chorus::Threshold, -40.0}});
+		if (withMap)
+			runner.setTempoMap(map);
+		runner.play(0);
+		return runner.run(input);
+	};
+	CHECK(maxDifference(render(true), render(false)) < 1e-6);
+}
+
 TEST_CASE("a free-running modulation repeats at the same project position and does not jump at a rate change", "[unit]")
 {
 	const Values values = {{Tremolo::Depth, 100.0}, {Tremolo::Rate, 1.3}, {Tremolo::Spatial, 0.0},
