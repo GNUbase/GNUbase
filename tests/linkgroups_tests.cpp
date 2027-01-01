@@ -1182,6 +1182,11 @@ TEST_CASE("quickLink passes the cue sends on, which no group links (Q-Link, p. 4
 	run(client, "linkGroup.add", {{"channels", {a, b}}, {"sends", true}});
 	change(a, {{"cue", 2}, {"level", 0.0}});
 	CHECK(cue(b, 2).at("level") == -3.0);
+	// parameter.set passes a cue send's level on the same way, by as much as it moved, to the channels of Q-Link.
+	run(client, "parameter.set",
+		{{"channel", a}, {"target", {{"type", "cueSendLevel"}, {"number", 2}}}, {"value", -6.0}, {"quickLink", {b}}});
+	CHECK(cue(a, 2).at("level") == -6.0);
+	CHECK(cue(b, 2).at("level") == -9.0);
 }
 
 TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")
