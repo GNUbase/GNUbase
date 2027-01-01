@@ -246,7 +246,8 @@ namespace
 	}
 
 	// Audits the open menu that selector names and every submenu it holds, opening each submenu in turn through the
-	// item that holds it, as the mouse does. Returns how many submenus it audited.
+	// item that holds it, as the mouse does. Items the menu hides, such as Set to Region without regions, have none to
+	// open. Returns how many submenus it audited.
 	int auditOpenedMenu(
 		test::UiApp& app, const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
 	{
@@ -261,7 +262,7 @@ namespace
 		int audited = 0;
 		for (const Json& item : children[0].value("children", Json::array()))
 		{
-			if (item.value("tag", std::string()) != "menuitem")
+			if (item.value("tag", std::string()) != "menuitem" || !item.value("visible", false))
 				continue;
 			const Json itemChildren = item.value("children", Json::array());
 			if (std::none_of(itemChildren.begin(), itemChildren.end(),
