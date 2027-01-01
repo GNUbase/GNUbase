@@ -154,12 +154,13 @@ inspector has them, Bypass All Modulators of Track and Remove All Modulators of 
 shows the types as tiles.
 
 A slot shows its modulator's type, whose label drags it to another slot, which changes its place in the signal chain
-and keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot under the mouse shows, the
-modulator fades while the drag takes it, and a release over any other part of the panel changes nothing, or on a slot
-behind the last modulator, which changes nothing either. Its name field keeps the mouse for its text selections. A drag
-to another slot and a removal are one undo step each. A control panel's label doesn't drag: its window has one slot, and
-a drag out of that small window would remove the modulator at a slip, which the manual leaves to the tab and the
-Modulators window (p. 1077). Beside the type, a slot shows its modulator's bypass, name, waveform display, parameters
+and keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot that the drag would drop it
+on takes `.modulator-slot.drop-target`, which no style sheet gives a look yet (see Not yet), the modulator fades while
+the drag takes it, and a release over any other part of the panel changes nothing, or on a slot behind the last
+modulator, which changes nothing either. Its name field keeps the mouse for its text selections. A drag to another slot
+and a removal are one undo step each. A control panel's label doesn't drag: its window has one slot, and a drag out of
+that small window would remove the modulator at a slip, which the manual leaves to the tab and the Modulators window
+(p. 1077). Beside the type, a slot shows its modulator's bypass, name, waveform display, parameters
 and connections. The waveform display (pp. 1053-1056) draws what the modulator plays over one cycle of its speed, four
 cycles for Random, the `waveform` that `modulator.list` gives, with a node for each step of a Step Modulator and for
 each of a Shaper's envelope nodes, and it isthe graphical editor of those two. Their curve is drawn from the editor's own steps and nodes, without the phase the
@@ -254,6 +255,10 @@ chosen or learned.
 - The modulator slots of the inspector and the mixer (p. 1068).
 
 - Notes played live don't retrigger a modulator; the notes of the parts do.
+
+- The drop target of a dragged modulator has no look yet: the slot that the drag would drop it on takes
+  `.modulator-slot.drop-target`, and no style sheet gives that class a look. A `.modulator-slot.drop-target` rule is to
+  be added to the skin generator beside `.remote-cell.drop-target` once the new look (#3385) has landed.
 
 ## Checks
 
