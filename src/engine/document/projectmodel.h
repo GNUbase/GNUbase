@@ -929,7 +929,7 @@ namespace gnubase::engine
 		void publishAsSaved();
 
 		struct TrackRender;
-		static Json renderInput(const Project& project, const TrackRender& render);
+		static Json renderInput(const Project& edited, const TrackRender& render);
 		void checkRenderLocks(const Project& project, const std::vector<const ProjectChange*>& changes) const;
 		static bool affectsRender(const ProjectChange& change, const TrackRender& render);
 		std::string renderAction(uint64_t token) const;
