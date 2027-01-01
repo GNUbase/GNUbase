@@ -76,7 +76,7 @@ backend's MIDI 2.0 loopbacks.
 - Registered and assignable controllers (RPN and NRPN) as MIDI 2.0's own messages: they pass MIDI 2.0 ports as four
   control changes with 14 bits, in and out. Per-note management messages: ports neither read
   nor send them. Only plugins get them, and the per-note pitch bend range, from the plugin hosts.
-- SysEx, as in every backend; other per-note controllers, which no note expression has; a note's volume, pan, vibrato
+- Other per-note controllers, which no note expression has; a note's volume, pan, vibrato
   and expression to an output; a device's own per-note pitch bend range.
 - CoreMIDI's outputs send MIDI 1.0 packets.
 

@@ -32,7 +32,8 @@ presets to preferences and clients can tell them from the settings that have a p
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
   drop-down list or a number field, from its setting's schema, labelled as in the manual:
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
-    (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
+    (`editing.defaultTimeBase`), 'Edit Solo'/'Record in MIDI Editors' Follow Focus (`editing.soloRecordFollowFocus`, off
+    by default, [midi-recording.md](midi-recording.md)), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
     Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Enable Record on Selected MIDI Track
     (`editing.recordSelectedMidi`, on by default) and Audio Track (`editing.recordSelectedAudio`, off by default,

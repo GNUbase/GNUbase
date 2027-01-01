@@ -1474,6 +1474,30 @@ namespace gnubase::engine::plugins
 			});
 	}
 
+	void SlotInstances::setEditorScale(const std::string& plugin, double scale)
+	{
+		for (const auto& [slot, each] : m_instances)
+		{
+			if (each->plugin != plugin)
+				continue;
+			post(
+				[shared = m_shared, instance = each, scale]
+				{
+					const std::shared_ptr<PluginSlot> processor =
+						shared->closing ? nullptr : instance->currentProcessor();
+					if (!processor || processor->failed())
+						return;
+					{
+						const std::scoped_lock lock(instance->mutex);
+						if (!instance->editor || !instance->guiOpen)
+							return;
+					}
+					if (auto* gui = plugin::extension<plugin::Gui>(processor->plugin()))
+						static_cast<void>(gui->guiSetScale(scale));
+				});
+		}
+	}
+
 	SlotInstances::PendingEditor SlotInstances::closeEditor(uint64_t slot)
 	{
 		auto promise = std::make_shared<std::promise<EditorResult>>();

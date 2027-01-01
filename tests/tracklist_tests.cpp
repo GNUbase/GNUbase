@@ -1125,6 +1125,17 @@ TEST_CASE("folders fold in the list and the event display; the menus duplicate, 
 	menu(full, "track.enableSelected");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(full).at("enabled") == true; }));
 
+	// Set Record Folder (reference manual p. 343, #3373): in the OS's folder dialog, for the selected audio tracks.
+	const test::TempDir takes;
+	menu(full, "track.setRecordFolderSelected");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.shell().fileDialogs().size() == 1; }));
+	CHECK(tracks.app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+	CHECK(tracks.app.shell().answerFileDialog(tracks.app.shell().fileDialogs().begin()->first, {takes.path()}));
+	REQUIRE(tracks.app.waitUntil([&]
+		{ return std::filesystem::u8path(tracks.track(full).at("recordFolder").get<std::string>()) == takes.path(); }));
+	tracks.app.call("history.undo");
+	CHECK(tracks.track(full).at("recordFolder") == "");
+
 	// Remove Empty Tracks leaves the tracks with events, and removes the empty track and with it the folder it leaves
 	// empty; Remove Selected Tracks removes the selection, in one undo step.
 	menu(full, "track.removeEmpty");
@@ -4711,7 +4722,9 @@ TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
 			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
 				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"})},
 		{"folder", Json::array({"mute", "solo", "read", "write", "timeBase", "lock", "volume", "pan", "groupEditing"})},
-		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
+		{"tempo",
+			Json::array(
+				{"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"})},
 		{"marker",
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},

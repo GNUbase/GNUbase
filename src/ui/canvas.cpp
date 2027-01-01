@@ -806,7 +806,7 @@ namespace gnubase::ui
 			changed.find("end") == changed.end() && changed.find("scroll-top") == changed.end())
 			return;
 		m_start = number(*this, "start", 0.0);
-		m_end = number(*this, "end", 0.0);
+		m_end = number(*this, "end", m_start); // also for a start before 0
 		const double scale = number(*this, "scale", 1.0);
 		m_scale = scale > 0.0 ? scale : 1.0;
 		m_scrollTop = number(*this, "scroll-top", 0.0);

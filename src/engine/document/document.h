@@ -1895,6 +1895,10 @@ namespace gnubase::engine
 		// Audio tracks: the extension that each of their events has (#185). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		TrackExtension extension = {};
+		// Audio tracks: the folder that recordings of the track go into (#3373, reference manual p. 343), relative to
+		// the project's folder while it is inside that, or empty for the project's. Initialized like picture.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
+		std::string recordFolder = {};
 	};
 
 	// Whether tracks of a type have versions: audio, instrument and MIDI tracks.
@@ -3152,6 +3156,10 @@ namespace gnubase::engine
 		SnapSettings snap;
 		// The nudge grid (#2206): the snap grid the nudge commands use, a setting of its own, not part of undo.
 		NudgeSettings nudge;
+		// Visible Tempo Lower and Upper Limit (reference manual pp. 162-163): the tempos in BPM that the tempo curve
+		// shows, each none for one that follows the tempo events. A display choice, not part of undo.
+		std::optional<double> tempoLowerLimit;
+		std::optional<double> tempoUpperLimit;
 		// The color last given to events or parts, for editing.autoTrackColor's lastApplied: not part of undo or the
 		// file, and kept when another project is opened or a new one made (reference manual p. 1621).
 		std::string lastAppliedColor;
@@ -3901,12 +3909,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping, a.extension, a.recordFolder) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping, b.extension, b.recordFolder);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
