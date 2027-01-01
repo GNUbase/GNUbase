@@ -1850,6 +1850,7 @@
 	"mixer.addEffectTrackToSendMenu": "Add Effect Track to Send...",
 	"mixer.addVcaTrack": "Add VCA Track",
 	"mixer.addVcaTrackToSelected": "Add VCA Track to Selected Tracks",
+	"mixer.afterFaderListen": "After Fader Listen Mode",
 	"mixer.agentConnected": "Show Channels that are Connected to the First Selected Channel",
 	"mixer.agentDataAll": "Show Channels for Tracks with Data",
 	"mixer.agentDataCursor": "Show Channels for Tracks with Data at the Cursor Position",

@@ -1483,8 +1483,9 @@ namespace gnubase::ui
 					R"(<menuitem id="mixer-cue-channels" submenu="cueChannels" title=")" + t("mixer.cueChannelsTip") +
 					R"(">)" + t("mixer.cueChannels") + R"(<menu id="mixer-cue-channels-menu"></menu></menuitem>)" +
 					toggleItem(R"(function="constrain")", "toolbar.section.constrainLatency") +
-					toggleItem(R"(function="summing")", "mixer.summingMode") + R"(<menuitem submenu="eqTransition">)" +
-					t("mixer.eqTransition") + "<menu>" +
+					toggleItem(R"(function="summing")", "mixer.summingMode") +
+					toggleItem(R"(function="listenAfterFader")", "mixer.afterFaderListen") +
+					R"(<menuitem submenu="eqTransition">)" + t("mixer.eqTransition") + "<menu>" +
 					item(R"(eq-transition="soft" checked="")", "mixer.eqTransitionSoft") +
 					item(R"(eq-transition="quick")", "mixer.eqTransitionQuick") +
 					R"(</menu></menuitem><menuseparator/>)" + item(R"(function="saveChannels")", "mixer.saveChannels") +
@@ -2557,6 +2558,9 @@ namespace gnubase::ui
 			}
 		if (rml != m_cueMenuRml)
 			cues->SetInnerRML(m_cueMenuRml = std::move(rml));
+		// After Fader Listen Mode (p. 432): checked while the control room listens after the fader and panner.
+		if (Rml::Element* listen = functions->QuerySelector("menuitem[function=listenAfterFader]"))
+			setChecked(*listen, m_room.value("listenMode", std::string("afl")) == "afl");
 	}
 
 	void Mixer::show()
@@ -5709,6 +5713,10 @@ namespace gnubase::ui
 				if (!commands.empty())
 					m_binding.send("history.transaction",
 						{{"description", m_strings.text("undo.changeSummingMode")}, {"commands", std::move(commands)}});
+			}
+			else if (attribute(*target, "function") == "listenAfterFader") // After Fader Listen Mode (p. 432)
+			{
+				m_binding.send("controlRoom.set", {{"listenMode", event.GetParameter("value", true) ? "afl" : "pfl"}});
 			}
 			else if (target->HasAttribute("cue-on")) // Control Room Cue Channels (reference manual p. 462)
 			{

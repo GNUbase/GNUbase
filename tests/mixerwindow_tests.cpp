@@ -8017,3 +8017,32 @@ TEST_CASE("the Channel Overview and Meter Bridge have no untranslated text in ps
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-meter-bridge-menu"), "open"); }));
 	audit("#mixer-meter-bridge-menu");
 }
+
+// The Functions menu's After Fader Listen Mode (reference manual p. 432): checked while listening channels are heard
+// after their faders and panners, the control room's listenMode afl, and off for pfl.
+TEST_CASE("the mixer's Functions menu switches After Fader Listen Mode and follows the control room", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "A");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const std::string item = "#mixer-functions-menu menuitem[function=listenAfterFader]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("listenMode") == "afl"; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, item).at("attributes").contains("checked"); }));
+	click(app, window, "#mixer-functions");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+	click(app, window, item);
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("listenMode") == "pfl"; }));
+	REQUIRE(app.waitUntil([&] { return !element(app, window, item).at("attributes").contains("checked"); }));
+	app.call("controlRoom.set", {{"listenMode", "afl"}});
+	REQUIRE(app.waitUntil([&] { return element(app, window, item).at("attributes").contains("checked"); }));
+	app.call("controlRoom.set", {{"listenMode", "pfl"}});
+	REQUIRE(app.waitUntil([&] { return !element(app, window, item).at("attributes").contains("checked"); }));
+	click(app, window, "#mixer-functions");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, "#mixer-functions-menu"), "open"); }));
+	click(app, window, item);
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("listenMode") == "afl"; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, item).at("attributes").contains("checked"); }));
+}

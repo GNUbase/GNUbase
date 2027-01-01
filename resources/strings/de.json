@@ -455,6 +455,7 @@
 	"mappingAssistant.pages": "Mapping-Seiten",
 	"mappingAssistant.loading": "Wird geladen...",
 	"mappingAssistant.moreFound": "Weitere Funktionen passen: Suche nach mehr vom Namen.",
+	"mixer.afterFaderListen": "Abhörmodus nach Fader",
 	"mixer.bridgeTypePpm": "PPM",
 	"mixer.bridgeTypeWave": "Welle",
 	"mixer.decoderFollowHead": "Folgen",
