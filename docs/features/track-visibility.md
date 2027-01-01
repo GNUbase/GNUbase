@@ -30,9 +30,9 @@ mixers whose channel visibility follows the tracks'.
   those tracks. An unknown name is refused, and a file's unknown names, and one twice, are dropped.
 - `trackVisibility.showTracksWithData` (`range`: `all`, `cursor` or `locators`, p. 67) is the agent that hides the
   tracks without audio events, audio parts, MIDI parts, video events or markers in the range, and the folders around
-  the tracks that have them. The tracks that hold the project's own events — the chord, tempo, signature, transpose
-  and arranger ones — count as without data and hide with the other empty ones: every track follows their events, so
-  counting them would hide the project's chords, tempo or arrangement whenever the range holds none of them. It is a
+  the tracks that have them; a marker track counts with its markers, a video track with its video events. The tracks
+  that hold the project's own events — the chord, tempo, signature, transpose and arranger ones — hold none of a
+  track's own: every track follows them, so they count as without data and hide with the other empty ones. It is a
   visibility change as `set` makes one.
 - `trackVisibility.undoVisibility` and `trackVisibility.redoVisibility` (Undo and Redo Visibility Change, pp. 456-457):
   the visibility goes back to the one before the last change, or forward to the one it last undid, up to 10 changes
@@ -122,7 +122,7 @@ and sends `trackVisibility.set`.
   display leaves their lanes out (`EventDisplay::setHiddenTracks`), like folded folders' tracks; Up and Down skip them.
 - **The global track controls** (pp. 58, 67-68) are `ui::TrackVisibility`'s as well: #track-type-filter, an icon-only
   button with its tooltip as the two beside it, opens the track type filter, a check per track type the project has, in
-  the track list's order, each named as in the Add Track dialog's list (p. 24: "MIDI", "Rack Instrument") rather than
+  the track list's order, each named as the Add Track dialog names the type ("MIDI", "Rack Instrument") rather than
   with the `trackType.*` words the import dialog uses in a sentence; unchecking one hides its tracks at once and leaves
   the check, and the button's `.checked`, until it is checked again. A Ctrl-click on the button sends an empty
   `hiddenTypes`, which clears the whole filter, and Cmd-click does on macOS, as the editors' keys do.
@@ -136,7 +136,7 @@ and sends `trackVisibility.set`.
   or more: its positions are the list's, and a click moves the active one there and sends the list. The configurations
   at the first eight positions come as commands of the Key Commands dialog with no keys of their own
   (`trackVisibility.set` with `configurationPosition` 1 to 8), for the user to give some (p. 455): Mod+Alt with a digit
-  types a character on German and other keyboards, whose AltGr is there.
+  types a character on German and other keyboards, where AltGr is Ctrl+Alt.
 - **Mixer windows** (p. 442): the left zone's Visibility tab has Sync Visibility of Project and Mixer
   (`#mixer-visibility-sync`), checked while the track visibility syncs with that window; a click switches it on for
   that window or off. The lower zone's mixer simply follows.
