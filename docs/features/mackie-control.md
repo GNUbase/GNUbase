@@ -39,7 +39,15 @@ page is `resources/ui/mackie-control.lua`.
     for the master fader) tell exactly how long it is held (pp. 8, 1081): a touch selects its channel when the device has
     Enable Auto Select, and while the fader is held what it writes is held too (`held` of `mackieControl.setChannels`, as
     `parameter.set` and `bus.set` take it), so that the release is the punch out of its pass in touch mode (pp. 885, 894).
+    Note 112 is the first device's master fader and nothing on the others, which have no master section.
     A fader that nobody holds can't tell when it is let go, so its pass goes on until a jump ends it.
+    The release lets go of the control that the fader wrote, which the surface remembers per fader, not of the one that
+    its strip shows: a bank shift, a page or mode change or FLIP while the fader is held shows another channel or
+    parameter by then, and that lane's pass, perhaps from the mouse, goes on. A fader that wrote nothing lets nothing go,
+    a release that ends no pass is no undo step, and the release joins the step of the drag that it ends. A device that
+    goes away while its faders are held (`mackieControl.remove`, another input port) leaves them released, so that their
+    lanes still write after the next jump: removing a device lets go of what they wrote at once, and a device that only
+    lost its input port at the faders' next touch or release.
   - A **V-pot** is a control change 16 to 23: bit 6 of the value is the direction, the lower six bits the number of
     clicks. It changes what its mode assigns to it (below): each click is a step of a stepped parameter, else 1/64 of
     the parameter's range, which is the mixer's fader scale for volumes and send levels and logarithmic for frequencies.
@@ -199,7 +207,11 @@ it go away; the channel set held when channels go away, with fader 0 and ring 0 
 fader 0 and ring 0, whatever its volume and pan are; a refused button losing none of its batch, and refused routes and
 sends losing none of it either, with the input bus page of a group's strip and a linked send's pan; fader touch with
 Enable Auto Select; the faders' touch and release writing touch automation, on a strip and on the master fader, with a
-fader that nobody held writing on; one movement as one undo step; the displays with a moved V-pot's value and
+fader that nobody held writing on, a release that is the whole call keeping what its punch out wrote (the point past
+it, the return to the old curve) and joining the drag's undo step, and a release that ends no pass recording none; a
+FLIP fader letting go of the send that it wrote, a fader keeping the pass of the strip that the bank shift shows, and
+one whose device lost its input port writing unheld after a cycle jump; note 112 of another device letting nothing go;
+a release without its target or bus refused; one movement as one undo step; the displays with a moved V-pot's value and
 NAME/VALUE; the V-pots' modes; the sends' panning and the bus each send goes to, in both sends modes, held at the first
 and the last choice, and two clicks of one call moving two choices; the routing's output and input busses, with the
 monitoring, the input gain and the phase on their own pages, the output busses that a track records from and a child bus

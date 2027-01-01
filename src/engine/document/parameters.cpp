@@ -2430,9 +2430,7 @@ namespace gnubase::engine
 		// A call that only lets go of controls keeps the movement that ran before it: on the screen the release joins
 		// the drag's step, so that one Undo takes back both, also when the control stood still for longer than the
 		// pause before it was let go.
-		if (joinsRunning)
-			return "remote control " + std::to_string(m_remoteMovement);
-		if (std::abs(time - m_remoteTime) > g_remoteMovementPause)
+		if (!joinsRunning && std::abs(time - m_remoteTime) > g_remoteMovementPause)
 			++m_remoteMovement;
 		m_remoteTime = time;
 		return "remote control " + std::to_string(m_remoteMovement);

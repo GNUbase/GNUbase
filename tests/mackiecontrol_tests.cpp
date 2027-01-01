@@ -116,7 +116,7 @@ namespace
 		for (const Json& each : lanes)
 			if (each.at("target") == target)
 				return each;
-		return Json(nullptr);
+		return {nullptr};
 	}
 
 	// Whether a lane's write pass goes on, as automation.get's writingLanes says.
@@ -2728,6 +2728,7 @@ TEST_CASE("a Mackie Control fader keeps the other strip's pass when the bank shi
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}});
 	std::vector<TestTrack> tracks;
+	tracks.reserve(16);
 	for (int index = 0; index < 16; ++index)
 		tracks.push_back(addTrack(client));
 	addDevice(client);
