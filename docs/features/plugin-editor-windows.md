@@ -50,8 +50,9 @@ the plug-in has side-chain inputs, the preset field with the current preset (whi
 Previous and Next Program (`plugin.stepPreset`), the Preset Management menu (`plugin.presets`, `plugin.loadPreset`,
 `plugin.removePreset`, and Save Preset through `plugin-preset-save.rml` to `plugin.savePreset`), and the Functions menu:
 Preset Browser, Copy and Paste Plug-in Settings (`plugin.copySettings`, `plugin.pasteSettings`), Switch and Apply A/B
-Settings, Activate/Deactivate Side-Chaining, Allow Window to be Resized, and Switch to Generic Editor, which closes the
-editor and opens the rack's control panel or the instrument panel.
+Settings, Activate/Deactivate Side-Chaining, User Interface Scaling with the factors from 75% to 200%, Allow Window to
+be Resized, and Switch to Generic Editor, which closes the editor and opens the rack's control panel or the instrument
+panel.
 
 The preset field names the preset the slot has, also when another client loads one, such as the preset browser that the
 field itself opens: `plugin.finishPresetLoad` marks its `plugin.changed` with `effectPresetLoaded`, as its
@@ -137,7 +138,15 @@ it is on for a plugin, its host process runs the editor without per-monitor DPI 
 take a scale, so an editor that takes one but doesn't draw at it is at least the right size. On Windows it gives the
 editor the scale 1.0, and Windows scales the frame as a whole; on macOS and X11 the OS scales no window, so the editor
 gets no scale at all (0, which the adapters refuse) and keeps the size it asks for. The setting takes effect the next
-time the editor opens. User Interface Scaling per editor is not implemented yet.
+time the editor opens.
+
+**User Interface Scaling** (reference manual p. 565) is a factor on top of the UI scale, from 0.5 to 4, for the editors
+of one plug-in: `plugin.setEditorScale` keeps it in the user setting `plugins.editorScale` by plug-in id. Every open
+editor of the plug-in gets the new scale at once (`SlotInstances::setEditorScale`), its frame takes the size it then
+has, and `plugin.editorResized` follows. An open editor gets the UI scale of that moment, not one that
+`plugin.openEditor` was given. An LV2 editor takes it the next time it opens. It has no effect on an editor that takes no scale: VST3 editors on macOS and Wayland,
+FST editors and Audio Units, editors that leave scaling to the operating system, and those with Allow Window to be
+Resized.
 
 Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
 engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`) while there is
@@ -185,6 +194,11 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
   active application, so GNUbase keeps its menu bar.
 - They float in front of GNUbase's windows while GNUbase or one of its plug-in hosts is the active application, and are
   hidden while another one is, as the palettes of macOS applications are.
+- While Kuhbeat is minimized, that is every window it shows, its frames are hidden too, and come back as they were shown
+  or hidden meanwhile, as on Windows. macOS tells no other process of a minimized window, so Kuhbeat's window system
+  does: it keeps whether all are minimized as the state of a notification with its process id in the name
+  (`platform/minimizednotice.h`, `notify(3)`), which a host process that starts later finds too. The windows of floating
+  editors stay.
 - While the user drags a control or a frame's border, or has a menu or a dialog of the plug-in open, AppKit runs a loop
   of its own, often for seconds. A timer in it serves the engine's requests.
 - Sizes are in points; macOS scales the views itself.
@@ -274,8 +288,10 @@ FST have none. The host process loads libwayland-client and connects to the comp
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
-  resize by the engine, its picture and that it goes with the editor. How the frames follow the active application and
-  the user's dragging has no test.
+  resize by the engine, its picture and that it goes with the editor, and that frames hide while Kuhbeat is minimized,
+  also in a host process that starts then. `tests/windowloops_macos_tests.mm` minimizes, restores and closes Kuhbeat's
+  windows and checks what the host processes hear. How the frames follow the active application and the user's dragging
+  has no test.
 - `tests/editorframesx11_tests.cpp` (Linux) runs an X server of its own for each test (Xvfb, without which they skip,
   unless `GNUBASE_REQUIRE_XVFB` is 1, as in CI) and plays the window manager: a frame's size, title, view and hints,
   the sizes the window manager may give it, its scale, the window it is transient for and how it follows the active one,
@@ -312,6 +328,10 @@ FST have none. The host process loads libwayland-client and connects to the comp
   refuses to load a plug-in file before COM is initialized, in scan hosts too.
 - `tests/plugincommands_tests.cpp` checks that `plugin.setAllowWindowResize` keeps the setting per plugin id in
   `plugins.allowWindowResize`.
+- `tests/pluginslots_tests.cpp` checks the factor of `plugin.setEditorScale`: the setting, the scale an editor opens
+  with, and the one that open editors of the plug-in get at once. `tests/editorframes_tests.cpp` and
+  `tests/editorframesx11_tests.cpp` check that a frame that shows follows the new size, and `tests/inserts_ui_tests.cpp`
+  the header's menu.
 
 ## Not yet
 
@@ -323,5 +343,5 @@ FST have none. The host process loads libwayland-client and connects to the comp
   a handle to. FST editors in the X11 frames take the same way as the others but have no test there.
 - The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
   where the host process tells GNUbase where the frame is; no header shows elsewhere.
-- User Interface Scaling per editor (reference manual p. 565).
-- On macOS, hiding the editors while GNUbase is minimized.
+- User Interface Scaling for Kuhbeat's own effects and instruments, whose panels follow the UI scale alone.
+- On macOS, hiding a floating editor while Kuhbeat is minimized or another application is active.

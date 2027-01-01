@@ -721,17 +721,17 @@ namespace gnubase::testplugins
 
 			static bool guiSetParent(const clap_plugin_t* plugin, const clap_window_t* window)
 			{
-				ClapPlugin* self = ClapPlugin::self(plugin);
-				if (!self->m_guiCreated || self->m_guiFloating || !self->validWindow(window))
-					return false;
+				const ClapPlugin* self = ClapPlugin::self(plugin);
+				const bool fits = self->m_guiCreated && !self->m_guiFloating && self->validWindow(window);
 #ifdef __APPLE__
-				if (self->m_guiApi == CLAP_WINDOW_API_COCOA)
+				if (fits && self->m_guiApi == CLAP_WINDOW_API_COCOA)
 				{
-					test::removeCocoaView(self->m_guiView);
-					self->m_guiView = test::addCocoaView(window->cocoa, self->m_guiWidth, self->m_guiHeight);
+					id& view = ClapPlugin::self(plugin)->m_guiView;
+					test::removeCocoaView(view);
+					view = test::addCocoaView(window->cocoa, self->m_guiWidth, self->m_guiHeight);
 				}
 #endif
-				return true;
+				return fits;
 			}
 
 			static bool guiSetTransient(const clap_plugin_t* plugin, const clap_window_t* window)
