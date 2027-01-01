@@ -239,12 +239,12 @@ namespace gnubase::test::cprfixture
 			return body;
 		}
 
-		// One track: the timeline event that holds it, and inside that its event list, whose children are its parts.
-		Record listNode(const Track& track, std::size_t width, bool bom, bool bomInLength)
+		// The event list of a track: its name, the track list header, its parts or its audio events.
+		Record eventList(const Track& track, std::size_t width, bool bom, bool bomInLength)
 		{
 			Record list = definition("MListNode", 6);
 			list.body = string(track.name, bom, bomInLength);
-			append(list.body, trackListHeader(static_cast<std::uint32_t>(track.parts.size())));
+			append(list.body, trackListHeader(static_cast<std::uint32_t>(track.parts.size() + track.audioEvents)));
 			for (const Part& part : track.parts)
 			{
 				Record event = definition("MMidiPartEvent", 2);
@@ -255,12 +255,43 @@ namespace gnubase::test::cprfixture
 				event.children.push_back(definition("MMidiPart", 2, midiPartBody(part, width, bom, bomInLength)));
 				list.children.push_back(std::move(event));
 			}
-			Record trackEvent = definition("MMidiTrackEvent", 2);
+			for (int i = 0; i < track.audioEvents; ++i)
+			{
+				Record event = definition("MAudioEvent", 6);
+				appendNumber(event.body, 0, 2); // the u16 every timeline event starts with
+				appendReal(event.body, i * 1920);
+				appendReal(event.body, 1920);
+				appendReal(event.body, 0);
+				list.children.push_back(std::move(event));
+			}
+			return list;
+		}
+
+		// One track: the timeline event that holds it, and inside that its event list. A folder track holds a track
+		// list of its own instead, the way a real project nests.
+		Record listNode(const Track& track, std::size_t width, bool bom, bool bomInLength)
+		{
+			if (track.folder)
+			{
+				Record nested = definition("MTrackList", 6);
+				nested.body = string(track.name, bom, bomInLength);
+				append(nested.body, trackListHeader(static_cast<std::uint32_t>(track.tracks.size())));
+				for (const Track& child : track.tracks)
+					nested.children.push_back(listNode(child, width, bom, bomInLength));
+				Record folder = definition("MFolderTrack", 6);
+				appendNumber(folder.body, 0, 2); // the u16 every timeline event starts with
+				appendReal(folder.body, 0);
+				appendReal(folder.body, 0);
+				appendReal(folder.body, 0);
+				folder.children.push_back(std::move(nested));
+				return folder;
+			}
+			Record trackEvent = definition(track.audioEvents > 0 ? "MAudioTrackEvent" : "MMidiTrackEvent", 2);
 			appendNumber(trackEvent.body, 0, 2); // the u16 every timeline event starts with
 			appendReal(trackEvent.body, 0);
 			appendReal(trackEvent.body, 0);
 			appendReal(trackEvent.body, 0);
-			trackEvent.children.push_back(std::move(list));
+			trackEvent.children.push_back(eventList(track, width, bom, bomInLength));
 			return trackEvent;
 		}
 	}

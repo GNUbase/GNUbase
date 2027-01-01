@@ -25,6 +25,7 @@ using gnubase::engine::cpr::TempoTrack;
 using gnubase::test::cprfixture::Note;
 using gnubase::test::cprfixture::Part;
 using gnubase::test::cprfixture::Spec;
+using gnubase::test::cprfixture::Track;
 
 namespace
 {
@@ -482,6 +483,86 @@ TEST_CASE("the arrangement of a project comes out as tracks and parts", "[unit][
 	CHECK(part.content.events.front().data1 == 36);
 	CHECK(part.content.events.back().position == 480.0);
 	CHECK(arrangement.undecodedParts == 0);
+}
+
+TEST_CASE("a folder track holds the tracks inside it", "[unit][cpr]")
+{
+	Spec spec;
+	Track folder;
+	folder.name = "Drums";
+	folder.folder = true;
+	Track kick;
+	kick.name = "Kick";
+	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}});
+	folder.tracks.push_back(kick);
+	spec.tracks.push_back(folder);
+	const Document document = read(spec);
+
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	REQUIRE(arrangement.tracks.size() == 1);
+	CHECK(arrangement.tracks.front().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Folder);
+	CHECK(arrangement.tracks.front().name == "Drums");
+	REQUIRE(arrangement.tracks.front().tracks.size() == 1);
+	CHECK(arrangement.tracks.front().tracks.front().name == "Kick");
+	CHECK(arrangement.tracks.front().tracks.front().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Midi);
+	REQUIRE(arrangement.parts.size() == 1);
+	CHECK(arrangement.parts.front().content.events.size() == 1);
+}
+
+TEST_CASE("an audio track counts its events and holds no parts", "[unit][cpr]")
+{
+	Spec spec;
+	Track audio;
+	audio.name = "Vox";
+	audio.audioEvents = 2;
+	spec.tracks.push_back(audio);
+	const Document document = read(spec);
+
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	REQUIRE(arrangement.tracks.size() == 1);
+	CHECK(arrangement.tracks.front().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Audio);
+	CHECK(arrangement.tracks.front().name == "Vox");
+	CHECK(arrangement.audioEvents == 2);
+	CHECK(arrangement.parts.empty());
+}
+
+TEST_CASE("a list of a kind the format does not have is reported", "[unit][cpr]")
+{
+	Document document;
+	document.bytes = {0, 0, 0, 5, 'T', 'e', 's', 't', 0, 0, 0, 0, 3}; // "Test", then a kind of 3
+	Record list;
+	list.className = "MListNode";
+	list.bodyOffset = 0;
+	list.bodySize = document.bytes.size();
+
+	CHECK_THROWS_WITH(gnubase::engine::cpr::readListHeader(document, list), ContainsSubstring("kind 3"));
+}
+
+TEST_CASE("a timeline event that ends before its fields is reported", "[unit][cpr]")
+{
+	Document document;
+	document.bytes = {0, 0, 0, 0};
+	Record event;
+	event.className = "MMidiPartEvent";
+	event.bodyOffset = 0;
+	event.bodySize = document.bytes.size();
+
+	CHECK_THROWS_WITH(gnubase::engine::cpr::readTimelineEvent(document, event), ContainsSubstring("ends before"));
+}
+
+TEST_CASE("the arrangement of an 11.x project holds its parts and notes", "[unit][cpr]")
+{
+	const Document document = gnubase::engine::cpr::readFile(dataFile("cpr-11-arrangement.cpr"));
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	REQUIRE(arrangement.tracks.size() == 1);
+	REQUIRE(arrangement.parts.size() == 1);
+	CHECK(arrangement.parts.front().content.events.size() == 56);
+	CHECK(arrangement.undecodedParts == 0);
+	REQUIRE(!arrangement.tempo.empty());
+	REQUIRE(!arrangement.signatures.empty());
 }
 
 TEST_CASE("the arrangement of a real project holds its parts and notes", "[unit][cpr]")

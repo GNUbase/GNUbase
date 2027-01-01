@@ -11,8 +11,9 @@
 
 // The reference application's project file: a RIFF-like container of sections, each one a ROOT chunk that names the
 // section and its root class plus an ARCH chunk holding an object graph whose objects refer to each other by byte
-// offset. docs/cpr-format.md describes the format; this reads it, and the importer in document/ turns it into a
-// Project. Nothing here knows about projects: the names of sections, classes and fields are left to the importer.
+// offset. docs/cpr-format.md describes the format; this reads it, down to the parts and notes of the arrangement. What
+// nothing here knows is a project: sections, classes and fields keep the format's own names, and turning them into
+// tracks, parts and notes of a Project is a step of its own.
 namespace gnubase::engine::cpr
 {
 	class Error : public std::runtime_error

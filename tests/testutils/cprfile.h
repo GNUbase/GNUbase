@@ -60,6 +60,11 @@ namespace gnubase::test
 		{
 			std::string name;
 			std::vector<Part> parts;
+			// A folder track: it holds the tracks in `tracks` instead of parts, the way a real project nests.
+			bool folder = false;
+			std::vector<Track> tracks;
+			// An audio track: it holds audio events, whose clip the reader does not decode, and no parts.
+			int audioEvents = 0;
 		};
 
 		// One section: what its ROOT chunk names and the records of its ARCH chunk.
