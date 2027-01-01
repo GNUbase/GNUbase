@@ -2085,6 +2085,36 @@ TEST_CASE(
 	CHECK(values == std::vector<std::vector<double>>{{0.0, 1.0, 0.0}, {1.0}});
 }
 
+TEST_CASE("a cue send's level lane stays in GNUbase's entry, which DAWproject can't name", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const Json audio = run(client, "track.add", {{"type", "audio"}, {"name", "Audio"}});
+	run(client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	const Json lane = run(client, "automationLane.add",
+		{{"track", idOf(audio, "track")}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}});
+	run(client, "automationPoint.add",
+		{{"lane", idOf(lane, "lane")}, {"points", {{{"position", 0}, {"value", -6.0}}}}});
+	const Json before = run(client, "project.get");
+	const std::string file = utf8(dir.path() / "song.dawproject");
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(run(client, "project.get").at("automation") == before.at("automation"));
+
+	// A cue send's level isn't DAWproject's: its lane is no Points, not even one with an empty Target.
+	std::map<std::string, std::string> entries = readZip(file);
+	pugi::xml_document xml;
+	REQUIRE(xml.load_string(entries.at("project.xml").c_str()));
+	CHECK(xml.select_nodes("//Points").empty());
+	// And project.xml alone gives no such lane back.
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	const std::string other = utf8(dir.path() / "other.dawproject");
+	writeZip(other, entries);
+	run(client, "project.load", {{"path", other}});
+	CHECK(run(client, "project.get").at("automation").empty());
+}
+
 TEST_CASE("sends are saved, with their destination, type, level and on also in project.xml", "[integration]")
 {
 	const bool bypass = GENERATE(false, true);

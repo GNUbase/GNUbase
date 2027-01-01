@@ -116,6 +116,7 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	std::vector<std::string> expectedTypes{"volume", "pan", "panLeft", "panRight", "mute"};
 	for (size_t number = 0; number < g_maxSends; ++number)
 		expectedTypes.insert(expectedTypes.end(), {"sendLevel", "sendOn", "sendPreFader"});
+	expectedTypes.insert(expectedTypes.end(), g_maxCueMixes, "cueSendLevel");
 	expectedTypes.insert(expectedTypes.end(), g_maxDirectRoutes, "directRoute");
 	CHECK(types == expectedTypes);
 
@@ -147,7 +148,7 @@ TEST_CASE("parameter.list returns a channel's parameters with their ranges, valu
 	// An instrument track's channel also has its instrument's parameters, with targets automation lanes take.
 	const TestTrack synth = addSynth(client);
 	const Json synthParameters = run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters");
-	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes);
+	REQUIRE(synthParameters.size() == 8 + g_stripParameterCount + (3 * g_maxSends) + g_maxCueMixes + g_maxDirectRoutes);
 	const Json& level = synthParameters.at(5);
 	CHECK(level.at("target") == instrumentTarget(processors::TestSynth::Level));
 	CHECK(level.at("name") == "Level");
@@ -312,7 +313,7 @@ TEST_CASE("instrument parameters keep their values per channel until the instrum
 	// Another instrument, or the same one again, starts at its defaults.
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", ""}});
 	CHECK(run(client, "parameter.list", {{"channel", synth.channel}}).at("parameters").size() ==
-		5 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes);
+		5 + g_stripParameterCount + (3 * g_maxSends) + g_maxCueMixes + g_maxDirectRoutes);
 	CHECK_THAT(reject(client, "parameter.get", {{"channel", synth.channel}, {"target", level}}),
 		ContainsSubstring("instrument"));
 	run(client, "channel.set", {{"channel", synth.channel}, {"instrument", "testSynth"}});
@@ -665,6 +666,16 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(set("Pan", "pan") == 1);
 	CHECK(set("Pan right", "pan") == 2);
 	CHECK(set("Send 16 on", "sends") == 16);
+	// A cue send's level is with the sends in the panel's groups, in a parameter set of its own after the sends',
+	// and in a list group of its own.
+	CHECK(set("Cue Send 1 level", "sends") == 17);
+	CHECK(set("Cue Send 8 level", "sends") == 24);
+	for (const Json& each : targets)
+		if (each.at("name") == "Cue Send 3 level")
+		{
+			CHECK(each.at("group") == "Cue Sends");
+			CHECK(each.at("parameterSet") == 19);
+		}
 	const auto strip = [&](uint32_t id) -> Json
 	{
 		for (const Json& each : targets)

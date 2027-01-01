@@ -208,6 +208,7 @@ namespace gnubase::engine
 		case AutomationTargetType::SendLevel:
 		case AutomationTargetType::SendOn:
 		case AutomationTargetType::SendPreFader:
+		case AutomationTargetType::CueSendLevel:
 			return "sends";
 		case AutomationTargetType::Plugin:
 			return "inserts";

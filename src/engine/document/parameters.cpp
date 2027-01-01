@@ -911,9 +911,10 @@ namespace gnubase::engine
 		}
 
 		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
-		// bands (the first with the bypass), the strip's modules by the tens of their ids, the sends, and the pan
-		// before the combined panner's sides and the surround panner. The automation panel's Show options step through
-		// them (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
+		// bands (the first with the bypass), the strip's modules by the tens of their ids, the sends, the cue sends
+		// after the sends (1 to 16 are theirs), and the pan before the combined panner's sides and the surround
+		// panner. The automation panel's Show options step through them (reference manual p. 893). Plugins' depend on
+		// the channel: see listAutomationTargets.
 		uint32_t automationSet(const AutomationTarget& target)
 		{
 			if (target.type == AutomationTargetType::Pan)
@@ -922,6 +923,8 @@ namespace gnubase::engine
 				return 2;
 			if (isSendAutomation(target.type))
 				return target.number;
+			if (target.type == AutomationTargetType::CueSendLevel)
+				return static_cast<uint32_t>(g_maxSends) + target.number;
 			if (target.type != AutomationTargetType::Strip || isPreSection(target.parameter))
 				return 0;
 			if (isSurroundPan(target.parameter))
@@ -1046,6 +1049,8 @@ namespace gnubase::engine
 				std::string group = "Channel";
 				if (isSendAutomation(parameter.target.type))
 					group = "Sends";
+				if (parameter.target.type == AutomationTargetType::CueSendLevel)
+					group = "Cue Sends";
 				if (parameter.target.type == AutomationTargetType::DirectRoute)
 					group = "Direct Routing";
 				if (parameter.target.type == AutomationTargetType::Instrument)

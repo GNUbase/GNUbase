@@ -96,13 +96,16 @@ namespace gnubase::engine
 		}
 
 		// Automation lanes DAWproject can describe: the fader, mute and MIDI controllers. Instrument, plugin and
-		// channel strip parameters stay in GNUbase's entry until plugin slots are written as devices (#72).
+		// channel strip parameters stay in GNUbase's entry until plugin slots are written as devices (#72), and so
+		// do the sends' pre/post switches, the direct routing switches and a cue send's level, which has no
+		// destination of its own (its cue mix is a bus of another kind).
 		bool exportable(const AutomationTarget& target)
 		{
 			return target.type != AutomationTargetType::Instrument && target.type != AutomationTargetType::Plugin &&
 				target.type != AutomationTargetType::Strip && target.type != AutomationTargetType::PanLeft &&
 				target.type != AutomationTargetType::PanRight && target.type != AutomationTargetType::MidiEffect &&
-				target.type != AutomationTargetType::SendPreFader && target.type != AutomationTargetType::DirectRoute;
+				target.type != AutomationTargetType::SendPreFader && target.type != AutomationTargetType::DirectRoute &&
+				target.type != AutomationTargetType::CueSendLevel;
 		}
 
 		// The built-in effect a slot's plugin id names, or nullptr.
@@ -1227,6 +1230,7 @@ namespace gnubase::engine
 				case AutomationTargetType::SendPreFader:
 				case AutomationTargetType::DirectRoute:
 				case AutomationTargetType::MidiEffect:
+				case AutomationTargetType::CueSendLevel:
 					break;
 				}
 				const auto value = [&target](double v)
@@ -2137,6 +2141,7 @@ namespace gnubase::engine
 					case AutomationTargetType::ChannelPressure:
 					case AutomationTargetType::PolyPressure:
 					case AutomationTargetType::MidiEffect:
+					case AutomationTargetType::CueSendLevel:
 						point.value = std::clamp(value, 0.0, 1.0);
 						break;
 					}
