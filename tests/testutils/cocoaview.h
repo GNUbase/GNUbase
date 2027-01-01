@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The next line is for clang-format, which takes this header for Objective-C because of the CGRect in it.
+// clang-format Language: Cpp
 #pragma once
 
 #ifdef __APPLE__
