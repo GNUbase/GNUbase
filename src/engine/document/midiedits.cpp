@@ -185,7 +185,9 @@ namespace gnubase::engine
 						names.push_back(name);
 				}
 				else
+				{
 					names.erase(std::remove(names.begin(), names.end(), name), names.end());
+				}
 				if (names != before)
 					changed.push_back(toJson(note));
 			}

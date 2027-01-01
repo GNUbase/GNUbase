@@ -1666,6 +1666,7 @@ namespace gnubase::ui
 			return;
 		Json commands = Json::array();
 		std::vector<uint64_t> ids;
+		ids.reserve(selected.size());
 		for (const auto& [part, notes] : parts)
 			commands.push_back({{"command", "note.setArticulation"},
 				{"parameters", {{"part", part}, {"articulation", name}, {"on", !on}, {"notes", notes}}}});
