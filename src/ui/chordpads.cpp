@@ -1308,7 +1308,7 @@ namespace gnubase::ui
 		else if (name == "assignMidi")
 		{
 			// Assign from MIDI Input (p. 1360) for the first selected pad, or off again.
-			if (listening().is_object() || first < 0)
+			if ((listening().is_object() && !listening().contains("chordEvent")) || first < 0)
 				listen(Json::object());
 			else
 				listen({{"assign", first}});
