@@ -1955,18 +1955,21 @@ namespace gnubase::engine
 		}
 	}
 
-	// The head-locked signal (pp. 861, 865): what the channel whose post-fader audio the decoder adds to its output
-	// plays is heard with the channel, so solo keeps the two heard together.
-	void addHeadLockedFeed(const Channel& channel, RenderChannel& render, const std::map<ObjectId, int>& channelIndex,
-		std::vector<std::vector<size_t>>& feeds, size_t self)
+	namespace
 	{
-		if (channel.decoderSideChain == 0 || channel.decoderSideChain == channel.id)
-			return;
-		const auto source = channelIndex.find(channel.decoderSideChain);
-		if (source == channelIndex.end())
-			return;
-		render.decoderSideChain = source->second;
-		feeds[static_cast<size_t>(source->second)].push_back(self);
+		// The head-locked signal (pp. 861, 865): what the channel whose post-fader audio the decoder adds to its output
+		// plays is heard with the channel, so solo keeps the two heard together.
+		void addHeadLockedFeed(const Channel& channel, RenderChannel& render,
+			const std::map<ObjectId, int>& channelIndex, std::vector<std::vector<size_t>>& feeds, size_t self)
+		{
+			if (channel.decoderSideChain == 0 || channel.decoderSideChain == channel.id)
+				return;
+			const auto source = channelIndex.find(channel.decoderSideChain);
+			if (source == channelIndex.end())
+				return;
+			render.decoderSideChain = source->second;
+			feeds[static_cast<size_t>(source->second)].push_back(self);
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,

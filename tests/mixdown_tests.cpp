@@ -379,8 +379,8 @@ TEST_CASE("an export keeps the head-locked signal's channel when it leaves one o
 	// channel, the decoding one itself or none at all.
 	Engine engine;
 	Client client{engine};
-	gnubase::test::TempDir media;
-	gnubase::test::TempDir folder;
+	const gnubase::test::TempDir media;
+	const gnubase::test::TempDir folder;
 	run(client, "audio.setDevice",
 		{{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 8}, {"captureSeconds", 1}});
 	gnubase::test::Audio audio;
