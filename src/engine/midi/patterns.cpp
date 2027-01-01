@@ -721,8 +721,8 @@ namespace gnubase::engine::midi
 			{
 				for (int offset = 0; offset < span; ++offset)
 				{
-					const int cell = ((start + offset) % laneLen + laneLen) % laneLen;
-					const int at = ((cell - otherStart) % laneLen + laneLen) % laneLen;
+					const int cell = (((start + offset) % laneLen) + laneLen) % laneLen;
+					const int at = (((cell - otherStart) % laneLen) + laneLen) % laneLen;
 					if (at < otherSpan)
 						return true;
 				}
@@ -1529,7 +1529,7 @@ namespace gnubase::engine::midi
 			{
 				double set = minimum + (chance(random) * (maximum - minimum));
 				if (range.whole)
-					set = std::clamp<double>(std::lround(set), range.low, range.high);
+					set = std::clamp<double>(static_cast<double>(std::lround(set)), range.low, range.high);
 				else
 					set = std::clamp(std::round(set * 100.0) / 100.0, range.low, range.high);
 				if (name == "velocity")
@@ -1793,7 +1793,7 @@ namespace gnubase::engine::midi
 				"generators repeatable; without it a random seed is used.",
 				object(generateProperties, {"pattern", "generator"}), generateResult, false},
 			"Generate pattern steps", generatePattern);
-		Json randomizeParameterProperties = {{"pattern", idSchema},
+		const Json randomizeParameterProperties = {{"pattern", idSchema},
 			{"parameter",
 				{{"type", "string"},
 					{"enum", {"velocity", "repeats", "offset", "probability", "velocityVariance", "gate"}}}},

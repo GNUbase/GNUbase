@@ -702,7 +702,7 @@ namespace gnubase::ui
 			if (Rml::Element* root = m_root.get(); root != nullptr && m_gesture == Gesture::None)
 			{
 				const HeldModifiers keys = heldModifiers(event);
-				const float mouseX = event.GetParameter<float>("mouse_x", 0.0F);
+				const auto mouseX = event.GetParameter<float>("mouse_x", 0.0F);
 				std::string pointer;
 				if (within(target, "pattern-step", root) && (m_tool == "draw" || keys.alt))
 				{
@@ -896,7 +896,7 @@ namespace gnubase::ui
 		}
 		else if (pitch && within(target, "pattern-step", root))
 		{
-			const float mouseX = event.GetParameter<float>("mouse_x", 0.0F);
+			const auto mouseX = event.GetParameter<float>("mouse_x", 0.0F);
 			const bool tieTool = (m_tool == "draw" || alt) && !m_stepInput;
 			if (tieTool)
 			{
@@ -1272,7 +1272,7 @@ namespace gnubase::ui
 		const float edge = std::max(width * 0.25F, 6.0F * ratio);
 		if (mouseX - origin > edge)
 			return std::nullopt;
-		return *index;
+		return index;
 	}
 
 	void PatternEditor::cutTiesAt(int pitch, int boundary, bool selectionOnly)
@@ -1662,7 +1662,7 @@ namespace gnubase::ui
 		m_renaming = pitch;
 		m_lane = pitch;
 		Rml::Element* element = root->QuerySelector(".pattern-lane[pitch=\"" + std::to_string(pitch) + "\"]");
-		Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
+		const Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
 		if (element == nullptr || field == nullptr)
 		{
 			m_renaming = -1;
@@ -1692,10 +1692,10 @@ namespace gnubase::ui
 		Rml::Element* element = root->QuerySelector(".pattern-lane[pitch=\"" + std::to_string(pitch) + "\"]");
 		if (element != nullptr)
 			element->SetClass("renaming", false);
-		Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
+		const Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
 		if (!keep || field == nullptr || !m_pattern.is_object())
 			return;
-		const std::string typed = field->GetAttribute<Rml::String>("value", "");
+		const auto typed = field->GetAttribute<Rml::String>("value", "");
 		Json* found = lane(pitch);
 		if (found == nullptr)
 			return;
@@ -2377,7 +2377,7 @@ namespace gnubase::ui
 			rml += section("melodicRandomize", m_strings.text("pattern.randomization"), randomization);
 
 			// Edit section (pp. 903, 909): Tie, Split, Legato and the doubling functions, of the selected steps or all.
-			std::string edits = R"(<div class="inspector-buttons">)" +
+			const std::string edits = R"(<div class="inspector-buttons">)" +
 				button("", R"(pattern-edit="tie")", m_strings.text("pattern.tieTip"), m_strings.text("pattern.tie")) +
 				button("", R"(pattern-edit="split")", m_strings.text("pattern.splitTip"),
 					m_strings.text("pattern.split")) +
@@ -2646,7 +2646,7 @@ namespace gnubase::ui
 		}
 		if (mode == "drum")
 			rml += item("removeLane", "pattern.removeLaneTip", hasLane);
-		rml += item("clearLane", "pattern.clearLane", hasLane && found->at("steps").size() > 0);
+		rml += item("clearLane", "pattern.clearLane", hasLane && !found->at("steps").empty());
 		rml += "<menuseparator/>" + item("doubleResolution", "pattern.doubleResolutionTip") +
 			item("doubleLength", "pattern.doubleLengthTip") + item("clearPattern", "pattern.clearPattern");
 		rml += "<menuseparator/>" + item("cut", "menu.edit.cut", hasSelection && m_tool == "select") +

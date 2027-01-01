@@ -1696,7 +1696,8 @@ namespace gnubase::engine
 						if (!seen.insert(each.pitch).second)
 							continue;
 						const double source = view.recordVelocity ? each.velocity : view.insertVelocity;
-						notes.emplace_back(each.pitch, std::clamp<int>(std::lround(source * 127.0), 1, 127));
+						notes.emplace_back(
+							each.pitch, std::clamp<int>(static_cast<int>(std::lround(source * 127.0)), 1, 127));
 					}
 					std::vector<std::pair<int, int>> inserted;
 					try
@@ -1957,7 +1958,7 @@ namespace gnubase::engine
 					require(found != project.patterns.end(), "no pattern " + std::to_string(part->second.pattern));
 					const time::Ticks length = found->second.length;
 					require(length > 0, "the pattern has no steps");
-					const time::Ticks position = ((view.stepPosition + steps) % length + length) % length;
+					const time::Ticks position = (((view.stepPosition + steps) % length) + length) % length;
 					context.call("editor.set", {{"editor", editor}, {"stepPosition", position}});
 					return Json{{"held", false}, {"stepPosition", position}};
 				}

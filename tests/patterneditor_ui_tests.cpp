@@ -169,7 +169,7 @@ namespace
 		}
 
 		// Moves the UI's clock on a second, so that a click or press after the one before is no double click.
-		void advance()
+		static void advance()
 		{
 			if (auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface()))
 				clock->advance(1.0);
@@ -1330,7 +1330,7 @@ TEST_CASE("step input in the pattern editor inserts steps, moves the cursor and 
 	Fixture f;
 	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "poly"}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-mode[pattern-mode=poly]", "checked"); }));
-	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-step").size() == 25 * 16; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-step").size() == 400U; }));
 	REQUIRE(f.elements("#pattern-step-input").size() == 1);
 	CHECK_FALSE(f.has(cell(60, 0), "step-input"));
 	f.click(of("#pattern-step-input"));
@@ -1460,7 +1460,7 @@ TEST_CASE("the context menus edit lanes, steps and patterns", "[ui]")
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=sortLanes]"); }));
 	f.click(of("#pattern-lane-menu [pattern-context=sortLanes]"));
 	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("lanes").at(0).at("pitch") == 36; }));
-	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-lane").at(0).at("box").size() > 0; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".pattern-lane").at(0).at("box").empty(); }));
 	// Right-clicking a step opens the step menu, which selects it and has no lane control options.
 	f.click(of(".pattern-tool[pattern-tool=select]"));
 	f.advance();
