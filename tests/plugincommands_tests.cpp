@@ -8,6 +8,7 @@
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/processors/filters.h"
 #include "engine/processors/gainpan.h"
 #include "engine/processors/modulation.h"
 #include "testutils/heldjob.h"
@@ -1398,6 +1399,26 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		return track;
 	};
 
+	// A track that plays a sine tone for the whole export, 100 ms unless frames says otherwise.
+	const auto addTone = [&](const char* name, double frequency, float level, uint32_t length = 4800)
+	{
+		const TestTrack track = addTrack(client, "audio");
+		run(client, "track.set", {{"track", track.track}, {"timeBase", "linear"}});
+		gnubase::test::Audio audio;
+		audio.samples.resize(length);
+		for (uint32_t i = 0; i < length; ++i)
+			audio.samples[i] = static_cast<float>(
+				level * std::sin(2.0 * 3.14159265358979323846 * frequency * static_cast<double>(i) / 48000.0));
+		const std::filesystem::path file = dir.path() / (std::string(name) + ".wav");
+		gnubase::test::writeWav(file, audio);
+		const ObjectId media =
+			run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id").get<ObjectId>();
+		const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+		run(client, "audioEvent.add",
+			{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", length}});
+		return track;
+	};
+
 	// The peak of the export's last 10 ms, once the effect has settled.
 	const auto exportedPeak = [&](const char* name, uint32_t end = 2400)
 	{
@@ -1527,6 +1548,55 @@ TEST_CASE("a built-in effect's side-chain input takes its signal from another ch
 		const float restored = exportedPeak("tremolo-off", 14400);
 		CHECK(restored > 0.45);
 		CHECK(restored < 0.53);
+	}
+
+	SECTION("the auto filter and the wah follow their side-chain signal")
+	{
+		using namespace gnubase::engine::processors::filters;
+		const TestTrack source = addConstant("filter-source", 0.9f, 14400);
+		run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+
+		const TestTrack filtered = addTone("auto-filter-destination", 4000.0, 0.25f, 14400);
+		const ObjectId filterSlot = insert(client, filtered.channel, "builtin:autoFilter");
+		gnubase::test::waitForPlugin(client, filterSlot);
+		setParameter(filtered.channel, filterSlot, AutoFilter::FilterType, 0.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Mode, 0.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Range, 7.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Resonance, 0.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Mix, 100.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Attack, 1.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Release, 50.0);
+		setParameter(filtered.channel, filterSlot, AutoFilter::Gate, 0.0);
+		const float dark = exportedPeak("auto-filter-dark", 14400);
+		CHECK(dark < 0.05);
+		run(client, "plugin.set",
+			{{"slot", filterSlot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float open = exportedPeak("auto-filter-open", 14400);
+		CHECK(open > 0.15);
+		run(client, "plugin.set", {{"slot", filterSlot}, {"sideChainEnabled", false}});
+		CHECK(exportedPeak("auto-filter-dark-again", 14400) < 0.05);
+
+		const TestTrack wahTrack = addTone("wah-destination", 300.0, 0.25f, 14400);
+		const ObjectId wahSlot = insert(client, wahTrack.channel, "builtin:wah");
+		gnubase::test::waitForPlugin(client, wahSlot);
+		setParameter(wahTrack.channel, wahSlot, Wah::Pedal, 0.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::FreqLow, 300.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::FreqHigh, 3000.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::WidthLow, 50.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::WidthHigh, 50.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::GainLow, 0.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::GainHigh, 0.0);
+		setParameter(wahTrack.channel, wahSlot, Wah::Slope, 1.0);
+		const float lowPedal = exportedPeak("wah-low", 14400);
+		CHECK(lowPedal > 0.15);
+		run(client, "plugin.set",
+			{{"slot", wahSlot},
+				{"sideChain", Json::array({{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}})}});
+		const float highPedal = exportedPeak("wah-high", 14400);
+		CHECK(highPedal < 0.08);
+		run(client, "plugin.set", {{"slot", wahSlot}, {"sideChainEnabled", false}});
+		CHECK(exportedPeak("wah-low-again", 14400) > 0.15);
 	}
 
 	SECTION("the delay's echoes are ducked by its side-chain signal")

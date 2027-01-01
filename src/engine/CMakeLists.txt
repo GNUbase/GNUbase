@@ -511,6 +511,7 @@ add_library(gnubase-engine STATIC
 	processors/builtinplugin.cpp processors/builtinplugin.h
 	processors/drummachine.cpp processors/drummachine.h
 	processors/effects.h
+	processors/filters.cpp processors/filters.h
 	processors/gainpan.cpp processors/gainpan.h
 	processors/generators.cpp processors/generators.h
 	processors/midieffects.cpp processors/midieffects.h

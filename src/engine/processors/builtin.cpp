@@ -8,6 +8,7 @@
 #include "engine/processors/ambisonics.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/effects.h"
+#include "engine/processors/filters.h"
 #include "engine/processors/gainpan.h"
 #include "engine/processors/generators.h"
 #include "engine/processors/midieffects.h"
@@ -361,6 +362,13 @@ namespace gnubase::engine::processors
 						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
 						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
 					make<AmbisonicsRotator>()},
+				{{"autoFilter", "Auto filter",
+					 "A resonant low-pass, band-pass or high-pass filter whose cutoff follows the envelope of its "
+					 "input "
+					 "or its side-chain signal (Auto), with Range, Attack, Release and a Gate, or a fixed Frequency in "
+					 "Manual mode.",
+					 false, filters::autoFilterParameters(), 1},
+					make<filters::AutoFilterEffect>()},
 				{{"autoPan", "Auto pan",
 					 "Moves the sound between the left and right stereo channels with a sine, triangle, square or "
 					 "random waveform, synced to the tempo; Link turns it into a volume chop. Its side-chain input "
@@ -423,6 +431,12 @@ namespace gnubase::engine::processors
 					 "from the track (drum.loadPad).",
 					 true, drumMachineParameters()},
 					make<DrumMachine>()},
+				{{"dualFilter", "Dual filter",
+					 "A two-way filter: a low-pass below Position zero and a high-pass above it, with the cutoff set "
+					 "by "
+					 "how far Position is from zero and Resonance for ringing.",
+					 false, filters::dualFilterParameters()},
+					make<filters::DualFilterEffect>()},
 				{{"eq", "Parametric EQ",
 					 "Six bands, each a bell, low or high shelf, or low or high cut with a slope of 6 to 48 dB/oct.",
 					 false, equalizerParameters()},
@@ -459,6 +473,12 @@ namespace gnubase::engine::processors
 						 number(dsp::Limiter::Ceiling, "Ceiling", -30.0, 0.0, -0.3, "dB"),
 						 number(dsp::Limiter::Release, "Release", 1.0, 1000.0, 50.0, "ms")}},
 					make<Limiter>()},
+				{{"morphFilter", "Morph filter",
+					 "Mixes a low pass or band pass (Filter A) with a high pass or band reject filter (Filter B) at "
+					 "one "
+					 "Frequency and Resonance factor, blending them with Morph factor.",
+					 false, filters::morphFilterParameters()},
+					make<filters::MorphFilterEffect>()},
 				{{"noise", "Noise generator", "White noise, the same samples every time.", false,
 					 {number(Noise::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Noise>()},
@@ -496,6 +516,12 @@ namespace gnubase::engine::processors
 					 {number(Sine::Frequency, "Frequency", 1.0, 20000.0, 440.0, "Hz"),
 						 number(Sine::Level, "Level", 0.0, 1.0, 0.5)}},
 					make<Sine>()},
+				{{"stepFilter", "Step filter",
+					 "A low-pass, band-pass or high-pass filter whose cutoff and resonance follow a 16-step pattern "
+					 "synced to the tempo, with eight pattern slots, random deviation each cycle, glide and Modern "
+					 "mode's hard clip.",
+					 false, filters::stepFilterParameters()},
+					make<filters::StepFilterEffect>()},
 				{{"testSynth", "Test synth",
 					 "A simple polyphonic sine synth with 16 voices, linear attack and release, for tests.", true,
 					 {number(TestSynth::Level, "Level", 0.0, 1.0, 0.25),
@@ -526,6 +552,12 @@ namespace gnubase::engine::processors
 					 "presets.",
 					 false, voiceChainParameters()},
 					make<VoiceChain>()},
+				{{"wah", "Wah",
+					 "A variable-slope band-pass wah with independent low and high pedal positions for frequency, "
+					 "width and gain. Its side-chain input moves the pedal: the louder its signal, the higher the "
+					 "frequency.",
+					 false, filters::wahParameters(), 1},
+					make<filters::WahEffect>()},
 			};
 			return builtins;
 		}
@@ -608,6 +640,8 @@ namespace gnubase::engine::processors
 	{
 		static const std::vector<ProgramInfo> none;
 		if (const std::vector<ProgramInfo>* programs = modulation::modulationPrograms(id))
+			return *programs;
+		if (const std::vector<ProgramInfo>* programs = filters::filterPrograms(id))
 			return *programs;
 		static const std::vector<ProgramInfo> testSynth = {
 			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},

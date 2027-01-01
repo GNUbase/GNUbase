@@ -133,6 +133,7 @@ add_executable(gnubase-tests
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
 	files_tests.cpp
+	filtereffects_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
 	formatconverter_tests.cpp
