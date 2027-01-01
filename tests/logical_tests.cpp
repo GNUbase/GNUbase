@@ -160,8 +160,8 @@ TEST_CASE("positions and lengths in a time base, and the conditions that need th
 {
 	// 120 BPM at 48 kHz: a quarter note is half a second, 24000 samples and half of 25 frames, so a tick of 480 to a
 	// quarter note is 1/960 of a second, and the note at 480 is at half a second.
-	gnubase::time::TempoMap tempo{120.0};
-	gnubase::time::SignatureMap signatures{};
+	const gnubase::time::TempoMap tempo{120.0};
+	const gnubase::time::SignatureMap signatures{};
 	LogicalPositionContext context;
 	context.tempo = &tempo;
 	context.signatures = &signatures;
@@ -212,7 +212,7 @@ TEST_CASE("positions and lengths in a time base, and the conditions that need th
 		// The next bar starts its zone anew.
 		CHECK(finds(rules({filter("position", "insideBarRange", 960, 1440)}, "transform"), at(1440 + 1920)));
 		// A signature change moves the bar lines: in 5/4 a bar is 2400 ticks long, so 2160 is its last beat.
-		gnubase::time::SignatureMap fiveFour{
+		const gnubase::time::SignatureMap fiveFour{
 			{gnubase::time::SignatureChange{0, gnubase::time::TimeSignature{5, 4}, {}}}};
 		context.signatures = &fiveFour;
 		CHECK(finds(rules({filter("position", "insideBarRange", 1920, 2400)}, "transform"), at(2160)));
@@ -692,9 +692,12 @@ TEST_CASE("midi.applyRules reads positions by the transport and in other time ba
 		for (const char* base : {"seconds", "samples", "frames"})
 		{
 			INFO(base);
-			Json line = base == std::string("seconds") ? filter("position", "equal", 0.5)
-				: base == std::string("samples")       ? filter("position", "equal", 24000)
-													   : filter("position", "equal", 12.5);
+			const std::string name = base;
+			Json line = filter("position", "equal", 0.5);
+			if (name == "samples")
+				line = filter("position", "equal", 24000);
+			else if (name == "frames")
+				line = filter("position", "equal", 12.5);
 			line["timeBase"] = base;
 			CHECK(deletes(line) == 1);
 			CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});

@@ -400,7 +400,7 @@ TEST_CASE("project rules read positions by the transport and in other time bases
 	SECTION("the cycle marker the command names")
 	{
 		CHECK(found(filter("position", "insideSelectedMarker", 0)).empty());
-		Json withMarker = filter("position", "insideSelectedMarker", 0);
+		const Json withMarker = filter("position", "insideSelectedMarker", 0);
 		CHECK(found(withMarker, {{"marker", f.marker}}) == Ids{f.full});
 		// Only a cycle marker has a zone.
 		const ObjectId position = run(
