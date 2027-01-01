@@ -5,6 +5,7 @@
 // title bar and lies right above the window of GNUbase's that shows the area.
 #include "pluginhost/editorframes.h"
 
+#include "platform/minimizednotice.h"
 #include "pluginhost/keyusages.h"
 
 #include <algorithm>
@@ -90,6 +91,8 @@ namespace
 
 	bool g_visible = false;
 	pid_t g_engine = 0;
+	bool g_minimized = false; // every window GNUbase shows is minimized, and the frames are hidden with them
+	int g_minimizedToken = NOTIFY_TOKEN_INVALID;
 	std::vector<MacFrame*> g_frames;
 
 	// Whether GNUbase or one of its plugin hosts, a bridge too, is the active application.
@@ -280,18 +283,18 @@ namespace
 
 		// Shows it while GNUbase is active, without taking the keyboard focus from it, and hides it otherwise. A docked
 		// one is part of GNUbase's window: it is behind the other frames, and stays right above that window while
-		// another application is active.
+		// another application is active. While GNUbase is minimized, none shows.
 		void order(bool active)
 		{
 			if (!m_shown)
 				return;
-			if (active)
+			if (active && !g_minimized)
 			{
 				m_panel.level = m_docked ? NSNormalWindowLevel + 1 : NSFloatingWindowLevel;
 				[m_panel orderFrontRegardless];
 				return;
 			}
-			const NSInteger under = m_docked ? engineWindowAt(m_area) : 0;
+			const NSInteger under = m_docked && !g_minimized ? engineWindowAt(m_area) : 0;
 			if (under == 0)
 			{
 				[m_panel orderOut:nil];
@@ -385,6 +388,19 @@ namespace
 		bool m_setting = false; // the size changes by a call, not by the user
 	};
 
+	void orderFrames()
+	{
+		const bool active = !g_visible || gnubaseActive();
+		for (MacFrame* const frame : g_frames)
+			frame->order(active);
+	}
+
+	bool minimizedState(int token)
+	{
+		uint64_t state = 0;
+		return notify_get_state(token, &state) == NOTIFY_STATUS_OK && state != 0;
+	}
+
 	// What the process needs for windows, once the first editor opens: a scan or a host without editors goes without.
 	void prepare(const std::function<void()>& serve)
 	{
@@ -409,9 +425,7 @@ namespace
 							object:nil
 							 queue:nil
 						usingBlock:^(NSNotification*) {
-						  const bool active = gnubaseActive();
-						  for (MacFrame* const frame : g_frames)
-							  frame->order(active);
+						  orderFrames();
 						}];
 	}
 }
@@ -445,6 +459,15 @@ namespace gnubase::pluginhost
 	{
 		g_visible = visible;
 		g_engine = static_cast<pid_t>(engine);
+		// GNUbase's state also counts if it was minimized before this process started. The main loop runs the queue.
+		if (notify_register_dispatch(gnubase::platform::minimizedNotification(engine).c_str(), &g_minimizedToken,
+				dispatch_get_main_queue(), ^(int token) {
+				  g_minimized = minimizedState(token);
+				  orderFrames();
+				}) == NOTIFY_STATUS_OK)
+			g_minimized = minimizedState(g_minimizedToken);
+		else
+			g_minimizedToken = NOTIFY_TOKEN_INVALID;
 		m_factory = [serve](WindowApi api, const std::string& title,
 						EditorFrameListener& listener) -> std::unique_ptr<EditorFrame>
 		{
@@ -458,7 +481,12 @@ namespace gnubase::pluginhost
 		};
 	}
 
-	EditorFrames::~EditorFrames() = default;
+	EditorFrames::~EditorFrames()
+	{
+		if (g_minimizedToken != NOTIFY_TOKEN_INVALID)
+			notify_cancel(std::exchange(g_minimizedToken, NOTIFY_TOKEN_INVALID));
+		g_minimized = false;
+	}
 
 	void EditorFrames::pump(const std::function<void()>& serve)
 	{

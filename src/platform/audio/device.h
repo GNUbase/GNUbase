@@ -82,7 +82,8 @@ namespace gnubase::audio
 	};
 
 	// A MIDI 1.0 message at a frame within a block: a channel or system message of 1 to 3 bytes, or a whole SysEx
-	// (0xF0 ... 0xF7) of up to g_maxBytes bytes.
+	// (0xF0 ... 0xF7) of up to g_maxBytes bytes. An input hands on a longer SysEx in pieces, one message each: the
+	// first starts with the 0xF0, the last ends with the 0xF7 (midi::SysexAssembler puts them together).
 	struct MidiMessage
 	{
 		static constexpr size_t g_maxBytes = 32; // what bytes holds, a SysEx included
@@ -98,11 +99,13 @@ namespace gnubase::audio
 		// (#1871); zeros for a MIDI 1.0 message. bytes are its translation to MIDI 1.0. What MIDI 1.0 doesn't have, a
 		// per-note controller or pitch bend, has a packet and size 0.
 		std::array<uint32_t, 2> packet{};
+		uint16_t piece = 0; // which piece of a SysEx in pieces it is, from 0; 0 for every other message
 
 		bool operator==(const MidiMessage& other) const
 		{
 			return offset == other.offset && size == other.size && bytes == other.bytes &&
-				attributeType == other.attributeType && attributeData == other.attributeData && packet == other.packet;
+				attributeType == other.attributeType && attributeData == other.attributeData &&
+				packet == other.packet && piece == other.piece;
 		}
 	};
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(gnubase-testutils STATIC
+	testutils/cocoaview.h
 	testutils/commandholds.h
 	testutils/fakeui.cpp testutils/fakeui.h
 	testutils/goldenimage.cpp testutils/goldenimage.h
@@ -333,6 +334,7 @@ add_executable(gnubase-tests
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
+	tempoeditor_ui_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp
 	testrun_tempfolder.cpp
@@ -628,6 +630,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gnubase_target_defaults(gnubase-testcompositor)
 	pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 	target_sources(gnubase-tests PRIVATE
+		displaylost_tests.cpp
+		testutils/environment.h
+		testutils/xvfb.cpp
+		testutils/xvfb.h
 		wayland/kwin.cpp
 		wayland_tests.cpp)
 	if(GNUBASE_TEST_PLUGINS)

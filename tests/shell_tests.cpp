@@ -451,6 +451,33 @@ TEST_CASE("requestClose and requestQuit do what the window system's close and qu
 	CHECK(ui.shell.find(main) != nullptr);
 }
 
+TEST_CASE("without its display server the shell quits as on a signal, and draws no more", "[unit]")
+{
+	std::vector<ui::WindowId> saving;
+	Ui ui({primary()});
+	const ui::WindowId main = ui.shell.open(at({100, 100, 800, 600})).id();
+	ui.shell.step(milliseconds(0));
+	const int drawn = ui.renderer.presents(main);
+
+	SECTION("with a handler, once it has saved")
+	{
+		ui.shell.onSignalQuit([&saving](ui::Window& window) { saving.push_back(window.id()); });
+		ui.windows.push({ui::WindowEventKind::DisplayLost});
+		ui.shell.requestRender();
+		ui.shell.step(milliseconds(0));
+		CHECK(saving == std::vector<ui::WindowId>{main});
+		CHECK(ui.shell.running());
+		CHECK(ui.renderer.presents(main) == drawn);
+		CHECK_FALSE(ui.shell.idleTimeout().has_value()); // it doesn't keep trying
+	}
+	SECTION("without one at once")
+	{
+		ui.windows.push({ui::WindowEventKind::DisplayLost});
+		CHECK(ui.shell.run() == 0);
+		CHECK_FALSE(ui.shell.running());
+	}
+}
+
 TEST_CASE("windows are drawn only when something changed", "[unit]")
 {
 	Ui ui({primary()});

@@ -2,6 +2,7 @@
 // Drags between GNUbase's windows on native Wayland, where no window knows where it is: SDL's Wayland driver and the
 // window system's drag-and-drop against a compositor of the tests' own (wayland/compositor.h), without a screen, and
 // against KDE's (wayland/kwin.h) where it is installed.
+#include "testutils/environment.h"
 #include "testutils/fakeui.h"
 #include "testutils/testutils.h"
 #include "ui/rmlui.h"
@@ -21,42 +22,45 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+
+#if __has_include(<sanitizer/lsan_interface.h>)
+#include <sanitizer/lsan_interface.h>
+// Null where the build has no LeakSanitizer.
+#pragma weak __lsan_disable
+#pragma weak __lsan_enable
+#define GNUBASE_LSAN_INTERFACE
+#endif
 
 using namespace gnubase;
 using std::chrono::milliseconds;
 
 namespace
 {
-	// An environment variable for as long as a test runs.
-	class Environment
+	// LeakSanitizer doesn't report what this thread allocates as long as one of these lives.
+	struct LeaksAllowed
 	{
-	public:
-		Environment(const char* name, const std::string& value) : m_name(name)
+		LeaksAllowed()
 		{
-			if (const char* before = std::getenv(name))
-				m_before = before;
-			setenv(name, value.c_str(), 1);
+#ifdef GNUBASE_LSAN_INTERFACE
+			if (__lsan_disable != nullptr)
+				__lsan_disable();
+#endif
 		}
-		~Environment()
+		~LeaksAllowed()
 		{
-			if (m_before)
-				setenv(m_name, m_before->c_str(), 1);
-			else
-				unsetenv(m_name);
+#ifdef GNUBASE_LSAN_INTERFACE
+			if (__lsan_enable != nullptr)
+				__lsan_enable();
+#endif
 		}
-		Environment(const Environment&) = delete;
-		Environment& operator=(const Environment&) = delete;
-		Environment(Environment&&) = delete;
-		Environment& operator=(Environment&&) = delete;
-
-	private:
-		const char* m_name;
-		std::optional<std::string> m_before;
+		LeaksAllowed(const LeaksAllowed&) = delete;
+		LeaksAllowed& operator=(const LeaksAllowed&) = delete;
+		LeaksAllowed(LeaksAllowed&&) = delete;
+		LeaksAllowed& operator=(LeaksAllowed&&) = delete;
 	};
 
 	// SDL's Wayland driver, whatever the machine has a display for.
@@ -146,8 +150,8 @@ namespace
 		std::optional<Rml::Vector2f> dropped; // where it ended in the target window
 
 		test::TempDir dir;
-		Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
-		Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
+		test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
+		test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
 		test::Compositor compositor;
 		Hints hints;
 		ui::SdlWindowSystem windows;
@@ -288,6 +292,48 @@ TEST_CASE("on Wayland each window has a handle by which the plugins' editors sta
 	CHECK(f.windows.exportedHandle(0).empty());
 }
 
+TEST_CASE("a Wayland compositor that goes away makes the shell quit as on a signal", "[integration]")
+{
+	const test::TempDir dir;
+	const test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", dir.path().string()};
+	const test::Environment display{"WAYLAND_DISPLAY", test::Compositor::g_socket};
+	std::optional<test::Compositor> compositor(std::in_place);
+	const Hints hints;
+	ui::SdlWindowSystem windows;
+	test::NullRenderer renderer{windows};
+	const ui::RmlUi rmlui{windows};
+	std::optional<ui::Shell> shell(std::in_place, windows, renderer);
+	ui::WindowSpec spec;
+	spec.size = {400, 300};
+	const ui::WindowId main = shell->open(spec).id();
+	const ui::WindowId second = shell->open(spec).id();
+	bool asked = false; // about unsaved changes, for SDL's own quit request
+	bool saved = false;
+	shell->onQuitRequest([&asked](ui::Window&) { asked = true; });
+	shell->onSignalQuit([&saved](ui::Window&) { saved = true; });
+	shell->step(milliseconds(0));
+	// SDL frees what it asked the compositor only with the answer: the last window's has to be there before the end.
+	REQUIRE(SDL_SyncWindow(SDL_GetWindowFromID(second)));
+	compositor.reset();
+	const auto end = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (!saved && std::chrono::steady_clock::now() < end)
+		shell->step(milliseconds(10));
+	CHECK(saved);
+	CHECK(!asked);
+	// The windows live on until the changes are saved, and what other threads post still runs.
+	const int drawn = renderer.presents(main);
+	bool posted = false;
+	shell->post([&posted] { posted = true; });
+	shell->step(std::nullopt);
+	CHECK(posted);
+	CHECK(renderer.presents(main) == drawn);
+	shell->quit();
+	// SDL asks the compositor once more for each window it closes, and never frees that without an answer. Kuhbeat
+	// itself ends without closing them.
+	const LeaksAllowed allowed;
+	shell.reset();
+}
+
 TEST_CASE(
 	"on KDE's compositor a pool clip dragged out of its window drops on the project window and nowhere else", "[ui]")
 {
@@ -295,12 +341,12 @@ TEST_CASE(
 		SKIP("KWin isn't installed");
 	const test::TempDir runtime;
 	const test::TempDir settings;
-	const Environment runtimeDirectory{"XDG_RUNTIME_DIR", runtime.path().string()};
-	const Environment configuration{"XDG_CONFIG_HOME", settings.path().string()};
-	const Environment cache{"XDG_CACHE_HOME", settings.path().string()};
-	const Environment bus{"DBUS_SESSION_BUS_ADDRESS", "unix:path=" + (runtime.path() / "no-bus").string()};
-	const Environment madeUpInput{"KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"};
-	const Environment display{"WAYLAND_DISPLAY", test::Kwin::g_socket};
+	const test::Environment runtimeDirectory{"XDG_RUNTIME_DIR", runtime.path().string()};
+	const test::Environment configuration{"XDG_CONFIG_HOME", settings.path().string()};
+	const test::Environment cache{"XDG_CACHE_HOME", settings.path().string()};
+	const test::Environment bus{"DBUS_SESSION_BUS_ADDRESS", "unix:path=" + (runtime.path() / "no-bus").string()};
+	const test::Environment madeUpInput{"KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"};
+	const test::Environment display{"WAYLAND_DISPLAY", test::Kwin::g_socket};
 	// The project window at the top left and the pool's to the right of it, with the desktop below them.
 	const ui::Point poolCorner{920, 0};
 	test::Kwin kwin(1900, 1000, {{"Pool", poolCorner.x, poolCorner.y}, {"Kuhbeat", 0, 0}});

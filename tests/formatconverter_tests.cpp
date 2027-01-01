@@ -30,7 +30,6 @@ namespace
 {
 	// The levels of the reference's downmix tables.
 	const double g_minus3 = std::pow(10.0, -3.0103 / 20.0);
-	const double g_minus6 = std::pow(10.0, -6.0206 / 20.0);
 	// The frames a changed gain glides over, 5 ms at the 48 kHz the tests render at.
 	const size_t g_glideFrames = 240;
 

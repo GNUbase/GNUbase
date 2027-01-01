@@ -31,6 +31,7 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#include "testutils/cocoaview.h"
 #ifdef __linux__
 #include "waylandview.h"
 #endif
@@ -685,6 +686,10 @@ namespace
 			if (m_onWayland && !showsOnWayland(parent != nullptr))
 				return kResultTrue;
 #endif
+#ifdef __APPLE__
+			if (std::strcmp(type, vst::kPlatformTypeNSView) == 0)
+				m_cocoaView = gnubase::test::addCocoaView(parent, m_width, m_height);
+#endif
 			// Only a Linux host has a run loop for its editors.
 			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
 			if (m_runLoop != nullptr)
@@ -711,6 +716,9 @@ namespace
 		}
 		tresult PLUGIN_API removed() override
 		{
+#ifdef __APPLE__
+			gnubase::test::removeCocoaView(m_cocoaView);
+#endif
 #ifdef __linux__
 			m_wayland = nullptr;
 			if (m_onWayland && m_state->onWayland == WaylandNoWindow)
@@ -783,6 +791,9 @@ namespace
 		std::shared_ptr<ViewState> m_state;
 		vst::IPtr<vst::IPlugFrame> m_frame;
 		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+#ifdef __APPLE__
+		id m_cocoaView = nil; // in the window it is attached to
+#endif
 #ifdef __linux__
 		// Whether the view shows something in the window it is attached to, or without one.
 		bool showsOnWayland(bool window) const

@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -222,6 +223,7 @@ namespace gnubase::engine
 			return result;
 		}
 
+		constexpr double g_highestTempoLimit = 1000.0; // BPM, above the fastest tempo
 		constexpr double g_secondsPerMinute = 60.0;
 		constexpr double g_minDetectSeconds = 7.0; // reference manual p. 1460
 		constexpr double g_chord = 0.03;           // seconds: notes that start this close together are one tap
@@ -515,6 +517,34 @@ namespace gnubase::engine
 			{"tempoTrack", toJson(project.tempoTrack())}, {"fixedTempo", project.fixedTempo()}};
 	}
 
+	Json tempoLimitsJson(const Project& project)
+	{
+		const auto json = [](const std::optional<double>& limit) { return limit ? Json(*limit) : Json(); };
+		return {{"lower", json(project.tempoLowerLimit)}, {"upper", json(project.tempoUpperLimit)}};
+	}
+
+	void setTempoLimits(Project& project, const Json& limits)
+	{
+		const auto limit = [&limits](const char* key, const std::optional<double>& now) -> std::optional<double>
+		{
+			const auto given = limits.find(key);
+			if (given == limits.end())
+				return now;
+			if (given->is_null())
+				return std::nullopt;
+			const auto bpm = given->get<double>();
+			if (bpm < 0.0 || bpm > g_highestTempoLimit)
+				throw std::invalid_argument("a visible tempo limit must be from 0 to 1000 BPM");
+			return bpm;
+		};
+		const std::optional<double> lower = limit("lower", project.tempoLowerLimit);
+		const std::optional<double> upper = limit("upper", project.tempoUpperLimit);
+		if (upper && *upper - lower.value_or(0.0) < 1.0)
+			throw std::invalid_argument("the upper visible tempo limit must be at least 1 BPM above the lower one");
+		project.tempoLowerLimit = lower;
+		project.tempoUpperLimit = upper;
+	}
+
 	void tempoChanged(Project& project, const time::TempoMap& before, CommandContext& context)
 	{
 		// A linear part stays where it is in samples, and its notes and controllers, in ticks from its start, stay at
@@ -734,6 +764,35 @@ namespace gnubase::engine
 				objectSchema({{"positions", {{"type", "array"}, {"items", ticksSchema}}}}, {"positions"}), tempoResult,
 				false},
 			removeTempo);
+		const Json limitSchema = {{"type", {"number", "null"}}, {"minimum", 0.0}, {"maximum", g_highestTempoLimit}};
+		addEdit(engine,
+			{"tempo.setLimits", 1,
+				"Visible Tempo Lower and Upper Limit: the tempos in BPM (0 to 1000, at least 1 apart) that the tempo "
+				"curve shows on the tempo track and in the tempo track editor. null, a new project's, follows the "
+				"tempo events; one that isn't given stays. It changes how the curve looks, not the tempo, so it is "
+				"no undo step; it is saved with the project (project.get tempoLimits). Emits tempo.limitsChanged. "
+				"Limits the project has already change nothing.",
+				objectSchema({{"lower", limitSchema}, {"upper", limitSchema}}),
+				objectSchema({{"lower", limitSchema}, {"upper", limitSchema}}, {"lower", "upper"}), false},
+			"Change visible tempo limits",
+			[](Project& project, CommandContext& context) -> Json
+			{
+				const Json before = tempoLimitsJson(project);
+				try
+				{
+					setTempoLimits(project, context.parameters());
+				}
+				catch (const std::invalid_argument& error)
+				{
+					throw CommandError(error.what());
+				}
+				Json limits = tempoLimitsJson(project);
+				if (limits == before)
+					context.markUnchanged();
+				else
+					context.emit("tempo.limitsChanged", limits);
+				return limits;
+			});
 		addEdit(engine,
 			{"tempo.follow", 1,
 				"The project plays at a fixed tempo in BPM (fixed tempo mode), the one of an Ableton Link session "
