@@ -2553,9 +2553,9 @@ namespace gnubase::ui
 			const bool typed = control->IsPseudoClassSet("focus"); // what is being typed stays
 			const auto name = control->GetAttribute<Rml::String>("control", "");
 			const char* limit = tempoLimit(name);
-			const std::string value = limit != nullptr ? tempoLimitText(project, limit)
-				: name == "tempoType"                  ? m_tempoType
-													   : tempo;
+			std::string value = name == "tempoType" ? m_tempoType : tempo;
+			if (limit != nullptr)
+				value = tempoLimitText(project, limit);
 			if (!typed && control->GetValue() != value)
 			{
 				m_showingTempo = true;

@@ -557,13 +557,11 @@ namespace gnubase::ui
 			event.GetParameter<int>("shift_key", 0) != 0;
 		const Rml::Element* target = event.GetTargetElement();
 		const std::string handle = target != nullptr ? attribute(*target, "smart") : "";
-		const auto smart = std::find_if(g_smartControls.begin(), g_smartControls.end(),
-			[&handle](const SmartControl& control) { return handle == control.handle; });
-		if (!on && smart != g_smartControls.end())
-		{
-			drag.smart = alt ? smart->withAlt : smart->control;
-		}
-		else if (on)
+		if (!on)
+			for (const SmartControl& control : g_smartControls)
+				if (handle == control.handle)
+					drag.smart = alt ? control.withAlt : control.control;
+		if (on)
 		{
 			// A press selects the event, and a drag moves the selected ones.
 			std::vector<int64_t> selection = m_selection;
@@ -743,7 +741,8 @@ namespace gnubase::ui
 			}
 			return;
 		}
-		m_preview = this->dragged(*drag, mouse);
+		const std::vector<time::TempoPoint> changedPoints = this->dragged(*drag, mouse);
+		m_preview = changedPoints;
 		show(); // until the project's tempo is read again
 		Json events = Json::array();
 		std::vector<int64_t> to;
@@ -752,7 +751,7 @@ namespace gnubase::ui
 		{
 			if (!selected(points[i].position))
 				continue;
-			const time::TempoPoint& changed = m_preview->at(i);
+			const time::TempoPoint& changed = changedPoints[i];
 			Json change = {{"position", points[i].position}, {"bpm", changed.bpm}};
 			if (changed.position != points[i].position)
 				change["to"] = changed.position;
@@ -1508,7 +1507,7 @@ namespace gnubase::ui
 	{
 		for (const Rml::Element* element = &target; element != nullptr; element = element->GetParentNode())
 		{
-			const std::string id = element->GetId();
+			const std::string& id = element->GetId();
 			if (element->HasAttribute("tempo-tool"))
 			{
 				const std::string name = attribute(*element, "tempo-tool");

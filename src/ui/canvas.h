@@ -135,7 +135,7 @@ namespace gnubase::ui
 
 		double m_start = 0.0;
 		double m_scale = 1.0;
-		double m_end = 0.0; // the end attribute, or 0 without one
+		double m_end = 0.0; // the end attribute, or m_start without one
 		double m_scrollTop = 0.0;
 		bool m_dirty = true;
 		Frame m_built;

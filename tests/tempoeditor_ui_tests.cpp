@@ -201,9 +201,7 @@ TEST_CASE("the tempo event editor's smart controls change the selected tempo eve
 		const double x = handle.GetAbsoluteLeft() +
 			(handle.GetOffsetWidth() * (std::string(test.handle) == "moveVertically" ? 0.25 : 0.5));
 		const double y = handle.GetAbsoluteTop() + (handle.GetOffsetHeight() / 2.0);
-		const auto from = Fixture::at(x, y);
-		const auto to = Fixture::at(from.point->x + test.dx, from.point->y + test.dy);
-		f.app.ui().drag(f.window, from, to, test.modifiers);
+		f.app.ui().drag(f.window, Fixture::at(x, y), Fixture::at(x + test.dx, y + test.dy), test.modifiers);
 	};
 	for (const Case& test : vertical)
 	{
@@ -269,9 +267,10 @@ TEST_CASE("a drag on the tempo curve shows where the events go, and a refused on
 	const auto left = [&f] { return f.element(".tempo-point:nth-child(2)").GetAbsoluteLeft(); };
 	const float before = left();
 	Rml::Element& point = f.element(".tempo-point:nth-child(2)");
-	const ui::Target from = Fixture::at(point.GetAbsoluteLeft() + (point.GetOffsetWidth() / 2.0),
-		point.GetAbsoluteTop() + (point.GetOffsetHeight() / 2.0));
-	const ui::Target to = Fixture::at(from.point->x + 80, from.point->y);
+	const double x = point.GetAbsoluteLeft() + (point.GetOffsetWidth() / 2.0);
+	const double y = point.GetAbsoluteTop() + (point.GetOffsetHeight() / 2.0);
+	const ui::Target from = Fixture::at(x, y);
+	const ui::Target to = Fixture::at(x + 80.0, y);
 	const auto track = f.app.call("track.add", {{"type", "tempo"}}).at("track").at("id").get<uint64_t>();
 	f.app.ui().press(f.window, from, ui::MouseButton::Left);
 	f.app.ui().move(f.window, to);
