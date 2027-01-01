@@ -105,7 +105,9 @@ transport's record state and the record mode setting.
   (`track.setRecordFolderSelected`) asks for a folder in the OS's dialog and sets it for all selected audio tracks, one
   undo step: `track.set` with `recordFolder`, empty for the project's folder. A folder inside the project's folder is
   kept relative to it (`Audio/Speech`), so it goes along when the project is saved elsewhere or moved; another one is
-  kept as it is (`ProjectModel::recordFolder`). It is made when a recording needs it. If that fails, or the file can't be
+  kept as it is (`ProjectModel::recordFolder`). One that is another system's path, such as `D:\Takes` on Linux or
+  `/mnt/takes` on Windows (`files::isForeignPath`), stays in the project, but the track records into the project's
+  folder. It is made when a recording needs it. If that fails, or the file can't be
   created there, as on a drive that isn't connected, `recording.failed` says so and the track records into the project's
   folder, so that the take isn't lost. Names are free per folder. Files in folders outside the project stay there when it
   is saved, as imported ones do. Tests: `tests/recording_tests.cpp`, `tests/tracklist_tests.cpp`.
@@ -194,7 +196,9 @@ transport's record state and the record mode setting.
   record folder (the nearest folder above it that exists, while it doesn't yet) by what the tracks that would record
   write a second: the project's sample rate times the record bit depth's bytes times their channels, uncompressed,
   so a FLAC recording lasts longer. With record folders per track (#3373) it is the time of the disk that is full first:
-  the folders on one disk (`DiskSpace::Disk::id`) fill it together (`firstFull`). It is null while no track would record (record-enabled, enabled, with an input
+  the folders on one disk (`DiskSpace::Disk::id`) fill it together (`firstFull`), and a
+  track whose folder's disk can't be read, as on a drive that isn't connected, counts to the project's folder, where it
+  then records. It is null while no track would record (record-enabled, enabled, with an input
   bus). The disk is measured on a thread of its own (`DiskSpace`, #645), so a slow or unreachable record folder, such
   as one on a network drive, doesn't hold up the engine's commands: the command starts a measurement and answers
   with the folder's last one at once; only while the folder has none yet does it wait a quarter of a second for it,

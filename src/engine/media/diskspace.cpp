@@ -54,8 +54,10 @@ namespace gnubase::engine
 			existing.parent_path() != existing)
 			existing = existing.parent_path();
 		const std::filesystem::space_info space = std::filesystem::space(existing, error);
+		if (error)
+			return {};
 		const std::optional<files::FileIdentity> identity = files::fileIdentity(existing);
-		return {error ? 0 : space.available, identity ? identity->device : 0};
+		return {space.available, identity ? identity->device : 0};
 	}
 
 	DiskUse firstFull(const std::vector<DiskUse>& uses)
@@ -72,5 +74,39 @@ namespace gnubase::engine
 					static_cast<double>(b.second.disk.available) * a.second.channels;
 			})
 			->second;
+	}
+
+	std::optional<DiskUse> firstFull(const std::map<std::filesystem::path, int>& folders,
+		const std::filesystem::path& project,
+		const std::function<std::optional<DiskSpace::Disk>(const std::filesystem::path& folder)>& measure)
+	{
+		std::vector<DiskUse> uses;
+		int channels = 0; // that record into the project's folder
+		bool measured = true;
+		for (const auto& [folder, count] : folders)
+		{
+			if (folder == project)
+			{
+				channels += count;
+				continue;
+			}
+			const std::optional<DiskSpace::Disk> disk = measure(folder);
+			if (!disk)
+				measured = false;
+			else if (*disk == DiskSpace::Disk{})
+				channels += count;
+			else
+				uses.push_back({folder, *disk, count});
+		}
+		if (channels > 0 || (measured && uses.empty()))
+		{
+			if (const std::optional<DiskSpace::Disk> disk = measure(project))
+				uses.insert(uses.begin(), {project, *disk, channels});
+			else
+				measured = false;
+		}
+		if (!measured)
+			return std::nullopt;
+		return firstFull(uses);
 	}
 }

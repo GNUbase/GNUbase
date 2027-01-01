@@ -23,6 +23,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -246,6 +247,42 @@ TEST_CASE("the remaining record time is that of the disk that is full first", "[
 	CHECK(disk.available > 0);
 	CHECK(disk.id != 0);
 	CHECK(engine::DiskSpace::diskOf(dir.path() / "not" / "there").id == disk.id);
+}
+
+TEST_CASE("tracks whose record folder's disk can't be read count to the project's folder", "[unit]")
+{
+	// They record there (#3373).
+	using Disk = engine::DiskSpace::Disk;
+	std::map<std::filesystem::path, std::optional<Disk>> disks = {
+		{"project", Disk{1000, 1}}, {"takes", Disk{600, 2}}, {"gone", Disk{}}, {"slow", std::nullopt}};
+	const auto first = [&disks](const std::map<std::filesystem::path, int>& folders)
+	{
+		return engine::firstFull(
+			folders, "project", [&disks](const std::filesystem::path& folder) { return disks.at(folder); });
+	};
+	const auto check = [](const std::optional<engine::DiskUse>& use, const char* folder, int channels)
+	{
+		REQUIRE(use.has_value());
+		CHECK(use->folder == folder);
+		CHECK(use->channels == channels);
+	};
+	check(first({{"gone", 2}}), "project", 2);
+	check(first({{"gone", 2}, {"takes", 1}}), "project", 2);
+	check(first({{"gone", 1}, {"project", 1}, {"takes", 1}}), "project", 2);
+	check(first({{"takes", 1}}), "takes", 1);
+	check(first({}), "project", 0);
+	CHECK_FALSE(first({{"slow", 1}, {"takes", 1}}).has_value());
+	disks["project"] = std::nullopt;
+	check(first({{"takes", 1}}), "takes", 1);
+	CHECK_FALSE(first({{"gone", 1}, {"takes", 1}}).has_value());
+
+	// A drive that isn't connected.
+	for (char letter = 'Z'; letter > 'C'; --letter)
+		if (const std::filesystem::path root = std::string(1, letter) + ":/"; !std::filesystem::exists(root))
+		{
+			CHECK(engine::DiskSpace::diskOf(root / "Takes") == Disk{});
+			break;
+		}
 }
 
 TEST_CASE(

@@ -325,6 +325,16 @@ namespace gnubase::files
 		return contents;
 	}
 
+	bool isForeignPath(const fs::path& path)
+	{
+		if (path.is_absolute())
+			return false;
+		const std::string text = path.u8string();
+		const auto isLetter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+		return path.has_root_path() || text.rfind("\\\\", 0) == 0 ||
+			(text.size() > 1 && text[1] == ':' && isLetter(text[0]));
+	}
+
 	std::optional<FileIdentity> fileIdentity(const fs::path& file)
 	{
 		rt::assertNotRealtime("files::fileIdentity");

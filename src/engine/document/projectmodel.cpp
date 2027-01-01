@@ -67,6 +67,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
+#include "platform/files.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -2580,14 +2581,14 @@ namespace gnubase::engine
 			std::filesystem::path folder = std::filesystem::u8path(given);
 			if (!folder.is_absolute())
 			{
-				require(!projectFolder.empty() && !folder.has_root_path(),
+				require(!projectFolder.empty() && !files::isForeignPath(folder),
 					"the record folder must be an absolute path, or relative to the project's folder if it has one");
 				folder = projectFolder / folder;
 			}
 			folder = folder.lexically_normal();
 			if (!projectFolder.empty())
 				if (const std::filesystem::path inside = folder.lexically_relative(projectFolder);
-					!inside.empty() && *inside.begin() != std::filesystem::path(".."))
+					!inside.empty() && *inside.begin() != std::filesystem::path("..") && !files::isForeignPath(inside))
 					return inside.generic_u8string(); // it goes where the project's folder goes
 			return folder.u8string();
 		}

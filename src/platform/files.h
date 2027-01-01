@@ -68,6 +68,11 @@ namespace gnubase::files
 	// A file's contents, or nullopt if it can't be read. Not for audio threads.
 	std::optional<std::string> readFile(const std::filesystem::path& file);
 
+	// Whether a path is neither an absolute nor a relative one on this system but another system's, as a project from
+	// there can have: /mnt/takes on Windows, D:\Takes, D:Takes and \\server\share elsewhere, where these would be
+	// plain relative names. D:Takes counts on Windows too, as it depends on that drive's current folder.
+	bool isForeignPath(const std::filesystem::path& path);
+
 	// Which file a path names on disk: the volume and file index on Windows, the device and inode elsewhere. Two
 	// paths have the same identity exactly when the file system sees them as one file, however each spells the name
 	// (a letter's case, or, where the file system folds it, a normal form). This is what std::filesystem::equivalent

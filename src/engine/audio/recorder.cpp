@@ -738,11 +738,12 @@ namespace gnubase::engine
 				count += static_cast<size_t>(std::count_if(events->begin(), events->end(), input));
 		// What one chunk can't hold goes on in the next ones, with the same frames: the disk thread takes them as one.
 		size_t sent = 0;
-		// The bytes of the last SysEx, here and in m_sysex: the tracks' inputs share those of all MIDI inputs.
-		const uint8_t* sysex = nullptr;
-		const uint8_t* kept = nullptr;
 		do
 		{
+			// The bytes of the last SysEx, here and in m_sysex: the tracks' inputs share those of all MIDI inputs, but
+			// only within a chunk, as the disk thread releases them with it.
+			const uint8_t* sysex = nullptr;
+			const uint8_t* kept = nullptr;
 			Chunk* chunk = nullptr;
 			if (!m_midiFree->tryPop(chunk))
 			{

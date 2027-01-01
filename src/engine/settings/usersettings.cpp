@@ -1567,7 +1567,8 @@ namespace gnubase::engine::settings
 					"How many MIDI events each MIDI or instrument track's retrospective buffer keeps of what came "
 					"from its MIDI input while it didn't record (midi.insertRetrospective); 0 keeps none, only the "
 					"catch "
-					"range's input (midi.recordCatchRange).",
+					"range's input (midi.recordCatchRange). Of SysEx a buffer keeps at most 4 MiB: the oldest events "
+					"go first.",
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
 				{"midi.thruFilter",
 					"The MIDI filter's Thru section (reference manual p. 1613): what MIDI thru leaves out, which is "

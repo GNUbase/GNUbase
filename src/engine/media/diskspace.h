@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,9 +20,9 @@ namespace gnubase::engine
 	class DiskSpace
 	{
 	public:
-		struct Disk
+		struct Disk // the default one if it can't be read
 		{
-			uintmax_t available = 0; // bytes, 0 if it can't be read
+			uintmax_t available = 0; // bytes
 			uint64_t id = 0;         // the same for all folders on the disk (files::FileIdentity::device), or 0
 
 			bool operator==(const Disk& other) const { return available == other.available && id == other.id; }
@@ -62,4 +63,11 @@ namespace gnubase::engine
 	// The disk that is full first (reference manual p. 356), with the first of its folders and the channels of all of
 	// them, as they fill it together. There must be a use.
 	DiskUse firstFull(const std::vector<DiskUse>& uses);
+
+	// The same for the channels that record into each folder, or nullopt while measure has no measurement of a folder
+	// that counts. The channels of a folder whose disk can't be read, such as one on a drive that isn't connected,
+	// count to the project's folder, as they record there then; without any channels it is the project's disk.
+	std::optional<DiskUse> firstFull(const std::map<std::filesystem::path, int>& folders,
+		const std::filesystem::path& project,
+		const std::function<std::optional<DiskSpace::Disk>(const std::filesystem::path& folder)>& measure);
 }

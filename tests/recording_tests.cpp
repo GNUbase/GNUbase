@@ -6,6 +6,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "platform/files.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -23,9 +24,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1458,6 +1462,32 @@ TEST_CASE("audio tracks record into their record folders", "[integration]")
 		folder(tracks[1], "");
 		CHECK(record()[1].parent_path() == moved.path() / "Audio");
 	}
+	SECTION("another system's folder isn't taken for one in the project's")
+	{
+		const bool windows = gnubase::files::currentOs() == gnubase::files::Os::Windows;
+		const std::vector<std::string> foreign = windows
+			? std::vector<std::string>{"/mnt/takes", "D:Takes", "\\Takes"}
+			: std::vector<std::string>{"D:\\Takes", "D:Takes", R"(\\server\share)"};
+		for (const std::string& path : foreign)
+			CHECK(!client.call("track.set", {{"track", tracks[0]}, {"recordFolder", path}}).ok());
+		const gnubase::test::TempDir moved;
+		const std::string file = (moved.path() / "take.dawproject").u8string();
+		run(client, "project.save", {{"path", file}});
+		std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+		Json extension = Json::parse(entries.at("gnubase.json"));
+		size_t changed = 0;
+		for (Json& track : extension.at("project").at("tracks"))
+			if (track.contains("recordFolder"))
+				track["recordFolder"] = foreign.at(changed++);
+		REQUIRE(changed == foreign.size());
+		entries["gnubase.json"] = extension.dump();
+		gnubase::test::writeZip(file, entries);
+		run(client, "project.load", {{"path", file}});
+		std::vector<std::string> failures;
+		for (const std::filesystem::path& recorded : record(&failures))
+			CHECK(recorded.parent_path() == moved.path() / "Audio");
+		CHECK(failures.empty());
+	}
 	SECTION("a folder that can't be made doesn't cost the take")
 	{
 		std::ofstream(drive.path() / "file") << "not a folder";
@@ -1895,6 +1925,81 @@ TEST_CASE("Recorder::setup doesn't wait for the disk thread, which reports a rec
 		changed.notify_all();
 	}
 	CHECK(sawSetUp);
+}
+
+TEST_CASE("a track whose own record folder takes no file records into the project's", "[unit]")
+{
+	namespace engine = gnubase::engine;
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path own = dir.path() / "own";
+	const std::filesystem::path project = dir.path() / "project";
+	std::mutex mutex;
+	std::vector<std::string> failures;
+	std::vector<std::filesystem::path> paths;
+	{
+		engine::Recorder recorder(
+			[&](const std::string& name, const Json& data)
+			{
+				const std::scoped_lock lock(mutex);
+				if (name == "recording.failed")
+					failures.push_back(data.at("reason").get<std::string>());
+				else if (name == "recording.finished")
+					for (const Json& track : data.at("tracks"))
+						paths.push_back(std::filesystem::u8path(track.at("path").get<std::string>()));
+			},
+			[&own](const std::string& path, const engine::WriteOptions& options)
+			{
+				if (std::filesystem::u8path(path).parent_path() == own)
+					throw std::runtime_error("the disk is full");
+				return engine::AudioFileWriter::create(path, options);
+			});
+		recorder.prepare(1, g_blockFrames);
+		engine::RecordSetup setup = recordInto(project);
+		setup.tracks[0].folder = own;
+		recorder.setup(setup);
+		engine::PlayedPositions played(size_t{4} * g_blockFrames);
+		processBlock(recorder, played, 0, true);
+		processBlock(recorder, played, 1, false);
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (recorder.busy() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		REQUIRE(!recorder.busy());
+	}
+	CHECK(paths == std::vector<std::filesystem::path>{project / "Audio.wav"});
+	REQUIRE(failures.size() == 1);
+	CHECK_THAT(failures[0],
+		ContainsSubstring("the disk is full") && ContainsSubstring("records into the project's record folder"));
+	CHECK(std::filesystem::is_empty(own)); // also not the file that was made to keep the name
+}
+
+TEST_CASE("a retrospective buffer keeps 4 MiB of SysEx, the latest", "[unit]")
+{
+	// #3373
+	namespace engine = gnubase::engine;
+	engine::Recorder recorder([](const std::string&, const Json&) {});
+	recorder.prepare(1, g_blockFrames);
+	engine::RecordSetup setup;
+	setup.retrospective = 1000;
+	recorder.setup(setup);
+	engine::PlayedPositions played(size_t{4} * g_blockFrames);
+	constexpr size_t limit = size_t{4} << 20U;
+	constexpr size_t kept = limit / engine::g_maxSysex;
+	std::vector<uint8_t> bytes(engine::g_maxSysex);
+	for (size_t i = 0; i < kept + 3; ++i)
+	{
+		bytes[1] = static_cast<uint8_t>(i); // which one it is
+		const auto device = std::make_shared<engine::MidiSequencer>();
+		engine::graph::ProcessEvent event;
+		event.type = engine::graph::ProcessEvent::Type::SysEx;
+		event.data = bytes.data();
+		event.size = static_cast<uint32_t>(bytes.size());
+		device->input().add(event);
+		processBlock(recorder, played, i, false, {{2, device}});
+		const std::vector<engine::RetrospectiveEvent> events = recorder.retrospective(2); // empties the chunks too
+		REQUIRE(events.size() == std::min(i + 1, kept));
+		CHECK(events.front().sysex.at(1) == i + 1 - events.size());
+		CHECK(events.back().sysex.at(1) == i);
+	}
 }
 
 TEST_CASE("a recording the audio thread started keeps its setup when the next one comes first", "[unit]")

@@ -384,7 +384,7 @@ namespace gnubase::engine
 		if (folder.empty() || folder.is_absolute())
 			return folder;
 		const fs::path project = projectFolder();
-		if (project.empty() || folder.has_root_path() || *folder.begin() == fs::path(".."))
+		if (project.empty() || files::isForeignPath(folder) || *folder.begin() == fs::path(".."))
 			return {};
 		return (project / folder).lexically_normal();
 	}
