@@ -236,8 +236,8 @@ namespace gnubase::ui
 		// Move Configuration to Position is there with an active configuration among two or more (p. 455).
 		const std::string moveDisabled =
 			active.empty() || configurations.size() < 2 ? R"( disabled="")" : std::string();
-		rml += R"(<menuitem)" + moveDisabled + ">" + encode(m_strings.text("trackVisibility.moveConfiguration")) +
-			"<menu>";
+		rml += R"(<menuitem id="track-visibility-move")" + moveDisabled + ">" +
+			encode(m_strings.text("trackVisibility.moveConfiguration")) + "<menu>";
 		for (size_t position = 1; position <= configurations.size(); ++position)
 			rml += R"(<menuitem configuration-position=")" + std::to_string(position) + R"(">)" +
 				std::to_string(position) + "</menuitem>";

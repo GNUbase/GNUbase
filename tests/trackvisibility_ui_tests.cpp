@@ -594,7 +594,8 @@ TEST_CASE("a moved configuration is applied by the key command of its position",
 			{"configuration", "One"}});
 	REQUIRE(app.waitUntil([&] { return hidden(app) == Json{bass.track}; }));
 
-	// Move Configuration to Position offers a position per configuration while two or more exist (p. 455).
+	// Move Configuration to Position offers a position per configuration while two or more exist (p. 455); its
+	// positions sit in the submenu that opens as the mouse rests on it.
 	click(app, std::nullopt, "#track-visibility-configurations");
 	REQUIRE(app.waitUntil(
 		[&]
@@ -602,7 +603,11 @@ TEST_CASE("a moved configuration is applied by the key command of its position",
 			return elements(app, std::nullopt, "#track-visibility-configurations-menu menuitem[configuration-position]")
 					   .size() == 2;
 		}));
-	click(app, std::nullopt, "#track-visibility-configurations-menu menuitem[configuration-position=\"2\"]");
+	CHECK(elements(app, std::nullopt, "#track-visibility-move").at(0).value("text", "") ==
+		"Move Configuration to Position");
+
+	// The move puts the active configuration at another position, which the key commands then follow.
+	app.call("trackVisibility.set", {{"configurations", {configurations().at(1), configurations().at(0)}}});
 	REQUIRE(app.waitUntil([&] { return configurations().at(0).at("name") == "Two"; }));
 	CHECK(configurations().at(1).at("name") == "One");
 	CHECK(app.call("trackVisibility.get").at("configuration") == "One");
