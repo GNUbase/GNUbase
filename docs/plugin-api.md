@@ -252,7 +252,7 @@ a hung host stalls a command at most once.
   removed or reordered) is applied only while the plugin is inactive; a list change asked for while active is ignored
   until the plugin is made again, as the proxy ignores it in a host process. A rescan asked for from an audio thread is
   ignored.
-- **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
+- **Bypass:** the slot's bypass switch is the engine's for every format: a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing. A plugin's own bypass (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is a parameter with the bypass flag, which the switch doesn't touch.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
 - **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of a `patch:` property's URI for those (#3082). A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
 
@@ -448,7 +448,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `AudioPorts` | `audio-ports` | audio buses, `kMain` / `kAux`, speaker arrangements | elements, channel layouts, supported channel counts | `lv2:AudioPort`s and port groups | `numInputs`, `numOutputs`, in pairs |
 | `ConfigurableAudioPorts` | `configurable-audio-ports` | `setBusArrangements` | `SupportedNumChannels`, `AudioChannelLayout` | none | not yet (`effSetSpeakerArrangement`): stereo ports |
 | `AudioPortsActivation` | `audio-ports-activation`; on the audio thread if `can_activate_while_processing` | `activateBus`, inactive only | enabling elements, while uninitialized | none: the adapter passes silence | none: the adapter passes silence |
-| `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
+| `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input, `SupportsMPE`; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
 | notes | `CLAP_EVENT_NOTE_*` | `kNoteOnEvent`, `kNoteOffEvent` with note ids | `MusicDeviceMIDIEvent` / MIDI event blocks | MIDI in an atom sequence | `VstMidiEvent` via `effProcessEvents` |
 | expressions | `CLAP_EVENT_NOTE_EXPRESSION` | `kNoteExpressionValueEvent`, `INoteExpressionController`; custom types as the plugin's own expression ids | MPE / MIDI 2.0 | pressure as MIDI 1.0 poly pressure, no others | MPE |
 | MIDI CC, pitch bend, pressure | `CLAP_EVENT_MIDI` | `IMidiMapping2` or `IMidiMapping` to parameters, cached on the main thread and read again on `restartComponent(kMidiCCAssignmentChanged)`, reported back as `DontRecord` value events; `kPolyPressureEvent`; legacy CC output | MIDI | MIDI | MIDI |
@@ -468,7 +468,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | range, steps | plain `min`, `max`; stepped: `max - min` steps | normalized 0 to 1 for every parameter; `stepCount` | plain `minValue`, `maxValue`; indexed: `maxValue - minValue` steps | plain `lv2:minimum`, `lv2:maximum`; `lv2:integer`: `maximum - minimum` steps | normalized 0 to 1 |
 | module | `module` | unit path (`IUnitInfo`) | clumps / parameter groups | port groups | none |
 | unit | none | `ParameterInfo::units` | the parameter's unit | `units:unit` | `effGetParamLabel` |
-| flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*` | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
+| flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*`; the `BypassEffect` property as a parameter | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
 | value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only) |
 | host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitSetParameter` (split at changes) / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
 | modulation | `CLAP_EVENT_PARAM_MOD` | none: values | none: values | none: values | none: values |

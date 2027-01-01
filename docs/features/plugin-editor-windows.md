@@ -324,4 +324,4 @@ FST have none. The host process loads libwayland-client and connects to the comp
 - The editor header on macOS, X11 and Wayland, and for docked editors: the header shows over a frame on Windows only,
   where the host process tells GNUbase where the frame is; no header shows elsewhere.
 - User Interface Scaling per editor (reference manual p. 565).
-- On macOS, hiding the editors while GNUbase is minimized, and the keys an editor didn't use.
+- On macOS, hiding the editors while GNUbase is minimized.

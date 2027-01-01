@@ -126,6 +126,7 @@ if(APPLE)
 	add_library(gnubase-pluginhost-au STATIC
 		au/aueditor.h au/aueditor.mm
 		au/auformat.cpp au/auformat.h
+		au/aulayout.cpp au/aulayout.h
 		au/auplugin.cpp au/auplugin.h
 		au/cfutil.h)
 	set_source_files_properties(au/aueditor.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
@@ -151,7 +152,8 @@ if(TARGET gnubase-pluginhost-lv2)
 endif()
 if(APPLE)
 	set_source_files_properties(editorframes.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-au PRIVATE "-framework AppKit")
+	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-au
+		PRIVATE "-framework AppKit" "-framework Carbon")
 elseif(WIN32)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE comctl32 dwmapi shcore)
 else()
