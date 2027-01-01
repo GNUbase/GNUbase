@@ -46,6 +46,9 @@ namespace gnubase::ui
 			// A drag that zoomed was released: from where and how long the stretch was at its press.
 			std::function<void(int64_t from, int64_t length)> zoomed;
 			std::function<void()> moved; // the locators or cycle mode changed, also while a drag goes on
+			// The independent track loop's start (start true) or end, which Ctrl (Cmd) or Alt (Opt) and a click set
+			// while it is on (p. 1142).
+			std::function<void(bool start, int64_t ticks)> trackLoop;
 		};
 
 		// Fills the row with the ruler and the button at its end, which opens the menu of time formats, as a right
@@ -63,6 +66,10 @@ namespace gnubase::ui
 		void show(TimeFormat format, const TimeContext& time);
 		// The stretch it shows, in project ticks.
 		void place(int64_t from, int64_t to);
+		// The editor's independent track loop (p. 1142): its bar along the ruler's upper edge while the loop is on and
+		// in sight, in a color of its own, and, while it is on, what Ctrl (Cmd) and Alt (Opt) clicks set in place of
+		// the locators, which the loop hides.
+		void showTrackLoop(bool on, int64_t start, int64_t end);
 
 		// The left and right locators in project ticks, as a drag has them.
 		std::pair<int64_t, int64_t> locators() const { return m_dragging ? m_dragged : m_locators; }
@@ -85,6 +92,7 @@ namespace gnubase::ui
 		void drag(const Rml::Event& event);
 		void release();
 		void placeLocators();
+		void placeLoop();
 		// Where the mouse is across the ruler, 0 to 1, and the ticks there.
 		double fractionAt(const Rml::Event& event) const;
 		double ticksAt(const Rml::Event& event) const;
@@ -100,6 +108,8 @@ namespace gnubase::ui
 		std::pair<time::Samples, time::Samples> m_samples; // the transport's locators
 		std::pair<int64_t, int64_t> m_locators;            // the same in project ticks
 		bool m_cycle = false;
+		bool m_loop = false;                           // the editor's independent track loop is on (p. 1142)
+		std::pair<int64_t, int64_t> m_loopRange{0, 0}; // its start and end in project ticks
 		Gesture m_gesture = Gesture::None;
 		bool m_dragging = false;
 		std::pair<int64_t, int64_t> m_dragged; // where the drag has the locators

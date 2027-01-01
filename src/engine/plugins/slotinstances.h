@@ -103,6 +103,8 @@ namespace gnubase::engine::plugins
 		void update(const std::vector<Wanted>& slots, double sampleRate, uint32_t maxFrames);
 		// [command thread] The processor for a slot's node, or none while its plugin isn't ready.
 		std::shared_ptr<PluginSlot> processor(uint64_t slot) const;
+		// [command thread] Starts the peak load of every slot's plugin over, also of one that isn't in the graph now.
+		void resetPeakLoads();
 		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
 		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
@@ -162,7 +164,8 @@ namespace gnubase::engine::plugins
 			bool shown = true;
 			bool changed = false;
 			std::string error;
-			bool docked = false; // its frame covers the area it was opened with or docked to
+			bool docked = false;                     // its frame covers the area it was opened with or docked to
+			std::optional<plugin::EditorArea> frame; // its frame window's outer rectangle, when it has one
 		};
 		struct PendingEditor
 		{
@@ -279,8 +282,8 @@ namespace gnubase::engine::plugins
 		// [command thread] Starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
 		// With an area, a new editor opens docked over it (plugin::GuiDock) if it can.
-		PendingEditor openEditor(
-			uint64_t slot, bool floating, double scale, const std::optional<plugin::EditorArea>& area = std::nullopt);
+		PendingEditor openEditor(uint64_t slot, bool floating, double scale,
+			const std::optional<plugin::EditorArea>& area = std::nullopt, bool allowWindowResize = false);
 		// [command thread] Starts docking the slot's open editor over an area, or without one making it a window of
 		// its own again, on the plugin job thread. Nothing happens if it can't.
 		void dockEditor(uint64_t slot, const std::optional<plugin::EditorArea>& area);
@@ -289,8 +292,8 @@ namespace gnubase::engine::plugins
 		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
 
 		// An editor change the plugin asked its host for (HostGui) or that the engine found (removal, failure,
-		// replacement): resized, shown, hidden or closed, or a key it didn't handle. Width and height are set for
-		// Resized only, the key fields for Key only.
+		// replacement): resized, shown, hidden or closed, a key it didn't handle, where its frame is, or a press in
+		// it. Width and height are set for Resized only, the key fields for Key only.
 		struct EditorEvent
 		{
 			enum class Kind : uint8_t
@@ -300,6 +303,8 @@ namespace gnubase::engine::plugins
 				Hidden,
 				Closed,
 				Key,
+				Frame,
+				Pressed,
 			};
 
 			Kind kind = Kind::Closed;
@@ -311,6 +316,8 @@ namespace gnubase::engine::plugins
 			uint32_t modifiers = 0;
 			bool down = true;
 			bool repeat = false;
+			int32_t x = 0; // the frame window's outer rectangle of a Frame event, in desktop pixels
+			int32_t y = 0;
 		};
 
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
