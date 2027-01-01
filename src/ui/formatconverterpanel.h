@@ -20,15 +20,15 @@
 // The format converter's panel (#188, docs/features/surround.md, reference manual pp. 833-835).
 namespace gnubase::ui
 {
-	// The format converter's panel: resources/ui/formatconverter.rml's root, with the Input and Output sections, which
-	// their buttons show and hide and which are hidden until then, and the center section with the input and the output
-	// channel configuration, the buttons that solo all front, surround, side or top channels and the LFE channel, the
-	// two listens, the levels, the low-pass filter, the Lt/Rt matrix encoding and its phase shift, and Reset
-	// Parameters. The app opens it from the place of the panner's miniature, where the channel plays its format
-	// converter instead of a panner (p. 835), and calls show with the channel. It keeps the channel and its
-	// destination, and fills the controls again when the project was read or changed. Every change goes to channel.set
-	// as the channel's converter, one undo step per click. Use it on the UI thread; the binding and the strings must
-	// outlive it.
+	// The format converter's panel: resources/ui/formatconverter.rml's root, with the channel's name at its top, the
+	// Input and Output sections, which their buttons show and hide and which are hidden until then, and the center
+	// section with the input and the output channel configuration, the buttons that solo all front, surround, side or
+	// top channels and the LFE channel, the two listens, the levels, the low-pass filter, the Lt/Rt matrix encoding and
+	// its phase shift, and Reset Parameters. The app opens it from the place of the panner's miniature, where the
+	// channel plays its format converter instead of a panner (p. 835), and calls show with the channel. It keeps the
+	// channel and its destination, and fills the controls again when the project was read or changed, or when
+	// channel.set answered a change with the channel it returns. Every change goes to channel.set as the channel's
+	// converter, one undo step per click. Use it on the UI thread; the binding and the strings must outlive it.
 	class FormatConverterPanel final : private Rml::EventListener
 	{
 	public:
@@ -49,6 +49,13 @@ namespace gnubase::ui
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void takeChannel(const engine::Json& project);
+		// The channel as channel.set answered it, which that command returns, or a channel.changed brings it: the
+		// panel takes it instead of reading the project again, so that a change and the one after it build on each
+		// other.
+		void takeChanged(const engine::Json& channel);
+		// What a change of the converter never moves, from a project read: the channel's destination, its format and
+		// its track's name. Its settings stay what channel.changed, as new as the engine, said.
+		void takeDestination(const engine::Json& project);
 		void fill();
 		// Whether the channel plays the converter, so that the panel has settings to show.
 		bool shows() const;
@@ -64,8 +71,6 @@ namespace gnubase::ui
 		void send(engine::Json converter);
 		// A knob's change: the steps of one drag are one undo step.
 		void sendLevel(engine::Json converter, int gesture);
-		// What a drag of the panel's changes, and the read that follows it.
-		void afterSend();
 		std::string stepKey() const;
 
 		EngineBinding& m_binding;
@@ -73,9 +78,11 @@ namespace gnubase::ui
 		ProjectReads& m_reads;
 		std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
-		Subscription m_reset; // project.reset: the channel may be gone
+		Subscription m_changed; // channel.changed: the channel's settings, as the engine has them
+		Subscription m_reset;   // project.reset: the channel may be gone
 		uint64_t m_channel = 0;
 		engine::Json m_channelData; // the channel as the last read or change gave it, not the whole project
+		std::string m_name;         // the name of the track it plays, which the top shows: a channel has none
 		std::optional<engine::ChannelFormat> m_input;
 		std::optional<engine::ChannelFormat> m_output;
 		std::optional<engine::ChannelFormat> m_builtInput; // the formats the speakers' buttons were built for

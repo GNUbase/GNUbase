@@ -212,14 +212,18 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Format Converter panel** (`resources/ui/formatconverter.rml`, pp. 833-835). A double click on the Format Converter's
   name, which a strip shows in the panner's place wherever the channel plays the converter, opens its panel in a window
   of its own: the routing's converter where the channel is wider than its destination (p. 835), and the one a channel
-  chose where the routing offers the choice. The Input and the Output section, hidden until their buttons show them,
+  chose where the routing offers the choice. Its top names the channel whose converter the window shows, which a
+  second double click gives another channel. The Input and the Output section, hidden until their buttons show them,
   hold a button per channel of the channel's format and of its destination's, which solo it (Ctrl/Cmd solos it alone,
   Shift mutes it) (p. 836). The center section has the input and the output channel configuration, a button for each
   Solo Channel kind (front, surround, side, top and LFE), the two listens, a knob for each level, the low-pass filter,
   the Lt/Rt encoding and its phase shift, and Reset Parameters, which Alt/Opt-click resets. A knob without a channel of
   its kind in the channel's format is disabled, as are Lt/Rt and its phase shift where the conversion isn't a 5.1 mix
-  into stereo, the phase shift also while the encoding is off. Every click is one undo step of `channel.set`'s
-  `converter`.
+  into stereo, the phase shift also while the encoding is off. Every click and every drag are one undo step of
+  `channel.set`'s `converter`, named `undo.changeFormatConverter` in the user's language, as the panner's steps are
+  `undo.panInSurround`. The panel takes each change from `channel.set`'s own answer, the channel it returns, so a
+  click builds on the one before it even before the engine answered, and a drag asks for no read of the project
+  between its steps; the project read it follows fills it in again when anything else changed.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
@@ -321,12 +325,15 @@ the Object Mode's settings (the manual does not exclude it).
   gain where the panner plays them at unity, its parameters gone from `parameter.list`, the choice as one undo step,
   refused under another name, taking the surround panner's parameters with it, and its saving with the channel.
 - `tests/formatconverterui_tests.cpp`: the panel that a double click on the converter's name in the panner's place
-  opens, its input and output configurations, its Input and Output sections hidden until their buttons show them and a
-  button per channel there, its six levels at 0 dB, the knobs and switches disabled from the channel's format and from
-  the conversion, an input channel's solo, solo alone and mute as one undo step each, the Solo Channel buttons, the
-  listens, a level drag and Reset Parameters as one undo step each, and a 5.1 track on the stereo main mix, whose name
-  in the panner's place opens the panel with Lt/Rt enabled, whose phase shift waits for the encoding and whose encoding
-  sets the surround level to -1.2 dB and leaves it there when it goes off again.
+  opens, the channel's name at its top, its input and output configurations, its Input and Output sections hidden
+  until their buttons show them and a button per channel there, its six levels at 0 dB, the knobs and switches
+  disabled from the channel's format and from the conversion, an input channel's solo, solo alone and mute as one
+  undo step each, two clicks on two channels with no step between them with both soloed at the end, the Solo Channel
+  buttons, the listens, a level drag and Reset Parameters as one undo step each, a 5.1 track on the stereo main mix,
+  whose name in the panner's place opens the panel with Lt/Rt enabled, whose phase shift waits for the encoding and
+  whose encoding sets the surround level to -1.2 dB and leaves it there when it goes off again, the window closed
+  before the engine answered a click, which takes nothing of the panel it ended, and the panel with both sections
+  open in pseudo mode, which shows no untranslated text.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

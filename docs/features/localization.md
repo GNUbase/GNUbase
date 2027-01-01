@@ -14,9 +14,10 @@ panels' and strips' titles, the windows' native titles, the undo step names the 
 Versions pop-up menu, the Tap Tempo message, the titles and filter names of the file and folder dialogs that the OS
 shows, the time signature lane's click pattern questions, the color menu's reset item, the notices after a save that
 left media files out and after an export that left tracks or files out, the safe start mode's questions, the exported
-key command assignments document and the ADM authoring window. The Modulators tab, whose modulator types, parameters
-and choices are the engine's text and still need the audit's user-data marks, the messages that the project files show
-around a failure, and how engine errors are presented, follow in later slices of #52.
+key command assignments document, the ADM authoring window and the format converter's panel. The Modulators tab,
+whose modulator types, parameters and choices are the engine's text and still need the audit's user-data marks,
+the messages that the project files show around a failure, and how engine errors are presented, follow in later
+slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with

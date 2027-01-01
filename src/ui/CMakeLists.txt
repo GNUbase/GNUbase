@@ -91,6 +91,8 @@ add_library(gnubase-ui STATIC
 	fonts.h
 	formatconverterpanel.cpp
 	formatconverterpanel.h
+	formatnames.cpp
+	formatnames.h
 	frametimes.h
 	gpurenderer.cpp
 	gpurenderer.h

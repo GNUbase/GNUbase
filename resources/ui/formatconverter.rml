@@ -99,8 +99,18 @@
 			height: 32dp;
 		}
 
+		/* Which channel's converter the window shows, above its settings. */
+		.converter-name
+		{
+			display: flex;
+			flex-direction: row;
+			align-items: center;
+			gap: 6dp;
+		}
+
 		/* A plain channel's panel, without a converter to show: nothing. */
-		#converter.no-converter .converter-section
+		#converter.no-converter .converter-section,
+		#converter.no-converter .converter-name
 		{
 			display: none;
 		}
@@ -108,6 +118,9 @@
 </head>
 <body data-i18n-help="help.converterPanel" help-link="surround.md" data-i18n-document-title="converter.title">
 	<div id="converter">
+		<div class="converter-name">
+			<span id="converter-name" class="text-title" data-i18n-user=""/>
+		</div>
 		<div class="converter-section">
 			<div class="converter-row">
 				<button class="toggle text converter-section-toggle" section="inputs" data-i18n="converter.input" data-i18n-title="converter.inputTip">Input</button>

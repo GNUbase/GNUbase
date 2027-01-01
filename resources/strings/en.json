@@ -4770,6 +4770,7 @@
 	"undo.changeEqualizer": "Change Equalizer",
 	"undo.changeEventVolume": "Change event volume",
 	"undo.changeFades": "Change fades",
+	"undo.changeFormatConverter": "Change Format Converter",
 	"undo.dialog.addTrack": "Add Track",
 	"undo.dialog.assignBusPorts": "Assign Bus Ports",
 	"undo.dialog.changeInstrumentParameter": "Change Instrument Parameter",

@@ -2,6 +2,7 @@
 // The format converter's panel (#188, docs/features/surround.md, reference manual pp. 833-835) in the app, driven with
 // ui::Automation as MCP's UI tools drive them. tests/formatconverter_tests.cpp checks what the engine keeps.
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/keycommands.h"
 #include "ui/shell.h"
@@ -168,6 +169,9 @@ TEST_CASE("the format converter's panel shows its configurations, levels and swi
 	const auto text = [&](const char* id) { return textOf(app, panel, std::string("#converter-") + id); };
 	REQUIRE(app.waitUntil([&] { return text("input-configuration") == "stereo"; }));
 	CHECK(text("output-configuration") == "5.1");
+	// The top says which channel's converter the window shows, by its track's name, as a second double click
+	// gives it another one (p. 833).
+	CHECK(textOf(app, panel, "#converter-name") == "Guitar");
 
 	// The Input and the Output sections are hidden until their buttons show them (p. 833).
 	CHECK(!checked(app, panel, ".converter-section-toggle[section=inputs]"));
@@ -271,6 +275,17 @@ TEST_CASE("the converter's panel changes its settings, one undo step per click",
 		}));
 	CHECK(history() == before + 1);
 
+	// Two clicks on two channels, with no step between them: the second builds on the first, so both are soloed
+	// at the end. One that read the states of the last read of the project would take the first one back.
+	click(app, panel, "#converter-reset", {"alt"});
+	REQUIRE(app.waitUntil([&] { return soloed().empty(); }));
+	app.ui().click(panel, {left, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.ui().click(panel, {right, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return soloed() == std::vector<std::string>{"L", "R"}; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, panel, left), "solo"); }));
+	CHECK(has(element(app, panel, right), "solo"));
+
 	// The Solo Channel buttons solo every channel of their kind at the input and the output.
 	before = history();
 	click(app, panel, "#converter [param=\"converter.soloFront\"]");
@@ -367,4 +382,60 @@ TEST_CASE("a channel wider than its destination opens the converter's panel and 
 	REQUIRE(app.waitUntil([&] { return converterJson(app, channel).at("ltRt") == false; }));
 	REQUIRE(app.waitUntil([&] { return disabled(app, panel, "#converter [param=\"converter.ltRtPhaseShift\"]"); }));
 	CHECK(converterJson(app, channel).at("surroundLevel").get<double>() == Approx(-1.2).margin(0.001));
+}
+TEST_CASE("the converter's window closes before the engine answers its change", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.appUi().showProject();
+	const Chosen chosen = chosenConverter(app);
+	const Window mixer = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, mixer, strip(chosen.channel)).size() == 1; }));
+	const std::string converter = strip(chosen.channel) + " .mixer-panner-converter";
+	REQUIRE(app.waitUntil([&] { return visible(app, mixer, converter); }));
+	const size_t windows = app.shell().windows().size();
+	app.ui().click(mixer, {converter, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	const Window panel = waitForWindow(app, windows, "#converter");
+	REQUIRE(app.waitUntil([&] { return !textOf(app, panel, "#converter-input-configuration").empty(); }));
+
+	// A click sends channel.set, and the window closes before the engine answered it: the panel goes with the window,
+	// and its answer reaches nothing. It takes nothing of the panel the window ended, as PannerPanel's window does:
+	// the callback checks that the panel is still there.
+	const std::string listen = "#converter [param=\"converter.listenToCenter\"]";
+	app.ui().click(panel, {listen, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.ui().close(panel, false);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(*panel) == nullptr; }));
+	REQUIRE(app.waitUntil([&] { return converterJson(app, chosen.channel).at("listenToCenter") == true; }));
+
+	// The same double click opens the window again, on the channel whose name it shows.
+	app.ui().click(mixer, {converter, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	const Window again = waitForWindow(app, windows, "#converter");
+	REQUIRE(app.waitUntil([&] { return checked(app, again, listen); }));
+	CHECK(textOf(app, again, "#converter-name") == "Guitar");
+}
+
+TEST_CASE("the format converter's panel has no untranslated text in pseudo mode", "[ui]")
+{
+	// The panel's texts come from the string table (#52): in pseudo mode no plain English word shows and no id is
+	// unknown. Its window is 480 wide, which a main window of 1024 x 700 leaves room for.
+	test::UiApp app({1024, 700}, true);
+	app.appUi().showProject();
+	const Chosen chosen = chosenConverter(app);
+	const Window mixer = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, mixer, strip(chosen.channel)).size() == 1; }));
+	const std::string converter = strip(chosen.channel) + " .mixer-panner-converter";
+	REQUIRE(app.waitUntil([&] { return visible(app, mixer, converter); }));
+	const size_t windows = app.shell().windows().size();
+	app.ui().click(mixer, {converter, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	const Window panel = waitForWindow(app, windows, "#converter");
+	REQUIRE(app.waitUntil([&] { return !textOf(app, panel, "#converter-input-configuration").empty(); }));
+
+	// Both sections open, for their buttons and the channels they hold.
+	click(app, panel, ".converter-section-toggle[section=inputs]");
+	REQUIRE(app.waitUntil([&] { return visible(app, panel, ".converter-speakers[section=inputs]"); }));
+	click(app, panel, ".converter-section-toggle[section=outputs]");
+	REQUIRE(app.waitUntil([&] { return visible(app, panel, ".converter-speakers[section=outputs]"); }));
+	const Json found = app.ui().dom(panel, "#converter", 64).at("elements");
+	REQUIRE(found.size() == 1);
+	INFO(found[0].dump());
+	CHECK(test::translatedTree(found[0]));
 }

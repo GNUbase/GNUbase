@@ -10,6 +10,7 @@
 #include "ui/channelstrip.h"
 #include "ui/docking.h"
 #include "ui/eqdisplay.h"
+#include "ui/formatnames.h"
 #include "ui/insertrack.h"
 #include "ui/localization.h"
 #include "ui/metercolors.h"
@@ -118,19 +119,6 @@ namespace gnubase::ui
 				item(R"(<menuitem meter-position="postFader">)", "mixer.meterPositionPostFader") +
 				item(R"(<menuitem meter-position="postPanner" checked="">)", "mixer.meterPositionPostPanner") +
 				R"(<menuseparator/>)" + item(R"(<menuitem meter="reset">)", "mixer.meterReset");
-		}
-
-		// An engine format's label: the format.* strings where the format has letters, its name otherwise.
-		std::string formatLabel(const std::string& format, const StringTable& strings)
-		{
-			static const std::map<std::string, const char*> ids = {{"mono", "format.mono"}, {"stereo", "format.stereo"},
-				{"LRC", "format.lrc"}, {"LRS", "format.lrs"}, {"LRC+LFE", "format.lrcLfe"},
-				{"LRS+LFE", "format.lrsLfe"}, {"LRCS", "format.lrcs"}, {"LRCS+LFE", "format.lrcsLfe"},
-				{"quadro", "format.quadro"}, {"quadro+LFE", "format.quadroLfe"}, {"6.0 cine", "format.cine60"},
-				{"6.0 music", "format.music60"}, {"1OA", "format.ambisonics1"}, {"2OA", "format.ambisonics2"},
-				{"3OA", "format.ambisonics3"}, {"4OA", "format.ambisonics4"}};
-			const auto found = ids.find(format);
-			return found != ids.end() ? strings.text(found->second) : format;
 		}
 
 		std::string attribute(const Rml::Element& element, const char* name)

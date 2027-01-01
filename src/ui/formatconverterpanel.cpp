@@ -2,6 +2,7 @@
 #include "ui/formatconverterpanel.h"
 
 #include "engine/document/serialize.h"
+#include "ui/formatnames.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Factory.h>
@@ -94,6 +95,15 @@ namespace gnubase::ui
 				[kind](engine::Speaker speaker) { return engine::converterKind(speaker) == kind; });
 		}
 
+		// The name of the track that a channel plays: a channel has none of its own.
+		std::string nameOf(const Json& project, uint64_t channel)
+		{
+			for (const Json& track : project.value("tracks", Json::array()))
+				if (track.value("channel", uint64_t{0}) == channel)
+					return track.value("name", std::string());
+			return std::string();
+		}
+
 		// The names of the channels that are soloed or muted in a section, as channel.set takes them.
 		Json namesOf(const engine::SpeakerStates& states, uint8_t flag)
 		{
@@ -108,16 +118,22 @@ namespace gnubase::ui
 	FormatConverterPanel::FormatConverterPanel(
 		EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root)
 		: m_binding(binding), m_strings(strings), m_reads(reads), m_stepOwner(binding.stepOwner("format converter")),
-		  m_root(root.GetObserverPtr()), m_reset(binding.on("project.reset",
-											 [this](const engine::Event&)
+		  m_root(root.GetObserverPtr()), m_changed(binding.on("channel.changed",
+											 [this](const engine::Event& event)
 											 {
-												 m_channel = 0;
-												 m_channelData = Json();
-												 m_input.reset();
-												 m_output.reset();
-												 m_stale = true;
+												 takeChanged(event.data.value("channel", Json()));
 												 fill();
-											 }))
+											 })),
+		  m_reset(binding.on("project.reset",
+			  [this](const engine::Event&)
+			  {
+				  m_channel = 0;
+				  m_channelData = Json();
+				  m_input.reset();
+				  m_output.reset();
+				  m_stale = true;
+				  fill();
+			  }))
 	{
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
 			root.AddEventListener(id, this, true);
@@ -133,6 +149,13 @@ namespace gnubase::ui
 
 	void FormatConverterPanel::show(uint64_t channel)
 	{
+		if (channel != m_channel)
+		{
+			m_channelData = Json();
+			m_name.clear();
+			m_input.reset();
+			m_output.reset();
+		}
 		m_channel = channel;
 		m_stale = true;
 		m_reads.read(
@@ -152,7 +175,12 @@ namespace gnubase::ui
 			return;
 		m_stale = false;
 		m_loads = loads;
-		takeChannel(project);
+		// The read may be older than the channel.changed of a change the panel has: it gives the channel only
+		// when the panel has none, and otherwise what a change of the converter never moves.
+		if (m_channelData.is_object())
+			takeDestination(project);
+		else
+			takeChannel(project);
 		fill();
 	}
 
@@ -163,17 +191,26 @@ namespace gnubase::ui
 		m_output.reset();
 		if (m_channel == 0)
 			return;
-		const Json channels = project.value("channels", Json::array());
-		if (!channels.is_array())
+		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
+			for (const Json& each : *channels)
+				if (each.at("id") == m_channel)
+				{
+					m_channelData = each;
+					m_input = engine::formatFromName(each.value("format", std::string()));
+					m_output = destinationFormatOf(project, each);
+					m_name = nameOf(project, m_channel);
+					return;
+				}
+	}
+
+	void FormatConverterPanel::takeChanged(const engine::Json& channel)
+	{
+		if (!channel.is_object() || channel.value("id", uint64_t{0}) != m_channel)
 			return;
-		for (const Json& each : channels)
-			if (each.at("id") == m_channel)
-			{
-				m_channelData = each;
-				m_input = engine::formatFromName(each.value("format", std::string()));
-				m_output = destinationFormatOf(project, each);
-				return;
-			}
+		m_channelData = channel;
+		// The converter's settings never move the channel, nor what it plays through, so its destination stays what
+		// the last read of the project found.
+		m_input = engine::formatFromName(channel.value("format", std::string()));
 	}
 
 	bool FormatConverterPanel::shows() const
@@ -203,6 +240,9 @@ namespace gnubase::ui
 		Rml::Element& root = *m_root.get();
 		const bool shown = shows();
 		root.SetClass("no-converter", !shown);
+		// Which channel's converter the window shows, as a second double click gives it another one (p. 833).
+		if (Rml::Element* name = root.QuerySelector("#converter-name"))
+			setText(*name, m_name);
 		if (!shown || m_channelData.is_null())
 			return;
 		// While a change waits for the engine, what the controls show stays ahead of it; update() fills again once it
@@ -218,11 +258,11 @@ namespace gnubase::ui
 		const engine::ChannelFormat input = *m_input;
 		const engine::ChannelFormat output = *m_output;
 		// The configurations (p. 834): the channel's own format, and that of its destination, which its downmix plays
-		// into (p. 835).
+		// into (p. 835), in the names the mixer shows them by.
 		if (Rml::Element* configuration = root.QuerySelector("#converter-input-configuration"))
-			setText(*configuration, engine::formatName(input));
+			setText(*configuration, formatLabel(engine::formatName(input), m_strings));
 		if (Rml::Element* configuration = root.QuerySelector("#converter-output-configuration"))
-			setText(*configuration, engine::formatName(output));
+			setText(*configuration, formatLabel(engine::formatName(output), m_strings));
 		buildSpeakers("inputs", input);
 		buildSpeakers("outputs", output);
 		fillSpeakers();
@@ -451,9 +491,13 @@ namespace gnubase::ui
 				states.at(*speaker) ^= engine::SpeakerStates::Solo;
 			}
 		}
-		send({{section,
-			{{"solo", namesOf(states, engine::SpeakerStates::Solo)},
-				{"mute", namesOf(states, engine::SpeakerStates::Mute)}}}});
+		// The change goes into the panel's channel before it goes out: a second click, before the engine
+		// answered, builds on it, where the states of the last read of the project would take the first one
+		// back.
+		Json changed = {{"solo", namesOf(states, engine::SpeakerStates::Solo)},
+			{"mute", namesOf(states, engine::SpeakerStates::Mute)}};
+		m_channelData["converter"][section] = changed;
+		send({{section, std::move(changed)}});
 	}
 
 	void FormatConverterPanel::toggleSection(const std::string& section)
@@ -480,31 +524,44 @@ namespace gnubase::ui
 		return m_stepOwner + " channel " + std::to_string(m_channel);
 	}
 
-	void FormatConverterPanel::afterSend()
+	void FormatConverterPanel::takeDestination(const engine::Json& project)
 	{
-		m_reads.read(
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (!alive.expired() && result.ok())
+		if (m_channel == 0)
+			return;
+		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
+			for (const Json& each : *channels)
+				if (each.at("id") == m_channel)
 				{
-					takeChannel(result.value);
-					fill();
+					m_output = destinationFormatOf(project, each);
+					m_name = nameOf(project, m_channel);
+					return;
 				}
-			});
 	}
 
 	void FormatConverterPanel::send(Json converter)
 	{
 		m_binding.send("channel.set", {{"channel", m_channel}, {"converter", std::move(converter)}},
-			[this](const engine::Result&) { afterSend(); });
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || !result.value.is_object())
+					return;
+				takeChanged(result.value.value("channel", Json()));
+				fill();
+			});
 	}
 
 	// A knob's drag sends its values step by step, and the engine takes them as one undo step.
 	void FormatConverterPanel::sendLevel(Json converter, int gesture)
 	{
 		Json parameters = {{"channel", m_channel}, {"converter", std::move(converter)}};
-		m_binding.sendStep(gesture, stepKey(), "Level in the Format Converter",
+		m_binding.sendStep(gesture, stepKey(), m_strings.text("undo.changeFormatConverter"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
-			[this](const engine::Result&) { afterSend(); });
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || !result.value.is_object())
+					return;
+				takeChanged(result.value.value("channel", Json()));
+				fill();
+			});
 	}
 }
