@@ -687,7 +687,8 @@ a switch keeps the focus. Add Side-Chain Source offers the audio channels that c
 (`gnubase.ui.sideChainSources`, from `ui::routesTo`) and aren't sources of the selected input already, and adds one at
 0 dB after its fader; a channel that plays into the input and is also a source has a row for each, and both connections
 play: at 0 dB their sum is twice the signal's amplitude. The panel follows the project's changes, reading the project
-again only when tracks, channels or routes change, and closes when its plugin goes.
+again only when tracks, channels or routes change, and closes when its plugin goes. The same panel sets up the
+side-chains of a channel strip's dynamics, opened from the strip's menu ([channel-strip.md](channel-strip.md)).
 
 ## Checks
 
