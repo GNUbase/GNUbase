@@ -1,0 +1,1 @@
+String table, media library scans and Control Room panel (#52, #196, #191)
