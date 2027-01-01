@@ -5104,7 +5104,6 @@ namespace gnubase::app
 					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
 				syncNewMixer(*mixer);
-				attachMixerTransport(*mixer, element, m_main.id());
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",

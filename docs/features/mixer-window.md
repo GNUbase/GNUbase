@@ -280,7 +280,7 @@ matches nothing before that.
   p. 467), which follow the meter settings in both menus.
 - **Transport buttons** (p. 446): the toolbar's Go to Previous Marker/Zero, Go to Next Marker/Project End, Rewind,
   Forward, Activate Cycle, Stop, Start and Transport Record run the transport commands through `ui::TransportControls`
-  and show the cycle, playing and recording states, in the mixer windows and the lower zone
+  and show the cycle, playing and recording states, in the mixer windows only
   ([transport-bar.md](transport-bar.md)).
 - **Channel Overview and Meter Bridge** (p. 439): the mixer windows have both above the fader section, hidden by
   default; Set up Window Layout shows and hides them, and `ui.layout` keeps them with the window's strips

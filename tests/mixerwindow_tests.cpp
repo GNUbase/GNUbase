@@ -8111,6 +8111,12 @@ TEST_CASE("the mixer toolbar's transport buttons drive the transport and show it
 	REQUIRE(app.waitUntil([&] { return app.call("transport.get").at("playing") == false; }));
 	REQUIRE(app.waitUntil(
 		[&] { return !element(app, window, buttons + "#mixer-start").at("attributes").contains("checked"); }));
+
+	// The lower zone's mixer has no transport buttons (p. 444).
+	app.keys().run("window.lowerZoneMixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return !elements(app, std::nullopt, ".mixer-channel").empty(); }));
+	CHECK(elements(app, std::nullopt, ".mixer-toolbar .mixer-transport").empty());
+	CHECK(elements(app, std::nullopt, "#mixer-start").empty());
 }
 
 // The Functions menu's After Fader Listen Mode (reference manual pp. 461-462): checked while listening channels are
