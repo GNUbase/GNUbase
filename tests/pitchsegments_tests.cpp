@@ -1360,3 +1360,170 @@ TEST_CASE("pitch segments from elsewhere are checked", "[integration]")
 	line.call("clip.setPitchSegments", {{"clip", line.clip}, {"segments", {good}}});
 	CHECK(line.segments().size() == 1);
 }
+
+TEST_CASE("the Scale Assistant shares the editor scale and suggests scales", "[integration]")
+{
+	Fixture line;
+	const Json initial = line.call("editor.get", {{"editor", "window"}});
+	CHECK(initial.at("useEditorScale") == false);
+	CHECK(initial.at("scale") == Json({{"root", 0}, {"type", "major"}}));
+	CHECK(initial.at("useChordTrack") == false);
+	CHECK(initial.at("chordTrackMode") == "chordsAndScales");
+	CHECK(initial.at("showScaleNoteGuides") == false);
+	CHECK(initial.at("snapPitchEditing") == false);
+	CHECK(initial.at("scaleSuggestions").is_array());
+
+	// The key editor's view sets the shared editor scale and settings; the sample editor's view shows them too.
+	const Json set = line.call("editor.set",
+		{{"editor", "window"}, {"useEditorScale", true}, {"scale", {{"root", 2}, {"type", "dorian"}}},
+			{"showScaleNoteGuides", true}, {"snapPitchEditing", true}});
+	CHECK(set.at("useEditorScale") == true);
+	CHECK(set.at("scale") == Json({{"root", 2}, {"type", "dorian"}}));
+	CHECK(set.at("showScaleNoteGuides") == true);
+	CHECK(set.at("snapPitchEditing") == true);
+	Json sample = line.call("sampleEditor.get");
+	CHECK(sample.at("useEditorScale") == true);
+	CHECK(sample.at("scale") == Json({{"root", 2}, {"type", "dorian"}}));
+	CHECK(sample.at("showScaleNoteGuides") == true);
+	CHECK(sample.at("snapPitchEditing") == true);
+
+	// The sample editor sets the chord track as the scale; the key editor sees it, and the other turns off.
+	line.call("sampleEditor.open", {{"event", line.event}});
+	const Json chordSet = line.call("sampleEditor.set", {{"useChordTrack", true}, {"chordTrackMode", "chords"}});
+	CHECK(chordSet.at("useChordTrack") == true);
+	CHECK(chordSet.at("useEditorScale") == false);
+	CHECK(chordSet.at("chordTrackMode") == "chords");
+	const Json keyView = line.call("editor.get", {{"editor", "lower"}});
+	CHECK(keyView.at("useChordTrack") == true);
+	CHECK(keyView.at("useEditorScale") == false);
+	CHECK(keyView.at("chordTrackMode") == "chords");
+	CHECK_THAT(line.fails("editor.set", {{"editor", "window"}, {"useEditorScale", true}, {"useChordTrack", true}}),
+		ContainsSubstring("exclude"));
+	CHECK_THAT(line.fails("editor.set", {{"editor", "window"}, {"scale", {{"root", 0}, {"type", "chromatic"}}}}),
+		ContainsSubstring("scale"));
+	CHECK_THAT(line.fails("sampleEditor.set", {{"chordTrackMode", "rootNotes"}}), ContainsSubstring("chordTrackMode"));
+
+	// Suggestions for notes: C major first for C, E and G, each once, at most twelve.
+	const Json notes = line.call("scaleAssistant.suggestions", {{"notes", {60, 64, 67}}});
+	REQUIRE(notes.at("count").get<size_t>() >= 1);
+	REQUIRE(notes.at("count").get<size_t>() <= 12);
+	CHECK(notes.at("suggestions").size() == notes.at("count").get<size_t>());
+	CHECK(notes.at("suggestions").at(0) == Json({{"root", 0}, {"type", "major"}, {"name", "C major"}}));
+	CHECK_THAT(line.fails("scaleAssistant.suggestions", Json::object()), ContainsSubstring("event or notes"));
+	CHECK_THAT(line.fails("scaleAssistant.suggestions", {{"event", line.event}, {"notes", {60}}}),
+		ContainsSubstring("not both"));
+
+	// Suggestions for the event's segments: a sharp C and a G fit D major, and a selection limits them.
+	line.call("clip.setPitchSegments",
+		{{"clip", line.clip},
+			{"segments",
+				{Json{{"start", 4800}, {"end", 28800}, {"pitch", 61.3}},
+					Json{{"start", 33600}, {"end", 62400}, {"pitch", 67.0}}}}});
+	const Json suggested = line.call("scaleAssistant.suggestions", {{"event", line.event}});
+	bool fits = false;
+	for (const Json& suggestion : suggested.at("suggestions"))
+		if (suggestion.at("root") == 2 && suggestion.at("type") == "major" && suggestion.at("name") == "D major")
+			fits = true;
+	CHECK(fits);
+	const Json selected = line.call("scaleAssistant.suggestions", {{"event", line.event}, {"segments", {4800}}});
+	CHECK(selected.at("count").get<size_t>() >= 1);
+	CHECK_THAT(line.fails("scaleAssistant.suggestions", {{"event", line.event}, {"segments", {17}}}),
+		ContainsSubstring("no pitch segment"));
+
+	// The guides give the editor scale's pitch classes across the event.
+	line.call("sampleEditor.set",
+		{{"useEditorScale", true}, {"useChordTrack", false}, {"scale", {{"root", 0}, {"type", "major"}}}});
+	const Json view = line.call("sampleEditor.get");
+	REQUIRE(view.at("scaleGuides").size() == 1);
+	CHECK(view.at("scaleGuides").at(0).at("start") == 0);
+	CHECK(view.at("scaleGuides").at(0).at("end") == static_cast<int64_t>(line.audio.size()));
+	CHECK(view.at("scaleGuides").at(0).at("notes") == Json::array({0, 2, 4, 5, 7, 9, 11}));
+}
+
+TEST_CASE("the chord track and scales quantize and snap pitch segments", "[integration]")
+{
+	Fixture line;
+	line.call("clip.setPitchSegments",
+		{{"clip", line.clip},
+			{"segments",
+				{Json{{"start", 4800}, {"end", 28800}, {"pitch", 61.3}},
+					Json{{"start", 33600}, {"end", 62400}, {"pitch", 67.0}}}}});
+	const auto plays = [&](size_t index)
+	{
+		const Json segment = line.segments().at(index);
+		return segment.at("pitch").get<double>() + segment.at("shift").get<double>();
+	};
+	const auto reset = [&] { line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"what", "pitch"}}); };
+	line.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	line.call("chord.add", {{"position", 0}, {"scale", "D major"}});
+	line.call("chord.setTrack", {{"automaticScales", false}});
+
+	// Quantize Pitches to the chord track: the C chord's notes in Chords mode, D major's in Scales mode.
+	line.call(
+		"clip.quantizePitchSegments", {{"event", line.event}, {"segments", {4800}}, {"chordTrackMode", "chords"}});
+	CHECK(plays(0) == Approx(60.0));
+	CHECK(plays(1) == Approx(67.0));
+	reset();
+	line.call(
+		"clip.quantizePitchSegments", {{"event", line.event}, {"segments", {4800}}, {"chordTrackMode", "scales"}});
+	CHECK(plays(0) == Approx(61.0));
+	reset();
+	line.call("clip.quantizePitchSegments",
+		{{"event", line.event}, {"segments", {4800}}, {"chordTrackMode", "chordsAndScales"}});
+	CHECK(plays(0) == Approx(61.0));
+
+	// A scale of its own, absolute keeps no cents, relative keeps its cents and off snaps to nothing.
+	reset();
+	line.call("clip.quantizePitchSegments",
+		{{"clip", line.clip}, {"segments", {4800}}, {"scale", {{"root", 0}, {"type", "major"}}}});
+	CHECK(plays(0) == Approx(62.0));
+	reset();
+	line.call("clip.quantizePitchSegments",
+		{{"clip", line.clip}, {"segments", {4800}}, {"scale", {{"root", 0}, {"type", "major"}}}, {"snap", "relative"}});
+	CHECK(plays(0) == Approx(60.3));
+	reset();
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {4800}}, {"semitones", 0.0}, {"snap", "absolute"},
+			{"scale", {{"root", 0}, {"type", "major"}}}});
+	CHECK(plays(0) == Approx(60.0));
+	reset();
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {4800}}, {"semitones", 0.0}, {"snap", "relative"},
+			{"scale", {{"root", 0}, {"type", "major"}}}});
+	CHECK(plays(0) == Approx(60.3));
+	reset();
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {4800}}, {"semitones", 1.0}, {"snap", "off"},
+			{"scale", {{"root", 0}, {"type", "major"}}}});
+	CHECK(plays(0) == Approx(62.3));
+	reset();
+	line.call("clip.movePitchSegments",
+		{{"event", line.event}, {"segments", {4800}}, {"semitones", 0.0}, {"snap", "absolute"},
+			{"chordTrackMode", "chords"}});
+	CHECK(plays(0) == Approx(60.0));
+
+	// Mistakes: the chord track needs the event that places the clip, and the sources exclude each other.
+	reset();
+	CHECK_THAT(line.fails("clip.quantizePitchSegments",
+				   {{"clip", line.clip}, {"segments", {4800}}, {"chordTrackMode", "chords"}}),
+		ContainsSubstring("event"));
+	CHECK_THAT(line.fails("clip.quantizePitchSegments",
+				   {{"event", line.event}, {"segments", {4800}}, {"chordTrackMode", "chords"},
+					   {"scale", {{"root", 0}, {"type", "major"}}}}),
+		ContainsSubstring("not both"));
+
+	// The guides follow the chord track's events as they play: Chords, Scales and both.
+	line.call("sampleEditor.open", {{"event", line.event}});
+	line.call("sampleEditor.set", {{"useChordTrack", true}, {"useEditorScale", false}, {"chordTrackMode", "chords"}});
+	Json view = line.call("sampleEditor.get");
+	REQUIRE(view.at("scaleGuides").size() == 1);
+	CHECK(view.at("scaleGuides").at(0).at("notes") == Json::array({0, 4, 7}));
+	line.call("sampleEditor.set", {{"chordTrackMode", "scales"}});
+	view = line.call("sampleEditor.get");
+	REQUIRE(view.at("scaleGuides").size() == 1);
+	CHECK(view.at("scaleGuides").at(0).at("notes") == Json::array({1, 2, 4, 6, 7, 9, 11}));
+	line.call("sampleEditor.set", {{"chordTrackMode", "chordsAndScales"}});
+	view = line.call("sampleEditor.get");
+	REQUIRE(view.at("scaleGuides").size() == 1);
+	CHECK(view.at("scaleGuides").at(0).at("notes") == Json::array({0, 1, 2, 4, 6, 7, 9, 11}));
+}

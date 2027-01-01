@@ -489,6 +489,49 @@ namespace gnubase::engine
 			project, chordTrackChords(project), !project.chords.automaticScales, styleOf(project.chords.voicing));
 	}
 
+	std::vector<int> chordTrackPitchClasses(const Project& project, time::Ticks at, const std::string& mode)
+	{
+		if (chordTrack(project) == nullptr || (mode != "chords" && mode != "scales" && mode != "chordsAndScales"))
+			return {};
+		const ChordTrack& track = project.chords;
+		const ChordEvent* chordEvent = nullptr;
+		for (const ChordEvent& event : track.events)
+		{
+			if (ticksOf(project, event.position) > at)
+				break;
+			chordEvent = &event;
+		}
+		const ChordEvent* scaleEvent = nullptr;
+		for (const ChordEvent& event : track.scales)
+		{
+			if (ticksOf(project, event.position) > at)
+				break;
+			scaleEvent = &event;
+		}
+		std::set<int> classes;
+		const std::optional<midi::ChordSymbol> chord =
+			chordEvent != nullptr ? midi::parseChord(chordEvent->text) : std::nullopt;
+		if (mode != "scales" && chord && chord->root >= 0)
+			for (const int interval : midi::chordIntervals(*chord))
+				classes.insert((((chord->root + interval) % 12) + 12) % 12);
+		if (mode != "chords")
+		{
+			const std::optional<midi::Scale> eventScale =
+				scaleEvent != nullptr ? midi::parseScale(scaleEvent->text) : std::nullopt;
+			std::optional<midi::Scale> scale;
+			if (!track.automaticScales && eventScale)
+				scale = eventScale;
+			else if (chord)
+				scale = midi::automaticScale(*chord);
+			if (!scale)
+				scale = eventScale;
+			if (scale)
+				for (const int step : midi::scaleSteps(scale->type))
+					classes.insert((((scale->root + step) % 12) + 12) % 12);
+		}
+		return {classes.begin(), classes.end()};
+	}
+
 	ChordFollower::ChordFollower(const Project& project, ObjectId track)
 	{
 		const auto found = project.chords.follow.find(track);

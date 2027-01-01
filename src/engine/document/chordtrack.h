@@ -33,6 +33,11 @@ namespace gnubase::engine
 	// The chord track's progression: its chord events with their scales and voicings.
 	Progression chordProgression(const Project& project);
 
+	// The pitch classes the chord track gives at a position (ticks), for the Scale Assistant's Use Chord Track
+	// (reference manual pp. 672, 1208): mode chords takes the chord event's notes, scales its scale's (or the scale
+	// event's, as chord.get has them), and chordsAndScales both. Empty without an event of the kind there.
+	std::vector<int> chordTrackPitchClasses(const Project& project, time::Ticks at, const std::string& mode);
+
 	// What a track's notes play as it follows the chord track (reference manual p. 1339): the pitch a note at a
 	// position (ticks) plays, mapped from the harmony the track's notes were played in to the chord track's there,
 	// with the track's voicings and the chord track's Shift Chords. Nothing follows a muted chord track.

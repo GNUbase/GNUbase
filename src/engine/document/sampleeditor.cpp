@@ -12,11 +12,13 @@
 #include "engine/document/extensions.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/scaleassistant.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
 #include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
+#include "engine/midi/functions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -81,11 +83,15 @@ namespace gnubase::engine
 			return view;
 		}
 
-		Json viewJson(const Project& project, const SampleView& view)
+		Json viewJson(const ProjectModel& model, const SampleView& view)
 		{
+			const Project& project = model.project();
+			const ScaleAssistantState state = currentScaleAssistant(model.scaleAssistant(), model.openedRevision());
 			Json json = {{"open", view.open}, {"event", 0}, {"clip", 0}, {"track", 0}, {"media", 0}, {"length", 0},
 				{"offset", 0}, {"eventLength", 0}, {"clipStart", 0}, {"ratio", 1.0},
-				{"selectionStart", view.selectionStart}, {"selectionEnd", view.selectionEnd}};
+				{"selectionStart", view.selectionStart}, {"selectionEnd", view.selectionEnd},
+				{"scaleGuides", Json::array()}};
+			json.update(scaleAssistantJson(state));
 			const AudioEvent* event = eventOf(project, view.event);
 			if (event == nullptr)
 				return json;
@@ -99,6 +105,16 @@ namespace gnubase::engine
 			json["eventLength"] = event->length;
 			json["clipStart"] = span.start - std::llround(static_cast<double>(event->offset) * span.ratio);
 			json["ratio"] = span.ratio;
+			Json guides = Json::array();
+			for (const ScaleGuideSpan& guide :
+				scaleGuideSpans(project, *event, state, event->offset, event->offset + event->length))
+			{
+				Json notes = Json::array();
+				for (const int pitchClass : guide.notes)
+					notes.push_back(pitchClass);
+				guides.push_back({{"start", guide.start}, {"end", guide.end}, {"notes", std::move(notes)}});
+			}
+			json["scaleGuides"] = std::move(guides);
 			return json;
 		}
 
@@ -890,34 +906,45 @@ namespace gnubase::engine
 		const Json number = {{"type", "number"}};
 		const Json string = {{"type", "string"}};
 		const Json boolean = {{"type", "boolean"}};
-		const Json viewSchema = {{"type", "object"},
-			{"properties",
-				{{"open", boolean}, {"event", integer}, {"clip", integer}, {"track", integer}, {"media", integer},
-					{"length", integer}, {"offset", integer}, {"eventLength", integer}, {"clipStart", integer},
-					{"ratio", number}, {"selectionStart", integer}, {"selectionEnd", integer}}},
-			{"required",
-				{"open", "event", "clip", "track", "media", "length", "offset", "eventLength", "clipStart", "ratio",
-					"selectionStart", "selectionEnd"}}};
+		const Json guideSchema =
+			objectSchema({{"start", integer}, {"end", integer}, {"notes", {{"type", "array"}, {"items", integer}}}},
+				{"start", "end", "notes"});
+		Json properties = {{"open", boolean}, {"event", integer}, {"clip", integer}, {"track", integer},
+			{"media", integer}, {"length", integer}, {"offset", integer}, {"eventLength", integer},
+			{"clipStart", integer}, {"ratio", number}, {"selectionStart", integer}, {"selectionEnd", integer},
+			{"scaleGuides", {{"type", "array"}, {"items", guideSchema}}}};
+		properties.update(scaleAssistantProperties());
+		std::vector<std::string> required = {"open", "event", "clip", "track", "media", "length", "offset",
+			"eventLength", "clipStart", "ratio", "selectionStart", "selectionEnd", "scaleGuides"};
+		const std::vector<std::string> scaleRequired = scaleAssistantRequired();
+		required.insert(required.end(), scaleRequired.begin(), scaleRequired.end());
+		const Json viewSchema = objectSchema(std::move(properties), required);
 		const std::string viewText =
 			"The view: open; event, the audio event it shows, with its clip, track and media file (0 while it shows "
 			"none, or its event is gone: an undo brings it back); length, the clip's length in sample frames; offset "
 			"and eventLength, the section of the clip the event plays (clip frames); clipStart, the project sample "
 			"where the clip's frame 0 would play, and ratio, project samples per clip frame, so frame f plays at "
 			"clipStart + f * ratio; selectionStart and selectionEnd, the selection range in clip frames, none while "
-			"they are the same. View state: no undo steps, not saved, and a new or loaded project closes it.";
+			"they are the same. The Scale Assistant's settings, shared with the MIDI editors (reference manual pp. "
+			"661, 671-673, 677-679): useEditorScale and scale, the editor scale (root 0 is C, type as "
+			"midi.transpose's); "
+			"useChordTrack and chordTrackMode, chords, scales or chordsAndScales (both); showScaleNoteGuides; and "
+			"snapPitchEditing. scaleGuides are the pitch classes the active scale or the chord track allows over "
+			"clip frames, each {start, end, notes}: the editor scale throughout, or the chord track's events at "
+			"their places. View state: no undo steps, not saved, and a new or loaded project closes it.";
 		auto views = std::make_shared<SampleView>();
 		const auto store = [views, &model](const SampleView& view, CommandContext& context)
 		{
 			*views = view;
 			views->project = model.openedRevision();
-			Json result = viewJson(model.project(), *views);
+			Json result = viewJson(model, *views);
 			context.emit("sampleEditor.changed", result);
 			return result;
 		};
 
 		engine.registerCommand(
 			{"sampleEditor.get", 1, "What the sample editor shows. " + viewText, objectSchema({}), viewSchema, true},
-			[views, &model](CommandContext&) { return viewJson(model.project(), current(*views, model)); });
+			[views, &model](CommandContext&) { return viewJson(model, current(*views, model)); });
 
 		engine.registerCommand(
 			{"sampleEditor.open", 1,
@@ -944,11 +971,25 @@ namespace gnubase::engine
 				"whole clip), none, event (the section the event plays) or loop (between the locators, within the "
 				"clip; none if they are outside it). Or selectionStart and selectionEnd, in clip frames, from 0 to the "
 				"clip's length; one of them alone keeps the other. With zeroCrossing (Snap to Zero Crossing), both "
-				"ends move to the nearest frame within 50 ms where the audio crosses zero. Emits "
+				"ends move to the nearest frame within 50 ms where the audio crosses zero. It also sets the Scale "
+				"Assistant's settings shared with the MIDI editors: useEditorScale, scale, useChordTrack, "
+				"chordTrackMode, showScaleNoteGuides and snapPitchEditing; useEditorScale and useChordTrack exclude "
+				"each other, and turning one on turns the other off. Emits scaleAssistant.changed when they change, "
+				"and "
 				"sampleEditor.changed. " +
 					viewText,
 				objectSchema({{"select", {{"type", "string"}, {"enum", {"all", "none", "event", "loop"}}}},
-					{"selectionStart", integer}, {"selectionEnd", integer}, {"zeroCrossing", boolean}}),
+					{"selectionStart", integer}, {"selectionEnd", integer}, {"zeroCrossing", boolean},
+					{"useEditorScale", {{"type", "boolean"}}},
+					{"scale",
+						{{"type", "object"},
+							{"properties",
+								{{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}},
+									{"type", {{"type", "string"}, {"enum", midi::scaleTypeNames()}}}}},
+							{"required", {"root", "type"}}, {"additionalProperties", false}}},
+					{"useChordTrack", {{"type", "boolean"}}},
+					{"chordTrackMode", {{"type", "string"}, {"enum", {"chords", "scales", "chordsAndScales"}}}},
+					{"showScaleNoteGuides", {{"type", "boolean"}}}, {"snapPitchEditing", {{"type", "boolean"}}}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -958,6 +999,9 @@ namespace gnubase::engine
 				require(view.open, "the sample editor isn't open");
 				const AudioEvent* event = eventOf(project, view.event);
 				require(event != nullptr, "the sample editor shows no audio event");
+				ScaleAssistantState scale = currentScaleAssistant(model.scaleAssistant(), model.openedRevision());
+				bool scaleChanged = false;
+				applyScaleAssistant(parameters, scale, scaleChanged);
 				const time::Samples length = clipLength(project, *event);
 				time::Samples start = parameters.value("selectionStart", view.selectionStart);
 				time::Samples end = parameters.value("selectionEnd", view.selectionEnd);
@@ -1000,6 +1044,12 @@ namespace gnubase::engine
 				}
 				view.selectionStart = start;
 				view.selectionEnd = end;
+				if (scaleChanged)
+				{
+					scale.project = model.openedRevision();
+					model.scaleAssistant() = scale;
+					context.emit("scaleAssistant.changed", scaleAssistantJson(scale));
+				}
 				return store(view, context);
 			});
 

@@ -8,6 +8,7 @@
 #include "engine/document/document.h"
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/scaleassistant.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "platform/audio/device.h"
@@ -347,6 +348,10 @@ namespace gnubase::engine
 
 		// The project, for commands defined in other files that read it. Only on the command thread.
 		const Project& project() const { return m_project; }
+		// The Scale Assistant's settings, shared by the sample editor and the MIDI editors; view state, reset by
+		// currentScaleAssistant when another project opens. Only on the command thread.
+		ScaleAssistantState& scaleAssistant() { return m_scaleAssistant; }
+		const ScaleAssistantState& scaleAssistant() const { return m_scaleAssistant; }
 		// Records the parameter a parameter.set call set, or a channel.set key that automates one, as the last
 		// touched one and emits automation.touched with the whole list (the automation panel's Last Touched
 		// Parameter, reference manual p. 894). Only on the command thread.
@@ -1297,6 +1302,7 @@ namespace gnubase::engine
 		std::optional<std::set<ObjectId>> m_waitingSelection;
 		std::function<bool()> m_records; // setRecords
 		std::function<void(CommandContext& context)> m_changeFollower;
+		ScaleAssistantState m_scaleAssistant;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 		std::unique_ptr<ExtensionEditors> m_extensionEditors; // last: it uses the project
 	};

@@ -87,7 +87,8 @@ TEST_CASE("a MIDI editor opens with several parts on several tracks, in the trac
 			 "trackLoopEnd", "showNoteLength", "gridType", "showExpression", "expressionDoubleClick", "expressionType",
 			 "expressionOneShot", "expressionHorizontalSnap", "noteExpressions", "acousticFeedback", "snap",
 			 "eventColors", "indicateTranspositions", "transpositions", "showFilters", "showValueDisplay",
-			 "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"})
+			 "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders", "useEditorScale", "scale",
+			 "useChordTrack", "chordTrackMode", "showScaleNoteGuides", "snapPitchEditing", "scaleSuggestions"})
 		shown.erase(key);
 	CHECK(shown == closed);
 

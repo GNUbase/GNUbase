@@ -11,11 +11,13 @@
 
 #include "engine/document/drumtrack.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/scaleassistant.h"
 #include "engine/document/serialize.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/engine.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
 #include "engine/midi/trackloop.h"
 
@@ -522,11 +524,35 @@ namespace gnubase::engine
 			return list;
 		}
 
-		Json viewJson(
-			const Project& project, const std::string& editor, const EditorView& view, CommandContext& context)
+		Json viewJson(const Project& project, const std::string& editor, const EditorView& view,
+			CommandContext& context, const ScaleAssistantState& scale)
 		{
 			const ObjectId activeTrack = trackOf(project, view.activePart);
 			const std::vector<ObjectId> editable = editableParts(project, view);
+			std::vector<double> pitches;
+			if (!view.selection.empty())
+			{
+				for (const auto& [partId, noteId] : view.selection)
+				{
+					const auto part = project.midiParts.find(partId);
+					if (part == project.midiParts.end())
+						continue;
+					const auto note = part->second.notes.find(noteId);
+					if (note != part->second.notes.end())
+						pitches.push_back(note->second.pitch);
+				}
+			}
+			else
+			{
+				for (const ObjectId partId : editable)
+				{
+					const auto part = project.midiParts.find(partId);
+					if (part == project.midiParts.end())
+						continue;
+					for (const auto& [id, note] : part->second.notes)
+						pitches.push_back(note.pitch);
+				}
+			}
 			Json selection = Json::array();
 			for (const auto& [part, note] : view.selection)
 			{
@@ -546,11 +572,12 @@ namespace gnubase::engine
 				range = {{"start", view.range->first}, {"end", view.range->second}};
 			else
 				range = nullptr;
-			return {{"editor", editor}, {"open", view.open}, {"parts", view.parts}, {"activePart", view.activePart},
-				{"activeTrack", activeTrack}, {"editable", editable}, {"editingMode", view.editingMode},
-				{"keepContents", view.keepContents}, {"globalTracks", view.globalTracks}, {"selection", selection},
-				{"range", range}, {"stepInput", view.stepInput}, {"midiInput", view.midiInput},
-				{"stepPosition", view.stepPosition}, {"moveInsert", view.moveInsert}, {"recordPitch", view.recordPitch},
+			Json json = {{"editor", editor}, {"open", view.open}, {"parts", view.parts},
+				{"activePart", view.activePart}, {"activeTrack", activeTrack}, {"editable", editable},
+				{"editingMode", view.editingMode}, {"keepContents", view.keepContents},
+				{"globalTracks", view.globalTracks}, {"selection", selection}, {"range", range},
+				{"stepInput", view.stepInput}, {"midiInput", view.midiInput}, {"stepPosition", view.stepPosition},
+				{"moveInsert", view.moveInsert}, {"recordPitch", view.recordPitch},
 				{"recordVelocity", view.recordVelocity}, {"recordReleaseVelocity", view.recordReleaseVelocity},
 				{"keepNotes", view.keepNotes}, {"insertVelocity", view.insertVelocity},
 				{"lengthQuantize", view.lengthQuantize}, {"content", view.content},
@@ -574,6 +601,9 @@ namespace gnubase::engine
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
 				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight},
 				{"showPartBorders", view.content == "list" ? view.listPartBorders : view.partBorders}};
+			json.update(scaleAssistantJson(scale));
+			json["scaleSuggestions"] = scaleSuggestionsJson(pitches);
+			return json;
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -963,7 +993,9 @@ namespace gnubase::engine
 					stored.announcedEventSelection = view.eventSelection;
 					stored.announcedNames = names;
 					stored.announcedExpressions = expressions;
-					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
+					context.emit("editor.changed",
+						viewJson(model.project(), editor, view, context,
+							currentScaleAssistant(model.scaleAssistant(), model.openedRevision())));
 				}
 			});
 		// The names, so that MCP clients and Lua see them: lower, window or inPlace:<track> (#131). At most inPlace:
@@ -1059,6 +1091,15 @@ namespace gnubase::engine
 		viewSchema["properties"]["transpositions"] = {{"type", "array"}, {"items", transpositionSchema}};
 		viewSchema["properties"]["soundNames"] = {
 			{"type", {"array", "null"}}, {"items", {{"type", "string"}}}, {"minItems", 128}, {"maxItems", 128}};
+		viewSchema["properties"].update(scaleAssistantProperties());
+		viewSchema["properties"]["scaleSuggestions"] = {{"type", "array"},
+			{"items",
+				{{"type", "object"}, {"required", {"root", "type", "name"}},
+					{"properties",
+						{{"root", idSchema}, {"type", {{"type", "string"}}}, {"name", {{"type", "string"}}}}}}}};
+		for (const std::string& name : scaleAssistantRequired())
+			viewSchema["required"].push_back(name);
+		viewSchema["required"].push_back("scaleSuggestions");
 		const std::string viewText =
 			"editor: lower (the editor in the project window's lower zone), window (the editor window) or "
 			"inPlace:<track>, the in-place editor of a MIDI or instrument track (editor.inPlace), which shows every "
@@ -1171,7 +1212,13 @@ namespace gnubase::engine
 			"lanes sets (p. 1158), 0 (the default) for the UI's own. showPartBorders (Show Part Borders, p. 1143) "
 			"shows "
 			"the active part's start and end, which a drag moves (event.resize), and dims the time outside it: on at "
-			"first in the key and drum editors, which share it, and off in the list editor. View state: no "
+			"first in the key and drum editors, which share it, and off in the list editor. The Scale Assistant's "
+			"settings, shared with the sample editor (reference manual pp. 661, 672, 1201-1210, #183): useEditorScale "
+			"and scale (root 0 is C, type as midi.transpose's), useChordTrack and chordTrackMode (chords, scales or "
+			"chordsAndScales, both), showScaleNoteGuides and snapPitchEditing; useEditorScale and useChordTrack "
+			"exclude each other, and turning one on turns the other off. scaleSuggestions are the musical scales the "
+			"Scale Assistant suggests for the selected notes, or for all notes of the editable parts while none is "
+			"selected (pp. 1201-1202). View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
 			"changes an open editor's parts (removes, adds, brings back or reorders them) or takes an event of the "
 			"audio part editor's selection away, or closes it, and a project that closes it, emit editor.changed with "
@@ -1195,7 +1242,8 @@ namespace gnubase::engine
 			stored.announcedEventSelection = stored.eventSelection;
 			stored.announcedNames = model.project().noteNamesRevision;
 			stored.announcedExpressions = model.project().noteExpressionsRevision;
-			Json result = viewJson(model.project(), editor, stored, context);
+			Json result = viewJson(model.project(), editor, stored, context,
+				currentScaleAssistant(model.scaleAssistant(), model.openedRevision()));
 			if (takesInput(stored) && !took)
 				live->editor = editor;
 			listen(*live, !inputEditor(*live, *views, model).empty(), context);
@@ -1209,7 +1257,8 @@ namespace gnubase::engine
 			{
 				const std::string editor = context.parameters().at("editor").get<std::string>();
 				requireEditor(model.project(), editor);
-				return viewJson(model.project(), editor, current(*views, model, editor), context);
+				return viewJson(model.project(), editor, current(*views, model, editor), context,
+					currentScaleAssistant(model.scaleAssistant(), model.openedRevision()));
 			});
 
 		Json openSchema = editorOnly({{"parts", {{"type", "array"}, {"items", idSchema}, {"minItems", 1}}},
@@ -1300,7 +1349,17 @@ namespace gnubase::engine
 					{"expressionHorizontalSnap", boolean}, {"acousticFeedback", boolean}, {"snap", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
+					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean},
+					{"useEditorScale", {{"type", "boolean"}}},
+					{"scale",
+						{{"type", "object"},
+							{"properties",
+								{{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}},
+									{"type", {{"type", "string"}, {"enum", midi::scaleTypeNames()}}}}},
+							{"required", {"root", "type"}}, {"additionalProperties", false}}},
+					{"useChordTrack", {{"type", "boolean"}}},
+					{"chordTrackMode", {{"type", "string"}, {"enum", {"chords", "scales", "chordsAndScales"}}}},
+					{"showScaleNoteGuides", {{"type", "boolean"}}}, {"snapPitchEditing", {{"type", "boolean"}}}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1541,6 +1600,15 @@ namespace gnubase::engine
 					(parameters.contains("selection") || autoSelectTurnsOn))
 				{
 					view.controllerSelection = controllersOfNotes(project, view);
+				}
+				ScaleAssistantState scale = currentScaleAssistant(model.scaleAssistant(), model.openedRevision());
+				bool scaleChanged = false;
+				applyScaleAssistant(parameters, scale, scaleChanged);
+				if (scaleChanged)
+				{
+					scale.project = model.openedRevision();
+					model.scaleAssistant() = scale;
+					context.emit("scaleAssistant.changed", scaleAssistantJson(scale));
 				}
 				return store(editor, view, context);
 			});

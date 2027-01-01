@@ -36,6 +36,7 @@
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
 #include "engine/document/samplertrack.h"
+#include "engine/document/scaleassistant.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/strippresets.h"
@@ -10615,6 +10616,7 @@ namespace gnubase::engine
 		registerModulatorCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerPitchSegmentCommands(*this, engine, jobs);
+		registerScaleAssistantCommands(*this, engine);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
 		registerAudioFunctionCommands(*this, engine, jobs);
