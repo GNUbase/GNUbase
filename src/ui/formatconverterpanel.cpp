@@ -212,6 +212,8 @@ namespace gnubase::ui
 			m_stale = true;
 			return;
 		}
+		if (!m_input.has_value() || !m_output.has_value())
+			return;
 		const engine::FormatConverter current = settings();
 		const engine::ChannelFormat input = *m_input;
 		const engine::ChannelFormat output = *m_output;
