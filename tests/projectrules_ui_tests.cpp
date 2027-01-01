@@ -27,7 +27,7 @@ namespace
 	{
 		Fixture() : display(app.appUi().showProject())
 		{
-			const uint64_t track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			for (const int64_t bar : {int64_t{0}, int64_t{1}})
 				parts.push_back(
 					app.call("midiPart.add",
@@ -124,6 +124,7 @@ namespace
 
 		test::UiApp app{{1024, 720}};
 		ui::EventDisplay& display;
+		uint64_t track = 0;
 		std::vector<uint64_t> parts;
 	};
 }
@@ -175,6 +176,31 @@ TEST_CASE("Project > Project Rule Editor selects, changes and deletes parts", "[
 	f.preset("Deselect/All");
 	f.apply();
 	CHECK(f.app.waitUntil([&] { return f.display.selection().empty(); }));
+}
+
+TEST_CASE("Project > Project Rule Editor moves what it finds to the cursor and hides tracks", "[ui]")
+{
+	Fixture f;
+
+	// Move to Cursor is a position's operation, and a line that has it shows no parameters of its own.
+	f.open();
+	f.click("#rule-editor-insert-action"); // position, add
+	f.choose("#rule-editor-action-1-operation", 8);
+	CHECK(f.elements("#rule-editor-action-1-p1").empty());
+	CHECK(f.elements("#rule-editor-action-1-p2").empty());
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter note in at 120 BPM
+	f.apply();
+	CHECK(f.app.waitUntil([&] { return f.part(f.parts[0]).at("position") == g_quarter; }));
+	CHECK(f.part(f.parts[1]).at("position") == g_quarter);
+	f.app.call("history.undo");
+
+	// Hide Track is a track's operation: the track the rules find is hidden in the project window.
+	f.open();
+	f.click("#rule-editor-insert-action");
+	f.choose("#rule-editor-action-1-target", 2);     // from position to track operation
+	f.choose("#rule-editor-action-1-operation", 23); // from add to hide track
+	f.apply();
+	CHECK(f.app.waitUntil([&] { return f.app.call("trackVisibility.get").at("hidden") == Json::array({f.track}); }));
 }
 
 TEST_CASE("Project > Project Rule Editor selects the markers it finds", "[ui]")

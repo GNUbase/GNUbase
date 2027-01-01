@@ -18,19 +18,18 @@ input plays (the input transformers). A preset library holds named rules for bot
   6, 38) they play as when the track's events leave its sequencer; so its rules can change a number or a value, or
   turn one into a control change or another event, though not a control change into one.
   - **Filter lines** each test a target: equal, unequal, bigger, bigger or equal, less, less or equal, inside or outside
-    a range (parameters 1 and 2, both included in the range) and, for the subtype, note is equal to (the same pitch class
-    in any octave); the type is equal or unequal to a type. Positions also test where the event lies in the project
-    (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into the
-    event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the part's
-    track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a cycle
-    marker; the project window's selected one, or none, which finds nothing). Time bases other than ticks convert a
-    position or a length into seconds, samples or frames with the project's tempo, sample rate and frame rate, so a
+    a range (parameters 1 and 2, both included in the range) and, for the subtype, note is equal to (the same pitch
+    class in any octave); the type is equal or unequal to a type. Positions also test where the event lies in the
+    project (#3375, reference manual pp. 1414-1415): inside or outside a bar range (parameters 1 and 2 as offsets into
+    the event's own bar), before or beyond the cursor, inside or outside the locators, inside the track loop of the
+    part's track, exactly where the cycle starts and ends, and inside the cycle marker the command names (`marker`, a
+    cycle marker; the project window's selected one, or none, which finds nothing). Time bases other than ticks convert
+    a position or a length into seconds, samples or frames with the project's tempo, sample rate and frame rate, so a
     line's parameters are in the base it names (`timeBase`, `ticks` unless a line says otherwise); lengths read them the
-    same way. The
-    position conditions that need the transport are the project rules' too, read by the same `midi::matchesTime`, and a
-    context without the project's maps reads every base in ticks. Lines join with and or or, and binding more tightly
-    than or, and up to three brackets open before and close after each line; brackets must match and nest at most three
-    deep. No lines find every event.
+    same way. The position conditions that need the transport are the project rules' too, read by the same
+    `midi::matchesTime`, and a context without the project's maps reads every base in ticks. Lines join with and or or,
+    and binding more tightly than or, and up to three brackets open before and close after each line; brackets must
+    match and nest at most three deep. No lines find every event.
   - **Functions:** delete (the input transformer's Filter), transform (found events change by the actions), insert
     (changed copies are added beside the events found), insert exclusive (found events change, the others go) and, in
     the rule editor only, select (finds and changes nothing).
@@ -39,14 +38,15 @@ input plays (the input transformers). A preset library holds named rules for bot
     values between (whole numbers in the range, either way round), set to fixed value, use subtype (main value only),
     use main value (subtype only), mirror around parameter 1 (subtype and main value), transpose to scale (subtype only:
     the closest pitch of the scale with root parameter 1 and the scale type of parameter 2, the lower one on a tie, as
-    MIDI > Transpose Setup's scale correction finds it) and add length (position only). The type can only be set to a
-    fixed type. After the actions, a note whose pitch left 0 to 127 is deleted, as the transformer MIDI effect deletes
-    it; velocities stay from 1 to 127, other values from 0 to 127, channels from 1 to 16, and positions the actions
-    changed from 0 and lengths they changed from 1 tick (a note shorter than a tick keeps its length otherwise).
-    Positions and lengths stay finite after every action, and in parts stop at the longest project
-    (`longestProjectTicks`). Random values come from a generator seeded per command, so the same seed gives the same
-    values on every platform; a command without `seed` takes a new one (`nextLogicalSeed`, counting from a random
-    value when GNUbase starts), so that each Apply of Humanize gives new values, in every session (#1143).
+    MIDI > Transpose Setup's scale correction finds it), add length (position only) and move to cursor (position only:
+    the transport's cursor, p. 1422). The type can only be set to a fixed type. After the actions, a note whose pitch
+    left 0 to 127 is deleted, as the transformer MIDI effect deletes it; velocities stay from 1 to 127, other values
+    from 0 to 127, channels from 1 to 16, and positions the actions changed from 0 and lengths they changed from 1 tick
+    (a note shorter than a tick keeps its length otherwise). Positions and lengths stay finite after every action, and
+    in parts stop at the longest project (`longestProjectTicks`). Random values come from a generator seeded per
+    command, so the same seed gives the same values on every platform; a command without `seed` takes a new one
+    (`nextLogicalSeed`, counting from a random value when GNUbase starts), so that each Apply of Humanize gives new
+    values, in every session (#1143).
   - JSON (`toJson`, `logicalRulesFromJson`, `logicalRulesSchema`): `{filters: [{open, target, condition, parameter1,
     parameter2, close, join, timeBase}], function, actions: [{target, operation, parameter1, parameter2}]}` with names
     in camel case (`mainValue`, `insideRange`, `insertExclusive`, `setRelativeRandom`); a type is its name (`"note"`), a
@@ -82,12 +82,12 @@ input plays (the input transformers). A preset library holds named rules for bot
 - **Presets** belong to the user, as quantize presets do ([quantize.md](quantize.md)): `midiRules.presets` lists the
   factory presets, named by category (`Init`, `Delete/Short notes`, `Transform/Octave up`, `Transform/Aftertouch to
   modulation`, `Input/Sustain pedal to bass drum` and more), and the user's, each with its rules. The user's are user
-  settings, `midi-rule-presets.json` in the settings folder (`logicalPresetsFormat()`), saved with `midiRules.savePreset`
-  and removed with `midiRules.removePreset`; factory names can't be taken. Each change starts from the file as it is then,
-  so GNUbase processes on one settings folder keep each other's presets. A preset this GNUbase can't read is skipped
-  with a problem in `midiRules.presets` and stays in the file. One library serves the rule editor and the input
-  transformers; input transformers refuse select, and position and length in filters and actions, since live
-  events have neither. The MIDI editors' Focus menu applies a user preset's filters to their list, with
+  settings, `midi-rule-presets.json` in the settings folder (`logicalPresetsFormat()`), saved with
+  `midiRules.savePreset` and removed with `midiRules.removePreset`; factory names can't be taken. Each change starts
+  from the file as it is then, so GNUbase processes on one settings folder keep each other's presets. A preset this
+  GNUbase can't read is skipped with a problem in `midiRules.presets` and stays in the file. One library serves the rule
+  editor and the input transformers; input transformers refuse select, and position and length in filters and actions,
+  since live events have neither. The MIDI editors' Focus menu applies a user preset's filters to their list, with
   `midi.findByRules` ([list-editor.md](list-editor.md), reference manual p. 1250).
 
 ## In the UI
@@ -107,19 +107,20 @@ The document shows the presets through a field that opens the presets browser (#
 preset under the folder of its category (the part of its name before the last `/`, so a user saving `Mine/Slow`
 makes the folder `Mine`), with a search that narrows the tree to the presets whose name or category holds the
 text, Expand All and Collapse All, and Show User Presets Location, which opens the settings folder that the file
-`midiRules.presets` names. The preset chosen shows in the field, its rules in the lines below and its name in
-the name field, and an asterisk after the field shows while the lines differ from it (p. 1395). The input
-transformers' browser leaves out the presets they can't apply: those that select or have position or length in a
-line (#969). The document also shows the filter lines (brackets, target, condition, parameters, base, and/or),
-the function (Filter instead of Delete for the input transformer, which has no Select) and the action lines. A
-position's condition list also offers the conditions that need the transport, and a position or a length line
-has a base (`ticks`, `seconds`, `samples` or `frames`); the conditions that test a zone or the transport show no
-parameters but a bar range's two. Insert adds a line, Remove removes the lines whose check box is on, or the last one; a type or scale parameter is a drop-down list.
-Save Preset saves what it shows under the name in the name field. Apply runs `midi.applyRules`, or for select shows
-how many events `midi.findByRules` found; the input transformer's OK sets its modules. A value that isn't a number, or
-rules the engine refuses, keep the dialog open with the message; for a value that isn't a number the module shown stays
-too, and for rules the engine refuses the module it names shows (its messages say `modules[i]`, from 0). Choosing
-another module puts that module's preset into its field (#1143).
+`midiRules.presets` names. A double click on a preset is its OK, which hands it on or runs it. The preset chosen shows
+in the field, its rules in the lines below and its name in the name field, and an asterisk after the field shows while
+the lines differ from it (p. 1395). The input transformers' browser leaves out the presets they can't apply: those that
+select or have position or length in a line (#969). The document also shows the filter lines (brackets, target,
+condition, parameters, base, and/or), the function (Filter instead of Delete for the input transformer, which has no
+Select) and the action lines. A position's condition list also offers the conditions that need the transport, and a
+position or a length line has a base (`ticks`, `seconds`, `samples` or `frames`); the conditions that test a zone or the
+transport show no parameters but a bar range's two. Insert adds a line, Remove removes the lines whose check box is on,
+or the last one; a type or scale parameter is a drop-down list. Save Preset saves what it shows under the name in the
+name field. Apply runs `midi.applyRules`, or for select shows how many events `midi.findByRules` found; the input
+transformer's OK sets its modules. A value that isn't a number, or rules the engine refuses, keep the dialog open with
+the message; for a value that isn't a number the module shown stays too, and for rules the engine refuses the module it
+names shows (its messages say `modules[i]`, from 0). Choosing another module puts that module's preset into its field
+(#1143).
 
 MIDI > Apply Rule Preset... (`midi.applyRulePreset`) opens the same browser without the rule editor and runs
 the preset chosen on what the MIDI functions work on, in one undo step (p. 1408); a preset whose function is select
@@ -129,30 +130,31 @@ through `resources/ui/rule-apply.lua`, so the two cannot drift apart.
 ## Not yet
 
 Filter targets beyond the event's values (Property, Last Event, Context Variable, the score editor's voices and staves);
-the operations for note expression, VST 3 values, the score editor, loop range ramps and Move to Cursor;
-the functions Copy, Extract to Track, Extract to Lanes and Deselect, and select changing an editor's selection; type
-changes between notes and other events in parts; dragging events into the filter list; Save Changes as Preset in the
-presets browser, which the rule editor's Save Preset does instead; renaming, deleting and moving user presets, which
-the manual leaves to the folder the browser opens (pp. 1395, 1408), while ours are all in one file, so the folder
-doesn't help; the input transformer's resizable sections.
+the operations for note expression, VST 3 values, the score editor and loop range ramps; the functions Copy, Extract to
+Track, Extract to Lanes and Deselect, and select changing an editor's selection; type changes between notes and other
+events in parts; dragging events into the filter list; Save Changes as Preset in the presets browser, which the rule
+editor's Save Preset does instead; renaming, deleting and moving user presets, which the manual leaves to the folder the
+browser opens (pp. 1395, 1408), while ours are all in one file, so the folder doesn't help; the input transformer's
+resizable sections.
 
 ## Checks
 
 `tests/logical_tests.cpp`: filter conditions, and before or, nested brackets; the positions and lengths in every time
 base, the bar ranges on a 4/4 and a 5/4 bar, the cursor, the locators, the track loop and the selected marker, and the
-rules JSON that refuses a condition on the wrong target or a base on another target; every operation, the value ranges
-and repeatable random values; every factory preset round-tripping through JSON and the rules JSON refuses;
-`midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive, a note selection,
-pitches leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo, and its positions in
-seconds, samples and frames, before and beyond the cursor, inside and outside the locators, in a bar range and inside the
-cycle marker it names; the preset library
-(listing, saving, removing, the file in the settings folder, a preset that can't be read); input transformers in track
-and project mode through `midi.inject` and `midi.capture` (note-offs following their note-ons while the rules change,
-modules in order, filter, insert, insert exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and
-what `channel.set` refuses; the rule editor finding, changing, retyping and deleting registered and assignable
-controllers with their 14-bit values, and an input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its buffers' capacity ending every note it plays;
-fresh seeds, very short notes, positions at the longest project and refused type changes (#966); the module that
-`midi.setInputTransformer`'s message names (#1143); the rule commands' descriptions naming the bracket depth (#1203).
+rules JSON that refuses a condition on the wrong target or a base on another target; every operation, Move to Cursor
+among them, the value ranges and repeatable random values; every factory preset round-tripping through JSON and the
+rules JSON refuses; `midi.applyRules` with presets and rules (delete, transform, positions, insert, insert exclusive, a
+note selection, pitches leaving the range, seeds), on controllers with type changes, `midi.findByRules` and undo, and
+its positions in seconds, samples and frames, before and beyond the cursor, inside and outside the locators, in a bar
+range and inside the cycle marker it names; the preset library (listing, saving, removing, the file in the settings
+folder, a preset that can't be read); input transformers in track and project mode through `midi.inject` and
+`midi.capture` (note-offs following their note-ons while the rules change, modules in order, filter, insert, insert
+exclusive, a sustain pedal playing a bass drum), undo, saving and loading, and what `channel.set` refuses; the rule
+editor finding, changing, retyping and deleting registered and assignable controllers with their 14-bit values, and an
+input transformer leaving an event that a rule would turn into one as it is; an input transformer inserting past its
+buffers' capacity ending every note it plays; fresh seeds, very short notes, positions at the longest project and
+refused type changes (#966); the module that `midi.setInputTransformer`'s message names (#1143); the rule commands'
+descriptions naming the bracket depth (#1203).
 `tests/midieffects_tests.cpp`'s golden files check that the transformer effect plays as before.
 `tests/rtcheck_tests.cpp` runs input transformers without allocating. `tests/midirules_ui_tests.cpp` drives MIDI > Rule
 Editor (a factory preset, lines put together, Remove, select, a value that isn't a number, the asterisk, Save Preset),

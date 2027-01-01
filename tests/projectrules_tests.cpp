@@ -505,6 +505,29 @@ TEST_CASE("project.applyRules transforms and deletes in one undo step", "[integr
 		CHECK(f.object("midiParts", f.full).at("name") == "Chords");
 		CHECK(f.object("midiParts", f.full).at("position") == g_beatTicks);
 	}
+	SECTION("Move to Cursor moves the parts and the markers found to the transport's cursor")
+	{
+		// Three quarter notes in: 72000 samples at 120 BPM are 1440 ticks of 480 to a quarter note.
+		run(f.client, "transport.locate", {{"position", 72000}});
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter("containerType", "equal", "part")}, "transform", {action("position", "moveToCursor")})}});
+		CHECK(f.object("midiParts", f.full).at("position") == 3 * g_beatTicks);
+		CHECK(f.object("midiParts", f.empty).at("position") == 3 * g_beatTicks);
+		CHECK(history() == steps + 1);
+		run(f.client, "history.undo");
+		CHECK(f.object("midiParts", f.full).at("position") == g_beatTicks);
+		CHECK(f.object("midiParts", f.empty).at("position") == 2 * g_beatTicks);
+		// A marker moves too, and keeps its length.
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules(
+					{filter("containerType", "equal", "event")}, "transform", {action("position", "moveToCursor")})}});
+		const Json marker = run(f.client, "marker.list", {{"track", f.markers}}).at("markers").at(0);
+		CHECK(marker.at("position") == 3 * g_beatTicks);
+		CHECK(marker.at("end") == 4 * g_beatTicks);
+	}
+
 	SECTION("track names, colors and operations")
 	{
 		const Json selected = {{"selected", {f.vocals, f.keys}}};
@@ -1100,4 +1123,44 @@ TEST_CASE("the project rules see a folder's own mute and switch its mute and sol
 	run(f.client, "project.applyRules", {{"rules", folderRules("mute", "on")}});
 	CHECK(f.object("channels", channel).at("mute") == true);
 	CHECK(muted() == Ids{f.folder});
+}
+// Hide Track (reference manual p. 1444) sets the project window's hidden tracks, as trackVisibility.set does, with on,
+// off and toggle, in the same undo step as the other actions.
+TEST_CASE("Hide Track hides and shows the tracks the rules find", "[integration]")
+{
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	// What the project window hides: a hidden folder with the tracks inside it, and those hidden on their own.
+	const auto hidden = [&f] { return run(f.client, "trackVisibility.get").at("hidden").get<Ids>(); };
+	const auto apply = [&f](const char* target, const char* value, const char* how)
+	{
+		run(f.client, "project.applyRules",
+			{{"rules",
+				rules({filter(target, "equal", value)}, "transform", {action("trackOperation", "hideTrack", how)})}});
+		return f;
+	};
+	const size_t steps = run(f.client, "history.get").at("steps").size();
+	CHECK(hidden().empty());
+
+	// A hidden folder hides the track inside it, and the project window lists both.
+	apply("containerType", "folder", "on");
+	CHECK(hidden() == Ids{f.folder, f.vocals});
+	CHECK(run(f.client, "history.get").at("steps").size() == steps + 1);
+	// Another track hides on its own, and toggle shows it again: the folder keeps what it hides.
+	apply("name", "Keys", "on");
+	CHECK(hidden() == Ids{f.folder, f.vocals, f.keys});
+	apply("name", "Keys", "toggle");
+	CHECK(hidden() == Ids{f.folder, f.vocals});
+	// The folder shows again, which shows the track inside it too.
+	apply("containerType", "folder", "off");
+	CHECK(hidden().empty());
+
+	// A track hidden on its own before its folder was keeps hiding when the folder shows again.
+	apply("name", "Vocals", "on");
+	apply("containerType", "folder", "on");
+	CHECK(hidden() == Ids{f.folder, f.vocals});
+	apply("containerType", "folder", "off");
+	CHECK(hidden() == Ids{f.vocals});
+	run(f.client, "history.undo");
+	CHECK(hidden() == Ids{f.folder, f.vocals});
 }

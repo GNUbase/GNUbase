@@ -191,6 +191,11 @@ namespace gnubase::engine::midi
 		const auto found = [&rules, &position](const LogicalEvent& event)
 		{ return matches(rules.filters.data(), rules.filters.size(), event, position); };
 		const double longest = static_cast<double>(longestProjectTicks(project)) / g_ticksPerLogicalTick;
+		// Where Move to Cursor moves positions to (reference manual p. 1422): the transport's cursor, in ticks of 480
+		// to a quarter note, as the rules see positions. A context without the project's maps has it at the start.
+		const double cursor = position.tempo != nullptr
+			? toLogicalTicks(project.tempo.toTicks(std::llround(position.cursor), project.sampleRate))
+			: 0.0;
 		// Whether the event stays, after changing it if it is found. Positions and lengths stop at the longest project.
 		const auto apply = [&](bool isFound, LogicalEvent& event)
 		{
@@ -200,7 +205,7 @@ namespace gnubase::engine::midi
 				return false;
 			if (!transforms)
 				return true;
-			const bool kept = transform(rules.actions.data(), rules.actions.size(), event, random);
+			const bool kept = transform(rules.actions.data(), rules.actions.size(), event, random, cursor);
 			event.position = std::min(event.position, longest);
 			event.length = std::min(event.length, longest);
 			return kept;
@@ -350,7 +355,8 @@ namespace gnubase::engine::midi
 			"there is the element's end less its start, so a tempo change in between counts. function "
 			"(delete, transform, insert, insertExclusive or select) and actions, each {target, "
 			"operation, parameter1, parameter2} (operation add, subtract, multiplyBy, divideBy, roundBy, setRandom, "
-			"setFixed, setRelativeRandom, useSubtype, useMainValue, mirror, transposeToScale or addLength), applied in "
+			"setFixed, setRelativeRandom, useSubtype, useMainValue, mirror, transposeToScale, addLength or "
+			"moveToCursor, which sets a position to the transport's cursor), applied in "
 			"order. Values are MIDI 1.0's (registered and assignable controllers' 14-bit ones: 0 to 16383), channels "
 			"1 to 16, positions and lengths in ticks of 480 to a quarter note from the project's start; the type's "
 			"parameter1 is note, polyPressure, controller, program, aftertouch, pitchBend, registered or assignable, "

@@ -353,11 +353,12 @@ TEST_CASE("positions and lengths in a time base, and the conditions that need th
 
 TEST_CASE("actions: operations, ranges and repeatable random values", "[unit]")
 {
-	const auto changed = [](const std::vector<Json>& actions, LogicalEvent event, uint64_t seed = 0)
+	const auto changed =
+		[](const std::vector<Json>& actions, LogicalEvent event, uint64_t seed = 0, double cursor = 0.0)
 	{
 		const LogicalRules r = parsed(rules({}, "transform", actions));
 		LogicalRandom random{seed};
-		const bool kept = transform(r.actions.data(), r.actions.size(), event, random);
+		const bool kept = transform(r.actions.data(), r.actions.size(), event, random, cursor);
 		return std::make_pair(kept, event);
 	};
 	CHECK(changed({action("subtype", "add", 12)}, note(60)).second.subtype == 72);
@@ -377,6 +378,11 @@ TEST_CASE("actions: operations, ranges and repeatable random values", "[unit]")
 	moved.position = 480;
 	CHECK(changed({action("position", "addLength")}, moved).second.position == 600);
 	CHECK(changed({action("position", "roundBy", 120)}, moved).second.position == 480);
+	// Move to Cursor sets the position to the cursor, whether it lies before or after the note, never before the start.
+	CHECK(changed({action("position", "moveToCursor")}, moved, 0, 960).second.position == 960);
+	CHECK(changed({action("position", "moveToCursor")}, moved, 0, 120).second.position == 120);
+	CHECK(changed({action("position", "moveToCursor")}, moved, 0, -100).second.position == 0);
+	CHECK(changed({action("position", "moveToCursor")}, moved).second.position == 0);
 
 	// Ranges: pitches beyond MIDI's delete the note, other values stay in theirs.
 	CHECK(!changed({action("subtype", "add", 12)}, note(120)).first);
@@ -461,6 +467,7 @@ TEST_CASE("rules as JSON: every factory preset round-trips, and wrong rules are 
 	refused(rules({}, "transform", {action("subtype", "useSubtype")}), "main value only");
 	refused(rules({}, "transform", {action("type", "add", 1)}), "fixed value");
 	refused(rules({}, "transform", {action("subtype", "transposeToScale", 0, "nope")}), "scale type");
+	refused(rules({}, "transform", {action("mainValue", "moveToCursor")}), "position only");
 	refused(rules({}, "shuffle"), "rules.function must be one of");
 	refused(Json{{"filters", Json::array()}, {"extra", 1}}, "extra");
 }
@@ -784,6 +791,18 @@ TEST_CASE("midi.applyRules reads positions by the transport and in other time ba
 		CHECK(deletes(filter("position", "beyondCursor", 0)) == 1);
 		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@480"});
 		run(f.client, "history.undo");
+	}
+
+	SECTION("Move to Cursor moves the notes found to the transport's cursor")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		// A quarter note in, which is 480 ticks at 120 BPM: the notes above C3 go there, C3 stays where it is.
+		run(f.client, "transport.locate", {{"position", 24000}});
+		const Json move = rules({filter("subtype", "bigger", 60)}, "transform", {action("position", "moveToCursor")});
+		run(f.client, "midi.applyRules", {{"parts", Json::array({f.part})}, {"rules", move}});
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@480", "67/10@480"});
+		run(f.client, "history.undo");
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@480", "67/10@960"});
 	}
 
 	SECTION("the cycle")

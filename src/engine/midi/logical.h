@@ -182,6 +182,7 @@ namespace gnubase::engine::midi
 		TransposeToScale,  // subtype only: the closest pitch of the scale with root parameter 1 (0 is C) and type
 						   // parameter 2 (a midi::ScaleType)
 		AddLength,         // position only: moves notes to where they end
+		MoveToCursor,      // position only: moves notes to the cursor (p. 1422)
 	};
 
 	struct ActionLine
@@ -359,9 +360,11 @@ namespace gnubase::engine::midi
 	// Applies the actions in order, then keeps the values in their ranges: pitches beyond 0 to 127 delete the note,
 	// other values stay from 0 to 127 (the callers keep velocities of notes from 1, and play a velocity of 0 that a
 	// controller turned into a note became as a note-off), channels from 1 to 16, and positions the actions changed
-	// from 0 and lengths they changed from 1 tick; positions and lengths stay finite. Returns false if the event is
-	// deleted. Real-time safe.
-	bool transform(const ActionLine* actions, size_t count, LogicalEvent& event, LogicalRandom& random) noexcept;
+	// from 0 and lengths they changed from 1 tick; positions and lengths stay finite. cursor is where Move to Cursor
+	// moves a position, in ticks of 480 to a quarter note, as positions are. Returns false if the event is deleted.
+	// Real-time safe.
+	bool transform(const ActionLine* actions, size_t count, LogicalEvent& event, LogicalRandom& random,
+		double cursor = 0.0) noexcept;
 
 	// The subtype and main value of an event that isn't a note (type), as the rules see them, from its number and its
 	// value at GNUbase's resolution (controllers and pressure 32 bits, pitch bend 32 bits with g_pitchBendCenter in

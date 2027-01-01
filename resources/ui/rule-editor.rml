@@ -125,7 +125,8 @@
 			{"useMainValue", gnubase.ui.translate{id="ruleEditor.useMainValue"}},
 			{"mirror", gnubase.ui.translate{id="ruleEditor.mirror"}},
 			{"transposeToScale", gnubase.ui.translate{id="ruleEditor.transposeToScale"}},
-			{"addLength", gnubase.ui.translate{id="ruleEditor.addLength"}}
+			{"addLength", gnubase.ui.translate{id="ruleEditor.addLength"}},
+			{"moveToCursor", gnubase.ui.translate{id="ruleEditor.moveToCursor"}}
 		}
 		local scales = {
 			{"major", gnubase.ui.translate{id="ruleEditor.major"}},
@@ -277,6 +278,7 @@
 			{"setRandom", gnubase.ui.translate{id="ruleEditor.setRandom"}},
 			{"setRelativeRandom", gnubase.ui.translate{id="ruleEditor.setRelativeRandom"}},
 			{"setFixed", gnubase.ui.translate{id="ruleEditor.setFixed"}},
+			{"moveToCursor", gnubase.ui.translate{id="ruleEditor.moveToCursor"}},
 			{"replace", gnubase.ui.translate{id="ruleEditor.replace"}},
 			{"append", gnubase.ui.translate{id="ruleEditor.append"}},
 			{"prepend", gnubase.ui.translate{id="ruleEditor.prepend"}},
@@ -291,6 +293,7 @@
 			{"record", gnubase.ui.translate{id="ruleEditor.record"}},
 			{"monitor", gnubase.ui.translate{id="ruleEditor.monitor"}},
 			{"timeDomain", gnubase.ui.translate{id="ruleEditor.timeDomain"}},
+			{"hideTrack", gnubase.ui.translate{id="ruleEditor.hideTrack"}},
 			{"increment", gnubase.ui.translate{id="ruleEditor.increment"}},
 			{"decrement", gnubase.ui.translate{id="ruleEditor.decrement"}}
 		}
@@ -430,6 +433,9 @@
 		local function projectActionValues(prefix, line)
 			local p1 = type(line.parameter1) == "string" and line.parameter1 or ""
 			if line.target == "position" or line.target == "length" then
+				if line.operation == "moveToCursor" then
+					return ""
+				end
 				return text(prefix .. "p1", tonumber(line.parameter1) or 0) .. text(prefix .. "p2", line.parameter2)
 			elseif line.target == "trackOperation" then
 				return dropDown(prefix .. "p1", line.operation == "timeDomain" and timeDomains or switches, p1)
@@ -467,6 +473,9 @@
 		local function actionValues(prefix, line)
 			if editor.project then
 				return projectActionValues(prefix, line)
+			end
+			if line.operation == "moveToCursor" then
+				return ""
 			end
 			local p1 = line.target == "type" and dropDown(prefix .. "p1", types, line.parameter1) or
 				text(prefix .. "p1", line.parameter1)
@@ -602,7 +611,9 @@
 				local parameter2 = gnubase.ui.translate{id="ruleEditor.parameter2", arguments={name=name}}
 				local line = {target = valueOf(document, prefix .. "target"),
 					operation = valueOf(document, prefix .. "operation"), parameter1 = "", parameter2 = 0}
-				if line.target == "position" or line.target == "length" then
+				if line.operation == "moveToCursor" then
+					line.parameter1, line.parameter2 = 0, 0
+				elseif line.target == "position" or line.target == "length" then
 					line.parameter1 = number(document, prefix .. "p1", parameter1, strict)
 					line.parameter2 = number(document, prefix .. "p2", parameter2, strict)
 				else
@@ -659,10 +670,14 @@
 				if line.target == "type" then
 					line.operation = "setFixed"
 				end
-				line.parameter1 = parameter(document, prefix .. "p1", parameter1,
-					line.target == "type" and types or nil, "note", strict)
-				line.parameter2 = parameter(document, prefix .. "p2", parameter2,
-					line.operation == "transposeToScale" and scales or nil, "major", strict)
+				if line.operation == "moveToCursor" then
+					line.parameter1, line.parameter2 = 0, 0
+				else
+					line.parameter1 = parameter(document, prefix .. "p1", parameter1,
+						line.target == "type" and types or nil, "note", strict)
+					line.parameter2 = parameter(document, prefix .. "p2", parameter2,
+						line.operation == "transposeToScale" and scales or nil, "major", strict)
+				end
 				rules.actions[index] = line
 			end
 			return rules

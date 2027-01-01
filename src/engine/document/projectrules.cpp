@@ -38,9 +38,9 @@ namespace gnubase::engine
 		constexpr const char* g_functions[] = {"delete", "transform", "select", "deselect"};
 		constexpr const char* g_actionTargets[] = {"position", "length", "trackOperation", "name", "color"};
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
-			"setRelativeRandom", "setFixed", "replace", "append", "prepend", "generateName", "replaceSearchString",
-			"eraseBefore", "eraseAfter", "eraseFrontCharacter", "eraseEndCharacter", "mute", "solo", "record",
-			"monitor", "timeDomain", "increment", "decrement"};
+			"setRelativeRandom", "setFixed", "moveToCursor", "replace", "append", "prepend", "generateName",
+			"replaceSearchString", "eraseBefore", "eraseAfter", "eraseFrontCharacter", "eraseEndCharacter", "mute",
+			"solo", "record", "monitor", "timeDomain", "hideTrack", "increment", "decrement"};
 		constexpr const char* g_mediaTypes[] = {"audio", "midi", "marker", "tempo", "signature", "arranger",
 			"transpose", "chord", "group", "effect", "vca"};
 		constexpr const char* g_containerTypes[] = {"folder", "track", "part", "event"};
@@ -188,7 +188,7 @@ namespace gnubase::engine
 			{
 			case T::Position:
 			case T::Length:
-				fits = in(O::Add, O::SetFixed);
+				fits = in(O::Add, O::SetFixed) || (action.target == T::Position && action.operation == O::MoveToCursor);
 				action.parameter1 = number(item, "parameter1", name);
 				action.parameter2 = number(item, "parameter2", name);
 				break;
@@ -201,7 +201,7 @@ namespace gnubase::engine
 					action.text2 = text(item, "parameter2", name);
 				break;
 			case T::TrackOperation:
-				fits = in(O::Mute, O::TimeDomain);
+				fits = in(O::Mute, O::HideTrack);
 				action.text = text(item, "parameter1", name, action.operation == O::TimeDomain ? "toggle" : "on");
 				if (action.operation == O::TimeDomain ? !isOneOf(g_timeDomains, action.text)
 													  : !isOneOf(g_switches, action.text))
@@ -778,8 +778,9 @@ namespace gnubase::engine
 			return how == "toggle" ? !now : how == "on";
 		}
 
-		// The commands that change what was found by the actions.
-		Commands transforming(const Project& project, const ProjectRules& rules, const Found& found, uint64_t seed)
+		// The commands that change what was found by the actions. transport is where the cursor is, for Move to Cursor.
+		Commands transforming(const Project& project, const ProjectRules& rules, const Found& found, uint64_t seed,
+			const midi::LogicalPositionContext& transport)
 		{
 			using O = ProjectOperation;
 			using T = ProjectActionTarget;
@@ -798,6 +799,16 @@ namespace gnubase::engine
 			// become. They may go below the project's start between two actions.
 			const double longest = static_cast<double>(longestProjectTicks(project)) / g_logicalTick;
 			const auto bounded = [longest](double value) { return std::clamp(value, -longest, longest); };
+			// Where Move to Cursor moves an element to (reference manual p. 1443): the transport's cursor, in ticks of
+			// 480 to a quarter note, as the rules see positions. A context without the project's maps has it at the
+			// project's start.
+			const double cursor = transport.tempo != nullptr
+				? static_cast<double>(project.tempo.toTicks(std::llround(transport.cursor), project.sampleRate)) /
+					g_logicalTick
+				: 0.0;
+			// Hide Track changes the project window's hidden tracks, which one command sets for all of them, after the
+			// other changes: the tracks found, and how the actions leave each of them.
+			std::map<ObjectId, bool> hidden;
 			// The time base a marker track has once its track.set ran: tracks come first, and marker.set takes
 			// positions in it.
 			std::map<ObjectId, time::TimeBase> timeBases;
@@ -823,7 +834,8 @@ namespace gnubase::engine
 					switch (action.target)
 					{
 					case T::Position:
-						position = bounded(apply(action, position, random));
+						position = action.operation == O::MoveToCursor ? bounded(cursor)
+																	   : bounded(apply(action, position, random));
 						break;
 					case T::Length:
 						length = bounded(apply(action, length, random));
@@ -838,6 +850,15 @@ namespace gnubase::engine
 					case T::TrackOperation:
 						if (!isTrack)
 							break;
+						if (action.operation == O::HideTrack)
+						{
+							// The track's visibility as the actions before left it, else as the project has it.
+							const auto before = hidden.find(element->id);
+							const bool now =
+								before != hidden.end() ? before->second : element->properties.count("isHidden") != 0;
+							hidden[element->id] = switched(action.text, now);
+							break;
+						}
 						if (action.operation == O::TimeDomain)
 						{
 							if (!hasEvents(element->track->type) && element->track->type != TrackType::Marker)
@@ -984,6 +1005,20 @@ namespace gnubase::engine
 					break;
 				}
 				}
+			}
+			if (!hidden.empty())
+			{
+				// Hide Track sets the whole list at once (trackVisibility.set): the tracks hidden before, without those
+				// the actions found again, and those the actions hide. Tracks that are gone stay out, as it refuses
+				// them.
+				std::vector<ObjectId> all;
+				for (const ObjectId id : project.trackVisibility.hidden)
+					if (project.trackById.count(id) != 0 && hidden.count(id) == 0)
+						all.push_back(id);
+				for (const auto& [id, hide] : hidden)
+					if (hide)
+						all.push_back(id);
+				commands.emplace_back("trackVisibility.set", Json{{"hidden", all}});
 			}
 			return commands;
 		}
@@ -1175,11 +1210,13 @@ namespace gnubase::engine
 			"length there is the element's end less its start, so a tempo change in between counts. "
 			"function delete, transform, select or deselect. "
 			"actions, each {target, operation, parameter1, parameter2} in order: position or length (add, subtract, "
-			"multiplyBy, divideBy, roundBy, setRandom, setRelativeRandom or setFixed), name (replace, append, prepend "
+			"multiplyBy, divideBy, roundBy, setRandom, setRelativeRandom or setFixed; moveToCursor, position only, "
+			"which sets it to the transport's cursor), name (replace, append, prepend "
 			"with parameter1; generateName: parameter1 and a number from parameter2, one up for each element renamed; "
 			"replaceSearchString: parameter1 by parameter2; eraseBefore and eraseAfter parameter1; "
-			"eraseFrontCharacter, eraseEndCharacter), trackOperation (mute, solo, record or monitor with parameter1 "
-			"on, off or toggle; timeDomain musical, linear or toggle) or color (setFixed: a project color's name or "
+			"eraseFrontCharacter, eraseEndCharacter), trackOperation (mute, solo, record, monitor or hideTrack, with "
+			"parameter1 on, off or toggle; timeDomain musical, linear or toggle) or color (setFixed: a project color's "
+			"name or "
 			"#rrggbb; increment, decrement: the next or previous project color). pre and post: up to 4 key commands "
 			"each, {command, parameters}, that the UI runs before and after; the engine keeps them with the rules. "
 			"Tracks are found from top to bottom, then parts, audio events and markers. preset names a preset instead "
@@ -1218,8 +1255,8 @@ namespace gnubase::engine
 				const Commands commands = rules.function == ProjectFunction::Delete
 					? deleting(project, found)
 					: transforming(project, rules, found,
-						  parameters.contains("seed") ? parameters.at("seed").get<uint64_t>()
-													  : midi::nextLogicalSeed());
+						  parameters.contains("seed") ? parameters.at("seed").get<uint64_t>() : midi::nextLogicalSeed(),
+						  position);
 				const Json result = found.json();
 				for (const auto& [command, commandParameters] : commands)
 					model.runEdit(command, project, commandParameters, context);

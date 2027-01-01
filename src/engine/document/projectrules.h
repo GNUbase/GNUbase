@@ -114,8 +114,9 @@ namespace gnubase::engine
 		RoundBy,
 		SetRandom,
 		SetRelativeRandom,
-		SetFixed, // also a color: text, a color name of the project's colors or #rrggbb
-				  // Names: text and text2
+		SetFixed,     // also a color: text, a color name of the project's colors or #rrggbb
+					  // Names: text and text2
+		MoveToCursor, // position only: the element starts at the cursor (p. 1443)
 		Replace,
 		Append,
 		Prepend,
@@ -131,6 +132,7 @@ namespace gnubase::engine
 		Record,
 		Monitor,
 		TimeDomain,
+		HideTrack,
 		// Colors: the next or previous color of the project's colors
 		Increment,
 		Decrement,

@@ -31,7 +31,8 @@ namespace gnubase::engine::midi
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {"delete", "transform", "insert", "insertExclusive", "select"};
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
-			"setFixed", "setRelativeRandom", "useSubtype", "useMainValue", "mirror", "transposeToScale", "addLength"};
+			"setFixed", "setRelativeRandom", "useSubtype", "useMainValue", "mirror", "transposeToScale", "addLength",
+			"moveToCursor"};
 
 		template <size_t N> std::vector<std::string> names(const char* const (&list)[N])
 		{
@@ -120,7 +121,8 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		double apply(const ActionLine& action, const LogicalEvent& event, double value, LogicalRandom& random) noexcept
+		double apply(const ActionLine& action, const LogicalEvent& event, double value, LogicalRandom& random,
+			double cursor) noexcept
 		{
 			const double p1 = action.parameter1;
 			const double p2 = action.parameter2;
@@ -153,6 +155,8 @@ namespace gnubase::engine::midi
 				return nearestInScale(whole(value), Scale{floorMod(whole(p1), 12), static_cast<ScaleType>(whole(p2))});
 			case LogicalOperation::AddLength:
 				return value + event.length;
+			case LogicalOperation::MoveToCursor:
+				return cursor;
 			}
 			return value;
 		}
@@ -296,6 +300,7 @@ namespace gnubase::engine::midi
 			only(
 				LogicalOperation::Mirror, {LogicalTarget::Subtype, LogicalTarget::MainValue}, "subtype and main value");
 			only(LogicalOperation::AddLength, {LogicalTarget::Position}, "position");
+			only(LogicalOperation::MoveToCursor, {LogicalTarget::Position}, "position");
 			if (action.target == LogicalTarget::Type)
 			{
 				if (action.operation != LogicalOperation::SetFixed)
@@ -576,14 +581,15 @@ namespace gnubase::engine::midi
 		return seeds.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	bool transform(const ActionLine* actions, size_t count, LogicalEvent& event, LogicalRandom& random) noexcept
+	bool transform(
+		const ActionLine* actions, size_t count, LogicalEvent& event, LogicalRandom& random, double cursor) noexcept
 	{
 		const double position = event.position;
 		const double length = event.length;
 		for (size_t i = 0; i < count; ++i)
 		{
 			const ActionLine& action = actions[i];
-			set(event, action.target, apply(action, event, valueOf(event, action.target), random));
+			set(event, action.target, apply(action, event, valueOf(event, action.target), random, cursor));
 		}
 		const bool note = event.type == LogicalType::Note;
 		if (note && (event.subtype < 0 || event.subtype > 127))
