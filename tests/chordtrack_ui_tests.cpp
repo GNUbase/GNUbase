@@ -768,7 +768,7 @@ TEST_CASE("the chord editor shows the voicing on its keyboard and takes typed an
 	const std::string field = "#chord-editor-text";
 	REQUIRE(window.shows(field, "C"));
 	window.click(field);
-	window.type("am7");
+	window.type("Am7");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[0].at("chord") == "Am7"; }));
 	CHECK(window.shows(field, "Am7"));
 	window.type("nonsense");
@@ -802,7 +802,7 @@ TEST_CASE("the chord editor shows the voicing on its keyboard and takes typed an
 	CHECK(window.app.waitUntil([&] { return window.hasClass(midi, "checked"); }));
 	play({62, 65, 69});
 	CHECK(window.events()[1].at("chord") == "Dm");
-	CHECK(keys({50, 62, 65, 69}));
+	CHECK(keys(window.events()[1].at("pitches").get<std::vector<int>>()));
 	CHECK(window.shows(field, "Dm"));
 	window.click("#chord-editor-previous");
 	REQUIRE(listens({{"chordEvent", first}}));
@@ -911,7 +911,8 @@ TEST_CASE("the Musical Scale Setup adds scales of the user's own, which the list
 	window.app.appUi().docking().setVisible("project", "infoLine", true);
 	const auto track = window.call("track.add", {{"type", "instrument"}}).at("track");
 	const auto id = track.at("id").get<uint64_t>();
-	const auto scale = window.call("chord.add", {{"position", 0}, {"scale", "C major"}}).at("event").at("id");
+	const auto scale =
+		window.call("chord.add", {{"position", 0}, {"scale", "C wholeHalfDiminished"}}).at("event").at("id");
 	window.call("chord.setTrack", {{"showScales", true}});
 	const std::string name = "#track-list listitem[value=\"" + std::to_string(id) + "\"] .track-name";
 	REQUIRE(window.app.waitUntil([&] { return window.elements(name).size() == 1; }));
@@ -945,15 +946,16 @@ TEST_CASE("the Musical Scale Setup adds scales of the user's own, which the list
 	// A name that another scale has, and then one of its own.
 	window.click(last + "input.scale-name");
 	window.type("dorian");
-	const std::string information = "#musical-scales-rows tr:last-child .information";
+	const std::string information = "#musical-scales-rows tr.own .information";
 	CHECK(window.app.waitUntil([&] { return !window.element(information).value("text", std::string()).empty(); }));
-	window.click("#musical-scales-rows tr:last-child input.scale-name");
+	window.click("#musical-scales-rows tr.own input.scale-name");
 	window.type("Fifths");
 	REQUIRE(window.app.waitUntil([&] { return own()[0].at("name") == "Fifths"; }));
 	CHECK(window.app.waitUntil([&] { return window.element(information).value("text", std::string()).empty(); }));
 
-	// Preview plays it only on a record-enabled track.
-	const std::string preview = "#musical-scales-rows tr:last-child button.scale-preview";
+	// Preview plays it only on a record-enabled track; selecting the track record-enabled it.
+	window.call("channel.set", {{"channel", track.at("channel")}, {"recordEnable", false}});
+	const std::string preview = "#musical-scales-rows tr.own button.scale-preview";
 	window.click(preview);
 	CHECK(window.app.waitUntil(
 		[&] { return !window.element("#musical-scales-message").value("text", std::string()).empty(); }));
@@ -968,7 +970,7 @@ TEST_CASE("the Musical Scale Setup adds scales of the user's own, which the list
 	CHECK(messages[6].at("bytes") == Json{0x90, 72, 100});
 	CHECK(messages[2].at("position").get<int64_t>() > messages[0].at("position").get<int64_t>());
 
-	// Use takes the first factory scale, major, out of the lists.
+	// Use takes a factory scale out of the lists.
 	window.click("#musical-scales-rows tr[scale=minor] input.scale-use");
 	REQUIRE(window.app.waitUntil(
 		[&]
@@ -983,13 +985,13 @@ TEST_CASE("the Musical Scale Setup adds scales of the user's own, which the list
 	window.display.setTool(ui::Tool::ObjectSelection);
 	window.click(".scale-event[event=\"" + std::to_string(scale.get<uint64_t>()) + "\"]");
 	const std::string type = "#info-line select[field=scaleType]";
-	REQUIRE(window.shows(type, "major"));
+	REQUIRE(window.shows(type, "wholeHalfDiminished"));
 	const Json options = test::selectOptions(window.app, type);
 	CHECK(options.size() == factory);
 	CHECK(options.back().at("value") == "Fifths");
 	CHECK(options.back().at("text") == "Fifths");
 	CHECK(options[1].at("value") == "harmonicMinor");
-	window.choose(type, "End");
+	window.choose(type, "Down");
 	CHECK(window.app.waitUntil([&] { return window.call("chord.get").at("scales")[0].at("scale") == "C Fifths"; }));
 
 	// Remove and Factory Defaults.

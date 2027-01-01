@@ -40,6 +40,11 @@
 			width: 140dp;
 		}
 
+		#musical-scales td.name
+		{
+			width: 140dp;
+		}
+
 		#musical-scales td.name input
 		{
 			width: 130dp;
@@ -141,7 +146,7 @@
 					'(document, event)"' .. described(action) .. ">" ..
 					escape(gnubase.ui.translate{id="musicalScales." .. action}) .. "</button>"
 			end
-			return '<tr scale="' .. escape(scale.name) .. '"><td class="use"><input type="checkbox" class="scale-use" scale="' ..
+			return '<tr class="' .. (scale.factory and "factory" or "own") .. '" scale="' .. escape(scale.name) .. '"><td class="use"><input type="checkbox" class="scale-use" scale="' ..
 				index .. '"' .. (scale.use and " checked" or "") ..
 				' onchange="MusicalScales.use(document, event)"' .. described("use", "musicalScales.use") ..
 				'/></td><td class="name"' ..
@@ -303,9 +308,9 @@
 			<table>
 				<thead>
 					<tr>
-						<td data-i18n="musicalScales.use"/>
-						<td data-i18n="musicalScales.name"/>
-						<td data-i18n="musicalScales.scales"/>
+						<td class="use" data-i18n="musicalScales.use"/>
+						<td class="name" data-i18n="musicalScales.name"/>
+						<td class="keys" data-i18n="musicalScales.scales"/>
 						<td/>
 						<td data-i18n="musicalScales.information"/>
 						<td/>
@@ -314,11 +319,12 @@
 				<tbody id="musical-scales-rows"/>
 			</table>
 		</listview>
+		<!-- No primary button: Enter in a name field takes the name and leaves the dialog open. -->
 		<div class="row">
 			<button id="musical-scales-add" onclick="MusicalScales.add(document)" data-i18n="musicalScales.add" data-i18n-help="help.dialog.musicalScales.add"/>
 			<button id="musical-scales-defaults" onclick="MusicalScales.factoryDefaults(document)" data-i18n="musicalScales.factoryDefaults" data-i18n-help="help.dialog.musicalScales.factoryDefaults"/>
 			<div id="musical-scales-message"/>
-			<button id="musical-scales-close" class="primary" result="cancel" data-i18n="common.close" data-i18n-help="help.dialog.musicalScales.close"/>
+			<button id="musical-scales-close" result="cancel" data-i18n="common.close" data-i18n-help="help.dialog.musicalScales.close"/>
 		</div>
 	</dialog>
 </body>
