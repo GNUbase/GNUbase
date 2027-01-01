@@ -93,6 +93,36 @@ TEST_CASE("the performance meter measures the average load and the period jitter
 	CHECK(meter.data().maxJitter == Approx(0.003));
 }
 
+TEST_CASE("the performance meter averages the load of what is processed ahead", "[unit]")
+{
+	PerformanceMeter meter;
+	CHECK(meter.data().prefetchLoad() == 0.0);
+	const double block = 0.005;
+	const double threads[] = {0.004, 0.002};
+	for (int i = 0; i < 1000; ++i)
+		CHECK(meter.prefetched(block, threads, 2, i == 0 ? 3 : 0) == Approx(0.6));
+	CHECK(meter.data().prefetchThreads == 2);
+	CHECK(meter.data().prefetchThreadLoad[0] == Approx(0.8).epsilon(0.01));
+	CHECK(meter.data().prefetchThreadLoad[1] == Approx(0.4).epsilon(0.01));
+	CHECK(meter.data().prefetchLoad() == Approx(0.6).epsilon(0.01)); // of the time both have
+	CHECK(meter.data().prefetchDropouts == 3);
+	CHECK(meter.data().load == 0.0); // apart from the device's blocks
+
+	const PerformanceData earlier = meter.data();
+	meter.reset();
+	CHECK(meter.data().prefetchDropouts == 0);
+	CHECK(meter.data().prefetchLoad() > 0.5); // the average goes on
+	meter.resume(earlier);
+	CHECK(meter.data().prefetchDropouts == 3);
+
+	// Threads that end leave no load, also not for those that start later.
+	CHECK(meter.prefetched(block, threads, 0, 0) == 0.0);
+	CHECK(meter.data().prefetchLoad() == 0.0);
+	const double idle[] = {0.0, 0.0};
+	CHECK(meter.prefetched(block, idle, 2, 0) == 0.0);
+	CHECK(meter.data().prefetchLoad() == 0.0);
+}
+
 TEST_CASE("the performance history keeps the last minute in slices with their peaks and dropouts", "[unit]")
 {
 	PerformanceHistory history;
@@ -101,9 +131,9 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 
 	// Five blocks of 10 ms make a slice.
 	for (int i = 0; i < 4; ++i)
-		history.add(0.001, 0.01, 0.0, 0);
+		history.add(0.001, 0.01, 0.0, 0, 0.5, 1);
 	CHECK(history.end() == 0);
-	history.add(0.011, 0.01, 0.002, 2);
+	history.add(0.011, 0.01, 0.002, 2, 1.0, 0);
 	REQUIRE(history.end() == 1);
 	const std::vector<PerformanceSlice> first = history.since(0, history.end());
 	REQUIRE(first.size() == 1);
@@ -112,6 +142,8 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 	CHECK(first[0].peak == Approx(1.1));
 	CHECK(first[0].jitter == Approx(0.002));
 	CHECK(first[0].overloads == 2);
+	CHECK(first[0].prefetchLoad == Approx(0.6));
+	CHECK(first[0].prefetchDropouts == 4);
 
 	// A longer block is a slice of its own, and nothing of the slice before is left in it.
 	history.add(0.02, 0.1, 0.0, 0);
@@ -121,6 +153,8 @@ TEST_CASE("the performance history keeps the last minute in slices with their pe
 	CHECK(second[0].seconds == Approx(0.1));
 	CHECK(second[0].load == Approx(0.2));
 	CHECK(second[0].overloads == 0);
+	CHECK(second[0].prefetchLoad == 0.0);
+	CHECK(second[0].prefetchDropouts == 0);
 	CHECK(history.since(2, history.end()).empty());
 	CHECK(history.since(7, history.end()).empty()); // beyond the newest
 
@@ -510,6 +544,58 @@ TEST_CASE("plugin.performance reports the load of each plugin with its track", "
 	run(client, "audio.resetPerformance");
 	CHECK(entry(slot).at("peak") == 0.0);
 	CHECK(entry(slot).at("load").get<double>() > 0.0); // the average goes on
+}
+
+TEST_CASE("audio.performance counts what was silent as it wasn't processed ahead in time", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<BusyPlugin>(plugin); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:busyeffect";
+	descriptor.format = "test";
+	descriptor.name = "Busy Effect";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	// The plugin takes a millisecond for a block of two thirds of one, so its thread is always late.
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 32}, {"captureSeconds", 1}});
+	run(client, "settings.set", {{"key", "audio.prefetch"}, {"value", "low"}});
+	const Json channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id");
+	const Json slot =
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", descriptor.id}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(run(client, "audio.get").at("prefetch").at("channels") == 1);
+	const auto dropouts = [&client] { return run(client, "audio.performance").at("prefetchDropouts").get<uint64_t>(); };
+	CHECK(dropouts() == 0);
+	run(client, "transport.play");
+	run(client, "audio.start");
+	const auto inSlices = [&client]
+	{
+		uint64_t sum = 0;
+		const Json history = run(client, "audio.performanceHistory");
+		for (const Json& slice : history.at("slices"))
+			sum += slice.at("prefetchDropouts").get<uint64_t>();
+		return sum;
+	};
+	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	while (inSlices() == 0 && std::chrono::steady_clock::now() < end)
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	run(client, "audio.stop");
+	REQUIRE(inSlices() > 0);
+	// A slice's worth of blocks, in which nothing is late, fills the one that the device left open.
+	run(client, "audio.render", {{"frames", 2400}});
+	const uint64_t counted = dropouts();
+	CHECK(inSlices() == counted);
+	CHECK(run(client, "audio.get").at("prefetch").at("dropouts") == counted);
+
+	// A reset starts over, and the next measurement doesn't get the old ones again.
+	CHECK(run(client, "audio.resetPerformance").at("prefetchDropouts") == counted);
+	CHECK(dropouts() == 0);
+	run(client, "audio.render", {{"frames", 320}});
+	CHECK(dropouts() == 0);
 }
 
 TEST_CASE("plugin.performance leaves out plugins that don't process, and a reset reaches them too", "[integration]")

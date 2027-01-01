@@ -2,6 +2,7 @@
 // The widgets with a number (ui/widgets.h): knobs, faders, sliders, value fields and meters.
 #include "ui/widgets.h"
 
+#include "engine/midi/chords.h"
 #include "ui/enginebinding.h"
 #include "ui/metercolors.h"
 #include "ui/rmlui.h"
@@ -205,6 +206,10 @@ namespace gnubase::ui
 				{
 					shown = "-inf";
 				}
+				else if (unit == "note")
+				{
+					shown = engine::midi::pitchName(static_cast<int>(std::lround(value())));
+				}
 				else if (unit == "pan")
 				{
 					const float side = std::round((value() - panCenter()) * panPercent());
@@ -216,7 +221,7 @@ namespace gnubase::ui
 				{
 					shown = format(value(), decimals);
 				}
-				if (withUnit && !unit.empty())
+				if (withUnit && !unit.empty() && unit != "note")
 					shown += unit == "ratio" ? std::string(":1") : " " + unit;
 				return shown;
 			}
@@ -224,9 +229,18 @@ namespace gnubase::ui
 			// The value a typed text means, not yet within the range, or nothing.
 			std::optional<float> read(const std::string& typed) const
 			{
+				const auto unit = GetAttribute<Rml::String>("unit", "");
 				if (volumeScale() && typed.find("-inf") != std::string::npos)
 					return widgets::g_silence;
-				if (GetAttribute<Rml::String>("unit", "") != "pan")
+				if (unit == "note")
+				{
+					if (const std::optional<float> number = parse(typed))
+						return number;
+					if (const std::optional<int> pitch = engine::midi::pitchFromName(typed))
+						return static_cast<float>(*pitch);
+					return std::nullopt;
+				}
+				if (unit != "pan")
 					return parse(typed);
 				float side = 1.0F;
 				std::string digits;
