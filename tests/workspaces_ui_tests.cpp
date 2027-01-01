@@ -523,6 +523,35 @@ TEST_CASE("a workspace opens the Max. Record Time window where it was (#2096)", 
 	CHECK(app.shell().bounds(window().value_or(0)) == placed);
 }
 
+TEST_CASE("a workspace opens the audio performance monitor where it was (#3335)", "[ui]")
+{
+	test::UiApp app({1000, 640});
+	app.appUi().showProject();
+	app.call("workspace.add", {{"name", "Plain"}, {"type", "global"}});
+	app.keys().run("window.performanceMonitor", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().performanceMonitor() != nullptr; }));
+	const ui::WindowId opened = app.appUi().performanceMonitorWindow();
+	app.shell().setBounds(opened, {150, 60, 480, 500});
+	const ui::Rect placed = app.shell().bounds(opened);
+	app.appUi().docking().saveWindows();
+	REQUIRE(app.waitUntil(
+		[&app, &placed]
+		{
+			const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
+			const Json entry = layout.value("windows", Json::object()).value("performanceMonitor", Json::object());
+			return entry.value("open", false) &&
+				entry.value("bounds", Json::object()) ==
+				Json{{"x", placed.x}, {"y", placed.y}, {"width", placed.width}, {"height", placed.height}};
+		}));
+	app.call("workspace.add", {{"name", "Performance"}, {"type", "global"}});
+
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Plain"}});
+	REQUIRE(app.waitUntil([&app] { return app.appUi().performanceMonitor() == nullptr; }));
+	app.call("workspace.activate", {{"type", "global"}, {"name", "Performance"}});
+	REQUIRE(app.waitUntil([&app] { return app.appUi().performanceMonitor() != nullptr; }));
+	CHECK(app.shell().bounds(app.appUi().performanceMonitorWindow()) == placed);
+}
+
 TEST_CASE("a workspace keeps a floating toolbar's window with its bounds and monitor (#1322)", "[ui]")
 {
 	test::UiApp app({1200, 800});
