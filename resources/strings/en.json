@@ -4715,6 +4715,7 @@
 	"undo.dialog.nudgeCrossfade": "Nudge Crossfade",
 	"undo.dialog.pasteInstrumentParameterSettings": "Paste Instrument Parameter Settings",
 	"undo.dialog.projectSetup": "Project Setup",
+	"undo.dialog.removeArticulationMaps": "Remove Articulation Maps",
 	"undo.dialog.removeSelectedBusses": "Remove Selected Busses",
 	"undo.dialog.restoreFades": "Restore fades",
 	"undo.changeGlobalQuickControl": "Change Global Quick Control",

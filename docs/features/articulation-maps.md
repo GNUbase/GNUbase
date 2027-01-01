@@ -186,8 +186,9 @@ removed).
   inspector's Setup... button; `resources/ui/articulation-maps.rml`, pp. 1264-1283). The project's maps on the left: Add
   Map, Duplicate Map, Remove Map, Import Map and Export Map (the OS's file dialogs through
   `gnubase.ui.importArticulationMap` and `gnubase.ui.exportArticulationMap`; Export Map offers the map's name as the
-  file name, with the characters file names can't have replaced, `engine::safeFileName`), and Assign to Track for the
-  selected MIDI or instrument track. Add Map asks for the new map's name in its dialog (p. 1267,
+  file name, with the characters file names can't have replaced, `engine::safeFileName`, and saves a file for each map
+  the list selects, one file dialog after the other), and Assign to Track for the selected MIDI or instrument track.
+  Add Map asks for the new map's name in its dialog (p. 1267,
   `resources/ui/articulation-add-map.rml`), which adds it on OK and says what is missing when the name is empty; with a
   track, Import Key Switches beside Add Map, checked, makes it import the track's key switches too (p. 1285). On the
   right the selected map: its name, Remote Trigger (Key Switch or Program Change) and latch; its groups; its
@@ -213,7 +214,11 @@ removed).
   leave the selected map out, the first map listed is selected, or none with none listed. A Ctrl-click (Cmd) adds a map
   to the list's selection and a Shift-click selects the maps between them: the Remote Trigger Mode and the Latch Mode
   then change all the selected maps at once (`articulationMap.setTriggerMode`, one undo step), while the rest of the
-  setup shows the map clicked last (p. 1268). The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
+  setup shows the map clicked, which of a Shift-click's maps is the one farthest from the map shown before (p. 1268).
+  Remove Map removes the maps the list selects, in one undo step (one `articulationMap.remove`, or a
+  `history.transaction` of them for several). The list's selection is kept by the maps' ids, as the map shown is, so
+  that a map another client or an undo removes or adds leaves the same maps selected, where a place in the list means
+  another map. The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
   Move Up, Move Down and Remove Sound Slot beside their list, where the manual lists them (pp. 1269-1270, #3381), and
   the Sound Slot Actions button of the menu beside those. The menu (p. 1272, #1113) has all of them and the actions that
   the manual leaves to it, and acts on the slot picked with its radio button: Add and Add (Add-on) (marked Add-on in its
@@ -368,7 +373,12 @@ Windows need the Windows MIDI Services backend switched on ([windows-midi-servic
   back, and a plain click then changing one; Show Keyboard Preview showing the keys the slots trigger from the octave of
   the lowest to that of the highest, the used ones marked and naming their slots, following a typed trigger, the keys
   highlighted while a trigger field takes one and not after a click elsewhere, hidden again with the action off and for
-  a map whose slots program changes trigger. The ones after it (#1580): groups collapsed and expanded with the lane's
+  a map whose slots program changes trigger. Two more (#3381, pp. 1267-1268, 1270): a Shift-click on the fourth of four
+  maps showing that map; B removed through the engine API while A and C are selected and A shown, which keeps A and C
+  selected and A shown, the Latch Mode then changing A and C and not D; the Remote Trigger Mode of the selected maps
+  hiding the keyboard preview of the map shown, an undo showing it again; Remove Map of two maps selecting the one left
+  after one undo step, and Export Map asking for a file for each of them, named after the map. The ones after it (#1580):
+  groups collapsed and expanded with the lane's
   buttons, which the other lanes don't have, and their names, an attribute erased in a collapsed row, the sound slots
   lane hidden and shown; directions and attributes' notes selected with the object selection tool and Shift, Delete and
   Backspace removing the selected directions and attributes but not the notes, and Reset from a direction's pop-up menu,

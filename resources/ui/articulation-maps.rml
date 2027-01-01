@@ -3,9 +3,11 @@
      opens it (MIDI > Articulation Map Setup..., the UI command midi.articulationMapSetup, and the inspector's
      Articulation Map section) with the attribute track, the selected MIDI or instrument track, or none. Its Lua shows
      the project's maps from project.get and changes them right away, each change one undo step: Add Map, Duplicate
-     Map and Remove Map run articulationMap.add and articulationMap.remove, Add Map with Import Key Switches checked
-     with the track's key switches (p. 1284, shown only with a track); Import Map and Export Map choose a file
-     (gnubase.ui.importArticulationMap and exportArticulationMap); Assign to Track runs track.set articulationMap. The
+     Map and Remove Map run articulationMap.add and articulationMap.remove, Remove Map of several of the maps the
+     list selects a history.transaction of them, one undo step; Add Map with Import Key Switches checked with the
+     track's key switches (p. 1284, shown only with a track); Import Map and Export Map choose a file
+     (gnubase.ui.importArticulationMap and exportArticulationMap, the latter one file for each map the list selects,
+     named after it); Assign to Track runs track.set articulationMap. The
      selected map's name, remote trigger mode, latch, groups, articulations and sound slots, and the selected slot's
      output mapping and MIDI modifiers, go to articulationMap.set as they change, text fields with Enter or when they
      lose the focus. A change the engine refuses shows its message and the field as it was, and an import or export
@@ -22,7 +24,10 @@
      beside it: Add, Add (Add-on), Duplicate, As Default, Rename, Remote Trigger, Reset Color, Move Up, Move Down, Cut,
      Copy, Paste and Delete, the ones that were rows of the setup only in the menu. The maps list has a search
      field and Show only Maps used in this Project, and marks those with P, following the tracks' events; where they
-     leave the selected map out, the first one listed is selected. The articulation combinations below the slots check
+     leave the selected map out, the first one listed is selected. Its selection is kept by the maps' ids, as the map
+     shown is, so that a map that goes or comes elsewhere leaves the same maps selected; a Ctrl- or Shift-click shows
+     the map farthest from the one shown before, which is the map clicked (pp. 1267-1268). The articulation
+     combinations below the slots check
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
      ones, Apply to Slot gives them to the picked slot, and the search shows only the articulations with one of its
      terms (separated by OR or |). -->
@@ -500,9 +505,16 @@
 		-- While it runs a command, the events of its changes come in: it shows them itself after the command.
 		local busy = false
 
-		-- Reads the maps; the selected one stays selected. Returns the project.
+		-- Reads the maps; the selected one stays selected, and so do the maps the list selects, by their ids: a place in
+		-- the list means another map once one goes or comes (#3381). Returns the project.
 		local function reload()
 			local id = (maps[selected] or {}).id
+			local choosing = {}
+			for _, index in ipairs(chosen) do
+				if (maps[index] or {}).id ~= nil then
+					choosing[#choosing + 1] = maps[index].id
+				end
+			end
 			busy = true
 			local ok, project = pcall(gnubase.project.get)
 			busy = false
@@ -514,11 +526,18 @@
 					used[each.articulationMap] = true
 				end
 			end
+			local kept = {}
 			for index, map in ipairs(maps) do
 				if map.id == id then
 					selected = index
 				end
+				for _, each in ipairs(choosing) do
+					if map.id == each then
+						kept[#kept + 1] = index
+					end
+				end
 			end
+			chosen = kept
 			selected = math.max(1, math.min(selected, #maps))
 			return project
 		end
@@ -743,15 +762,19 @@
 				return -- the list telling what it shows
 			end
 			local previous = chosen
+			local shownBefore = selected -- the map shown before: a Shift-click selects the maps between them
 			chosen = values
-			local added = nil -- the map that came to the selection: the one clicked
+			-- The map that came to the selection: the one farthest from the map shown before, which a Ctrl-click's is
+			-- and which of a Shift-click's range is the map clicked (#3381).
+			local added, farthest = nil, -1
 			for _, index in ipairs(values) do
 				local known = false
 				for _, each in ipairs(previous) do
 					known = known or each == index
 				end
-				if not known then
-					added = added or index
+				if not known and math.abs(index - shownBefore) > farthest then
+					farthest = math.abs(index - shownBefore)
+					added = index
 				end
 			end
 			if added ~= nil and added ~= selected then
@@ -931,6 +954,9 @@
 			if kind == "map" and (key == "remoteTrigger" or key == "latch") and #chosen > 1 then
 				if not setTriggerMode(document, key, value) then
 					element:SetAttribute("value", shown(current(), kind, index, key))
+				else
+					-- The keyboard preview shows the shown map's trigger keys, which the mode changes too (p. 1270).
+					dialog.showKeyboard(document)
 				end
 				return
 			end
@@ -997,17 +1023,47 @@
 			dialog.show(document)
 		end
 
+		-- Remove Map (p. 1267) removes the maps the list selects, in one undo step: one command for one map, and a
+		-- transaction of them for several, which the undo takes back at once.
 		function dialog.remove(document)
-			edit(document, function(map) run(document, function() gnubase.articulationMap.remove{map = map.id} end) end)
+			local ids = {}
+			for _, index in ipairs(chosen) do
+				if maps[index] ~= nil then
+					ids[#ids + 1] = maps[index].id
+				end
+			end
+			if #ids == 1 then
+				run(document, function() gnubase.articulationMap.remove{map = ids[1]} end)
+			elseif #ids > 1 then
+				local commands = {}
+				for _, id in ipairs(ids) do
+					commands[#commands + 1] = {command = "articulationMap.remove", parameters = {map = id}}
+				end
+				run(document, function()
+					gnubase.history.transaction{description = gnubase.ui.translate{
+						id = "undo.dialog.removeArticulationMaps"}, commands = commands}
+				end)
+			end
+			dialog.show(document)
 		end
 
 		function dialog.import(document)
 			gnubase.ui.importArticulationMap{}
 		end
 
+		-- Export Map (p. 1267) saves a file for each map the list selects, its name offered as the file name, as the
+		-- one map's export does.
 		function dialog.export(document)
-			if current() ~= nil then
-				gnubase.ui.exportArticulationMap{map = current().id, name = current().name}
+			local saving = {}
+			for _, index in ipairs(chosen) do
+				if maps[index] ~= nil then
+					saving[#saving + 1] = {map = maps[index].id, name = maps[index].name}
+				end
+			end
+			if #saving == 1 then
+				gnubase.ui.exportArticulationMap{map = saving[1].map, name = saving[1].name}
+			elseif #saving > 1 then
+				gnubase.ui.exportArticulationMap{maps = saving}
 			end
 		end
 

@@ -74,6 +74,15 @@ namespace
 			app.shell().step(std::chrono::milliseconds(0));
 		}
 
+		// Clicks an element with Shift held, which the maps list takes as selecting the maps to it (#3381).
+		void shiftClick(const std::string& selector)
+		{
+			INFO(selector);
+			REQUIRE(app.waitUntil([&] { return shown(selector); }));
+			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
 		// Types into a text field and presses Enter.
 		void write(const std::string& selector, const std::string& value)
 		{
@@ -1460,6 +1469,126 @@ TEST_CASE("the articulation map setup changes the remote trigger mode and latch 
 	f.click(triggerMode);
 	REQUIRE(f.app.waitUntil([&mode] { return mode(1) == "programChange"; }));
 	CHECK(mode(0) == "keySwitch");
+}
+
+TEST_CASE("the articulation map setup keeps the maps its list selects when the list changes", "[ui]")
+{
+	// #3381, pp. 1267-1268: the list's selection is kept by the maps' ids, as the map shown is, so that a map that
+	// goes or comes elsewhere leaves the same maps selected; a Shift-click shows the map clicked.
+	Fixture f;
+	for (const char* name : {"A", "B", "C", "D"})
+		f.app.call("articulationMap.add", {{"name", name}, {"slots", {{{"name", name}, {"trigger", 36}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	// The map the setup shows, and the maps its list selects, by name.
+	const auto shownMap = [&f]
+	{
+		const Json field = f.elements("#articulation-map-settings input[kind=map][key=name]");
+		return field.empty() ? std::string() : field.at(0).at("attributes").value("value", std::string());
+	};
+	const auto selected = [&f]
+	{
+		std::vector<std::string> names;
+		for (const Json& item : f.elements("#articulation-maps listitem.selected .map-name"))
+			names.push_back(item.value("text", std::string()));
+		return names;
+	};
+	const auto latch = [&f](const std::string& name)
+	{
+		for (const Json& map : f.maps())
+			if (map.at("name") == name)
+				return map.at("latch").get<bool>();
+		return false;
+	};
+	REQUIRE(f.listed() == std::vector<std::string>{"A", "B", "C", "D"});
+
+	// With A shown, a Shift-click on D selects the maps from A to D and shows D, the map clicked.
+	f.click("#articulation-maps listitem[value=\"1\"] .map-name");
+	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "A"; }));
+	f.shiftClick("#articulation-maps listitem[value=\"4\"] .map-name");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-maps listitem.selected").size() == 4; }));
+	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "D"; }));
+
+	// A and C selected and A shown, of the four (p. 1268).
+	f.click("#articulation-maps listitem[value=\"3\"] .map-name");
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"C"}; }));
+	f.ctrlClick("#articulation-maps listitem[value=\"1\"] .map-name");
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"A", "C"}; }));
+	REQUIRE(f.app.waitUntil([&shownMap] { return shownMap() == "A"; }));
+
+	// B goes: its place means another map now, and the same two stay selected and shown.
+	uint64_t second = 0;
+	for (const Json& map : f.maps())
+		if (map.at("name") == "B")
+			second = map.at("id").get<uint64_t>();
+	REQUIRE(second != 0);
+	f.app.call("articulationMap.remove", {{"map", second}});
+	REQUIRE(f.app.waitUntil([&f] { return f.listed() == std::vector<std::string>{"A", "C", "D"}; }));
+	REQUIRE(f.app.waitUntil([&selected] { return selected() == std::vector<std::string>{"A", "C"}; }));
+	CHECK(shownMap() == "A");
+
+	// So the Remote Trigger Mode of the shown map hides the keyboard preview, as the maps trigger by program changes
+	// now, and an undo shows it again.
+	f.action("menuitem#articulation-slot-keyboard");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-keyboard-row"); }));
+	const std::string triggerMode = "#articulation-map-settings select[key=remoteTrigger]";
+	f.click(triggerMode);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(triggerMode);
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-keyboard-row"); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-keyboard-row"); }));
+
+	// A click on the Latch Mode changes the two maps selected, A and C, and not D.
+	const std::string latchMode = "#articulation-map-settings select[key=latch]";
+	f.click("#articulation-maps-search");
+	f.click(latchMode);
+	f.app.ui().key(std::nullopt, "Down");
+	f.click(latchMode);
+	REQUIRE(f.app.waitUntil([&latch] { return !latch("A") && !latch("C"); }));
+	CHECK(latch("D"));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&latch] { return latch("A") && latch("C"); }));
+}
+
+TEST_CASE("the articulation map setup removes and exports the maps its list selects", "[ui]")
+{
+	// #3381, p. 1267: Remove Map removes the maps the list selects, in one undo step, and Export Map saves a file for
+	// each of them, as the one map's export does.
+	Fixture f;
+	for (const char* name : {"A", "B", "C"})
+		f.app.call("articulationMap.add", {{"name", name}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click("#articulation-maps listitem[value=\"1\"] .map-name");
+	f.ctrlClick("#articulation-maps listitem[value=\"3\"] .map-name");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#articulation-maps listitem.selected").size() == 2; }));
+
+	// Export Map: a file for each map, its name offered as the file name, one file dialog after the other.
+	const test::TempDir dir;
+	f.click("#articulation-map-export");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			return f.app.shell().fileDialogs().size() == 1 &&
+				f.app.shell().fileDialogs().begin()->second.location.u8string() == "A.articulationmap";
+		}));
+	f.answer(dir.path() / "A");
+	f.answer(dir.path() / "C");
+	REQUIRE(f.app.waitUntil(
+		[&dir]
+		{
+			return std::filesystem::exists(dir.path() / "A.articulationmap") &&
+				std::filesystem::exists(dir.path() / "C.articulationmap");
+		}));
+
+	// Remove Map removes both, which one undo step brings back.
+	f.click("#articulation-map-remove");
+	REQUIRE(f.app.waitUntil([&f] { return f.listed() == std::vector<std::string>{"B"}; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&f] { return f.listed() == std::vector<std::string>{"A", "B", "C"}; }));
 }
 
 TEST_CASE("the articulation map setup's keyboard preview shows the slots' remote triggers", "[ui]")

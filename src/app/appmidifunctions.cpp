@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -376,25 +377,53 @@ namespace gnubase::app
 					});
 				return Json::object();
 			});
+		// Export Map of the articulation map setup (#3381, p. 1267): the OS's save dialog for each map that the setup's
+		// list selects, maps {map, name}, each offering its name as the file name, or that of the one map when the list
+		// selects only it, one dialog after the other. A dialog the user cancels ends the export.
 		m_lua.addFunction("ui.exportArticulationMap",
 			[this](const Json& parameters)
 			{
-				const uint64_t map = parameters.value("map", uint64_t{0});
-				ui::FileDialog dialog;
-				dialog.kind = ui::FileDialogKind::Save;
-				dialog.title = m_strings.text("fileDialog.exportArticulationMap");
-				dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap")};
-				dialog.location = std::filesystem::u8path(
-					engine::safeFileName(parameters.value("name", std::string("Map"))) + ".articulationmap");
-				dialog.parent = callingWindow().id();
-				chooseProjectFile(dialog,
-					[this, map](std::filesystem::path file)
-					{
-						if (file.extension() != ".articulationmap")
-							file += ".articulationmap";
-						m_binding.send("articulationMap.export", {{"map", map}, {"path", file.u8string()}},
-							[this](const engine::Result& exported) { showArticulationMapError(exported); });
-					});
+				// The maps to save; the dialog of the next one, which the callback of the one before keeps alive.
+				struct Exporting
+				{
+					std::vector<std::pair<uint64_t, std::string>> maps;
+					size_t index = 0;
+					std::function<void()> show;
+				};
+				auto exporting = std::make_shared<Exporting>();
+				if (const auto found = parameters.find("maps"); found != parameters.end() && found->is_array())
+					for (const Json& each : *found)
+						exporting->maps.emplace_back(
+							each.value("map", uint64_t{0}), each.value("name", std::string("Map")));
+				else
+					exporting->maps.emplace_back(
+						parameters.value("map", uint64_t{0}), parameters.value("name", std::string("Map")));
+				const ui::WindowId parent = callingWindow().id();
+				exporting->show = [this, parent, weak = std::weak_ptr<Exporting>(exporting)]()
+				{
+					const std::shared_ptr<Exporting> state = weak.lock();
+					if (state == nullptr || state->index >= state->maps.size())
+						return;
+					ui::FileDialog dialog;
+					dialog.kind = ui::FileDialogKind::Save;
+					dialog.title = m_strings.text("fileDialog.exportArticulationMap");
+					dialog.filters = {fileFilter("fileDialog.articulationMaps", "articulationmap")};
+					dialog.location = std::filesystem::u8path(
+						engine::safeFileName(state->maps[state->index].second) + ".articulationmap");
+					dialog.parent = parent;
+					chooseProjectFile(dialog,
+						[this, state](std::filesystem::path file)
+						{
+							if (file.extension() != ".articulationmap")
+								file += ".articulationmap";
+							m_binding.send("articulationMap.export",
+								{{"map", state->maps[state->index].first}, {"path", file.u8string()}},
+								[this](const engine::Result& exported) { showArticulationMapError(exported); });
+							++state->index;
+							state->show();
+						});
+				};
+				exporting->show();
 				return Json::object();
 			});
 		// The MIDI SysEx Editor's Import and Export (p. 1258, docs/features/list-editor.md): the OS's file dialog for
