@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The frames on macOS (docs/features/plugin-editor-windows.md): panels that float in front of GNUbase's windows while
 // GNUbase is the active application, and that take keys without making the host process the active one. A key that the
-// editor's views don't use travels up the responder chain to the panel, which gives it to GNUbase.
+// editor's views don't use travels up the responder chain to the panel, which gives it to GNUbase. A docked one has no
+// title bar and lies right above the window of GNUbase's that shows the area.
 #include "pluginhost/editorframes.h"
 
 #include "platform/minimizednotice.h"
@@ -29,14 +30,20 @@ namespace
 }
 
 @interface GNUbaseEditorPanel : NSPanel
-@property(nonatomic) BOOL offscreen; // no monitor shows it, and AppKit doesn't move it onto one
+@property(nonatomic) BOOL placed; // it stays where it is put, also where no monitor shows it: AppKit doesn't move it
 @property(nonatomic, copy) void (^onKey)(NSEvent* event); // a key that no view uses
 @end
 
 @implementation GNUbaseEditorPanel
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen*)screen
 {
-	return self.offscreen ? frame : [super constrainFrameRect:frame toScreen:screen];
+	return self.placed ? frame : [super constrainFrameRect:frame toScreen:screen];
+}
+
+// AppKit gives a window without a title bar no keys otherwise.
+- (BOOL)canBecomeKeyWindow
+{
+	return YES;
 }
 
 - (void)keyDown:(NSEvent*)event
@@ -57,6 +64,18 @@ namespace
 		NSPointInRect(event.locationInWindow, self.contentView.frame))
 		[self makeKeyWindow];
 	[super sendEvent:event];
+}
+@end
+
+// The parent of the editor's view, with its origin at the top: a docked frame can be lower than an editor of a fixed
+// size, whose top shows then.
+@interface GNUbaseEditorContent : NSView
+@end
+
+@implementation GNUbaseEditorContent
+- (BOOL)isFlipped
+{
+	return YES;
 }
 @end
 
@@ -88,10 +107,23 @@ namespace
 			[other.URLByDeletingLastPathComponent isEqual:own.URLByDeletingLastPathComponent];
 	}
 
-	// Whether the frames that are shown are on the screen now.
-	bool framesShow()
+	// The window of GNUbase's that is in front at the area of the desktop, whose origin is the primary monitor's upper
+	// left corner; 0 if none shows there.
+	NSInteger engineWindowAt(CGRect area)
 	{
-		return !g_minimized && (!g_visible || gnubaseActive());
+		NSArray* const windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+			kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+		for (NSDictionary* const window in windows) // from the front to the back
+		{
+			CGRect bounds{};
+			if ([window[(__bridge NSString*)kCGWindowOwnerPID] intValue] == g_engine &&
+				[window[(__bridge NSString*)kCGWindowLayer] integerValue] == NSNormalWindowLevel &&
+				CGRectMakeWithDictionaryRepresentation(
+					(__bridge CFDictionaryRef)window[(__bridge NSString*)kCGWindowBounds], &bounds) &&
+				CGRectIntersectsRect(bounds, area))
+				return [window[(__bridge NSString*)kCGWindowNumber] integerValue];
+		}
+		return 0;
 	}
 
 	class MacFrame final : public EditorFrame
@@ -107,7 +139,8 @@ namespace
 			m_panel.releasedWhenClosed = NO;
 			m_panel.hidesOnDeactivate = NO; // the host process is never the active application
 			m_panel.floatingPanel = YES;
-			m_panel.offscreen = !g_visible;
+			m_panel.placed = !g_visible;
+			m_panel.contentView = [[GNUbaseEditorContent alloc] initWithFrame:m_panel.contentView.frame];
 			if (NSString* const text = [NSString stringWithUTF8String:title.c_str()]; text != nil)
 				m_panel.title = text;
 			m_delegate.frame = this;
@@ -167,7 +200,7 @@ namespace
 		void show() override
 		{
 			m_shown = true;
-			order(framesShow());
+			order(!g_visible || gnubaseActive());
 		}
 
 		void hide() override
@@ -218,15 +251,57 @@ namespace
 			return true;
 		}
 
-		// Shows it while framesShow(), without taking the keyboard focus from GNUbase, and hides it otherwise.
-		void order(bool shows)
+		bool dock(const gnubase::plugin::EditorArea* area, uint32_t& width, uint32_t& height) override
+		{
+			const bool before = std::exchange(m_setting, true);
+			if (m_docked != (area != nullptr))
+			{
+				m_docked = area != nullptr;
+				m_panel.placed = m_docked || !g_visible;
+				NSResponder* const focused = m_panel.firstResponder; // which AppKit forgets with the title bar
+				m_panel.styleMask = m_docked ? g_dockedStyle : g_style;
+				[m_panel makeFirstResponder:focused];
+				m_panel.hasShadow = !m_docked;
+			}
+			if (area != nullptr)
+			{
+				m_area = CGRectMake(area->x, area->y, area->width, area->height);
+				// AppKit's origin is the primary monitor's lower left corner.
+				const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+				[m_panel setFrame:g_visible ? NSMakeRect(NSMinX(m_area), top - NSMaxY(m_area), NSWidth(m_area),
+												  NSHeight(m_area))
+											: NSMakeRect(g_nowhere, g_nowhere, NSWidth(m_area), NSHeight(m_area))
+						  display:YES];
+			}
+			m_setting = before;
+			order(!g_visible || gnubaseActive());
+			const NSSize content = m_panel.contentView.frame.size;
+			width = static_cast<uint32_t>(content.width);
+			height = static_cast<uint32_t>(content.height);
+			return true;
+		}
+
+		// Shows it while GNUbase is active, without taking the keyboard focus from it, and hides it otherwise. A docked
+		// one is part of GNUbase's window: it is behind the other frames, and stays right above that window while
+		// another application is active. While GNUbase is minimized, none shows.
+		void order(bool active)
 		{
 			if (!m_shown)
 				return;
-			if (shows)
+			if (active && !g_minimized)
+			{
+				m_panel.level = m_docked ? NSNormalWindowLevel + 1 : NSFloatingWindowLevel;
 				[m_panel orderFrontRegardless];
-			else
+				return;
+			}
+			const NSInteger under = m_docked && !g_minimized ? engineWindowAt(m_area) : 0;
+			if (under == 0)
+			{
 				[m_panel orderOut:nil];
+				return;
+			}
+			m_panel.level = NSNormalWindowLevel;
+			[m_panel orderWindow:NSWindowAbove relativeTo:under];
 		}
 
 		void closedByUser() { m_listener.frameClosed(); }
@@ -300,20 +375,24 @@ namespace
 
 		static constexpr NSWindowStyleMask g_style =
 			NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskNonactivatingPanel;
+		static constexpr NSWindowStyleMask g_dockedStyle =
+			NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel;
 
 		EditorFrameListener& m_listener;
 		GNUbaseEditorPanelDelegate* m_delegate;
 		GNUbaseEditorPanel* m_panel;
 		std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
+		CGRect m_area{}; // the area of the desktop it was docked over last
+		bool m_docked = false;
 		bool m_shown = false;
 		bool m_setting = false; // the size changes by a call, not by the user
 	};
 
 	void orderFrames()
 	{
-		const bool show = framesShow();
+		const bool active = !g_visible || gnubaseActive();
 		for (MacFrame* const frame : g_frames)
-			frame->order(show);
+			frame->order(active);
 	}
 
 	bool minimizedState(int token)

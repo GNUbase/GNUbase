@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/windowed.h"
 
+#include "app/appsafemode.h"
 #include "app/appui.h"
 #include "app/headless.h"
 #include "app/resources.h"
@@ -15,6 +16,7 @@
 #include "ui/livereload.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 
 #include <chrono>
 #include <exception>
@@ -37,24 +39,39 @@ namespace gnubase::app
 #endif
 
 		// The safe start mode's dialog (#163, reference manual pp. 1584-1586), as the OS's message boxes, since it
-		// comes before the engine and the UI: the plugins, then the preferences.
-		void askSafeMode(Options& options)
+		// comes before the engine and the UI: the plugins, then the preferences. Its text comes from the string table
+		// where the resources were found (docs/features/localization.md).
+		void askSafeMode(Options& options, const SafeModeTexts& texts)
 		{
 			logging::info("Safe start mode");
-			const std::string title = "Kuhbeat Safe Start Mode";
-			if (ui::SdlWindowSystem::ask(title,
-					"Deactivate all third-party plug-ins for this run? Only Kuhbeat's own processors are available "
-					"then.",
-					{"Keep Plug-ins", "Deactivate Plug-ins"}) == 1)
+			if (ui::SdlWindowSystem::ask(
+					texts.title, texts.plugins, {texts.pluginButtons.begin(), texts.pluginButtons.end()}) == 1)
 				options.noThirdPartyPlugins = true;
-			const int preferences = ui::SdlWindowSystem::ask(title,
-				"Preferences: use the current preferences, disable them for this run and start with the factory "
-				"settings, or delete them and start with the factory settings. Deleting can't be undone.",
-				{"Use Current", "Disable", "Delete"});
+			const int preferences = ui::SdlWindowSystem::ask(
+				texts.title, texts.preferences, {texts.preferenceButtons.begin(), texts.preferenceButtons.end()});
 			if (preferences == 1)
 				options.settingsMode = SafeSettings::Disable;
 			else if (preferences == 2)
 				options.settingsMode = SafeSettings::Delete;
+		}
+
+		// The safe mode questions' text: the table's, where the resources were found. The mode comes before the
+		// language preference is read, so it asks in English and the table is there for the translations of the
+		// texts it holds; without resources the English ones stay.
+		SafeModeTexts safeModeMessageTexts()
+		{
+			const std::optional<std::filesystem::path> resources = findResources();
+			if (!resources)
+				return {};
+			try
+			{
+				return safeModeTexts(ui::StringTable(*resources / "strings" / "en.json"));
+			}
+			catch (const std::runtime_error& error)
+			{
+				logging::warning("The safe mode questions stay English: {}", error.what());
+				return {};
+			}
 		}
 
 		// The UI couldn't be shown: says why, for the exit code g_exitSetup.
@@ -70,7 +87,7 @@ namespace gnubase::app
 	{
 		Options start = options;
 		if (options.safeMode || safeModeKeysHeld())
-			askSafeMode(start);
+			askSafeMode(start, safeModeMessageTexts());
 		engine::Engine engine(audio::makeBackends(), safeSettingsDirectory(start), midi::makeBackends(),
 			factorySettings(start), start.noThirdPartyPlugins);
 		engine.pluginHosts().setVisibleEditors(true); // before a project loads plugins

@@ -288,9 +288,20 @@ namespace gnubase::engine
 
 	ChannelFormat pannerOutput(Panner panner, ChannelFormat destination)
 	{
-		if (panner == Panner::Surround || panner == Panner::Decoder)
+		if (panner == Panner::Surround || panner == Panner::Decoder || panner == Panner::Converter)
 			return destination;
 		return panner == Panner::Mono ? ChannelFormat::Stereo : ChannelFormat::None;
+	}
+
+	bool formatConverterNeeded(ChannelFormat from, ChannelFormat to) noexcept
+	{
+		if (from == ChannelFormat::None || to == ChannelFormat::None || from == to)
+			return false;
+		if (ambisonicsOrder(from) > 0 || ambisonicsOrder(to) > 0)
+			return false;
+		if (from == ChannelFormat::Mono || from == ChannelFormat::Stereo)
+			return false;
+		return channelCount(from) > channelCount(to);
 	}
 
 	Panner pannerFor(ChannelFormat channel, ChannelFormat destination)
@@ -302,6 +313,8 @@ namespace gnubase::engine
 			return Panner::Stereo;
 		if ((channel == ChannelFormat::Mono || channel == ChannelFormat::Stereo) && channelCount(destination) > 2)
 			return Panner::Surround;
+		if (formatConverterNeeded(channel, destination))
+			return Panner::Converter;
 		if (ambisonicsOrder(channel) > 0 && destination != ChannelFormat::None && ambisonicsOrder(destination) == 0)
 			return Panner::Decoder;
 		return Panner::None;
@@ -310,6 +323,7 @@ namespace gnubase::engine
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination)
 	{
 		const Panner panner = pannerFor(channel, destination);
-		return panner == Panner::Decoder ? Panner::None : panner;
+		return panner == Panner::Decoder || panner == Panner::Converter ? Panner::None : panner;
 	}
+
 }

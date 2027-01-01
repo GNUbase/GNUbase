@@ -301,6 +301,7 @@ add_library(gnubase-engine STATIC
 	audio/automation.cpp audio/automation.h
 	audio/controlroom.cpp audio/controlroom.h
 	audio/cuedchase.cpp audio/cuedchase.h
+	audio/downmix.cpp audio/downmix.h
 	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
@@ -369,6 +370,7 @@ add_library(gnubase-engine STATIC
 	document/extensions.cpp document/extensions.h
 	document/fadeedits.cpp
 	document/folderparts.cpp document/folderparts.h
+	document/formatconverter.cpp document/formatconverter.h
 	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
@@ -486,6 +488,7 @@ add_library(gnubase-engine STATIC
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
 	midi/remotecontroleditor.cpp midi/remotecontroleditor.h
+	midi/ruleposition.cpp midi/ruleposition.h
 	midi/trackchannel.h
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
@@ -511,6 +514,7 @@ add_library(gnubase-engine STATIC
 	processors/gainpan.cpp processors/gainpan.h
 	processors/generators.cpp processors/generators.h
 	processors/midieffects.cpp processors/midieffects.h
+	processors/modulation.cpp processors/modulation.h
 	processors/sampler.cpp processors/sampler.h
 	processors/testsynth.cpp processors/testsynth.h
 	rulepresets.h

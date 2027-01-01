@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #ifdef __APPLE__
 #include "ui/macmenubar.h"
+#include "ui/macwindows.h"
 #endif
 #include "ui/widgets.h"
 
@@ -1045,6 +1046,11 @@ namespace gnubase::ui
 			},
 			reinterpret_cast<LPARAM>(&search));
 		return search.covered;
+#elif defined(__APPLE__)
+		return minimized ||
+			macWindowCovered(
+				SDL_GetPointerProperty(SDL_GetWindowProperties(sdl), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr),
+				area);
 #else
 		return minimized;
 #endif

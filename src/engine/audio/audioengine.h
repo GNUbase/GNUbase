@@ -270,6 +270,8 @@ namespace gnubase::engine
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
+		// The same: whether the transport plays, counts in to a recording or records (Transport::rolling).
+		bool transportRunning() const { return m_transport.rolling(); }
 
 		// Command thread: opens the device again at a new project sample rate if it supports it, and compiles a new
 		// graph if the project or the automatic monitoring mode changed since the last one.

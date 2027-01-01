@@ -6,6 +6,7 @@
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -1538,7 +1539,7 @@ namespace gnubase::ui
 	// A press and its drag are one undo step.
 	void PannerPanel::sendPanner(Json parameters, int gesture)
 	{
-		m_binding.sendStep(gesture, stepKey(), "Pan in Surround",
+		m_binding.sendStep(gesture, stepKey(), m_strings.text("undo.panInSurround"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 			{

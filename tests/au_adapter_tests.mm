@@ -320,11 +320,11 @@ namespace
 		return sizes;
 	}
 
-	// Hears the keys of a frame.
+	// What a frame of this process reports.
 	struct Listener final : plugin::remote::EditorFrameListener
 	{
 		void frameAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) override {}
-		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override {}
+		void frameResized(uint32_t /*width*/, uint32_t /*height*/) override { ++resizes; }
 		void frameClosed() override {}
 		void frameScaled(double /*scale*/) override {}
 		void frameKey(const plugin::KeyEvent& key) override { keys.push_back(key); }
@@ -339,6 +339,7 @@ namespace
 			return list;
 		}
 		std::vector<plugin::KeyEvent> keys;
+		int resizes = 0;
 	};
 	using Keys = std::vector<std::array<uint32_t, 4>>;
 
@@ -362,6 +363,33 @@ namespace
 	NSView* contentOf(const plugin::remote::EditorFrame& frame)
 	{
 		return (__bridge NSView*)reinterpret_cast<void*>(static_cast<uintptr_t>(frame.window().handle));
+	}
+
+	struct ShownWindow
+	{
+		uint32_t process = 0;
+		NSInteger number = 0;
+		NSInteger level = 0;
+		CGRect bounds{};
+	};
+
+	// The windows that show, also those on no monitor, from the front to the back.
+	std::vector<ShownWindow> shownWindows()
+	{
+		std::vector<ShownWindow> shown;
+		NSArray* const windows =
+			CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+		for (NSDictionary* window in windows)
+		{
+			ShownWindow each;
+			each.process = [window[(__bridge NSString*)kCGWindowOwnerPID] unsignedIntValue];
+			each.number = [window[(__bridge NSString*)kCGWindowNumber] integerValue];
+			each.level = [window[(__bridge NSString*)kCGWindowLayer] integerValue];
+			CGRectMakeWithDictionaryRepresentation(
+				(__bridge CFDictionaryRef)window[(__bridge NSString*)kCGWindowBounds], &each.bounds);
+			shown.push_back(each);
+		}
+		return shown;
 	}
 }
 
@@ -1152,12 +1180,22 @@ TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]"
 			const std::unique_ptr<plugin::remote::EditorFrame> shown = make();
 			const std::unique_ptr<plugin::remote::EditorFrame> hidden = make();
 			const std::unique_ptr<plugin::remote::EditorFrame> late = make();
+			const std::unique_ptr<plugin::remote::EditorFrame> docked = make();
+			const plugin::EditorArea area{100, 200, 640, 120};
+			uint32_t width = 0;
+			uint32_t height = 0;
+			REQUIRE(docked->dock(&area, width, height));
 			shown->show();
 			hidden->show();
+			docked->show();
+			CHECK(contentOf(*docked).window.visible);
 			CHECK(contentOf(*shown).window.visible);
 			notice.set(true);
 			CHECK(shows(frames, *shown, false));
 			CHECK(shows(frames, *hidden, false));
+			CHECK(shows(frames, *docked, false));
+			REQUIRE(docked->dock(&area, width, height)); // its area moves meanwhile
+			CHECK(!contentOf(*docked).window.visible);
 			// What is shown and hidden meanwhile comes back that way.
 			late->show();
 			CHECK(!contentOf(*late).window.visible);
@@ -1165,6 +1203,7 @@ TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]"
 			notice.set(false);
 			CHECK(shows(frames, *shown, true));
 			CHECK(shows(frames, *late, true));
+			CHECK(shows(frames, *docked, true));
 			CHECK(!contentOf(*hidden).window.visible);
 			notice.set(true);
 			CHECK(shows(frames, *shown, false));
@@ -1177,6 +1216,144 @@ TEST_CASE("an editor hides while GNUbase is minimized on macOS", "[integration]"
 		CHECK(!contentOf(*frame).window.visible);
 		notice.set(false);
 		CHECK(shows(frames, *frame, true));
+	}
+}
+
+TEST_CASE("an editor's frame on macOS covers an area without a title bar, and is a window again", "[integration][au]")
+{
+	@autoreleasepool
+	{
+		pluginhost::EditorFrames frames(false, static_cast<uint32_t>(getpid()), [] {});
+		Listener listener;
+		const std::unique_ptr<plugin::remote::EditorFrame> frame =
+			frames.factory()(plugin::WindowApi::Cocoa, "Docked", listener);
+		REQUIRE(frame);
+		frame->setSize(300, 200);
+		NSView* const content = contentOf(*frame);
+		NSWindow* const window = content.window;
+		GnubaseTestKeyView* const view = [[GnubaseTestKeyView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+		[content addSubview:view];
+		REQUIRE([window makeFirstResponder:view]);
+		frame->show();
+		const NSInteger level = window.level;
+
+		const plugin::EditorArea area{100, 200, 640, 120};
+		uint32_t width = 0;
+		uint32_t height = 0;
+		REQUIRE(frame->dock(&area, width, height));
+		CHECK(width == 640);
+		CHECK(height == 120);
+		CHECK((window.styleMask & (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)) == 0);
+		CHECK(NSEqualSizes(window.frame.size, NSMakeSize(640, 120)));
+		CHECK(window.screen == nil); // tests' frames stay where no monitor shows them
+		CHECK(window.visible);
+		CHECK(window.level < level); // behind the editors in windows of their own
+		// The view keeps its parent, the keys and its place at the top: what doesn't fit is cut off at the bottom.
+		CHECK(window.contentView == content);
+		CHECK(window.canBecomeKeyWindow);
+		CHECK(window.firstResponder == view);
+		CHECK(NSMaxY([view convertRect:view.bounds toView:nil]) == 120.0);
+
+		frame->hide();
+		REQUIRE(frame->dock(&area, width, height));
+		CHECK(!window.visible); // only show() shows it
+		frame->show();
+
+		REQUIRE(frame->dock(nullptr, width, height));
+		frame->setSize(300, 200);
+		CHECK((window.styleMask & NSWindowStyleMaskTitled) != 0);
+		CHECK(NSEqualSizes(content.frame.size, NSMakeSize(300, 200)));
+		CHECK([window.title isEqualToString:@"Docked"]);
+		CHECK(window.firstResponder == view);
+		CHECK(window.level == level);
+		CHECK(listener.resizes == 0); // nothing of it was the user's doing
+	}
+}
+
+TEST_CASE("a docked editor is right above the window of the engine's process it covers on macOS", "[integration][au]")
+{
+	const plugins::PluginScanner::Result scanned =
+		plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(component("gain"), test::g_waitTimeout);
+	INFO(scanned.error);
+	REQUIRE(scanned.ok());
+	@autoreleasepool
+	{
+		// This process's windows stand in for GNUbase's: they show, but left of every monitor.
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+		const auto open = [top](CGRect bounds)
+		{
+			const NSRect content =
+				NSMakeRect(NSMinX(bounds), top - NSMaxY(bounds), NSWidth(bounds), NSHeight(bounds));
+			NSWindow* const window = [[NSWindow alloc] initWithContentRect:content
+																 styleMask:NSWindowStyleMaskBorderless
+																   backing:NSBackingStoreBuffered
+																	 defer:NO];
+			window.releasedWhenClosed = NO;
+			[window orderFrontRegardless];
+			return window;
+		};
+		NSWindow* const under = open(CGRectMake(-20000, 100, 800, 600));
+		NSWindow* const beside = open(CGRectMake(-19000, 100, 800, 600)); // in front of it, but not at the area
+		const auto is = [](NSWindow* window)
+		{ return [number = window.windowNumber](const ShownWindow& each) { return each.number == number; }; };
+		const auto shows = [](const auto& matches)
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			return std::any_of(windows.begin(), windows.end(), matches);
+		};
+		// AppKit tells the system about this process's windows in the run loop.
+		REQUIRE(runUntil([&] { return shows(is(under)) && shows(is(beside)); }));
+
+		plugins::HostManager::Options options;
+		options.executable = GNUBASE_SHIPPED_PLUGINHOST;
+		plugins::HostManager manager(options);
+		manager.setVisibleEditors(true);
+		const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+			manager.create({scanned.found.value().plugins[0].id, component("gain"), "GNUbase"});
+		REQUIRE(remote->init());
+		const uint32_t process = remote->host()->processId();
+		auto& gui = ext<plugin::Gui>(*remote);
+		auto& dock = ext<plugin::GuiDock>(*remote);
+		REQUIRE(gui.guiCreate(plugin::WindowApi::Cocoa, false));
+		plugin::EditorArea area{-19900, 400, 640, 320};
+		REQUIRE(dock.guiDock(&area)); // before it shows, as the engine does it
+		REQUIRE(gui.guiShow());
+
+		const auto covers = [process, &area](const ShownWindow& window)
+		{
+			return window.process == process &&
+				CGRectEqualToRect(window.bounds, CGRectMake(area.x, area.y, area.width, area.height));
+		};
+		bool front = false; // no other application is the active one, as on a machine without a user
+		const auto inOrder = [&]
+		{
+			const std::vector<ShownWindow> windows = shownWindows();
+			const auto editor = std::find_if(windows.begin(), windows.end(), covers);
+			if (editor >= std::find_if(windows.begin(), windows.end(), is(under)))
+				return false;
+			front = editor->level > NSNormalWindowLevel;
+			return front || editor > std::find_if(windows.begin(), windows.end(), is(beside));
+		};
+		CHECK(eventually(inOrder));
+		uint32_t width = 0;
+		uint32_t height = 0;
+		REQUIRE(gui.guiSize(width, height)); // it can be resized
+		CHECK(width == 640);
+		CHECK(height == 320);
+
+		area = {-19950, 350, 600, 300};
+		REQUIRE(dock.guiDock(&area));
+		CHECK(eventually(inOrder));
+
+		// Without the window under it, as when the user hides GNUbase, it doesn't show alone.
+		[under orderOut:nil];
+		REQUIRE(runUntil([&] { return !shows(is(under)); }));
+		REQUIRE(dock.guiDock(&area));
+		CHECK(eventually([&] { return shows(covers) == front; }));
+		gui.guiDestroy();
+		[beside orderOut:nil];
 	}
 }
 
