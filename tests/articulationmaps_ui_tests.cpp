@@ -163,7 +163,7 @@ TEST_CASE("the articulation map setup adds and edits maps, and the inspector ass
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").size() == 1; }));
 	f.write("#articulation-map input[kind=articulation][key=name]", "Pizzicato");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("articulations").at(0).at("name") == "Pizzicato"; }));
-	f.action("menuitem#articulation-slot-add");
+	f.action("menuitem#articulation-slot-add-menu");
 	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").size() == 1; }));
 	f.write("#articulation-map input[kind=slot][key=articulations]", "Pizzicato");
 	f.write("#articulation-map input[kind=slot][key=trigger]", "37");
@@ -483,7 +483,8 @@ TEST_CASE("the sound slot actions rename a slot and reset its color", "[ui]")
 
 	f.click("input[name=articulation-pick-slot][index=\"1\"]");
 	f.action("menuitem#articulation-slot-reset-color");
-	REQUIRE(f.app.waitUntil([&slot] { return slot(0).at("color").empty(); }));
+	// No color of its own is the empty one, which the engine gives a slot that has none.
+	REQUIRE(f.app.waitUntil([&slot] { return slot(0).at("color") == ""; }));
 	CHECK(slot(1).at("color") == "#c04020");
 
 	// Rename shows the picked slot's name; OK renames it, and its row shows the new name.
@@ -513,6 +514,205 @@ TEST_CASE("the sound slot actions rename a slot and reset its color", "[ui]")
 		}));
 	CHECK(f.shown("#articulation-slot-name-dialog"));
 	CHECK(slot(0).at("name") == "Arco Long");
+	f.click("#articulation-slot-name-cancel");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-name-dialog"); }));
+}
+
+TEST_CASE(
+	"the sound slots have their six actions beside their list, and all of them in the Sound Slot Actions menu", "[ui]")
+{
+	// #3381, reference manual pp. 1269-1270: beside the list are Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
+	// Move Up, Move Down and Remove Sound Slot, and the Sound Slot Actions button of the menu, which has them too.
+	Fixture f;
+	f.app.call("articulationMap.add",
+		{{"name", "Strings"},
+			{"slots", {{{"name", "Arco"}, {"trigger", 36}}, {{"name", "Pizzicato"}, {"trigger", 37}}}}});
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	using Names = std::vector<std::string>;
+	const auto names = [&f]
+	{
+		Names found;
+		const Json maps = f.maps();
+		if (!maps.is_array() || maps.empty())
+			return found;
+		for (const Json& slot : maps.at(0).value("slots", Json::array()))
+			found.push_back(slot.is_object() ? slot.value("name", std::string()) : slot.dump());
+		return found;
+	};
+
+	// Add Sound Slot and Add Sound Slot (Add-on), named after the articulations checked, or after their number.
+	f.click("#articulation-slot-add");
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").size() == 3; }));
+	f.click("#articulation-slot-add-on");
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").size() == 4; }));
+	CHECK(f.maps().at(0).at("slots").at(3).at("addOn") == true);
+	f.write("#articulation-slots input[kind=slot][index=\"3\"][key=name]", "Sustain");
+	f.write("#articulation-slots input[kind=slot][index=\"4\"][key=name]", "Harmonic");
+	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Sustain", "Harmonic"}; }));
+
+	// Duplicate leaves the copy's trigger out and picks the copy; Move Up and Move Down move the picked slot.
+	f.click("input[name=articulation-pick-slot][index=\"3\"]");
+	f.click("#articulation-slot-duplicate");
+	REQUIRE(
+		f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Sustain", "Sustain", "Harmonic"}; }));
+	CHECK(f.maps().at(0).at("slots").at(3).at("trigger").is_null());
+	f.click("#articulation-slot-down");
+	REQUIRE(
+		f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Sustain", "Harmonic", "Sustain"}; }));
+	f.click("#articulation-slot-up");
+	REQUIRE(
+		f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Sustain", "Sustain", "Harmonic"}; }));
+
+	// Remove Sound Slot removes the slot picked with its radio button.
+	f.click("input[name=articulation-pick-slot][index=\"4\"]");
+	f.click("#articulation-slot-remove");
+	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Sustain", "Harmonic"}; }));
+
+	// Sound Slot Actions beside them opens the menu, which has the six and the actions that are only there.
+	f.click("#articulation-slot-actions");
+	for (const char* item :
+		{"menuitem#articulation-slot-add-menu", "menuitem#articulation-slot-add-on-menu",
+			"menuitem#articulation-slot-duplicate-menu", "menuitem#articulation-slot-default",
+			"menuitem#articulation-slot-rename", "menuitem#articulation-slot-remote-trigger",
+			"menuitem#articulation-slot-reset-color", "menuitem#articulation-slot-up-menu",
+			"menuitem#articulation-slot-down-menu", "menuitem#articulation-slot-cut", "menuitem#articulation-slot-copy",
+			"menuitem#articulation-slot-paste", "menuitem#articulation-slot-remove-menu"})
+	{
+		INFO(item);
+		CHECK(f.shown(item));
+	}
+	f.click("menuitem#articulation-slot-add-menu");
+	REQUIRE(f.app.waitUntil([&f] { return f.maps().at(0).at("slots").size() == 5; }));
+}
+
+TEST_CASE("a sound slot dialog changes the map it was opened for, and says why when that map is gone", "[ui]")
+{
+	// #3381: the setup selects a map that comes at once, so a dialog opened for one map must not change the map that
+	// another client adds while it is open; a map that is gone by then is a reason in the dialog, not "nil".
+	Fixture f;
+	const uint64_t strings =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Strings"},
+					{"slots", {{{"name", "Arco"}, {"trigger", 36}}, {{"name", "Pizzicato"}, {"trigger", 37}}}}})
+			.at("map")
+			.at("id")
+			.get<uint64_t>();
+	f.app.keys().run("midi.articulationMapSetup", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto map = [&f](uint64_t id)
+	{
+		for (const Json& each : f.maps())
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+	const auto slot = [&map](uint64_t id, size_t index)
+	{
+		const Json found = map(id);
+		return found.is_null() ? Json() : found.at("slots").at(index);
+	};
+	const auto name = [&slot](uint64_t id, size_t index)
+	{
+		const Json found = slot(id, index);
+		return found.is_null() ? std::string() : found.value("name", std::string());
+	};
+	const auto trigger = [&slot](uint64_t id, size_t index)
+	{
+		const Json found = slot(id, index);
+		return found.is_null() || found.at("trigger").is_null() ? -1 : found.at("trigger").get<int>();
+	};
+	const auto shows = [&f](const std::string& wanted)
+	{
+		const Json field = f.elements("#articulation-map-settings input[kind=map][key=name]");
+		return !field.empty() && field.at(0).at("attributes").value("value", std::string()) == wanted;
+	};
+	// A map another client adds, which the setup selects at once.
+	const auto added = [&f, &shows](const std::string& wanted)
+	{
+		const uint64_t id =
+			f.app.call("articulationMap.add", {{"name", wanted}, {"slots", {{{"name", "Horn"}, {"trigger", 40}}}}})
+				.at("map")
+				.at("id")
+				.get<uint64_t>();
+		REQUIRE(f.app.waitUntil([&shows, wanted] { return shows(wanted); }));
+		return id;
+	};
+	// Selects a map in the list, so that the setup shows it again.
+	const auto select = [&f, &shows](const std::string& wanted)
+	{
+		REQUIRE(f.app.waitUntil([&f] { return !f.elements("#articulation-maps listitem").empty(); }));
+		for (const Json& item : f.elements("#articulation-maps listitem"))
+		{
+			const std::string value = item.at("attributes").value("value", std::string());
+			const Json listed = f.elements("#articulation-maps listitem[value=\"" + value + "\"] .map-name");
+			if (listed.empty() || listed.at(0).value("text", std::string()) != wanted)
+				continue;
+			f.click("#articulation-maps listitem[value=\"" + value + "\"]");
+			REQUIRE(f.app.waitUntil([&shows, wanted] { return shows(wanted); }));
+			return;
+		}
+		FAIL("no map " << wanted << " in the list");
+	};
+
+	// Rename opened for Strings; Brass comes meanwhile, which the setup selects: Strings is renamed.
+	f.click("input[name=articulation-pick-slot][index=\"1\"]");
+	f.action("menuitem#articulation-slot-rename");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-name-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t brass = added("Brass");
+	f.type("#articulation-slot-name", "Arco Long");
+	f.click("#articulation-slot-name-ok");
+	REQUIRE(f.app.waitUntil([&name, strings] { return name(strings, 0) == "Arco Long"; }));
+	CHECK(name(brass, 0) == "Horn");
+	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-name-dialog"); }));
+
+	// Transpose All opened for Strings: its triggers move, Brass keeps its own.
+	select("Strings");
+	f.click("input[name=articulation-pick-slot][index=\"1\"]");
+	f.action("menuitem#articulation-triggers-transpose", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-transpose-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t brass2 = added("Brass 2");
+	f.type("#articulation-transpose-by", "12");
+	f.click("#articulation-transpose-ok");
+	REQUIRE(f.app.waitUntil([&trigger, strings] { return trigger(strings, 0) == 48; }));
+	CHECK(trigger(strings, 1) == 49);
+	CHECK(trigger(brass2, 0) == 40);
+
+	// Reassign All opened for Strings: its slots get the keys from 60, Brass keeps its own.
+	select("Strings");
+	f.action("menuitem#articulation-triggers-reassign", "menuitem#articulation-slot-remote-trigger");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-reassign-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t brass3 = added("Brass 3");
+	f.type("#articulation-reassign-start", "60");
+	f.click("#articulation-reassign-ok");
+	REQUIRE(f.app.waitUntil([&trigger, strings] { return trigger(strings, 0) == 60; }));
+	CHECK(trigger(strings, 1) == 61);
+	CHECK(trigger(brass3, 0) == 40);
+
+	// The map gone while its dialog is open: the dialog says why, and stays open.
+	select("Strings");
+	f.click("input[name=articulation-pick-slot][index=\"1\"]");
+	f.action("menuitem#articulation-slot-rename");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-slot-name-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.call("articulationMap.remove", {{"map", strings}});
+	REQUIRE(f.app.waitUntil([&map, strings] { return map(strings).is_null(); }));
+	f.type("#articulation-slot-name", "Arco Again");
+	f.click("#articulation-slot-name-ok");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json message = f.elements("#articulation-slot-name-message");
+			return !message.empty() && !message.at(0).value("text", std::string()).empty();
+		}));
+	CHECK(f.elements("#articulation-slot-name-message").at(0).value("text", std::string()) != "nil");
+	CHECK(f.shown("#articulation-slot-name-dialog"));
 	f.click("#articulation-slot-name-cancel");
 	REQUIRE(f.app.waitUntil([&f] { return !f.shown("#articulation-slot-name-dialog"); }));
 }
@@ -1082,7 +1282,7 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 	// The articulation combinations (pp. 1275-1276): Legato checked makes an add-on slot of it; the search shows
 	// the articulations with one of its terms.
 	f.click("#articulation-combinations input[articulation=Legato]");
-	f.action("menuitem#articulation-slot-add-on");
+	f.action("menuitem#articulation-slot-add-on-menu");
 	REQUIRE(f.app.waitUntil([&slots] { return slots().size() == 3; }));
 	CHECK(slots().at(2).at("name") == "Legato");
 	CHECK(slots().at(2).at("articulations") == Json{"Legato"});
@@ -1103,9 +1303,9 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 
 	// The sound slot actions (p. 1273): Move Up and Down, Copy, Paste and Cut.
 	f.click("input[name=articulation-pick-slot][index=\"2\"]");
-	f.action("menuitem#articulation-slot-up");
+	f.action("menuitem#articulation-slot-up-menu");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Pizzicato", "Arco", "Legato"}; }));
-	f.action("menuitem#articulation-slot-down");
+	f.action("menuitem#articulation-slot-down-menu");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Legato"}; }));
 	f.action("menuitem#articulation-slot-copy");
 	f.action("menuitem#articulation-slot-paste");
@@ -1355,7 +1555,7 @@ TEST_CASE("the articulation map setup's slot actions send what they say, and its
 	CHECK(names() == Names{"Arco", "Pizzicato", "Legato"});
 	CHECK(picked(3));
 	pickSlot(2);
-	f.action("menuitem#articulation-slot-duplicate");
+	f.action("menuitem#articulation-slot-duplicate-menu");
 	REQUIRE(f.app.waitUntil([&names] { return names() == Names{"Arco", "Pizzicato", "Pizzicato", "Legato"}; }));
 	CHECK(triggers() == Triggers{36, 37, -1, 38});
 	CHECK(picked(3));
@@ -2237,34 +2437,82 @@ TEST_CASE("the articulation map setup has no untranslated text in pseudo mode", 
 			return app.appUi().trackList()->selection() == tracks;
 		}));
 	app.keys().run("midi.articulationMapSetup", Json::object(), app.main(), nullptr);
-	const auto shownDocument = [&app]() -> std::pair<ui::WindowId, std::string>
+	// The setup, its menu and its dialogs, by the file each document comes from.
+	const auto shownDocument = [&app](const std::string& file) -> std::pair<ui::WindowId, std::string>
 	{
 		const Json windows = app.ui().windows().at("windows");
 		for (const Json& window : windows)
 			for (const Json& document : window.at("documents"))
 				if (document.at("visible").get<bool>() &&
-					std::filesystem::u8path(document.at("source").get<std::string>()).filename().u8string() ==
-						"articulation-maps.rml")
+					std::filesystem::u8path(document.at("source").get<std::string>()).filename().u8string() == file)
 					return {window.at("id").get<ui::WindowId>(), document.at("title").get<std::string>()};
 		return {0, {}};
 	};
-	REQUIRE(app.waitUntil([&] { return shownDocument().first != 0; }));
+	REQUIRE(app.waitUntil([&] { return shownDocument("articulation-maps.rml").first != 0; }));
 	app.shell().step(std::chrono::milliseconds(0));
-	const std::pair<ui::WindowId, std::string> document = shownDocument();
+	const std::pair<ui::WindowId, std::string> document = shownDocument("articulation-maps.rml");
 	const ui::WindowId window = document.first;
 	CHECK(test::translated(document.second));
-	const auto audit = [&app, window]
+	const auto audit = [&app, window](const std::string& selector)
 	{
-		const Json elements = app.ui().dom(window, "#articulation-maps-dialog", 32).at("elements");
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
 		REQUIRE(elements.size() == 1);
-		INFO(elements.dump());
+		INFO(selector << ": " << elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 	};
-	audit();
+	const auto click = [&app, window](const std::string& selector)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	audit("#articulation-maps-dialog");
 	app.ui().click(
 		window, {"#articulation-slots input[kind=slot][index=2]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	audit();
-	app.ui().click(window, {"#articulation-maps-close", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
-	REQUIRE(app.waitUntil([&] { return shownDocument().first == 0; }));
+	audit("#articulation-maps-dialog");
+
+	// The dialogs of the actions that have one: Add Map, Rename, Transpose All and Reassign All (pp. 1267, 1273-1274),
+	// each a document of its own over the setup.
+	const auto dialog = [&](const char* file, const char* dialogSelector, const char* cancel)
+	{
+		REQUIRE(app.waitUntil([&] { return shownDocument(file).first != 0; }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(test::translated(shownDocument(file).second));
+		audit(dialogSelector);
+		click(cancel);
+		REQUIRE(app.waitUntil([&] { return shownDocument(file).first == 0; }));
+	};
+	const auto submenu = [&]
+	{
+		app.ui().move(window, {"menuitem#articulation-slot-remote-trigger", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	click("#articulation-map-add");
+	dialog("articulation-add-map.rml", "#articulation-add-map-dialog", "#articulation-add-map-cancel");
+
+	// The Sound Slot Actions menu beside the list, and the Remote Trigger submenu it holds (pp. 1272-1273).
+	const auto open = [&app, window](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 0).at("elements");
+		return !found.empty() && found[0].at("visible").get<bool>();
+	};
+	click("#articulation-slot-actions");
+	REQUIRE(app.waitUntil([&] { return open("#articulation-slot-actions-menu"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit("#articulation-slot-actions-menu");
+	submenu();
+	audit("#articulation-slot-actions-menu"); // the submenu too
+	click("menuitem#articulation-slot-rename");
+	dialog("articulation-slot-name.rml", "#articulation-slot-name-dialog", "#articulation-slot-name-cancel");
+	click("#articulation-slot-actions");
+	submenu();
+	click("menuitem#articulation-triggers-transpose");
+	dialog("articulation-transpose-all.rml", "#articulation-transpose-dialog", "#articulation-transpose-cancel");
+	click("#articulation-slot-actions");
+	submenu();
+	click("menuitem#articulation-triggers-reassign");
+	dialog("articulation-reassign-all.rml", "#articulation-reassign-dialog", "#articulation-reassign-cancel");
+
+	click("#articulation-maps-close");
+	REQUIRE(app.waitUntil([&] { return shownDocument("articulation-maps.rml").first == 0; }));
 }

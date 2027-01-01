@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Rename Sound Slot (reference manual p. 1273, docs/features/articulation-maps.md): the articulation map setup's Sound
-     Slot Actions > Rename opens it for the picked slot, which is in its attributes slot and name, and OK calls that
-     setup's ArticulationMaps.setSlotName with the name typed. What the engine refuses shows in the dialog, which stays
-     open then. -->
+<!-- Rename Sound Slot (reference manual p. 1273, docs/features/articulation-maps.md): the articulation map setup's
+     Sound Slot Actions > Rename opens it for the picked slot, which is in its attributes map, slot and slotName, and
+     OK calls that setup's ArticulationMaps.setSlotName with that map's id and the name typed, so that the map the
+     setup shows meanwhile stays as it is. What the engine refuses shows in the dialog, which stays open then. -->
 <rml>
 <head>
 	<title>Rename Sound Slot</title>
@@ -53,11 +53,13 @@
 		end
 
 		function dialog.load(document)
+			-- The slot's name comes as slotName: the name of the call that opens a dialog is its own file.
 			document:GetElementById("articulation-slot-name"):SetAttribute("value",
-				document:GetAttribute("name") or "")
+				document:GetAttribute("slotName") or "")
 		end
 
 		function dialog.ok(document)
+			local id = math.tointeger(tonumber(document:GetAttribute("map") or ""))
 			local index = math.tointeger(tonumber(document:GetAttribute("slot") or "")) or 1
 			local name = document:GetElementById("articulation-slot-name"):GetAttribute("value") or ""
 			name = name:match("^%s*(.-)%s*$") or ""
@@ -67,7 +69,8 @@
 					"</span>"
 				return
 			end
-			local ok, failure = ArticulationMaps.setSlotName(index, name)
+			-- The map it was opened for, not the one the setup shows while it is open.
+			local ok, failure = ArticulationMaps.setSlotName(id, index, name)
 			if ok then
 				document:Close()
 			else

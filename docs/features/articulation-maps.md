@@ -210,24 +210,29 @@ removed).
   whatever track has that id in the new project. The maps list has a search field (by name) and Show only Maps used in
   this Project, and marks the maps the project's tracks use with P (p. 1267), which follow `track.added`,
   `track.changed` and `track.removed` and Assign to Track (#1667). Where they leave the selected map out, the first map
-  listed is selected, or none with none listed. The Sound Slot Actions menu (p. 1272, #1113, #3381) acts on the slot
-  picked with its radio button: Add and Add (Add-on) (marked Add-on in its row) add a slot with the articulations
-  checked in the articulation combinations, named after them; Duplicate (without the trigger), Move Up, Move Down, As
-  Default, Cut, Copy, Paste (after the picked slot) and Delete send the slots to `articulationMap.set`, and pick the
-  slot they move or add once the engine took the change (an add-on slot isn't the default: it stays picked); Copy and
-  Cut keep a copy of the slot, down to its output mapping, which later changes of the slot leave as it was (#1667).
-  Rename asks for the picked slot's name in its own dialog (p. 1273, `resources/ui/articulation-slot-name.rml`), and
-  Reset Color takes its color away, which is the default one. Below Rename the Remote Trigger submenu (p. 1273) has
-  Transpose Up and Down, which change the picked slot's trigger by a semitone, and Transpose All and Reassign All, which
-  open dialogs of their own (p. 1274): `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in
-  semitones or octaves, up or down, and whether all maps of the project move, and
-  `resources/ui/articulation-reassign-all.rml` the Start Key and the Key Mapping (all, white or black keys) or, for a map
-  that triggers by program changes, the Start Program Change, with Skip First Slot. OK runs
-  `articulationMap.remoteTriggers` through the setup, which shows the slots as they are then; a refusal shows in the
-  dialog, which stays open. Remove All runs `articulationMap.remoteTriggers` without a dialog. A click into a slot's
-  Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup listens to the MIDI inputs
-  (`midi.activityListen`) until the next key switch, or program change for a map that triggers by those, comes, says
-  which key it waits for in its message, and gives it to that slot (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check
+  listed is selected, or none with none listed. The sound slots have Add Sound Slot, Add Sound Slot (Add-on), Duplicate,
+  Move Up, Move Down and Remove Sound Slot beside their list, where the manual lists them (pp. 1269-1270, #3381), and
+  the Sound Slot Actions button of the menu beside those. The menu (p. 1272, #1113) has all of them and the actions that
+  the manual leaves to it, and acts on the slot picked with its radio button: Add and Add (Add-on) (marked Add-on in its
+  row) add a slot with the articulations checked in the articulation combinations, named after them; Duplicate (without
+  the trigger), Move Up, Move Down, As Default, Cut, Copy, Paste (after the picked slot) and Delete send the slots to
+  `articulationMap.set`, and pick the slot they move or add once the engine took the change (an add-on slot isn't the
+  default: it stays picked); Copy and Cut keep a copy of the slot, down to its output mapping, which later changes of
+  the slot leave as it was (#1667). Rename asks for the picked slot's name in its own dialog (p. 1273,
+  `resources/ui/articulation-slot-name.rml`), and Reset Color takes its color away, which is the default one. Below
+  Rename the Remote Trigger submenu (p. 1273) has Transpose Up and Down, which change the picked slot's trigger by a
+  semitone, and Transpose All and Reassign All, which open dialogs of their own (p. 1274):
+  `resources/ui/articulation-transpose-all.rml` takes how far the triggers move, in semitones or octaves, up or down,
+  and whether all maps of the project move, and `resources/ui/articulation-reassign-all.rml` the Start Key and the Key
+  Mapping (all, white or black keys) or, for a map that triggers by program changes, the Start Program Change, with Skip
+  First Slot. OK runs `articulationMap.remoteTriggers`, and Rename `articulationMap.set`, through the setup for the id
+  of the map the dialog was opened for, not for the map the setup shows then, since it selects a map that another client
+  adds meanwhile; the setup shows the slots as they are then, and a refusal shows in the dialog, which stays open, as
+  does a map or a slot that is gone (pp. 1273-1274). Remove All runs `articulationMap.remoteTriggers` without a dialog.
+  A click into a slot's Remote Trigger field assigns its trigger from the MIDI keyboard (pp. 1269, 1271): the setup
+  listens to the MIDI inputs (`midi.activityListen`) until the next key switch, or program change for a map that
+  triggers by those, comes, says which key it waits for in its message, and gives it to that slot
+  (`articulationMap.set`). The articulation combinations (pp. 1275-1276) list a check
   box for each articulation of the map by group, the picked slot's checked, written again when a group or an
   articulation changes or the picked slot's articulations are typed (#1667); Apply to Slot gives the picked slot the
   checked ones, and the search shows only the articulations whose names have one of its terms, separated by `OR` or `|`.

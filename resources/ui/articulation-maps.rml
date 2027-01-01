@@ -16,7 +16,11 @@
      track's map, if it has one, and shows Assign to Track only with a track. project.reset drops the track, since
      object ids are per project. The buttons are outside the rows that the Lua writes again, since an element must not
      go while its own event runs: Remove Articulation, Remove Sound Slot and Remove Output Mapping remove the row
-     picked with its radio button, and the sound slot actions act on the picked slot (#1113). The maps list has a search
+     picked with its radio button, and the sound slot actions act on the picked slot (#1113). The sound slots have the
+     buttons Add Sound Slot, Add Sound Slot (Add-on), Duplicate, Move Up, Move Down and Remove Sound Slot beside their
+     list, which is where the manual lists them (pp. 1269-1270), and all their actions in the Sound Slot Actions menu
+     beside it: Add, Add (Add-on), Duplicate, As Default, Rename, Remote Trigger, Reset Color, Move Up, Move Down, Cut,
+     Copy, Paste and Delete, the ones that were rows of the setup only in the menu. The maps list has a search
      field and Show only Maps used in this Project, and marks those with P, following the tracks' events; where they
      leave the selected map out, the first one listed is selected. The articulation combinations below the slots check
      the picked slot's articulations; Add Sound Slot and Add Sound Slot (Add-on) add a slot with the checked
@@ -1077,7 +1081,9 @@
 		end
 
 		-- Remote Trigger > Transpose All and Reassign All open the dialogs of p. 1274 for the map shown. Their OK
-		-- calls transposeTriggers and reassignTriggers, which answer whether the engine took the change and why not.
+		-- calls transposeTriggers and reassignTriggers with that map's id, which answer whether the engine took the
+		-- change and why not. The id, not the map shown: the setup selects a map that another client adds while the
+		-- dialog is open, and the dialog then changes the map it was opened for.
 		function dialog.transposeAll(document)
 			local map = current()
 			if map ~= nil then
@@ -1092,10 +1098,20 @@
 			end
 		end
 
-		function dialog.transposeTriggers(semitones, allMaps)
-			local map = current()
+		-- The map of that id, or nil once another client removed it.
+		local function mapOf(id)
+			for _, map in ipairs(maps) do
+				if map.id == id then
+					return map
+				end
+			end
+			return nil
+		end
+
+		function dialog.transposeTriggers(id, semitones, allMaps)
+			local map = mapOf(id)
 			if map == nil then
-				return false
+				return false, gnubase.ui.translate{id = "articulationMaps.mapMissing"}
 			end
 			return applied(function()
 				gnubase.articulationMap.remoteTriggers{map = map.id, action = "transpose", semitones = semitones,
@@ -1103,10 +1119,10 @@
 			end)
 		end
 
-		function dialog.reassignTriggers(start, keys, skipFirst)
-			local map = current()
+		function dialog.reassignTriggers(id, start, keys, skipFirst)
+			local map = mapOf(id)
 			if map == nil then
-				return false
+				return false, gnubase.ui.translate{id = "articulationMaps.mapMissing"}
 			end
 			return applied(function()
 				gnubase.articulationMap.remoteTriggers{map = map.id, action = "reassign", start = start, keys = keys,
@@ -1114,19 +1130,24 @@
 			end)
 		end
 
-		-- Rename (p. 1273) asks for the picked slot's new name in its dialog, which calls setSlotName.
+		-- Rename (p. 1273) asks for the picked slot's new name in its dialog, which calls setSlotName with the id of
+		-- the map it was opened for. The name comes as slotName: openDialog's name is the dialog's own file.
 		function dialog.renameSlot(document)
 			local map = current()
 			local slot = map ~= nil and map.slots[picked.slot] or nil
 			if slot ~= nil then
-				gnubase.ui.openDialog{name = "articulation-slot-name.rml", slot = picked.slot, name = slot.name}
+				gnubase.ui.openDialog{name = "articulation-slot-name.rml", map = map.id, slot = picked.slot,
+					slotName = slot.name}
 			end
 		end
 
-		function dialog.setSlotName(index, name)
-			local map = current()
-			if map == nil or map.slots[index] == nil then
-				return false
+		function dialog.setSlotName(id, index, name)
+			local map = mapOf(id)
+			if map == nil then
+				return false, gnubase.ui.translate{id = "articulationMaps.mapMissing"}
+			end
+			if map.slots[index] == nil then
+				return false, gnubase.ui.translate{id = "articulationMaps.slotMissing"}
 			end
 			return applied(function()
 				local slots = slotsOf(map)
@@ -1222,6 +1243,20 @@
 					Trigger</div>
 				<div id="articulation-slots"/>
 				<div class="map-row">
+					<button id="articulation-slot-add" onclick="ArticulationMaps.addSlot(document, false)"
+						data-i18n="articulationMaps.addSlot">Add Sound Slot</button>
+					<button id="articulation-slot-add-on" onclick="ArticulationMaps.addSlot(document, true)"
+						data-i18n="articulationMaps.addSlotAddOn">Add Sound Slot (Add-on)</button>
+					<button id="articulation-slot-duplicate" onclick="ArticulationMaps.duplicateSlot(document)"
+						data-i18n="articulationMaps.duplicate">Duplicate</button>
+				</div>
+				<div class="map-row">
+					<button id="articulation-slot-up" onclick="ArticulationMaps.moveSlot(document, -1)"
+						data-i18n="articulationMaps.moveUp">Move Up</button>
+					<button id="articulation-slot-down" onclick="ArticulationMaps.moveSlot(document, 1)"
+						data-i18n="articulationMaps.moveDown">Move Down</button>
+					<button id="articulation-slot-remove" onclick="ArticulationMaps.removeSlot(document)"
+						data-i18n="articulationMaps.removeSlot">Remove Sound Slot</button>
 					<button id="articulation-slot-actions" menu="articulation-slot-actions-menu"
 						data-i18n="articulationMaps.slotActions">Sound Slot Actions</button>
 				</div>
@@ -1268,11 +1303,11 @@
 			<button id="articulation-maps-close" result="cancel" data-i18n="common.close">Close</button>
 		</div>
 		<menu id="articulation-slot-actions-menu">
-			<menuitem id="articulation-slot-add" onclick="ArticulationMaps.addSlot(document, false)"
+			<menuitem id="articulation-slot-add-menu" onclick="ArticulationMaps.addSlot(document, false)"
 				data-i18n="common.add">Add</menuitem>
-			<menuitem id="articulation-slot-add-on" onclick="ArticulationMaps.addSlot(document, true)"
+			<menuitem id="articulation-slot-add-on-menu" onclick="ArticulationMaps.addSlot(document, true)"
 				data-i18n="articulationMaps.addAddOn">Add (Add-on)</menuitem>
-			<menuitem id="articulation-slot-duplicate" onclick="ArticulationMaps.duplicateSlot(document)"
+			<menuitem id="articulation-slot-duplicate-menu" onclick="ArticulationMaps.duplicateSlot(document)"
 				data-i18n="articulationMaps.duplicate">Duplicate</menuitem>
 			<menuitem id="articulation-slot-default" onclick="ArticulationMaps.defaultSlot(document)"
 				data-i18n="articulationMaps.asDefault">As Default</menuitem>
@@ -1298,9 +1333,9 @@
 			</menuitem>
 			<menuitem id="articulation-slot-reset-color" onclick="ArticulationMaps.resetColor(document)"
 				data-i18n="articulationMaps.resetColor">Reset Color</menuitem>
-			<menuitem id="articulation-slot-up" onclick="ArticulationMaps.moveSlot(document, -1)"
+			<menuitem id="articulation-slot-up-menu" onclick="ArticulationMaps.moveSlot(document, -1)"
 				data-i18n="articulationMaps.moveUp">Move Up</menuitem>
-			<menuitem id="articulation-slot-down" onclick="ArticulationMaps.moveSlot(document, 1)"
+			<menuitem id="articulation-slot-down-menu" onclick="ArticulationMaps.moveSlot(document, 1)"
 				data-i18n="articulationMaps.moveDown">Move Down</menuitem>
 			<menuitem id="articulation-slot-cut" onclick="ArticulationMaps.copySlot(document, true)"
 				data-i18n="articulationMaps.cut">Cut</menuitem>
@@ -1308,7 +1343,7 @@
 				data-i18n="articulationMaps.copy">Copy</menuitem>
 			<menuitem id="articulation-slot-paste" onclick="ArticulationMaps.pasteSlot(document)"
 				data-i18n="articulationMaps.paste">Paste</menuitem>
-			<menuitem id="articulation-slot-remove" onclick="ArticulationMaps.removeSlot(document)"
+			<menuitem id="articulation-slot-remove-menu" onclick="ArticulationMaps.removeSlot(document)"
 				data-i18n="common.delete">Delete</menuitem>
 		</menu>
 	</dialog>

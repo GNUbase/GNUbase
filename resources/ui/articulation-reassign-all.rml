@@ -2,8 +2,9 @@
 <!-- Reassign All Remote Triggers (reference manual p. 1274, docs/features/articulation-maps.md): the articulation map
      setup's Sound Slot Actions > Remote Trigger > Reassign All opens it for the map in its attribute map. A map that
      triggers by key switches has Start Key and Key Mapping, one that triggers by program changes Start Program Change
-     (pp. 1268, 1274); both have Skip First Slot. OK calls that setup's ArticulationMaps.reassignTriggers, and what the
-     engine refuses shows in the dialog, which stays open then. -->
+     (pp. 1268, 1274); both have Skip First Slot. OK calls that setup's ArticulationMaps.reassignTriggers with the id of
+     the map in its attribute map, so that the map the setup shows meanwhile stays as it is, and what the engine refuses
+     shows in the dialog, which stays open then. -->
 <rml>
 <head>
 	<title>Reassign All Remote Triggers</title>
@@ -65,9 +66,15 @@
 				'<span data-i18n-user="">' .. escape(text) .. "</span>"
 		end
 
+		-- The map the dialog was opened for: its id, which the setup's reassignTriggers acts on, not the map the setup
+		-- shows while this one is open.
+		local function mapId(document)
+			return math.tointeger(tonumber(document:GetAttribute("map") or ""))
+		end
+
 		-- Whether the map triggers by program changes, which no key mapping has (p. 1274).
 		local function programChanges(document)
-			local id = math.tointeger(tonumber(document:GetAttribute("map") or ""))
+			local id = mapId(document)
 			for _, map in ipairs(gnubase.project.get().articulationMaps or {}) do
 				if map.id == id then
 					return map.remoteTrigger == "programChange"
@@ -95,7 +102,7 @@
 			local keys = programs and "all" or
 				(document:GetElementById("articulation-reassign-keys"):GetAttribute("value") or "all")
 			local skipFirst = document:GetElementById("articulation-reassign-skip"):HasAttribute("checked")
-			local ok, failure = ArticulationMaps.reassignTriggers(start, keys, skipFirst)
+			local ok, failure = ArticulationMaps.reassignTriggers(mapId(document), start, keys, skipFirst)
 			if ok then
 				document:Close()
 			else

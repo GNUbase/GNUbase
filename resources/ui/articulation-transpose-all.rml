@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Transpose All Remote Triggers (reference manual p. 1274, docs/features/articulation-maps.md): the articulation map
      setup's Sound Slot Actions > Remote Trigger > Transpose All opens it for the map in its attribute map, and OK calls
-     that setup's ArticulationMaps.transposeTriggers with the semitones the field and the unit give, and whether all maps
-     of the project move too. What the engine refuses shows in the dialog, which stays open then. -->
+     that setup's ArticulationMaps.transposeTriggers with that map's id, the semitones the field and the unit give, and
+     whether all maps of the project move too, so that the map the setup shows meanwhile stays as it is. What the engine
+     refuses shows in the dialog, which stays open then. -->
 <rml>
 <head>
 	<title>Transpose All Remote Triggers</title>
@@ -59,6 +60,12 @@
 				'<span data-i18n-user="">' .. escape(text) .. "</span>"
 		end
 
+		-- The map the dialog was opened for: its id, which the setup's transposeTriggers acts on, not the map the
+		-- setup shows while this one is open.
+		local function mapId(document)
+			return math.tointeger(tonumber(document:GetAttribute("map") or ""))
+		end
+
 		-- OK: the triggers of the map move by what the field says, in semitones or in octaves, of the map shown or of
 		-- every map of the project (p. 1274).
 		function dialog.ok(document)
@@ -66,7 +73,8 @@
 				document:GetElementById("articulation-transpose-by"):GetAttribute("value") or "")) or 0
 			local unit = document:GetElementById("articulation-transpose-unit"):GetAttribute("value")
 			local allMaps = document:GetElementById("articulation-transpose-all"):HasAttribute("checked")
-			local ok, failure = ArticulationMaps.transposeTriggers(unit == "octaves" and by * 12 or by, allMaps)
+			local ok, failure = ArticulationMaps.transposeTriggers(mapId(document), unit == "octaves" and by * 12 or by,
+				allMaps)
 			if ok then
 				document:Close()
 			else
