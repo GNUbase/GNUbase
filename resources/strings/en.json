@@ -630,6 +630,7 @@
 	"controlRoom.source": "Source",
 	"controlRoom.talk": "Talk",
 	"controlRoom.talkDim": "Talk Dim",
+	"controlRoom.talkSwitchTip": "Activate Talkback",
 	"controlRoom.talkTip": "Activate Talkback: click to switch it, hold for momentary",
 	"controlRoom.talkback": "Talkback",
 	"controlRoom.topLevel": "Top Level",

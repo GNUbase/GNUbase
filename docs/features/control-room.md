@@ -232,7 +232,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   of the project, which takes the Talkback and the metronome's Click where the other channels listen and click (p. 524),
   with its source, its level, the talkback's level and the click's level and pan. A section per external input, and one
   for the talkback, has its Input Gain and Phase (pp. 529–530); the talkback's also has Talk, Dim Cues and the talk dim,
-  which is how far the other channels are turned down while it talks (pp. 522, 528). The switches, sources, lists and
+  which is how far the other channels are turned down while it talks (pp. 522, 528). Its Talk is a switch, which
+  switches the talkback on and off, and its tooltip says so, where the window's latches on a click and is momentary while
+  held (p. 528). The switches, sources, lists and
   levels send `controlRoom.set` or `controlRoom.setChannel`, a level's steps without saving them and its last one saving
   them when the drag ends (p. 527); a refused change shows its message at the panel's bottom. The panel shows every
   `controlRoom.changed`, which carries the whole control room, so what another client changes shows there too, and reads
@@ -271,8 +273,9 @@ Of the control room (#191): inserts of its channels and the presets that save th
 external input or the talkback as a track's input (p. 522), and cue send automation. Use Reference Level (p. 527) is a
 button, Ref, in the window and the panel, which sets the level to the reference level once, not the reference's switch
 that keeps it there while it is on. The panel leaves to the Control Room window the downmix presets' Add and Remove
-with the preset's output configuration and levels, the cue mix context menu, and the Talk button's momentary mode,
-which a held click gives in the window.
+with the preset's output configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the
+Input Gain and Phase of the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a
+held click gives in the window.
 
 ## Checks
 

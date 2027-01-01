@@ -1013,12 +1013,68 @@ TEST_CASE("the Control Room panel sets the click, the reference level and the li
 	REQUIRE(app.waitUntil([&] { return room(app).at("clickPan") == 0.5; }));
 	enter(app, app.main().id(), field("room", 0, "dimLevel"), "-40");
 	REQUIRE(app.waitUntil([&] { return room(app).at("dimLevel") == -40.0; }));
+	// A level steps by half a dB and a pan finely, so that a turn of the wheel or an arrow key shows in the field,
+	// which shows one decimal (p. 527).
+	const auto step = [&](const std::string& selector)
+	{ return std::stod(elements(app, main, selector).at(0).at("attributes").value("step", std::string("0"))); };
+	CHECK(step(field("room", 0, "dimLevel")) == 0.5);
+	CHECK(step(field("room", 0, "clickPan")) == 0.05);
+	app.ui().wheel(main, {field("room", 0, "dimLevel"), 0, std::nullopt}, 0, -1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("dimLevel") == -39.5; }));
+	app.ui().wheel(main, {field("room", 0, "clickPan"), 0, std::nullopt}, 0, -1);
+	REQUIRE(app.waitUntil([&] { return std::abs(room(app).at("clickPan").get<double>() - 0.55) < 0.001; }));
 	enter(app, app.main().id(), field("room", 0, "referenceLevel"), "-18");
 	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -18.0; }));
 	// Ref sets the level to the reference level (p. 527).
 	click(app, main, "#room-panel-reference");
 	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -18.0; }));
 	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -18.0); }));
+
+	// The control room channel's and the phones' level Ctrl-click sets to the reference level, which showMarkup sets
+	// rather than the markup, as it changes during a drag (pp. 526-527).
+	const auto defaultValue = [&](const std::string& selector)
+	{ return std::stod(elements(app, main, selector).at(0).at("attributes").value("default", std::string("0"))); };
+	app.call("controlRoom.set", {{"referenceLevel", -12}});
+	REQUIRE(app.waitUntil([&] { return defaultValue(field("room", 0, "level")) == -12.0; }));
+	CHECK(defaultValue(field("phones", 1, "level")) == -12.0);
+	CHECK(defaultValue(field("room", 0, "dimLevel")) == -30.0); // a dim keeps its own default
+
+	// A drag of the reference level goes on over its steps and saves the last value when it ends: the level fields'
+	// defaults follow the reference level, and building the markup again for each step would replace the dragged
+	// field, whose gestureend never came then (p. 527).
+	const std::string reference = field("room", 0, "referenceLevel");
+	const auto centre = [&](const std::string& selector)
+	{
+		const Json box = elements(app, main, selector).at(0).at("box");
+		return ui::Point{box.at("x").get<int>() + (box.at("width").get<int>() / 2),
+			box.at("y").get<int>() + (box.at("height").get<int>() / 2)};
+	};
+	const auto near = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, main, selector);
+		return found.size() == 1 &&
+			std::abs(std::stod(found[0].at("attributes").value("value", std::string("0"))) - value) < 0.01;
+	};
+	const double start = room(app).at("referenceLevel").get<double>();
+	app.ui().press(main, {reference, 0, std::nullopt}, ui::MouseButton::Left);
+	const ui::Point at = centre(reference);
+	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 12}});
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != start; }));
+	const double first = room(app).at("referenceLevel").get<double>();
+	CHECK(elements(app, main, reference).size() == 1); // the field stayed, so the drag goes on
+	app.ui().move(main, {"", 0, ui::Point{at.x, at.y - 24}});
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") != first; }));
+	const double last = room(app).at("referenceLevel").get<double>();
+	CHECK(elements(app, main, reference).size() == 1);
+	app.ui().release(main, {"", 0, ui::Point{at.x, at.y - 24}}, ui::MouseButton::Left);
+	CHECK(app.waitUntil([&] { return near(reference, last); }));
+	CHECK(app.waitUntil([&] { return room(app).at("referenceLevel") == last; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json saved = app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value");
+			return saved.at("referenceLevel") == last;
+		}));
 
 	// The AFL/PFL listen mode and the listen bus's level and dim, which are the user's settings (pp. 527-528).
 	choose(app, main, field("room", 0, "listenMode"), 1);
@@ -1061,7 +1117,11 @@ TEST_CASE("the Control Room panel shows the talkback, the external inputs and th
 	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=gain-external1]").size() == 1; }));
 
 	// The talkback: its Talk switch, its dimming of the cue channels and the level it turns the others down to
-	// (pp. 522, 528).
+	// (pp. 522, 528). The panel's Talk is a plain switch, so it names a tooltip of its own, not the window's, which
+	// says that holding the button is momentary.
+	const Json talk = elements(app, main, field("room", 0, "talk"));
+	REQUIRE(talk.size() == 1);
+	CHECK(talk[0].at("attributes").value("title", std::string()) == "Activate Talkback");
 	click(app, main, field("room", 0, "talk"));
 	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
 	CHECK(app.waitUntil([&] { return checked(app, app.main().id(), field("room", 0, "talk")); }));
