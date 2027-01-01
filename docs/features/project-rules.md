@@ -20,6 +20,12 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     than one version, pp. 1434-1435, which the track version indicator marks, p. 232), follows chord track and is
     disabled. Brackets
     and and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
+  - **Position conditions and time bases** are the MIDI rules' (#3375, reference manual p. 1436): a position tests
+    inside or outside a bar range (parameters 1 and 2 as offsets into the element's own bar), before or beyond the
+    cursor, inside or outside the locators, inside the track loop of the part's track, exactly where the cycle starts,
+    or inside the cycle marker the command names (`marker`, the project window's selected one); a length tests the
+    numeric conditions. A position or a length line names its time base (`timeBase`: `ticks`, `seconds`, `samples` or
+    `frames`), which `midi::matchesTime` reads with the project's tempo, signatures, sample rate and frame rate.
   - **Functions:** delete, transform, select and deselect. Select and deselect change nothing: the UI selects what was
     found, or deselects everything.
   - **Action lines** change, in order: position and length (add, subtract, multiply by, divide by, round by, random,
@@ -73,9 +79,8 @@ to the rules as `selected`.
 ## Not yet
 
 Selecting parts or audio events together with markers, as long as the project window selects one or the other;
-automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the conditions that
-need the transport or a bar range (inside bar range, cursor, cycle, track loop, selected marker) and time bases other
-than ticks; the properties Inside NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
+automation tracks and points, arranger, transpose, tempo, signature and chord events and video; the properties Inside
+NoteExp and Is valid VST 3; the actions Trim, Move to Cursor, Folder, Read, Write,
 EQ, inserts and sends bypass, insert and send slots, Lanes Active, Hide Track, Connect Input and Output and the volume
 operations; Output Name; Project > Project Rule Editor > Apply Preset and key commands for presets; a presets browser
 with folders, search and Show User Presets Location; dragging commands between the pre and post lists and a command
@@ -84,8 +89,10 @@ browser.
 ## Checks
 
 `tests/projectrules_tests.cpp`: every factory preset round-tripping through JSON with pre and post commands, and the
-rules JSON refuses (brackets nesting too deep among it), which the commands' descriptions name; `project.findByRules` on
-every filter target, brackets, properties and the selection; `project.applyRules` moving, resizing, renaming and
+rules JSON refuses (brackets nesting too deep among it, a condition that needs the transport on a length, a time base
+on a name), which the commands' descriptions name; `project.findByRules` on every filter target, brackets, properties and
+the selection, the positions in seconds, samples and frames, the bar ranges, before and beyond the cursor, inside and
+outside the locators and inside the cycle marker the command names; `project.applyRules` moving, resizing, renaming and
 coloring parts and markers, track names, mute, solo, time domain and colors, delete with folders, locked parts, audio
 parts that hold locked events (kept in place and as long, their unlocked events deleted and moved alone), locked
 audio parts keeping their events and the active marker track last, generated names without gaps, new random values

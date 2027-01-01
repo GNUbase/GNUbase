@@ -4,6 +4,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/engine.h"
+#include "engine/midi/ruleposition.h"
 #include "engine/rulepresets.h"
 #include "engine/settings/store.h"
 
@@ -29,7 +30,10 @@ namespace gnubase::engine
 		constexpr const char* g_targets[] = {
 			"mediaType", "containerType", "name", "position", "length", "colorName", "property"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
-			"insideRange", "outsideRange", "allTypes", "propertyIsSet", "propertyIsNotSet", "contains", "containsNot"};
+			"insideRange", "outsideRange", "insideBarRange", "outsideBarRange", "beforeCursor", "beyondCursor",
+			"insideCycle", "outsideCycle", "insideTrackLoop", "exactlyMatchingCycle", "insideSelectedMarker",
+			"allTypes", "propertyIsSet", "propertyIsNotSet", "contains", "containsNot"};
+		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {"delete", "transform", "select", "deselect"};
 		constexpr const char* g_actionTargets[] = {"position", "length", "trackOperation", "name", "color"};
@@ -147,6 +151,11 @@ namespace gnubase::engine
 				allow({C::Equal, C::Unequal, C::Contains, C::ContainsNot});
 				break;
 			case T::Position:
+				allow({C::Equal, C::Unequal, C::Bigger, C::BiggerOrEqual, C::Less, C::LessOrEqual, C::InsideRange,
+					C::OutsideRange, C::InsideBarRange, C::OutsideBarRange, C::BeforeCursor, C::BeyondCursor,
+					C::InsideCycle, C::OutsideCycle, C::InsideTrackLoop, C::ExactlyMatchingCycle,
+					C::InsideSelectedMarker});
+				break;
 			case T::Length:
 				allow({C::Equal, C::Unequal, C::Bigger, C::BiggerOrEqual, C::Less, C::LessOrEqual, C::InsideRange,
 					C::OutsideRange});
@@ -157,6 +166,10 @@ namespace gnubase::engine
 					throw std::invalid_argument(name + ": " + line.text + " is no property");
 				break;
 			}
+			line.timeBase = static_cast<midi::LogicalTimeBase>(
+				indexOf(g_timeBases, text(item, "timeBase", name, "ticks"), "time base"));
+			if (line.timeBase != midi::LogicalTimeBase::Ticks && line.target != T::Position && line.target != T::Length)
+				throw std::invalid_argument(name + ": the time base is for the position and the length only");
 			return line;
 		}
 
@@ -235,7 +248,8 @@ namespace gnubase::engine
 			return {{"open", line.open}, {"target", g_targets[static_cast<size_t>(line.target)]},
 				{"condition", g_conditions[static_cast<size_t>(line.condition)]}, {"parameter1", std::move(p1)},
 				{"parameter2", line.parameter2}, {"close", line.close},
-				{"join", g_joins[static_cast<size_t>(line.join)]}};
+				{"join", g_joins[static_cast<size_t>(line.join)]},
+				{"timeBase", g_timeBases[static_cast<size_t>(line.timeBase)]}};
 		}
 
 		Json actionJson(const ProjectActionLine& action)
@@ -304,6 +318,7 @@ namespace gnubase::engine
 			double position = 0.0; // logical ticks
 			double length = 0.0;
 			bool locked = false;
+			ObjectId part = 0; // the part it is, or the audio part it is in, for the track loop
 			std::set<std::string> properties;
 		};
 
@@ -438,6 +453,7 @@ namespace gnubase::engine
 				element.mediaType = kind == Kind::AudioPart ? "audio" : "midi";
 				element.container = "part";
 				element.timed = true;
+				element.part = item.id;
 				element.position = logicalTicks(project, item.position);
 				element.length =
 					logicalTicks(project, {item.position.base, item.position.value + item.length}) - element.position;
@@ -466,6 +482,7 @@ namespace gnubase::engine
 				element.mediaType = "audio";
 				element.container = "event";
 				element.timed = true;
+				element.part = event.part;
 				const EventSpan span = eventSpan(project, event);
 				element.position =
 					static_cast<double>(project.tempo.toTicks(span.start, project.sampleRate)) / g_logicalTick;
@@ -511,7 +528,8 @@ namespace gnubase::engine
 			return text.find(part) != std::string::npos;
 		}
 
-		bool test(const Project& project, const ProjectFilterLine& line, const Element& element)
+		bool test(const Project& project, const ProjectFilterLine& line, const Element& element,
+			const midi::LogicalPositionContext& context)
 		{
 			using C = ProjectCondition;
 			const auto compare = [&line](const std::string& value)
@@ -532,31 +550,11 @@ namespace gnubase::engine
 					return false;
 				}
 			};
-			const auto numeric = [&line](double value)
+			// The positions and lengths, in the line's time base, with the conditions that need the transport.
+			const auto timed = [&line, &context](double value)
 			{
-				const double p1 = line.parameter1;
-				const double p2 = line.parameter2;
-				switch (line.condition)
-				{
-				case C::Equal:
-					return value == p1;
-				case C::Unequal:
-					return value != p1;
-				case C::Bigger:
-					return value > p1;
-				case C::BiggerOrEqual:
-					return value >= p1;
-				case C::Less:
-					return value < p1;
-				case C::LessOrEqual:
-					return value <= p1;
-				case C::InsideRange:
-					return value >= p1 && value <= p2;
-				case C::OutsideRange:
-					return value < p1 || value > p2;
-				default:
-					return false;
-				}
+				return midi::matchesTime(
+					logicalCondition(line.condition), value, line.parameter1, line.parameter2, line.timeBase, context);
 			};
 			switch (line.target)
 			{
@@ -569,9 +567,9 @@ namespace gnubase::engine
 			case ProjectTarget::ColorName:
 				return compare(colorName(project, element.color));
 			case ProjectTarget::Position:
-				return element.timed && numeric(std::round(element.position));
+				return element.timed && timed(std::round(element.position));
 			case ProjectTarget::Length:
-				return element.timed && numeric(std::round(element.length));
+				return element.timed && timed(std::round(element.length));
 			case ProjectTarget::Property:
 				return (element.properties.count(line.text) != 0) == (line.condition == C::PropertyIsSet);
 			}
@@ -685,13 +683,19 @@ namespace gnubase::engine
 			}
 		};
 
-		Found find(const Project& project, const ProjectRules& rules, const std::vector<Element>& elements)
+		Found find(const Project& project, const ProjectRules& rules, const std::vector<Element>& elements,
+			const midi::LogicalPositionContext& position)
 		{
 			Found found;
 			for (const Element& element : elements)
+			{
+				// A track loop belongs to the parts of one track, so each element's own.
+				midi::LogicalPositionContext context = position;
+				midi::setRuleTrackLoop(project, element.part, context);
 				if (midi::evaluateLines(rules.filters.data(), rules.filters.size(),
-						[&](const ProjectFilterLine& line) { return test(project, line, element); }))
+						[&](const ProjectFilterLine& line) { return test(project, line, element, context); }))
 					found.elements.push_back(&element);
+			}
 			return found;
 		}
 
@@ -1072,8 +1076,8 @@ namespace gnubase::engine
 		const Json filter = {{"type", "object"}, {"additionalProperties", false}, {"required", {"target", "condition"}},
 			{"properties",
 				{{"open", bracket}, {"target", choice(names(g_targets))}, {"condition", choice(names(g_conditions))},
-					{"parameter1", value}, {"parameter2", number}, {"close", bracket},
-					{"join", choice(names(g_joins))}}}};
+					{"parameter1", value}, {"parameter2", number}, {"close", bracket}, {"join", choice(names(g_joins))},
+					{"timeBase", choice(names(g_timeBases))}}}};
 		const Json action = {{"type", "object"}, {"additionalProperties", false}, {"required", {"target", "operation"}},
 			{"properties",
 				{{"target", choice(names(g_actionTargets))}, {"operation", choice(names(g_operations))},
@@ -1154,12 +1158,19 @@ namespace gnubase::engine
 			"(parameter1 audio, midi, marker, tempo, signature, arranger, transpose, chord, group, effect or vca; "
 			"condition equal, unequal or allTypes), containerType (folder, track, part or event, the same conditions), "
 			"name or colorName (a color name of the project's colors; condition equal, unequal, contains or "
-			"containsNot), position or length (in ticks of 480 to a quarter note from the project's start; condition "
-			"equal, unequal, bigger, biggerOrEqual, less, lessOrEqual, insideRange or outsideRange with parameter2; "
-			"tracks have neither) or property (isMuted, isSelected, isEmpty, isHidden, hasTrackVersion (more than one "
+			"containsNot), position (condition equal, unequal, bigger, biggerOrEqual, less, lessOrEqual, "
+			"insideRange or outsideRange with parameter2, or the conditions that need the transport: "
+			"insideBarRange and outsideBarRange, parameter1 and parameter2 both included as offsets into the "
+			"element's bar, beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop (of the part's "
+			"track), exactlyMatchingCycle or insideSelectedMarker, the cycle marker in marker), length (the same "
+			"without those that need the transport; tracks have neither) or property (isMuted, isSelected, isEmpty, "
+			"isHidden, hasTrackVersion (more than one "
 			"version), followsChordTrack, isDisabled or parentIsSelected; condition propertyIsSet or "
 			"propertyIsNotSet); open and close brackets 0 to 3, which must match and nest at most 3 deep; join and or "
-			"or to the next line, and binding more tightly than or. function delete, transform, select or deselect. "
+			"or to the next line, and binding more tightly than or. Positions and lengths of elements are in ticks "
+			"of 480 to a quarter note from the project's start; a line whose target is one of them has a timeBase, "
+			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in. "
+			"function delete, transform, select or deselect. "
 			"actions, each {target, operation, parameter1, parameter2} in order: position or length (add, subtract, "
 			"multiplyBy, divideBy, roundBy, setRandom, setRelativeRandom or setFixed), name (replace, append, prepend "
 			"with parameter1; generateName: parameter1 and a number from parameter2, one up for each element renamed; "
@@ -1170,9 +1181,9 @@ namespace gnubase::engine
 			"each, {command, parameters}, that the UI runs before and after; the engine keeps them with the rules. "
 			"Tracks are found from top to bottom, then parts, audio events and markers. preset names a preset instead "
 			"of rules. selected: the ids of the selected tracks, parts, events and markers, for isSelected and "
-			"parentIsSelected.";
-		const Json properties = {
-			{"rules", rulesSchema}, {"preset", stringSchema}, {"selected", ids}, {"seed", {{"type", "integer"}}}};
+			"parentIsSelected. marker names the cycle marker that insideSelectedMarker tests, if any.";
+		const Json properties = {{"rules", rulesSchema}, {"preset", stringSchema}, {"selected", ids},
+			{"seed", {{"type", "integer"}}}, {"marker", {{"type", "integer"}}}};
 		const Json foundSchema = {{"type", "object"},
 			{"properties", {{"tracks", ids}, {"events", ids}, {"markers", ids}}},
 			{"required", {"tracks", "events", "markers"}}};
@@ -1198,7 +1209,9 @@ namespace gnubase::engine
 				if (rules.function == ProjectFunction::Select || rules.function == ProjectFunction::Deselect)
 					throw CommandError("project.findByRules selects and deselects");
 				const std::vector<Element> elements = elementsOf(project, selectedOf(parameters));
-				const Found found = find(project, rules, elements);
+				const midi::LogicalPositionContext position = midi::rulePositionContext(
+					project, context.call("transport.get"), parameters.value("marker", ObjectId{0}));
+				const Found found = find(project, rules, elements, position);
 				const Commands commands = rules.function == ProjectFunction::Delete
 					? deleting(project, found)
 					: transforming(project, rules, found,
@@ -1221,7 +1234,9 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const ProjectRules rules = rulesOf(*presets, parameters);
 				const std::vector<Element> elements = elementsOf(project, selectedOf(parameters));
-				return find(project, rules, elements).json();
+				const midi::LogicalPositionContext position = midi::rulePositionContext(
+					project, context.call("transport.get"), parameters.value("marker", ObjectId{0}));
+				return find(project, rules, elements, position).json();
 			});
 
 		engine.registerCommand(

@@ -2,6 +2,8 @@
 #pragma once
 
 #include "engine/schema.h"
+#include "engine/time/signaturemap.h"
+#include "engine/time/tempomap.h"
 
 #include <array>
 #include <cstddef>
@@ -73,9 +75,63 @@ namespace gnubase::engine::midi
 		BiggerOrEqual,
 		Less,
 		LessOrEqual,
-		InsideRange,   // from parameter 1 to parameter 2, both included
-		OutsideRange,  // below parameter 1 or above parameter 2
-		NoteIsEqualTo, // the same pitch class as parameter 1, in any octave
+		InsideRange,  // from parameter 1 to parameter 2, both included
+		OutsideRange, // below parameter 1 or above parameter 2
+		// Positions only, from the transport (reference manual pp. 1414-1415): those from InsideBarRange to
+		// InsideSelectedMarker test where the event lies in the project, the others the values of the line.
+		InsideBarRange,       // parameter 1 to parameter 2, as offsets into the event's own bar
+		OutsideBarRange,      // the same, outside that zone
+		BeforeCursor,         // starts before the cursor
+		BeyondCursor,         // starts after the cursor
+		InsideCycle,          // starts inside the locators
+		OutsideCycle,         // starts outside the locators
+		InsideTrackLoop,      // starts inside the track loop of the part or track it is in
+		ExactlyMatchingCycle, // starts where the cycle starts
+		InsideSelectedMarker, // starts inside the cycle marker the command names
+		NoteIsEqualTo,        // the same pitch class as parameter 1, in any octave
+	};
+
+	// Whether a condition needs the transport: the bar ranges, the cursor, the cycle, the track loop and the selected
+	// marker. Those are for the position target, and only in the rule editor, which knows the project (midi-rules.md).
+	constexpr bool needsTransport(LogicalCondition condition)
+	{
+		return condition >= LogicalCondition::InsideBarRange && condition <= LogicalCondition::InsideSelectedMarker;
+	}
+
+	// The time base that the parameters of a line whose target is a position or a length are in (reference manual
+	// p. 1409): ticks of 480 to a quarter note, unless the line says otherwise. Positions and lengths of the events
+	// stay in ticks; a line reads them in its base.
+	enum class LogicalTimeBase : uint8_t
+	{
+		Ticks,
+		Seconds,
+		Samples,
+		Frames,
+	};
+
+	// What the position conditions need beyond the event itself: where the transport is, and how positions in other
+	// time bases convert, from the project the rules are applied to (ruleposition.h). Positions are project samples
+	// (time::Samples), as the transport has them. A context without a tempo map reads every time base in ticks, and
+	// one that isn't given the transport finds nothing with the conditions that need it.
+	struct LogicalPositionContext
+	{
+		const time::TempoMap* tempo = nullptr;
+		const time::SignatureMap* signatures = nullptr;
+		double sampleRate = 48000.0;
+		double framesPerSecond = 25.0;
+		// The cursor and the locators, from the transport.
+		double cursor = 0.0;
+		double cycleStart = 0.0;
+		double cycleEnd = 0.0;
+		// The cycle marker the rules are applied to, or none.
+		bool selectedMarker = false;
+		double markerStart = 0.0;
+		double markerEnd = 0.0;
+		// The track loop of the part or track the event is in, or none: it belongs to one track, so the caller sets it
+		// before each part or track it tests.
+		bool trackLoop = false;
+		double trackLoopStart = 0.0;
+		double trackLoopEnd = 0.0;
 	};
 
 	enum class LogicalBool : uint8_t
@@ -95,6 +151,8 @@ namespace gnubase::engine::midi
 		double parameter2 = 0.0;
 		int close = 0; // 0 to 3
 		LogicalBool join = LogicalBool::And;
+		// The base of parameter1 and parameter2 while the target is a position or a length.
+		LogicalTimeBase timeBase = LogicalTimeBase::Ticks;
 	};
 
 	enum class LogicalFunction : uint8_t
@@ -252,8 +310,24 @@ namespace gnubase::engine::midi
 		return detail::LineExpression<Line, Test>(lines, count, test).expression();
 	}
 
-	// Whether the filter lines find the event. Real-time safe.
-	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event) noexcept;
+	// Whether the filter lines find the event, with the position conditions that need the transport read from
+	// context. Real-time safe while no line needs the transport.
+	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event,
+		const LogicalPositionContext& context = {}) noexcept;
+
+	// A position or a length in a line's time base: ticks of 480 to a quarter note as they are, the others from the
+	// context's tempo, sample rate and frame rate. Without a tempo map every base reads in ticks. Real-time safe.
+	double timeBaseValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept;
+
+	// How deep into its bar a position is, in the line's time base: from the context's signature map, or ticks
+	// without one. Real-time safe.
+	double inBarValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept;
+
+	// Whether a line's test on a position or a length holds, with the value and the parameters in the line's time
+	// base, and the conditions that need the transport read from the context. The rule editor and the project rules
+	// both test their positions and lengths with this. Real-time safe while the line needs no transport.
+	bool matchesTime(LogicalCondition condition, double ticks, double parameter1, double parameter2,
+		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept;
 
 	// A random number generator for the random operations: the same seed gives the same numbers everywhere.
 	struct LogicalRandom

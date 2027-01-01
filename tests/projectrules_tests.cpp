@@ -220,6 +220,18 @@ TEST_CASE("project rules as JSON: factory presets round-trip, and wrong rules ar
 	CHECK_THAT(
 		refused(rules({filter("property", "propertyIsSet", "isPurple")}, "select")), ContainsSubstring("no property"));
 	CHECK_THAT(refused(rules({filter("position", "less", "x")}, "select")), ContainsSubstring("must be a number"));
+	// The conditions that need the transport are for positions, and the time base for positions and lengths.
+	CHECK_THAT(refused(rules({filter("length", "insideCycle", 0)}, "select")), ContainsSubstring("no condition"));
+	Json inSeconds = filter("position", "equal", 0.5);
+	inSeconds["timeBase"] = "seconds";
+	const ProjectRules timed = projectRulesFromJson(rules({inSeconds}, "select"));
+	REQUIRE(timed.filters.size() == 1);
+	CHECK(timed.filters[0].timeBase == midi::LogicalTimeBase::Seconds);
+	CHECK(toJson(timed).at("filters").at(0).at("timeBase") == "seconds");
+	Json nameInSeconds = filter("name", "equal", "x");
+	nameInSeconds["timeBase"] = "seconds";
+	CHECK_THAT(refused(rules({nameInSeconds}, "select")),
+		ContainsSubstring("time base is for the position and the length only"));
 	Json open = filter("containerType", "equal", "part");
 	open["open"] = 1;
 	CHECK_THAT(refused(rules({open}, "select")), ContainsSubstring("not closed"));
@@ -329,6 +341,75 @@ TEST_CASE("project.findByRules finds tracks, parts and events", "[integration]")
 	CHECK_THAT(reject(f.client, "project.findByRules", {{"preset", "Nope"}}),
 		ContainsSubstring("no project rule preset Nope"));
 	CHECK_THAT(reject(f.client, "project.findByRules", Json::object()), ContainsSubstring("rules or preset"));
+}
+
+TEST_CASE("project rules read positions by the transport and in other time bases", "[integration]")
+{
+	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second, 24000 samples and 12.5 frames. The parts are at
+	// a quarter note and at two, and the cycle marker runs from the first to the second.
+	Fixture f;
+	using Ids = std::vector<ObjectId>;
+	const auto found = [&f](const Json& line, Json extra = Json::object())
+	{
+		extra["rules"] = rules({filter("containerType", "equal", "part"), line}, "select");
+		return f.find(extra).at("events").get<Ids>();
+	};
+	const auto inBase = [](const char* condition, double p1, double p2, const char* base)
+	{
+		Json line = filter("position", condition, p1, p2);
+		line["timeBase"] = base;
+		return line;
+	};
+
+	SECTION("a time base other than ticks")
+	{
+		CHECK(found(inBase("equal", 0.5, 0, "seconds")) == Ids{f.full});
+		CHECK(found(inBase("equal", 24000, 0, "samples")) == Ids{f.full});
+		CHECK(found(inBase("equal", 12.5, 0, "frames")) == Ids{f.full});
+		CHECK(found(inBase("insideRange", 0.4, 0.6, "seconds")) == Ids{f.full});
+		CHECK(found(inBase("insideRange", 0.6, 0.7, "seconds")).empty());
+		// Lengths are read in the base too: the parts are a quarter note long.
+		Json length = filter("length", "equal", 0.5);
+		length["timeBase"] = "seconds";
+		CHECK(found(length) == Ids{f.full, f.empty});
+	}
+
+	SECTION("bar ranges")
+	{
+		// 4/4: the parts are on the second and third beats of the first bar, at 480 and 960 ticks into it.
+		CHECK(found(filter("position", "insideBarRange", 480, 480)) == Ids{f.full});
+		CHECK(found(filter("position", "insideBarRange", 960, 960)) == Ids{f.empty});
+		CHECK(found(filter("position", "outsideBarRange", 480, 480)) == Ids{f.empty});
+	}
+
+	SECTION("the cursor")
+	{
+		run(f.client, "transport.locate", {{"position", 24000}});
+		CHECK(found(filter("position", "beforeCursor", 0)).empty());
+		CHECK(found(filter("position", "beyondCursor", 0)) == Ids{f.empty});
+	}
+
+	SECTION("the locators")
+	{
+		run(f.client, "transport.set", {{"left", 24000}, {"right", 48000}});
+		CHECK(found(filter("position", "insideCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "outsideCycle", 0)) == Ids{f.empty});
+		CHECK(found(filter("position", "exactlyMatchingCycle", 0)) == Ids{f.full});
+	}
+
+	SECTION("the cycle marker the command names")
+	{
+		CHECK(found(filter("position", "insideSelectedMarker", 0)).empty());
+		Json withMarker = filter("position", "insideSelectedMarker", 0);
+		CHECK(found(withMarker, {{"marker", f.marker}}) == Ids{f.full});
+		// Only a cycle marker has a zone.
+		const ObjectId position = run(
+			f.client, "marker.add", {{"type", "position"}, {"track", f.markers}, {"position", 0}, {"name", "Start"}})
+									  .at("marker")
+									  .at("id")
+									  .get<ObjectId>();
+		CHECK(found(withMarker, {{"marker", position}}).empty());
+	}
 }
 
 TEST_CASE("project.applyRules transforms and deletes in one undo step", "[integration]")

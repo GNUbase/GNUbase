@@ -24,7 +24,10 @@ namespace gnubase::engine::midi
 		constexpr const char* g_targets[] = {
 			"position", "length", "subtype", "mainValue", "channel", "type", "secondaryValue"};
 		constexpr const char* g_conditions[] = {"equal", "unequal", "bigger", "biggerOrEqual", "less", "lessOrEqual",
-			"insideRange", "outsideRange", "noteIsEqualTo"};
+			"insideRange", "outsideRange", "insideBarRange", "outsideBarRange", "beforeCursor", "beyondCursor",
+			"insideCycle", "outsideCycle", "insideTrackLoop", "exactlyMatchingCycle", "insideSelectedMarker",
+			"noteIsEqualTo"};
+		constexpr const char* g_timeBases[] = {"ticks", "seconds", "samples", "frames"};
 		constexpr const char* g_joins[] = {"and", "or"};
 		constexpr const char* g_functions[] = {"delete", "transform", "insert", "insertExclusive", "select"};
 		constexpr const char* g_operations[] = {"add", "subtract", "multiplyBy", "divideBy", "roundBy", "setRandom",
@@ -71,11 +74,24 @@ namespace gnubase::engine::midi
 			return result < 0 ? result + divisor : result;
 		}
 
-		bool test(const FilterLine& line, const LogicalEvent& event) noexcept
+		// Positions in project ticks, from logical ticks.
+		constexpr double g_projectTicksPerLogicalTick =
+			static_cast<double>(time::g_ticksPerQuarter) / g_logicalTicksPerQuarter;
+
+		double seconds(double ticks, const LogicalPositionContext& context) noexcept
 		{
+			if (context.tempo == nullptr)
+				return ticks;
+			return context.tempo->toSecondsExact(ticks * g_projectTicksPerLogicalTick);
+		}
+
+		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context) noexcept
+		{
+			if (line.target == LogicalTarget::Position || line.target == LogicalTarget::Length)
+				return matchesTime(line.condition, valueOf(event, line.target), line.parameter1, line.parameter2,
+					line.timeBase, context);
 			const double value = valueOf(event, line.target);
 			const double p1 = line.parameter1;
-			const double p2 = line.parameter2;
 			switch (line.condition)
 			{
 			case LogicalCondition::Equal:
@@ -91,14 +107,15 @@ namespace gnubase::engine::midi
 			case LogicalCondition::LessOrEqual:
 				return value <= p1;
 			case LogicalCondition::InsideRange:
-				return value >= p1 && value <= p2;
+				return value >= p1 && value <= line.parameter2;
 			case LogicalCondition::OutsideRange:
-				return value < p1 || value > p2;
+				return value < p1 || value > line.parameter2;
 			case LogicalCondition::NoteIsEqualTo:
 				return floorMod(static_cast<int>(std::lround(value)), 12) ==
 					floorMod(static_cast<int>(std::lround(p1)), 12);
+			default: // positions only
+				return false;
 			}
-			return false;
 		}
 
 		double apply(const ActionLine& action, const LogicalEvent& event, double value, LogicalRandom& random) noexcept
@@ -245,6 +262,14 @@ namespace gnubase::engine::midi
 			}
 			if (line.condition == LogicalCondition::NoteIsEqualTo && line.target != LogicalTarget::Subtype)
 				throw std::invalid_argument(name + ": noteIsEqualTo is for the subtype only");
+			if (needsTransport(line.condition) && line.target != LogicalTarget::Position)
+				throw std::invalid_argument(
+					name + ": " + g_conditions[static_cast<size_t>(line.condition)] + " is for the position only");
+			line.timeBase =
+				static_cast<LogicalTimeBase>(indexOf(g_timeBases, text(item, "timeBase", name, "ticks"), "time base"));
+			if (line.timeBase != LogicalTimeBase::Ticks && line.target != LogicalTarget::Position &&
+				line.target != LogicalTarget::Length)
+				throw std::invalid_argument(name + ": the time base is for the position and the length only");
 			return line;
 		}
 
@@ -300,7 +325,8 @@ namespace gnubase::engine::midi
 			return {{"open", line.open}, {"target", g_targets[target]},
 				{"condition", g_conditions[static_cast<size_t>(line.condition)]}, {"parameter1", std::move(p1)},
 				{"parameter2", line.parameter2}, {"close", line.close},
-				{"join", g_joins[static_cast<size_t>(line.join)]}};
+				{"join", g_joins[static_cast<size_t>(line.join)]},
+				{"timeBase", g_timeBases[static_cast<size_t>(line.timeBase)]}};
 		}
 
 		Json actionJson(const ActionLine& action)
@@ -335,8 +361,8 @@ namespace gnubase::engine::midi
 
 	bool operator==(const FilterLine& a, const FilterLine& b)
 	{
-		return std::tie(a.open, a.target, a.condition, a.parameter1, a.parameter2, a.close, a.join) ==
-			std::tie(b.open, b.target, b.condition, b.parameter1, b.parameter2, b.close, b.join);
+		return std::tie(a.open, a.target, a.condition, a.parameter1, a.parameter2, a.close, a.join, a.timeBase) ==
+			std::tie(b.open, b.target, b.condition, b.parameter1, b.parameter2, b.close, b.join, b.timeBase);
 	}
 
 	bool operator==(const ActionLine& a, const ActionLine& b)
@@ -360,9 +386,97 @@ namespace gnubase::engine::midi
 		return a.mode == b.mode && a.modules == b.modules;
 	}
 
-	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event) noexcept
+	bool matches(const FilterLine* lines, size_t count, const LogicalEvent& event,
+		const LogicalPositionContext& context) noexcept
 	{
-		return evaluateLines(lines, count, [&event](const FilterLine& line) { return test(line, event); });
+		return evaluateLines(
+			lines, count, [&event, &context](const FilterLine& line) { return test(line, event, context); });
+	}
+
+	double timeBaseValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+	{
+		if (base == LogicalTimeBase::Ticks || context.tempo == nullptr)
+			return ticks;
+		const double at = seconds(ticks, context);
+		switch (base)
+		{
+		case LogicalTimeBase::Seconds:
+		case LogicalTimeBase::Ticks:
+			break;
+		case LogicalTimeBase::Samples:
+			return at * context.sampleRate;
+		case LogicalTimeBase::Frames:
+			return at * context.framesPerSecond;
+		}
+		return at;
+	}
+
+	double inBarValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+	{
+		if (context.signatures == nullptr)
+			return timeBaseValue(ticks, base, context);
+		const time::Ticks project = std::llround(ticks * g_projectTicksPerLogicalTick);
+		const time::Ticks start = context.signatures->barStart(context.signatures->toBarsBeats(project).bar);
+		const double barStart = static_cast<double>(start) / g_projectTicksPerLogicalTick;
+		// The offset from the bar start, in the line's base: the two positions are in another base than ticks, so
+		// their difference is not what converting the offset alone gives while a tempo ramp runs.
+		return timeBaseValue(ticks, base, context) - timeBaseValue(barStart, base, context);
+	}
+
+	bool matchesTime(LogicalCondition condition, double ticks, double parameter1, double parameter2,
+		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept
+	{
+		const double p1 = parameter1;
+		const double p2 = parameter2;
+		const double value = timeBaseValue(ticks, timeBase, context);
+		// The transport's positions are project samples.
+		const double at = timeBaseValue(ticks, LogicalTimeBase::Samples, context);
+		switch (condition)
+		{
+		case LogicalCondition::Equal:
+			return value == p1;
+		case LogicalCondition::Unequal:
+			return value != p1;
+		case LogicalCondition::Bigger:
+			return value > p1;
+		case LogicalCondition::BiggerOrEqual:
+			return value >= p1;
+		case LogicalCondition::Less:
+			return value < p1;
+		case LogicalCondition::LessOrEqual:
+			return value <= p1;
+		case LogicalCondition::InsideRange:
+			return value >= p1 && value <= p2;
+		case LogicalCondition::OutsideRange:
+			return value < p1 || value > p2;
+		case LogicalCondition::InsideBarRange:
+		{
+			const double bar = inBarValue(ticks, timeBase, context);
+			return bar >= p1 && bar <= p2;
+		}
+		case LogicalCondition::OutsideBarRange:
+		{
+			const double bar = inBarValue(ticks, timeBase, context);
+			return bar < p1 || bar > p2;
+		}
+		case LogicalCondition::BeforeCursor:
+			return at < context.cursor;
+		case LogicalCondition::BeyondCursor:
+			return at > context.cursor;
+		case LogicalCondition::InsideCycle:
+			return at >= context.cycleStart && at < context.cycleEnd;
+		case LogicalCondition::OutsideCycle:
+			return at < context.cycleStart || at >= context.cycleEnd;
+		case LogicalCondition::InsideTrackLoop:
+			return context.trackLoop && at >= context.trackLoopStart && at < context.trackLoopEnd;
+		case LogicalCondition::ExactlyMatchingCycle:
+			return at == context.cycleStart;
+		case LogicalCondition::InsideSelectedMarker:
+			return context.selectedMarker && at >= context.markerStart && at < context.markerEnd;
+		case LogicalCondition::NoteIsEqualTo: // the subtype only
+			return false;
+		}
+		return false;
 	}
 
 	int LogicalRandom::between(int low, int high) noexcept
@@ -554,8 +668,8 @@ namespace gnubase::engine::midi
 		const Json filter = {{"type", "object"}, {"additionalProperties", false}, {"required", {"target", "condition"}},
 			{"properties",
 				{{"open", bracket}, {"target", choice(names(g_targets))}, {"condition", choice(names(g_conditions))},
-					{"parameter1", value}, {"parameter2", number}, {"close", bracket},
-					{"join", choice(names(g_joins))}}}};
+					{"parameter1", value}, {"parameter2", number}, {"close", bracket}, {"join", choice(names(g_joins))},
+					{"timeBase", choice(names(g_timeBases))}}}};
 		const Json action = {{"type", "object"}, {"additionalProperties", false}, {"required", {"target", "operation"}},
 			{"properties",
 				{{"target", choice(names(g_targets))}, {"operation", choice(names(g_operations))},

@@ -156,6 +156,133 @@ TEST_CASE("filter lines: conditions, and before or, and brackets", "[unit]")
 	CHECK(found(nested, note(70, 100, 3)));
 }
 
+TEST_CASE("positions and lengths in a time base, and the conditions that need the transport", "[unit]")
+{
+	// 120 BPM at 48 kHz: a quarter note is half a second, 24000 samples and half of 25 frames, so a tick of 480 to a
+	// quarter note is 1/960 of a second, and the note at 480 is at half a second.
+	gnubase::time::TempoMap tempo{120.0};
+	gnubase::time::SignatureMap signatures{};
+	LogicalPositionContext context;
+	context.tempo = &tempo;
+	context.signatures = &signatures;
+	context.sampleRate = 48000.0;
+	context.framesPerSecond = 25.0;
+	const auto finds = [&context](const Json& json, const LogicalEvent& event)
+	{
+		const LogicalRules r = parsed(json);
+		return matches(r.filters.data(), r.filters.size(), event, context);
+	};
+	const auto at = [](double position, double length = 120.0)
+	{
+		LogicalEvent event = note(60);
+		event.position = position;
+		event.length = length;
+		return event;
+	};
+	const auto inBase = [](const char* condition, double p1, double p2, const char* base)
+	{
+		Json line = filter("position", condition, p1, p2);
+		line["timeBase"] = base;
+		return line;
+	};
+
+	SECTION("the parameters of a position are in the line's time base")
+	{
+		const LogicalEvent half = at(480);
+		CHECK(finds(rules({filter("position", "equal", 480)}, "transform"), half));
+		CHECK(finds(rules({inBase("equal", 0.5, 0.0, "seconds")}, "transform"), half));
+		CHECK(finds(rules({inBase("equal", 24000, 0.0, "samples")}, "transform"), half));
+		CHECK(finds(rules({inBase("equal", 12.5, 0.0, "frames")}, "transform"), half));
+		CHECK(!finds(rules({inBase("equal", 480, 0.0, "seconds")}, "transform"), half));
+		CHECK(finds(rules({inBase("insideRange", 0.25, 0.75, "seconds")}, "transform"), half));
+		CHECK(!finds(rules({inBase("insideRange", 0.6, 0.75, "seconds")}, "transform"), half));
+		// Lengths too, which are read in ticks of 480 to a quarter note unless the line says otherwise.
+		Json length = filter("length", "equal", 0.0625);
+		length["timeBase"] = "seconds";
+		CHECK(finds(rules({length}, "transform"), at(0, 60)));
+	}
+
+	SECTION("bar ranges test how deep into its bar a position is")
+	{
+		// 4/4: the bar is 1920 ticks long, so the note at 1440 is on the fourth beat of the first bar.
+		const LogicalEvent fourth = at(1440);
+		CHECK(finds(rules({filter("position", "insideBarRange", 960, 1440)}, "transform"), fourth));
+		CHECK(!finds(rules({filter("position", "insideBarRange", 0, 959)}, "transform"), fourth));
+		CHECK(finds(rules({filter("position", "outsideBarRange", 0, 959)}, "transform"), fourth));
+		// The next bar starts its zone anew.
+		CHECK(finds(rules({filter("position", "insideBarRange", 960, 1440)}, "transform"), at(1440 + 1920)));
+		// A signature change moves the bar lines: in 5/4 a bar is 2400 ticks long, so 2160 is its last beat.
+		gnubase::time::SignatureMap fiveFour{
+			{gnubase::time::SignatureChange{0, gnubase::time::TimeSignature{5, 4}, {}}}};
+		context.signatures = &fiveFour;
+		CHECK(finds(rules({filter("position", "insideBarRange", 1920, 2400)}, "transform"), at(2160)));
+		CHECK(!finds(rules({filter("position", "insideBarRange", 1920, 2400)}, "transform"), at(1200)));
+		// The second bar's zone starts at its own start: 2400 + 2160 is as deep into it.
+		CHECK(finds(rules({filter("position", "insideBarRange", 1920, 2400)}, "transform"), at(2400 + 2160)));
+		context.signatures = &signatures;
+	}
+
+	SECTION("the cursor")
+	{
+		context.cursor = 24000.0; // half a second, where the note at 480 starts
+		CHECK(finds(rules({filter("position", "beforeCursor", 0)}, "transform"), at(479)));
+		CHECK(!finds(rules({filter("position", "beforeCursor", 0)}, "transform"), at(480)));
+		CHECK(finds(rules({filter("position", "beyondCursor", 0)}, "transform"), at(481)));
+		CHECK(!finds(rules({filter("position", "beyondCursor", 0)}, "transform"), at(480)));
+	}
+
+	SECTION("the locators")
+	{
+		context.cycleStart = 24000.0;
+		context.cycleEnd = 48000.0;
+		CHECK(finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(480)));
+		CHECK(!finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(0)));
+		CHECK(finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(959))); // up to the right one
+		CHECK(!finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(960)));
+		CHECK(finds(rules({filter("position", "outsideCycle", 0)}, "transform"), at(0)));
+		CHECK(!finds(rules({filter("position", "outsideCycle", 0)}, "transform"), at(480)));
+		CHECK(finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(480)));
+		CHECK(!finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(481)));
+	}
+
+	SECTION("the track loop and the selected cycle marker")
+	{
+		CHECK(!finds(rules({filter("position", "insideTrackLoop", 0)}, "transform"), at(480)));
+		context.trackLoop = true;
+		context.trackLoopStart = 24000.0;
+		context.trackLoopEnd = 48000.0;
+		CHECK(finds(rules({filter("position", "insideTrackLoop", 0)}, "transform"), at(480)));
+		CHECK(!finds(rules({filter("position", "insideTrackLoop", 0)}, "transform"), at(0)));
+		CHECK(!finds(rules({filter("position", "insideSelectedMarker", 0)}, "transform"), at(480)));
+		context.selectedMarker = true;
+		context.markerStart = 0.0;
+		context.markerEnd = 24000.0;
+		CHECK(finds(rules({filter("position", "insideSelectedMarker", 0)}, "transform"), at(0)));
+		CHECK(!finds(rules({filter("position", "insideSelectedMarker", 0)}, "transform"), at(480)));
+	}
+
+	SECTION("a line keeps its time base and its condition in JSON")
+	{
+		const Json line = inBase("insideBarRange", 0, 480, "seconds");
+		const LogicalRules parsedRules = logicalRulesFromJson(rules({line}, "transform"));
+		REQUIRE(parsedRules.filters.size() == 1);
+		CHECK(parsedRules.filters[0].timeBase == LogicalTimeBase::Seconds);
+		CHECK(parsedRules.filters[0].condition == LogicalCondition::InsideBarRange);
+		CHECK(logicalRulesFromJson(toJson(parsedRules)) == parsedRules);
+		// The conditions that need the transport are for the position, and the time base for positions and lengths.
+		const auto refused = [](const Json& json, const std::string& message)
+		{
+			INFO(json.dump());
+			CHECK_THROWS_WITH(logicalRulesFromJson(json), ContainsSubstring(message));
+		};
+		refused(rules({filter("length", "beforeCursor", 0)}, "transform"), "position only");
+		refused(rules({filter("channel", "insideCycle", 0)}, "transform"), "position only");
+		Json subtype = filter("subtype", "equal", 60);
+		subtype["timeBase"] = "seconds";
+		refused(rules({subtype}, "transform"), "time base is for the position and the length only");
+	}
+}
+
 TEST_CASE("actions: operations, ranges and repeatable random values", "[unit]")
 {
 	const auto changed = [](const std::vector<Json>& actions, LogicalEvent event, uint64_t seed = 0)
@@ -543,6 +670,89 @@ TEST_CASE("midi.applyRules applies rules and presets to parts in one undo step",
 			ContainsSubstring("equal or unequal"));
 		CHECK_THAT(reject(f.client, "midi.applyRules", {{"parts", Json::array({999})}, {"preset", "Init"}}),
 			ContainsSubstring("no MIDI part"));
+	}
+}
+
+TEST_CASE("midi.applyRules reads positions by the transport and in other time bases", "[integration]")
+{
+	// 120 BPM at 48 kHz: a quarter note (480 ticks) is half a second.
+	Fixture f;
+	const Json isNote = filter("type", "equal", "note");
+	const auto deletes = [&f, &isNote](const Json& line, const Json& extra = Json::object())
+	{
+		Json parameters = {{"parts", Json::array({f.part})}, {"rules", rules({isNote, line}, "delete")}};
+		for (const auto& [key, value] : extra.items())
+			parameters[key] = value;
+		return run(f.client, "midi.applyRules", parameters).at("found").get<size_t>();
+	};
+
+	SECTION("a time base other than ticks")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		for (const char* base : {"seconds", "samples", "frames"})
+		{
+			INFO(base);
+			Json line = base == std::string("seconds") ? filter("position", "equal", 0.5)
+				: base == std::string("samples")       ? filter("position", "equal", 24000)
+													   : filter("position", "equal", 12.5);
+			line["timeBase"] = base;
+			CHECK(deletes(line) == 1);
+			CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});
+			run(f.client, "history.undo");
+		}
+		CHECK(f.notes().size() == 3);
+	}
+
+	SECTION("before and beyond the cursor")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		run(f.client, "transport.locate", {{"position", 24000}}); // half a second
+		CHECK(deletes(filter("position", "beforeCursor", 0)) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"64/50@480", "67/10@960"});
+		run(f.client, "history.undo");
+		CHECK(deletes(filter("position", "beyondCursor", 0)) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "64/50@480"});
+		run(f.client, "history.undo");
+	}
+
+	SECTION("the cycle")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		run(f.client, "transport.set", {{"left", 24000}, {"right", 48000}});
+		CHECK(deletes(filter("position", "insideCycle", 0)) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});
+		run(f.client, "history.undo");
+		CHECK(deletes(filter("position", "outsideCycle", 0)) == 2);
+		CHECK(f.notes() == std::vector<std::string>{"64/50@480"});
+		run(f.client, "history.undo");
+		CHECK(deletes(filter("position", "exactlyMatchingCycle", 0)) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});
+		run(f.client, "history.undo");
+	}
+
+	SECTION("the cycle marker the command names")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		const ObjectId track = run(f.client, "track.add", {{"type", "marker"}}).at("track").at("id").get<ObjectId>();
+		const ObjectId marker = run(f.client, "marker.add",
+			{{"type", "cycle"}, {"track", track}, {"position", 0}, {"end", 24000}, {"name", "Verse"}})
+									.at("marker")
+									.at("id")
+									.get<ObjectId>();
+		// Without the marker the condition finds nothing.
+		CHECK(deletes(filter("position", "insideSelectedMarker", 0)) == 0);
+		CHECK(f.notes().size() == 3);
+		CHECK(deletes(filter("position", "insideSelectedMarker", 0), {{"marker", marker}}) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"64/50@480", "67/10@960"});
+	}
+
+	SECTION("bar ranges find the notes on one beat")
+	{
+		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		// 4/4: the note at 480 is on the second beat, and the one at 960 on the third.
+		CHECK(deletes(filter("position", "insideBarRange", 480, 479)) == 0);
+		CHECK(deletes(filter("position", "insideBarRange", 480, 480)) == 1);
+		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});
 	}
 }
 
