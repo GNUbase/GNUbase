@@ -883,6 +883,11 @@ namespace gnubase::engine
 				return Json{{"presets", presetsOf(engine, type)}};
 			});
 
+		// Where each modulator stands in its type's presets (Load previous/next Program, p. 1069): the name of the
+		// preset that modulator.loadPreset or modulator.stepPreset loaded last for it. Not part of the project or its
+		// history.
+		const auto presetSteps = std::make_shared<std::map<ObjectId, std::string>>();
+
 		model.addEdit(engine,
 			{"modulator.loadPreset", 1,
 				"Applies a user preset of the modulator's type (modulator.savePreset) to it: its settings, not its "
@@ -890,7 +895,7 @@ namespace gnubase::engine
 				"and modulator.presetsChanged. Returns the modulator.",
 				schema({{"modulator", integer}, {"name", text}}, {"modulator", "name"}), modulatorResult, false},
 			"Load modulator preset",
-			[&engine](Project& project, CommandContext& context)
+			[&engine, presetSteps](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Modulator& modulator = modulatorOf(project, parameters.at("modulator").get<ObjectId>());
@@ -909,8 +914,48 @@ namespace gnubase::engine
 					require(false, "there is no " + modulator.type + " preset " + name);
 				}
 				applyPreset(modulator, Json::parse(*text, nullptr, false));
+				(*presetSteps)[modulator.id] = name;
 				context.emit("modulator.presetsChanged", {{"type", modulator.type}, {"name", name}});
 				return resultOf(project, context, modulator);
+			});
+
+		model.addEdit(engine,
+			{"modulator.stepPreset", 1,
+				"Loads the user preset that follows the one the modulator loaded last in its type's list "
+				"(modulator.presets), or the one before it with direction -1 (Load previous Program and Load next "
+				"Program, reference manual p. 1069); the first one, or the last with -1, while it loaded none yet, and "
+				"around from the end of the list to its start. One undo step, as modulator.loadPreset. Emits "
+				"modulators.changed and modulator.presetsChanged. Returns the modulator and the name of the preset it "
+				"loaded.",
+				schema({{"modulator", integer}, {"direction", integer}}, {"modulator", "direction"}),
+				schema({{"modulator", object}, {"name", text}}, {"modulator", "name"}), false},
+			"Load the next or previous modulator preset",
+			[&engine, presetSteps](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Modulator& modulator = modulatorOf(project, parameters.at("modulator").get<ObjectId>());
+				const int64_t direction = parameters.at("direction").get<int64_t>();
+				require(direction == 1 || direction == -1,
+					"direction is 1 for the next preset and -1 for the previous one");
+				const Json presets = presetsOf(engine, modulator.type);
+				require(!presets.empty(), "there is no " + modulator.type + " preset to load");
+				int64_t current = -1;
+				if (const auto last = presetSteps->find(modulator.id); last != presetSteps->end())
+					for (size_t index = 0; index < presets.size(); ++index)
+						if (presets.at(index).at("name") == last->second)
+							current = static_cast<int64_t>(index);
+				const int64_t count = static_cast<int64_t>(presets.size());
+				const int64_t next =
+					current < 0 ? (direction > 0 ? 0 : count - 1) : ((current + direction) % count + count) % count;
+				const std::string name = presets.at(static_cast<size_t>(next)).at("name").get<std::string>();
+				const auto text = files::readFile(presetFile(engine, modulator.type, name));
+				require(text.has_value(), "there is no " + modulator.type + " preset " + name);
+				applyPreset(modulator, Json::parse(*text, nullptr, false));
+				(*presetSteps)[modulator.id] = name;
+				context.emit("modulator.presetsChanged", {{"type", modulator.type}, {"name", name}});
+				Json result = resultOf(project, context, modulator);
+				result["name"] = name;
+				return result;
 			});
 
 		ProjectModel::addControl(engine,

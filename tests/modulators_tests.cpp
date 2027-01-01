@@ -1555,6 +1555,58 @@ TEST_CASE("modulator presets are saved, listed, loaded, removed and made the def
 		reject(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "a/b"}}), ContainsSubstring("name"));
 }
 
+TEST_CASE("Load next and Load previous Program step through a modulator's type's presets", "[unit]")
+{
+	// Reference manual p. 1069: the presets of the type in their order, around from an end to the other, each step one
+	// undo step.
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId modulator = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
+	const auto frequency = [&client]
+	{ return run(client, "modulator.list").at("modulators").at(0).at("parameters").at("frequency"); };
+	const auto step = [&client, modulator](int direction)
+	{ return run(client, "modulator.stepPreset", {{"modulator", modulator}, {"direction", direction}}); };
+	// No preset of the type: refused.
+	CHECK_THAT(reject(client, "modulator.stepPreset", {{"modulator", modulator}, {"direction", 1}}),
+		ContainsSubstring("no lfo preset"));
+	// Three presets, which the list orders by name.
+	for (const auto& [name, hertz] : {std::pair<const char*, double>{"Slow", 2.0}, {"Medium", 4.0}, {"Fast", 8.0}})
+	{
+		run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", hertz}}}});
+		run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", name}});
+	}
+	// The first one, then forward, and around from the last to the first.
+	const Json first = step(1);
+	CHECK(first.at("name") == "Fast");
+	CHECK(first.at("modulator").at("parameters").at("frequency") == 8.0);
+	CHECK(frequency() == 8.0);
+	CHECK(step(1).at("name") == "Medium");
+	CHECK(step(1).at("name") == "Slow");
+	CHECK(step(1).at("name") == "Fast");
+	// Backward, and around the other way.
+	CHECK(step(-1).at("name") == "Slow");
+	CHECK(frequency() == 2.0);
+	CHECK(step(-1).at("name") == "Medium");
+	// A modulator that loaded none yet starts at the last one backward.
+	const ObjectId other = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+							   .at("modulator")
+							   .at("id")
+							   .get<ObjectId>();
+	CHECK(run(client, "modulator.stepPreset", {{"modulator", other}, {"direction", -1}}).at("name") == "Slow");
+	// Each step is one undo step, and a direction other than 1 and -1 is refused.
+	const int position = run(client, "history.get").at("position").get<int>();
+	step(1);
+	CHECK(run(client, "history.get").at("position") == position + 1);
+	CHECK_THAT(reject(client, "modulator.stepPreset", {{"modulator", modulator}, {"direction", 2}}),
+		ContainsSubstring("direction"));
+}
+
 TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")
 {
 	Modulated track("lfo");
