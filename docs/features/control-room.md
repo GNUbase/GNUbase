@@ -287,7 +287,7 @@ and the panel, which sets the level to the reference level once, not the referen
 is on. The panel leaves to the Control Room window the downmix presets' Add and Remove with the preset's output
 configuration and levels, the cue mix context menu, Auto Disable Talkback (pp. 522, 528), the Input Gain and Phase of
 the monitors and the phones (pp. 521, 529–530), and the Talk button's momentary mode, which a held click gives in the
-window.
+window. A cue send's On, pre/post switch and pan have no lanes: the reference automates the cue send's level (p. 888).
 
 ## Checks
 
