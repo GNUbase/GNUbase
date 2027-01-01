@@ -744,8 +744,8 @@ namespace gnubase::engine
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:
-		// an instrument's, a MIDI effect's, and the pre section's, which channel.set doesn't pass on either
-		// (docs/features/link-groups.md). A plugin's parameter goes on at the slot level instead (p. 460).
+		// an instrument's, a MIDI effect's, a cue send's level, and the pre section's, which channel.set doesn't pass
+		// on either (docs/features/link-groups.md). A plugin's parameter goes on at the slot level instead (p. 460).
 		const char* linkKey(const AutomationTarget& target)
 		{
 			switch (target.type)
@@ -776,8 +776,8 @@ namespace gnubase::engine
 		// section's parameter by as much as they moved (a switch as it is now, p. 460 without Abs), and a plugin's
 		// parameter to the same slot of the others. With absolute (Abs, p. 460) every value goes on as it is now. The
 		// channels of quickLink (Q-Link, p. 461) take the change as if a group linked them all, with the channels
-		// linked to them, and also the pre section and the combined panner's sides, which no group links. Announces
-		// every channel and slot it changed.
+		// linked to them, and also the pre section, the combined panner's sides and a cue send's level, which no
+		// group links. Announces every channel and slot it changed.
 		void passOn(Project& project, const ProjectModel& model, const Channel& channel,
 			const ChannelParameter& parameter, double before, double newValue, const Json& parameters,
 			CommandContext& context)
@@ -830,8 +830,9 @@ namespace gnubase::engine
 				targets = linkedTo(project, channel.id, key, linked, quick);
 			else if (parameter.target.type == AutomationTargetType::Strip ||
 				parameter.target.type == AutomationTargetType::PanLeft ||
-				parameter.target.type == AutomationTargetType::PanRight)
-				targets = quick; // the pre section and the combined panner's sides: Q-Link only
+				parameter.target.type == AutomationTargetType::PanRight ||
+				parameter.target.type == AutomationTargetType::CueSendLevel)
+				targets = quick; // the pre section, the combined panner's sides and a cue send's level: Q-Link only
 			for (const ObjectId other : targets)
 			{
 				Channel& to = project.channels.at(other);
@@ -871,6 +872,13 @@ namespace gnubase::engine
 					{
 						double& sendLevel = to.sends[parameter.target.number - 1].level;
 						sendLevel = follow(sendLevel, parameter.info);
+					}
+					break;
+				case AutomationTargetType::CueSendLevel: // and only such a channel has cue sends
+					if (to.format != ChannelFormat::None)
+					{
+						double& cueLevel = to.cueSends[parameter.target.number - 1].level;
+						cueLevel = follow(cueLevel, parameter.info);
 					}
 					break;
 				default: // a section's parameter, which only a channel with audio has
@@ -1862,8 +1870,8 @@ namespace gnubase::engine
 			{"automation.release", 1,
 				"Lets go of controls without changing them, as the end of a drag does (the mouse button up): what "
 				"released does in channel.set, bus.set and parameter.set, but without a value. controls names them by "
-				"the parameters of those commands: channel with volume, pan, panLeft, panRight, mute, sends, pre, eq "
-				"or "
+				"the parameters of those commands: channel with volume, pan, panLeft, panRight, mute, sends, cueSends, "
+				"pre, eq or "
 				"strip (every control of the channel with none of them), bus with pre, eq or strip, or channel with a "
 				"target; the values in them are ignored, and so are channels and busses that are gone. In touch mode "
 				"this punches their running write passes out at the project cursor, in latch and cross-over mode they "

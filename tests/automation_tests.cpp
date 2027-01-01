@@ -5595,6 +5595,39 @@ TEST_CASE("ending a waiting fader touch leaves the previous curve in place", "[i
 	CHECK(after.back().value == -18.0);
 }
 
+TEST_CASE("letting go of a cue send leaves the fader held beside it writing", "[integration]")
+{
+	OfflinePass pass;
+	run(pass.client, "cue.add", {{"format", "stereo"}, {"ports", {"Cue L", "Cue R"}}});
+	const ObjectId cue = idOf(run(pass.client, "automationLane.add",
+		{{"track", pass.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}, {"write", true}}),
+		"lane");
+	run(pass.client, "automation.set", {{"writeMode", "touch"}});
+	pass.render(64);
+	// Two controls of the channel are held: the fader and a cue send's level.
+	pass.write(-3.0);
+	run(pass.client, "channel.set", {{"channel", pass.channel}, {"cueSends", {{{"cue", 1}, {"level", -9.0}}}}});
+	REQUIRE(writing(pass.client, pass.lane));
+	REQUIRE(writing(pass.client, cue));
+	// A click on the cue send's On names no level: no lane is let go, and the fader's pass goes on.
+	run(pass.client, "channel.set",
+		{{"channel", pass.channel}, {"cueSends", {{{"cue", 1}, {"on", true}}}}, {"released", true}});
+	CHECK(writing(pass.client, cue));
+	CHECK(writing(pass.client, pass.lane));
+	// The cue send's drag ends: its level is let go, and only its lane with it.
+	run(pass.client, "channel.set",
+		{{"channel", pass.channel}, {"cueSends", {{{"cue", 1}, {"level", -12.0}}}}, {"released", true}});
+	CHECK(!writing(pass.client, cue));
+	CHECK(writing(pass.client, pass.lane));
+	// The fader's pass goes on writing, which it doesn't when every lane of the channel was let go.
+	pass.render(64);
+	pass.write(-6.0);
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(!points.empty());
+	CHECK(points.back().value == -6.0);
+	CHECK(points.back().position >= 64);
+}
+
 TEST_CASE("releasing a fader that waits after a locate restores automation playback", "[integration]")
 {
 	const auto capture = [](bool gesture)

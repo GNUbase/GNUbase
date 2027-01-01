@@ -6580,10 +6580,17 @@ namespace gnubase::engine
 						const auto number = send.at("send").get<uint8_t>();
 						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
 					}
+		// A cue send has a level lane only, which the cue it names releases.
+		if (parameters.contains("cueSends"))
+			for (const Json& cue : parameters.at("cueSends"))
+				if (cue.contains("level"))
+					releaseAutomationLane(project, context, track->first,
+						{AutomationTargetType::CueSendLevel, 0, cue.at("cue").get<uint8_t>(), 0, 0});
 		// The pre, eq, strip and surround keys release the lanes of their sections' parameters; named, they are
-		// controls even without lanes, so they never release every control of the channel; nor do sends without these.
-		any = any || parameters.contains("sends") || parameters.contains("pre") || parameters.contains("eq") ||
-			parameters.contains("strip") || parameters.contains("surround") ||
+		// controls even without lanes, so they never release every control of the channel; nor do sends or cue sends
+		// without these.
+		any = any || parameters.contains("sends") || parameters.contains("cueSends") || parameters.contains("pre") ||
+			parameters.contains("eq") || parameters.contains("strip") || parameters.contains("surround") ||
 			parameters.contains("directRouting"); // its switches are never held
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
