@@ -221,9 +221,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   its kind in the channel's format is disabled, as are Lt/Rt and its phase shift where the conversion isn't a 5.1 mix
   into stereo, the phase shift also while the encoding is off. Every click and every drag are one undo step of
   `channel.set`'s `converter`, named `undo.changeFormatConverter` in the user's language, as the panner's steps are
-  `undo.panInSurround`. The panel takes each change from `channel.set`'s own answer, the channel it returns, so a
-  click builds on the one before it even before the engine answered, and a drag asks for no read of the project
-  between its steps; the project read it follows fills it in again when anything else changed.
+  `undo.panInSurround`. It takes each change from `channel.changed` and from `channel.set`'s own answer, the channel
+  that command returns, so a click builds on the one before it also before the engine answered, and no read of the
+  project follows each step of a drag. A project read adds what a change of the converter never moves: the channel's
+  destination, its format and the name of the track it plays.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel

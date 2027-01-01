@@ -26,9 +26,9 @@ namespace gnubase::ui
 	// top channels and the LFE channel, the two listens, the levels, the low-pass filter, the Lt/Rt matrix encoding and
 	// its phase shift, and Reset Parameters. The app opens it from the place of the panner's miniature, where the
 	// channel plays its format converter instead of a panner (p. 835), and calls show with the channel. It keeps the
-	// channel and its destination, and fills the controls again when the project was read or changed, or when
-	// channel.set answered a change with the channel it returns. Every change goes to channel.set as the channel's
-	// converter, one undo step per click. Use it on the UI thread; the binding and the strings must outlive it.
+	// channel as channel.changed and channel.set's answer give it, as new as the engine, and its destination and its
+	// track's name from the project read it follows. Every change goes to channel.set as the channel's converter, one
+	// undo step per click. Use it on the UI thread; the binding and the strings must outlive it.
 	class FormatConverterPanel final : private Rml::EventListener
 	{
 	public:
