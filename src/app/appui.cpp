@@ -71,10 +71,10 @@ namespace gnubase::app
 			{
 				if (event.GetId() != Rml::EventId::Click)
 					return;
-				Rml::Element* target = event.GetTargetElement();
-				Rml::Element* item = target == nullptr
-					? nullptr
-					: (target->GetTagName() == "menuitem" ? target : target->Closest("menuitem"));
+				const Rml::Element* target = event.GetTargetElement();
+				const Rml::Element* item = nullptr;
+				if (target != nullptr)
+					item = target->GetTagName() == "menuitem" ? target : target->Closest("menuitem");
 				if (item == nullptr || item->HasAttribute("disabled") || !item->HasAttribute("host-menu-action"))
 					return;
 				m_chosen(item->HasAttribute("host-menu-plugin"),
@@ -1240,7 +1240,7 @@ namespace gnubase::app
 		if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end() &&
 			found->second.frame && found->second.width > 0 && found->second.height > 0)
 		{
-			const ui::Rect frame = found->second.frame.value();
+			const ui::Rect frame = found->second.frame.value_or(ui::Rect{});
 			const int border = std::max(0, (frame.width - found->second.width) / 2);
 			pointX = frame.x + border + localX;
 			pointY = frame.y + frame.height - found->second.height - border + localY;
@@ -3580,7 +3580,7 @@ namespace gnubase::app
 			{
 				if (m_pluginHostMenu && m_pluginHostMenu->window == window.id())
 				{
-					Rml::Element* menu = m_pluginHostMenu->menu.get();
+					const Rml::Element* menu = m_pluginHostMenu->menu.get();
 					if (menu == nullptr || !menu->IsClassSet("open"))
 					{
 						const uint64_t slot = m_pluginHostMenu->slot;
