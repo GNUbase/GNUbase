@@ -69,6 +69,8 @@ namespace gnubase::engine
 		std::vector<dsp::WarpPoint> warp;
 		dsp::StretchAlgorithm algorithm;
 		std::vector<dsp::PitchPoint> pitch;
+		std::vector<dsp::FormantPoint> formants;
+		std::vector<dsp::GainPoint> gains;
 	};
 
 	// A clip of the project: its media file (an id of RenderSnapshot::media) and its fades, for auditioning it on its

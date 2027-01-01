@@ -929,6 +929,24 @@ namespace gnubase::ui
 				}
 				return rml + "</div>";
 			}
+			const auto modules = [&text](const char* slot)
+			{
+				return channelstrip::moduleControls(
+					slot,
+					[&text](
+						const std::string& param, const char* title, channelstrip::Range range, const std::string& unit)
+					{
+						if (unit == "Hz")
+							return stripValueField(param, text(title), range, 10.0, 0, text("mixer.unitHz"));
+						if (unit == "ms")
+							return stripValueField(param, text(title), range, 1.0, 0, text("preferences.unitMs"));
+						return unit == "dB"
+							? stripValueField(param, text(title), range, 0.5, 1, text("preferences.unitDb"))
+							: stripValueField(param, text(title), range, 1.0, 0, unit);
+					},
+					[&text](const std::string& param, const char* title, const char* label)
+					{ return stripToggle(param, text(title), text(label), true); });
+			};
 			if (section == "strip")
 				return R"(<button class="section-header" data-i18n="inspector.section.strip"/><div class="section-body">)" +
 					stripRow(stripToggle("strip.gate.on", text("mixer.noiseGate"), text("mixer.noiseGateShort"), true) +
@@ -952,11 +970,24 @@ namespace gnubase::ui
 							channelstrip::g_compressorRelease, 1.0, 0, text("preferences.unitMs")) +
 						stripValueField("strip.compressor.makeup", text("inspector.compressorMakeup"),
 							channelstrip::g_compressorMakeup, 0.1, 1, text("preferences.unitDb"))) +
+					stripRow(stripToggle(
+								 "strip.tools.on", text("channelStrip.tools"), text("channelStrip.toolsShort"), true) +
+						stripSelect("strip.tools.type", text("channelStrip.toolsType")) + modules("tools")) +
+					stripRow(stripToggle("strip.saturation.on", text("channelStrip.saturation"),
+								 text("channelStrip.saturationShort"), true) +
+						stripSelect("strip.saturation.type", text("channelStrip.saturationType")) +
+						modules("saturation")) +
 					stripRow(stripToggle("strip.limiter.on", text("mixer.limiter"), text("mixer.limiterShort"), true) +
-						stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
-							channelstrip::g_limiterThreshold, 0.5, 1, text("preferences.unitDb")) +
-						stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
-							channelstrip::g_limiterRelease, 1.0, 0, text("preferences.unitMs"))) +
+						stripSelect("strip.limiter.type", text("channelStrip.limiterType")) +
+						channelstrip::shownWith(
+							stripValueField("strip.limiter.threshold", text("inspector.limiterThreshold"),
+								channelstrip::g_limiterThreshold, 0.5, 1, text("preferences.unitDb")),
+							"limiter.brickwall") +
+						channelstrip::shownWith(
+							stripValueField("strip.limiter.release", text("inspector.limiterRelease"),
+								channelstrip::g_limiterRelease, 1.0, 0, text("preferences.unitMs")),
+							"limiter.brickwall") +
+						modules("limiter")) +
 					"</div>";
 			return {};
 		}
@@ -1553,6 +1584,13 @@ namespace gnubase::ui
 			else if (value->is_number())
 				setAttribute(*control, "value",
 					fieldValue(stepKey(m_stepOwner, channel.at("id"), param), widgets::format(value->get<float>())));
+		}
+		if (Rml::Element* section = m_root->QuerySelector("[section=strip]");
+			section != nullptr && channel.contains("strip"))
+		{
+			channelstrip::showModules(*section, m_binding.playing(channel, "strip").at("strip"), "unavailable");
+			if (Rml::Element* header = section->QuerySelector(".section-header"))
+				m_insertRack->setStripPresets(*header, channel.at("id").get<uint64_t>()); // pp. 488-489
 		}
 	}
 
