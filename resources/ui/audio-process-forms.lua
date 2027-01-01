@@ -281,6 +281,7 @@ local function curveControl(form, field)
 	local kind = field.curve
 	local curve = form.shown[field.id]
 	local handler = "AudioProcessForms.curveChanged('" .. form.prefix .. "', '" .. field.id .. "', event)"
+	local ended = "AudioProcessForms.curveEnded('" .. form.prefix .. "', '" .. field.id .. "', event)"
 	local parts = {'<div class="field curve-field"><span class="label">' ..
 		forms.escape(forms.text(field.label)) .. '</span><div class="curve-editor" id="' .. base .. '">'}
 	if kind == "fade" then
@@ -302,7 +303,7 @@ local function curveControl(form, field)
 		parts[#parts + 1] = '<fadedisplay id="' .. base .. '-display" fade="' ..
 			(form.process == "fadeOut" and "out" or "in") .. '" shape="' .. forms.escape(curve.shape or "linear") ..
 			'" interpolation="' .. forms.escape(curve.interpolation or "spline") .. '" points="' ..
-			forms.escape(fadePointsValue(curve)) .. '" onchange="' .. handler .. '"/>'
+			forms.escape(fadePointsValue(curve)) .. '" onchange="' .. handler .. '" ongestureend="' .. ended .. '"/>'
 	else
 		local interpolations = {}
 		for _, choice in ipairs(curveInterpolations) do
@@ -314,7 +315,7 @@ local function curveControl(form, field)
 			handler .. '">' .. table.concat(interpolations) .. "</select></div>"
 		parts[#parts + 1] = '<envelopedisplay id="' .. base .. '-display" interpolation="' ..
 			forms.escape(curve.interpolation or "linear") .. '" points="' ..
-			forms.escape(envelopePointsValue(curve)) .. '" onchange="' .. handler .. '"/>'
+			forms.escape(envelopePointsValue(curve)) .. '" onchange="' .. handler .. '" ongestureend="' .. ended .. '"/>'
 	end
 	parts[#parts + 1] = '<div class="curve-presets"><span id="' .. base ..
 		'-preset-field">' .. presetSelect(form, field, "") .. '</span><input type="text" id="' .. base ..
@@ -590,7 +591,7 @@ function forms.curveChanged(prefix, fieldId, event)
 	local base = prefix .. fieldId
 	local id = target and target.id or ""
 	local curve = form.shown[fieldId]
-	local changed = false
+	local changed, dragging = false, false
 	if id == base .. "-display" then
 		local text = event.parameters and event.parameters.value or (target and target:GetAttribute("points")) or ""
 		if field.curve == "fade" then
@@ -598,7 +599,7 @@ function forms.curveChanged(prefix, fieldId, event)
 		else
 			curve.points = parseEnvelopePoints(text, curve.points)
 		end
-		changed = true
+		changed, dragging = true, true
 		form:clearPreset(field)
 	elseif id == base .. "-shape" then
 		local shape = tostring(target:GetAttribute("value") or "linear")
@@ -636,7 +637,18 @@ function forms.curveChanged(prefix, fieldId, event)
 			changed = true
 		end
 	end
-	if changed and form.onEdit then form.onEdit() end
+	if changed and form.onEdit then form.onEdit(dragging) end
+end
+
+-- The end of a drag in a curve display: the curve it drew is the one to take in now.
+function forms.curveEnded(prefix, fieldId, event)
+	local form = forms.open and forms.open[prefix]
+	if form == nil or form.filling or form.syncing or form.shown == nil then return end
+	local field = fieldOf(form, fieldId)
+	if field == nil or field.curve == nil then return end
+	local target = event.target_element
+	if target == nil or target.id ~= prefix .. fieldId .. "-display" then return end
+	if form.onEdit then form.onEdit(false) end
 end
 
 function forms.curveSavePreset(prefix, fieldId)

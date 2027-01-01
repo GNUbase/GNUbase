@@ -35,7 +35,7 @@ namespace gnubase::engine
 		std::string field;                          // the rules' key in a preset's JSON, e.g. "rules"
 		// What tells one preset from another, its name unless set, e.g. its type and its name. Presets with different
 		// identities may share a name; find, rulesOf and rename still go by name.
-		std::function<std::string(const Preset&)> identity;
+		std::function<std::string(const Preset&)> identity = {};
 	};
 
 	// The user's presets after the factory ones, identities unique among both. Every change starts from the presets in

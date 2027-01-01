@@ -472,9 +472,9 @@
 					end
 					form:show(element("fields"), window.adding and (forms.last[process] or {}) or
 						forms.shown(process, row.process.settings), source, range)
-					form.onEdit = function()
+					form.onEdit = function(dragging)
 						if window.adding then return end
-						if window.autoApply then
+						if window.autoApply and not dragging then
 							window.apply()
 						else
 							window.dirty = true

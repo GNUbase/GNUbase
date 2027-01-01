@@ -253,7 +253,8 @@ namespace gnubase::ui
 		// name as audioEvent.setFades takes it) or its points (points, see parsePoints) and interpolation, the points
 		// as handles. A press on a point grabs it, elsewhere it adds one there; a drag moves it between its neighbours,
 		// and a release outside the display removes it. Each change sets points and sends a "change" event with them
-		// as "value". A disabled display takes no edits. With splice, the splice point of a crossfade's fade: where
+		// as "value"; the release sends "gestureend" when the points differ from those at the press. A disabled display
+		// takes no edits. With splice, the splice point of a crossfade's fade: where
 		// its curve is halfway, the curve and faded waveform stretch around it as the engine plays them, and a dashed
 		// <curve class="splice"> marks it (reference manual pp. 390-392). The curve and the handles are <curve>
 		// elements, which the themes style. Behind them, peaks (see parsePeaks) are the waveform of the fade's stretch:
@@ -437,7 +438,7 @@ namespace gnubase::ui
 				}
 				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					commit();
+					release();
 				}
 			}
 
@@ -450,6 +451,7 @@ namespace gnubase::ui
 				const float radius =
 					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
 				m_pressedPoints = formatPoints(m_fade.points);
+				m_sentPoints = m_pressedPoints;
 				m_grabbed.reset();
 				m_outside = false;
 				for (size_t i = 0; i < m_fade.points.size(); ++i)
@@ -472,7 +474,7 @@ namespace gnubase::ui
 					}
 				}
 				if (m_grabbed)
-					show();
+					change();
 			}
 
 			// Moves the grabbed point to the mouse, between its neighbours.
@@ -487,21 +489,35 @@ namespace gnubase::ui
 				points[index] = {
 					std::clamp(curvePosition(at).position, low, std::max(low, high)), std::clamp(at.gain, 0.0, 1.0)};
 				m_outside = !inside;
-				show();
+				change();
 			}
 
-			// Takes the points the mouse made, and tells the document when they differ from those at the press.
-			void commit()
+			// Takes the points the mouse made, and tells the document the drag is over when they differ from those at
+			// the press.
+			void release()
 			{
 				if (!m_grabbed)
 					return;
 				m_fade = playing();
 				m_grabbed.reset();
 				m_outside = false;
-				const std::string value = formatPoints(m_fade.points);
+				change();
 				show();
-				if (value == m_pressedPoints)
+				if (m_sentPoints == m_pressedPoints)
 					return;
+				Rml::Dictionary parameters;
+				parameters["value"] = formatPoints(m_fade.points);
+				DispatchEvent("gestureend", parameters);
+			}
+
+			// Shows the points as they play now and tells the document when they differ from those it was told.
+			void change()
+			{
+				const std::string value = formatPoints(playing().points);
+				show();
+				if (value == m_sentPoints)
+					return;
+				m_sentPoints = value;
 				m_changing = true;
 				SetAttribute("points", value);
 				m_changing = false;
@@ -518,6 +534,7 @@ namespace gnubase::ui
 			Curve* m_handles = nullptr;
 			engine::Fade m_fade;
 			std::string m_pressedPoints;     // the points at the press
+			std::string m_sentPoints;        // the points the document was told of last
 			std::optional<double> m_splice;  // where the curve is halfway, from the splice attribute
 			std::optional<size_t> m_grabbed; // the point the mouse holds
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
@@ -527,8 +544,9 @@ namespace gnubase::ui
 		// <envelopedisplay>: the curve of the Envelope process (reference manual p. 589) from its points (points, see
 		// parseEnvelopePoints) and interpolation. A press on a point grabs it, elsewhere it adds one; a drag moves it
 		// between its neighbours and vertically across the volume range, and a release outside removes it. Each change
-		// sets points and sends a "change" event with them as "value". A disabled display takes no edits. The curve
-		// and the handles are <curve> elements, which the themes style.
+		// sets points and sends a "change" event with them as "value"; the release sends "gestureend" when the points
+		// differ from those at the press. A disabled display takes no edits. The curve and the handles are <curve>
+		// elements, which the themes style.
 		class EnvelopeDisplay final : public Rml::Element
 		{
 		public:
@@ -661,7 +679,7 @@ namespace gnubase::ui
 				}
 				else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_grabbed)
 				{
-					commit();
+					release();
 				}
 			}
 
@@ -674,6 +692,7 @@ namespace gnubase::ui
 				const float radius =
 					g_grabRadius * (GetContext() != nullptr ? GetContext()->GetDensityIndependentPixelRatio() : 1.0F);
 				m_pressedPoints = formatEnvelopePoints(m_points);
+				m_sentPoints = m_pressedPoints;
 				m_grabbed.reset();
 				m_outside = false;
 				for (size_t i = 0; i < m_points.size(); ++i)
@@ -689,7 +708,7 @@ namespace gnubase::ui
 					m_grabbed = static_cast<size_t>(next - m_points.begin());
 				}
 				if (m_grabbed)
-					show();
+					change();
 			}
 
 			// Moves the grabbed point to the mouse, between its neighbours.
@@ -703,21 +722,35 @@ namespace gnubase::ui
 				m_points[index].position = std::clamp(at.position, low, high);
 				m_points[index].volume = at.volume;
 				m_outside = !inside;
-				show();
+				change();
 			}
 
-			// Takes the points the mouse made, and tells the document when they differ from those at the press.
-			void commit()
+			// Takes the points the mouse made, and tells the document the drag is over when they differ from those at
+			// the press.
+			void release()
 			{
 				if (!m_grabbed)
 					return;
 				m_points = playing();
 				m_grabbed.reset();
 				m_outside = false;
-				const std::string value = formatEnvelopePoints(m_points);
+				change();
 				show();
-				if (value == m_pressedPoints)
+				if (m_sentPoints == m_pressedPoints)
 					return;
+				Rml::Dictionary parameters;
+				parameters["value"] = formatEnvelopePoints(m_points);
+				DispatchEvent("gestureend", parameters);
+			}
+
+			// Shows the points as they play now and tells the document when they differ from those it was told.
+			void change()
+			{
+				const std::string value = formatEnvelopePoints(playing());
+				show();
+				if (value == m_sentPoints)
+					return;
+				m_sentPoints = value;
 				m_changing = true;
 				SetAttribute("points", value);
 				m_changing = false;
@@ -732,6 +765,7 @@ namespace gnubase::ui
 			std::vector<EnvelopePoint> m_points;
 			engine::FadeInterpolation m_interpolation = engine::FadeInterpolation::Linear;
 			std::string m_pressedPoints;     // the points at the press
+			std::string m_sentPoints;        // the points the document was told of last
 			std::optional<size_t> m_grabbed; // the point the mouse holds
 			bool m_outside = false;          // the mouse holding it is outside the display: it is removed there
 			bool m_changing = false;         // the widget sets its own points attribute
