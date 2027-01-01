@@ -11,12 +11,12 @@ Measuring the engine's load while it plays, and benchmarks (#24).
   start has none before it. An offline render's blocks follow each other as fast as they can, which counts as jitter.
 - **Load of what is processed ahead** (#3209, the manual's preprocessed load, p. 1589): `prefetchLoad` is the load of
   the threads of [anticipative processing](prefetch.md), which `load` leaves out: the share of their time that they
-  spend processing, averaged over about 0.3 s, so at 1 they have no time left. `prefetchThreads` has each thread's and
-  is empty while there are none. Each thread adds up the time of the blocks it has processed (`PrefetchStream::work`),
-  and the audio thread takes it after each of its own. A single chain runs on one thread at a time, so one that needs
-  all of that thread's time shows as 1 / threads. `prefetchDropouts` counts the blocks of channels and busses that
-  played silence since the last reset, as a thread was late with them; they aren't in `overloads`, as the device's
-  block itself was on time.
+  spend processing, averaged over about 0.3 s, so at 1 they have no time left. `prefetchThreads` has each thread's,
+  0 where nothing can run ahead, and is empty while the setting is off. Each thread adds up the time of the blocks it
+  has processed (`PrefetchStream::work`), and the audio thread takes it after each of its own. A single chain runs on
+  one thread at a time, so one that needs all of that thread's time shows as 1 / threads. `prefetchDropouts` counts the
+  blocks of channels and busses that played silence since the last reset, as a thread was late with them; they aren't
+  in `overloads`, as the device's block itself was on time.
 - **Load over time** (#3335): `audio.performanceHistory` returns slices of about 0.05 s of blocks (or a longer block),
   each with its load, highest block, highest jitter and dropouts, and `prefetchLoad` and `prefetchDropouts` (#3209), so
   that a single late block still shows. The audio thread writes them into a ring of atomics that holds the last minute

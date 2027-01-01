@@ -572,18 +572,24 @@ TEST_CASE("audio.performance counts what was silent as it wasn't processed ahead
 	CHECK(dropouts() == 0);
 	run(client, "transport.play");
 	run(client, "audio.start");
+	const auto inSlices = [&client]
+	{
+		uint64_t sum = 0;
+		const Json history = run(client, "audio.performanceHistory");
+		for (const Json& slice : history.at("slices"))
+			sum += slice.at("prefetchDropouts").get<uint64_t>();
+		return sum;
+	};
 	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-	while (dropouts() == 0 && std::chrono::steady_clock::now() < end)
+	while (inSlices() == 0 && std::chrono::steady_clock::now() < end)
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	run(client, "audio.stop");
+	REQUIRE(inSlices() > 0);
+	// A slice's worth of blocks, in which nothing is late, fills the one that the device left open.
+	run(client, "audio.render", {{"frames", 2400}});
 	const uint64_t counted = dropouts();
-	CHECK(counted > 0);
+	CHECK(inSlices() == counted);
 	CHECK(run(client, "audio.get").at("prefetch").at("dropouts") == counted);
-	uint64_t inSlices = 0;
-	const Json history = run(client, "audio.performanceHistory");
-	for (const Json& slice : history.at("slices"))
-		inSlices += slice.at("prefetchDropouts").get<uint64_t>();
-	CHECK(inSlices <= counted); // the last slice isn't full yet
 
 	// A reset starts over, and the next measurement doesn't get the old ones again.
 	CHECK(run(client, "audio.resetPerformance").at("prefetchDropouts") == counted);
