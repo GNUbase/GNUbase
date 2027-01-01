@@ -4184,7 +4184,7 @@ namespace gnubase::ui
 	void Mixer::showPannerMenu(Rml::Element& control)
 	{
 		m_pannerSource.reset();
-		Rml::Element* pannerMenu = menu("mixer-panner-menu");
+		const Rml::Element* pannerMenu = menu("mixer-panner-menu");
 		const MixerChannel* channel = channelOf(&control);
 		if (pannerMenu == nullptr || channel == nullptr || channel->channel == nullptr)
 			return;
@@ -4208,7 +4208,7 @@ namespace gnubase::ui
 			else if (item->IsClassSet("channel-panner-menu"))
 			{
 				item->SetClass("hidden", !choice);
-				if (Rml::Element* submenu = item->GetFirstChild())
+				if (const Rml::Element* submenu = item->GetFirstChild())
 					for (int c = 0; c < submenu->GetNumChildren(); ++c)
 						if (Rml::Element* entry = submenu->GetChild(c); entry->HasAttribute("channel-panner"))
 							setChecked(*entry, attribute(*entry, "channel-panner") == chosen);

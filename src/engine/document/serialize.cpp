@@ -4232,6 +4232,22 @@ namespace gnubase::engine
 				project.videoEvents[event.id] = event;
 			}
 		}
+
+		// The Channel Panner submenu's choice a file stores (reference manual pp. 831-833): files from before it have
+		// the panner the routing gives, and a name this build doesn't know is a warning.
+		ChannelPanner channelPannerFromFile(
+			const Json& item, const std::string& name, std::vector<std::string>* warnings)
+		{
+			const Json stored = item.value("channelPanner", Json());
+			if (!stored.is_string())
+				return ChannelPanner::Panner;
+			const std::optional<ChannelPanner> choice = channelPannerFromName(stored.get<std::string>());
+			if (choice.has_value())
+				return *choice;
+			if (warnings != nullptr)
+				warnings->push_back(name + " channelPanner: no panner named \"" + stored.get<std::string>() + "\"");
+			return ChannelPanner::Panner;
+		}
 	}
 
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
@@ -4304,14 +4320,7 @@ namespace gnubase::engine
 			channel.panRight = checkedNumber(item.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 			channel.panBypass = item.value("panBypass", false);
 			// Files from before the Channel Panner submenu have the panner the routing gives.
-			if (const Json stored = item.value("channelPanner", Json()); stored.is_string())
-			{
-				const std::optional<ChannelPanner> choice = channelPannerFromName(stored.get<std::string>());
-				if (choice.has_value())
-					channel.channelPanner = *choice;
-				else if (warnings != nullptr)
-					warnings->push_back(name + " channelPanner: no panner named \"" + stored.get<std::string>() + "\"");
-			}
+			channel.channelPanner = channelPannerFromFile(item, name, warnings);
 			for (const auto& [key, value] :
 				{std::pair{"midiVolume", &channel.midiVolume}, std::pair{"midiPan", &channel.midiPan}})
 				if (const Json stored = item.value(key, Json()); !stored.is_null())
