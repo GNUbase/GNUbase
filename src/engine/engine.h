@@ -327,6 +327,10 @@ namespace gnubase::engine
 		// command and without waiting: for the UI to read once a frame while playing. Not for audio threads.
 		int64_t playbackPosition() const;
 
+		// Whether the transport plays, counts in to a recording or records, read without a command, as
+		// playbackPosition is. Not for audio threads.
+		bool transportRunning() const;
+
 		// Every meter at once, without a command and without JSON, for the UI to read once a frame: the levels of the
 		// channels in frame.channels, the main mix and its loudness (audio/meters.h). Each peak is the largest since
 		// the last read, so none between two frames goes unseen; meant for one reader. Not for audio threads.

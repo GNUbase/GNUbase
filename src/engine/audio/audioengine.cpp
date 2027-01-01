@@ -2674,6 +2674,8 @@ namespace gnubase::engine
 			sequence->controllers = channel.controllers;
 			sequence->expressions = channel.expressions;
 			sequence->modifiers = channel.modifiers;
+			sequence->hmtType = channel.hmtType;
+			sequence->hmtDepth = channel.hmtDepth;
 			sequence->liveInput = channel.liveInput;
 			sequence->articulations = channel.articulations;
 			sequence->drumInput = channel.drumInput;
@@ -7313,6 +7315,8 @@ namespace gnubase::engine
 		{
 			for (const RenderAudioEvent& event : channel.audioEvents)
 			{
+				if (event.repeated)
+					continue;
 				// The event's length is in media frames; the project may run at another rate. In doubles, so that an
 				// event however late or long can't overflow (#596).
 				double ratio = 1.0;

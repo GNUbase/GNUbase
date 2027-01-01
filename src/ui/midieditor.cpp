@@ -856,12 +856,15 @@ namespace gnubase::ui
 			m_list->eraseSelected();
 		else if (m_pattern)
 			m_pattern->removeSelected();
+		else if (m_audio)
+			m_audio->removeSelected();
 	}
 
 	bool MidiEditor::canRemove(const Rml::Element* zone) const
 	{
 		return m_keys ? m_keys->canRemove(zone)
-					  : (m_list && m_list->canErase()) || (m_pattern && m_pattern->canRemove());
+					  : (m_list && m_list->canErase()) || (m_pattern && m_pattern->canRemove()) ||
+				(m_audio && m_audio->canRemove());
 	}
 
 	bool MidiEditor::owns(const Rml::Element* element) const

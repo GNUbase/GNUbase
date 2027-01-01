@@ -150,11 +150,13 @@ why in a dialog.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add
   Event, Remove Event and Open in Separate Window, Add Event giving the extension to an event clicked while another
   one's job runs, the question after a drag, and the clip whose editor it opens for several selected events.
-- `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
+- `tests/editorframes_tests.cpp` (Windows) and `tests/au_adapter_tests.mm` (macOS): an editor's frame over an area and
+  back in a window. `tests/macwindows_tests.mm`: which window is in front on macOS, so that the editor goes away under
+  it.
 
 ## Not yet
 
-- The editor in the lower zone on macOS and Linux: there it opens in a window of its own, and the Extension tab says so
+- The editor in the lower zone on Linux: there it opens in a window of its own, and the Extension tab says so
   ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - Hearing the plug-in play in its editor: the editor's instance is inactive, so it neither plays the edits while the
   user makes them (reference manual p. 708) nor sees where the transport is.
