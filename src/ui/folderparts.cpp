@@ -41,13 +41,8 @@ namespace gnubase::ui
 
 	std::vector<uint64_t> EventDisplay::withoutVideo(std::vector<uint64_t> events) const
 	{
-		std::set<uint64_t> videos;
-		for (const std::vector<Shown>* list : {&m_events, &m_hiddenEvents})
-			for (const Shown& shown : *list)
-				if (shown.video)
-					videos.insert(shown.id);
 		events.erase(
-			std::remove_if(events.begin(), events.end(), [&videos](uint64_t id) { return videos.count(id) != 0; }),
+			std::remove_if(events.begin(), events.end(), [this](uint64_t id) { return m_video.count(id) != 0; }),
 			events.end());
 		return events;
 	}

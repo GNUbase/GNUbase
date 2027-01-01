@@ -61,13 +61,17 @@ library Kuhbeat doesn't have yet, so this describes the model, the commands and 
 - **Editing in the project window** (p. 1534). Video events are selected, dragged and moved, copied (Alt and a drag),
   trimmed at their lower corners, split (Alt and a click, or the Split tool), locked and deleted as audio events are,
   through the `event.*` commands, which take video events by id: `event.move`, `event.copy`, `event.duplicate`,
-  `event.fillLoop`, `event.resize` (trimming the start advances or retreats the `offset` by whole frames and never
-  before the video's first frame; sizing that applies time stretch is refused), `event.slip` (moves the `offset`),
-  `event.split` (the piece after the cut starts the frames further in), `event.remove`, `event.set` (`lock` only: video
-  events can't be muted, renamed, colored, put on a lane or inverted in phase), `event.get` (`kind` `video`) and
-  `event.previewResize` (with `videoEvents`). Locked events and locked tracks refuse edits, as `videoEvent.*` does.
-  Video events don't glue, group, go to front or back or shuffle, and the tools and commands that would do so leave them
-  alone.
+  `event.fillLoop`, `event.resize` (normal sizing advances or retreats the `offset` by whole frames and never before
+  the video's first frame, and its end stops at the video's last frame or stays where it is if already later; sizing
+  that moves contents keeps the end and the offset at the start edge, and moves the offset by the frames the end moves
+  at the end edge; sizing that applies time stretch is refused), `event.slip` (moves the `offset` the other way from
+  the slip, as audio does, within the video so that the event's end reaches the video's end at most), `event.split`
+  (the piece after the cut starts at the frame nearest the cut, so a cut in a frame's second half starts the piece
+  with the next frame), `event.remove`, `event.set` (`lock` only: video events can't be muted, renamed, colored, put on
+  a lane or inverted in phase), `event.get` (`kind` `video`) and `event.previewResize` (with `videoEvents`). Locked
+  events and locked tracks refuse edits, as `videoEvent.*` does. Video events don't glue, group, go to front or back
+  or shuffle, and the tools and commands that would do so leave them alone, also in a selection they share with other
+  events.
 - **Ranges.** The `range.*` commands take video events on a range's video tracks along with the audio events and MIDI
   parts: `range.split`, `range.crop`, `range.delete` and Delete Time, `range.insertSilence`, `range.copy`, `range.cut`
   and Cut Time, `range.paste` and Paste Time (copies keep the event's media and `offset`, and pasting land on a video
@@ -168,9 +172,10 @@ proposal beyond the reference manual's single output and need a maintainer's dec
   for an event offset and the project still saving and loading, `media.conform` leaving video files out, video events in
   ticks staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with
   their events, the Video Follows Editing transport setting, a save/load round trip of video tracks and events, the
-  `event.*` commands moving, copying, trimming, splitting, locking and removing video events, and the `range.*` commands
-  splitting, deleting, Delete Time, Insert Silence, copying, cutting, pasting and moving them, with `range.set` leaving
-  them alone and a locked video event staying whole.
+  `event.*` commands moving, copying, trimming, sizing with moves contents, slipping, splitting, locking and removing
+  video events, with the end stopping at the video's last frame, and the `range.*` commands splitting, deleting, Delete
+  Time, Insert Silence, copying, cutting, pasting and moving them, with `range.set` leaving them alone and a locked
+  video event staying whole.
 - `tests/studiosetup_tests.cpp`: the Video Player page's settings and their refusals, read and changed through
   `video.get` and `video.set`.
 - `tests/projectsetup_tests.cpp`: the Get Frame Rate from Video button, its user-facing message without a video event,
@@ -195,4 +200,9 @@ proposal beyond the reference manual's single output and need a maintainer's dec
   file.
 - `tests/eventediting_tests.cpp`: video events selected with a click and Ctrl, Select All and Delete taking them along,
   dragging one to move it, Alt and a drag copying it, trimming its start at the lower corner, Alt and a click splitting
-  it, locking it, and the range actions Insert Silence, Copy, Paste and Delete Time taking video events along.
+  it, locking it, Invert Phase on a selection that also has a video event editing only the audio event, and the range
+  actions Insert Silence, Copy, Paste and Delete Time taking video events along.
+- `tests/color_tests.cpp`: the color menu coloring the audio event of a selection that also has a video event and
+  leaving the video event alone.
+- `tests/inspector_tests.cpp`: the info line marking name, mute and Invert Phase unavailable for a video event alone and
+  editing only the audio event's name, mute and phase in a selection that also has a video event.

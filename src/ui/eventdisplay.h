@@ -379,6 +379,9 @@ namespace gnubase::ui
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// Those of the events that aren't video events, which can't be muted, named, colored, phase-inverted, glued
+		// or grouped (#198).
+		std::vector<uint64_t> withoutVideo(std::vector<uint64_t> events) const;
 		// The tracks of the selected events and parts; none until the display's project has them all, as events just
 		// made are selected before it is read.
 		std::vector<uint64_t> tracksOfSelection() const;
@@ -988,8 +991,6 @@ namespace gnubase::ui
 		// tracks that a folded folder hides (m_hiddenEvents).
 		std::vector<const Shown*> selectable() const;
 		std::vector<const Shown*> selectedEvents() const; // those of them that are selected
-		// Those of the events that aren't video events, which can't be muted, colored, glued or grouped (#198).
-		std::vector<uint64_t> withoutVideo(std::vector<uint64_t> events) const;
 		// Folder parts (folderparts.cpp): the one at a point (dp in the event lanes); as an event of its start and end;
 		// a press of the object selection tool on one, whether there was one; what the click of another tool on the
 		// pressed one does; a double click, which opens the editors for its contents.
@@ -1606,6 +1607,8 @@ namespace gnubase::ui
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
+		std::set<uint64_t>
+			m_video; // video events, which can't be muted, named, colored, phase-inverted, glued or grouped (#198)
 		std::set<uint64_t> m_stretched;
 		std::set<uint64_t> m_extended;
 		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others

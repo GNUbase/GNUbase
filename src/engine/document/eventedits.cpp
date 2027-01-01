@@ -436,7 +436,8 @@ namespace gnubase::engine
 				const time::Position end = rebased(project, shifted(project, item.video->end, shift, true, true), base);
 				item.video->track = track;
 				item.video->position = start;
-				item.video->end = end.value > start.value ? end : time::Position{base, start.value + 1};
+				item.video->end = end;
+				keepMinimumLength(project, *item.video);
 				return;
 			}
 			if (int64_t* length = item.length())
@@ -624,11 +625,8 @@ namespace gnubase::engine
 				time::Samples newStart = std::clamp<time::Samples>(samples(project, start), 0, oldEnd - 1);
 				if (moveContents)
 				{
-					const time::Samples newEnd = newStart + (oldEnd - oldStart);
+					// The end stays where it is: the content still starts at the new edge with the same frame.
 					event.position = rebased(project, {time::TimeBase::Linear, newStart}, event.position.base);
-					event.end = rebased(project, {time::TimeBase::Linear, newEnd}, event.position.base);
-					if (event.end.value <= event.position.value)
-						event.end.value = event.position.value + 1;
 					return;
 				}
 				// Normal sizing hides the frames it cuts and reveals those before the start, as far as the video goes.
@@ -757,7 +755,37 @@ namespace gnubase::engine
 			{
 				VideoEvent& event = *item.video;
 				const time::Samples start = samples(project, event.position);
-				const time::Samples newEnd = std::max<time::Samples>(samples(project, end), start + 1);
+				const time::Samples oldEnd = samples(project, event.end);
+				time::Samples newEnd = std::max<time::Samples>(samples(project, end), start + 1);
+				const auto media = project.media.find(event.media);
+				if (media != project.media.end() && media->second.video.has_value() &&
+					media->second.video.value().framesPerSecond > 0.0)
+				{
+					const VideoStream& video = media->second.video.value();
+					const auto duration = [&project, &video](int64_t frames)
+					{
+						return static_cast<time::Samples>(
+							std::llround(static_cast<double>(frames) * project.sampleRate / video.framesPerSecond));
+					};
+					if (moveContents)
+					{
+						// The last frame stays at the end: the offset moves by as many frames as the end does, within
+						// the video.
+						const int64_t covered = std::max<int64_t>(1, videoFrames(project, event, oldEnd - start));
+						const int64_t last = std::min<int64_t>(video.frames - 1, event.offset + covered - 1);
+						const time::Samples limit = start + duration(std::max<int64_t>(0, last + 1));
+						newEnd = std::min(newEnd, std::max(oldEnd, limit));
+						event.offset = std::clamp<int64_t>(
+							event.offset - videoFrames(project, event, newEnd - oldEnd), 0, std::max<int64_t>(0, last));
+					}
+					else
+					{
+						// The end stops at the video's last frame, or stays where it is if it's already later.
+						const int64_t remaining = std::max<int64_t>(0, video.frames - event.offset);
+						const time::Samples limit = start + duration(remaining);
+						newEnd = std::min(newEnd, std::max(oldEnd, limit));
+					}
+				}
 				event.end = rebased(project, {time::TimeBase::Linear, newEnd}, event.position.base);
 				return;
 			}
@@ -876,10 +904,13 @@ namespace gnubase::engine
 				if (!media->second.video.has_value())
 					return;
 				const VideoStream& video = media->second.video.value();
-				const time::Samples from = samples(project, event.position);
-				const time::Samples to = samples(project, shifted(project, event.position, shift, false));
-				const int64_t last = std::max<int64_t>(0, video.frames - 1);
-				event.offset = std::clamp<int64_t>(event.offset + videoFrames(project, event, to - from), 0, last);
+				const time::Samples by = shiftIn(project, event.position, shift, false);
+				if (by == 0)
+					return;
+				const int64_t covered = std::max<int64_t>(
+					1, videoFrames(project, event, samples(project, event.end) - samples(project, event.position)));
+				const int64_t last = std::max<int64_t>(0, video.frames - covered);
+				event.offset = std::clamp<int64_t>(event.offset - videoFrames(project, event, by), 0, last);
 				return;
 			}
 			if (item.audio != nullptr)

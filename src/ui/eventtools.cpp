@@ -723,7 +723,11 @@ namespace gnubase::ui
 			if (!moved)
 			{
 				if (onEvent)
-					edit("event.toFront", {{"events", {pressed->id}}});
+				{
+					const std::vector<uint64_t> events = withoutVideo({pressed->id});
+					if (!events.empty())
+						edit("event.toFront", {{"events", events}});
+				}
 				break;
 			}
 			if (!lane || m_laneTakes[*lane] < 0)

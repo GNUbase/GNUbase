@@ -1028,7 +1028,7 @@ namespace gnubase::ui
 			// which takes the phase of the first audio event it reaches, as the info line shows it, and gives every
 			// event it reaches the other one.
 			{"audio.invertPhase",
-				[this, onRange, onSelection]
+				[this, onRange]
 				{
 					const bool inRange = m_rangeSplits && m_range && m_range->end > m_range->start;
 					const double start = inRange ? static_cast<double>(m_range->start) / m_time.sampleRate : 0.0;
@@ -1057,9 +1057,15 @@ namespace gnubase::ui
 						if (event.at("id").get<uint64_t>() == *first)
 							inverted = event.value("invertPhase", false);
 					if (inRange)
+					{
 						onRange("range.set", Json{{"invertPhase", !inverted}})();
+					}
 					else
-						onSelection("event.set", Json{{"invertPhase", !inverted}})();
+					{
+						const std::vector<uint64_t> events = withoutVideo(m_selection);
+						if (!events.empty())
+							edit("event.set", {{"events", events}, {"invertPhase", !inverted}});
+					}
 				}},
 			{"edit.lock", onSelection("event.set", {{"lock", true}})},
 			{"edit.unlock", onSelection("event.set", {{"lock", false}})},

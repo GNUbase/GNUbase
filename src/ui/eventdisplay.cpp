@@ -787,6 +787,7 @@ namespace gnubase::ui
 		m_hiddenEvents.clear();
 		m_locked.clear();
 		m_shared.clear();
+		m_video.clear();
 		m_stretched.clear();
 		m_grouped.clear();
 		m_extended.clear();
@@ -931,6 +932,8 @@ namespace gnubase::ui
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const uint64_t id = event.at("id").get<uint64_t>();
+			if (video)
+				m_video.insert(id);
 			const bool mute = event.value("mute", false);
 			const bool audio = event.contains("clip");
 			const TimeSpan span{start, end - start, colorOf(event)};

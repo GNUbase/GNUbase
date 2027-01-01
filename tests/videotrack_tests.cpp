@@ -775,6 +775,122 @@ TEST_CASE("event commands move, copy, trim, split and remove video events", "[un
 	CHECK(run(client, "videoEvent.list").at("events").size() == 3);
 }
 
+TEST_CASE("event.slip moves a video event's content the right way, within the video", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 100 frames at 25 fps: 1920 samples a frame
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	// 2 s of the video (50 frames) at 0.2 s, playing from frame 20: frames 20 to 69.
+	const ObjectId event = idOf(run(client, "videoEvent.add",
+		{{"media", media}, {"track", track}, {"position", 9600}, {"end", 9600 + 96000}, {"offset", 20}})
+			.at("event"));
+
+	// A delta above 0 moves the content later, so the offset goes down, as for audio events: 0.4 s is 10 frames.
+	run(client, "event.slip", {{"events", {event}}, {"delta", 19200}});
+	CHECK(eventOf(client, event).at("offset") == 10);
+	// And earlier, also near the project's start: the event stays; the content slips the full distance.
+	run(client, "event.slip", {{"events", {event}}, {"delta", -38400}});
+	Json slipped = eventOf(client, event);
+	CHECK(slipped.at("offset") == 30);
+	CHECK(slipped.at("position") == 9600);
+	CHECK(slipped.at("end") == 9600 + 96000);
+
+	// It stops where the video ends at the event's end: offset 50 shows frames 50 to 99 over the event's 2 s.
+	run(client, "event.slip", {{"events", {event}}, {"delta", -96000}});
+	CHECK(eventOf(client, event).at("offset") == 50);
+	CHECK(run(client, "video.frameAt", {{"position", 9600 + 96000 - 1}}).at("frame") == 99);
+	// And at the video's start.
+	run(client, "event.slip", {{"events", {event}}, {"delta", 96000}});
+	CHECK(eventOf(client, event).at("offset") == 0);
+}
+
+TEST_CASE("event.resize with Moves Contents sizes a video event at both edges", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 1920 samples a frame
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	// 2 s (50 frames) from 1 s, playing from frame 20: frames 20 to 69.
+	const ObjectId event = idOf(run(client, "videoEvent.add",
+		{{"media", media}, {"track", track}, {"position", 48000}, {"end", 144000}, {"offset", 20}})
+			.at("event"));
+
+	SECTION("the start edge keeps the end and the offset")
+	{
+		// 0.5 s later: the start moves, the end stays fixed, and the content still starts at frame 20.
+		run(client, "event.resize",
+			{{"events", {event}}, {"edge", "start"}, {"delta", 24000}, {"mode", "moveContents"}});
+		Json found = eventOf(client, event);
+		CHECK(found.at("position") == 72000);
+		CHECK(found.at("end") == 144000);
+		CHECK(found.at("offset") == 20);
+		// 1 s earlier: the start moves back, the end stays, the offset stays.
+		run(client, "event.resize",
+			{{"events", {event}}, {"edge", "start"}, {"delta", -48000}, {"mode", "moveContents"}});
+		found = eventOf(client, event);
+		CHECK(found.at("position") == 24000);
+		CHECK(found.at("end") == 144000);
+		CHECK(found.at("offset") == 20);
+	}
+	SECTION("the end edge keeps the last frame at the edge, within the video")
+	{
+		// 0.4 s (10 frames) later: the offset goes down by 10, so the last frame stays at the end.
+		run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 19200}, {"mode", "moveContents"}});
+		Json found = eventOf(client, event);
+		CHECK(found.at("position") == 48000);
+		CHECK(found.at("end") == 163200);
+		CHECK(found.at("offset") == 10);
+		// 1 s (25 frames) earlier: the offset goes up by 25, the last frame stays at the end.
+		run(client, "event.resize",
+			{{"events", {event}}, {"edge", "end"}, {"delta", -48000}, {"mode", "moveContents"}});
+		found = eventOf(client, event);
+		CHECK(found.at("position") == 48000);
+		CHECK(found.at("end") == 115200);
+		CHECK(found.at("offset") == 35);
+		// Dragged far later, the offset stops at frame 0 and the end at the last frame's end: 70 frames from frame 0.
+		run(client, "event.resize",
+			{{"events", {event}}, {"edge", "end"}, {"delta", 480000}, {"mode", "moveContents"}});
+		found = eventOf(client, event);
+		CHECK(found.at("end") == 48000 + (70 * 1920));
+		CHECK(found.at("offset") == 0);
+	}
+}
+
+TEST_CASE("event.resize stops a video event's end at the video's last frame", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 100 frames at 25 fps: 1920 samples a frame
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	// 2 s from 1 s, playing from frame 20: the video ends 80 frames after the start.
+	const ObjectId event = idOf(run(client, "videoEvent.add",
+		{{"media", media}, {"track", track}, {"position", 48000}, {"end", 144000}, {"offset", 20}})
+			.at("event"));
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 480000}, {"mode", "normal"}});
+	Json found = eventOf(client, event);
+	CHECK(found.at("position") == 48000);
+	CHECK(found.at("end") == 48000 + (80 * 1920));
+	CHECK(found.at("offset") == 20);
+	CHECK(run(client, "video.frameAt", {{"position", (48000 + (80 * 1920)) - 1}}).at("frame") == 99);
+
+	// An event already longer than its video can't be dragged further out, but can be shortened.
+	run(client, "videoEvent.set", {{"event", event}, {"end", 288000}});
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 19200}, {"mode", "normal"}});
+	CHECK(eventOf(client, event).at("end") == 288000);
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", -19200}, {"mode", "normal"}});
+	CHECK(eventOf(client, event).at("end") == 268800);
+}
+
 TEST_CASE("range commands split, delete and Delete Time video events", "[unit]")
 {
 	Engine engine;

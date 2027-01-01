@@ -279,6 +279,31 @@ TEST_CASE("video events are selected, and Select All and Delete edit them with t
 		{ return f.audioEvents().empty() && f.parts().empty() && f.call("project.get").at("videoEvents").empty(); }));
 }
 
+TEST_CASE("Invert Phase edits the audio events of a selection that has a video event too (#198)", "[unit]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const Json media = f.call("media.add", {{"path", avi.u8string()}}).at("media");
+	const Json track = f.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
+	const uint64_t video =
+		f.call("videoEvent.add",
+			 {{"media", media.at("id")}, {"track", track.at("id")}, {"position", 48000}, {"end", 144000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("videoEvents").size() == 1; }));
+	f.display.select({f.event, video});
+	f.run("audio.invertPhase");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("invertPhase") == true; }));
+	const Json project = f.call("project.get");
+	REQUIRE(project.at("videoEvents").size() == 1);
+	CHECK(project.at("videoEvents")[0].at("id") == video);
+	CHECK(project.at("videoEvents")[0].at("offset") == 0);
+	CHECK(project.at("videoEvents")[0].at("lock") == false);
+}
+
 TEST_CASE("video events move, copy, trim, split and lock in the project window (#198)", "[unit]")
 {
 	Fixture f;

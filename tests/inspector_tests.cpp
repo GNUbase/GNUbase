@@ -4,6 +4,7 @@
 // change every selected one, as one undo step; the inspector shows the selected track's basics, routing, inserts and
 // notepad, and its controls change the track's channel.
 #include "testutils/commandholds.h"
+#include "testutils/moviefiles.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "uiapp.h"
@@ -546,6 +547,66 @@ TEST_CASE("the info line's Invert Phase field inverts the selected audio events,
 	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", first).at("invertPhase") == false; }));
 	REQUIRE(
 		window.app.waitUntil([&] { return !hasClass(window.app, "#info-line button[field=invertPhase]", "checked"); }));
+}
+
+TEST_CASE("the info line edits only the audio events of a selection that has a video event too", "[ui]")
+{
+	Window window;
+	const test::TempDir dir;
+	test::Audio audio;
+	audio.samples.assign(48000, 0.25F);
+	const auto file = dir.path() / "tone.wav";
+	test::writeWav(file, audio);
+	const uint64_t track = window.addTrack({{"type", "audio"}, {"channels", 1}, {"timeBase", "linear"}});
+	const auto media = window.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const auto clip = window.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const uint64_t event =
+		window.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", 12000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const uint64_t videoTrack = window.addTrack({{"type", "video"}, {"timeBase", "linear"}});
+	const auto videoMedia = window.call("media.add", {{"path", avi.u8string()}}).at("media").at("id");
+	const uint64_t video = window
+							   .call("videoEvent.add",
+								   {{"media", videoMedia}, {"track", videoTrack}, {"position", 48000}, {"end", 144000}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			const Json project = window.display.project();
+			return !project.value("audioEvents", Json::array()).empty() &&
+				!project.value("videoEvents", Json::array()).empty();
+		}));
+	const auto videoEvent = [&window, video] { return window.find("videoEvents", video); };
+
+	// A video event alone: name, mute and phase are unavailable, lock is available.
+	window.display.select({video});
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, "#info-line", "empty"); }));
+	CHECK(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=mute]", "unavailable"));
+	CHECK(hasClass(window.app, "#info-line [info-field=invertPhase]", "unavailable"));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=lock]", "unavailable"));
+
+	// With an audio event selected too, the first by start: name, mute and invert phase edit the audio event only.
+	window.display.select({event, video});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
+	CHECK_FALSE(hasClass(window.app, "#info-line [info-field=name]", "unavailable"));
+	window.type("#info-line textdisplay[field=name]", "Lead");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("name") == "Lead"; }));
+	CHECK(videoEvent().at("offset") == 0);
+	window.click("#info-line button[field=mute]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("mute") == true; }));
+	CHECK(videoEvent().at("lock") == false);
+	window.click("#info-line button[field=invertPhase]");
+	REQUIRE(window.app.waitUntil([&] { return window.find("audioEvents", event).at("invertPhase") == true; }));
+	CHECK(videoEvent().at("position") == 48000);
+	CHECK(videoEvent().at("end") == 144000);
+	CHECK(videoEvent().at("offset") == 0);
 }
 
 TEST_CASE("the info line shows the note an in-place editor has selected, and edits it", "[ui]")
