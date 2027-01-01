@@ -832,7 +832,10 @@ namespace gnubase::ui
 				SetClass("editing", false);
 				if (GetContext() != nullptr && GetContext()->GetFocusElement() == m_input)
 					m_input->Blur(); // the field keeps the focus
-				if (take && m_typed)
+				// Text typed that is empty replaces the selected text without a change event from the text field
+				// (#3381): a field whose text differs from the value it shows is taken too.
+				const bool changed = m_input->GetValue() != GetAttribute<Rml::String>("value", "");
+				if (take && (m_typed || changed))
 				{
 					Rml::Dictionary parameters;
 					parameters["value"] = m_input->GetValue();

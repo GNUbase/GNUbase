@@ -96,7 +96,10 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such
   as C3, the velocity 0-127, the off velocity, the channel 1-16 and the attributes (the Articulations field of
   [articulation-maps.md](articulation-maps.md), whose pop-up menu `#info-line-articulations-menu`
-  lists the map's, #3381); its other fields are `.unavailable`. It follows the editors' `editor.changed`, so it shows
+  lists the map's, #3381); its other fields are `.unavailable`. The field's menu reads the notes from the project when
+  it chooses, as an undo or another editor's edit may be ahead of the notes the info line last showed: the attributes
+  the choice leaves are the project's, not an older list with the chosen one in place of its group's. A field typed
+  empty takes the attributes away, also when the text field sent no change for the selection it replaced. It follows the editors' `editor.changed`, so it shows
   whichever editor's selection changed last, also while the editor's own toolbar, and with it its info line, is hidden.
   Edits go to every selected note as one `history.transaction` of `note.set`s per part (p. 1140): relative to the first
   note's value, or with Ctrl+Enter the value typed for every one, the channel set for all; positions are in ticks. The

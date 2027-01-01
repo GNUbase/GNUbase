@@ -1456,15 +1456,21 @@ namespace gnubase::ui
 	void InfoLine::chooseAttribute(const std::string& name)
 	{
 		const Json& project = m_display.project();
-		if (m_notes.empty() || !project.is_object())
+		if (!project.is_object())
 			return;
-		const Json* map = trackArticulationMap(project, m_notes.front().track);
+		// The notes as the project has them now: the ones the info line shows are those of its last update, which an
+		// undo or another editor's edit may be ahead of, and the attributes the choice leaves are the project's
+		// (#3381).
+		const std::vector<Note> selected = notesOf(m_noteSelection);
+		if (selected.empty())
+			return;
+		const Json* map = trackArticulationMap(project, selected.front().track);
 		if (map == nullptr)
 			return;
-		const std::vector<std::string>& first = m_notes.front().articulations;
+		const std::vector<std::string>& first = selected.front().articulations;
 		const bool remove = std::find(first.begin(), first.end(), name) != first.end();
 		std::map<uint64_t, Json> changes;
-		for (const Note& note : m_notes)
+		for (const Note& note : selected)
 		{
 			if (trackArticulationMap(project, note.track) != map)
 				continue; // a note of a track with another map, or none
@@ -1483,7 +1489,7 @@ namespace gnubase::ui
 		std::vector<uint64_t> ids;
 		for (auto& [part, notes] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", notes}}}});
-		for (const Note& note : m_notes)
+		for (const Note& note : selected)
 			ids.push_back(note.id);
 		const std::string key = stepKey(m_stepOwner, "notes", "articulations");
 		m_binding.sendStep(
