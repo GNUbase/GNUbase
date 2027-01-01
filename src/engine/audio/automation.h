@@ -1012,7 +1012,7 @@ namespace gnubase::engine
 	public:
 		CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain, std::shared_ptr<PreFaderTap> tap,
 			Panner panner, PanLaw law, double pan, SurroundPan surround, ChannelFormat output, SpeakerStates speakers,
-			bool on = false);
+			bool on = false, bool audible = true);
 
 		// The channel's controls, which hold the cue sends' levels below the strip's parameter ids.
 		void controls(std::shared_ptr<PreFaderTap> levels) { m_levels = std::move(levels); }
@@ -1028,7 +1028,9 @@ namespace gnubase::engine
 		float m_gain = 0.0f;
 		std::shared_ptr<PreFaderTap> m_tap;
 		std::shared_ptr<PreFaderTap> m_levels;
-		bool m_on = false; // switched on, and not bypassed
+		bool m_on = false;        // switched on, and not bypassed
+		bool m_audible = true;    // the channel isn't quiet before the fader
+		bool m_automated = false; // audio thread: the lane played in the last block
 		Panning m_panning;
 		double m_pan = 0.0;
 		SurroundPan m_surround;

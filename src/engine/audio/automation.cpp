@@ -2416,8 +2416,8 @@ namespace gnubase::engine
 
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
-		ChannelFormat output, SpeakerStates speakers, bool on)
-		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)), m_on(on),
+		ChannelFormat output, SpeakerStates speakers, bool on, bool audible)
+		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)), m_on(on), m_audible(audible),
 		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers}, m_pan(pan),
 		  m_surround(surround)
 	{
@@ -2442,21 +2442,33 @@ namespace gnubase::engine
 		setPannerRamps(ramps, m_pan, -1.0, 1.0, m_surround, m_smoothing, fresh);
 		const int outputChannels =
 			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
-		// A lane of the send's level plays only while the send does: off, bypassed or silenced before the fader, its
-		// static gain is 0, and the lane doesn't turn it on (reference manual p. 871).
+		// A lane of the send's level plays only while the send does: off, bypassed or quiet before the fader, its
+		// static gain is 0, and the lane doesn't turn it on (reference manual p. 871). The gain's own value says
+		// nothing: at the bottom of its static level it is 0 too, and the lane plays on.
 		const bool automated =
-			m_on && m_gain > 0.0f && m_levels != nullptr && m_state->automation.readsSend(g_cueSendControls + m_slot);
+			m_on && m_audible && m_levels != nullptr && m_state->automation.readsSend(g_cueSendControls + m_slot);
 		if (automated)
 		{
-			// The lane's level, as the channel's controls wrote it for every frame.
+			// The lane's level, as the channel's controls wrote it for every frame. A send that starts to play while
+			// its lane reads glides from the gain of the last block to the lane's over this one, as the static gain
+			// does, so switching it on doesn't click.
 			const float* levels = m_levels->channel(static_cast<int>(g_cueSendControls + m_slot));
+			const bool glide = !m_automated && gain >= 0.0f;
 			for (int c = 0; c < outputChannels; ++c)
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
-					context.audio[c][frame] *= levels[frame];
+				{
+					const float level = levels[frame];
+					context.audio[c][frame] *=
+						glide ? gain + ((level - gain) * static_cast<float>(frame + 1) /
+										   static_cast<float>(context.frames))
+							  : level;
+				}
 			stored.store(levels[context.frames - 1], std::memory_order_relaxed);
+			m_automated = true;
 		}
 		else
 		{
+			m_automated = false;
 			ChannelStrip::glide(context, outputChannels, gain, m_gain);
 			stored.store(gain, std::memory_order_relaxed);
 		}

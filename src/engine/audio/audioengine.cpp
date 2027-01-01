@@ -3609,8 +3609,12 @@ namespace gnubase::engine
 				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				auto cueStrip = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot), cue.gain,
 					cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
-					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers, cue.on);
-				cueStrip->controls(controls()); // its level lane plays there, the channel strip's
+					cue.panner == Panner::Surround ? target : ChannelFormat::None, cue.speakers, cue.on,
+					!channel.quiet);
+				// A cue send that is off plays its static gain, so only one that is on takes the controls: the
+				// channel strip writes their curves for every block, and only a lane a send reads is worth that.
+				if (cue.on)
+					cueStrip->controls(controls());
 				desc.nodes[sendNode++].processor = std::move(cueStrip);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source

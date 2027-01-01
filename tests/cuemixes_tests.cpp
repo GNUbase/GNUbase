@@ -821,3 +821,41 @@ TEST_CASE("cue send level automation validates its target and is saved with the 
 	CHECK(loaded->second.points.size() == 1);
 	CHECK(loaded->second.trim.size() == 1);
 }
+
+TEST_CASE("a cue send's level lane plays at the bottom of its static level", "[integration]")
+{
+	Cues cues(4);
+	cues.addCue({"Output 3", "Output 4"});
+	// The static level's bottom is a gain of 0, which is no reason for the lane to stay out.
+	cues.set(cueSends({{{"cue", 1}, {"on", true}, {"level", g_minChannelVolume}}}));
+	const ObjectId lane = addLane(cues.client, cues.trackId, cueLevel(1));
+	run(cues.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(cues.client, "transport.play");
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	// The first block glides from the stored gain, 0, into the lane's level.
+	checkGain(cues.output(2, 500, 500), gain(-6.0), 500);
+	checkGain(cues.output(3, 500, 500), gain(-6.0), 500);
+}
+
+TEST_CASE("a cue send switched on while its lane reads glides into the lane's level", "[integration]")
+{
+	Cues cues(4);
+	cues.addCue({"Output 3", "Output 4"});
+	cues.set(cueSends({{{"cue", 1}, {"on", false}, {"level", 0.0}}}));
+	const ObjectId lane = addLane(cues.client, cues.trackId, cueLevel(1));
+	run(cues.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(cues.client, "transport.play");
+	run(cues.client, "audio.render", {{"frames", 512}}); // eight blocks with the send off
+	checkGain(cues.output(2, 512), 0.0);
+	cues.set(cueSends({{{"cue", 1}, {"on", true}}}));
+	run(cues.client, "audio.render", {{"frames", 1024}});
+	// The block it starts to play in glides from the gain it had, 0, to the lane's over its 64 frames, as the static
+	// level would, so switching the send on doesn't click.
+	const double step = gain(-6.0) / 64.0;
+	checkGain(cues.output(2, 512, 512),
+		[step](size_t frame) { return frame < 64 ? step * static_cast<double>(frame + 1) : gain(-6.0); }, 512);
+	checkGain(cues.output(2, 448, 1024), gain(-6.0), 1024);
+	checkGain(cues.output(3, 448, 1024), gain(-6.0), 1024);
+}
