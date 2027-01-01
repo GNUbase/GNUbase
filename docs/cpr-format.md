@@ -457,11 +457,23 @@ instances of a class that an earlier record of the same payload defines, so a re
 `MSignatureTrackEvent`, `MMarkerTrackEvent`) are records of the same list, which is how the arrangement reaches the
 project's tempo and time signature.
 
-**A track's record does not delimit the records that follow it.** In a 14.0.5 project the records of a folder's track
-list run past that list's declared `bodyLen` by 15 %, and one `MMarkerTrackEvent` record's body is four bytes shorter
-than the records after it, which puts the next tag four bytes late. A reader that walks a list by its `bodyLen` and its
-`recordCount` therefore loses the track structure: every part still decodes, with its notes, but which track it belongs
-to does not. Section 9 keeps that open.
+**A track's body encloses its parts, and no body overlaps the next one.** Walked over the arrangement of the eight
+demo projects and of these fixtures, in every generation from 2.2 to 16.0.5, not one of 39,453 pairs of sibling
+records has a body that runs into the record after it; the bytes between two children are the parent's own fields,
+which is why a class's fields appear on both sides of its children. A track list's records therefore delimit their
+tracks exactly, and a part is inside the body of the track it sits on:
+
+```
+PArrangement/MRoot/MTrackList/MFolderTrack/MTrackList/MInstrumentTrackEvent/MMidiPartEvent
+```
+
+A folder track carries the `MTrackList` of the tracks in it, and each of those carries its own parts, so a part belongs
+to the innermost track that encloses it — a folder track holds none. An 11.0 file has an exception: 2,547 of the 12,743
+parts of the 360 files of that corpus are records of the track list itself, in runs between two tracks, and no track
+encloses them (section 9). That is what `engine/cpr` reports: every part of
+the arrangement, and for each track the parts it holds. An earlier version of this document claimed the opposite (that
+the records of a folder's list run past its `bodyLen` by 15 %); that came from expecting the children to follow one
+another without the parent's fields between them, and it is wrong.
 
 ### `MMidiPartEvent` (v2) — a MIDI part on the timeline
 
@@ -759,10 +771,17 @@ Then, per class, decode bodies with the layouts in section 5. Working rules that
 
 Honest list, so nobody re-derives these:
 
-- Which track a part belongs to. A part's event names it, and its notes decode, but the records of a track list do not
-  delimit their tracks (section 6), so a reader that walks them tolerantly finds every part of a project and none of
-  the boundaries. The importer in `engine/cpr` therefore reports a project's parts in file order, without grouping them
-  by track, and the track list only as far as folders and their names go.
+- The track's own name, in 11.0 and 12.0 files whose track records carry neither an `MListNode` nor a nested
+  `MTrackList` (section 6): the name sits in the body but not at a fixed place this reader found, so those tracks come
+  out unnamed. Folders and the tracks of 12.x on do name theirs.
+- Which track the parts that an 11.0 file keeps at the level of its track list belong to. They are records of the list
+  itself, `…/MTrackList/MMidiPartEvent`, in runs between two tracks, and they decode like any other part: 2,547 of the
+  12,743 parts of the 11.x corpus sit there, in 162 of its 360 files (11 projects). One run holds parts of several
+  tracks — a kick, two hi-hats, a lead — at positions from bar to bar, so it is a pool, not one track's list. Names and
+  positions say what the parts are but not whose they are, and the importer leaves them out, saying how many.
+- Which class a track record is holds the parts. `MDeviceTrackEvent`, `MDrumTrackEvent` and `MInstrumentTrackEvent` are
+  all mapped to an instrument track, since the engine has one kind of track for all three; a track class this reader has
+  never seen is counted, not guessed at (section 6).
 - What the two document-level ids `A` and `B` of a part's event list mean. They are not offsets and are identical for
   every part of a document; guesses (document ids, class ids) are unverified.
 - The `u16` at the start of `MMidiPartEvent` and `MAudioEvent` bodies (always 0 in the samples), and the `f64 1.0` and
@@ -819,3 +838,21 @@ For an importer, the mapping is the one in section 7: `MTrackList` order becomes
 time base, notes and events become the engine's event lists, `AnchorValue` becomes the channel level, FUIDs are matched
 against installed plugins (unknown ones import as missing-plugin placeholders), and `FNPath` gives the audio file to
 copy or reference. Everything in section 9 is either droppable or must stay untouched until it is understood.
+
+### What `cprFile.import` does today
+
+The command reads a project file, maps its arrangement (`engine/document/cprconvert.h`) and adds what it finds through
+the same edit commands a client would send, so the whole import is one undo step:
+
+| in the file | in the project |
+|-------------|----------------|
+| a track list, folder tracks | tracks in the same order, folders with the tracks they hold |
+| `MInstrumentTrackEvent`, `MDeviceTrackEvent`, `MMidiTrackEvent`, `MAudioTrackEvent` | instrument, MIDI and audio tracks |
+| `MMidiPartEvent` with its `MMidiPart` | a MIDI part on the track that encloses it |
+| a note (`0x90` with a length) | a note: 480 ticks of the file are `g_ticksPerQuarter` here |
+| control change, poly and channel pressure, program change, pitch bend, SysEx | controller events |
+| `MTempoTrackEvent`, `MSignatureTrackEvent` | the project's tempo and time signatures |
+| the conductor's other tracks | nothing: they get no track, and the command says so in its warnings |
+
+What it leaves out is in the command's warnings, and in section 9: audio events (their clips are not decoded), the
+mixer, plugins, automation, markers, chords and the audio files themselves.

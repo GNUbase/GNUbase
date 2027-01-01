@@ -79,6 +79,7 @@ add_executable(gnubase-tests
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	cpr_tests.cpp
+	cprimport_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp

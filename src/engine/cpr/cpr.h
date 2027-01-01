@@ -220,6 +220,10 @@ namespace gnubase::engine::cpr
 			Instrument,
 			Audio,
 			Folder,
+			// Not a track of its own: the conductor's, which holds the project's tempo, time signatures, markers,
+			// chords and the like.
+			Conductor,
+			// A track class this reader does not know, or a record that only looks like one.
 			Other,
 		};
 
@@ -227,12 +231,15 @@ namespace gnubase::engine::cpr
 		Kind kind = Kind::Other;
 		std::string className;             // the format's own name for the track, which says what it holds
 		std::vector<ArrangedTrack> tracks; // a folder track's tracks, in file order
+		// The parts a track holds, as indices into Arrangement::parts, in file order. A track's body encloses the
+		// parts on it - the folder's do not count, since a folder track holds none - so the parts of a project come
+		// with the track that owns them.
+		std::vector<std::size_t> parts;
 	};
 
 	// The musical content of a project file: its parts and notes, the track list they hang from, and its tempo and
-	// time signatures. The parts are in file order but not grouped by track: a track's record does not delimit the
-	// records that follow it, so which track a part belongs to is not something the records still say (section 9 of
-	// docs/cpr-format.md).
+	// time signatures. Every part of the arrangement is in `parts`, in file order, and the track that holds it names
+	// it in its own `parts`; the arrangement of an older file may hold parts that no track of the list does.
 	struct Arrangement
 	{
 		std::vector<ArrangedTrack> tracks;      // the track list, folders with the tracks inside them
@@ -241,6 +248,9 @@ namespace gnubase::engine::cpr
 		std::vector<SignaturePoint> signatures; // of the time signature track, in file order
 		std::size_t audioEvents = 0;            // audio events, whose clips this reader does not decode
 		std::size_t undecodedParts = 0;         // parts that stopped early or did not decode at all
+		// Parts that no track of the list encloses: an 11.0 file writes runs of them at the level of the track list,
+		// between two tracks (section 9 of docs/cpr-format.md), and nothing says which track they are on.
+		std::size_t unownedParts = 0;
 	};
 
 	// Reads the arrangement of a document: the track list below the arrangement record, each track with its parts and

@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -510,6 +511,39 @@ TEST_CASE("a folder track holds the tracks inside it", "[unit][cpr]")
 	CHECK(arrangement.parts.front().content.events.size() == 1);
 }
 
+TEST_CASE("a part belongs to the track that encloses it, not to the folder above it", "[unit][cpr]")
+{
+	Spec spec;
+	Track folder;
+	folder.name = "Drums";
+	folder.folder = true;
+	Track kick;
+	kick.name = "Kick";
+	kick.parts.push_back(Part{"Verse", 0, 1920, 0, {{36, 100, 0, 0, 120}}});
+	Track snare;
+	snare.name = "Snare";
+	snare.parts.push_back(Part{"Verse", 0, 1920, 0, {{38, 100, 0, 0, 120}, {38, 90, 0, 480, 120}}});
+	folder.tracks.push_back(kick);
+	folder.tracks.push_back(snare);
+	spec.tracks.push_back(folder);
+	const Document document = read(spec);
+
+	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
+
+	// The parts are in file order, and each track names its own.
+	REQUIRE(arrangement.parts.size() == 2);
+	REQUIRE(arrangement.tracks.size() == 1);
+	const gnubase::engine::cpr::ArrangedTrack& drumFolder = arrangement.tracks.front();
+	CHECK(drumFolder.parts.empty());
+	REQUIRE(drumFolder.tracks.size() == 2);
+	REQUIRE(drumFolder.tracks.at(0).parts.size() == 1);
+	REQUIRE(drumFolder.tracks.at(1).parts.size() == 1);
+	CHECK(drumFolder.tracks.at(0).parts.front() == 0);
+	CHECK(drumFolder.tracks.at(1).parts.front() == 1);
+	CHECK(arrangement.parts.at(0).content.name == "Verse");
+	CHECK(arrangement.parts.at(1).content.events.size() == 2);
+}
+
 TEST_CASE("an audio track counts its events and holds no parts", "[unit][cpr]")
 {
 	Spec spec;
@@ -557,8 +591,16 @@ TEST_CASE("the arrangement of an 11.x project holds its parts and notes", "[unit
 	const Document document = gnubase::engine::cpr::readFile(dataFile("cpr-11-arrangement.cpr"));
 	const gnubase::engine::cpr::Arrangement arrangement = gnubase::engine::cpr::readArrangement(document);
 
-	REQUIRE(arrangement.tracks.size() == 1);
+	// A folder track and, beside it, the instrument track whose body holds the part. An 11.0 file empties the records
+	// that only declare a class, so the two of them are what the list holds.
+	REQUIRE(arrangement.tracks.size() == 2);
 	REQUIRE(arrangement.parts.size() == 1);
+	CHECK(arrangement.tracks.front().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Folder);
+	CHECK(arrangement.tracks.back().kind == gnubase::engine::cpr::ArrangedTrack::Kind::Instrument);
+	// The part belongs to the track it is enclosed by, and to no other.
+	REQUIRE(arrangement.tracks.back().parts.size() == 1);
+	CHECK(arrangement.tracks.back().parts.front() == 0);
+	CHECK(arrangement.tracks.front().parts.empty());
 	CHECK(arrangement.parts.front().content.events.size() == 56);
 	CHECK(arrangement.undecodedParts == 0);
 	REQUIRE(!arrangement.tempo.empty());
@@ -619,6 +661,7 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 	std::size_t decodedParts = 0;
 	std::size_t partialParts = 0;
 	std::size_t notAPart = 0;
+	std::size_t unownedParts = 0;
 	std::size_t events = 0;
 	std::vector<std::string> failures;
 	for (const auto& entry : std::filesystem::recursive_directory_iterator(folder))
@@ -683,6 +726,35 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 			if (!decodesAny(root, "MSignatureTrackEvent", [&](const Record& record)
 					{ return !gnubase::engine::cpr::readSignatureTrack(document, record).empty(); }))
 				failures.push_back(file + ": no signature point");
+
+			// A part hangs from the track whose body encloses it, and from that one only: a project whose parts have
+			// no track, or two, is a regression of the walk of the track list.
+			const gnubase::engine::cpr::Arrangement mapped = gnubase::engine::cpr::readArrangement(document);
+			std::vector<int> owners(mapped.parts.size(), 0);
+			std::function<void(const std::vector<gnubase::engine::cpr::ArrangedTrack>&)> countOwners;
+			countOwners = [&owners, &countOwners](const std::vector<gnubase::engine::cpr::ArrangedTrack>& tracks)
+			{
+				for (const gnubase::engine::cpr::ArrangedTrack& track : tracks)
+				{
+					for (const std::size_t index : track.parts)
+						if (index < owners.size())
+							++owners.at(index);
+					countOwners(track.tracks);
+				}
+			};
+			countOwners(mapped.tracks);
+			const auto unowned = std::count(owners.begin(), owners.end(), 0);
+			const auto shared = std::count_if(owners.begin(), owners.end(), [](int each) { return each > 1; });
+			// An 11.0 file keeps runs of parts at the level of the track list, between two tracks, so a few parts
+			// belong to none; a part that two tracks claim, on the other hand, is a bug in the walk.
+			if (static_cast<std::size_t>(unowned) != mapped.unownedParts)
+				failures.push_back(file + ": " + std::to_string(unowned) +
+					" parts belong to no track, the "
+					"arrangement counts " +
+					std::to_string(mapped.unownedParts));
+			if (shared > 0)
+				failures.push_back(file + ": " + std::to_string(shared) + " parts belong to more than one track");
+			unownedParts += static_cast<std::size_t>(unowned);
 		}
 		catch (const std::exception& error)
 		{
@@ -691,9 +763,13 @@ TEST_CASE("every project file of a corpus parses", "[.][cpr][corpus]")
 	}
 
 	WARN(found << " project files in " << folder << ", " << decodedParts << " parts with " << events << " events, "
-			   << partialParts << " of them read only in part, " << notAPart << " named like a part but not one");
+			   << partialParts << " of them read only in part, " << notAPart << " named like a part but not one, "
+			   << unownedParts << " on no track");
 	// The trees of dense blobs produce a few such records per project; a growing share means a real regression.
 	CHECK((notAPart == 0 || notAPart * 10 < decodedParts));
+	// An 11.0 file keeps parts of no track at the level of its track list (section 9 of docs/cpr-format.md), so how
+	// many there are is a property of the files, not a regression; that the arrangement counts them the same way as
+	// this walk does is what the per-file check above holds.
 	for (const std::string& failure : failures)
 		WARN(failure);
 	CHECK(found > 0);

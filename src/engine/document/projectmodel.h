@@ -488,6 +488,8 @@ namespace gnubase::engine
 		void registerSignatureCommands(Engine& engine);              // signature.cpp: signature.*
 		void registerMidiFileCommands(Engine& engine); // midifilecommands.cpp: midiFile.export and midiFile.import
 		Json importMidiFile(Project& project, CommandContext& context);
+		void registerCprCommands(Engine& engine); // cprcommands.cpp: cprFile.import
+		Json importCpr(Project& project, CommandContext& context);
 		void registerAudioFileCommands(Engine& engine, Jobs& jobs); // audiofilecommands.cpp: audioFile.import
 		Json importAudioFiles(Project& project, CommandContext& context, Jobs& jobs);
 		void registerRecordingCommands(Engine& engine, Jobs& jobs); // recording.cpp: recording.add

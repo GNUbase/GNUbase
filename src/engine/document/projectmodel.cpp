@@ -7800,6 +7800,7 @@ namespace gnubase::engine
 		metronome::registerMetronomeCommands(*this, engine);
 		midi::registerControllerLaneCommands(*this, engine);
 		registerMidiFileCommands(engine);
+		registerCprCommands(engine);
 		registerAudioFileCommands(engine, jobs);
 		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);

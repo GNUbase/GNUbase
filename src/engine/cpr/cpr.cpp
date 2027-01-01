@@ -642,6 +642,49 @@ namespace gnubase::engine::cpr
 			className.find("TrackEvent") != std::string::npos;
 	}
 
+	// The parts a track holds: its body encloses them, and the walk stops at every track it meets, so a folder does
+	// not take the parts of the tracks in it.
+	void collectOwnedParts(const Record& track, std::vector<const Record*>& out)
+	{
+		for (const Record& child : track.children)
+		{
+			if (isTrackClass(child.className))
+				continue;
+			if (child.className == "MMidiPartEvent")
+				out.push_back(&child);
+			collectOwnedParts(child, out);
+		}
+	}
+
+	// The conductor's records: the track list holds them beside the tracks, but they carry the project's tempo, time
+	// signatures, markers, chords and the like instead of parts.
+	bool isConductorClass(const std::string& className)
+	{
+		for (const char* const conductor : {"MTempoTrackEvent", "MSignatureTrackEvent", "MMarkerTrackEvent",
+				 "MAutomationTrackEvent", "MPlayRangeTrackEvent", "MChordTrackEvent", "MTransposeTrackEvent",
+				 "MArrangerTrackEvent", "MTimeScaleTrackEvent", "MScaleTrackEvent"})
+			if (className == conductor)
+				return true;
+		return false;
+	}
+
+	// What kind of track the class names, which says what it holds and what it maps to.
+	ArrangedTrack::Kind trackKind(const std::string& className)
+	{
+		if (className == "MFolderTrack")
+			return ArrangedTrack::Kind::Folder;
+		if (className == "MMidiTrackEvent")
+			return ArrangedTrack::Kind::Midi;
+		if (className == "MAudioTrackEvent")
+			return ArrangedTrack::Kind::Audio;
+		// An instrument, a device and a drum track all play an instrument, which is what the engine calls them.
+		if (className == "MInstrumentTrackEvent" || className == "MDeviceTrackEvent" || className == "MDrumTrackEvent")
+			return ArrangedTrack::Kind::Instrument;
+		if (isConductorClass(className))
+			return ArrangedTrack::Kind::Conductor;
+		return ArrangedTrack::Kind::Other;
+	}
+
 	// The records of that class anywhere below `record`, depth first, which is how a body's nested objects are found.
 	void collectClass(const Record& record, const std::string& className, std::vector<const Record*>& out)
 	{
@@ -723,49 +766,10 @@ namespace gnubase::engine::cpr
 
 		Arrangement arrangement;
 
-		// A record of a track list is a track when it holds an event list or, for a folder, another track list: the
-		// tolerant walk of bodies also finds class names in dense blobs, and those hold neither.
-		const std::function<std::vector<ArrangedTrack>(const Record&)> readTrackList =
-			[&](const Record& list) -> std::vector<ArrangedTrack>
-		{
-			std::vector<ArrangedTrack> tracks;
-			for (const Record& record : list.children)
-			{
-				if (!isTrackClass(record.className))
-					continue;
-				const Record* node = record.child("MListNode");
-				const Record* nested = record.child("MTrackList");
-				if (node == nullptr && nested == nullptr)
-					continue;
-				ArrangedTrack track;
-				track.className = record.className;
-				if (record.className == "MMidiTrackEvent")
-					track.kind = ArrangedTrack::Kind::Midi;
-				else if (record.className == "MInstrumentTrackEvent")
-					track.kind = ArrangedTrack::Kind::Instrument;
-				else if (record.className == "MAudioTrackEvent")
-					track.kind = ArrangedTrack::Kind::Audio;
-				else if (record.className == "MFolderTrack")
-					track.kind = ArrangedTrack::Kind::Folder;
-				// A folder's name is the name of the track list it holds; the other tracks name theirs.
-				try
-				{
-					track.name = readListHeader(document, node != nullptr ? *node : *nested).name;
-				}
-				catch (const Error&)
-				{
-				}
-				if (nested != nullptr)
-					track.tracks = readTrackList(*nested);
-				tracks.push_back(std::move(track));
-			}
-			return tracks;
-		};
-		arrangement.tracks = readTrackList(*master);
-
-		// Every part of the arrangement, in file order, whatever record holds it: the walk of a track's body stops at
-		// a body size that covers less than the records after it (section 9 of docs/cpr-format.md), so which track a
-		// part belongs to is not something these records still say.
+		// Every part of the arrangement, in file order, whatever record holds it. A track's body encloses the parts
+		// on it, so this list plus the track list below says which track a part belongs to; a part whose record does
+		// not decode stays out of the list and is counted as undecoded.
+		std::map<const Record*, std::size_t> partIndex;
 		std::vector<const Record*> partEvents;
 		collectClass(*root, "MMidiPartEvent", partEvents);
 		for (const Record* event : partEvents)
@@ -789,8 +793,72 @@ namespace gnubase::engine::cpr
 			}
 			if (!part.content.complete)
 				++arrangement.undecodedParts;
+			partIndex[event] = arrangement.parts.size();
 			arrangement.parts.push_back(std::move(part));
 		}
+
+		// A record of a track list is a track when it is one of the track classes and holds something: a record of a
+		// track class without a body only declares the class (an 11.0 file writes `MMidiTrackEvent` that way), and a
+		// folder track holds the track list of its tracks.
+		const std::function<std::vector<ArrangedTrack>(const Record&)> readTrackList =
+			[&](const Record& list) -> std::vector<ArrangedTrack>
+		{
+			std::vector<ArrangedTrack> tracks;
+			for (const Record& record : list.children)
+			{
+				if (!isTrackClass(record.className))
+					continue;
+				const Record* nested = record.child("MTrackList");
+				if (record.className == "MFolderTrack" ? nested == nullptr : record.bodySize == 0)
+					continue;
+				const Record* node = record.child("MListNode");
+				ArrangedTrack track;
+				track.className = record.className;
+				track.kind = trackKind(record.className);
+				// A folder's name is the name of the track list it holds; the other tracks name theirs in the event
+				// list they hold, when they hold one. A track of an 11.0 file holds neither, so it stays unnamed.
+				try
+				{
+					if (node != nullptr)
+						track.name = readListHeader(document, *node).name;
+					else if (nested != nullptr)
+						track.name = readListHeader(document, *nested).name;
+				}
+				catch (const Error&)
+				{
+				}
+				std::vector<const Record*> owned;
+				collectOwnedParts(record, owned);
+				for (const Record* part : owned)
+				{
+					const auto found = partIndex.find(part);
+					if (found != partIndex.end())
+						track.parts.push_back(found->second);
+				}
+				if (nested != nullptr)
+					track.tracks = readTrackList(*nested);
+				tracks.push_back(std::move(track));
+			}
+			return tracks;
+		};
+		arrangement.tracks = readTrackList(*master);
+		{
+			// Parts that no track names, which an 11.0 file keeps at the level of the track list.
+			std::vector<bool> owned(arrangement.parts.size(), false);
+			std::function<void(const std::vector<ArrangedTrack>&)> mark = [&](const std::vector<ArrangedTrack>& tracks)
+			{
+				for (const ArrangedTrack& track : tracks)
+				{
+					for (const std::size_t index : track.parts)
+						if (index < owned.size())
+							owned.at(index) = true;
+					mark(track.tracks);
+				}
+			};
+			mark(arrangement.tracks);
+			arrangement.unownedParts = static_cast<std::size_t>(std::count(owned.begin(), owned.end(), false));
+		}
+
 		std::vector<const Record*> audioEvents;
 		collectClass(*root, "MAudioEvent", audioEvents);
 		arrangement.audioEvents = audioEvents.size();
