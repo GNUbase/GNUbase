@@ -100,15 +100,59 @@ namespace gnubase::engine::plugins
 			return one == other || (one != nullptr && other != nullptr && *one == *other);
 		}
 
-		plugin::WindowApi editorWindowApi()
+		// The window systems an editor can open on, the best first. owner is GNUbase's window on Wayland
+		// (HostManager::setEditorOwner), without which GNUbase runs on X11: only a window there can stay in front of
+		// it.
+		std::vector<plugin::WindowApi> editorWindowApis([[maybe_unused]] const std::string& owner)
 		{
 #ifdef _WIN32
-			return plugin::WindowApi::Win32;
+			return {plugin::WindowApi::Win32};
 #elif defined(__APPLE__)
-			return plugin::WindowApi::Cocoa;
+			return {plugin::WindowApi::Cocoa};
 #else
-			return plugin::WindowApi::X11;
+			if (!owner.empty())
+				return {plugin::WindowApi::Wayland, plugin::WindowApi::X11};
+			return {plugin::WindowApi::X11};
 #endif
+		}
+
+		// Creates a plugin's editor on a window system and shows it; destroys it again if that fails.
+		SlotInstances::EditorResult openEditorOn(plugin::WindowApi api, plugin::Plugin& plugin, plugin::Gui& gui,
+			bool floating, double scale, const std::optional<plugin::EditorArea>& area, bool allowWindowResize,
+			const std::string& owner)
+		{
+			SlotInstances::EditorResult result;
+			auto* frame = plugin::extension<plugin::GuiFrame>(plugin);
+			if (frame != nullptr)
+				static_cast<void>(frame->guiSetAllowWindowResize(allowWindowResize));
+			if (!gui.guiCreate(api, floating))
+			{
+				result.error = "the plugin cannot open its editor";
+				return result;
+			}
+			if (api == plugin::WindowApi::Wayland)
+				static_cast<void>(gui.guiSetTransient({api, 0, owner}));
+			static_cast<void>(gui.guiSetScale(scale));
+			auto* dock = plugin::extension<plugin::GuiDock>(plugin);
+			result.docked = area && dock != nullptr && dock->guiDock(&*area);
+			if (!gui.guiShow())
+				result.error = "the plugin cannot show its editor";
+			else if (!gui.guiSize(result.width, result.height))
+				result.error = "the plugin's editor has no size";
+			if (!result.error.empty())
+			{
+				gui.guiDestroy();
+				return result;
+			}
+			result.ok = true;
+			result.floating = floating;
+			result.canResize = gui.guiCanResize();
+			result.shown = true;
+			result.changed = true;
+			plugin::EditorArea bounds;
+			if (frame != nullptr && !floating && !result.docked && frame->guiFrameBounds(bounds))
+				result.frame = bounds;
+			return result;
 		}
 
 		// A temporary plugin's host while its presets are listed: it asks nothing of the engine.
@@ -1364,57 +1408,30 @@ namespace gnubase::engine::plugins
 						}
 						else
 						{
-							const plugin::WindowApi api = editorWindowApi();
-							if (!gui->guiIsApiSupported(api, floating) && gui->guiIsApiSupported(api, !floating))
+							const std::string owner = shared->jobs.editorOwner();
+							const std::vector<plugin::WindowApi> apis = editorWindowApis(owner);
+							const auto supports = [gui, &apis](bool kind)
+							{
+								return std::any_of(apis.begin(), apis.end(),
+									[gui, kind](plugin::WindowApi api) { return gui->guiIsApiSupported(api, kind); });
+							};
+							if (!supports(floating) && supports(!floating))
 								floating = !floating; // the plugin only has the other kind
-							if (!gui->guiIsApiSupported(api, floating))
+							result.error = "the plugin's editor doesn't support this window";
+							for (const plugin::WindowApi api : apis)
 							{
-								result.error = "the plugin's editor doesn't support this window";
+								if (result.ok || !gui->guiIsApiSupported(api, floating))
+									continue;
+								result = openEditorOn(
+									api, processor->plugin(), *gui, floating, scale, area, allowWindowResize, owner);
 							}
-							else
+							if (result.ok)
 							{
-								auto* frame = plugin::extension<plugin::GuiFrame>(processor->plugin());
-								if (frame != nullptr)
-									static_cast<void>(frame->guiSetAllowWindowResize(allowWindowResize));
-								if (!gui->guiCreate(api, floating))
-								{
-									result.error = "the plugin cannot open its editor";
-								}
-								else
-								{
-									static_cast<void>(gui->guiSetScale(scale));
-									auto* dock = plugin::extension<plugin::GuiDock>(processor->plugin());
-									result.docked = area && dock != nullptr && dock->guiDock(&*area);
-									if (!gui->guiShow())
-									{
-										gui->guiDestroy();
-										result.error = "the plugin cannot show its editor";
-									}
-									else if (!gui->guiSize(result.width, result.height))
-									{
-										gui->guiDestroy();
-										result.error = "the plugin's editor has no size";
-									}
-									else
-									{
-										const uint64_t epoch = processor->epoch();
-										result.ok = true;
-										result.floating = floating;
-										result.canResize = gui->guiCanResize();
-										result.shown = true;
-										result.changed = true;
-										if (frame != nullptr && !floating && !result.docked)
-										{
-											plugin::EditorArea bounds;
-											if (frame->guiFrameBounds(bounds))
-												result.frame = bounds;
-										}
-										const std::scoped_lock lock(instance->mutex);
-										instance->editor = result;
-										instance->editorEpoch = epoch;
-										instance->guiOpen = true;
-									}
-								}
+								const uint64_t epoch = processor->epoch();
+								const std::scoped_lock lock(instance->mutex);
+								instance->editor = result;
+								instance->editorEpoch = epoch;
+								instance->guiOpen = true;
 							}
 						}
 						promise->set_value(std::move(result));

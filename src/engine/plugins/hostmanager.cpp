@@ -392,14 +392,44 @@ namespace gnubase::engine::plugins
 						[weak, id]
 						{
 							if (const std::shared_ptr<Shared> current = weak.lock())
-								refresh(*current, id);
+								use(*current, id, [](RemotePlugin& remote) { remote.refresh(); });
 						});
 				}
 			});
 		return remote;
 	}
 
-	void HostManager::refresh(Shared& shared, uint64_t id)
+	void HostManager::setEditorOwner(std::string window)
+	{
+		{
+			const std::scoped_lock lock(m_shared->mutex);
+			m_shared->editorOwner = std::move(window);
+		}
+		post(*m_shared,
+			[shared = m_shared]
+			{
+				std::vector<uint64_t> open;
+				std::string owner;
+				{
+					const std::scoped_lock lock(shared->mutex);
+					owner = shared->editorOwner;
+					for (const auto& [id, instance] : shared->instances)
+						if (instance.plugin != nullptr && instance.plugin->waylandEditorOpen())
+							open.push_back(id);
+				}
+				for (const uint64_t id : open)
+					use(*shared, id, [&owner](RemotePlugin& plugin)
+						{ static_cast<void>(plugin.guiSetTransient({plugin::WindowApi::Wayland, 0, owner})); });
+			});
+	}
+
+	std::string HostManager::editorOwner() const
+	{
+		const std::scoped_lock lock(m_shared->mutex);
+		return m_shared->editorOwner;
+	}
+
+	void HostManager::use(Shared& shared, uint64_t id, const std::function<void(RemotePlugin&)>& work)
 	{
 		RemotePlugin* plugin = nullptr;
 		{
@@ -412,11 +442,11 @@ namespace gnubase::engine::plugins
 		}
 		try
 		{
-			plugin->refresh();
+			work(*plugin);
 		}
 		catch (const std::exception& error)
 		{
-			logging::error("Plugin instance {} could not refresh: {}", id, std::string_view(error.what()));
+			logging::error("A job of plugin instance {} failed: {}", id, std::string_view(error.what()));
 		}
 		{
 			const std::scoped_lock lock(shared.mutex);

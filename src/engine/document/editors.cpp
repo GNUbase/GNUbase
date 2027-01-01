@@ -91,6 +91,7 @@ namespace gnubase::engine
 			// the part editing mode.
 			bool soloEditor = false;
 			std::string soloEditorMode = "allParts";
+			bool recordInEditor = false; // Record in Editor (p. 1191), of the MIDI editors but the pattern editor
 			// Independent Track Loop (pp. 1142, 1246), of the key, drum and list editor: its start and end in project
 			// ticks, none yet while both are 0.
 			bool trackLoop = false;
@@ -134,6 +135,9 @@ namespace gnubase::engine
 			bool showExpression = false;
 			bool expressionDoubleClick = false;
 			std::string expressionType = "tuning";
+			// The expression editor's One-Shot Mode and Horizontal Snap controls (p. 1309).
+			bool expressionOneShot = false;
+			bool expressionHorizontalSnap = false;
 		};
 
 		using Views = std::map<std::string, EditorView>;
@@ -553,15 +557,18 @@ namespace gnubase::engine
 				{"pitchVisibility", view.pitchVisibility}, {"reverseSounds", view.reverseSounds},
 				{"visibleSounds", view.visibleSounds}, {"soundsInUse", soundsInUse(project, activeTrack)},
 				{"soundNames", soundNames(project, activeTrack, context)}, {"soloInstrument", view.soloInstrument},
-				{"soloEditor", view.soloEditor}, {"soloEditorMode", view.soloEditorMode}, {"trackLoop", view.trackLoop},
+				{"soloEditor", view.soloEditor}, {"soloEditorMode", view.soloEditorMode},
+				{"recordInEditor", view.recordInEditor}, {"trackLoop", view.trackLoop},
 				{"trackLoopStart", view.trackLoopStart}, {"trackLoopEnd", view.trackLoopEnd},
 				{"showNoteLength", view.showNoteLength}, {"gridType", view.gridType}, {"lanes", lanes},
 				{"showLanes", view.showLanes}, {"soundSlotsLane", view.soundSlotsLane},
 				{"collapsedGroups", view.collapsedGroups}, {"autoSelectControllers", view.autoSelectControllers},
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
-				{"expressionType", view.expressionType}, {"noteExpressions", pluginExpressions(project, view)},
-				{"acousticFeedback", view.acousticFeedback}, {"snap", view.snap}, {"eventColors", view.eventColors},
+				{"expressionType", view.expressionType}, {"expressionOneShot", view.expressionOneShot},
+				{"expressionHorizontalSnap", view.expressionHorizontalSnap},
+				{"noteExpressions", pluginExpressions(project, view)}, {"acousticFeedback", view.acousticFeedback},
+				{"snap", view.snap}, {"eventColors", view.eventColors},
 				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
@@ -686,6 +693,21 @@ namespace gnubase::engine
 					if (const EditorView view = current(views, model, name); looping(view))
 						loops.push_back({view.parts, view.trackLoopStart, view.trackLoopEnd});
 			return loops;
+		}
+
+		// Record in Editor (pp. 349-350, 1191): the active MIDI parts of the open editors that have it on, the editor
+		// window's first, then the lower zone's.
+		std::vector<ObjectId> recordParts(const Views& views, const ProjectModel& model)
+		{
+			std::vector<ObjectId> parts;
+			const auto records = [](const EditorView& view)
+			{ return view.open && view.recordInEditor && view.content != "pattern" && !showsAudio(view); };
+			for (auto stored = views.rbegin(); stored != views.rend(); ++stored) // inPlace:, lower, window by name
+				if (records(stored->second))
+					if (const EditorView view = current(views, model, stored->first);
+						records(view) && view.activePart != 0)
+						parts.push_back(view.activePart);
+			return parts;
 		}
 
 		// editor.set's trackLoop, trackLoopStart and trackLoopEnd: a loop that is turned on before it has a range gets
@@ -904,6 +926,7 @@ namespace gnubase::engine
 		model.setSoloNotesSource([views, &model] { return soloNotes(*views, model); });
 		model.setSoloPartsSource([views, &model] { return soloParts(*views, model); });
 		model.setTrackLoopsSource([views, &model] { return trackLoops(*views, model); });
+		model.setRecordPartsSource([views, &model] { return recordParts(*views, model); });
 		// A change of the project that changes an open editor's parts (removes or adds them, brings them back or
 		// orders them anew) or closes it, as a new project does, or the keys a plugin instrument names, announces the
 		// editor's view, so that clients that follow events learn of it (#625).
@@ -988,10 +1011,11 @@ namespace gnubase::engine
 			{"lanes", lanesSchema}, {"showLanes", boolean}, {"soundSlotsLane", boolean},
 			{"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean}, {"pitchVisibility", boolean},
 			{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
-			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"trackLoop", boolean},
-			{"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema}, {"showNoteLength", boolean},
-			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionType},
+			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"recordInEditor", boolean},
+			{"trackLoop", boolean}, {"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema},
+			{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"showExpression", boolean},
+			{"expressionDoubleClick", boolean}, {"expressionType", expressionType}, {"expressionOneShot", boolean},
+			{"expressionHorizontalSnap", boolean},
 			{"noteExpressions", {{"type", "array"}, {"items", noteExpressionSchema()}}}, {"acousticFeedback", boolean},
 			{"snap", boolean}, {"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean},
 			{"showFilters", boolean}, {"showValueDisplay", boolean}, {"showStatusLine", boolean},
@@ -1006,12 +1030,13 @@ namespace gnubase::engine
 					"globalTracks", "selection", "range", "stepInput", "midiInput", "stepPosition", "moveInsert",
 					"recordPitch", "recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity",
 					"lengthQuantize", "content", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse",
-					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "trackLoop", "trackLoopStart",
-					"trackLoopEnd", "showNoteLength", "gridType", "lanes", "showLanes", "soundSlotsLane",
-					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
-					"showExpression", "expressionDoubleClick", "expressionType", "noteExpressions", "acousticFeedback",
-					"snap", "eventColors", "indicateTranspositions", "transpositions", "showFilters",
-					"showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"}}};
+					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "recordInEditor", "trackLoop",
+					"trackLoopStart", "trackLoopEnd", "showNoteLength", "gridType", "lanes", "showLanes",
+					"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
+					"eventSelection", "showExpression", "expressionDoubleClick", "expressionType", "expressionOneShot",
+					"expressionHorizontalSnap", "noteExpressions", "acousticFeedback", "snap", "eventColors",
+					"indicateTranspositions", "transpositions", "showFilters", "showValueDisplay", "showStatusLine",
+					"timeFormat", "lanesHeight", "showPartBorders"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -1074,7 +1099,12 @@ namespace gnubase::engine
 			"audio events of the editable parts. soloEditor (Solo Editor, pp. 693, 1191) plays only the editor's "
 			"parts while it is open, through their tracks, without changing the tracks' solo states: all parts it "
 			"shows with soloEditorMode allParts, the editable ones with editingMode; the audio part editor's leaves "
-			"MIDI playing, several editors solo their parts together, and the pattern editor soloes nothing. trackLoop "
+			"MIDI playing, several editors solo their parts together, and the pattern editor soloes nothing. "
+			"recordInEditor "
+			"(Record in Editor, pp. 349-350, 1191), of the key, drum and list editor: while the editor is open, a "
+			"recording of the active part's track with the MIDI record mode merge or replace (transport.set) goes into "
+			"the active part, which grows to hold it (recording.add's part); of several editors with parts of one "
+			"track the editor window's counts, then the lower zone's. trackLoop "
 			"(Independent Track Loop, pp. 700-701, 1142), of the key, drum and list editor: while the editor is open, "
 			"the events that its parts have from trackLoopStart to trackLoopEnd, project ticks, play again and again "
 			"from there on, up to the project's length, whatever playback does on other tracks, and start anew with "
@@ -1097,7 +1127,10 @@ namespace gnubase::engine
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
 			"aftertouch, polyPressure, a MIDI controller cc0 to cc127, or plugin<id> for a plugin's own expression "
 			"that noteExpressions lists. noteExpressions lists the own expressions of the instruments of the view's "
-			"tracks, with their names and ranges (#1516). "
+			"tracks, with their names and ranges (#1516). expressionOneShot turns One-Shot Mode on (p. 1309): a click "
+			"with the draw tool sets a fixed value at the note's start instead of drawing a curve, and it is always on "
+			"for an expression that the plugin marks one-shot only. expressionHorizontalSnap turns Horizontal Snap on "
+			"(p. 1309): horizontal edits of points snap to the editor's grid. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
 			"velocity lane edits (pp. 1192, 1259). snap (p. 1141, on at first): editing notes and controller events "
 			"in the key and drum editor snaps to their grid; it is the editor's own, not the project window's "
@@ -1243,16 +1276,17 @@ namespace gnubase::engine
 					{"keepNotes", boolean}, {"insertVelocity", {{"type", "number"}}},
 					{"lengthQuantize", {{"type", "string"}}}, {"content", contentSchema}, {"pitchVisibility", boolean},
 					{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
-					{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"trackLoop", boolean},
-					{"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema}, {"showNoteLength", boolean},
-					{"gridType", gridTypeSchema}, {"lanes", lanesSchema}, {"showLanes", boolean},
-					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
-					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
-					{"showExpression", boolean}, {"expressionDoubleClick", boolean}, {"expressionType", expressionType},
-					{"acousticFeedback", boolean}, {"snap", boolean}, {"eventColors", eventColorsSchema},
-					{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
-					{"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema},
-					{"showPartBorders", boolean}}),
+					{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"recordInEditor", boolean},
+					{"trackLoop", boolean}, {"trackLoopStart", loopSchema}, {"trackLoopEnd", loopSchema},
+					{"showNoteLength", boolean}, {"gridType", gridTypeSchema}, {"lanes", lanesSchema},
+					{"showLanes", boolean}, {"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema},
+					{"autoSelectControllers", boolean}, {"controllerSelection", controllerSelectionSchema},
+					{"eventSelection", idsSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
+					{"expressionType", expressionType}, {"expressionOneShot", boolean},
+					{"expressionHorizontalSnap", boolean}, {"acousticFeedback", boolean}, {"snap", boolean},
+					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
+					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
+					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1459,11 +1493,15 @@ namespace gnubase::engine
 				view.soloInstrument = parameters.value("soloInstrument", view.soloInstrument);
 				view.soloEditor = parameters.value("soloEditor", view.soloEditor);
 				view.soloEditorMode = parameters.value("soloEditorMode", view.soloEditorMode);
+				view.recordInEditor = parameters.value("recordInEditor", view.recordInEditor);
 				setTrackLoop(project, parameters, view);
 				view.showNoteLength = parameters.value("showNoteLength", view.showNoteLength);
 				view.gridType = parameters.value("gridType", view.gridType);
 				view.showExpression = parameters.value("showExpression", view.showExpression);
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
+				view.expressionOneShot = parameters.value("expressionOneShot", view.expressionOneShot);
+				view.expressionHorizontalSnap =
+					parameters.value("expressionHorizontalSnap", view.expressionHorizontalSnap);
 				if (parameters.contains("expressionType"))
 				{
 					const std::string type = parameters.at("expressionType").get<std::string>();

@@ -2144,7 +2144,7 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// Embedded editors need a frame window of the host process, which it doesn't have on Wayland so far (#69).
+	// CLAP has no embedded editors on Wayland.
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));

@@ -54,7 +54,8 @@ changes on the audio thread otherwise, and no graph but the export's has a tap.
 
 - `source`: what plays on the channel (its events or instrument, the automation), before the pre section and the
   plugin slots: in the strip that runs the source, the source node's on a channel with slots.
-- `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, limiter).
+- `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, tools, saturation, limiter or
+  maximizer).
 - `strip`: after those, before the fader: where pre-fader sends take the audio.
 - `fader`: after the fader and the mute, before the panner: where post-fader sends take the audio (`adm.export`'s
   objects, [object-audio.md](object-audio.md)).
