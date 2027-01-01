@@ -153,21 +153,22 @@ inspector has them, Bypass All Modulators of Track and Remove All Modulators of 
 `history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
 shows the types as tiles.
 
-A slot shows its modulator's type, whose label drags it to another slot, which changes its place in the signal chain
-and keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot that the drag would drop it
-on takes `.modulator-slot.drop-target`, which no style sheet gives a look yet (see Not yet), the modulator fades while
-the drag takes it, and a release over any other part of the panel changes nothing, or on a slot behind the last
-modulator, which changes nothing either. Its name field keeps the mouse for its text selections. A drag to another slot
-and a removal are one undo step each. A control panel's label doesn't drag: its window has one slot, and a drag out of
-that small window would remove the modulator at a slip, which the manual leaves to the tab and the Modulators window
-(p. 1077). Beside the type, a slot shows its modulator's bypass, name, waveform display, parameters
-and connections. The waveform display (pp. 1053-1056) draws what the modulator plays over one cycle of its speed, four
-cycles for Random, the `waveform` that `modulator.list` gives, with a node for each step of a Step Modulator and for
-each of a Shaper's envelope nodes, and it isthe graphical editor of those two. Their curve is drawn from the editor's own steps and nodes, without the phase the
-engine plays them with, so that the nodes and the steps are where the curve is and a drag shows before the engine answers.
-An Envelope Follower shows no curve, its envelope being the audio it hears, and neither does a Sample & Hold with a
-side-chain source, which plays its input instead of its Input parameter. The display keeps its height inside a slot whose
-contents are taller than the slot. What it changes goes in one `modulator.set`, each press and its drag one undo step.
+A slot shows its modulator's type, whose label drags it to another slot, which changes its place in the signal chain and
+keeps its connections, or out of the panel, which removes it (pp. 1072, 1077): the slot that the drag would drop it on
+takes `.modulator-slot.drop-target`, which no style sheet gives a look yet (see Not yet), the modulator fades while the
+drag takes it, and a release over any other part of the panel changes nothing, or on a slot behind the last modulator,
+which changes nothing either. Its name field keeps the mouse for its text selections. A drag to another slot and a
+removal are one undo step each. A control panel's label doesn't drag: its window has one slot, and a drag out of that
+small window would remove the modulator at a slip, which the manual leaves to the tab and the Modulators window (p.
+1077). Beside the type, a slot shows its modulator's bypass, name, waveform display, parameters and connections. The
+waveform display (pp. 1053-1056) draws what the modulator plays over one cycle of its speed, four cycles for Random, the
+`waveform` that `modulator.list` gives, with a node for each step of a Step Modulator and for each of a Shaper's
+envelope nodes, and it is the graphical editor of those two. Their curve is drawn from the editor's own steps and nodes,
+without the phase the engine plays them with, so that the nodes and the steps are where the curve is and a drag shows
+before the engine answers. An Envelope Follower shows no curve, its envelope being the audio it hears, and neither does
+a Sample & Hold with a side-chain source, which plays its input instead of its Input parameter. The display keeps its
+height inside a slot whose contents are taller than the slot. What it changes goes in one `modulator.set`, each press
+and its drag one undo step.
 
 A Step Modulator's steps are a click away from a level and a drag away from another, Ctrl/Cmd-click resets a step to 0,
 Shift-Ctrl/Cmd-click resets all of them, Shift-drag moves all of them by as much, and Alt-drag draws a ramp over the
