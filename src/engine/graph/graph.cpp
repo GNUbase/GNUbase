@@ -958,9 +958,8 @@ namespace gnubase::engine::graph
 				// The decoder's side-chain input carries the head-locked signal in the channel's output format (pp.
 				// 861, 865), which the decoder adds to its decoded output; the others carry the node's own.
 				const NodeDesc& own = graph.nodes[i];
-				bus.format = static_cast<uint32_t>(port) == g_decoderSideChainInput
-					? (own.output == ChannelFormat::None ? own.format : own.output)
-					: own.format;
+				const ChannelFormat written = own.output == ChannelFormat::None ? own.format : own.output;
+				bus.format = static_cast<uint32_t>(port) == g_decoderSideChainInput ? written : own.format;
 				bus.channels = channelCount(bus.format);
 				std::sort(froms.begin(), froms.end());
 				for (const int from : froms)
@@ -1010,8 +1009,8 @@ namespace gnubase::engine::graph
 						taps.push_back({static_cast<int>(g) % sources, static_cast<int>(g) / sources, gains[g]});
 			}
 		// A side-chain bus carries its own format, so its sources convert into it as the main inputs do.
-		for (size_t i = 0; i < m_nodes.size(); ++i)
-			for (SideChainBus& bus : m_nodes[i].sideChains)
+		for (Node& node : m_nodes)
+			for (SideChainBus& bus : node.sideChains)
 				for (SideChainSource& source : bus.inputs)
 				{
 					const NodeDesc& sender = graph.nodes[static_cast<size_t>(source.from)];

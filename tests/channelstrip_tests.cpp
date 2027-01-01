@@ -777,7 +777,7 @@ TEST_CASE("the decoder adds the head-locked signal of its side-chain input to it
 			locked[0].data(), locked[1].data(), locked[2].data(), locked[3].data(), locked[4].data(), locked[5].data()};
 		std::vector<graph::AudioBus> sideChains(static_cast<size_t>(g_decoderSideChainInput) + 1);
 		sideChains[g_decoderSideChainInput] = {headLocked, 6};
-		graph::EventBuffer events(graph::g_maxEventsPerBlock);
+		const graph::EventBuffer events(graph::g_maxEventsPerBlock);
 		graph::EventBuffer played(graph::g_maxEventsPerBlock);
 		const graph::TransportBlock transport;
 		// Eight blocks let the fader's ramps arrive at the settings, as the first ones of a graph glide from nothing.

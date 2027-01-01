@@ -2076,30 +2076,33 @@ TEST_CASE("a 48 kHz 3OA project after a 192 kHz 1OA one keeps the binaural delay
 	}
 }
 
-// A mono audio track that monitors the room's signal and plays nowhere of its own, so that it only reaches the
-// decoder's side-chain input: the head-locked signal (reference manual pp. 861, 865).
-ObjectId headLockedTrack(Room& room)
+namespace
 {
-	const Json added = run(room.client, "track.add", {{"type", "audio"}, {"format", "mono"}});
-	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
-	run(room.client, "channel.set", {{"channel", channel}, {"input", room.in}, {"monitor", true}, {"output", 0}});
-	return channel;
-}
+	// A mono audio track that monitors the room's signal and plays nowhere of its own, so that it only reaches the
+	// decoder's side-chain input: the head-locked signal (reference manual pp. 861, 865).
+	ObjectId headLockedTrack(Room& room)
+	{
+		const Json added = run(room.client, "track.add", {{"type", "audio"}, {"format", "mono"}});
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(room.client, "channel.set", {{"channel", channel}, {"input", room.in}, {"monitor", true}, {"output", 0}});
+		return channel;
+	}
 
-// The bus's levels with the room's track muted and the head-locked signal alone, or the other way round. at is where
-// the next render lands in the dummy device's capture, which the levels are read from.
-std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked, int64_t& at)
-{
-	run(room.client, "channel.set", {{"channel", room.channel}, {"mute", headLocked}});
-	run(room.client, "channel.set", {{"channel", locked}, {"mute", !headLocked}});
-	run(room.client, "transport.locate", {{"position", 0}});
-	run(room.client, "transport.play");
-	run(room.client, "audio.render", {{"frames", 3000}});
-	run(room.client, "transport.stop");
-	const std::vector<double> levels = room.levels(6, at + 500, g_frames);
-	at += 3000;
-	return levels;
-}
+	// The bus's levels with the room's track muted and the head-locked signal alone, or the other way round. at is
+	// where the next render lands in the dummy device's capture, which the levels are read from.
+	std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked, int64_t& at)
+	{
+		run(room.client, "channel.set", {{"channel", room.channel}, {"mute", headLocked}});
+		run(room.client, "channel.set", {{"channel", locked}, {"mute", !headLocked}});
+		run(room.client, "transport.locate", {{"position", 0}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 3000}});
+		run(room.client, "transport.stop");
+		const std::vector<double> levels = room.levels(6, at + 500, g_frames);
+		at += 3000;
+		return levels;
+	}
+} // namespace
 
 TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned", "[integration]")
 {
