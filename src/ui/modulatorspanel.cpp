@@ -243,7 +243,14 @@ namespace gnubase::ui
 	ModulatorsPanel::~ModulatorsPanel()
 	{
 		if (m_listening)
-			m_binding.send("midi.activityListen", {{"on", false}, {"listener", m_steps}});
+			try
+			{
+				m_binding.send("midi.activityListen", {{"on", false}, {"listener", m_steps}});
+			}
+			catch (const std::exception&)
+			{
+				// The engine is going: the listener goes with it.
+			}
 		if (!m_root)
 			return;
 		for (const Rml::EventId id : g_events)
@@ -1146,11 +1153,11 @@ namespace gnubase::ui
 
 	int ModulatorsPanel::slotUnderMouse(const Rml::Event& event) const
 	{
-		Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+		const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
 		if (context == nullptr || !m_slots)
 			return -1;
 		// The modulator that a drag takes stays where it is, so the element under the mouse is the one it is over.
-		Rml::Element* over =
+		const Rml::Element* over =
 			context->GetElementAtPoint({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
 		for (; over != nullptr && over != m_slots.get(); over = over->GetParentNode())
 			if (over->IsClassSet("modulator-slot"))
@@ -1160,7 +1167,7 @@ namespace gnubase::ui
 
 	bool ModulatorsPanel::outsidePanel(const Rml::Event& event) const
 	{
-		Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+		const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
 		if (context == nullptr || !m_root)
 			return false;
 		Rml::Element* over =
@@ -1192,7 +1199,7 @@ namespace gnubase::ui
 			// a drag element of its own, for its selection, so the name keeps the mouse.
 			if (target.GetTagName() == "input")
 				return;
-			Rml::Element* header =
+			const Rml::Element* header =
 				target.IsClassSet("modulator-header") ? &target : target.Closest(".modulator-header");
 			m_dragModulator = header != nullptr ? idOf(*header) : 0;
 			showDrop(-1);

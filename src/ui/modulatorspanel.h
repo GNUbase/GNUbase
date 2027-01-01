@@ -185,8 +185,6 @@ namespace gnubase::ui
 		bool m_received = false;                // whether the indicator is lit
 		double m_receivedAt = 0.0;              // when it last received a note or a controller
 		std::set<std::string> m_notInAllInputs; // "backend id" of the MIDI inputs that aren't among all MIDI inputs
-		Subscription m_midiActivity;
-		Subscription m_midiChanged;
 		ModulationLearn m_learn;
 		uint64_t m_learnFor = 0;        // the modulator the destinations menu and learn mode are for
 		uint64_t m_learnConnection = 0; // its connection that gets another destination, 0 for a new one
@@ -200,5 +198,7 @@ namespace gnubase::ui
 		Subscription m_projectChanged; // history.changed, for the destinations' own values
 		Subscription m_projectReset;
 		Subscription m_instrumentChanged; // instrument.parametersChanged, for the destinations
+		Subscription m_midiActivity;      // midi.activity, for the event received indicator
+		Subscription m_midiChanged;       // midi.changed, for the MIDI inputs the indicator takes
 	};
 }
