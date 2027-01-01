@@ -31,6 +31,9 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vstspeaker.h"
+#ifdef __linux__
+#include "waylandview.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -616,6 +619,13 @@ namespace
 		View* view = nullptr; // while it exists
 		ViewAsk ask = AskPlain;
 		std::chrono::milliseconds delay{0};
+		vst::IPtr<sv::IHostApplication> host;
+		ViewOnWayland onWayland = WaylandPlain;
+		bool fixed = false;
+#ifdef __linux__
+		int showing = 0;                         // WaylandNoWindow's count
+		vst::IPtr<vst::IWaylandHost> connection; // WaylandEarly's
+#endif
 	};
 
 	class View final
@@ -657,7 +667,12 @@ namespace
 		tresult PLUGIN_API isPlatformTypeSupported(vst::FIDString type) override
 		{
 			return std::strcmp(type, vst::kPlatformTypeHWND) == 0 || std::strcmp(type, vst::kPlatformTypeNSView) == 0 ||
-					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0
+					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0 ||
+#ifdef __linux__
+					std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0
+#else
+					false
+#endif
 				? kResultTrue
 				: kResultFalse;
 		}
@@ -665,14 +680,42 @@ namespace
 		{
 			std::this_thread::sleep_for(m_state->delay);
 			log("attach=" + std::string(type) + ":" + std::to_string(reinterpret_cast<uintptr_t>(parent)));
+#ifdef __linux__
+			m_onWayland = std::strcmp(type, vst::kPlatformTypeWaylandSurfaceID) == 0;
+			if (m_onWayland && !showsOnWayland(parent != nullptr))
+				return kResultTrue;
+#endif
 			// Only a Linux host has a run loop for its editors.
 			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
 			if (m_runLoop != nullptr)
 				m_runLoop->registerTimer(this, 1);
+#ifdef __linux__
+			if (m_onWayland)
+			{
+				vst::IPtr<vst::IWaylandHost> host;
+				if (m_state->onWayland == WaylandNoWindow)
+					host = WaylandView::hostOf(m_frame);
+				else if (m_state->onWayland == WaylandEarly)
+					host = m_state->connection;
+				else
+					host = WaylandView::hostOf(m_state->host);
+				m_wayland = WaylandView::open(host, m_frame, parent, m_width, m_height, m_state->onWayland);
+				if (m_wayland == nullptr)
+				{
+					removed();
+					return kResultFalse;
+				}
+			}
+#endif
 			return kResultTrue;
 		}
 		tresult PLUGIN_API removed() override
 		{
+#ifdef __linux__
+			m_wayland = nullptr;
+			if (m_onWayland && m_state->onWayland == WaylandNoWindow)
+				--m_state->showing;
+#endif
 			if (m_runLoop != nullptr)
 				m_runLoop->unregisterTimer(this);
 			m_runLoop = nullptr;
@@ -699,6 +742,10 @@ namespace
 			m_width = size->getWidth();
 			m_height = size->getHeight();
 			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+#ifdef __linux__
+			if (m_wayland != nullptr)
+				m_wayland->resize(m_width, m_height);
+#endif
 			if (m_state->ask == AskInOnSize && m_width != 600)
 				askFor(600, 400);
 			return kResultTrue;
@@ -710,7 +757,7 @@ namespace
 			log(frame != nullptr ? "frame" : "no frame");
 			return kResultTrue;
 		}
-		tresult PLUGIN_API canResize() override { return kResultTrue; }
+		tresult PLUGIN_API canResize() override { return m_state->fixed ? kResultFalse : kResultTrue; }
 		tresult PLUGIN_API checkSizeConstraint(vst::ViewRect* rect) override
 		{
 			rect->right = rect->left + std::max(200, rect->getWidth() / 2 * 2);
@@ -736,6 +783,18 @@ namespace
 		std::shared_ptr<ViewState> m_state;
 		vst::IPtr<vst::IPlugFrame> m_frame;
 		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+#ifdef __linux__
+		// Whether the view shows something in the window it is attached to, or without one.
+		bool showsOnWayland(bool window) const
+		{
+			if (m_state->onWayland == WaylandNoWindow)
+				return !window && ++m_state->showing == 1;
+			return m_state->onWayland != WaylandNothing;
+		}
+
+		std::unique_ptr<WaylandView> m_wayland;
+		bool m_onWayland = false;
+#endif
 		vst::int32 m_width = 400;
 		vst::int32 m_height = 300;
 	};
@@ -763,7 +822,7 @@ namespace
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
 					"Last attribute data", "View log", "View resize", "Registered", "Assignable", "View asks",
-					"View delay", "Low latency"};
+					"View delay", "Low latency", "View on Wayland", "View fixed"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -828,11 +887,15 @@ namespace
 					info.stepCount = AskOnThread;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
+				case ViewWayland:
+					info.stepCount = WaylandAnimated;
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
 				case ViewResize:
 				case ViewDelay: // continuous
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
-				default: // EditTrigger, Layout, AudioEdit, Menu, LowLatency
+				default: // EditTrigger, Layout, AudioEdit, Menu, LowLatency, ViewFixed
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -866,6 +929,7 @@ namespace
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
+			m_view->host = m_host;
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
 				const auto supported = [&](const vst::FUID& id)
@@ -889,6 +953,10 @@ namespace
 				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
+			m_view->host = nullptr;
+#ifdef __linux__
+			m_view->connection = nullptr;
+#endif
 			return kResultOk;
 		}
 
@@ -1164,6 +1232,16 @@ namespace
 				m_view->ask = static_cast<ViewAsk>(std::lround(value * AskOnThread));
 			if (id == ViewDelay)
 				m_view->delay = std::chrono::milliseconds(std::lround(value * 1000.0));
+			if (id == ViewWayland)
+			{
+				m_view->onWayland = static_cast<ViewOnWayland>(std::lround(value * WaylandAnimated));
+#ifdef __linux__
+				if (m_view->onWayland == WaylandEarly)
+					m_view->connection = WaylandView::connect(m_host);
+#endif
+			}
+			if (id == ViewFixed)
+				m_view->fixed = value >= 0.5;
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
 			return kResultOk;

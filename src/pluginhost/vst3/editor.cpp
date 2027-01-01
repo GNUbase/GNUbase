@@ -19,8 +19,7 @@ namespace gnubase::pluginhost::vst3
 		constexpr bool g_needsRunLoop = false; // the OS has a run loop that editors use themselves
 #endif
 
-		// VST3's name for windows of this kind; null for Wayland, whose editors need a connection to the host's own
-		// compositor (IWaylandHost), which GNUbase doesn't have.
+		// VST3's name for windows of this kind; null for Wayland where there is none.
 		vst::FIDString platformType(plugin::WindowApi api)
 		{
 			switch (api)
@@ -32,7 +31,11 @@ namespace gnubase::pluginhost::vst3
 			case plugin::WindowApi::X11:
 				return vst::kPlatformTypeX11EmbedWindowID;
 			case plugin::WindowApi::Wayland:
+#ifdef __linux__
+				return vst::kPlatformTypeWaylandSurfaceID;
+#else
 				break;
+#endif
 			}
 			return nullptr;
 		}
@@ -185,6 +188,15 @@ namespace gnubase::pluginhost::vst3
 		if (obj != nullptr && m_runLoop.available() &&
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Linux::IRunLoop::iid))
 			return m_runLoop.queryInterface(interfaceId, obj);
+#ifdef __linux__
+		if (obj != nullptr && m_api == plugin::WindowApi::Wayland)
+		{
+			if (vst::FUnknownPrivate::iidEqual(interfaceId, vst::IWaylandFrame::iid))
+				return m_waylandFrame.queryInterface(interfaceId, obj);
+			if (vst::FUnknownPrivate::iidEqual(interfaceId, vst::IWaylandHost::iid))
+				return frameWaylandHost().queryInterface(interfaceId, obj);
+		}
+#endif
 		return Base::queryInterface(interfaceId, obj);
 	}
 
@@ -271,8 +283,8 @@ namespace gnubase::pluginhost::vst3
 
 	bool Editor::guiSetScale(double scale)
 	{
-		// macOS scales views itself: their sizes are in points.
-		if (!m_created || m_api == plugin::WindowApi::Cocoa || !(scale > 0.0))
+		// macOS and Wayland's compositors scale views themselves: their sizes are in points.
+		if (!m_created || m_api == plugin::WindowApi::Cocoa || m_api == plugin::WindowApi::Wayland || !(scale > 0.0))
 			return false;
 		const auto support = vst::U::cast<vst::IPlugViewContentScaleSupport>(m_view);
 		return support != nullptr && support->setContentScaleFactor(static_cast<float>(scale)) == vst::kResultTrue;
@@ -324,7 +336,44 @@ namespace gnubase::pluginhost::vst3
 		detach();
 		// NOLINTNEXTLINE(performance-no-int-to-ptr): a native window handle, which VST3 passes as a pointer
 		void* window = reinterpret_cast<void*>(static_cast<uintptr_t>(parent.handle));
+#ifdef __linux__
+		if (m_api == plugin::WindowApi::Wayland)
+		{
+			m_waylandFrame.setWindow(parent.handle);
+			m_attached = attachOnWayland(window);
+			return m_attached;
+		}
+#endif
 		m_attached = m_view->attached(window, platformType(m_api)) == vst::kResultTrue;
 		return m_attached;
 	}
+
+#ifdef __linux__
+	// iwaylandframe.h says that a view gets its window's wl_surface. The SDK's own toolkit wants none: it asks its
+	// frame for the connection and the surface, shows nothing in a window that it is given, and still answers that all
+	// went well. So a view that asked for nothing is attached once more without a window.
+	bool Editor::attachOnWayland(void* window)
+	{
+		const uint64_t before = waylandQuestions();
+		if (!m_takesNoWindow)
+		{
+			if (m_view->attached(window, vst::kPlatformTypeWaylandSurfaceID) != vst::kResultTrue)
+				return false;
+			// A plugin that connected earlier, through its host application, needs nothing but the window.
+			if (waylandQuestions() != before || m_application.waylandConnected())
+				return true;
+		}
+		// Not removed() before: the toolkit counts the editors that it shows, didn't count this one, and would never
+		// give its controls their values after a count below zero.
+		const bool taken = m_view->attached(nullptr, vst::kPlatformTypeWaylandSurfaceID) == vst::kResultTrue;
+		if (taken && waylandQuestions() != before)
+		{
+			m_takesNoWindow = true;
+			return true;
+		}
+		if (taken || !m_takesNoWindow)
+			m_view->removed();
+		return false;
+	}
+#endif
 }
