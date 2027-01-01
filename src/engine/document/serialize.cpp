@@ -1126,6 +1126,8 @@ namespace gnubase::engine
 					item["surround"] = pannerSurroundToJson(send.surround);
 				if (!(send.speakers == SpeakerStates{}))
 					item["speakerStates"] = speakerStatesToJson(send.speakers);
+				if (!(send.converter == FormatConverter{}))
+					item["converter"] = formatConverterToJson(send.converter);
 				cueSends.push_back(std::move(item));
 			}
 		}
@@ -3170,6 +3172,7 @@ namespace gnubase::engine
 			json["surround"]["speakerSnap"] = sections.surround.speakerSnap;
 			json["surround"]["objectSize"] = sections.surround.objectSize;
 			json["speakerStates"] = speakerStatesToJson(sections.speakers);
+			json["converter"] = formatConverterToJson(sections.converter);
 		}
 		return json;
 	}
@@ -3499,6 +3502,8 @@ namespace gnubase::engine
 		}
 		read(surround, "objectSize", sections.surround.objectSize, 0.0, 100.0, "surround");
 		readSpeakerStates(section(json, "speakerStates", "speakerStates"), sections.speakers, "speakerStates");
+		if (json.contains("converter"))
+			sections.converter = formatConverterFromJson(json.at("converter"), sections.converter, "converter");
 		return sections;
 	}
 
@@ -4025,6 +4030,9 @@ namespace gnubase::engine
 				if (send.contains("speakerStates"))
 					readSpeakerStates(send.at("speakerStates"), parsed.speakers,
 						name + " cue send " + std::to_string(cue) + " speakerStates");
+				if (send.contains("converter"))
+					parsed.converter = formatConverterFromJson(send.at("converter"), parsed.converter,
+						name + " cue send " + std::to_string(cue) + " converter");
 			}
 		}
 

@@ -7134,9 +7134,9 @@ namespace gnubase::app
 		if (id == "edit.paste")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->canPaste(zone);
-		if (ui::AudioPartEditor::nudgeAction(id))
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
-				return audio->canNudge();
+				return audio->canNudge(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);
