@@ -339,20 +339,22 @@ namespace gnubase::engine
 
 	// A format converter's gains on their way from one graph's to the next (#188, p. 834): a level, a solo or a
 	// mute that changes builds a graph with other gains, which glide in over g_faderSmoothing so that they don't
-	// jump at a block's edge, as the Control Room's monitors glide theirs. The channel's state keeps it, so it
-	// outlives the graphs. prepareConverterGains sizes it with the graph, off the audio thread; the audio thread
-	// only writes into it, so it never allocates.
+	// jump at a block's edge, as the Control Room's monitors glide theirs. The channel's state keeps it as a
+	// shared_ptr, as it keeps its filters' states, so that a graph that still plays has its own while the change
+	// builds the next one: its number of gains (its cells, its inputs times its outputs) is fixed when it is made,
+	// and the audio thread only writes into it, with std::copy, so it never allocates.
 	struct ConverterGains
 	{
-		std::vector<float> played; // the gains at the end of the last block, where a glide starts
+		std::vector<float> played; // where the glide starts, the gains of the graph before it
 		std::vector<float> to;     // and the ones it glides to
 		uint32_t length = 0;       // the glide's length in frames, 0 while it isn't gliding
 		uint32_t done = 0;
 	};
 
-	// Off the audio thread: sizes the gains a converter glides, once per cell (its inputs times its outputs), and
-	// keeps what it played while they stay that many, so that a change of the settings glides.
-	void prepareConverterGains(ConverterGains& gains, const std::vector<float>& matrix);
+	// Off the audio thread: keeps the gains a converter glides while one that plays has as many cells as the
+	// matrix, so that a change of the settings glides, and makes a new one otherwise, which starts at the matrix,
+	// so that the graph that still plays keeps its own.
+	void prepareConverterGains(std::shared_ptr<ConverterGains>& gains, const std::vector<float>& matrix);
 
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
 	// channel's panner, pan bypass, the project's pan law and what the panner puts out.
@@ -379,7 +381,7 @@ namespace gnubase::engine
 		// outlive the graphs as the Control Room's do, and the gains it glides from one graph's to the next.
 		std::shared_ptr<const ConverterMatrix> converter;
 		std::shared_ptr<downmix::FilterStates> converterState;
-		ConverterGains* converterGains = nullptr;
+		std::shared_ptr<ConverterGains> converterGains;
 	};
 
 	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
@@ -651,9 +653,9 @@ namespace gnubase::engine
 		// after that glides in from silence (AudioEngine::attachStrips).
 		std::atomic<bool> played{false};
 		// The channel's format converter's filters' states (#188), across graph rebuilds, as its binaural ones, and the
-		// gains it glides from one graph's to the next.
+		// gains it glides from one graph's to the next, which the graph that plays keeps as its own.
 		std::shared_ptr<downmix::FilterStates> converter;
-		ConverterGains converterGains;
+		std::shared_ptr<ConverterGains> converterGains;
 		// Two gains per send number, so that a send that moves to another destination glides out of the old one while
 		// it glides into the new one. gain: the send node's gain after the last block (SendStrip), -1 before the
 		// first, written by the audio thread; the command thread keeps a node that went on gliding out while it is
@@ -677,7 +679,7 @@ namespace gnubase::engine
 			// The cue send's format converter's filters' states and gains (#188), across graph rebuilds, as the
 			// channel's.
 			std::shared_ptr<downmix::FilterStates> converter;
-			ConverterGains converterGains;
+			std::shared_ptr<ConverterGains> converterGains;
 		};
 		std::array<CueGain, g_maxCueMixes> cueSends;
 		struct SendPan

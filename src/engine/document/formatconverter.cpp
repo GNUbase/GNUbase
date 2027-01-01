@@ -19,8 +19,8 @@ namespace gnubase::engine
 			return speakers(format);
 		}
 
-		// Whether the speaker is on the left or the right of the room: the listens fold it onto the front speaker of
-		// its side (p. 834).
+		// Whether the speaker is on the left of the room: the listens fold a channel onto the front speaker of its
+		// side (p. 834), and the ones that aren't on the left are folded onto the right one.
 		bool isLeftSide(Speaker speaker)
 		{
 			switch (speaker)
@@ -30,21 +30,6 @@ namespace gnubase::engine
 			case Speaker::Tfl:
 			case Speaker::Tbl:
 			case Speaker::Tsl:
-				return true;
-			default:
-				return false;
-			}
-		}
-
-		bool isRightSide(Speaker speaker)
-		{
-			switch (speaker)
-			{
-			case Speaker::Rs:
-			case Speaker::Sr:
-			case Speaker::Tfr:
-			case Speaker::Tbr:
-			case Speaker::Tsr:
 				return true;
 			default:
 				return false;
@@ -167,8 +152,12 @@ namespace gnubase::engine
 					const std::string speakerName = item.get<std::string>();
 					const std::optional<Speaker> speaker = speakerFromName(speakerName);
 					if (!speaker.has_value())
-						throw std::invalid_argument(
-							name + "." + key + "." + flag + " has no speaker named \"" + speakerName + "\"");
+					{
+						std::string message = name + "." + key + "." + flag + " has no speaker named \"";
+						message += speakerName;
+						message += "\"";
+						throw std::invalid_argument(message);
+					}
 					states.at(*speaker) |= bit;
 				}
 			}
@@ -267,7 +256,9 @@ namespace gnubase::engine
 					continue;
 				const double level = levelFactor(converterKind(sources[c]), settings);
 				if (center < targets.size())
+				{
 					gains[(center * sources.size()) + c] = static_cast<float>(level);
+				}
 				else
 				{
 					if (left < targets.size())
@@ -286,7 +277,9 @@ namespace gnubase::engine
 			const auto frontOf = [&](bool leftSide)
 			{
 				const size_t side = leftSide ? left : right;
-				return side < targets.size() ? side : (center < targets.size() ? center : 0);
+				if (side < targets.size())
+					return side;
+				return center < targets.size() ? center : 0;
 			};
 			const auto add = [&gains, columns = sources.size()](size_t to, size_t from, double gain)
 			{ gains[(to * columns) + from] += static_cast<float>(gain); };
@@ -306,9 +299,13 @@ namespace gnubase::engine
 					add(right, c, level * minus3);
 				}
 				else if (isLeftSide(source) || source == Speaker::Cs)
+				{
 					add(frontOf(true), c, level);
+				}
 				else
+				{
 					add(frontOf(false), c, level);
+				}
 			}
 			for (size_t t = 0; t < targets.size(); ++t)
 				if (playedOutputs[t] == 0)
@@ -333,7 +330,7 @@ namespace gnubase::engine
 		}
 		if (settings.globalGain != 0.0)
 		{
-			const float factor = static_cast<float>(std::pow(10.0, settings.globalGain / 20.0));
+			const auto factor = static_cast<float>(std::pow(10.0, settings.globalGain / 20.0));
 			for (float& gain : gains)
 				gain *= factor;
 		}

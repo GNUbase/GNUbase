@@ -7458,12 +7458,13 @@ TEST_CASE("a channel wider than its destination has no panner controls until its
 								.at("channel")
 								.at("id")
 								.get<uint64_t>();
-	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							  .at("bus")
+	const uint64_t room = app.call("track.add", {{"type", "group"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("channel")
 							  .at("id")
 							  .get<uint64_t>();
 	app.call("cue.add", {{"format", "stereo"}});
-	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", stereo}, {"on", true}}}}});
+	app.call("channel.set",
+		{{"channel", channel}, {"sends", {{{"send", 1}, {"destination", stereo}, {"on", true}, {"linkPan", false}}}}});
 	const Window window = openMixer(app, 1);
 	const auto noPanner = [&] { return has(element(app, window, strip(channel)), "no-panner"); };
 	const auto disabled = [&](const char* param)
@@ -7480,12 +7481,22 @@ TEST_CASE("a channel wider than its destination has no panner controls until its
 	CHECK(noPanner());
 	CHECK(disabled("sends.1.pan"));
 	CHECK(disabled("cueSends.1.pan"));
-	// Into a 5.1 mix it keeps none: our engine has no panner for a channel wider than stereo yet
+	// Into a 5.1 mix it keeps none either: our engine has no panner for a channel wider than stereo yet
 	// (docs/features/surround.md), so its converter stands in wherever the destination differs (p. 835).
 	app.call("channel.set", {{"channel", channel}, {"output", room}});
 	CHECK(noPanner());
 	CHECK(disabled("sends.1.pan"));
 	CHECK(disabled("cueSends.1.pan"));
+
+	// A channel that is no longer wider than its destination has its panner controls back: on the 5.1 group it
+	// gets the surround panner, and its send into a 5.1 mix its pan.
+	const uint64_t hall = app.call("track.add", {{"type", "effect"}, {"name", "Hall"}, {"format", "5.1"}})
+						  .at("channel")
+						  .at("id")
+						  .get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"sends", {{{"send", 1}, {"destination", hall}}}}});
+	app.call("channel.set", {{"channel", channel}, {"format", "stereo"}});
+	REQUIRE(app.waitUntil([&] { return !noPanner() && !disabled("sends.1.pan") && !disabled("cueSends.1.pan"); }));
 }
 
 TEST_CASE("a send into a surround channel has the surround panner's miniature and window", "[ui]")

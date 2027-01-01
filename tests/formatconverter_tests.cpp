@@ -243,7 +243,7 @@ TEST_CASE("the converter's levels, solo and mute states and its listens shape it
 	{
 		const std::vector<float> gains =
 			formatConverterGains(ChannelFormat::Surround51, ChannelFormat::Stereo, settings, g_minus3);
-		const float a = static_cast<float>(std::pow(10.0, downmix::g_ltRtSurroundLevel / 20.0));
+		const auto a = static_cast<float>(std::pow(10.0, downmix::g_ltRtSurroundLevel / 20.0));
 		CHECK(gain(gains, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::L, Speaker::Ls) ==
 			Approx(-a).epsilon(1e-6));
 		CHECK(gain(gains, ChannelFormat::Surround51, ChannelFormat::Stereo, Speaker::R, Speaker::Rs) ==
@@ -279,12 +279,14 @@ TEST_CASE("the low-pass on the LFE channel and the phase shift of the surround c
 			const double phase = 2.0 * 3.14159265358979323846 * frequency * static_cast<double>(i) / 48000.0;
 			const float out = states.filter(shape, channel, static_cast<float>(std::sin(phase)));
 			if (i < frames / 2)
-				continue;
+				continue; // the states' transient, before the sine comes out as it is
 			real += static_cast<double>(out) * std::cos(phase);
 			imaginary -= static_cast<double>(out) * std::sin(phase);
 		}
+		// The second half's samples add up to half of their count times the sine's amplitude for each of the two
+		// sums, so their magnitude over the half is twice what the sums say.
 		return std::pair{
-			std::hypot(real, imaginary) / (frames / 2), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
+			std::hypot(real, imaginary) / (frames / 4.0), std::atan2(imaginary, real) * 180.0 / 3.14159265358979323846};
 	};
 	{
 		downmix::Filters lowPass;
@@ -329,6 +331,7 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 		run(client, "channel.set", parameters);
 		run(client, "audio.render", {{"frames", 1000}});
 		std::vector<std::vector<float>> sides;
+		sides.reserve(2);
 		for (int channel = 0; channel < 2; ++channel)
 			sides.push_back(run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 1000}})
 					.at("samples")
@@ -344,14 +347,16 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 	size_t uneven = 0;
 	size_t notMuted = 0;
 	size_t louderOrEqual = 0;
-	for (size_t i = 1; i < 1000; ++i) // the sine starts at 0, where both sides are
+	// The sine starts at 0, where both sides are, and the first frames glide from the gains of the graph before the
+	// channel set its converter, as a change while playing does (#188).
+	for (size_t i = 256; i < 1000; ++i)
 	{
 		peak = std::max(peak, std::abs(plain[0][i]));
 		if (plain[0][i] != plain[1][i])
 			++uneven;
 		// The center's level is the only difference: the same sine folds with a lower center, so the left side stays
-		// below the one the plain tables give, frame by frame.
-		if (std::abs(centerDown[0][i]) >= std::abs(plain[0][i]))
+		// below the one the plain tables give, frame by frame. Nothing compares before the sine starts.
+		if (plain[0][i] != 0.0f && std::abs(centerDown[0][i]) >= std::abs(plain[0][i]))
 			++louderOrEqual;
 		// A changed gain glides over 5 ms, so the muted right side is silent from where the glide ends.
 		if (i >= g_glideFrames && rightMuted[1][i] != 0.0f)
@@ -365,7 +370,7 @@ TEST_CASE("a channel's format converter plays its downmix where the graph conver
 
 TEST_CASE("the format converter's settings are saved with the channel", "[integration]")
 {
-	gnubase::test::TempDir dir;
+	const gnubase::test::TempDir dir;
 	Engine engine;
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
@@ -459,6 +464,7 @@ namespace
 			run(client, "audio.render", {{"frames", frames}});
 			run(client, "transport.stop");
 			std::vector<std::vector<float>> captured;
+			captured.reserve(static_cast<size_t>(channels));
 			for (int c = 0; c < channels; ++c)
 				captured.push_back(run(client, "audio.capture", {{"channel", c}, {"start", 0}, {"frames", frames}})
 						.at("samples")
@@ -513,12 +519,15 @@ TEST_CASE("a channel's output is as wide as its destination, so it exports that 
 	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f});
 	const ReadFile stereo = readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}}));
 	CHECK(stereo.info.channels == 2);
+	REQUIRE(stereo.samples.size() == static_cast<size_t>(stereo.info.frames) * 2);
 	// The table's fold: L, C and LFE into the left side, R, C and LFE into the right one, and Ls and Rs at -6.02 dB.
 	const double center = std::sqrt(0.5);
-	const float left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
-	const float right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
-	CHECK(stereo.samples[1000 * 2] == Approx(left).margin(1e-5));
-	CHECK(stereo.samples[(1000 * 2) + 1] == Approx(right).margin(1e-5));
+	const auto left = static_cast<float>(0.1 + (center * 0.3) + (center * 0.4) + (0.5 * 0.5));
+	const auto right = static_cast<float>(0.2 + (center * 0.3) + (center * 0.4) + (0.5 * 0.6));
+	// The last frame of the thousand, which the clip plays all the way through.
+	const size_t last = (static_cast<size_t>(stereo.info.frames) - 1) * 2;
+	CHECK(stereo.samples[last] == Approx(left).margin(1e-5));
+	CHECK(stereo.samples[last + 1] == Approx(right).margin(1e-5));
 	// From before the converter the channel keeps its own six channels.
 	const ReadFile own =
 		readFile(project.exported({{"channels", {channel}}, {"start", 0}, {"end", 1000}, {"point", "fader"}}));
@@ -579,9 +588,11 @@ TEST_CASE("a cue send of a wide channel converts its own audio into its cue mix"
 	CHECK(shown.at("converter").at("inputs").at("mute").empty());
 	const std::vector<std::vector<float>> captured = project.playing(1000, 4);
 	const double center = std::sqrt(0.5);
-	const float left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
-	const float right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
-	for (size_t frame = 64; frame < 1000; ++frame)
+	const auto left = static_cast<float>(0.1 + (center * 0.4) + (0.5 * 0.5));
+	const auto right = static_cast<float>(0.2 + (center * 0.4) + (0.5 * 0.6));
+	// The graph before the cue send had its converter still folded without the mute, so the first frames glide to the
+	// muted gains over g_faderSmoothing, as a change while playing does (#188).
+	for (size_t frame = 256; frame < 1000; ++frame)
 	{
 		CHECK(captured[2][frame] == Approx(left).margin(1e-5));
 		CHECK(captured[3][frame] == Approx(right).margin(1e-5));
@@ -592,7 +603,7 @@ TEST_CASE("an ADM bed keeps its own speakers where the converter takes the panne
 {
 	// A 7.1.2 bed on a stereo main mix keeps its ten channels in the file (p. 843): the bed plays from before its
 	// converter, which would leave it as narrow as the mix.
-	gnubase::test::TempDir dir;
+	const gnubase::test::TempDir dir;
 	Engine engine;
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
@@ -623,40 +634,149 @@ TEST_CASE("switching the Lt/Rt encoding on sets the surround level", "[integrati
 	run(client, "channel.set", {{"channel", channel}, {"output", bus.at("bus").at("id").get<ObjectId>()}});
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-1.2));
-	// The change that gives a level keeps it, and turning the encoding off leaves the level where it is.
+	// The change that gives a level keeps that one; switching the encoding on again, with no level in the change,
+	// sets the surround level once more, as the Control Room's presets do.
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", false}, {"surroundLevel", -3.0}}}});
-	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-3.0));
+	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}}}});
+	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-1.2));
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"surroundLevel", 0.0}, {"ltRt", false}}}});
 	run(client, "channel.set", {{"channel", channel}, {"converter", {{"ltRt", true}, {"surroundLevel", -6.0}}}});
 	CHECK(channelOf(client, channel).at("converter").at("surroundLevel").get<double>() == Approx(-6.0));
 }
 
+TEST_CASE("a channel that moves between destinations of other widths while it plays converts to each", "[integration]")
+{
+	// A converter has as many gains as its inputs times its outputs, which a destination of another width changes:
+	// a 5.1 channel has twelve on the stereo main mix, twenty-four on a quadro output bus and six on a mono one.
+	// Only those of the graph that plays are written while the next one is built, so each gets its own (#188), and
+	// the channel sounds from the change on as it does when it was on that destination all along.
+	const std::vector<float> levels{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+	const Json quadroPorts = Json::array({"Output 3", "Output 4", "Output 5", "Output 6"});
+	const Json monoPorts = Json::array({"Output 7"});
+	const auto addOutput = [](Client& client, const char* name, const char* format, const Json& ports)
+	{
+		return run(client, "bus.add", {{"direction", "output"}, {"name", name}, {"format", format}, {"ports", ports}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	};
+	// The same channel that is on each destination from the start, for the values the moving one must give.
+	ConstantProject project(8);
+	const ObjectId channel = project.addTrack("5.1", levels, 8000);
+	const ObjectId quadro = addOutput(project.client, "Quadro", "quadro", quadroPorts);
+	const ObjectId mono = addOutput(project.client, "Mono", "mono", monoPorts);
+	ConstantProject quadroOnly(8);
+	const ObjectId quadroTrack = quadroOnly.addTrack("5.1", levels, 8000);
+	run(quadroOnly.client, "channel.set",
+		{{"channel", quadroTrack}, {"output", addOutput(quadroOnly.client, "Quadro", "quadro", quadroPorts)}});
+	ConstantProject monoOnly(8);
+	const ObjectId monoTrack = monoOnly.addTrack("5.1", levels, 8000);
+	run(monoOnly.client, "channel.set",
+		{{"channel", monoTrack}, {"output", addOutput(monoOnly.client, "Mono", "mono", monoPorts)}});
+	const std::vector<std::vector<float>> quadroFrames = quadroOnly.playing(1024, 8);
+	const std::vector<std::vector<float>> monoFrames = monoOnly.playing(1024, 8);
+	// The bus the channel is on before it moves, the main mix, to route it back there at the end.
+	const ObjectId mainMix = channelOf(project.client, channel).at("output").get<ObjectId>();
+	REQUIRE(mainMix != 0);
+
+	run(project.client, "transport.locate", {{"position", 0}});
+	run(project.client, "transport.play");
+	run(project.client, "audio.render", {{"frames", 512}}); // on the stereo main mix
+	run(project.client, "channel.set", {{"channel", channel}, {"output", quadro}});
+	run(project.client, "audio.render", {{"frames", 512}}); // on the quadro bus
+	run(project.client, "channel.set", {{"channel", channel}, {"output", mono}});
+	run(project.client, "audio.render", {{"frames", 512}}); // on the mono bus
+	run(project.client, "channel.set", {{"channel", channel}, {"output", mainMix}});
+	run(project.client, "audio.render", {{"frames", 512}}); // and back on the stereo main mix
+	run(project.client, "transport.stop");
+	std::vector<std::vector<float>> playing;
+	playing.reserve(8);
+	for (int c = 0; c < 8; ++c)
+		playing.push_back(run(project.client, "audio.capture", {{"channel", c}, {"start", 0}, {"frames", 2048}})
+				.at("samples")
+				.get<std::vector<float>>());
+	// How many frames of a stretch of a channel aren't the level the same channel has there, off by more than a
+	// rounding.
+	const auto offLevel = [](const std::vector<float>& samples, size_t from, size_t to, float level)
+	{
+		size_t off = 0;
+		for (size_t frame = from; frame < to; ++frame)
+			if (std::abs(samples[frame] - level) > 1e-5f)
+				++off;
+		return off;
+	};
+	// The main mix is where the channel starts, and where it is again at the end, at the same level.
+	for (size_t c = 0; c < 2; ++c)
+	{
+		INFO(c);
+		const float level = playing[c][256];
+		CHECK(level != 0.0f);
+		CHECK(offLevel(playing[c], 0, 512, level) == 0);
+		CHECK(offLevel(playing[c], 1536, 2048, level) == 0);
+		CHECK(offLevel(playing[c], 512, 1536, 0.0f) == 0); // silent while the channel plays elsewhere
+	}
+	// The quadro bus's four outputs, and the mono bus's one.
+	for (size_t c = 2; c < 6; ++c)
+	{
+		INFO(c);
+		const float level = quadroFrames[c][700];
+		CHECK(level != 0.0f);
+		CHECK(offLevel(playing[c], 512, 1024, level) == 0);
+		CHECK(offLevel(playing[c], 0, 512, 0.0f) == 0);
+		CHECK(offLevel(playing[c], 1024, 2048, 0.0f) == 0);
+	}
+	const float monoLevel = monoFrames[6][700];
+	CHECK(monoLevel != 0.0f);
+	CHECK(offLevel(playing[6], 1024, 1536, monoLevel) == 0);
+	CHECK(offLevel(playing[6], 0, 1024, 0.0f) == 0);
+	CHECK(offLevel(playing[6], 1536, 2048, 0.0f) == 0);
+}
+
 TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge", "[integration]")
 {
 	// A level that changes builds a graph with other gains, which glide from the last block's over g_faderSmoothing
-	// (p. 834), as the Control Room's monitors glide theirs: the samples are between the two levels, not at the new
-	// one at once.
+	// (p. 834), as the Control Room's monitors glide theirs: every frame moves on by the same step, whatever the
+	// blocks' size, and a change in the middle of one turns the glide from where it is, not from where it started.
 	ConstantProject project;
 	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.0f, 0.3f, 0.0f, 0.0f, 0.0f}, 8000);
+	const auto before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
+	const float after = 0.1f;
+	const auto centerAt12 = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3 * std::pow(10.0, -12.0 / 20.0)));
 	run(project.client, "transport.locate", {{"position", 0}});
 	run(project.client, "transport.play");
 	run(project.client, "audio.render", {{"frames", 1000}});
 	run(project.client, "channel.set", {{"channel", channel}, {"converter", {{"centerLevel", -144.0}}}});
-	run(project.client, "audio.render", {{"frames", 1000}});
+	run(project.client, "audio.render", {{"frames", 120}});
+	run(project.client, "channel.set", {{"channel", channel}, {"converter", {{"centerLevel", -12.0}}}});
+	run(project.client, "audio.render", {{"frames", 880}});
 	run(project.client, "transport.stop");
 	const std::vector<float> left =
 		run(project.client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 2000}})
 			.at("samples")
 			.get<std::vector<float>>();
-	const float before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
-	const float after = 0.1f;
-	CHECK(left[900] == Approx(before).margin(1e-5));
-	CHECK(left[1500] == Approx(after).margin(1e-5));
-	// 5 ms at 48 kHz: the change starts between the two levels and arrives at the new one 240 frames later.
+	CHECK(left[999] == Approx(before).margin(1e-5));
 	CHECK(std::abs(left[1000] - before) < std::abs(left[1000] - after));
-	CHECK(left[1080] > after + 1e-5f);
-	CHECK(left[1260] == Approx(after).margin(1e-5));
+	// 5 ms at the project's rate, 240 frames: no two neighbouring samples move on by more than twice the even step.
+	// The blocks are 64 frames, so a glide that moved on at their ends would jump by a fifth of the whole change.
+	const float step = 2.0f * (before - after) / 240.0f;
+	size_t jumps = 0;
+	size_t moved = 0;
+	for (size_t frame = 999; frame < 1999; ++frame)
+	{
+		if (std::abs(left[frame + 1] - left[frame]) > step)
+			++jumps;
+		if (left[frame + 1] != left[frame])
+			++moved;
+	}
+	CHECK(jumps == 0);
+	// The first glide was under way when the second came, and the second arrived at its level 240 frames later: 120
+	// frames of the first and 240 of the second move on, and no frame in between stands still.
+	CHECK(left[1119] < before - 1e-3f);
+	CHECK(left[1119] > after + 1e-3f);
+	CHECK(left[1400] == Approx(centerAt12).margin(1e-4));
+	CHECK(left[1999] == Approx(centerAt12).margin(1e-4));
+	CHECK(moved == 360);
 }
 
 TEST_CASE("the Channel Panner submenu picks the panner or the converter where both can play", "[unit]")
