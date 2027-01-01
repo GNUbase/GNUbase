@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/midifilter.h"
 #include "engine/audio/miditap.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/audiofile.h"
@@ -73,34 +74,16 @@ namespace gnubase::engine
 		std::bitset<128> controllersToAutomation;
 		// Overdub Note Exp. (#1515, reference manual p. 1307): only the expression of the parts' notes is recorded.
 		bool overdub = false;
+		// Record in Editor (Project::recordParts): the part that merging and replacing record into, or 0.
+		ObjectId part = 0;
 
 		bool operator==(const MidiRecordTrack& other) const
 		{
 			return track == other.track && channel == other.channel && chordsOnly == other.chordsOnly &&
-				controllersToAutomation == other.controllersToAutomation && overdub == other.overdub;
+				controllersToAutomation == other.controllersToAutomation && overdub == other.overdub &&
+				part == other.part;
 		}
 	};
-
-	// The MIDI messages that MIDI recording leaves out (the user setting midi.recordFilter, reference manual p. 1613):
-	// by type, by MIDI channel and by controller number. They still play.
-	struct MidiRecordFilter
-	{
-		std::bitset<10> types;    // by graph::ProcessEvent::Type
-		std::bitset<16> channels; // by MIDI channel, 0-15
-		std::bitset<128> controllers;
-
-		// From the user setting: {types: [...], channels: [1-16, ...], controllers: [0-127, ...]}.
-		static MidiRecordFilter fromJson(const Json& json);
-		bool records(const graph::ProcessEvent& event) const;
-		bool operator==(const MidiRecordFilter& other) const
-		{
-			return types == other.types && channels == other.channels && controllers == other.controllers;
-		}
-	};
-
-	// The type names of midi.recordFilter, by graph::ProcessEvent::Type; note-ons and note-offs are both notes.
-	inline constexpr std::array<const char*, 7> g_midiFilterTypes = {
-		"notes", "controllers", "pitchBend", "channelPressure", "polyPressure", "programs", "sysEx"};
 
 	// Turns MIDI input at project positions into the notes and controller events recording.add takes: a note-on and
 	// the next note-off of its pitch and channel make a note, a note-on of a pitch that sounds ends it first. Each
@@ -176,7 +159,7 @@ namespace gnubase::engine
 		std::map<ObjectId, bool> midiLatencyCompensation;
 		MidiRecordMode midiMode = MidiRecordMode::NewParts;
 		MidiCycleRecordMode midiCycleMode = MidiCycleRecordMode::Mix;
-		MidiRecordFilter midiFilter;
+		MidiFilter midiFilter;
 		bool snapToBars = true;   // midi.snapPartsToBars
 		int64_t catchFrames = 0;  // midi.recordCatchRange, in device frames
 		size_t retrospective = 0; // midi.retrospectiveEvents: what each track's retrospective buffer holds

@@ -658,6 +658,7 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	openDialog(app);
 	page(app, "midi-filter");
 	click(app, "#pref-filter-type-programs");
+	click(app, "#pref-filter-thru-pitchBend");
 	click(app, "#pref-filter-channel-10");
 	choose(app, "#preferences-filter-controller", 7); // CC 7
 	click(app, "#preferences-filter-add");
@@ -666,15 +667,18 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "midi.recordFilter"}}).at("value") ==
 		Json({{"types", {"programs"}}, {"channels", {10}}, {"controllers", {7}}}));
+	CHECK(app.call("settings.get", {{"key", "midi.thruFilter"}}).at("value") == Json({{"types", {"pitchBend"}}}));
 	openDialog(app);
 	page(app, "midi-filter");
 	click(app, "#preferences-filter-controllers listitem");
 	click(app, "#preferences-filter-remove");
 	click(app, "#pref-filter-type-programs");
+	click(app, "#pref-filter-thru-pitchBend");
 	click(app, "#pref-filter-channel-10");
 	click(app, "#preferences-ok");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "midi.recordFilter"}}).at("value") == Json::object());
+	CHECK(app.call("settings.get", {{"key", "midi.thruFilter"}}).at("value") == Json::object());
 
 	// The theme (User Interface): the UI switches to it.
 	openDialog(app);
