@@ -122,8 +122,6 @@ namespace gnubase::ui
 			R"(<button class="articulation-menu" menu="info-line-articulations-menu" )"
 			R"(data-i18n-title="keyEditor.attributes" title="Attributes">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			// Its pop-up menu, which showNotes fills.
-			R"(<menu id="info-line-articulations-menu"/>)"
 			// A MIDI part's or an audio event's root key and Global Transpose (pp. 417, 421, #168, #1368).
 			R"(<div class="info-field" info-field="rootKey" section="rootKey" label="Root Key" )"
 			R"(data-i18n-label="infoLine.rootKey">)"
@@ -278,9 +276,14 @@ namespace gnubase::ui
 	{
 		root.SetInnerRML(g_rml);
 		localize(root, m_strings); // the fields' labels, tooltips and section names (#52)
-		// The Articulations field's pop-up menu (#3381, p. 1290): its clicks come to the info line's own handler.
-		if (Rml::Element* menu = root.QuerySelector("#info-line-articulations-menu"))
+		// The Articulations field's pop-up menu (#3381, p. 1290), beside the info line, which a strip would clip: its
+		// clicks come to the info line's own handler.
+		Rml::ElementDocument* owner = root.GetOwnerDocument();
+		if (Rml::Element* menu = owner != nullptr ? owner->GetElementById("info-line-articulations-menu") : nullptr)
+		{
 			m_articulationMenu = menu->GetObserverPtr();
+			menu->AddEventListener(Rml::EventId::Click, this);
+		}
 		root.AddEventListener(Rml::EventId::Change, this);
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Keydown, this, true); // whether Enter comes with Ctrl, before the field
@@ -294,6 +297,8 @@ namespace gnubase::ui
 		m_clickEditor.close();
 		if (!m_root)
 			return;
+		if (Rml::Element* menu = m_articulationMenu.get(); menu != nullptr)
+			menu->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Change, this);
 		m_root->RemoveEventListener(Rml::EventId::Click, this);
 		m_root->RemoveEventListener(Rml::EventId::Keydown, this, true);
@@ -874,9 +879,14 @@ namespace gnubase::ui
 					: target->Closest("button[field=clickPattern]");
 			if (pattern != nullptr && m_showsSignatures && !m_dropping && !m_showing)
 				openClickPattern();
-			// The Articulations field's pop-up menu: the attribute chosen, for the notes selected (#3381, p. 1290).
+			// The Articulations field's pop-up menu: the attribute chosen, for the notes selected (#3381, p. 1290). The
+			// menu opens inside the info line when the button opens it, so its click may come a second time from the
+			// info line: it stops here.
 			if (target != nullptr && target->GetTagName() == "menuitem" && target->HasAttribute("articulation"))
+			{
 				chooseAttribute(target->GetAttribute<Rml::String>("articulation", ""));
+				event.StopPropagation();
+			}
 			return;
 		}
 		// A display's, a value field's or a button's change, not that of the text field inside a display.
