@@ -10,12 +10,14 @@ project window. What it shows of files comes from the [media library](media-libr
   window (p. 772); the window's Dock button or `window.mediaRack` brings it back.
 - **Pages** (p. 762). The Home page has a tile for each of the others: Instruments and Effects (what the [plugin
   manager](plugin-manager.md)'s active collections offer), Loops & Samples (the library's audio files, MIDI files and
-  MIDI loops), Presets, User Presets, Favorites and File Browser. Back goes to the page before, Home to the tiles, and
-  the line beside them says where the rack is. The Presets page has a tile for each kind of preset: Track Presets,
-  Plug-in Presets, Strip Presets, FX Chain Presets and Patterns (pp. 802-804), each showing the library's files of that
-  media type; the User Presets page shows the user's own track presets (`track.presets`) and FX chain presets
-  (`channel.fxChainPresets`), and double-clicking an FX chain preset loads it onto the selected track
-  (`channel.loadFxChainPreset`, p. 803).
+  MIDI loops), Presets, User Presets, Favorites and File Browser. Home goes to the tiles, and the line beside the
+  navigation buttons says where the rack is. Back and Forward walk the places that the rack was at, which a page, a
+  folder that a double click opens, Up and a favorite add to, and which going forward to does not: going somewhere from
+  a place that Back reached drops what Forward would have shown, since the way on from there is the new place (pp. 765,
+  773). The Presets page has a tile for each kind of preset: Track Presets, Plug-in Presets, Strip Presets, FX Chain
+  Presets and Patterns (pp. 802-804), each showing the library's files of that media type; the User Presets page shows
+  the user's own track presets (`track.presets`) and FX chain presets (`channel.fxChainPresets`), and double-clicking an
+  FX chain preset loads it onto the selected track (`channel.loadFxChainPreset`, p. 803).
 - **Search.** The search field looks through the page's names; on Loops & Samples and in the File Browser it is the
   library's text search, with its operators, and on the Home and Favorites pages it searches the Loops & Samples
   files, as Show All Results shows them.
@@ -67,10 +69,19 @@ project window. What it shows of files comes from the [media library](media-libr
 - **Rating filter** (p. 781). The Rating Filter list in the Filters section shows the files that have at least as many
   stars as it says, or all of them; Reset Filter clears it with the other filters. The reference has it in its browser
   window only (p. 781), where our browser window is the same rack, as with the logical filter.
-- **Settings** (p. 807). Settings above the results, beside Set up Result Columns, holds how the media browser shows its
-  files, in the user setting `ui.mediaSettings`: Show File Extensions in Results List, on unless the user turns it off,
-  which leaves the extension out of the row's name, and Allow Editing in Results List, off until the user turns it on
-  (Editing values in the results).
+- **Settings** (p. 807). Settings above the results, beside Set up Result Columns, holds how the media browser shows
+  and scans its files, in the user setting `ui.mediaSettings`: Show File Extensions in Results List, on unless the user
+  turns it off, which leaves the extension out of the row's name; Allow Editing in Results List, off until the user
+  turns it on (Editing values in the results); Hide Folders That Are Not Scanned, off until the user turns it on, which
+  leaves out of the File Browser the folders that no scan covers, those that a scan around them covers staying, and a
+  folder that a folder of the library's is in, which is the way to a scanned folder that isn't a favorite; and
+  Scan Unknown File Types, off at first, which makes every scan that the rack starts, of a folder or all of them, and
+  the one that Add Favorite starts, try the files whose extension names no media type (`mediaLibrary.scan`'s
+  `unknownTypes`, [media-library.md](media-library.md)).
+- **A waiting scan** (p. 807). A scan asks before each file, while it walks a folder and while it reads it, and waits
+  while the transport plays or records, so that playback and recording never read the disk with it. The message line
+  says so (`mediaRack.scanWaiting`) until `job.progress` tells that it goes on, where Scanning for media files... comes
+  back.
 - **A low rack** (the right zone, at 150 % in a small window, is 337 dp tall and 240 dp wide, where the toolbars wrap
   into more rows than fit). Set up Result Columns, Settings and Shuffle Results share the search field's row, and the
   toolbars, the filters and the message above the results scroll (`.media-controls`) in the room that the results and
@@ -88,12 +99,18 @@ project window. What it shows of files comes from the [media library](media-libr
   size, sample rate and channels that its row shows: a line names one of those to compare it. The attribute lists don't
   filter while Logical is on, though they keep what was chosen for when it goes off again. The reference has it in its
   browser window only (p. 791), where our browser window is the same rack.
-- **Favorites and folders.** Add Favorite takes a folder from the system's dialog, or in the File Browser the selected
-  folder or else the one shown; a favorite is a tile that opens its files, and Remove Favorite is in its context menu.
-  In the File Browser a double click opens a folder, Up the one around it, and Scan Folder turns the scan of the
-  selected folder, or of the one shown, on or off; it is disabled for a folder inside a scanned one, which is scanned
-  with it. Folders that are scanned have the state class `.scanned`. Rescan, on the Favorites page, scans all folders
-  again.
+- **Favorites and folders.** Add Favorite asks for the name that the favorite takes
+  (`resources/ui/media-favorite.rml`, p. 771), which starts as the folder's own, and adds the folder under it with
+  `mediaLibrary.addFavorite`, which scans it; an empty name is refused, and Cancel and Escape add nothing. It takes the
+  selected folder of the File Browser, else the one it shows, or from the system's dialog on the other pages. A favorite
+  is a tile that opens its files, and Remove Favorite is in its context menu. In the File Browser a double click opens a
+  folder, Up the one around it, and Scan Folder turns the scan of the selected folder, or of the one shown, on or off;
+  it is disabled for a folder inside a scanned one, which is scanned with it. A folder's row has Add Favorite and Rescan
+  Folder in its context menu, and both are off for a file's row: Rescan Folder scans that folder again, as Refresh Views
+  does (p. 777), and it is off too for a folder that is neither scanned nor in a scanned folder, since Refresh Views is
+  for the folders that were scanned before. Folders that are scanned have the state class `.scanned`, and Hide Folders
+  That Are Not Scanned leaves the others out (Settings). Rescan, on the Favorites page, scans all folders again, and the
+  message line counts the folders it shows.
 - **Context menu.** It works on the selected rows; a right click on a row that isn't selected selects it alone.
 - **Attributes.** Edit Attributes in the rows' context menu opens `resources/ui/media-attributes.rml` for the selected
   files that the library knows, with the values they share. OK sets those that the user changed. The user's own
@@ -141,47 +158,50 @@ selected range (pp. 784-785); previews of MIDI files, MIDI loops, presets and pa
 instrument to play them through; plug-in presets and strip presets dropped on the Inserts and Strip sections of the
 inspector (pp. 802-803), which the engine can't load yet; pictures of plugins (pp. 771-772); sorting by collection
 folder, category or vendor (p. 766); moving a file to another folder by dragging its row onto one, and columns that the
-user reorders or makes wider (pp. 778-779); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a
-folder's context menu (p. 771); taking single subfolders out of a scan (p. 776); filter lines that name several
-attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more (p. 792); is
-empty with Any Attribute, which finds no file, since a file always has a name; the browser window's own layout with the
-attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800); and the other settings
-of p. 807, Scan Unknown File Types, Hide Folders That Are Not Scanned, Show Only Selected Folder and Scan Folders Only
-When the Browser Is Open.
+user reorders or makes wider (pp. 778-779); taking single subfolders out of a scan (p. 776); filter lines that name
+several attributes at once, where a line of ours takes one and the reference's Select Filter Attributes takes more
+(p. 792); is empty with Any Attribute, which finds no file, since a file always has a name; the browser window's own
+layout with the attribute inspector where the user defines attributes and picks the ones it shows (pp. 772-800); and the
+settings of p. 807 that are left, Show Only Selected Folder and Scan Folders Only When the Browser Is Open.
 
 ## Checks
 
 `tests/mediarack_ui_tests.cpp` drives the rack in the app's UI: the pages, search and filters, favorites, the attributes
-dialog, the context menu's selection, the file browser, its search and its scans, previews by hand, with Space and on
-selection, the previewer's waveform, selection range, its handles at any UI scale and a drag released outside it, its
-speed, transpose, tempo-link, level and wait-for-play options, dropping a waveform request for a file no longer
-selected, the logical filter's lines with Any Attribute, an attribute, at least, in range and its upper limit, adding
-and taking away lines, Reset Filter, an attribute filter that Logical hides and gives back, an attribute the user
-defined and took away again, a yes-and-no attribute's choice of Yes and No and the value the field shows once a text
-attribute takes the line, the result columns that show by default and the values they show, that the defaults fit the
-rack's width beside a long name, a column of a user attribute whose name is a quote, a slash and a space, and that the
-titles go with the rows when those scroll sideways to a column that doesn't fit, one turned on from the menu and kept
-in `ui.mediaColumns`, a number attribute's decimals and a user attribute where a file's flag would show, the buttons and
-the titles that Loops & Samples and the File Browser have and the other pages don't, that a rack of 337 dp at 150 %
-still shows a row of the results, the whole waveform and Play on both of those pages while the controls above them
-scroll to the rest, the rows of the pages that don't list the library staying while another client changes it, Select
-None, Use Defaults and All Available, the columns of one media type and of all of them, what another client saves to
-`ui.mediaColumns`, the rating filter at three stars and at five, Reset Filter, the file extensions shown and left out
-with `ui.mediaSettings`, Shuffle Results and the library's order again with it off, and that a shuffle keeps the row
-that was selected, Show in File Explorer of the selected file and the item switched off for a folder, Delete after the
-question and with Cancel, that an empty folder and a text file stay with the dialog naming them, that a file the open
-project uses stays and the dialog says so, and that the File Browser loses the file of a folder that isn't scanned,
-a value typed in the results list with Allow Editing in Results List on and read-only with it off, a word typed letter
-by letter, which sends nothing before Enter, a number that keeps its precision and text after it that is refused, a
-value that Escape takes back, one that leaving the field sends, a value of a user attribute, and a scan that moves the
-rows, which keeps the field and what it holds with its file while both files keep their attributes, the Presets and
-User Presets pages with their files and the FX chain preset loaded from one, the Loops & Samples page's types,
-inserting MIDI loops and refusing the other types, inserting and dropping files, instruments, effects and track presets
-with their undo steps, dropping instruments, effects, FX chain presets and track presets onto the inspector, effects and
-FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings window and the lower
-zone's mixer, across windows with known window positions and as on native Wayland, from a docked and a floating rack, a
-mixer window overlapping the track list or minimized over it, the window that F5 opens and a drag from it into the
-project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that
-a loop of slices previews as its slices at its own tempo, and the previewer's speed with and without kept pitch,
-transpose, tempo link at the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks
-`audioFile.peaks`, including long files and a cancelled job.
+dialog, the context menu's selection, the file browser, its search and its scans, Back and Forward walking the places
+that the rack was at, with a page, a folder and Up, and a new place dropping what Forward would have shown, the name
+that Add Favorite asks for with Cancel, an empty name and a name of the user's own that the Favorites page shows, a
+folder's row with Add Favorite and Rescan Folder and both of them off for a file's row, Rescan Folder off for a folder
+that no scan covers, and the file that Rescan Folder brings in, the folders that no scan covers hidden and back, and the
+folders around a scanned one kept, a scan that the setting makes read the files whose extension names no media type, the
+message that says a scan waits for the transport, previews by hand, with Space and on selection, the previewer's
+waveform, selection range, its handles at any UI scale and a drag released outside it, its speed, transpose, tempo-link,
+level and wait-for-play options, dropping a waveform request for a file no longer selected, the logical filter's lines
+with Any Attribute, an attribute, at least, in range and its upper limit, adding and taking away lines, Reset Filter, an
+attribute filter that Logical hides and gives back, an attribute the user defined and took away again, a yes-and-no
+attribute's choice of Yes and No and the value the field shows once a text attribute takes the line, the result columns
+that show by default and the values they show, that the defaults fit the rack's width beside a long name, a column of a
+user attribute whose name is a quote, a slash and a space, and that the titles go with the rows when those scroll
+sideways to a column that doesn't fit, one turned on from the menu and kept in `ui.mediaColumns`, a number attribute's
+decimals and a user attribute where a file's flag would show, the buttons and the titles that Loops & Samples and the
+File Browser have and the other pages don't, that a rack of 337 dp at 150 % still shows a row of the results, the whole
+waveform and Play on both of those pages while the controls above them scroll to the rest, the rows of the pages that
+don't list the library staying while another client changes it, Select None, Use Defaults and All Available, the columns
+of one media type and of all of them, what another client saves to `ui.mediaColumns`, the rating filter at three stars
+and at five, Reset Filter, the file extensions shown and left out with `ui.mediaSettings`, Shuffle Results and the
+library's order again with it off, and that a shuffle keeps the row that was selected, Show in File Explorer of the
+selected file and the item switched off for a folder, Delete after the question and with Cancel, that an empty folder
+and a text file stay with the dialog naming them, that a file the open project uses stays and the dialog says so, and
+that the File Browser loses the file of a folder that isn't scanned, a value typed in the results list with Allow
+Editing in Results List on and read-only with it off, a word typed letter by letter, which sends nothing before Enter, a
+number that keeps its precision and text after it that is refused, a value that Escape takes back, one that leaving the
+field sends, a value of a user attribute, and a scan that moves the rows, which keeps the field and what it holds with
+its file while both files keep their attributes, the Presets and User Presets pages with their files and the FX chain
+preset loaded from one, the Loops & Samples page's types, inserting MIDI loops and refusing the other types, inserting
+and dropping files, instruments, effects and track presets with their undo steps, dropping instruments, effects, FX
+chain presets and track presets onto the inspector, effects and FX chain presets onto the Inserts and Sends sections of
+a mixer window, the channel settings window and the lower zone's mixer, across windows with known window positions and
+as on native Wayland, from a docked and a floating rack, a mixer window overlapping the track list or minimized over it,
+the window that F5 opens and a drag from it into the project, and the pseudo-localization of the rack and its dialog.
+`tests/rexfile_tests.cpp` checks that a loop of slices previews as its slices at its own tempo, and the previewer's
+speed with and without kept pitch, transpose, tempo link at the cursor, and live level ramp on other files;
+`tests/peaks_tests.cpp` checks `audioFile.peaks`, including long files and a cancelled job.

@@ -91,6 +91,8 @@ namespace
 				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}}); // the bar fills the width
 				if (where == "window")
 					REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+				else // room for the five rows from pitch 60 to 64, which the default height just misses
+					app.appUi().docking().setSize("project", "lower", 260);
 				window = where == "window" ? app.appUi().editorWindowId() : app.main().id();
 				root = std::string(".midi-editor[editor=") + editor + "] ";
 			}
@@ -989,6 +991,21 @@ TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo
 	CHECK(f.view().at("soloEditorMode") == "editingMode");
 	f.click(of(f.root + button));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditor") == false && !f.has(button, "checked"); }));
+	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("the key, drum and list editor's Record in Editor button sets the view's recordInEditor", "[ui]")
+{
+	// Reference manual pp. 1191, 1244 (#3373).
+	const Place place =
+		GENERATE(Place{"window", "key"}, Place{"window", "drum"}, Place{"window", "list"}, Place{"lower", "key"});
+	Fixture f(place);
+	const std::string button = f.list ? "#list-record" : ".key-input[setting=recordInEditor]";
+	CHECK(!f.has(button, "checked"));
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("recordInEditor") == true && f.has(button, "checked"); }));
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("recordInEditor") == false && !f.has(button, "checked"); }));
 	CHECK(f.steps() == f.history);
 }
 

@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "scripting/runtime.h"
+#include "ui/chordassistant.h"
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/drummachinepanel.h"
@@ -20,6 +21,7 @@
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
+#include "ui/mappingassistant.h"
 #include "ui/markers.h"
 #include "ui/mediarack.h"
 #include "ui/meterpanel.h"
@@ -147,6 +149,14 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the MIDI Remote Mapping Assistant (#193, reference manual pp. 1033-1038) in a window of its own
+		// (resources/ui/mapping-assistant.rml), or brings it to the front while it is open: the UI command
+		// window.mappingAssistant, which the project window's toolbar runs, and the MIDI Remote tab's button and double
+		// click. It shows the surface, or if its id is empty the one that the tab shows, with the control chosen unless
+		// its name is empty. Throws std::runtime_error if the document can't be loaded.
+		ui::MappingAssistant& openMappingAssistant(const std::string& surface = {}, const std::string& control = {});
+		// The mapping assistant's window, 0 or one that is gone while it isn't open.
+		ui::WindowId mappingAssistantWindow() const { return m_mappingAssistantWindow; }
 		// Opens the Remote Control Editor's window (#194, reference manual pp. 1083-1087) for the plug-in in a slot
 		// (resources/ui/remote-control-editor.rml), or shows that plug-in in it while it is open: the Remote Control
 		// Editor entry of a plug-in panel's context menu. The window of the slot it already shows only comes to the
@@ -464,6 +474,9 @@ namespace gnubase::app
 			ui::WindowId window = 0;        // its window, while open and shown
 		};
 		void updatePluginEditorHeader(uint64_t slot);
+		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
+		// in last (plugin.setEditorOwner).
+		void updateEditorOwner();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -571,6 +584,8 @@ namespace gnubase::app
 		// The question before the rack deletes media files from the disk (resources/ui/media-delete.rml, reference
 		// manual p. 779), for those it selected.
 		void deleteMediaFiles(const std::vector<ui::MediaItem>& items);
+		// The name that Add Favorite gives a folder (resources/ui/media-favorite.rml, reference manual p. 771).
+		void nameMediaFavorite(const std::string& folder, bool unknownTypes);
 		// Shows why a command of the media rack's failed.
 		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
@@ -881,6 +896,8 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::MappingAssistant> m_mappingAssistant;
+		ui::WindowId m_mappingAssistantWindow = 0;
 		std::unique_ptr<ui::RemoteControlEditorWindow> m_remoteEditor;
 		ui::WindowId m_remoteControlEditorWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
@@ -1018,6 +1035,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::ChordEditorPanel> m_chordEditor;  // the chord track's chord editor
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
@@ -1044,6 +1062,7 @@ namespace gnubase::app
 		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
 		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_mediaDelete;         // the question before deleting them
+		Rml::ObserverPtr<Rml::Element> m_mediaFavorite;       // the name that Add Favorite gives a folder
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
@@ -1225,6 +1244,7 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		std::pair<ui::WindowId, std::string> m_editorOwner;           // the window and its handle that the engine has
 		std::set<uint64_t> m_openPluginEditors;                       // slots whose plugin's own editor is open
 		std::map<uint64_t, PluginEditorHeader> m_pluginEditorHeaders; // per slot, while its editor is open
 		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
@@ -1233,6 +1253,10 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		// Deselects the arranger, chord and scale events on their lanes, but one lane's.
+		void deselectLanes(const ui::GlobalEventLane* except = nullptr);
+		// The chord or scale event selected on the chord track's lanes.
+		std::vector<uint64_t> selectedChordEvents() const;
 		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);

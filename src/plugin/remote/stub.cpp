@@ -223,7 +223,7 @@ namespace gnubase::plugin::remote
 #else
 		constexpr WindowApi own = WindowApi::Win32;
 #endif
-		if (!floating && m_frames && !m_frame && api == own)
+		if (!floating && m_frames && !m_frame && (api == own || api == WindowApi::Wayland))
 		{
 			gui.guiDestroy(); // the OS gave the host no window
 			return false;
@@ -891,8 +891,13 @@ namespace gnubase::plugin::remote
 				error = gui == nullptr ? "the plugin has no editor" : "invalid window handle";
 				return false;
 			}
-			const bool result =
-				type == Message::GuiSetParent ? gui->guiSetParent(window) : gui->guiSetTransient(window);
+			bool result = true;
+			if (type == Message::GuiSetTransient && m_frame)
+				m_frame->setOwner(window);
+			else if (type == Message::GuiSetTransient)
+				result = gui->guiSetTransient(window);
+			else
+				result = gui->guiSetParent(window);
 			if (type == Message::GuiSetParent && result)
 				m_frame = nullptr; // the engine has a window for it
 			reply.u8(result ? 1 : 0);

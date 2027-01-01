@@ -10,7 +10,7 @@ namespace gnubase::pluginhost
 {
 	// The windows of the plugin host process: it makes the frames for the plugins' editors, runs the window messages of
 	// the main thread and keeps the editors in front of GNUbase's windows (docs/features/plugin-editor-windows.md).
-	// Frames are on Windows, macOS and X11 so far. One per process, made on its main thread before any plugin file is
+	// Frames are on Windows, macOS, X11 and Wayland. One per process, made on its main thread before any plugin file is
 	// loaded, since it initializes OLE there on Windows, and used on that thread.
 	class EditorFrames
 	{

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/controlroom.h"
 
+#include "engine/audio/downmix.h"
+
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
@@ -503,48 +505,6 @@ namespace gnubase::engine
 			}
 		}
 
-		// The Lt/Rt encoding of a 5.1 main mix in a stereo preset is a matrix encoding (reference manual p. 835): each
-		// surround channel plays in both outputs, the left one negative in left and positive in right and the right
-		// one the other way around, so that a decoder finds them by what lies in both with opposite signs, while the
-		// front channels stay as the plain fold leaves them:
-		//   left = L + 0.707 C - a Ls - b Rs
-		//   right = R + 0.707 C + b Ls + a Rs
-		// The encoding's own gains are 1 and b / a, which the preset's surround level scales: switching the encoding
-		// on sets that level to -1.2 dB, which is a.
-		void encodeSurround(std::vector<float>& gains, ChannelFormat room, ChannelFormat downmix)
-		{
-			const std::vector<Speaker>& roomSpeakers = speakers(room);
-			const std::vector<Speaker>& downmixSpeakers = speakers(downmix);
-			const auto column = [&roomSpeakers](Speaker speaker)
-			{
-				const auto found = std::find(roomSpeakers.begin(), roomSpeakers.end(), speaker);
-				return found == roomSpeakers.end() ? roomSpeakers.size()
-												   : static_cast<size_t>(found - roomSpeakers.begin());
-			};
-			const auto row = [&downmixSpeakers](Speaker speaker)
-			{
-				const auto found = std::find(downmixSpeakers.begin(), downmixSpeakers.end(), speaker);
-				return found == downmixSpeakers.end() ? downmixSpeakers.size()
-													  : static_cast<size_t>(found - downmixSpeakers.begin());
-			};
-			const size_t left = row(Speaker::L);
-			const size_t right = row(Speaker::R);
-			const size_t leftSurround = column(Speaker::Ls);
-			const size_t rightSurround = column(Speaker::Rs);
-			const auto put = [&gains, sources = roomSpeakers.size(), rows = downmixSpeakers.size()](
-								 size_t to, size_t from, double gain)
-			{
-				if (to < rows && from < sources)
-					gains[(to * sources) + from] = static_cast<float>(gain);
-			};
-			const double a = std::sqrt(19.0 / 25.0); // -1.2 dB
-			const double b = std::sqrt(6.0 / 25.0);
-			put(left, leftSurround, -1.0);
-			put(right, leftSurround, b / a);
-			put(left, rightSurround, -b / a);
-			put(right, rightSurround, 1.0);
-		}
-
 		// The gains of a monitor's conversion from the main mix's format to its downmix preset's format and from that
 		// to the monitor's format, converted twice with conversionGains (reference manual pp. 526, 834-835): speakers
 		// of the same name stay as they are, the others fold as on the busses. The preset's levels scale them while
@@ -561,7 +521,7 @@ namespace gnubase::engine
 				return gains;
 			std::vector<float> toDownmix = conversionGains(room, downmix, centerGain);
 			if (encoding)
-				encodeSurround(toDownmix, room, downmix);
+				downmix::encodeLtRt(toDownmix, room, downmix);
 			const std::vector<float> toMonitor = conversionGains(downmix, monitor, centerGain);
 			for (size_t t = 0; t < targets; ++t)
 				for (size_t d = 0; d < folded; ++d)
@@ -583,19 +543,9 @@ namespace gnubase::engine
 				out[i] += in[i] * (from + (step * static_cast<float>(i + 1)));
 		}
 
-		// The Lt/Rt encoding of a downmix preset (reference manual p. 835): switching it on sets the preset's surround
-		// level to this, as the reference does, which the user changes afterwards.
-		constexpr double g_ltRtSurroundLevel = -1.2;
-		// The preset's low-pass on the LFE channel (p. 835): a second-order Butterworth low-pass at 120 Hz, the band
-		// that the LFE channel of a film mix carries.
-		constexpr double g_lfeLowPassFrequency = 120.0;
-		// The two branches of the 90-degree network that the phase shift turns the surround channels by (p. 835), a set
-		// of first-order all passes each: their corners interleave from 70 Hz to 13 kHz, so that the surround channels
-		// stay within ten degrees of 90 from the front ones between 150 Hz and 6 kHz, without adding a delay.
-		constexpr std::array<double, 3> g_frontTurn = {70.0, 950.0, 13000.0};
-		constexpr std::array<double, 2> g_surroundTurn = {260.0, 3400.0};
-		static_assert(g_frontTurn.size() == ControlRoomRouting::g_turnSections);
-		static_assert(g_surroundTurn.size() <= ControlRoomRouting::g_turnSections);
+		// The Lt/Rt encoding of a downmix preset, its low-pass on the LFE channel and its phase shift (reference
+		// manual p. 835) come from downmix.h, which the format converter uses too (#188).
+		static_assert(downmix::g_frontTurnCorners.size() == ControlRoomRouting::g_turnSections);
 	}
 
 	Json controlRoomSchema()
@@ -875,18 +825,18 @@ namespace gnubase::engine
 				built.encoded = monitorGains(formats[0], downmix, formatOf(monitor), centerGain, true);
 			if (preset.value("lfeLowPass", false) && built.lfe < roomChannels)
 			{
-				built.lfeFilter = dsp::Biquad::lowPass(sampleRate, g_lfeLowPassFrequency, std::sqrt(0.5));
+				built.lfeFilter = dsp::Biquad::lowPass(sampleRate, downmix::g_lfeLowPassFrequency, std::sqrt(0.5));
 				built.lowPassed.assign(blockSize, 0.0f);
 			}
 			if (encoding && preset.value("ltRtPhaseShift", false))
 			{
-				for (const double corner : g_frontTurn)
+				for (const double corner : downmix::g_frontTurnCorners)
 					built.front.push_back(dsp::Biquad::allPass1(sampleRate, corner));
-				for (const double corner : g_surroundTurn)
+				for (const double corner : downmix::g_surroundTurnCorners)
 					built.surround.push_back(dsp::Biquad::allPass1(sampleRate, corner));
 				built.branch.assign(roomChannels, 0);
 				for (size_t c = 0; c < roomChannels && c < roomSpeakers.size(); ++c)
-					built.branch[c] = isSurround(roomSpeakers[c]) ? 1 : 0;
+					built.branch[c] = downmix::isSurroundSpeaker(roomSpeakers[c]) ? 1 : 0;
 				built.filtered.assign(roomChannels * blockSize, 0.0f);
 			}
 			taking(built.ports);
@@ -1697,7 +1647,7 @@ namespace gnubase::engine
 				downmix[item.key()] = item.value();
 			// Switching the Lt/Rt encoding on sets the surround level, as the reference manual says (p. 835).
 			if (preset.value("ltRt", false) && !encoded && !preset.contains("surroundLevel"))
-				downmix["surroundLevel"] = g_ltRtSurroundLevel;
+				downmix["surroundLevel"] = downmix::g_ltRtSurroundLevel;
 		}
 		const auto channels = static_cast<size_t>(channelCount(formatOf(channel)));
 		if (!parameters.contains("ports"))

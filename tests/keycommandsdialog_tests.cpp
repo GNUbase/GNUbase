@@ -791,6 +791,38 @@ TEST_CASE("File > Export > Key Command Assignments writes an HTML list of every 
 		CHECK(entry.size() == 3);
 }
 
+TEST_CASE("the exported assignments list takes its text from the string table", "[ui]")
+{
+	// The document's title, heading and column heads are messages of the table, so a translation and pseudo mode
+	// reach them (#52).
+	test::UiApp app({1000, 760}, true);
+	app.appUi().showProject();
+	app.shell().showOsFileDialogs(false);
+	const test::TempDir dir;
+	const std::filesystem::path written = dir.path() / "assignments.html";
+	app.keys().run("keyCommands.exportAssignments", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return !app.shell().fileDialogs().empty(); }));
+	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {written});
+	REQUIRE(app.waitUntil([&written] { return std::filesystem::exists(written); }));
+
+	const std::optional<std::string> html = files::readFile(written);
+	REQUIRE(html.has_value());
+	const std::string content = html.value_or(std::string());
+	const ui::StringTable& strings = app.appUi().strings();
+	for (const char* id : {"keyCommands.assignmentsTitle", "keyCommands.assignmentsCategory",
+			 "keyCommands.assignmentsCommand", "keyCommands.assignmentsKey"})
+	{
+		INFO(id);
+		CHECK(strings.contains(id));
+		CHECK_THAT(content, ContainsSubstring(strings.text(id)));
+	}
+	// In pseudo mode the English words are gone, so the document's text came from the table and not from its code.
+	CHECK_THAT(content, !ContainsSubstring("<h1>Key Command Assignments</h1>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Category</th>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Command</th>"));
+	CHECK_THAT(content, !ContainsSubstring("<th>Key</th>"));
+}
+
 TEST_CASE("a key commands file or assignments list that can't be written or read tells the user why", "[ui]")
 {
 	test::UiApp app({1000, 760});
@@ -825,8 +857,9 @@ TEST_CASE("a key commands file or assignments list that can't be written or read
 	answer(blocker / "assignments");
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-error-dialog").empty(); }));
 	CHECK(text(app, "#project-error-title") == "Export Key Command Assignments");
+	// The message is the write's own error, which says what went wrong, not a sentence of the UI's around it.
 	const std::string error = text(app, "#project-error-message");
-	CHECK_THAT(error, ContainsSubstring("Can't write the key command assignments"));
+	CHECK_THAT(error, !ContainsSubstring("Can't write"));
 	// A path is in the error once, not twice (the error from the file system already carries it).
 	const std::string name = blocker.u8string();
 	const auto first = error.find(name);

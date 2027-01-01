@@ -5,6 +5,8 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 #include <wayland-server.h>
+#include <xdg-decoration-unstable-v1-server-protocol.h>
+#include <xdg-foreign-unstable-v2-server-protocol.h>
 #include <xdg-shell-server-protocol.h>
 
 #include <algorithm>
@@ -14,8 +16,10 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -23,6 +27,8 @@ namespace gnubase::test
 {
 	namespace
 	{
+		using Size = std::pair<int, int>;
+
 		struct Surface
 		{
 			std::string title;
@@ -30,6 +36,19 @@ namespace gnubase::test
 			wl_resource* toplevel = nullptr;
 			bool configured = false;
 			std::vector<wl_resource*> frames; // callbacks for the next commit
+			std::optional<Size> attached;     // by the next commit: the size of its buffer, 0 for none
+			Size size;                        // of what it shows; 0: nothing
+			Size limited;                     // the smallest and the largest size of the window
+			Size limit;
+			bool titleBar = false;
+			std::string owner; // the exported handle of the window it stays in front of
+
+			// Of a subsurface: its parent, and what the parent's next commit brings.
+			wl_resource* parent = nullptr;
+			bool placed = false;
+			bool synchronized = true;
+			std::optional<Size> cached;
+			int called = 0; // the callbacks for its frames
 		};
 
 		struct Drag
@@ -214,7 +233,7 @@ namespace gnubase::test
 			{
 				if (of(offer).drag.offer == offer)
 					wl_data_source_send_send(of(offer).drag.source, type, file);
-				close(file);
+				::close(file);
 			};
 			requests.destroy = destroy;
 			requests.finish = [](wl_client* /*client*/, wl_resource* offer)
@@ -308,7 +327,16 @@ namespace gnubase::test
 		{
 			struct wl_surface_interface requests = {};
 			requests.destroy = destroy;
-			requests.attach = ignore;
+			requests.attach =
+				[](wl_client* /*client*/, wl_resource* surface, wl_resource* buffer, int32_t /*x*/, int32_t /*y*/)
+			{
+				Size size;
+				if (wl_shm_buffer* const memory = buffer != nullptr ? wl_shm_buffer_get(buffer) : nullptr)
+					size = {wl_shm_buffer_get_width(memory), wl_shm_buffer_get_height(memory)};
+				of(surface).surfaces[surface].attached = size;
+				if (buffer != nullptr)
+					wl_buffer_send_release(buffer); // only its size counts
+			};
 			requests.damage = ignore;
 			requests.frame = [](wl_client* client, wl_resource* surface, uint32_t id)
 			{
@@ -324,10 +352,23 @@ namespace gnubase::test
 			requests.set_input_region = ignore;
 			requests.commit = [](wl_client* /*client*/, wl_resource* resource)
 			{
-				Surface& surface = of(resource).surfaces[resource];
+				State& state = of(resource);
+				Surface& surface = state.surfaces[resource];
+				if (surface.attached && surface.parent != nullptr && surface.synchronized)
+					surface.cached = std::exchange(surface.attached, std::nullopt);
+				else if (surface.attached)
+					surface.size = *std::exchange(surface.attached, std::nullopt);
+				for (auto& [each, view] : state.surfaces)
+				{
+					if (view.parent != resource)
+						continue;
+					view.placed = true;
+					view.size = std::exchange(view.cached, std::nullopt).value_or(view.size);
+				}
 				// Nothing is shown, so the next frame may come at once.
 				for (wl_resource* callback : std::exchange(surface.frames, {}))
 				{
+					++surface.called;
 					wl_callback_send_done(callback, ++of(resource).time);
 					wl_resource_destroy(callback);
 				}
@@ -360,6 +401,9 @@ namespace gnubase::test
 						{
 							State& last = of(gone);
 							last.surfaces.erase(gone);
+							for (auto& [each, view] : last.surfaces)
+								if (view.parent == gone)
+									view.parent = nullptr;
 							if (last.focus == gone)
 								last.focus = nullptr;
 							if (last.drag.over == gone)
@@ -374,6 +418,153 @@ namespace gnubase::test
 				return made;
 			}();
 			static_cast<State*>(data)->make(client, wl_compositor_interface, static_cast<int>(version), id, &requests);
+		}
+
+		static void bindSubcompositor(wl_client* client, void* data, uint32_t version, uint32_t id)
+		{
+			static const struct wl_subcompositor_interface requests = []
+			{
+				struct wl_subcompositor_interface made = {};
+				made.destroy = destroy;
+				made.get_subsurface = [](wl_client* owner, wl_resource* subcompositor, uint32_t created,
+										  wl_resource* surface, wl_resource* parent)
+				{
+					// Each view of the tests has one, so the surface serves as the subsurface's data.
+					static const struct wl_subsurface_interface each = []
+					{
+						struct wl_subsurface_interface view = {};
+						view.destroy = destroy;
+						view.set_position = ignore;
+						view.place_above = ignore;
+						view.place_below = ignore;
+						view.set_sync = [](wl_client* /*client*/, wl_resource* subsurface)
+						{ of(subsurface).viewOf(subsurface).synchronized = true; };
+						view.set_desync = [](wl_client* /*client*/, wl_resource* subsurface)
+						{ of(subsurface).viewOf(subsurface).synchronized = false; };
+						return view;
+					}();
+					State& state = of(subcompositor);
+					state.surfaces[surface].parent = parent;
+					state.views[state.make(owner, wl_subsurface_interface, 1, created, &each,
+						[](wl_resource* gone)
+						{
+							State& last = of(gone);
+							last.viewOf(gone).parent = nullptr;
+							last.views.erase(gone);
+						})] = surface;
+				};
+				return made;
+			}();
+			static_cast<State*>(data)->make(
+				client, wl_subcompositor_interface, static_cast<int>(version), id, &requests);
+		}
+
+		Surface& viewOf(wl_resource* subsurface)
+		{
+			const auto found = surfaces.find(views[subsurface]);
+			return found != surfaces.end() ? found->second : nobody;
+		}
+
+		Surface& windowOf(wl_resource* toplevel)
+		{
+			const auto found = std::find_if(surfaces.begin(), surfaces.end(),
+				[toplevel](const auto& each) { return each.second.toplevel == toplevel; });
+			return found != surfaces.end() ? found->second : nobody;
+		}
+
+		static void bindDecorations(wl_client* client, void* data, uint32_t version, uint32_t id)
+		{
+			static const struct zxdg_decoration_manager_v1_interface requests = []
+			{
+				struct zxdg_decoration_manager_v1_interface made = {};
+				made.destroy = destroy;
+				made.get_toplevel_decoration =
+					[](wl_client* owner, wl_resource* manager, uint32_t created, wl_resource* toplevel)
+				{
+					static const struct zxdg_toplevel_decoration_v1_interface each = []
+					{
+						struct zxdg_toplevel_decoration_v1_interface decoration = {};
+						decoration.destroy = destroy;
+						decoration.set_mode = [](wl_client* /*client*/, wl_resource* resource, uint32_t mode)
+						{
+							State& state = of(resource);
+							state.windowOf(state.decorated[resource]).titleBar =
+								mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+						};
+						decoration.unset_mode = ignore;
+						return decoration;
+					}();
+					State& state = of(manager);
+					state.decorated[state.make(owner, zxdg_toplevel_decoration_v1_interface, 1, created, &each,
+						[](wl_resource* gone) { of(gone).decorated.erase(gone); })] = toplevel;
+				};
+				return made;
+			}();
+			static_cast<State*>(data)->make(
+				client, zxdg_decoration_manager_v1_interface, static_cast<int>(version), id, &requests);
+		}
+
+		std::string exportSurface(wl_resource* surface, const std::string& title)
+		{
+			std::string handle = "gnubase-" + std::to_string(++time);
+			exported[handle] = {surface, title};
+			return handle;
+		}
+
+		static void bindExporter(wl_client* client, void* data, uint32_t version, uint32_t id)
+		{
+			static const struct zxdg_exporter_v2_interface requests = []
+			{
+				struct zxdg_exporter_v2_interface made = {};
+				made.destroy = destroy;
+				made.export_toplevel =
+					[](wl_client* owner, wl_resource* exporter, uint32_t created, wl_resource* surface)
+				{
+					static const struct zxdg_exported_v2_interface each = {destroy};
+					State& state = of(exporter);
+					wl_resource* const made = state.make(owner, zxdg_exported_v2_interface, 1, created, &each);
+					zxdg_exported_v2_send_handle(made, state.exportSurface(surface, {}).c_str());
+				};
+				return made;
+			}();
+			static_cast<State*>(data)->make(
+				client, zxdg_exporter_v2_interface, static_cast<int>(version), id, &requests);
+		}
+
+		static void bindImporter(wl_client* client, void* data, uint32_t version, uint32_t id)
+		{
+			static const struct zxdg_importer_v2_interface requests = []
+			{
+				struct zxdg_importer_v2_interface made = {};
+				made.destroy = destroy;
+				made.import_toplevel = [](wl_client* owner, wl_resource* importer, uint32_t created, const char* handle)
+				{
+					static const struct zxdg_imported_v2_interface each = []
+					{
+						struct zxdg_imported_v2_interface window = {};
+						window.destroy = destroy;
+						window.set_parent_of = [](wl_client* /*client*/, wl_resource* resource, wl_resource* surface)
+						{
+							State& state = of(resource);
+							state.surfaces[surface].owner = state.imported[resource];
+						};
+						return window;
+					}();
+					State& state = of(importer);
+					state.imported[state.make(owner, zxdg_imported_v2_interface, 1, created, &each,
+						[](wl_resource* gone)
+						{
+							State& last = of(gone);
+							for (auto& [surface, shown] : last.surfaces)
+								if (shown.owner == last.imported[gone])
+									shown.owner.clear();
+							last.imported.erase(gone);
+						})] = handle;
+				};
+				return made;
+			}();
+			static_cast<State*>(data)->make(
+				client, zxdg_importer_v2_interface, static_cast<int>(version), id, &requests);
 		}
 
 		static void bindSeat(wl_client* client, void* data, uint32_t version, uint32_t id)
@@ -431,8 +622,10 @@ namespace gnubase::test
 					made.show_window_menu = ignore;
 					made.move = ignore;
 					made.resize = ignore;
-					made.set_max_size = ignore;
-					made.set_min_size = ignore;
+					made.set_max_size = [](wl_client* /*client*/, wl_resource* toplevel, int32_t width, int32_t height)
+					{ of(toplevel).windowOf(toplevel).limit = {width, height}; };
+					made.set_min_size = [](wl_client* /*client*/, wl_resource* toplevel, int32_t width, int32_t height)
+					{ of(toplevel).windowOf(toplevel).limited = {width, height}; };
 					made.set_maximized = ignore;
 					made.unset_maximized = ignore;
 					made.set_fullscreen = ignore;
@@ -443,17 +636,19 @@ namespace gnubase::test
 				State& state = of(xdgSurface);
 				for (auto& [surface, shown] : state.surfaces)
 					if (shown.xdgSurface == xdgSurface)
-						shown.toplevel = state.make(client, xdg_toplevel_interface, 1, id, &each,
-							[](wl_resource* gone)
-							{
-								for (auto& [last, closed] : of(gone).surfaces)
-									if (closed.toplevel == gone)
-									{
-										closed.title.clear();
-										closed.toplevel = nullptr;
-										closed.configured = false;
-									}
-							});
+						shown.toplevel =
+							state.make(client, xdg_toplevel_interface, wl_resource_get_version(xdgSurface), id, &each,
+								[](wl_resource* gone)
+								{
+									for (auto& [last, closed] : of(gone).surfaces)
+										if (closed.toplevel == gone)
+										{
+											closed.title.clear();
+											closed.toplevel = nullptr;
+											closed.titleBar = false;
+											closed.configured = false;
+										}
+								});
 			};
 			requests.get_popup = ignore;
 			requests.set_window_geometry = ignore;
@@ -472,13 +667,14 @@ namespace gnubase::test
 				{
 					static const struct xdg_surface_interface each = xdgSurfaceRequests();
 					State& state = of(shell);
-					state.surfaces[surface].xdgSurface = state.make(owner, xdg_surface_interface, 1, created, &each,
-						[](wl_resource* gone)
-						{
-							for (auto& [last, closed] : of(gone).surfaces)
-								if (closed.xdgSurface == gone)
-									closed.xdgSurface = nullptr;
-						});
+					state.surfaces[surface].xdgSurface =
+						state.make(owner, xdg_surface_interface, wl_resource_get_version(shell), created, &each,
+							[](wl_resource* gone)
+							{
+								for (auto& [last, closed] : of(gone).surfaces)
+									if (closed.xdgSurface == gone)
+										closed.xdgSurface = nullptr;
+							});
 				};
 				made.pong = ignore;
 				return made;
@@ -497,6 +693,24 @@ namespace gnubase::test
 			}
 			eventfd_write(wakeUp, 1);
 			done.get();
+		}
+
+		// Tells the client the size and the state that the user gave its window.
+		void configure(const std::string& title, int width, int height, std::optional<uint32_t> windowState)
+		{
+			run(
+				[&]
+				{
+					const Surface& window = surfaces.at(titled(title));
+					wl_array states;
+					wl_array_init(&states);
+					if (windowState)
+						*static_cast<uint32_t*>(wl_array_add(&states, sizeof(uint32_t))) = *windowState;
+					xdg_toplevel_send_configure(window.toplevel, width, height, &states);
+					wl_array_release(&states);
+					xdg_surface_send_configure(window.xdgSurface, serial());
+					wl_display_flush_clients(display);
+				});
 		}
 
 		static int runTasks(int file, uint32_t /*mask*/, void* data)
@@ -523,19 +737,24 @@ namespace gnubase::test
 
 		// The compositor's thread's.
 		std::map<wl_resource*, Surface> surfaces;
+		Surface nobody; // takes what clients say about surfaces that are gone
 		std::vector<wl_resource*> pointers;
 		std::vector<wl_resource*> devices;
 		std::map<wl_resource*, std::vector<std::string>> types; // of the data sources
 		std::map<wl_resource*, uint32_t> actions;
-		wl_resource* focus = nullptr; // the surface that has the mouse
-		bool held = false;            // the left button
+		std::map<wl_resource*, wl_resource*> views;                           // the surfaces of subsurfaces
+		std::map<wl_resource*, wl_resource*> decorated;                       // the windows of decorations
+		std::map<std::string, std::pair<wl_resource*, std::string>> exported; // windows by handle, or their titles
+		std::map<wl_resource*, std::string> imported;                         // the handles
+		wl_resource* focus = nullptr;                                         // the surface that has the mouse
+		bool held = false;                                                    // the left button
 		uint32_t grabSerial = 0;
 		uint32_t time = 0;
 		Drag drag;
 		bool ignoresDrag = false;
 	};
 
-	Compositor::Compositor() : m_state(std::make_unique<State>())
+	Compositor::Compositor(bool titleBars) : m_state(std::make_unique<State>())
 	{
 		State& state = *m_state;
 		state.display = wl_display_create();
@@ -547,7 +766,12 @@ namespace gnubase::test
 		wl_global_create(state.display, &wl_output_interface, 2, &state, State::bindOutput);
 		wl_global_create(state.display, &wl_seat_interface, 5, &state, State::bindSeat);
 		wl_global_create(state.display, &wl_data_device_manager_interface, 3, &state, State::bindDataDevices);
-		wl_global_create(state.display, &xdg_wm_base_interface, 1, &state, State::bindShell);
+		wl_global_create(state.display, &xdg_wm_base_interface, 2, &state, State::bindShell);
+		wl_global_create(state.display, &wl_subcompositor_interface, 1, &state, State::bindSubcompositor);
+		wl_global_create(state.display, &zxdg_exporter_v2_interface, 1, &state, State::bindExporter);
+		wl_global_create(state.display, &zxdg_importer_v2_interface, 1, &state, State::bindImporter);
+		if (titleBars)
+			wl_global_create(state.display, &zxdg_decoration_manager_v1_interface, 1, &state, State::bindDecorations);
 		state.wakeUpSource = wl_event_loop_add_fd(
 			wl_display_get_event_loop(state.display), state.wakeUp, WL_EVENT_READABLE, State::runTasks, &state);
 		state.thread = std::thread([&state] { wl_display_run(state.display); });
@@ -560,7 +784,7 @@ namespace gnubase::test
 		wl_event_source_remove(m_state->wakeUpSource);
 		wl_display_destroy_clients(m_state->display);
 		wl_display_destroy(m_state->display);
-		close(m_state->wakeUp);
+		::close(m_state->wakeUp);
 	}
 
 	void Compositor::move(const std::string& title, double x, double y)
@@ -610,5 +834,81 @@ namespace gnubase::test
 	void Compositor::ignoreNextDrag()
 	{
 		m_state->run([&] { m_state->ignoresDrag = true; });
+	}
+
+	std::optional<Compositor::Shown> Compositor::shown(const std::string& title)
+	{
+		std::optional<Shown> result;
+		m_state->run(
+			[&]
+			{
+				State& state = *m_state;
+				const auto shown = state.surfaces.find(state.titled(title));
+				if (shown == state.surfaces.end() || shown->second.size == Size())
+					return;
+				const Surface& window = shown->second;
+				result.emplace();
+				std::tie(result->width, result->height) = window.size;
+				if (const auto owner = state.exported.find(window.owner); owner != state.exported.end())
+				{
+					const auto& [client, name] = owner->second;
+					const auto found = state.surfaces.find(client);
+					result->parent = found != state.surfaces.end() ? found->second.title : name;
+				}
+				result->titleBar = window.titleBar;
+				result->least = window.limited;
+				result->most = window.limit;
+				for (const auto& [each, view] : state.surfaces)
+				{
+					if (view.parent != shown->first)
+						continue;
+					result->frames += view.called;
+					if (view.placed && view.size != Size())
+						result->views.push_back(view.size);
+				}
+			});
+		return result;
+	}
+
+	void Compositor::resize(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_RESIZING);
+	}
+
+	void Compositor::maximize(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_MAXIMIZED);
+	}
+
+	void Compositor::tile(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, XDG_TOPLEVEL_STATE_TILED_LEFT);
+	}
+
+	void Compositor::restore(const std::string& title, int width, int height)
+	{
+		m_state->configure(title, width, height, std::nullopt);
+	}
+
+	void Compositor::close(const std::string& title)
+	{
+		m_state->run(
+			[&]
+			{
+				xdg_toplevel_send_close(m_state->surfaces.at(m_state->titled(title)).toplevel);
+				wl_display_flush_clients(m_state->display);
+			});
+	}
+
+	void Compositor::dropClients()
+	{
+		m_state->run([this] { wl_display_destroy_clients(m_state->display); });
+	}
+
+	std::string Compositor::exportWindow(const std::string& title)
+	{
+		std::string handle;
+		m_state->run([&] { handle = m_state->exportSurface(nullptr, title); });
+		return handle;
 	}
 }

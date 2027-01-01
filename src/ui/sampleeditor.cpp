@@ -137,9 +137,11 @@ namespace gnubase::ui
 		}};
 		// The Pitch section's Reset menu (Functions Menu, reference manual p. 686), as clip.resetPitchSegments names
 		// what.
-		constexpr std::array<std::pair<const char*, const char*>, 4> g_pitchResets = {{
+		constexpr std::array<std::pair<const char*, const char*>, 6> g_pitchResets = {{
 			{"pitch", "sampleEditor.resetPitch"},
 			{"curve", "sampleEditor.resetPitchCurve"},
+			{"formant", "sampleEditor.resetFormant"},
+			{"volume", "sampleEditor.resetVolume"},
 			{"warp", "sampleEditor.resetWarp"},
 			{"all", "sampleEditor.resetAll"},
 		}};
@@ -415,7 +417,8 @@ namespace gnubase::ui
 		// The Pitch section (pp. 659-689).
 		const std::string pitchSection =
 			R"(<div class="section-header" data-i18n="sampleEditor.sectionPitch">)"
-			R"(Pitch</div><button id="se-edit-pitch" data-i18n="sampleEditor.editPitch">Edit Pitch</button>)"
+			R"(Pitch</div><button id="se-pitch-bypass" data-i18n="sampleEditor.pitchBypass">Bypass Changes</button>)"
+			R"(<button id="se-edit-pitch" data-i18n="sampleEditor.editPitch">Edit Pitch</button>)"
 			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.snapMode">)"
 			R"(Snap Mode</span><button id="se-pitch-snap" menu="se-pitch-snap-menu">)" +
 			text("sampleEditor.pitchAbsolute") +
@@ -425,8 +428,15 @@ namespace gnubase::ui
 			R"(Straighten Curve</span>)"
 			R"(<valuefield id="se-pitch-straighten" min="0" max="100" default="0" value="0" step="1" )"
 			R"(decimals="0" unit="%"/></div>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.shiftFormant">)"
+			R"(Shift Formant</span><slider id="se-pitch-formant" min="-100" max="100" default="0" value="0" step="1"/>)"
+			R"(</div>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.pitchVolume">)"
+			R"(Volume</span><slider id="se-pitch-volume" min="-24" max="24" default="0" value="0" step="0.1"/>)"
+			R"(</div><button id="se-pitch-mute" data-i18n="sampleEditor.pitchMute">Mute</button>)"
 			R"(<button id="se-pitch-reset" menu="se-pitch-reset-menu" data-i18n="sampleEditor.reset">Reset</button>)"
-			R"(<button id="se-pitch-analyze" data-i18n="sampleEditor.reanalyze">Reanalyze Audio</button>)";
+			R"(<button id="se-pitch-analyze" data-i18n="sampleEditor.reanalyze">Reanalyze Audio</button>)"
+			R"(<button id="se-pitch-extract" data-i18n="sampleEditor.extractMidi">Extract MIDI</button>)";
 		std::string pitchSnaps;
 		for (const auto& [value, id] : g_pitchSnaps)
 			pitchSnaps += std::string(R"(<menuitem type="toggle" pitch-snap=")") + value + '"' +
@@ -436,6 +446,56 @@ namespace gnubase::ui
 		for (const auto& [value, id] : g_pitchResets)
 			pitchResets += std::string(R"(<menuitem pitch-reset=")") + value + R"(">)" +
 				Rml::StringUtilities::EncodeRml(m_strings.text(id)) + "</menuitem>";
+		// The Extract MIDI dialog (reference manual pp. 687-689).
+		const std::string extractSection =
+			R"(<div class="se-extract-options off">)"
+			R"(<div class="section-header" data-i18n="sampleEditor.extractMidi">Extract MIDI</div>)"
+			R"(<div class="section-header" data-i18n="sampleEditor.pitchExtractionMode">)"
+			R"(Pitch Extraction Mode</div>)"
+			R"(<button class="se-extract-mode checked" extract-pitch-mode="notes" )"
+			R"(data-i18n="sampleEditor.pitchModeNotes">Just Notes</button>)"
+			R"(<button class="se-extract-mode" extract-pitch-mode="staticPitchBend" )"
+			R"(data-i18n="sampleEditor.pitchModeStaticBend">Notes and Static Pitchbend</button>)"
+			R"(<button class="se-extract-mode" extract-pitch-mode="continuousPitchBend" )"
+			R"(data-i18n="sampleEditor.pitchModeContinuousBend">Notes and Continuous Pitchbend</button>)"
+			R"(<button class="se-extract-mode" extract-pitch-mode="noteExpressionPitchBend" )"
+			R"(data-i18n="sampleEditor.pitchModeNoteExpBend">)"
+			R"(Notes and Note Expression Pitchbend Curve</button>)"
+			R"(<button class="se-extract-mode" extract-pitch-mode="noteExpressionTuning" )"
+			R"(data-i18n="sampleEditor.pitchModeNoteExpTuning">)"
+			R"(Notes and Note Expression Tuning Curve</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.pitchBendRange">)"
+			R"(Pitchbend Range</span>)"
+			R"(<valuefield id="se-extract-bend-range" min="1" max="24" default="2" value="2" step="1" decimals="0"/>)"
+			R"(</div>)"
+			R"(<div class="section-header" data-i18n="sampleEditor.volumeMode">Volume Mode</div>)"
+			R"(<button class="se-extract-volume checked" extract-volume-mode="fixed" )"
+			R"(data-i18n="sampleEditor.volumeModeFixed">Fixed Velocity</button>)"
+			R"(<button class="se-extract-volume" extract-volume-mode="dynamic" )"
+			R"(data-i18n="sampleEditor.volumeModeDynamic">Dynamic Velocity</button>)"
+			R"(<button class="se-extract-volume" extract-volume-mode="controller" )"
+			R"(data-i18n="sampleEditor.volumeModeController">Volume Controller Curve</button>)"
+			R"(<button class="se-extract-volume" extract-volume-mode="noteExpressionController" )"
+			R"(data-i18n="sampleEditor.volumeModeNoteExpController">)"
+			R"(Note Expression Volume Controller Curve</button>)"
+			R"(<button class="se-extract-volume" extract-volume-mode="noteExpressionVolume" )"
+			R"(data-i18n="sampleEditor.volumeModeNoteExpVolume">Note Expression Volume Curve</button>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.fieldVelocity">)"
+			R"(Velocity</span>)"
+			R"(<valuefield id="se-extract-velocity" min="1" max="127" default="100" value="100" step="1" decimals="0"/>)"
+			R"(</div>)"
+			R"(<div class="se-filter"><span class="se-filter-label" data-i18n="sampleEditor.fieldController">)"
+			R"(Controller</span>)"
+			R"(<valuefield id="se-extract-controller" min="0" max="127" default="7" value="7" step="1" decimals="0"/>)"
+			R"(</div>)"
+			R"(<button class="se-extract-destination" extract-destination="track" )"
+			R"(data-i18n="sampleEditor.destinationTrack">First Selected Track</button>)"
+			R"(<button class="se-extract-destination checked" extract-destination="new" )"
+			R"(data-i18n="sampleEditor.destinationNewTrack">New MIDI Track</button>)"
+			R"(<button class="se-extract-destination" extract-destination="clipboard" )"
+			R"(data-i18n="sampleEditor.destinationClipboard">Project Clipboard</button>)"
+			R"(<button id="se-extract-ok" data-i18n="common.ok">OK</button>)"
+			R"(<button id="se-extract-cancel" data-i18n="common.cancel">Cancel</button></div>)";
 		// Auto-Scroll and the Preview section (p. 629).
 		const std::string preview =
 			R"(<button id="se-auto-scroll" title="Auto-Scroll" data-i18n-title="toolbar.autoScroll" )"
@@ -488,7 +548,7 @@ namespace gnubase::ui
 			R"(<button id="se-range-region" data-i18n="sampleEditor.rangeAsRegion">)"
 			R"(Event or Range as Region</button>)" +
 			R"(<button id="se-flatten" data-i18n="sampleEditor.flatten">Flatten</button>)" + hitpoints + warpSection +
-			pitchSection +
+			pitchSection + extractSection +
 			R"(</div><div class="se-main"><div class="se-canvas"><div class="se-timeline">)"
 			R"(<button id="se-level-menu" menu="se-level-units" data-i18n="sampleEditor.level">Level</button>)"
 			R"(<ruler class="se-ruler"/>)"
@@ -1744,6 +1804,84 @@ namespace gnubase::ui
 	// The Pitch section's buttons (pp. 659-661, 686). Edit Pitch finds the notes of an event that has none.
 	bool SampleEditor::clickPitch(Rml::Element& target, const std::string& id)
 	{
+		Rml::Element* extract = m_root->QuerySelector(".se-extract-options");
+		if (const Rml::Element* choice = withAttribute(&target, "extract-pitch-mode", m_root.get()))
+		{
+			Rml::ElementList choices;
+			m_root->QuerySelectorAll(choices, ".se-extract-mode");
+			for (Rml::Element* each : choices)
+				setClass(each, "checked", each == choice);
+			return true;
+		}
+		if (const Rml::Element* choice = withAttribute(&target, "extract-volume-mode", m_root.get()))
+		{
+			Rml::ElementList choices;
+			m_root->QuerySelectorAll(choices, ".se-extract-volume");
+			for (Rml::Element* each : choices)
+				setClass(each, "checked", each == choice);
+			return true;
+		}
+		if (const Rml::Element* choice = withAttribute(&target, "extract-destination", m_root.get()))
+		{
+			Rml::ElementList choices;
+			m_root->QuerySelectorAll(choices, ".se-extract-destination");
+			for (Rml::Element* each : choices)
+				setClass(each, "checked", each == choice);
+			return true;
+		}
+		if (hasEvent() && id == "se-pitch-extract" && extract != nullptr)
+		{
+			setClass(extract, "off", false);
+			setInner(m_root->QuerySelector("#se-process-message"), "");
+			return true;
+		}
+		if (id == "se-extract-cancel" && extract != nullptr)
+		{
+			setClass(extract, "off", true);
+			return true;
+		}
+		if (id == "se-extract-ok" && extract != nullptr)
+		{
+			if (!hasEvent())
+				return true;
+			const auto number = [this](const char* selector)
+			{
+				const Rml::Element* field = m_root->QuerySelector(selector);
+				return field != nullptr ? field->GetAttribute<double>("value", 0.0) : 0.0;
+			};
+			const Rml::Element* pitchMode = m_root->QuerySelector(".se-extract-mode.checked");
+			const Rml::Element* volumeMode = m_root->QuerySelector(".se-extract-volume.checked");
+			Json parameters = {{"event", m_event},
+				{"pitchMode",
+					pitchMode != nullptr ? attribute(*pitchMode, "extract-pitch-mode") : std::string("notes")},
+				{"pitchBendRange", number("#se-extract-bend-range")},
+				{"volumeMode",
+					volumeMode != nullptr ? attribute(*volumeMode, "extract-volume-mode") : std::string("fixed")},
+				{"velocity", number("#se-extract-velocity") / 127.0},
+				{"controller", std::lround(number("#se-extract-controller"))}};
+			if (m_root->QuerySelector(".se-extract-destination[extract-destination=track].checked") != nullptr)
+			{
+				const uint64_t track = firstSelectedMidiTrack();
+				if (track == 0)
+				{
+					setInner(m_root->QuerySelector("#se-process-message"),
+						Rml::StringUtilities::EncodeRml(m_strings.text("sampleEditor.selectMidiTrackFirst")));
+					return true;
+				}
+				parameters["track"] = track;
+			}
+			if (m_root->QuerySelector(".se-extract-destination[extract-destination=clipboard].checked") != nullptr)
+				parameters["clipboard"] = true;
+			setClass(extract, "off", true);
+			m_binding.send("clip.extractMidi", parameters,
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && !result.ok() && m_root)
+						setInner(m_root->QuerySelector("#se-process-message"),
+							Rml::StringUtilities::EncodeRml(result.error));
+				});
+			return true;
+		}
 		if (const Rml::Element* item = withAttribute(&target, "pitch-snap", m_root.get()))
 		{
 			m_pitchSnap = attribute(*item, "pitch-snap");
@@ -1760,6 +1898,12 @@ namespace gnubase::ui
 			if (m_editPitch && pitchSegments().empty())
 				detectPitch();
 		}
+		else if (hasEvent() && id == "se-pitch-bypass")
+		{
+			const Json* current = clip();
+			m_binding.send("clip.setPitchBypass",
+				{{"clip", m_view.at("clip")}, {"bypass", current == nullptr || !current->value("pitchBypass", false)}});
+		}
 		else if (hasEvent() && id == "se-pitch-analyze")
 		{
 			detectPitch();
@@ -1767,6 +1911,14 @@ namespace gnubase::ui
 		else if (id == "se-pitch-quantize")
 		{
 			sendPitch("clip.quantizePitchSegments");
+		}
+		else if (id == "se-pitch-mute")
+		{
+			bool allMuted = !pitchSegments().empty();
+			for (const engine::ClipPitchSegment& segment : pitchSegments())
+				if ((m_pitchSelection.empty() || m_pitchSelection.count(segment.start) != 0) && !segment.muted)
+					allMuted = false;
+			sendPitch("clip.setPitchSegmentMute", {{"muted", !allMuted}});
 		}
 		else
 		{
@@ -2111,6 +2263,9 @@ namespace gnubase::ui
 			return;
 		setClass(root->QuerySelector(".sample-editor"), "edit-pitch", m_editPitch);
 		setClass(root->QuerySelector("#se-edit-pitch"), "checked", m_editPitch);
+		const Json* clipItem = clip();
+		setClass(root->QuerySelector("#se-pitch-bypass"), "checked",
+			clipItem != nullptr && clipItem->value("pitchBypass", false));
 		Rml::ElementList items;
 		root->QuerySelectorAll(items, "#se-pitch-snap-menu menuitem");
 		for (Rml::Element* item : items)
@@ -2153,10 +2308,26 @@ namespace gnubase::ui
 		if (!m_editPitch)
 			m_pitchPendingStart.reset();
 		m_pitchSelection = std::move(selected);
+		std::optional<double> formant;
+		std::optional<double> volume;
+		bool any = false;
+		bool allMuted = true;
 		for (const engine::ClipPitchSegment& segment : segments)
-			if (!straighten && (m_pitchSelection.empty() || selectedNow(segment)))
-				straighten = segment.straighten * 100.0;
+			if (m_pitchSelection.empty() || selectedNow(segment))
+			{
+				if (!straighten)
+					straighten = segment.straighten * 100.0;
+				if (!formant)
+					formant = segment.formant;
+				if (!volume)
+					volume = segment.volume;
+				any = true;
+				allMuted = allMuted && segment.muted;
+			}
 		setValue(root->QuerySelector("#se-pitch-straighten"), straighten.value_or(0.0));
+		setValue(root->QuerySelector("#se-pitch-formant"), formant.value_or(0.0));
+		setValue(root->QuerySelector("#se-pitch-volume"), volume.value_or(0.0));
+		setClass(root->QuerySelector("#se-pitch-mute"), "checked", any && allMuted);
 		if (!m_editPitch || segments.empty() || !(m_scale > 0.0))
 		{
 			setInner(shown, "");
@@ -2964,6 +3135,17 @@ namespace gnubase::ui
 				m_binding.sendStep(event.GetParameter<int>("gesture", 0), "straighten pitch",
 					m_strings.text("undo.straightenPitch"),
 					Json::array({{{"command", "clip.straightenPitchSegments"}, {"parameters", *parameters}}}));
+			return;
+		}
+		if (hasEvent() && (id == "se-pitch-formant" || id == "se-pitch-volume"))
+		{
+			const bool formant = id == "se-pitch-formant";
+			if (const std::optional<Json> parameters =
+					withPitchSelection({{formant ? "percent" : "volume", event.GetParameter<float>("value", 0.0F)}}))
+				m_binding.sendStep(event.GetParameter<int>("gesture", 0), formant ? "shift formant" : "pitch volume",
+					m_strings.text(formant ? "undo.shiftFormant" : "undo.setPitchVolume"),
+					Json::array({{{"command", formant ? "clip.setPitchSegmentFormant" : "clip.setPitchSegmentVolume"},
+						{"parameters", *parameters}}}));
 			return;
 		}
 		if (!hasEvent() ||

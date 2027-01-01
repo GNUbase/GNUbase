@@ -1548,13 +1548,10 @@ TEST_CASE("the time displays keep their width while the cursor moves, and their 
 			// The shell applies the setting in a task, and a name it has no theme for would keep the default (#1424).
 			REQUIRE(app.waitUntil([&app, theme] { return app.shell().theme() == theme; }));
 			app.shell().step(std::chrono::milliseconds(0));
-			// The default theme's primary display is larger than the secondary, the others' as large (#1342).
+			// The primary display is larger than the secondary (#1342, #3365).
 			const float primarySize = rml("primary-time")->GetComputedValues().font_size();
 			const float secondarySize = rml("secondary-time")->GetComputedValues().font_size();
-			if (std::string_view(theme) == "gnubase")
-				CHECK(primarySize > secondarySize);
-			else
-				CHECK(primarySize == secondarySize);
+			CHECK(primarySize > secondarySize);
 			// The cursor's displays are as high as the transport's other displays, the larger primary display higher.
 			const float height = rml("signature")->GetOffsetHeight();
 			CHECK(rml("left-locator")->GetOffsetHeight() == height);

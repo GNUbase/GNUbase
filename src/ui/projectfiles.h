@@ -33,9 +33,9 @@ namespace gnubase::ui
 	class MeterReader;
 
 	// What a save's result (project.save, track.export and the like) says of the media files that were missing, which
-	// the file refers to where they were instead of having them in it (#1614): a message for the user, or empty if
-	// none was.
-	std::string missingMedia(const engine::Json& result);
+	// the file refers to where they were instead of having them in it (#1614): a message for the user, the table's
+	// notices.missingMediaFiles with each file's name as user data in a span of its own, or empty if none was missing.
+	std::string missingMedia(const StringTable& strings, const engine::Json& result);
 
 	// The File menu's project commands as UI commands with the reference's keys: file.new (the start screen),
 	// file.open, file.save, file.saveAs, file.saveNewVersion, file.saveTemplate, file.backup, file.revert and
@@ -90,8 +90,9 @@ namespace gnubase::ui
 		// commands that read or write files, such as importing and exporting tracks. then runs once the user closed it.
 		void showError(WindowId window, const std::string& error, std::function<void()> then = {});
 		// Shows a message in the same dialog under another title, for a command that worked but left something out,
-		// such as File > Export > Selected Tracks.
-		void showNotice(WindowId window, const std::string& titleId, const std::string& message);
+		// such as File > Export > Selected Tracks. The message is plain text, unless markup says that it is RML
+		// already, such as localizedRml's, which puts user data in spans of its own.
+		void showNotice(WindowId window, const std::string& titleId, const std::string& message, bool markup = false);
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer (AppUi's
 		// revealWith).
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal) { m_reveal = std::move(reveal); }

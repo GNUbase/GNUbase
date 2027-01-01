@@ -337,7 +337,9 @@ namespace gnubase::ui
 		if (item->HasAttribute("to-front-event"))
 		{
 			const uint64_t event = std::stoull(item->GetAttribute<Rml::String>("to-front-event", "0"));
-			edit("event.toFront", {{"events", withEditGroups({event})}});
+			const std::vector<uint64_t> events = withoutVideo(withEditGroups({event}));
+			if (!events.empty())
+				edit("event.toFront", {{"events", events}});
 			select({event});
 			return;
 		}

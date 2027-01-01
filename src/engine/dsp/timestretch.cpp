@@ -294,6 +294,20 @@ namespace gnubase::engine::dsp
 			m_impl->stretcher->setPitchScale(scale);
 	}
 
+	void TimeStretcher::setFormantShift(double semitones) noexcept
+	{
+		if (m_impl->started)
+			return;
+		const double shift = std::clamp(semitones, -g_maxFormantShift, g_maxFormantShift);
+		if (shift == m_settings.formantShift)
+			return;
+		m_settings.formantShift = shift;
+		if (m_impl->spectral)
+			m_impl->setFormants(m_settings);
+		else
+			m_impl->stretcher->setFormantScale(shift == 0.0 ? 0.0 : pitchScale(shift, 0.0));
+	}
+
 	void TimeStretcher::setPreserveFormants(bool preserve) noexcept
 	{
 		if (m_impl->started || preserve == m_settings.preserveFormants)

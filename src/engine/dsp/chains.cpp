@@ -43,12 +43,14 @@ namespace gnubase::engine::dsp
 
 	void TransientShaper::prepare(double sampleRate, uint32_t /*maxFrames*/)
 	{
+		m_sampleRate = sampleRate;
 		m_rise = smoothingCoefficient(0.0002, sampleRate);
-		m_slowRise = smoothingCoefficient(0.015, sampleRate);
+		m_slowRise = smoothingCoefficient(m_length / 1000.0, sampleRate);
 		m_fall = smoothingCoefficient(0.06, sampleRate);
 		m_slowFall = smoothingCoefficient(0.3, sampleRate);
 		m_attack.setTime(g_smoothingSeconds, sampleRate);
 		m_sustain.setTime(g_smoothingSeconds, sampleRate);
+		m_output.setTime(g_smoothingSeconds, sampleRate);
 		reset();
 	}
 
@@ -59,18 +61,34 @@ namespace gnubase::engine::dsp
 		m_slowEnd = 0.0;
 		m_attack.finish();
 		m_sustain.finish();
+		m_output.finish();
 		m_fresh = true;
 	}
 
 	void TransientShaper::setParameter(uint32_t id, double value) noexcept
 	{
-		if (id == Attack)
-			m_attack.set(clampParameter(value, -100.0, 100.0) / 100.0, !m_fresh);
-		else if (id == Sustain)
-			m_sustain.set(clampParameter(value, -100.0, 100.0) / 100.0, !m_fresh);
+		switch (id)
+		{
+		case Attack:
+			m_attack.set(clampParameter(value, -200.0, 200.0) / 100.0, !m_fresh);
+			break;
+		case Sustain:
+			m_sustain.set(clampParameter(value, -200.0, 200.0) / 100.0, !m_fresh);
+			break;
+		case Length:
+			m_length = clampParameter(value, 5.0, 200.0);
+			m_slowRise = smoothingCoefficient(m_length / 1000.0, m_sampleRate);
+			break;
+		case Output:
+			m_output.set(clampParameter(value, -24.0, 24.0), !m_fresh);
+			break;
+		default:
+			break;
+		}
 	}
 
-	void TransientShaper::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void TransientShaper::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t /*measureFrom*/) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
 		m_fresh = m_fresh && begin == end;
@@ -86,7 +104,8 @@ namespace gnubase::engine::dsp
 			const double level = std::max(m_level, g_quietest);
 			const double starting = std::min(gainToDb(level / std::max(m_slowStart, g_quietest)), g_range);
 			const double ringing = std::min(gainToDb(std::max(m_slowEnd, g_quietest) / level), g_range);
-			const auto gain = static_cast<float>(dbToGain((starting * m_attack.next()) + (ringing * m_sustain.next())));
+			const auto gain = static_cast<float>(
+				dbToGain((starting * m_attack.next()) + (ringing * m_sustain.next()) + m_output.next()));
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
 		}
