@@ -2800,12 +2800,26 @@ TEST_CASE("the plugin editor's header follows its editor and offers its controls
 	const HWND projectWindow = hwndOf(app.main().id());
 	REQUIRE(headerWindow != nullptr);
 	REQUIRE(projectWindow != nullptr);
-	notifyForeground(projectWindow);
-	REQUIRE(app.waitUntil([&] { return app.shell().windowSystem().frameLayer(header).topmost; }));
+	// Every process hears such a notice, and the last one counts: another application's, or that of a test that runs
+	// at the same time, can come right after this one. So it is repeated until the header has followed it.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			if (app.shell().windowSystem().frameLayer(header).topmost)
+				return true;
+			notifyForeground(projectWindow);
+			return false;
+		}));
 	CHECK(topmostWindow(headerWindow));
 	CHECK(inFrontOf(headerWindow, projectWindow));
-	notifyMinimize(projectWindow, true);
-	REQUIRE(app.waitUntil([&] { return app.shell().windowSystem().frameLayer(header).putAway; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			if (app.shell().windowSystem().frameLayer(header).putAway)
+				return true;
+			notifyMinimize(projectWindow, true);
+			return false;
+		}));
 	notifyMinimize(projectWindow, false);
 	REQUIRE(app.waitUntil([&] { return !app.shell().windowSystem().frameLayer(header).putAway; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, header, "#plugin-header-active").size() == 1; }));
