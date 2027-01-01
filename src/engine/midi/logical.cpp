@@ -87,9 +87,11 @@ namespace gnubase::engine::midi
 
 		bool test(const FilterLine& line, const LogicalEvent& event, const LogicalPositionContext& context) noexcept
 		{
-			if (line.target == LogicalTarget::Position || line.target == LogicalTarget::Length)
-				return matchesTime(line.condition, valueOf(event, line.target), line.parameter1, line.parameter2,
-					line.timeBase, context);
+			const LogicalSpan span{event.position, event.length};
+			if (line.target == LogicalTarget::Position)
+				return matchesTime(line.condition, span, line.parameter1, line.parameter2, line.timeBase, context);
+			if (line.target == LogicalTarget::Length)
+				return matchesLength(line.condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			const double value = valueOf(event, line.target);
 			const double p1 = line.parameter1;
 			switch (line.condition)
@@ -423,40 +425,84 @@ namespace gnubase::engine::midi
 		return timeBaseValue(ticks, base, context) - timeBaseValue(barStart, base, context);
 	}
 
-	bool matchesTime(LogicalCondition condition, double ticks, double parameter1, double parameter2,
+	namespace
+	{
+		// A value in the line's base that a test compares: ticks are whole numbers, as the rule editor's positions
+		// are, while the other bases keep it exact, which rounding a tick would move by up to half of one (25 samples
+		// at 120 BPM, for an audio event between the grid's lines).
+		double measure(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+		{
+			const double value = timeBaseValue(ticks, base, context);
+			return base == LogicalTimeBase::Ticks ? std::round(value) : value;
+		}
+
+		// The transport's positions, and so an element's, are whole project samples, as TempoMap::toSamples rounds
+		// them: a cursor, a locator or a marker set on a position between two samples then still lies on it.
+		double sampleAt(double ticks, const LogicalPositionContext& context) noexcept
+		{
+			return std::round(timeBaseValue(ticks, LogicalTimeBase::Samples, context));
+		}
+
+		// Whether two values in the line's base are the same: samples as whole numbers, which TempoMap::toSamples
+		// rounds, and seconds and frames to within half a millisecond, which a position that a tempo map rounds to a
+		// sample moves by.
+		bool same(double value, double parameter, LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+		{
+			if (base == LogicalTimeBase::Ticks)
+				return value == parameter;
+			if (base == LogicalTimeBase::Samples)
+				return std::llround(value) == std::llround(parameter);
+			const double tolerance = base == LogicalTimeBase::Frames ? 0.0005 * context.framesPerSecond : 0.0005;
+			return std::fabs(value - parameter) <= tolerance;
+		}
+
+		// The conditions that compare a value with the line's parameters.
+		bool compare(LogicalCondition condition, double value, double parameter1, double parameter2,
+			LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+		{
+			switch (condition)
+			{
+			case LogicalCondition::Equal:
+				return same(value, parameter1, base, context);
+			case LogicalCondition::Unequal:
+				return !same(value, parameter1, base, context);
+			case LogicalCondition::Bigger:
+				return value > parameter1;
+			case LogicalCondition::BiggerOrEqual:
+				return value >= parameter1;
+			case LogicalCondition::Less:
+				return value < parameter1;
+			case LogicalCondition::LessOrEqual:
+				return value <= parameter1;
+			case LogicalCondition::InsideRange:
+				return value >= parameter1 && value <= parameter2;
+			case LogicalCondition::OutsideRange:
+				return value < parameter1 || value > parameter2;
+			default: // the positions' own conditions, which need the project
+				return false;
+			}
+		}
+	}
+
+	bool matchesTime(LogicalCondition condition, const LogicalSpan& span, double parameter1, double parameter2,
 		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept
 	{
+		if (!needsTransport(condition))
+			return compare(
+				condition, measure(span.start, timeBase, context), parameter1, parameter2, timeBase, context);
 		const double p1 = parameter1;
 		const double p2 = parameter2;
-		const double value = timeBaseValue(ticks, timeBase, context);
-		// The transport's positions are project samples.
-		const double at = timeBaseValue(ticks, LogicalTimeBase::Samples, context);
+		const double at = sampleAt(span.start, context);
 		switch (condition)
 		{
-		case LogicalCondition::Equal:
-			return value == p1;
-		case LogicalCondition::Unequal:
-			return value != p1;
-		case LogicalCondition::Bigger:
-			return value > p1;
-		case LogicalCondition::BiggerOrEqual:
-			return value >= p1;
-		case LogicalCondition::Less:
-			return value < p1;
-		case LogicalCondition::LessOrEqual:
-			return value <= p1;
-		case LogicalCondition::InsideRange:
-			return value >= p1 && value <= p2;
-		case LogicalCondition::OutsideRange:
-			return value < p1 || value > p2;
 		case LogicalCondition::InsideBarRange:
 		{
-			const double bar = inBarValue(ticks, timeBase, context);
+			const double bar = inBarValue(span.start, timeBase, context);
 			return bar >= p1 && bar <= p2;
 		}
 		case LogicalCondition::OutsideBarRange:
 		{
-			const double bar = inBarValue(ticks, timeBase, context);
+			const double bar = inBarValue(span.start, timeBase, context);
 			return bar < p1 || bar > p2;
 		}
 		case LogicalCondition::BeforeCursor:
@@ -470,13 +516,25 @@ namespace gnubase::engine::midi
 		case LogicalCondition::InsideTrackLoop:
 			return context.trackLoop && at >= context.trackLoopStart && at < context.trackLoopEnd;
 		case LogicalCondition::ExactlyMatchingCycle:
-			return at == context.cycleStart;
+			// The element matches the cycle exactly: it starts where the cycle starts and ends where it ends.
+			return at == context.cycleStart && sampleAt(span.start + span.length, context) == context.cycleEnd;
 		case LogicalCondition::InsideSelectedMarker:
 			return context.selectedMarker && at >= context.markerStart && at < context.markerEnd;
-		case LogicalCondition::NoteIsEqualTo: // the subtype only
-			return false;
+		default: // the values' own conditions, which compare() reads
+			break;
 		}
 		return false;
+	}
+
+	bool matchesLength(LogicalCondition condition, const LogicalSpan& span, double parameter1, double parameter2,
+		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept
+	{
+		// A length converts from where the element starts: its end's value less its start's, not the value of the
+		// length alone, which counts from the project's start and so misses a tempo change in between.
+		const double value = timeBase == LogicalTimeBase::Ticks
+			? std::round(span.length)
+			: timeBaseValue(span.start + span.length, timeBase, context) - timeBaseValue(span.start, timeBase, context);
+		return compare(condition, value, parameter1, parameter2, timeBase, context);
 	}
 
 	int LogicalRandom::between(int low, int high) noexcept

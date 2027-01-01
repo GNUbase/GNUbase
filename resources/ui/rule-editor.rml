@@ -972,6 +972,15 @@
 			end
 		end
 
+		-- The project window's selected cycle marker, whose zone insideSelectedMarker tests: the engine finds nothing
+		-- for a marker that is no cycle marker, or for none. The project rule editor and the MIDI rule editor both pass
+		-- it (midi-rules.md, project-rules.md).
+		local function marked(parameters, markers)
+			if #(markers or {}) > 0 then
+				parameters.marker = markers[1]
+			end
+		end
+
 		-- The pre commands, the rules on the project window's selection as it is then, and the post commands.
 		local function applyProject(rules)
 			runCommands(rules.pre)
@@ -986,11 +995,7 @@
 			if #selected > 0 then
 				parameters.selected = selected
 			end
-			-- The selected cycle marker, whose zone insideSelectedMarker tests: the engine finds nothing for a marker
-			-- that is no cycle marker, or for none.
-			if #(selection.markers or {}) > 0 then
-				parameters.marker = selection.markers[1]
-			end
+			marked(parameters, selection.markers)
 			if rules["function"] == "deselect" then
 				gnubase.ui.selectInProject({})
 			elseif rules["function"] == "select" then
@@ -1051,6 +1056,9 @@
 			if #editor.notes > 0 then
 				parameters.notes = editor.notes
 			end
+			-- A rule that tests where an event lies by a cycle marker finds the notes in the zone of the one the
+			-- project window selects, as in the project rule editor.
+			marked(parameters, gnubase.ui.projectSelection().markers)
 			if rules["function"] == "select" then
 				local found = gnubase.midi.findByRules(parameters)
 				message(document, gnubase.ui.translate{id="ruleEditor.eventsFound",

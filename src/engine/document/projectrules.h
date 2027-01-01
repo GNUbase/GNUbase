@@ -34,9 +34,9 @@ namespace gnubase::engine
 	};
 
 	// The conditions of a line. Those from equal to insideSelectedMarker are the MIDI rules' (midi/logical.h), which
-	// test them with midi::matchesTime, so both rule editors read positions and lengths alike; the rest are the
-	// project rules' own, and the conditions the two share come in the same order, which the static assertion below
-	// keeps true.
+	// test them with midi::matchesTime and midi::matchesLength, so both rule editors read positions and lengths alike;
+	// the rest are the project rules' own, and the conditions the two share come in the same order, which the static
+	// assertion below keeps true.
 	enum class ProjectCondition : uint8_t
 	{
 		Equal,

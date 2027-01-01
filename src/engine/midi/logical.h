@@ -111,8 +111,10 @@ namespace gnubase::engine::midi
 
 	// What the position conditions need beyond the event itself: where the transport is, and how positions in other
 	// time bases convert, from the project the rules are applied to (ruleposition.h). Positions are project samples
-	// (time::Samples), as the transport has them. A context without a tempo map reads every time base in ticks, and
-	// one that isn't given the transport finds nothing with the conditions that need it.
+	// (time::Samples), as the transport has them. A context without a tempo map reads every time base in ticks. One
+	// that isn't given the transport has the cursor and the locators at the project's start and no track loop or
+	// selected marker: Before Cursor and Inside Cycle then find nothing, while Beyond Cursor and Outside Cycle find
+	// every event.
 	struct LogicalPositionContext
 	{
 		const time::TempoMap* tempo = nullptr;
@@ -323,10 +325,23 @@ namespace gnubase::engine::midi
 	// without one. Real-time safe.
 	double inBarValue(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept;
 
-	// Whether a line's test on a position or a length holds, with the value and the parameters in the line's time
-	// base, and the conditions that need the transport read from the context. The rule editor and the project rules
-	// both test their positions and lengths with this. Real-time safe while the line needs no transport.
-	bool matchesTime(LogicalCondition condition, double ticks, double parameter1, double parameter2,
+	// Where an element lies and how long it is, in ticks of 480 to a quarter note: the position conditions test where
+	// it lies, and Exactly Matching Cycle its end too. The end is the start plus the length.
+	struct LogicalSpan
+	{
+		double start = 0.0;
+		double length = 0.0;
+	};
+
+	// Whether a line's test on a position holds, with the parameters in the line's time base, and the conditions that
+	// need the transport read from the context. The rule editor and the project rules both test their positions with
+	// this. Real-time safe while the line needs no transport.
+	bool matchesTime(LogicalCondition condition, const LogicalSpan& span, double parameter1, double parameter2,
+		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept;
+
+	// The same for a line's test on a length, which converts the element's start and its end and takes the
+	// difference. Real-time safe.
+	bool matchesLength(LogicalCondition condition, const LogicalSpan& span, double parameter1, double parameter2,
 		LogicalTimeBase timeBase, const LogicalPositionContext& context) noexcept;
 
 	// A random number generator for the random operations: the same seed gives the same numbers everywhere.

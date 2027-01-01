@@ -550,12 +550,11 @@ namespace gnubase::engine
 					return false;
 				}
 			};
-			// The positions and lengths, in the line's time base, with the conditions that need the transport.
-			const auto timed = [&line, &context](double value)
-			{
-				return midi::matchesTime(
-					logicalCondition(line.condition), value, line.parameter1, line.parameter2, line.timeBase, context);
-			};
+			// The positions and lengths, in the line's time base, with the conditions that need the transport. An
+			// element between the grid's lines keeps its exact position, which rounding it to a tick of 480 to a
+			// quarter note would move by up to 25 samples at 120 BPM.
+			const midi::LogicalSpan span{element.position, element.length};
+			const midi::LogicalCondition condition = logicalCondition(line.condition);
 			switch (line.target)
 			{
 			case ProjectTarget::MediaType:
@@ -567,9 +566,11 @@ namespace gnubase::engine
 			case ProjectTarget::ColorName:
 				return compare(colorName(project, element.color));
 			case ProjectTarget::Position:
-				return element.timed && timed(std::round(element.position));
+				return element.timed &&
+					midi::matchesTime(condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			case ProjectTarget::Length:
-				return element.timed && timed(std::round(element.length));
+				return element.timed &&
+					midi::matchesLength(condition, span, line.parameter1, line.parameter2, line.timeBase, context);
 			case ProjectTarget::Property:
 				return (element.properties.count(line.text) != 0) == (line.condition == C::PropertyIsSet);
 			}
@@ -1162,14 +1163,16 @@ namespace gnubase::engine
 			"insideRange or outsideRange with parameter2, or the conditions that need the transport: "
 			"insideBarRange and outsideBarRange, parameter1 and parameter2 both included as offsets into the "
 			"element's bar, beforeCursor, beyondCursor, insideCycle, outsideCycle, insideTrackLoop (of the part's "
-			"track), exactlyMatchingCycle or insideSelectedMarker, the cycle marker in marker), length (the same "
+			"track), exactlyMatchingCycle (the element starts and ends where the cycle does) or insideSelectedMarker "
+			"(inside the cycle marker that marker names)), length (the same "
 			"without those that need the transport; tracks have neither) or property (isMuted, isSelected, isEmpty, "
 			"isHidden, hasTrackVersion (more than one "
 			"version), followsChordTrack, isDisabled or parentIsSelected; condition propertyIsSet or "
 			"propertyIsNotSet); open and close brackets 0 to 3, which must match and nest at most 3 deep; join and or "
 			"or to the next line, and binding more tightly than or. Positions and lengths of elements are in ticks "
 			"of 480 to a quarter note from the project's start; a line whose target is one of them has a timeBase, "
-			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in. "
+			"ticks (the default) or seconds, samples and frames, that its parameter1 and parameter2 are in, and a "
+			"length there is the element's end less its start, so a tempo change in between counts. "
 			"function delete, transform, select or deselect. "
 			"actions, each {target, operation, parameter1, parameter2} in order: position or length (add, subtract, "
 			"multiplyBy, divideBy, roundBy, setRandom, setRelativeRandom or setFixed), name (replace, append, prepend "

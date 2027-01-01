@@ -410,6 +410,69 @@ TEST_CASE("project rules read positions by the transport and in other time bases
 									  .get<ObjectId>();
 		CHECK(found(withMarker, {{"marker", position}}).empty());
 	}
+
+	SECTION("a tempo that puts the positions between samples")
+	{
+		// 137 BPM at 48 kHz: a quarter note is 21021.8978 samples, so the part at 480 lies at 21021.898, which the
+		// cursor, the locators and the marker that sit there round to 21022, as TempoMap::toSamples does; the part's
+		// end, at 960, is at 42043.796, which is 42044.
+		run(f.client, "project.set", {{"tempo", 137.0}});
+		run(f.client, "transport.locate", {{"position", 21022}});
+		CHECK(found(filter("position", "beforeCursor", 0)).empty());
+		CHECK(found(filter("position", "beyondCursor", 0)) == Ids{f.empty});
+		run(f.client, "transport.set", {{"left", 21022}, {"right", 42044}});
+		CHECK(found(filter("position", "insideCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "outsideCycle", 0)) == Ids{f.empty});
+		CHECK(found(filter("position", "exactlyMatchingCycle", 0)) == Ids{f.full});
+		CHECK(found(filter("position", "insideSelectedMarker", 0), {{"marker", f.marker}}) == Ids{f.full});
+	}
+
+	SECTION("an audio event between the grid's lines keeps its exact position")
+	{
+		// A track in linear time: its event at 24001 samples lies 6.695 ticks of 480 to a quarter note in, which
+		// rounding the position to a tick would move a sample back, to 24000.
+		const ObjectId linear = f.add({{"type", "audio"}, {"timeBase", "linear"}, {"name", "Linear"}});
+		const Json media = run(f.client, "media.add",
+			{{"path", "offGrid.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+							   .at("media");
+		const ObjectId clip =
+			run(f.client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<ObjectId>();
+		const ObjectId event =
+			run(f.client, "audioEvent.add", {{"track", linear}, {"clip", clip}, {"position", 24001}, {"length", 24000}})
+				.at("event")
+				.at("id")
+				.get<ObjectId>();
+		const auto events = [&f](const Json& line)
+		{
+			return f
+				.find({{"rules",
+					rules({filter("mediaType", "equal", "audio"), filter("containerType", "equal", "event"), line},
+						"select")}})
+				.at("events")
+				.get<Ids>();
+		};
+		CHECK(events(inBase("equal", 24001, 0, "samples")) == Ids{event});
+		CHECK(events(inBase("equal", 24000, 0, "samples")).empty());
+	}
+
+	SECTION("a length converts from where the element starts")
+	{
+		// The tempo stays 120 BPM for a bar and is 60 BPM from there on: the part at 1920, a bar in, starts at 2 s
+		// and its quarter note lasts a second there, while a quarter note of its own lasts half a second. Converting
+		// the length alone would count from the project's start.
+		run(f.client, "project.set", {{"tempoTrackActive", true}});
+		run(f.client, "tempo.add", {{"position", 4 * g_beatTicks}, {"bpm", 60.0}, {"ramp", false}});
+		const ObjectId later = f.part(4, "Later");
+		Json seconds = filter("length", "equal", 1.0);
+		seconds["timeBase"] = "seconds";
+		CHECK(found(seconds) == Ids{later});
+		Json half = filter("length", "equal", 0.5);
+		half["timeBase"] = "seconds";
+		CHECK(found(half) == Ids{f.full, f.empty});
+		Json samples = filter("length", "equal", 48000);
+		samples["timeBase"] = "samples";
+		CHECK(found(samples) == Ids{later});
+	}
 }
 
 TEST_CASE("project.applyRules transforms and deletes in one undo step", "[integration]")

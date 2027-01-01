@@ -22,9 +22,9 @@ holds named rules, as the MIDI rules have one ([midi-rules.md](midi-rules.md)).
     and and/or work as in the MIDI rules, through the same reader (`midi::evaluateLines`).
   - **Position conditions and time bases** are the MIDI rules' (#3375, reference manual p. 1436): a position tests
     inside or outside a bar range (parameters 1 and 2 as offsets into the element's own bar), before or beyond the
-    cursor, inside or outside the locators, inside the track loop of the part's track, exactly where the cycle starts,
-    or inside the cycle marker the command names (`marker`, the project window's selected one); a length tests the
-    numeric conditions. A position or a length line names its time base (`timeBase`: `ticks`, `seconds`, `samples` or
+    cursor, inside or outside the locators, inside the track loop of the part's track, exactly where the cycle starts and
+    ends, or inside the cycle marker the command names (`marker`, the project window's selected one); a length tests the
+    numeric conditions, converting from where the element starts, so a tempo change in between counts. A position or a length line names its time base (`timeBase`: `ticks`, `seconds`, `samples` or
     `frames`), which `midi::matchesTime` reads with the project's tempo, signatures, sample rate and frame rate.
   - **Functions:** delete, transform, select and deselect. Select and deselect change nothing: the UI selects what was
     found, or deselects everything.

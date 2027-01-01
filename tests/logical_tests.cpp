@@ -241,8 +241,76 @@ TEST_CASE("positions and lengths in a time base, and the conditions that need th
 		CHECK(!finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(960)));
 		CHECK(finds(rules({filter("position", "outsideCycle", 0)}, "transform"), at(0)));
 		CHECK(!finds(rules({filter("position", "outsideCycle", 0)}, "transform"), at(480)));
-		CHECK(finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(480)));
-		CHECK(!finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(481)));
+		// Exactly Matching Cycle wants the whole element in the cycle (reference manual pp. 1415, 1437): the note
+		// from 480 to 600 lies in it, but the cycle runs to 960.
+		CHECK(!finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(480)));
+		CHECK(finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(480, 480)));
+		CHECK(!finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), at(481, 479)));
+	}
+
+	SECTION("a tempo whose positions fall between samples")
+	{
+		// 137 BPM at 48 kHz: a quarter note is 21021.8978 samples long, so the note at 480 lies at 21021.898, which a
+		// cursor, both locators and a marker that sit there round to 21022, as TempoMap::toSamples does; its end,
+		// 960, is at 42043.796, and 42044.
+		const gnubase::time::TempoMap other{137.0};
+		context.tempo = &other;
+		context.cursor = 21022.0;
+		context.cycleStart = 21022.0;
+		context.cycleEnd = 42044.0;
+		context.selectedMarker = true;
+		context.markerStart = 21022.0;
+		context.markerEnd = 42044.0;
+		context.trackLoop = true;
+		context.trackLoopStart = 21022.0;
+		context.trackLoopEnd = 42044.0;
+		const LogicalEvent beat = at(480, 480);
+		CHECK(!finds(rules({filter("position", "beforeCursor", 0)}, "transform"), beat));
+		CHECK(finds(rules({filter("position", "beforeCursor", 0)}, "transform"), at(0)));
+		CHECK(finds(rules({filter("position", "beyondCursor", 0)}, "transform"), at(960)));
+		CHECK(finds(rules({filter("position", "insideCycle", 0)}, "transform"), beat));
+		CHECK(!finds(rules({filter("position", "insideCycle", 0)}, "transform"), at(960)));
+		CHECK(finds(rules({filter("position", "outsideCycle", 0)}, "transform"), at(960)));
+		CHECK(finds(rules({filter("position", "insideSelectedMarker", 0)}, "transform"), beat));
+		CHECK(finds(rules({filter("position", "insideTrackLoop", 0)}, "transform"), beat));
+		CHECK(finds(rules({filter("position", "exactlyMatchingCycle", 0)}, "transform"), beat));
+		context.tempo = &tempo;
+	}
+
+	SECTION("a length converts from where the element starts")
+	{
+		// 120 BPM up to a bar in, then 60: the note at 1920 starts at 2 s, and a quarter note lasts a second there,
+		// while a quarter note of its own lasts half a second. Converting the length alone would count from the
+		// project's start.
+		const gnubase::time::TempoMap slowing{
+			{{0, 120.0, false}, {4 * static_cast<int64_t>(gnubase::time::g_ticksPerQuarter), 60.0, false}}};
+		context.tempo = &slowing;
+		Json seconds = filter("length", "equal", 1.0);
+		seconds["timeBase"] = "seconds";
+		CHECK(finds(rules({seconds}, "transform"), at(1920, 480)));
+		CHECK(!finds(rules({seconds}, "transform"), at(0, 480)));
+		Json samples = filter("length", "equal", 48000.0);
+		samples["timeBase"] = "samples";
+		CHECK(finds(rules({samples}, "transform"), at(1920, 480)));
+		Json frames = filter("length", "equal", 25.0);
+		frames["timeBase"] = "frames";
+		CHECK(finds(rules({frames}, "transform"), at(1920, 480)));
+		context.tempo = &tempo;
+	}
+
+	SECTION("equal reads samples as whole numbers and seconds and frames with a tolerance")
+	{
+		// A quarter note and a quarter of a tick, as an audio event between the grid's lines: 24012.5 samples and
+		// 0.50026 seconds, which the editor and TempoMap::toSamples round.
+		const LogicalEvent between = at(480.25);
+		CHECK(finds(rules({inBase("equal", 24013, 0.0, "samples")}, "transform"), between));
+		CHECK(finds(rules({inBase("unequal", 24012, 0.0, "samples")}, "transform"), between));
+		CHECK(finds(rules({inBase("equal", 0.5, 0.0, "seconds")}, "transform"), between));
+		CHECK(finds(rules({inBase("equal", 12.5, 0.0, "frames")}, "transform"), between));
+		CHECK(!finds(rules({inBase("equal", 0.51, 0.0, "seconds")}, "transform"), between));
+		// Ticks stay whole numbers, and a position that is one there is no other.
+		CHECK(finds(rules({filter("position", "equal", 480)}, "transform"), between));
+		CHECK(!finds(rules({filter("position", "unequal", 480)}, "transform"), between));
 	}
 
 	SECTION("the track loop and the selected cycle marker")
@@ -720,7 +788,9 @@ TEST_CASE("midi.applyRules reads positions by the transport and in other time ba
 
 	SECTION("the cycle")
 	{
-		f.add({{0, 120, 60, 100}, {480, 120, 64, 50}, {960, 120, 67, 10}});
+		// The note at 480 lasts a quarter note, so it ends where the locators end, at 960: it matches the cycle
+		// exactly, while one that is shorter doesn't.
+		f.add({{0, 120, 60, 100}, {480, 480, 64, 50}, {960, 120, 67, 10}});
 		run(f.client, "transport.set", {{"left", 24000}, {"right", 48000}});
 		CHECK(deletes(filter("position", "insideCycle", 0)) == 1);
 		CHECK(f.notes() == std::vector<std::string>{"60/100@0", "67/10@960"});
