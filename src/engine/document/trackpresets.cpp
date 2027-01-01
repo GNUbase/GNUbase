@@ -496,8 +496,7 @@ namespace gnubase::engine
 					{
 						AutomationPoint renumbered = point;
 						renumbered.id = m_to.newId();
-						if (lane.target.type == AutomationTargetType::Volume ||
-							lane.target.type == AutomationTargetType::SendLevel)
+						if (isLevelAutomation(lane.target.type))
 							renumbered.value = std::min(renumbered.value, m_to.maxVolume);
 						points[renumbered.id] = renumbered;
 					}

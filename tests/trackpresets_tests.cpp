@@ -1871,6 +1871,13 @@ TEST_CASE("track archives and presets keep the fader top, and volumes come down 
 							  .at("id")
 							  .get<ObjectId>();
 	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 10.0}}}}});
+	// A cue send's level is a level too.
+	const ObjectId cueLane = run(client, "automationLane.add",
+		{{"track", loud.track}, {"target", {{"type", "cueSendLevel"}, {"number", 1}}}})
+								 .at("lane")
+								 .at("id")
+								 .get<ObjectId>();
+	run(client, "automationPoint.add", {{"lane", cueLane}, {"points", {{{"position", 0}, {"value", 10.0}}}}});
 	run(client, "track.export", {{"tracks", {loud.track, fx.track}}, {"path", archive.u8string()}});
 	run(client, "track.savePreset", {{"tracks", {loud.track}}, {"name", "Loud"}});
 
@@ -1886,8 +1893,9 @@ TEST_CASE("track archives and presets keep the fader top, and volumes come down 
 		CHECK(channel.at("volume") == expected);
 		CHECK(channel.at("pre").at("gain") == 4.0); // read from GNUbase's own data, not project.xml
 		CHECK(channel.at("sends")[0].at("level") == expected);
-		REQUIRE(project.at("automation").size() == 1);
-		CHECK(project.at("automation")[0].at("points")[0].at("value") == expected);
+		REQUIRE(project.at("automation").size() == 2);
+		for (const Json& each : project.at("automation"))
+			CHECK(each.at("points")[0].at("value") == expected);
 		run(client, "history.undo");
 
 		run(client, "track.addFromPreset", {{"name", "Loud"}});
