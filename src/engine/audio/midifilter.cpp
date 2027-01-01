@@ -33,9 +33,10 @@ namespace gnubase::engine
 
 	bool MidiFilter::passes(const graph::ProcessEvent& event) const noexcept
 	{
-		// Note expression is no MIDI message type: only its channel filters it.
+		// Note expression is no MIDI message type: only its channel filters it. SysEx has no channel.
 		const auto type = static_cast<size_t>(event.type);
-		return (type >= types.size() || !types[type]) && !channels[event.channel % 16U] &&
+		return (type >= types.size() || !types[type]) &&
+			(event.type == EventType::SysEx || !channels[event.channel % 16U]) &&
 			(event.type != EventType::Controller || !controllers[event.key % 128U]);
 	}
 }

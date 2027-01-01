@@ -17,6 +17,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1007,6 +1008,76 @@ TEST_CASE("the key, drum and list editor's Record in Editor button sets the view
 	f.click(of(f.root + button));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("recordInEditor") == false && !f.has(button, "checked"); }));
 	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("the key, drum and list editor's toolbar inserts a retrospective recording into the edited part", "[ui]")
+{
+	// Insert MIDI Retrospective Recording in Editor (reference manual pp. 355, 1191, 1245, #3373).
+	const Place place =
+		GENERATE(Place{"window", "key"}, Place{"window", "drum"}, Place{"window", "list"}, Place{"lower", "key"});
+	Fixture f(place);
+	f.app.call("audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json project = f.app.call("project.get");
+	Json channel;
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == f.track)
+			channel = track.at("channel");
+	const auto now = f.app.call("audio.get").at("position").get<int64_t>();
+	f.app.call("midi.inject",
+		{{"channel", channel},
+			{"messages",
+				{{{"position", now + 100}, {"bytes", {0x90, 65, 100}}},
+					{{"position", now + 1000}, {"bytes", {0x80, 65, 0}}}}}});
+	f.app.call("audio.render", {{"frames", 2000}});
+	const std::string button = f.list ? "#list-retrospective" : ".key-retrospective";
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(button).empty(); }));
+	f.click(of(f.root + button));
+	// At the project cursor, which is at the part's start.
+	CHECK(f.becomes({{0, 60}, {0, 65}, {g_quarter, 64}, {2 * g_quarter, 62}}));
+	CHECK(f.app.call("project.get").at("midiParts").size() == 2);
+}
+
+TEST_CASE("with Follow Focus the MIDI editors' solo and recording pause while the project window has the focus", "[ui]")
+{
+	// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595, #3373).
+	const Place place = GENERATE(Place{"lower", "key"}, Place{"lower", "list"}, Place{"inPlace", "key"});
+	Fixture f(place);
+	// What the UI told the engine last, or nothing.
+	const auto suspended = [&]
+	{
+		Json last;
+		const Json log = f.app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "editor.suspend")
+				last = entry.at("parameters").at("suspended");
+		return last;
+	};
+	// The track list takes the focus, as a press in it gives it.
+	const auto project = [&]
+	{
+		Rml::Context& context = f.shownWindow().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (Rml::Element* list = context.GetDocument(i)->QuerySelector(".track-list listview"); list != nullptr)
+				REQUIRE(list->Focus());
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	project();
+	CHECK(suspended().is_null()); // off, as by default
+	f.app.call("settings.set", {{"key", "editing.soloRecordFollowFocus"}, {"value", true}});
+	REQUIRE(f.app.waitUntil([&] { return suspended() == true; }));
+	f.focus();
+	REQUIRE(f.app.waitUntil([&] { return suspended() == false; }));
+	// A menu that has the focus changes nothing: its Record records into the editor's part.
+	f.click(of("#menu-bar button[menu=edit-menu]"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#edit-menu"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(suspended() == false);
+	f.key("Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.visible("#edit-menu"); }));
+	project();
+	REQUIRE(f.app.waitUntil([&] { return suspended() == true; }));
+	f.app.call("settings.set", {{"key", "editing.soloRecordFollowFocus"}, {"value", false}});
+	REQUIRE(f.app.waitUntil([&] { return suspended() == false; }));
 }
 
 TEST_CASE("Shift+Delete in a MIDI editor leaves the project's selected tracks and the notes alone, unless the user "

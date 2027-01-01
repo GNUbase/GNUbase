@@ -123,7 +123,8 @@ namespace gnubase::ui
 		// track.removeSelected (asks first for tracks that aren't empty, see warnsBeforeRemoving),
 		// track.muteSelected, track.soloSelected, track.recordEnableSelected, track.monitorSelected and
 		// track.writeSelected (the selected tracks' switches, toggleSelected),
-		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
+		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.setRecordFolderSelected (asks for
+		// the folder that the selected audio tracks record into), track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
 		// same, asking for its options first in the document's freeze-options.rml or unfreeze-options.rml),
@@ -172,11 +173,11 @@ namespace gnubase::ui
 		{
 			m_onClickPatternOption = std::move(listener);
 		}
-		// How the render dialog's File Path chooses a folder: in a file dialog, then calls back with it.
-		void onChooseFolder(std::function<void(std::function<void(const std::string&)>)> chooser)
-		{
-			m_chooseFolder = std::move(chooser);
-		}
+		// How the render dialog's File Path and Set Record Folder choose a folder: in a file dialog with the title,
+		// then calls back with it.
+		using ChooseFolder =
+			std::function<void(const std::string& title, std::function<void(const std::string& folder)> chosen)>;
+		void onChooseFolder(ChooseFolder chooser) { m_chooseFolder = std::move(chooser); }
 		// Freeze Channel in the inspector and the mixer (reference manual pp. 220, 991-993), for one track: opens
 		// the document's freeze-options.rml for an audio or instrument track that isn't frozen, else
 		// unfreeze-options.rml for a frozen one. The dialog loads into the window of from, or the track list's own
@@ -497,7 +498,7 @@ namespace gnubase::ui
 		std::function<void()> m_onArrangerEditor;
 		std::function<void(uint64_t)> m_onEditInstrument;
 		std::function<void(const std::string&)> m_onClickPatternOption;
-		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
+		ChooseFolder m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_playback; // while playing, Current Tempo follows the cursor (#831)
 		bool m_playing = false;                 // the transport status followTransport last heard

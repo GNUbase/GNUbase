@@ -382,7 +382,7 @@ namespace gnubase::engine
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
 				{
-					setup.tracks.push_back({id, track.name, {}});
+					setup.tracks.push_back({id, track.name, {}, m_project->recordFolder(track)});
 				}
 				else if (notes)
 				{
@@ -430,9 +430,11 @@ namespace gnubase::engine
 		registerCommand(
 			{"recording.remainingTime", 1,
 				"The remaining record time (reference manual p. 356): how many seconds the record-enabled "
-				"audio tracks can record before the disk with the record folder is full, at the project's "
+				"audio tracks can record before the first disk with one of their record folders is full, at the "
+				"project's "
 				"sample rate and record bit depth; null while no track would record. With the space "
-				"available there in bytes, the channels that would record and the record folder: the "
+				"available there in bytes, the channels that would record on any disk and the record folder on that "
+				"one: a track's own (track.set recordFolder) if its disk can be read, or the "
 				"project's media folder Audio, or for a project without a project folder one of the user's. The disk "
 				"is measured off the command thread: each question starts a measurement unless one runs and "
 				"answers with the folder's last one at once; only while the folder has none yet does it "
@@ -443,21 +445,40 @@ namespace gnubase::engine
 								"folder": {"type": "string"}},
 								"required": ["seconds", "availableBytes", "channels", "folder"]})"),
 				true},
-			[this, recordSetup, disk = std::make_shared<DiskSpace>()](CommandContext&)
+			[this, recordSetup, disks = std::make_shared<std::map<std::filesystem::path, DiskSpace>>()](CommandContext&)
 			{
 				const RecordSetup setup = recordSetup();
 				const Project& project = m_project->project();
 				int channels = 0;
+				std::map<std::filesystem::path, int> folders; // the channels recorded into each
 				for (const RecordTrack& track : setup.tracks)
-					channels += channelCount(project.channels.at(project.trackById.at(track.track).channel).format);
+				{
+					const int count =
+						channelCount(project.channels.at(project.trackById.at(track.track).channel).format);
+					channels += count;
+					folders[track.folder.empty() ? setup.folder : track.folder] += count;
+				}
+				for (auto disk = disks->begin(); disk != disks->end();)
+					disk = disk->first == setup.folder || folders.count(disk->first) != 0 ? std::next(disk)
+																						  : disks->erase(disk);
 				// A slow or unreachable folder, such as one on a network drive, doesn't hold up the commands (#645).
-				const std::optional<uintmax_t> available = disk->measure(setup.folder, std::chrono::milliseconds(250));
+				const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+				const std::optional<DiskUse> first = firstFull(folders, setup.folder,
+					[&](const std::filesystem::path& folder)
+					{
+						const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+							until - std::chrono::steady_clock::now());
+						return (*disks)[folder].measure(folder, std::max(left, std::chrono::milliseconds(0)));
+					});
+				if (!first)
+					return Json{{"seconds", nullptr}, {"availableBytes", nullptr}, {"channels", channels},
+						{"folder", setup.folder.u8string()}};
 				Json seconds = nullptr;
-				if (channels > 0 && available)
-					seconds = static_cast<double>(*available) /
-						(setup.format.sampleRate * (bitsOf(setup.format.sampleFormat) / 8.0) * channels);
-				return Json{{"seconds", seconds}, {"availableBytes", available ? Json(*available) : Json()},
-					{"channels", channels}, {"folder", setup.folder.u8string()}};
+				if (channels > 0)
+					seconds = static_cast<double>(first->disk.available) /
+						(setup.format.sampleRate * (bitsOf(setup.format.sampleFormat) / 8.0) * first->channels);
+				return Json{{"seconds", seconds}, {"availableBytes", first->disk.available}, {"channels", channels},
+					{"folder", first->folder.u8string()}};
 			});
 		registerCommand(
 			{"recording.get", 1,
@@ -468,7 +489,8 @@ namespace gnubase::engine
 				"continues when a take goes on in the next file). Each MIDI and instrument track that records a part "
 				"lists its takes (position and length in project samples) and what they hold so far, as recording.add "
 				"takes "
-				"it: notes, those still held with held true and the length they have now, and controllers; recording "
+				"it: notes, those still held with held true and the length they have now, and controllers, but a sysEx "
+				"without its data, here and in recording.changed: recording.added's part has it; recording "
 				"is whether its last take goes on. The engine announces recording.changed as the takes grow, as MIDI "
 				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
 				"they go on to where the transport plays. recording.added or recording.failed ends them, or "

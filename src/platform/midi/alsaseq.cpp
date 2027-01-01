@@ -2,6 +2,7 @@
 #include "platform/midi/alsaseq.h"
 
 #include "platform/midi/queueclock.h"
+#include "platform/midi/sysex.h"
 
 #include <alsa/asoundlib.h>
 #include <poll.h>
@@ -27,9 +28,6 @@ namespace gnubase::midi
 		constexpr unsigned g_writable = SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE;
 		constexpr int g_wholeClient = -1; // for a port, when its client went
 		constexpr unsigned g_portType = SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION;
-		// How many bytes the input's decoder takes: a SysEx comes in one event when it fits, and a message carries at
-		// most audio::MidiMessage::g_maxBytes, so anything longer is dropped anyway.
-		constexpr size_t g_sysexDecode = 1024;
 
 		std::runtime_error failure(const std::string& what, int error)
 		{
@@ -222,6 +220,7 @@ namespace gnubase::midi
 				}
 				const std::scoped_lock receiving(m_receiversMutex);
 				m_receivers.erase(port);
+				m_sysex.erase(port);
 			}
 
 			void closeOutput(int port)
@@ -306,7 +305,7 @@ namespace gnubase::midi
 					snd_seq_drain_output(seq);
 					if (const int error = readQueueClock(seq); error < 0)
 						throw failure("cannot read the queue's clock", error);
-					if (snd_midi_event_new(g_sysexDecode, &m_decoder) < 0 || snd_midi_event_new(16, &m_encoder) < 0)
+					if (snd_midi_event_new(16, &m_decoder) < 0 || snd_midi_event_new(16, &m_encoder) < 0)
 						throw std::bad_alloc();
 					snd_midi_event_no_status(m_decoder, 1);
 				}
@@ -397,29 +396,24 @@ namespace gnubase::midi
 			}
 
 			// An event may stand for several messages, all with a status byte: a 14-bit controller for two control
-			// changes, an RPN or NRPN change for four, a SysEx for the whole of it.
+			// changes, an RPN or NRPN change for four. A SysEx comes in one event or, a long one, in several.
 			void receive(const snd_seq_event_t& event, HostTime time)
 			{
-				std::array<unsigned char, g_sysexDecode> bytes{};
-				const long decoded = snd_midi_event_decode(m_decoder, bytes.data(), bytes.size(), &event);
-				if (decoded < 1)
-					return; // what isn't MIDI
-				const auto size = static_cast<size_t>(decoded);
 				const std::scoped_lock lock(m_receiversMutex);
 				const auto receiver = m_receivers.find(event.dest.port);
 				if (receiver == m_receivers.end())
 					return;
-				if (bytes[0] == 0xF0) // a SysEx comes in one event, F0 to F7, when it fits
+				if (event.type == SND_SEQ_EVENT_SYSEX)
 				{
-					if (size >= 2 && size <= audio::MidiMessage::g_maxBytes && bytes[size - 1] == 0xF7)
-					{
-						audio::MidiMessage message;
-						message.size = static_cast<uint8_t>(size);
-						std::copy_n(bytes.begin(), size, message.bytes.begin());
-						receiver->second(message, time);
-					}
-					return; // one that doesn't fit a message is dropped
+					m_sysex[event.dest.port].take(static_cast<const uint8_t*>(event.data.ext.ptr), event.data.ext.len,
+						[&receiver, time](const audio::MidiMessage& message) { receiver->second(message, time); });
+					return;
 				}
+				std::array<unsigned char, 16> bytes{};
+				const long decoded = snd_midi_event_decode(m_decoder, bytes.data(), bytes.size(), &event);
+				if (decoded < 1)
+					return; // what isn't MIDI
+				const auto size = static_cast<size_t>(decoded);
 				for (size_t at = 0; at < size;)
 				{
 					const int length = messageSize(bytes[at]);
@@ -443,6 +437,7 @@ namespace gnubase::midi
 			std::map<std::pair<int, int>, int> m_exits; // how often a client's port went; guarded by m_mutex
 			std::mutex m_receiversMutex;                // guards m_receivers; receivers are called with it held
 			std::map<int, Receiver> m_receivers;        // by the client's port
+			std::map<int, SysexStream> m_sysex;         // likewise, guarded too
 			std::atomic<bool> m_stopping{false};
 			std::thread m_reader;
 		};

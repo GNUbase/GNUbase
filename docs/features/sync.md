@@ -218,14 +218,15 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 
 ## SysEx input and output
 
-`audio::MidiMessage` carries a whole SysEx (`0xF0 ... 0xF7`, up to 32 bytes) as well as a channel or system message. The
+`audio::MidiMessage` carries a whole SysEx (`0xF0 ... 0xF7`, up to 32 bytes) as well as a channel or system message. An
+input hands on a longer one in pieces, a message each, numbered with `piece` ([midi-recording.md](midi-recording.md)). The
 MIDI output ports send one as the backends have it: WinMM with `midiOutLongMsg`, CoreMIDI and Windows MIDI
 Services as UMP data packets of type 3 (`midi::sysex7Packets`) in the event list they send anyway, ALSA and JACK with
 their SysEx paths, the dummy loopback as it is. On outputs, only the engine's own makes such messages — MTC's full
 frame and MMC above. The inputs carry SysEx in as well, so that machine control and MTC's full frames can come in: WinMM
-assembles the `MIM_LONGDATA` headers it is posted and JACK the events of a cycle (`midi::SysexStream`), the UMP backends
-(Windows MIDI Services, CoreMIDI) assemble the data packets of type 3 (`midi::SysexInput`), ALSA takes a SysEx event
-whole when it fits, and the dummy loopback passes it as it is. What the engine then does with a SysEx is above: MTC's
+reads the `MIM_LONGDATA` headers it is posted, JACK the events of a cycle and ALSA its SysEx events as one stream of bytes
+(`midi::SysexStream`), the UMP backends (Windows MIDI Services, CoreMIDI) the data packets of type 3
+(`midi::SysexInput`), and the dummy loopback passes what it gets as it is. What the engine then does with a SysEx is above: MTC's
 full frame on the timecode input positions the follower, and MMC on the machine control input is followed.
 
 ## Not yet
@@ -277,10 +278,10 @@ with the output gone that keeps the running recording; and a record with the sou
 play is. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the UMP type-3 packets a SysEx becomes, carrying only the
 bytes between the `F0` and the `F7`, and `midi::SysexInput`, which assembles the type-3 data packets an input receives
 back into whole messages, complete or in start-continue-end chunks. `tests/sysex_tests.cpp` checks `midi::SysexStream`,
-the raw-byte assembly WinMM's and JACK's inputs use: whole in one chunk, split over chunks with only the `F7` ending a
-message, one that doesn't fit a message dropped with the rest of it up to its `F7`, a chunk that begins in the middle of
-one dropped the same way, an `F0` always starting a new message after an unfinished one — short or too long — and an
-abort when another status byte ends it.
+the stream of bytes WinMM's, JACK's and ALSA's inputs use: whole in one chunk, split over chunks with only the `F7`
+ending a message, a longer one in pieces, which `midi::SysexAssembler` puts together per port, a chunk that begins in
+the middle of one dropped up to its `F7`, an `F0` always starting a new message after an unfinished one, and an abort
+when another status byte ends it.
 
 `tests/ltc_tests.cpp` makes LTC as audio: `LtcReader` at every frame rate and at 44.1 to 192 kHz, with the sample each
 frame ends at, from a tape that is noisy, rounded, quiet, upside down and off speed, nothing from noise and silence, and
