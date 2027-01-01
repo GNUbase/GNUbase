@@ -2030,6 +2030,9 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 							  .get<uint64_t>();
 	const Json added = app.call("track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}});
 	const uint64_t group = added.at("channel").at("id").get<uint64_t>();
+	// The channel whose post-fader audio the decoder can add unturned: the head-locked signal (pp. 861, 865).
+	const uint64_t music =
+		app.call("track.add", {{"type", "audio"}, {"name", "Music"}}).at("channel").at("id").get<uint64_t>();
 	app.call("channel.set", {{"channel", group}, {"output", room}});
 	const Window window = openMixer(app, 1);
 	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(group)).size() == 1; }));
@@ -2041,9 +2044,22 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	const std::string section = s + " [section=decoder]";
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
 	app.ui().key(window, "Escape");
-	CHECK(elements(app, window, section + " knob").size() == 9);
+	CHECK(elements(app, window, section + " knob").size() == 10);
 	CHECK(elements(app, window, section + " button.toggle").size() == 7);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
+	const auto select = [&](const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)); };
+	const std::string sources = s + " [param=\"decoderSideChain\"]";
+	REQUIRE(app.waitUntil([&] { return select(sources) != nullptr && select(sources)->GetNumOptions() == 2; }));
+	const std::string locked = std::to_string(music);
+	select(sources)->SetValue(locked);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("decoderSideChain") == music; }));
+	// The Head-Lock gain is the decoder's, and follows the engine.
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control("decoderHeadLock")).at("attributes").at("value") == "100"; }));
+	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderHeadLock", 40.0}}}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control("decoderHeadLock")).at("attributes").at("value") == "40"; }));
 	CHECK(element(app, window, control("decoderFollowHead")).at("text") == "Follow");
 	CHECK(element(app, window, control("decoderHeadTracking")).at("text") == "Head");
 	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderOutput", -6.0}}}});

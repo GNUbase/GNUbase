@@ -415,6 +415,9 @@ namespace gnubase::engine
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;
 		bool panBypass = false;
+		// The channel whose post-fader audio goes into the decoder's side-chain input, the head-locked signal (pp.
+		// 861, 865): an index into RenderSnapshot::channels, or -1 for none.
+		int decoderSideChain = -1;
 		std::optional<int> midiVolume; // MIDI channels: CC 7 and CC 10 to send, 0 to 127
 		std::optional<int> midiPan;
 		std::optional<int> program; // MIDI channels: the program change to send, with bank select if bank is set

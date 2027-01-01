@@ -42,6 +42,9 @@
 
 namespace gnubase::engine
 {
+	static_assert(g_decoderSideChainInput == g_maxSideChainInputs + g_maxModulators,
+		"the decoder's side-chain input comes after the hosted instrument's and the modulators'");
+
 	namespace
 	{
 		// An expression's bit in RenderNote::startsWith: tuning, pressure and brightness have MPE initial values.
@@ -2308,6 +2311,14 @@ namespace gnubase::engine
 				render.panner = pannerFor(render.format, formatOf(width));
 				render.panned = pannerOutput(render.panner, formatOf(width));
 			}
+			// The head-locked signal (pp. 861, 865): what the channel whose post-fader audio the decoder adds to its
+			// output plays is heard with the channel, so solo keeps the two heard together.
+			if (channel.decoderSideChain != 0 && channel.decoderSideChain != channel.id)
+				if (const auto source = channelIndex.find(channel.decoderSideChain); source != channelIndex.end())
+				{
+					render.decoderSideChain = source->second;
+					feeds[self].push_back(static_cast<size_t>(source->second));
+				}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)

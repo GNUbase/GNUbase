@@ -140,7 +140,8 @@ namespace
 			const Json input = run(client, "bus.add",
 				{{"direction", "input"}, {"name", "In"}, {"format", trackFormat},
 					{"ports", trackFormat == "mono" ? Json{"Input 1"} : Json{"Input 1", "Input 2"}}});
-			set({{"input", input.at("bus").at("id")}, {"output", bus}, {"monitor", true}});
+			in = input.at("bus").at("id").get<ObjectId>();
+			set({{"input", in}, {"output", bus}, {"monitor", true}});
 		}
 
 		Json set(Json parameters)
@@ -176,6 +177,7 @@ namespace
 		ObjectId trackId = 0;
 		ObjectId channel = 0;
 		ObjectId bus = 0;
+		ObjectId in = 0; // the input bus whose signal the room's track plays
 	};
 
 	// Frames of 20 periods of the sine, near enough at 48 kHz.
@@ -2072,6 +2074,201 @@ TEST_CASE("a 48 kHz 3OA project after a 192 kHz 1OA one keeps the binaural delay
 		INFO("output " << output << " peak " << peak);
 		CHECK(peak > 0.01);
 	}
+}
+
+// A mono audio track that monitors the room's signal and plays nowhere of its own, so that it only reaches the
+// decoder's side-chain input: the head-locked signal (reference manual pp. 861, 865).
+ObjectId headLockedTrack(Room& room)
+{
+	const Json added = run(room.client, "track.add", {{"type", "audio"}, {"format", "mono"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(room.client, "channel.set", {{"channel", channel}, {"input", room.in}, {"monitor", true}, {"output", 0}});
+	return channel;
+}
+
+// The bus's levels with the room's track muted and the head-locked signal alone, or the other way round.
+std::vector<double> onlyHeadLocked(Room& room, ObjectId locked, bool headLocked)
+{
+	run(room.client, "channel.set", {{"channel", room.channel}, {"mute", headLocked}});
+	run(room.client, "channel.set", {{"channel", locked}, {"mute", !headLocked}});
+	run(room.client, "transport.locate", {{"position", 0}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 3000}});
+	run(room.client, "transport.stop");
+	return room.levels(6, 500, g_frames);
+}
+
+TEST_CASE("a head-locked signal through the decoder's side-chain stays unturned", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+
+	// The head-locked signal alone: a mono source in the middle, on C, wherever the head turns.
+	const std::vector<double> still = onlyHeadLocked(room, locked, true);
+	REQUIRE(still[2] > 0.6);
+	for (const size_t c : {0, 1, 3, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(still[c] < 0.02);
+	}
+	setDecoder(room, group, {{"decoderYaw", 90.0}});
+	const std::vector<double> stillTurned = onlyHeadLocked(room, locked, true);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO("channel " << c);
+		CHECK(stillTurned[c] == Approx(still[c]).margin(2e-3));
+	}
+
+	// The decoded sound alone turns with the yaw, as without a side-chain.
+	setDecoder(room, group, {{"decoderYaw", 0.0}});
+	const std::vector<double> decoded = onlyHeadLocked(room, locked, false);
+	REQUIRE(decoded[2] > 0.5);
+	setDecoder(room, group, {{"decoderYaw", 90.0}});
+	const std::vector<double> turned = onlyHeadLocked(room, locked, false);
+	CHECK(turned[2] < 0.1 * decoded[2]);
+
+	// With both, the turned output keeps the head-locked signal where it was.
+	run(room.client, "channel.set", {{"channel", room.channel}, {"mute", false}});
+	run(room.client, "channel.set", {{"channel", locked}, {"mute", false}});
+	run(room.client, "transport.locate", {{"position", 0}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 3000}});
+	run(room.client, "transport.stop");
+	const std::vector<double> both = room.levels(6, 500, g_frames);
+	CHECK(both[2] > 0.6);
+	CHECK(both[2] > turned[2]);
+}
+
+TEST_CASE("the Head-Lock gain scales the decoder's head-locked signal", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	const std::vector<double> full = onlyHeadLocked(room, locked, true);
+	REQUIRE(full[2] > 0.6);
+	setDecoder(room, group, {{"decoderHeadLock", 50.0}});
+	const std::vector<double> half = onlyHeadLocked(room, locked, true);
+	CHECK(half[2] == Approx(0.5 * full[2]).margin(2e-3));
+	setDecoder(room, group, {{"decoderHeadLock", 0.0}});
+	const std::vector<double> silent = onlyHeadLocked(room, locked, true);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO("channel " << c);
+		CHECK(silent[c] < 0.01);
+	}
+	// Without a source, no gain adds anything.
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", 0}});
+	setDecoder(room, group, {{"decoderHeadLock", 100.0}});
+	const std::vector<double> none = onlyHeadLocked(room, locked, true);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO("channel " << c);
+		CHECK(none[c] < 0.01);
+	}
+}
+
+TEST_CASE("a decoder side-chain source is a channel that doesn't make a loop", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+
+	// A channel that decodes takes a source; a stereo one doesn't decode.
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", locked}, {"decoderSideChain", group}}),
+		ContainsSubstring("Ambisonics channel"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", 999999}}),
+		ContainsSubstring("no channel"));
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", group}}),
+		ContainsSubstring("no channel"));
+
+	// A source whose audio comes from the channel that decodes would make a loop.
+	const Json inner = run(room.client, "track.add", {{"type", "group"}, {"format", "1OA"}}).at("channel");
+	const ObjectId second = inner.at("id").get<ObjectId>();
+	run(room.client, "channel.set", {{"channel", second}, {"output", room.bus}});
+	const ObjectId first =
+		run(room.client, "track.add", {{"type", "group"}, {"format", "1OA"}}).at("channel").at("id").get<ObjectId>();
+	run(room.client, "channel.set", {{"channel", first}, {"output", second}});
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", first}, {"decoderSideChain", second}}),
+		ContainsSubstring("loop"));
+	// The other way round is no loop: the source plays nowhere the channel goes.
+	run(room.client, "channel.set", {{"channel", second}, {"decoderSideChain", first}});
+	CHECK(run(room.client, "channel.set", {{"channel", second}, {"decoderSideChain", 0}})
+			  .at("channel")
+			  .at("decoderSideChain") == 0);
+}
+
+TEST_CASE("the decoder's side-chain source and Head-Lock are undone and saved", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	run(room.client, "channel.set",
+		{{"channel", group}, {"decoderSideChain", locked}, {"surround", {{"decoderHeadLock", 60.0}}}});
+	const auto groupJson = [&]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == group)
+				return channel;
+		return Json();
+	};
+	const Json changed = groupJson();
+	CHECK(changed.at("decoderSideChain") == locked);
+	CHECK(changed.at("surround").at("decoderHeadLock") == 60.0);
+	run(room.client, "history.undo");
+	const Json undone = groupJson();
+	CHECK(undone.at("decoderSideChain") == 0);
+	CHECK(undone.at("surround").at("decoderHeadLock") == 100.0);
+	run(room.client, "history.redo");
+	CHECK(groupJson() == changed);
+
+	// A saved project keeps them, also where the source plays nowhere of its own.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "headlocked.dawproject").u8string();
+	const Json project = run(room.client, "project.get");
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == project);
+}
+
+TEST_CASE("a Head-Lock change while the decoder plays glides", "[integration]")
+{
+	Room room("5.1", "mono", 1000.0);
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	run(room.client, "channel.set", {{"channel", room.channel}, {"mute", true}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 4092}}); // the 1 kHz sine at a peak
+	setDecoder(room, group, {{"decoderHeadLock", 0.0}});
+	run(room.client, "audio.render", {{"frames", 600}});
+	run(room.client, "transport.stop");
+	const std::vector<float> samples = room.output(2, 0, 4692);
+	double peak = 0.0;
+	double most = 0.0;
+	for (size_t i = 0; i < samples.size(); ++i)
+	{
+		peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+		if (i > 0)
+			most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+	}
+	INFO("peak " << peak << " step " << most);
+	// It fades out over the ramp instead of jumping to silence: no step beyond the sine's own steepest one.
+	CHECK(peak > 0.05);
+	CHECK(most < (peak * (2.0 * g_pi * 1000.0 / 48000.0)) + (peak * 0.02) + 0.01);
+	// And it ends silent.
+	const std::vector<float> end = room.output(2, 4692 - 200, 200);
+	double last = 0.0;
+	for (const float sample : end)
+		last = std::max(last, static_cast<double>(std::abs(sample)));
+	CHECK(last < 0.01);
 }
 
 TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")

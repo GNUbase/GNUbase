@@ -80,6 +80,9 @@ namespace gnubase::engine
 			ObjectZones = 107,
 			SpeakerSnap = 108,
 			ObjectSize = 109,
+			// The gain of the head-locked signal in the decoder's side-chain (pp. 861, 865), after the Object Mode's
+			// so that the ids before it keep theirs.
+			DecoderHeadLock = 110,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -117,7 +120,8 @@ namespace gnubase::engine
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
 	inline bool isSurroundDecoder(uint32_t id)
 	{
-		return id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderHeadphones;
+		return (id >= StripParameter::DecoderFlipLeftRight && id <= StripParameter::DecoderHeadphones) ||
+			id == StripParameter::DecoderHeadLock;
 	}
 
 	// Whether a parameter is the Object Mode's speaker zones, Speaker Snap or Object Size.
@@ -144,7 +148,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 27> g_surroundFields = {
+	inline constexpr std::array<SurroundField, 28> g_surroundFields = {
 		{{StripParameter::SurroundFront, "front", &SurroundPan::front},
 			{StripParameter::SurroundHeight, "height", &SurroundPan::height},
 			{StripParameter::SurroundWidth, "width", &SurroundPan::width},
@@ -171,7 +175,8 @@ namespace gnubase::engine
 			{StripParameter::DecoderYaw, "decoderYaw", &SurroundPan::decoderYaw},
 			{StripParameter::DecoderPitch, "decoderPitch", &SurroundPan::decoderPitch},
 			{StripParameter::DecoderRoll, "decoderRoll", &SurroundPan::decoderRoll},
-			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true}}};
+			{StripParameter::DecoderHeadphones, "decoderHeadphones", &SurroundPan::decoderHeadphones, true},
+			{StripParameter::DecoderHeadLock, "decoderHeadLock", &SurroundPan::decoderHeadLock}}};
 
 	// The field of a parameter id, or null.
 	inline const SurroundField* findSurroundField(uint32_t id)

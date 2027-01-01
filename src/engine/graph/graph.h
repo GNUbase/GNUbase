@@ -464,7 +464,10 @@ namespace gnubase::engine::graph
 		// processor reads as one of its side-chain inputs. A node's buses are in the order of the side-chain inputs.
 		struct SideChainBus
 		{
-			int channels = 0;                    // the bus's own format, the node's
+			ChannelFormat format =
+				ChannelFormat::None;             // the bus's own format: the node's, or its output's for the
+												 // decoder's side-chain input, which carries the head-locked signal
+			int channels = 0;                    // that format's channels
 			size_t firstChannel = 0;             // into m_channels
 			std::vector<SideChainSource> inputs; // ascending by from
 		};

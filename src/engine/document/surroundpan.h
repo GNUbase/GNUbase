@@ -62,6 +62,9 @@ namespace gnubase::engine
 		double decoderAzimuth = 0.0;    // degrees, 0 front
 		double decoderElevation = 0.0;  // degrees, 0 ear level
 		double decoderHeadphones = 0.0; // binaural decoding with the built-in HRTF set on a stereo destination
+		// The head-locked signal (reference manual pp. 861, 865): the gain in percent of what the channel's
+		// decoderSideChain sends into the decoder's side-chain input, which the decoder adds to its output unturned.
+		double decoderHeadLock = 100.0;
 		// Head tracking (reference manual pp. 860-863): whether the decoder turns the field by the head tracking
 		// orientation, and otherwise by its own yaw, pitch and roll in degrees.
 		double decoderHeadTracking = 0.0;

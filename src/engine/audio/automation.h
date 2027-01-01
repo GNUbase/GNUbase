@@ -344,6 +344,9 @@ namespace gnubase::engine
 		SpeakerStates speakers =
 			{};                  // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 		bool objectMode = false; // the channel is an ADM object's source track (p. 853)
+		// For Panner::Decoder: the side-chain input that carries the head-locked signal (g_decoderSideChainInput), or
+		// -1 when the channel has none. The decoder adds it to its output, unturned (pp. 861, 865).
+		int decoderSideChain = -1;
 	};
 
 	// The channel fader writes these values for linked send panners: pan, panLeft, panRight and the surround panner's
@@ -661,7 +664,7 @@ namespace gnubase::engine
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
 		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
 		// channel's times g_maxSideChainSources plus the source's index.
-		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
+		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators + 1) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip

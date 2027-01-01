@@ -1652,6 +1652,11 @@ namespace gnubase::engine
 			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
 		const BinauralFilters* const binauralFilters = panning.binaural.get();
 		BinauralState* const binauralState = panning.binauralState.get();
+		// The head-locked signal (pp. 861, 865): the decoder adds it to its output after the decode and the turn, so
+		// that the listener hears it where it is however the head turns. It is in the channel's output format.
+		const graph::AudioBus* headLocked = nullptr;
+		if (decoder && panning.decoderSideChain >= 0 && panning.decoderSideChain < context.sideChainCount)
+			headLocked = context.sideChain + panning.decoderSideChain;
 		const auto decoderGlides = [this]() noexcept
 		{
 			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
@@ -2032,7 +2037,12 @@ namespace gnubase::engine
 							value = speakersDecoded[t];
 						else
 							value = speakersDecoded[t] + ((binauralDecoded[t] - speakersDecoded[t]) * headphoneMix);
-						const float scaled = value * outputGain;
+						// The head-locked signal joins here, unturned and at the Head-Lock gain, on the channels that
+						// the decoder's output has.
+						float scaled = value * outputGain;
+						if (headLocked != nullptr && t < static_cast<size_t>(headLocked->channels))
+							scaled += static_cast<float>(std::clamp(settings.decoderHeadLock, 0.0, 100.0) / 100.0) *
+								headLocked->audio[t][frame];
 						if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
 							pannedAudio[t][frame] = scaled;
 						context.audio[t][frame] = scaled * faderGain;

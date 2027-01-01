@@ -3411,7 +3411,10 @@ namespace gnubase::engine
 				state->binauralState.reset();
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
 				channel.panned, decodeGains, binaural, binauralState, &m_headTracking, channel.sections.speakers,
-				channel.objectMode};
+				channel.objectMode,
+				channel.panner == Panner::Decoder && channel.decoderSideChain >= 0
+					? static_cast<int>(g_decoderSideChainInput)
+					: -1};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3675,6 +3678,25 @@ namespace gnubase::engine
 						gainState.destination = channel.id;
 						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
 							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
+				// The head-locked signal's node (#190, pp. 861, 865), after the modulators' sources as graph::describe
+				// puts it: the source's post-fader audio at unity, which the decoder scales by its Head-Lock gain. Its
+				// gain state comes past the slots', the hosted instrument's and the modulators'.
+				if (destination.decoderSideChain == static_cast<int>(i))
+				{
+					while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
+						++sendNode;
+					if (sendNode < desc.nodes.size())
+					{
+						const size_t index = ((g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources) + 0;
+						const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor =
+							std::make_shared<SideChainStrip>(destinationState, index, 1.0f, nullptr, fromSilence);
 					}
 				}
 			}

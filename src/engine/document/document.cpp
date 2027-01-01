@@ -881,6 +881,10 @@ namespace gnubase::engine
 					for (const SideChainSource& source : channel.instrumentSideChain)
 						if (source.channel != 0)
 							add(m_playsInto[source.channel], id);
+					// An Ambisonics channel's decoder side-chain source feeds it, which the decoder adds unturned
+					// (#190, pp. 861, 865), so the source is upstream of the channel that decodes.
+					if (channel.decoderSideChain != 0)
+						add(m_playsInto[channel.decoderSideChain], id);
 					if (channel.instrumentOutput.channel != 0)
 						add(m_playsInto[channel.instrumentOutput.channel], id);
 					// The instruments that its events reach: the outputs of its MIDI sends and of the drum sounds of

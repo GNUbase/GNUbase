@@ -1091,6 +1091,7 @@ namespace gnubase::engine
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
 			{"panRight", channel.panRight}, {"panBypass", channel.panBypass},
+			{"decoderSideChain", channel.decoderSideChain},
 			{"midiVolume", channel.midiVolume ? Json(*channel.midiVolume) : Json(nullptr)},
 			{"midiPan", channel.midiPan ? Json(*channel.midiPan) : Json(nullptr)},
 			{"program", channel.program ? Json(*channel.program) : Json(nullptr)},
@@ -4292,6 +4293,9 @@ namespace gnubase::engine
 			channel.panLeft = checkedNumber(item.value("panLeft", Json(-1.0)), -1.0, 1.0, name + " panLeft");
 			channel.panRight = checkedNumber(item.value("panRight", Json(1.0)), -1.0, 1.0, name + " panRight");
 			channel.panBypass = item.value("panBypass", false);
+			// Files from before the decoder's side-chain input have none; only an Ambisonics channel has one.
+			const auto headLocked = item.value("decoderSideChain", ObjectId{0});
+			channel.decoderSideChain = ambisonicsOrder(channel.format) > 0 && headLocked != channel.id ? headLocked : 0;
 			for (const auto& [key, value] :
 				{std::pair{"midiVolume", &channel.midiVolume}, std::pair{"midiPan", &channel.midiPan}})
 				if (const Json stored = item.value(key, Json()); !stored.is_null())

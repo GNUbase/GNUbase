@@ -105,6 +105,11 @@ namespace gnubase::ui
 	std::string inputChoice(const engine::Json& channel);
 	engine::Json inputRoute(const std::string& choice);
 
+	// The channels an Ambisonics decoder's side-chain input can take the head-locked signal from (pp. 861, 865, #190):
+	// the project's audio channels, by their tracks' names, and None (0). The value is channel.set's decoderSideChain.
+	widgets::Options sideChainSources(const engine::Json& project, uint64_t channel);
+	widgets::Options sideChainSources(const engine::Json& project, uint64_t channel, const StringTable& strings);
+
 	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
 	// 997), as routeChoice values of their slot's id or their hosted instrument's channel's: those with side-chaining
 	// switched on, or with a source or a route already, on channels whose audio doesn't come back to it. A loaded

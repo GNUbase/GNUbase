@@ -103,8 +103,8 @@ namespace gnubase::engine
 					onOff(P::DecoderHeadTracking, "Head Tracking"),
 					number(P::DecoderYaw, "Yaw", -180.0, 180.0, 0.0, "°"),
 					number(P::DecoderPitch, "Pitch", -180.0, 180.0, 0.0, "°"),
-					number(P::DecoderRoll, "Roll", -180.0, 180.0, 0.0, "°"),
-					onOff(P::DecoderHeadphones, "Headphones")});
+					number(P::DecoderRoll, "Roll", -180.0, 180.0, 0.0, "°"), onOff(P::DecoderHeadphones, "Headphones"),
+					percent(P::DecoderHeadLock, "Head-Lock", 100.0)});
 			return list;
 		}
 

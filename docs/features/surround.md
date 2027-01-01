@@ -47,6 +47,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   | `decoderHeadTracking` | false, true | false | turns the sound field by the head tracking orientation ([head-tracking.md](head-tracking.md)) |
   | `decoderYaw`, `decoderPitch`, `decoderRoll` | -180 to 180° | 0° | turns the sound field by these angles while `decoderHeadTracking` is off |
   | `decoderHeadphones` | false, true | false | Headphones mode: binaural decoding with the built-in HRTF set on a stereo destination |
+  | `decoderHeadLock` | 0 to 100 % | 100 | the gain of the head-locked signal that the decoder's side-chain input brings, from `decoderSideChain` |
 
   So a mono channel starts on C and a stereo one on L and R, as without a panner.
 - **Pan law** (p. 814). Between two neighbors the source is shared with constant power, first between bottom and top,
@@ -117,6 +118,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   lines take every frame, so they hold the sound that played before the switch when Headphones glides over 5 ms: the
   speakers' decode fades into the binaural one with the switch's value, so the switch neither clicks nor drops out, and
   processing allocates nothing.
+- **Head-locked signals** (`decoderSideChain`, pp. 861, 865). An Ambisonics channel's `decoderSideChain` names the
+  channel whose post-fader audio goes into the decoder's side-chain input, or 0 for none: typically a group channel
+  the background music plays into, whose own output plays nowhere. The decoder adds that audio to its output after
+  the decode and the turn, at the `decoderHeadLock` gain, the sum going on through its output gain and the channel's
+  fader and mute, so it stays where it is however the listener's head turns, and exports carry it. The source's audio
+  is in its own format, converted into the decoding channel's output format as an output is, so a stereo group
+  plays on L and R of a 5.1 destination and on both ears with Headphones on. `channel.set` takes it on an Ambisonics
+  channel only, refuses a source whose audio comes back from the channel (a loop) and itself, and a source that
+  plays nowhere of its own still plays there. Both are saved with the project, undone and automated as the decoder's
+  other settings, and `decoderHeadLock` is one of the channel strip's parameters (id 110), so quick controls and write
+  automation have it too. A change of either glides along its ramp.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -141,8 +153,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is gone on
   strips without the surround panner.
 - **Ambisonics Decoder section** (`.mixer-decoder`, `section="decoder"`). The decoder's switches and knobs, including
-  the Headphones switch for binaural decoding (p. 859), on strips of channels that decode an Ambisonics source into a
-  speaker destination, in the same places as the Surround Pan section.
+  the Headphones switch for binaural decoding (p. 859) and the Head-Lock gain, on strips of channels that decode an
+  Ambisonics source into a speaker destination, in the same places as the Surround Pan section. Below them, the
+  Side-Chain list chooses the channel whose audio the decoder adds unturned (None for none), with the tracks of the
+  project's audio channels by name, through `channel.set`'s `decoderSideChain`.
 - **The panner's views** (`src/ui/pannerview.h`, `resources/styles/panner.rcss`, reference manual pp. 815-829). A
   `<panner>` element shows the room from the top (`view="top"`) or from the rear (`view="rear"`), the latter with the
   floor at the bottom and the top speakers at the top of a speaker format, with the destination's speaker buttons
@@ -219,9 +233,9 @@ panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an inse
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
-Devices, Keep Inactive Devices Initialized and Enable Head Tracking, head-locked signals, the Control Room's automatic
-decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating
-the Object Mode's settings (the manual does not exclude it).
+Devices, Keep Inactive Devices Initialized and Enable Head Tracking, the Control Room's automatic decoder and the
+decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869); automating the Object
+Mode's settings (the manual does not exclude it).
 
 ## Checks
 
@@ -244,7 +258,9 @@ the Object Mode's settings (the manual does not exclude it).
   tracking and Follow Head glide, gliding switches, exports left unturned and listed parameters; its Headphones mode
   decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
   gain, a centered front and fourth order, a yaw of 90 degrees turning the front to one ear, on wider destinations
-  keeping the speakers' decode; the Headphones switch gliding without a click or a gap, the channel's order switched
+  keeping the speakers' decode; the head-locked signal of its side-chain staying unturned while the field turns, its
+  gain, the source and Head-Lock saved and undone, a source refused that would make a loop, and a Head-Lock change
+  gliding while it plays; the Headphones switch gliding without a click or a gap, the channel's order switched
   while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in HRTF filters
   for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
   reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
@@ -255,7 +271,8 @@ the Object Mode's settings (the manual does not exclude it).
   snapshots, left alone by pasted channel settings, and kept by render in place where the file lacks the pan.
 
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
-  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip; the panner's miniature on a `.surround`
+  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip with its Side-Chain list and
+  Head-Lock gain; the panner's miniature on a `.surround`
   strip without speaker buttons, its room's size in a default strip on 7.1.4, a drag in it, a middle-button drag that
   leaves the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the
   source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the

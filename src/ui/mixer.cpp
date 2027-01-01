@@ -587,6 +587,8 @@ namespace gnubase::ui
 				}
 			if (!decoderRow.empty())
 				decoderPan += row(std::exchange(decoderRow, {}));
+			// The channel whose post-fader audio the decoder adds unturned: the head-locked signal (pp. 861, 865).
+			decoderPan += row(R"(<select param="decoderSideChain" title=")" + t("mixer.decoderSideChain") + R"("/>)");
 			const auto reduction = [&t](const char* module)
 			{
 				return std::string(R"(<div class="mixer-reduction" title=")") + t("mixer.gainReduction") +
@@ -767,6 +769,26 @@ namespace gnubase::ui
 				if (names[input].empty())
 					names[input] = std::to_string(input + 1);
 			return names;
+		}
+
+		widgets::Options sideChainSourcesImpl(const Json& project, uint64_t channel, const StringTable* strings)
+		{
+			widgets::Options options;
+			options.emplace_back("0", strings != nullptr ? strings->text("mixer.sideChainNone") : std::string("None"));
+			const auto channels = project.find("channels");
+			if (channels == project.end())
+				return options;
+			for (const Json& each : *channels)
+			{
+				if (each.at("id") == channel || each.at("format") == engine::formatName(engine::ChannelFormat::None))
+					continue;
+				std::string name;
+				for (const Json& track : project.at("tracks"))
+					if (track.at("channel") == each.at("id"))
+						name = track.at("name").get<std::string>();
+				options.emplace_back(std::to_string(each.at("id").get<uint64_t>()), std::move(name));
+			}
+			return options;
 		}
 
 		void addSideChainChoicesImpl(
@@ -1022,6 +1044,16 @@ namespace gnubase::ui
 		return channels == project.end() ||
 			std::none_of(channels->begin(), channels->end(), [&track](const Json& channel)
 				{ return channel.at("id") == track.at("channel") && channel.contains("instrumentOutput"); });
+	}
+
+	widgets::Options sideChainSources(const Json& project, uint64_t channel)
+	{
+		return sideChainSourcesImpl(project, channel, nullptr);
+	}
+
+	widgets::Options sideChainSources(const Json& project, uint64_t channel, const StringTable& strings)
+	{
+		return sideChainSourcesImpl(project, channel, &strings);
 	}
 
 	widgets::Options outputChoices(const Json& project, const std::string& type, uint64_t channel)
@@ -3904,6 +3936,15 @@ namespace gnubase::ui
 					widgets::fill(*control, directRoutingChoices(outputs, json, slot),
 						routeChoice(json.at("directRouting").at("routes").at(slot)));
 					widgets::markUserOptions(control, [](const std::string& value) { return value != "0"; });
+				}
+			}
+			else if (param == "decoderSideChain")
+			{
+				if (value.is_number())
+				{
+					widgets::fill(*control, sideChainSources(m_project, channel.id, m_strings),
+						std::to_string(value.get<uint64_t>()));
+					widgets::markUserOptions(control, [](const std::string& each) { return each != "0"; });
 				}
 			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) == 0 &&

@@ -450,6 +450,18 @@ namespace gnubase::engine::graph
 				// the ports of the modulators' places, past the instrument's 0.
 				for (const RenderModulator& modulator : destination.modulators)
 					addSideChain(modulator.sideChain, entry[d]);
+				// The head-locked signal (#190, pp. 861, 865): the source's post-fader audio into the decoder's
+				// side-chain input, past the instrument's and the modulators' ports, which the decoder adds to its
+				// output unturned.
+				if (destination.decoderSideChain == static_cast<int>(i) && out >= 0)
+				{
+					const int node = static_cast<int>(graph.nodes.size());
+					graph.nodes.push_back(
+						{NodeKind::Send, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr,
+							ChannelFormat::None, sideChainIdentity++});
+					graph.audio.push_back({out, node});
+					graph.audio.push_back({node, entry[d], static_cast<int>(g_decoderSideChainInput)});
+				}
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (const RenderSlot& slot : destination.slots)
@@ -943,7 +955,13 @@ namespace gnubase::engine::graph
 			for (auto& [port, froms] : sideChainInputs[i])
 			{
 				SideChainBus& bus = node.sideChains[static_cast<size_t>(port)];
-				bus.channels = node.channels;
+				// The decoder's side-chain input carries the head-locked signal in the channel's output format (pp.
+				// 861, 865), which the decoder adds to its decoded output; the others carry the node's own.
+				const NodeDesc& own = graph.nodes[i];
+				bus.format = static_cast<uint32_t>(port) == g_decoderSideChainInput
+					? (own.output == ChannelFormat::None ? own.format : own.output)
+					: own.format;
+				bus.channels = channelCount(bus.format);
 				std::sort(froms.begin(), froms.end());
 				for (const int from : froms)
 				{
@@ -991,14 +1009,14 @@ namespace gnubase::engine::graph
 					if (gains[g] != 0.0f)
 						taps.push_back({static_cast<int>(g) % sources, static_cast<int>(g) / sources, gains[g]});
 			}
-		// A side-chain bus carries the node's format, so its sources convert into it as the main inputs do.
+		// A side-chain bus carries its own format, so its sources convert into it as the main inputs do.
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 			for (SideChainBus& bus : m_nodes[i].sideChains)
 				for (SideChainSource& source : bus.inputs)
 				{
 					const NodeDesc& sender = graph.nodes[static_cast<size_t>(source.from)];
 					const ChannelFormat from = sender.output == ChannelFormat::None ? sender.format : sender.output;
-					const std::vector<float> gains = conversionGains(from, graph.nodes[i].format, graph.centerGain);
+					const std::vector<float> gains = conversionGains(from, bus.format, graph.centerGain);
 					const int sources = channelCount(from);
 					for (size_t g = 0; g < gains.size() && sources > 0; ++g)
 						if (gains[g] != 0.0f)

@@ -43,9 +43,13 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
 - **Follow Head.** With `decoderFollowHead` on, the Front Focus sector points where the listener faces, the direction
   that `ambisonicsHeadDirection(yaw, pitch, roll)` gives for the effective head angles: the head tracking orientation
   where `decoderHeadTracking` is on, the decoder's yaw, pitch and roll otherwise.
+- **Head-locked signals.** A signal that the listener's head must not turn, such as background music, goes into the
+  decoder's side-chain input: `channel.set`'s `decoderSideChain` on the decoding channel names the channel whose
+  post-fader audio the decoder adds to its output unturned, at the `decoderHeadLock` gain (reference manual pp. 861,
+  865, [surround.md](surround.md)).
 - **Exports and renders in place.** Each render job has an engine of its own whose head tracking stays at zero, so the
   field is unturned there even where `decoderHeadTracking` is on. The listener's head is not part of the mix, and a
-  render gives the same file every time.
+  render gives the same file every time. The head-locked signal is in the mix where it is, as it doesn't turn.
 
 ## In the app
 
@@ -61,7 +65,7 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
 
 Tracking devices other than the OSC server (VR controllers and 3D mice) and the window's Rescan Connected Devices,
 Keep Inactive Devices Initialized and Enable Head Tracking for sending tracking data to a 360-degree video player;
-head-locked signals via the decoder's side-chain, and remote control of a 360-degree video player (pp. 862–869).
+remote control of a 360-degree video player (pp. 862–869).
 
 ## Checks
 
@@ -77,4 +81,5 @@ head-locked signals via the decoder's side-chain, and remote control of a 360-de
 - `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning the
   sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw change,
   head tracking change and Follow Head sector gliding while playing, a yaw of 90 degrees turning a front source to one
-  ear with Headphones on, exports staying unturned, the decoder's parameter list, and its settings undone and saved.
+  ear with Headphones on, exports staying unturned, the decoder's parameter list, and its settings undone and saved;
+  and a head-locked signal of the decoder's side-chain staying where it is while the field turns.

@@ -471,6 +471,11 @@ namespace gnubase::engine
 	// The most side-chain input buses a plugin can have (#74).
 	inline constexpr uint32_t g_maxSideChainInputs = 64;
 
+	// The side-chain input of a channel's Ambisonics decoder (pp. 861, 865, #190): its port among a channel node's
+	// side-chain buses, after the hosted instrument's and the modulators' (g_maxModulators of them, which
+	// rendersnapshot.cpp holds this to).
+	inline constexpr uint32_t g_decoderSideChainInput = g_maxSideChainInputs + 8;
+
 	// One of a plugin's side-chain sources (#74, reference manual pp. 558-561, 996-997): a send from another channel
 	// into one of the plugin's side-chain inputs, at a level, before or after the source channel's fader.
 	struct SideChainSource
@@ -518,6 +523,10 @@ namespace gnubase::engine
 		double panLeft = -1.0; // the combined panner's positions of the left and the right channel, -1 to 1
 		double panRight = 1.0;
 		bool panBypass = false; // mono channels play at the center, stereo ones hard left and right
+		// Ambisonics channels: the channel whose post-fader audio goes into its decoder's side-chain input, which the
+		// decoder adds to its output unturned by the head tracking (reference manual pp. 861, 865, #190): the
+		// head-locked signal, e.g. background music. 0 for none.
+		ObjectId decoderSideChain = 0;
 		// Mono audio tracks: the one channel of their input bus that they take (reference manual p. 472), counted from
 		// 0, or none: the whole input. singleInputChannel says whether it applies.
 		std::optional<int> inputChannel = std::nullopt;

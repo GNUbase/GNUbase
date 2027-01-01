@@ -3836,6 +3836,20 @@ namespace gnubase::engine
 			require(changed.panner == StereoPanner::Balance || changed.format == ChannelFormat::Stereo,
 				"the combined panner is for stereo channels");
 			changed.panBypass = parameters.value("panBypass", changed.panBypass);
+			// The head-locked signal's source (pp. 861, 865): only an Ambisonics channel decodes, and its decoder has
+			// an input of its own, so that the source plays there unturned instead of through the channel.
+			if (parameters.contains("decoderSideChain"))
+			{
+				require(
+					ambisonicsOrder(changed.format) > 0, "only an Ambisonics channel has a decoder side-chain input");
+				const ObjectId source = parameters.at("decoderSideChain").get<ObjectId>();
+				require(source == 0 || (source != changed.id && project.channels.count(source) != 0),
+					"no channel " + idText(source) + " to send into the decoder's side-chain input");
+				require(source == 0 || !routingLoops(project, source, changed.id, &changed),
+					"sending channel " + idText(source) + " into " + idText(changed.id) +
+						"'s decoder would make a loop");
+				changed.decoderSideChain = source;
+			}
 			for (const auto& [key, value] :
 				{std::pair{"midiVolume", &changed.midiVolume}, std::pair{"midiPan", &changed.midiPan}})
 			{
@@ -9987,19 +10001,23 @@ namespace gnubase::engine
 				"quickLink, pass "
 				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
-				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
+				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). "
 				"released (default false) the command also says that the control "
 				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "
 				"a running pass (reference manual p. 894). Another built-in instrument starts with its default "
-				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
+				"preset's sound (instrument.setDefaultPreset), in the same undo step. decoderSideChain (Ambisonics "
+				"channels only) is the channel whose post-fader audio goes into its decoder's side-chain input, "
+				"which the decoder adds to its output unturned by the head tracking, at the Head-Lock gain of its "
+				"surround settings (reference manual pp. 861, 865): 0 for none, and a source that would make a loop "
+				"is refused.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
 						{"inputChannel", inputChannelSchema}, {"output", idSchema},
 						{"outputSideChainInput", integerSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
-						{"panRight", numberSchema}, {"panBypass", booleanSchema},
+						{"panRight", numberSchema}, {"panBypass", booleanSchema}, {"decoderSideChain", idSchema},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
 						{"program", {{"type", {"integer", "null"}}}}, {"bank", {{"type", {"integer", "null"}}}},
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
