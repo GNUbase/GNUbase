@@ -88,7 +88,7 @@ namespace gnubase::ui
 		// The editors' Snap to Grid and the Shaper's Grid Resolution, which the panel's modulators share (pp. 1053,
 		// 1055), and the tools under the graph that change them: Reverse, Shift Left and Shift Right for a Step
 		// Modulator's steps, and the Shaper's curve types.
-		void applyEditorOptions();
+		void applyEditorOptions(const Rml::Element* clicked = nullptr);
 		void reverseLevels(uint64_t modulator);
 		void shiftLevels(uint64_t modulator, int by);
 		void sendLevels(uint64_t modulator, const std::vector<double>& levels);

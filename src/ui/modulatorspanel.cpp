@@ -1182,16 +1182,18 @@ namespace gnubase::ui
 		}
 	}
 
-	void ModulatorsPanel::applyEditorOptions()
+	void ModulatorsPanel::applyEditorOptions(const Rml::Element* clicked)
 	{
 		if (!m_slots)
 			return;
 		// Snap to Grid and Grid Resolution are the panel's, not a slot's: every editor shows the state that a click
-		// changed, so all of their buttons and fields follow it, not only the one clicked.
+		// changed, so all of their buttons and fields follow it, not only the one clicked. A button that was clicked
+		// shows it itself once its own click is through, which would turn it back if it were set here as well.
 		Rml::ElementList buttons;
 		m_slots->QuerySelectorAll(buttons, "button[action=graphSnap]");
 		for (Rml::Element* button : buttons)
-			setChecked(*button, m_snapToGrid);
+			if (button != clicked)
+				setChecked(*button, m_snapToGrid);
 		Rml::ElementList fields;
 		m_slots->QuerySelectorAll(fields, "valuefield[action=gridResolution]");
 		for (Rml::Element* field : fields)
@@ -1810,7 +1812,7 @@ namespace gnubase::ui
 		{
 			// The button checks itself after the click, so what it shows now is the state before it.
 			m_snapToGrid = !target.HasAttribute("checked");
-			applyEditorOptions();
+			applyEditorOptions(&target);
 		}
 		else if (name == "curveType")
 		{
