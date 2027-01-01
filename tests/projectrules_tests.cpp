@@ -453,6 +453,9 @@ TEST_CASE("project rules read positions by the transport and in other time bases
 		};
 		CHECK(events(inBase("equal", 24001, 0, "samples")) == Ids{event});
 		CHECK(events(inBase("equal", 24000, 0, "samples")).empty());
+		// In ticks the position is the whole tick, as the rule editor shows it: the event is 480 ticks into the first
+		// bar, a fifth of a tick in.
+		CHECK(events(filter("position", "insideBarRange", 480, 480)) == Ids{event});
 	}
 
 	SECTION("a length converts from where the element starts")

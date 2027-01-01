@@ -443,6 +443,14 @@ namespace gnubase::engine::midi
 			return std::round(timeBaseValue(ticks, LogicalTimeBase::Samples, context));
 		}
 
+		// How deep into its bar a position lies, in the line's base, rounded where measure() rounds: the ticks base
+		// has whole ticks.
+		double inBarMeasure(double ticks, LogicalTimeBase base, const LogicalPositionContext& context) noexcept
+		{
+			const double offset = inBarValue(ticks, base, context);
+			return base == LogicalTimeBase::Ticks ? std::round(offset) : offset;
+		}
+
 		// Whether two values in the line's base are the same: samples as whole numbers, which TempoMap::toSamples
 		// rounds, and seconds and frames to within half a millisecond, which a position that a tempo map rounds to a
 		// sample moves by.
@@ -497,12 +505,12 @@ namespace gnubase::engine::midi
 		{
 		case LogicalCondition::InsideBarRange:
 		{
-			const double bar = inBarValue(span.start, timeBase, context);
+			const double bar = inBarMeasure(span.start, timeBase, context);
 			return bar >= p1 && bar <= p2;
 		}
 		case LogicalCondition::OutsideBarRange:
 		{
-			const double bar = inBarValue(span.start, timeBase, context);
+			const double bar = inBarMeasure(span.start, timeBase, context);
 			return bar < p1 || bar > p2;
 		}
 		case LogicalCondition::BeforeCursor:
