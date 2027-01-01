@@ -397,7 +397,8 @@ TEST_CASE("a trim curve's automation points go into a volume lane's trim curve",
 	CHECK(f.points(otherVolume, "trim") == Points{{0, 3.0}, {1000, -2.0}});
 	CHECK(f.points(volume) == Points{{0, -6.0}});
 	CHECK(f.points(otherVolume) == Points{{0, -7.0}});
-	CHECK_THAT(f.reject("automationPoint.paste", {{"lane", pan}}), ContainsSubstring("only volume lanes"));
+	CHECK_THAT(
+		f.reject("automationPoint.paste", {{"lane", pan}}), ContainsSubstring("only volume and cue send level lanes"));
 
 	// With Trim on, Copy takes the trim curve's points without being told, and the lane's own go back to its own.
 	f.run("automation.set", {{"trim", true}});

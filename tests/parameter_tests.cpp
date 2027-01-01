@@ -707,7 +707,7 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(run(client, "automationLane.targets", {{"track", midi.track}}).at("targets")[10].at("lane") != 0);
 	const TestTrack synth = addSynth(client);
 	CHECK(run(client, "automationLane.targets", {{"track", synth.track}}).at("targets").size() ==
-		8 + g_stripParameterCount + (3 * g_maxSends) + g_maxDirectRoutes + 258);
+		8 + g_stripParameterCount + (3 * g_maxSends) + g_maxCueMixes + g_maxDirectRoutes + 258);
 
 	// Tracks without a channel have none.
 	const Json marker = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");
