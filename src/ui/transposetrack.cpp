@@ -696,6 +696,8 @@ namespace gnubase::ui
 		const std::optional<std::pair<uint64_t, float>> drag = std::exchange(m_drag, std::nullopt);
 		if (!drag)
 			return;
+		// A drag isn't the first click of a double click: a press on the event soon after it drags it again.
+		const std::optional<std::pair<uint64_t, double>> click = std::exchange(m_lastPress, std::nullopt);
 		if (m_kind == LaneKind::Arranger && m_edge == Edge::None && dropOutside(event, drag->first))
 		{
 			m_moved.reset();
@@ -711,7 +713,10 @@ namespace gnubase::ui
 		const double dx = (mouseX - drag->second) / ratio;
 		const Event* moved = find(drag->first);
 		if (!moveTo(drag->first, dx) || !m_moved || moved == nullptr)
+		{
+			m_lastPress = click;
 			return;
+		}
 		m_moved->dragging = false;
 		const Event& found = *moved;
 		const auto answered = [this, id = found.id](const engine::Result& result)
