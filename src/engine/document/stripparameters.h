@@ -86,8 +86,8 @@ namespace gnubase::engine
 			SpeakerSnap = 108,
 			ObjectSize = 109,
 			// The gain of the head-locked signal in the decoder's side-chain (pp. 861, 865), after the Object Mode's
-			// so that the ids before it keep theirs.
-			DecoderHeadLock = 110,
+			// and past the side-chain switches of the strip's dynamics, so that the ids before it keep theirs.
+			DecoderHeadLock = 113,
 			// The strip's tools: the de-esser and the envelope shaper.
 			ToolsOn = 120,
 			ToolsType = 121,
@@ -142,7 +142,8 @@ namespace gnubase::engine
 	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
-		return id >= StripParameter::SurroundFront && id <= StripParameter::DecoderHeadLock;
+		return (id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize) ||
+			id == StripParameter::DecoderHeadLock;
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.

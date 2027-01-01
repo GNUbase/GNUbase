@@ -158,7 +158,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   there in its own format. `channel.set` takes it on an Ambisonics channel only, refuses a source whose audio comes
   back from the channel (a loop) and itself, and a source that plays nowhere of its own still plays there. Both are
   saved with the project, undone and automated as the decoder's other settings, and `decoderHeadLock` is one of the
-  channel strip's parameters (id 110), so quick controls and write automation have it too. A change of the gain
+  channel strip's parameters (id 113), so quick controls and write automation have it too. A change of the gain
   glides along its ramp; a new source fades in over the send's ramp, while the source that leaves stops at once.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN

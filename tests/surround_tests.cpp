@@ -2311,13 +2311,15 @@ TEST_CASE("a channel that stops decoding keeps no head-locked source", "[integra
 
 TEST_CASE("the Head-Lock gain is the decoder's own strip parameter", "[unit]")
 {
-	// Id 110 belongs to the decoder's settings, past the Object Mode's last one (ObjectSize): no channel has it
-	// without a decoder, and the strip's tools start past it.
+	// Id 113 belongs to the decoder's settings, past the Object Mode's last one (ObjectSize) and past the ids the
+	// strip's side-chain switches take (110 to 112): no channel has it without a decoder, and the strip's tools start
+	// past it.
 	CHECK(isSurroundPan(StripParameter::DecoderHeadLock));
 	CHECK(isSurroundDecoder(StripParameter::DecoderHeadLock));
 	CHECK(pannerHasParameter(Panner::Decoder, StripParameter::DecoderHeadLock));
 	CHECK_FALSE(pannerHasParameter(Panner::Surround, StripParameter::DecoderHeadLock));
 	CHECK_FALSE(pannerHasParameter(Panner::None, StripParameter::DecoderHeadLock));
+	CHECK_FALSE(isSurroundPan(110));
 	CHECK_FALSE(isSurroundPan(StripParameter::ToolsOn));
 	CHECK(isObjectModeParameter(StripParameter::ObjectSize));
 	CHECK_FALSE(isObjectModeParameter(StripParameter::DecoderHeadLock));
