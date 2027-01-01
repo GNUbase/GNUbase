@@ -1776,6 +1776,16 @@ TEST_CASE("the offline processing window has no untranslated text in pseudo mode
 	waitForElement(app, window, "#offline-setting-ratio");
 	auditPart("#offline-zones");
 	auditPart("#offline-list-menu");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-fadeIn");
+	click(app, window, "#offline-add-fadeIn");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-envelope");
+	click(app, window, "#offline-add-envelope");
+	waitForElement(app, window, "#offline-setting-curve-display");
+	auditPart("#offline-zones");
 	run(app, "window.offlineProcessing");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
 }

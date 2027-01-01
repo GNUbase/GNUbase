@@ -2558,7 +2558,9 @@ namespace gnubase::engine::midi
 					[track](const InstrumentLayer& layer) { return layer.track == track; });
 			});
 		const time::Samples delay = isLayer ? 0 : delaySamples(project, channel);
-		const Modifiers modifiers = trackModifiers(project, track);
+		Modifiers frozen = trackModifiers(project, track);
+		frozen.applyTuning = false; // Hermode tuning's switches aren't frozen with the modifiers (p. 1104)
+		frozen.useForAnalysis = false;
 		const bool inserts = !playingEffects(channel.midiInserts, true).empty();
 		MidiPart* first = nullptr;
 		std::vector<ObjectId> parts;
@@ -2574,7 +2576,7 @@ namespace gnubase::engine::midi
 		{
 			const MidiPart& part = project.midiParts.at(id);
 			const std::map<ObjectId, Note> played = playedNotes(project, part);
-			if (!inserts && modifiers == Modifiers() && part.transpose == 0 && part.velocity == 0 && delay == 0 &&
+			if (!inserts && frozen == Modifiers() && part.transpose == 0 && part.velocity == 0 && delay == 0 &&
 				std::none_of(played.begin(), played.end(), [](const auto& note)
 					{ return note.second.probability < 1.0 || note.second.velocityVariance > 0.0; }))
 				continue;
@@ -2594,7 +2596,13 @@ namespace gnubase::engine::midi
 			changes.changedParts.push_back(id);
 		}
 		if (!channel.modifiers.bypass)
+		{
+			const bool applyTuning = channel.modifiers.applyTuning;
+			const bool useForAnalysis = channel.modifiers.useForAnalysis;
 			channel.modifiers = Modifiers();
+			channel.modifiers.applyTuning = applyTuning;
+			channel.modifiers.useForAnalysis = useForAnalysis;
+		}
 		if (!isLayer)
 			channel.delay = 0.0;
 		if (inserts)

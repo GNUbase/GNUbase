@@ -19,7 +19,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <set>
 #include <string>
 #include <system_error>
@@ -132,30 +131,6 @@ namespace gnubase::engine
 			adm::simplify(blocks);
 			return blocks;
 		}
-
-		// A folder for a render's files, gone with it.
-		class RenderFolder
-		{
-		public:
-			RenderFolder()
-				: m_path(fs::temp_directory_path() / "gnubase" / ("adm-" + std::to_string(std::random_device{}())))
-			{
-			}
-			~RenderFolder()
-			{
-				std::error_code ignored;
-				fs::remove_all(m_path, ignored);
-			}
-			RenderFolder(const RenderFolder&) = delete;
-			RenderFolder& operator=(const RenderFolder&) = delete;
-			RenderFolder(RenderFolder&&) = delete;
-			RenderFolder& operator=(RenderFolder&&) = delete;
-
-			std::string path() const { return m_path.u8string(); }
-
-		private:
-			fs::path m_path;
-		};
 
 		// Writes the renders, whose files all have scene's frames, side by side into the file at path, replacing it.
 		void writeFile(
@@ -378,7 +353,7 @@ namespace gnubase::engine
 		// The bed as it plays, and the objects after their faders but before their panners, whose settings are
 		// metadata. A bed whose channel converts plays from before its converter, which would leave the file as
 		// narrow as the channel's destination.
-		const auto folder = std::make_shared<RenderFolder>();
+		const auto folder = std::make_shared<RenderFolder>("adm");
 		std::shared_ptr<const Project> document;
 		const auto render = [&](const char* name, const std::vector<ObjectId>& channels, const char* point)
 		{
