@@ -4281,42 +4281,45 @@ namespace gnubase::engine
 		}
 	}
 
-	// A side-chain source or a head-locked signal that can't play is no source at all: a channel that isn't there, one
-	// without audio, or one whose audio comes back from the channel it feeds (#74, #190, pp. 861, 865).
-	void dropUnplayableSources(Project& project, std::vector<std::string>* warnings)
+	namespace
 	{
-		// A hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
-		for (auto& [id, channel] : project.channels)
+		// A side-chain source or a head-locked signal that can't play is no source at all: a channel that isn't
+		// there, one without audio, or one whose audio comes back from the channel it feeds (#74, #190, pp. 861, 865).
+		void dropUnplayableSources(Project& project, std::vector<std::string>* warnings)
 		{
-			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
-				!isPluginId(channel.instrument))
+			// A hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
+			for (auto& [id, channel] : project.channels)
 			{
-				channel.clearInstrumentSideChain();
-				continue;
+				if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
+					!isPluginId(channel.instrument))
+				{
+					channel.clearInstrumentSideChain();
+					continue;
+				}
+				const ObjectId channelId = id;
+				std::vector<SideChainSource>& sources = channel.instrumentSideChain;
+				sources.erase(std::remove_if(sources.begin(), sources.end(),
+								  [&project, channelId](const SideChainSource& source)
+								  {
+									  const auto found = project.channels.find(source.channel);
+									  return found == project.channels.end() ||
+										  found->second.format == ChannelFormat::None ||
+										  routingLoops(project, source.channel, channelId);
+								  }),
+					sources.end());
+				for (SideChainSource& source : sources)
+					source.level = levelFromJson(source.level, project.maxVolume,
+						"channel " + std::to_string(id) + " side-chain level", warnings);
 			}
-			const ObjectId channelId = id;
-			std::vector<SideChainSource>& sources = channel.instrumentSideChain;
-			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channelId](const SideChainSource& source)
-							  {
-								  const auto found = project.channels.find(source.channel);
-								  return found == project.channels.end() ||
-									  found->second.format == ChannelFormat::None ||
-									  routingLoops(project, source.channel, channelId);
-							  }),
-				sources.end());
-			for (SideChainSource& source : sources)
-				source.level = levelFromJson(
-					source.level, project.maxVolume, "channel " + std::to_string(id) + " side-chain level", warnings);
-		}
-		// The head-locked signal's source: only a channel that decodes has one, and only where it can play.
-		for (auto& [id, channel] : project.channels)
-		{
-			const auto source = project.channels.find(channel.decoderSideChain);
-			if (channel.decoderSideChain == 0 || ambisonicsOrder(channel.format) == 0 ||
-				source == project.channels.end() || source->second.format == ChannelFormat::None ||
-				routingLoops(project, channel.decoderSideChain, id))
-				channel.decoderSideChain = 0;
+			// The head-locked signal's source: only a channel that decodes has one, and only where it can play.
+			for (auto& [id, channel] : project.channels)
+			{
+				const auto source = project.channels.find(channel.decoderSideChain);
+				if (channel.decoderSideChain == 0 || ambisonicsOrder(channel.format) == 0 ||
+					source == project.channels.end() || source->second.format == ChannelFormat::None ||
+					routingLoops(project, channel.decoderSideChain, id))
+					channel.decoderSideChain = 0;
+			}
 		}
 	}
 
