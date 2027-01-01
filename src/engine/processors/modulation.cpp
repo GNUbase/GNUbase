@@ -710,8 +710,9 @@ namespace gnubase::engine::processors::modulation
 		m_loSweepSm.set(1000.0 / (2.0 * m_loRange), glide);
 		m_hiSweepSm.set(1000.0 / (2.0 * m_hiRange), glide);
 		const double longestMs = m_delayMs + (1000.0 / (2.0 * std::max(m_loRange, 1.0)));
-		const double longest =
-			std::clamp(std::round(longestMs * 0.001 * m_sampleRate), 1.0, std::max(1.0, static_cast<double>(m_length)));
+		// No std::clamp: MSVC 19.52 compiles it to an invalid memory access here in optimized builds (#3361).
+		const double frames = std::min(std::round(longestMs * 0.001 * m_sampleRate), static_cast<double>(m_length));
+		const double longest = std::max(frames, 1.0);
 		m_tail.store(detail::tailFrames(feedback, longest), std::memory_order_relaxed);
 	}
 
