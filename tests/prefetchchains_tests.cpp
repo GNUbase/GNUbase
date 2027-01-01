@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Insert chains that run ahead of the device on threads of their own (#1866): the graph's side with a stream the test
 // drives.
+#include "engine/audio/meters.h"
 #include "engine/graph/graph.h"
 #include "engine/graph/prefetch.h"
 #include "platform/rt/realtime.h"
 #include "platform/rt/workerpool.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -24,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+using Catch::Approx;
 using namespace gnubase::engine;
 using namespace gnubase::engine::graph;
 
@@ -289,6 +292,371 @@ namespace
 			step = std::max(step, std::abs(samples[i + 1] - samples[i]));
 		return step;
 	}
+
+	// A processor that reports the project position of each block it processes as its channel's meter level (#3209).
+	class MeteredTrack : public Processor
+	{
+	public:
+		void process(const ProcessContext& context) noexcept override
+		{
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t i = 0; i < context.frames; ++i)
+					context.audio[c][i] = 0.0f;
+			if (context.meters == nullptr)
+				return;
+			context.meters->levelMeasured = true;
+			context.meters->level.channels = 1;
+			context.meters->level.peak[0] = static_cast<float>(context.transport.position);
+		}
+	};
+
+	struct RecordingMeterSink : MeterSink
+	{
+		explicit RecordingMeterSink(size_t blocks = 16) : m_entries(blocks) {}
+
+		MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept override
+		{
+			slot = m_head;
+			Entry& entry = m_entries[static_cast<size_t>(slot % m_entries.size())];
+			entry.frame = frame;
+			entry.publication = MeterPublication{};
+			return &entry.publication;
+		}
+
+		void endMeters(uint64_t slot) noexcept override { m_head = slot + 1; }
+
+		void publishMeters(uint64_t end) noexcept override
+		{
+			while (m_tail < m_head)
+			{
+				const Entry& entry = m_entries[static_cast<size_t>(m_tail % m_entries.size())];
+				if (entry.frame >= end)
+					break;
+				if (entry.publication.levelMeasured && count < published.size())
+					published[count++] = entry.publication.level.peak[0];
+				++m_tail;
+			}
+		}
+
+		void restartMeters() noexcept override
+		{
+			m_tail = m_head;
+			++restarts;
+		}
+
+		std::array<float, 16> published{};
+		size_t count = 0;
+		int restarts = 0;
+
+	private:
+		struct Entry
+		{
+			uint64_t frame = 0;
+			MeterPublication publication;
+		};
+		std::vector<Entry> m_entries;
+		uint64_t m_head = 0;
+		uint64_t m_tail = 0;
+	};
+
+	// A processor whose channels play a constant amplitude, measured by a LevelMeter that a sink publishes into.
+	class MeteredSignal : public Processor
+	{
+	public:
+		explicit MeteredSignal(std::shared_ptr<LevelMeter> meter) : m_meter(std::move(meter)) {}
+
+		void process(const ProcessContext& context) noexcept override
+		{
+			const float level = context.transport.playing ? amplitude.load(std::memory_order_relaxed) : 0.0f;
+			for (int c = 0; c < context.channels; ++c)
+				for (uint32_t i = 0; i < context.frames; ++i)
+					context.audio[c][i] = level;
+			m_meter->process(context.audio, context.channels, context.frames, g_rate, context.meters);
+		}
+
+		std::atomic<float> amplitude{0.1f};
+
+	private:
+		std::shared_ptr<LevelMeter> m_meter;
+	};
+
+	class LevelMeterSink : public MeterSink
+	{
+	public:
+		LevelMeterSink(std::shared_ptr<LevelMeter> meter, size_t blocks) : m_meter(std::move(meter)), m_entries(blocks)
+		{
+		}
+
+		MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept override
+		{
+			slot = m_head;
+			Entry& entry = m_entries[static_cast<size_t>(slot % m_entries.size())];
+			entry.frame = frame;
+			entry.publication = MeterPublication{};
+			return &entry.publication;
+		}
+
+		void endMeters(uint64_t slot) noexcept override { m_head = slot + 1; }
+
+		void publishMeters(uint64_t end) noexcept override
+		{
+			while (m_tail < m_head)
+			{
+				const Entry& entry = m_entries[static_cast<size_t>(m_tail % m_entries.size())];
+				if (entry.frame >= end)
+					break;
+				if (entry.publication.levelMeasured)
+					m_meter->publish(entry.publication.level);
+				++m_tail;
+			}
+		}
+
+		void restartMeters() noexcept override
+		{
+			m_tail = m_head;
+			m_meter->restart();
+			++restarts;
+		}
+
+		int restarts = 0;
+
+	private:
+		struct Entry
+		{
+			uint64_t frame = 0;
+			MeterPublication publication;
+		};
+		std::shared_ptr<LevelMeter> m_meter;
+		std::vector<Entry> m_entries;
+		uint64_t m_head = 0;
+		uint64_t m_tail = 0;
+	};
+
+	struct MeteredChain
+	{
+		explicit MeteredChain(int rmsMilliseconds = 10)
+		{
+			meter->setRms(rmsMilliseconds, false);
+			signal = std::make_shared<MeteredSignal>(meter);
+			sink = std::make_shared<LevelMeterSink>(meter, 16);
+			const auto link = std::make_shared<PrefetchChain>(2, g_capacity);
+			GraphDesc desc;
+			desc.nodes.push_back({NodeKind::OutputBus, 1, ChannelFormat::Stereo, nullptr});
+			desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, signal});
+			desc.audio.push_back({1, 0});
+			desc.stream = stream;
+			PrefetchChainDesc chain;
+			chain.nodes = {1};
+			chain.chain = link;
+			chain.meters = sink;
+			desc.chains.push_back(chain);
+			graph = std::make_unique<CompiledGraph>(desc, g_rate, g_frames);
+			stream->setLead(4 * g_frames);
+		}
+
+		void play(int64_t position, uint32_t frames = g_frames, bool playing = true)
+		{
+			const TransportSegment segment{0, frames, position};
+			TransportBlock transport;
+			transport.playing = playing;
+			transport.position = position;
+			transport.segments = playing ? &segment : nullptr;
+			transport.segmentCount = playing ? 1 : 0;
+			const gnubase::rt::ScopedRealtimeContext realtime;
+			stream->begin(*graph, transport, frames, g_rate);
+			graph->process(frames, transport);
+			stream->end(
+				*graph, frames, transport, playing ? position + frames : position, playing ? int64_t{1} << 40 : 0);
+		}
+
+		std::shared_ptr<LevelMeter> meter = std::make_shared<LevelMeter>();
+		std::shared_ptr<MeteredSignal> signal;
+		std::shared_ptr<LevelMeterSink> sink;
+		std::shared_ptr<PrefetchStream> stream = std::make_shared<PrefetchStream>();
+		std::unique_ptr<CompiledGraph> graph;
+	};
+}
+
+TEST_CASE("a chain publishes its meters when its frames play, not when it runs ahead", "[unit]")
+{
+	const auto link = std::make_shared<PrefetchChain>(2, g_capacity);
+	const auto sink = std::make_shared<RecordingMeterSink>();
+	auto track = std::make_shared<MeteredTrack>();
+	GraphDesc desc;
+	desc.nodes.push_back({NodeKind::OutputBus, 1, ChannelFormat::Stereo, nullptr});
+	desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, track});
+	desc.audio.push_back({1, 0});
+	desc.stream = std::make_shared<PrefetchStream>();
+	PrefetchChainDesc chain;
+	chain.nodes = {1};
+	chain.chain = link;
+	chain.meters = sink;
+	desc.chains.push_back(chain);
+	CompiledGraph graph(desc, g_rate, g_frames);
+	PrefetchStream& stream = *desc.stream;
+	stream.setLead(4 * g_frames);
+
+	// Plays one device block at position, as the audio engine does.
+	const auto play = [&](int64_t position)
+	{
+		const TransportSegment segment{0, g_frames, position};
+		TransportBlock transport;
+		transport.playing = true;
+		transport.position = position;
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		const gnubase::rt::ScopedRealtimeContext realtime;
+		stream.begin(graph, transport, g_frames, g_rate);
+		graph.process(g_frames, transport);
+		stream.end(graph, g_frames, transport, position + g_frames, int64_t{1} << 40);
+	};
+
+	play(0);
+	CHECK(sink->count == 0);
+	work(stream, 4);
+	CHECK(sink->count == 0);
+	for (size_t block = 1; block <= 4; ++block)
+	{
+		play(static_cast<int64_t>(block * g_frames));
+		REQUIRE(sink->count == block);
+		CHECK(sink->published[block - 1] == static_cast<float>(block * g_frames));
+	}
+}
+
+TEST_CASE("a chain publishes its meters through blocks of uneven length and one that is partly ahead", "[unit]")
+{
+	const auto link = std::make_shared<PrefetchChain>(2, g_capacity);
+	const auto sink = std::make_shared<RecordingMeterSink>();
+	auto track = std::make_shared<MeteredTrack>();
+	GraphDesc desc;
+	desc.nodes.push_back({NodeKind::OutputBus, 1, ChannelFormat::Stereo, nullptr});
+	desc.nodes.push_back({NodeKind::Channel, 0, ChannelFormat::Stereo, track});
+	desc.audio.push_back({1, 0});
+	desc.stream = std::make_shared<PrefetchStream>();
+	PrefetchChainDesc chain;
+	chain.nodes = {1};
+	chain.chain = link;
+	chain.meters = sink;
+	desc.chains.push_back(chain);
+	CompiledGraph graph(desc, g_rate, g_frames);
+	PrefetchStream& stream = *desc.stream;
+	stream.setLead(4 * g_frames);
+
+	int64_t position = 0;
+	const auto play = [&](uint32_t frames)
+	{
+		const TransportSegment segment{0, frames, position};
+		TransportBlock transport;
+		transport.playing = true;
+		transport.position = position;
+		transport.segments = &segment;
+		transport.segmentCount = 1;
+		const gnubase::rt::ScopedRealtimeContext realtime;
+		stream.begin(graph, transport, frames, g_rate);
+		graph.process(frames, transport);
+		stream.end(graph, frames, transport, position + frames, int64_t{1} << 40);
+		position += frames;
+	};
+	const auto expect = [&](size_t count, float last)
+	{
+		REQUIRE(sink->count == count);
+		if (count > 0)
+			CHECK(sink->published[count - 1] == last);
+	};
+
+	play(g_frames);
+	CHECK(sink->count == 0);
+	work(stream, 4);
+	expect(0, 0.0f);
+	play(framesOf(1, true));
+	expect(1, 64.0f);
+	play(framesOf(2, true));
+	expect(2, 128.0f);
+	play(framesOf(3, true)); // 24 frames: the entry at 192 starts in this block
+	expect(3, 192.0f);
+	play(framesOf(4, true));
+	expect(4, 256.0f);
+	play(framesOf(5, true)); // partly ahead: the head is 320, 40 frames in
+	expect(4, 256.0f);
+	work(stream, 4);
+	play(framesOf(6, true));
+	expect(5, 344.0f);
+	play(framesOf(7, true));
+	expect(6, 408.0f);
+	play(framesOf(8, true));
+	expect(7, 472.0f);
+	play(framesOf(9, true));
+	expect(8, 536.0f);
+}
+
+TEST_CASE("a meter's reset while a chain runs ahead keeps the maxima of the blocks that play after it", "[unit]")
+{
+	MeteredChain chain;
+	chain.signal->amplitude.store(0.8f);
+	chain.play(0);
+	LevelReading reading = chain.meter->read();
+	REQUIRE(reading.channels == 2);
+	CHECK(reading.peakMax[0] == Approx(0.8f).margin(0.01f));
+	CHECK(reading.rmsMax[0] == Approx(0.8f).margin(0.02f));
+
+	// Quiet blocks for longer than the RMS window, so only the maxima remember the loud block.
+	chain.signal->amplitude.store(0.2f);
+	int64_t position = g_frames;
+	for (int block = 0; block < 10; ++block)
+	{
+		chain.play(position);
+		position += g_frames;
+	}
+	work(*chain.stream, 4);
+	(*chain.meter).reset();
+	CHECK(chain.meter->read().peakMax[0] == 0.0f);
+	CHECK(chain.meter->read().rmsMax[0] == 0.0f);
+
+	for (int block = 1; block <= 4; ++block)
+	{
+		chain.play(position);
+		position += g_frames;
+		reading = chain.meter->read();
+		CHECK(reading.peakMax[0] == Approx(0.2f).margin(0.01f));
+		CHECK(reading.rmsMax[0] == Approx(0.2f).margin(0.02f));
+		if (block == 1)
+		{
+			const LevelReading frame = chain.meter->readFrame();
+			CHECK(frame.peak[0] == Approx(0.2f).margin(0.01f));
+		}
+	}
+}
+
+TEST_CASE("a stop starts the meters' windows over and drops what only ran ahead", "[unit]")
+{
+	MeteredChain chain;
+	chain.signal->amplitude.store(0.1f);
+	chain.play(0);
+	CHECK(chain.meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
+
+	chain.signal->amplitude.store(0.9f);
+	work(*chain.stream, 4);
+	chain.signal->amplitude.store(0.1f);
+	int64_t position = 64;
+	const int restarts = chain.sink->restarts;
+	chain.play(position, g_frames, false); // stopped: the chain restarts in this block
+	CHECK(chain.sink->restarts == restarts + 1);
+	CHECK(chain.meter->read().peakMax[0] == Approx(0.1f).margin(0.01f));
+	CHECK(chain.meter->read().rmsMax[0] == Approx(0.1f).margin(0.02f));
+
+	chain.play(position);
+	position += g_frames;
+	CHECK(chain.meter->read().rms[0] < 0.2f);
+	CHECK(chain.meter->read().rms[0] > 0.02f);
+	for (int block = 0; block < 74; ++block)
+	{
+		chain.play(position);
+		position += g_frames;
+	}
+	const LevelReading reading = chain.meter->read();
+	CHECK(reading.peak[0] == Approx(0.1f).margin(0.01f));
+	CHECK(reading.peakMax[0] == Approx(0.1f).margin(0.01f));
+	CHECK(reading.rmsMax[0] == Approx(0.1f).margin(0.02f));
 }
 
 TEST_CASE("chains that run ahead play what they play in the device's blocks, however far ahead they get", "[unit]")
@@ -578,6 +946,42 @@ TEST_CASE("a chain whose thread takes too long plays silence and is counted, the
 	// It went on where playback is, not where the thread was.
 	REQUIRE(!song.played[0]->empty());
 	CHECK((*song.played[0])[0].parameterValue == 200.0);
+}
+
+TEST_CASE("the stream measures how long each prefetch thread processes", "[unit]")
+{
+	Song song(2);
+	song.stream->setLead(1024);
+	Player ahead(song, song.compile(true));
+	ahead.block();
+	CHECK(song.stream->threads() == 0);
+	// The blocks of this song are short, so a clock with long ticks may measure none of them: count until it does.
+	uint64_t busy = 0;
+	while (busy == 0)
+	{
+		while (song.stream->work(1))
+		{
+		}
+		busy = song.stream->takeBusyNanoseconds(1);
+		ahead.block();
+	}
+	CHECK(song.stream->takeBusyNanoseconds(1) == 0); // taken
+	CHECK(song.stream->takeBusyNanoseconds(0) == 0); // another thread's
+	CHECK(song.stream->takeBusyNanoseconds(PrefetchStream::g_maxMeasuredThreads) == 0);
+
+	// Looking for work that isn't there is no load.
+	while (song.stream->work(1))
+	{
+	}
+	static_cast<void>(song.stream->takeBusyNanoseconds(1));
+	CHECK(!song.stream->work(1));
+	CHECK(song.stream->takeBusyNanoseconds(1) == 0);
+	{
+		const PrefetchThreads threads(*song.stream, 3, g_frames / g_rate);
+		CHECK(song.stream->threads() == 3);
+	}
+	CHECK(song.stream->threads() == 0);
+	CHECK(song.stream->takeBusyNanoseconds(0) == 0); // ended threads leave nothing for later ones
 }
 
 TEST_CASE("a graph refuses a chain that something else plays into", "[unit]")

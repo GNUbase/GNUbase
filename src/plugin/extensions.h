@@ -538,7 +538,7 @@ namespace gnubase::plugin
 		Win32,   // HWND in handle
 		Cocoa,   // NSView* in handle
 		X11,     // Window in handle
-		Wayland, // floating windows only; WindowHandle::exported names a window of another process
+		Wayland, // wl_surface* in handle, or WindowHandle::exported, which names a window of another process
 	};
 
 	// A window of the plugin host process, or of GNUbase for guiSetTransient. Native handles are 64 bits in every
@@ -584,7 +584,9 @@ namespace gnubase::plugin
 		virtual bool guiAdjustSize(uint32_t& width, uint32_t& height) const = 0; // to the nearest size the editor takes
 		virtual bool guiSetSize(uint32_t width, uint32_t height) = 0;
 		virtual bool guiSetParent(const WindowHandle& parent) = 0;
-		virtual bool guiSetTransient(const WindowHandle& owner) = 0; // floating: stay in front of this window
+		// Floating: stay in front of this window. Of a plugin in a host process also for an embedded editor on Wayland,
+		// whose frame then does.
+		virtual bool guiSetTransient(const WindowHandle& owner) = 0;
 		virtual bool guiShow() = 0;
 		virtual bool guiHide() = 0;
 
@@ -605,6 +607,14 @@ namespace gnubase::plugin
 		// A key press or release the editor didn't handle. The host runs the key command bound to it, so space starts
 		// playback while an editor has the focus.
 		virtual void guiKeyUnhandled(const KeyEvent& key) = 0;
+		// The outer rectangle of the editor's frame window on the desktop, in its pixels, when the user or the system
+		// moved or resized it (docs/features/plugin-editor-windows.md). A host process reports it; only the engine's
+		// HostGui receives it, and a plugin doesn't ask for it.
+		virtual void guiFrameMoved(int32_t /*x*/, int32_t /*y*/, uint32_t /*width*/, uint32_t /*height*/) {}
+		// A mouse button went down in a window of the editor's frame or of its view, as a click into the editor is:
+		// GNUbase closes the menus its editor header has open, which a click outside them closes (#69). A host process
+		// reports it; only the engine's HostGui receives it, and a plugin doesn't ask for it.
+		virtual void guiFramePressed() {}
 
 	protected:
 		~HostGui() = default;
@@ -632,7 +642,8 @@ namespace gnubase::plugin
 		~GuiCapture() = default;
 	};
 
-	// An area of the desktop, in its pixels.
+	// An area of the desktop, in its pixels, which are points on macOS: where an editor's frame window shows, its outer
+	// rectangle, or the area it is docked over.
 	struct EditorArea
 	{
 		int32_t x = 0;
@@ -661,6 +672,26 @@ namespace gnubase::plugin
 
 	protected:
 		~GuiDock() = default;
+	};
+
+	// The frame window of an editor in the plugin's host process (docs/features/plugin-editor-windows.md): the
+	// per-plugin setting Allow Window to be Resized (reference manual pp. 565, 988) and the frame's bounds for
+	// GNUbase's editor header. Plugin processes provide it; a plugin itself doesn't.
+	class GuiFrame
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.gui-frame"; }
+
+		// [main] Runs the editor without per-monitor DPI awareness, so that the OS scales its frame as a whole, also
+		// when the editor would take a scale: Allow Window to be Resized (reference manual p. 565), before the editor
+		// is created or shown. False if the plugin process can't.
+		virtual bool guiSetAllowWindowResize(bool allow) = 0;
+		// [main] The frame window's outer rectangle on the desktop, in its pixels. False without a frame window: a
+		// floating editor, or a system without frames.
+		virtual bool guiFrameBounds(EditorArea& bounds) const = 0;
+
+	protected:
+		~GuiFrame() = default;
 	};
 
 	// ---- Timers and file descriptors ----

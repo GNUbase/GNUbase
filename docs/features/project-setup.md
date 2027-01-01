@@ -22,6 +22,10 @@ so MCP and Lua scripts can do all it does.
     ([track-presets.md](track-presets.md)). `barOffset`: added to the bar numbers shown, -9999 to 9999.
   - `timeFormat`: the primary time format (p. 69): `barsBeats` (the default), `seconds`, `timecode`, `samples` or
     `userFrames`.
+  - `hmtType` and `hmtDepth`: Hermode tuning's type for MIDI notes (MIDI only, pp. 130, 1103): `none` (the default),
+    `reference` (pure 3/5), `classic` (pure 3/5 equalized), `popJazz` (3/5/7) or `baroque` (3/5 adaptive), and its
+    overall degree of retuning, 0 to 100 percent (the default 100). [midi-modifiers.md](midi-modifiers.md) describes
+    what the tracks with Apply Tuning and Use for Analysis do with them.
 - They are saved in the project file's GNUbase entry (`gnubase.json` in the DAWproject container, as `toJson(Project)`
   writes it); files from before have the defaults. Undo and redo restore them with the other project settings
   (`ProjectSettings` in `history.h`) and announce them with `project.changed`.
@@ -74,11 +78,13 @@ so MCP and Lua scripts can do all it does.
   project don't open it; Cancel leaves the new project as it is.
 - **What it shows.** The reference's sections: Project Duration (Start, Length, as timecodes at the project's frame
   rate), Project Frame Rate, Project Time Displays (Time Format, Bar Offset), Record File Format (Sample Rate, Conform
-  Audio Files, Bit Depth, Record File Type) and Other Project Settings (Stereo Pan Law, Volume Max). A value the lists
-  don't have, such as a sample rate set through the engine, is added to its list. The Sample Rate drop-down marks a
-  selected rate that the current audio device doesn't support in another color (p. 129), through the state class
-  `unsupported` when the device is internally clocked; a device that is externally clocked accepts mismatches and marks
-  none, and no device marks none either. The mark follows the selection as it changes.
+  Audio Files, Bit Depth, Record File Type), Other Project Settings (Stereo Pan Law, Volume Max) and Hermode Tuning
+  (HMT Type (MIDI only), HMT Depth (MIDI only); its whole number from 0 to 100 keeps the dialog open with the message
+  otherwise). A value the lists don't have, such as a sample rate set through the engine, is added to its list. The
+  Sample Rate drop-down marks a selected rate that the current audio device doesn't
+  support in another color (p. 129), through the state class `unsupported` when the device is internally clocked; a
+  device that is externally clocked accepts mismatches and marks none, and no device marks none either. The mark follows
+  the selection as it changes.
 - **OK and Cancel.** OK sends only what changed, with `project.set`, as one `history.transaction` named Project
   Setup; Cancel and Escape drop it. Timecodes are read at the frame rate chosen in the dialog; a Start or Length that
   isn't a timecode, a Bar Offset that isn't a whole number and what the engine refuses (for example FLAC at 32 bit
@@ -107,25 +113,26 @@ so MCP and Lua scripts can do all it does.
 
 ## Not yet
 
-- The reference's Time Offset for the other formats, Author and Company, Hermode tuning, and the project location with
-  Show in Explorer.
+- The reference's Time Offset for the other formats, Author and Company, and the project location with Show in
+  Explorer.
 
 ## Tests
 
 `tests/projectsetup_tests.cpp`: the sample rate schema advertises both bounds; the settings are set, announced, read by
 the audio engine, undone and saved and loaded with the project; combinations recording can't write and values out of
-range are refused; the time displays follow the frame rate, start time and bar offset. In the app, the dialog shows the
-defaults and OK sends a changed bit depth, frame rate, start, length, bar offset, pan law and maximum volume as one undo
-step; Cancel drops a change and an unreadable length keeps it open with the message; a new sample rate keeps the dialog
-open on an unsaved project with media, and conforms a saved project's audio file with the pool's job, which the pool
-shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another rate
-is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a save; the
-status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project Setup...
-opens it, and Escape closes it without a change; the Sample Rate drop-down marks the selected rate with `unsupported`
-when the dummy device doesn't support it, follows the selection, and marks nothing while the device is externally
-clocked; Get Frame Rate from Video reports a project without a video event and the engine's refusal messages without ids
-or command names, adopts a video's rate, relabels the start and length, keeps a typed start and length through the
-button and the frame rate list, applies the rate in one undo step on OK and drops it on Cancel, and
+range, an HMT Type the engine doesn't know and an HMT Depth outside 0 to 100 are refused; the time displays follow the
+frame rate, start time and bar offset. In the app, the dialog shows the defaults and OK sends a changed bit depth, frame
+rate, start, length, bar offset, pan law, maximum volume, HMT Type and HMT Depth as one undo step; Cancel drops a change
+and an unreadable length or an HMT Depth outside 0 to 100 keeps it open with the message; a new sample rate keeps the
+dialog open on an unsaved project with media, and conforms a saved project's audio file with the pool's job, which the
+pool shows, undone in one step, and doesn't with Conform Audio Files off; an unsaved project whose only file at another
+rate is missing, whether a clip uses it or not, the others at the new rate, takes the new rate without asking for a
+save; the status line shows a new record bit depth, follows undo and opens the dialog with a click; Project > Project
+Setup... opens it, and Escape closes it without a change; the Sample Rate drop-down marks the selected rate with
+`unsupported` when the dummy device doesn't support it, follows the selection, and marks nothing while the device is
+externally clocked; Get Frame Rate from Video reports a project without a video event and the engine's refusal messages
+without ids or command names, adopts a video's rate, relabels the start and length, keeps a typed start and length
+through the button and the frame rate list, applies the rate in one undo step on OK and drops it on Cancel, and
 `video.frameRateFromVideo` reports the rate without changing the project (`tests/videotrack_tests.cpp`).
 `tests/projectfiles_tests.cpp`: Run Setup on Create New Project is off by default and opens no dialog, on it opens
 Project Setup for a Create Empty Project and a template, Cancel leaves the new project in place, and `project.new`

@@ -198,13 +198,19 @@ TEST_CASE("the transport bar shows by default, set apart from the event display 
 		{
 			INFO(place << ", " << theme);
 			setTheme(app, theme);
-			const Rml::BoxEdge edge = place == "bottom" ? Rml::BoxEdge::Top : Rml::BoxEdge::Bottom;
-			CHECK(box(bar).GetEdge(Rml::BoxArea::Border, edge) >= 1.0F);
-			const auto& computed = bar.GetComputedValues();
-			const Rml::Colourb line = place == "bottom" ? computed.border_top_color() : computed.border_bottom_color();
-			CHECK(line.alpha == 255);
-			CHECK(line != computed.background_color());
-			CHECK(line != one(app, "#event-display").GetComputedValues().background_color());
+			// The bar lies on the window's background, the zones are panels with an edge of their own (#3365), below
+			// them with a gap between.
+			Rml::Element& zone = one(app, "#main-zone");
+			const Rml::Property* skin = zone.GetProperty("decorator");
+			REQUIRE(skin != nullptr);
+			CHECK(skin->ToString().find("panel.svg") != std::string::npos);
+			CHECK(bar.GetComputedValues().background_color() ==
+				bar.GetOwnerDocument()->GetComputedValues().background_color());
+			if (place == "bottom")
+				CHECK(top(bar) - (top(zone) + box(zone).GetSize(Rml::BoxArea::Border).y) >= 4.0F);
+			if (theme != "high-contrast") // black on black, set apart by the panels' white edge
+				CHECK(bar.GetComputedValues().background_color() !=
+					one(app, "#event-display").GetComputedValues().background_color());
 			app.screenshot(std::string("uifit-transport-").append(place).append("-").append(theme), {1024, 684});
 		}
 	}

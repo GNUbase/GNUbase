@@ -11,6 +11,7 @@
 #include "engine/processors/gainpan.h"
 #include "engine/processors/generators.h"
 #include "engine/processors/midieffects.h"
+#include "engine/processors/modulation.h"
 #include "engine/processors/sampler.h"
 #include "engine/processors/testsynth.h"
 
@@ -360,6 +361,23 @@ namespace gnubase::engine::processors
 						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
 						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
 					make<AmbisonicsRotator>()},
+				{{"autoPan", "Auto pan",
+					 "Moves the sound between the left and right stereo channels with a sine, triangle, square or "
+					 "random waveform, synced to the tempo; Link turns it into a volume chop. Its side-chain input "
+					 "moves its Width by the envelope of its signal above the threshold.",
+					 false, modulation::autoPanParameters(), 1},
+					make<modulation::AutoPanEffect>()},
+				{{"chopper", "Chopper",
+					 "Chops the signal's level with a sine, triangle or square waveform, or alternating between the "
+					 "channels unless Mono is on, synced to the tempo or at its own speed.",
+					 false, modulation::chopperParameters()},
+					make<modulation::ChopperEffect>()},
+				{{"chorus", "Chorus",
+					 "A single-stage chorus that doubles the signal with a slightly detuned, delayed copy, with a "
+					 "sine or triangle sweep in Hz or synced to the tempo, stereo width and Lo/Hi filters. Its "
+					 "side-chain input drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::chorusParameters(), 1},
+					make<modulation::ChorusEffect>()},
 				{{"compressor", "Compressor",
 					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked. "
 					 "Its side-chain input drives the detection when the side-chain is on.",
@@ -409,6 +427,12 @@ namespace gnubase::engine::processors
 					 "Six bands, each a bell, low or high shelf, or low or high cut with a slope of 6 to 48 dB/oct.",
 					 false, equalizerParameters()},
 					make<Equalizer>()},
+				{{"flanger", "Flanger",
+					 "A classic flanger with feedback, a sine or triangle sweep in Hz or synced to the tempo, "
+					 "manual sweep, a sweep from Lo range to Hi range and Lo/Hi filters. Its side-chain input "
+					 "drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::flangerParameters(), 1},
+					make<modulation::FlangerEffect>()},
 				{{"gainPan", "Gain and pan",
 					 "Gain in dB and, on stereo channels, balance with unity gain in the center.", false,
 					 {number(GainPan::Gain, "Gain", -96.0, 12.0, 0.0, "dB"),
@@ -443,6 +467,12 @@ namespace gnubase::engine::processors
 					 "the sum of their pitches (channel 1).",
 					 true, {}},
 					make<NoteProbe>()},
+				{{"phaser", "Phaser",
+					 "A swooshing phaser of four all-pass stages with feedback, a sine sweep in Hz or synced to the "
+					 "tempo, manual sweep, stereo spatial spread and Lo/Hi filters. Its side-chain input drives the "
+					 "sweep by the envelope of its signal above the threshold.",
+					 false, modulation::phaserParameters(), 1},
+					make<modulation::PhaserEffect>()},
 				{{"positionProbe", "Position probe",
 					 "Each frame's project position in samples while playing, -1 while stopped. For tests.", false, {}},
 					make<PositionProbe>()},
@@ -472,6 +502,24 @@ namespace gnubase::engine::processors
 						 number(TestSynth::Attack, "Attack", 0.0, 10.0, 0.005, "s"),
 						 number(TestSynth::Release, "Release", 0.0, 10.0, 0.05, "s")}},
 					make<TestSynth>()},
+				{{"tremolo", "Tremolo",
+					 "Amplitude modulation with a sine wave in Hz or synced to the tempo, stereo spatial spread and "
+					 "an output gain. Its side-chain input drives the modulation by the envelope of its signal "
+					 "above the threshold.",
+					 false, modulation::tremoloParameters(), 1},
+					make<modulation::TremoloEffect>()},
+				{{"twoStageChorus", "Two-stage chorus",
+					 "A two-stage chorus: two independent, cascaded chorus stages that double the signal with "
+					 "detuned copies, swept by a sine or triangle in Hz or synced to the tempo. Its side-chain "
+					 "input drives the sweep by the envelope of its signal above the threshold.",
+					 false, modulation::twoStageChorusParameters(), 1},
+					make<modulation::TwoStageChorusEffect>()},
+				{{"vibrato", "Vibrato",
+					 "Pitch modulation by a modulated delay, with a sine wave in Hz or synced to the tempo and "
+					 "stereo spatial spread. Its side-chain input drives the modulation by the envelope of its "
+					 "signal above the threshold.",
+					 false, modulation::vibratoParameters(), 1},
+					make<modulation::VibratoEffect>()},
 				{{"voiceChain", "Voice chain",
 					 "The usual processing for vocals in one effect: a low cut, a de-esser, a compressor, an "
 					 "equalizer, saturation, and sends to a short delay and a reverb, each with a switch. With "
@@ -559,6 +607,8 @@ namespace gnubase::engine::processors
 	const std::vector<ProgramInfo>& builtinPrograms(const std::string& id)
 	{
 		static const std::vector<ProgramInfo> none;
+		if (const std::vector<ProgramInfo>* programs = modulation::modulationPrograms(id))
+			return *programs;
 		static const std::vector<ProgramInfo> testSynth = {
 			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},
 			{"Pad", {{TestSynth::Level, 0.2}, {TestSynth::Attack, 1.0}, {TestSynth::Release, 3.0}}}};

@@ -113,6 +113,7 @@ namespace gnubase::engine
 				to.gate = from.gate;
 				to.compressor = from.compressor;
 				to.limiter = from.limiter;
+				to.modules = from.modules;
 			}
 		}
 
@@ -210,6 +211,8 @@ namespace gnubase::engine
 				channel.panBypass = saved.panBypass;
 				channel.sections.surround = saved.sections.surround;
 				channel.sections.speakers = saved.sections.speakers;
+				// The converter stands in for the panner, so it is part of the pan (p. 835).
+				channel.sections.converter = saved.sections.converter;
 			}
 			recallSections(channel.sections, saved.sections, what);
 			if (what.sends)

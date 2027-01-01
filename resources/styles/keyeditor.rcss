@@ -56,6 +56,31 @@
 	padding: 0 6dp;
 }
 
+/* The status line (pp. 1221, 1230), below the toolbar: it shows while the view's independent track loop is on, with
+   the loop's start and end. The themes give its fields the project window's status line's look. In the lower zone it
+   is part of the project window, whose document gives its own status line a display and a height: the editor names
+   itself here, as the list editor does, so that these rules win over that one and the line takes no height while the
+   loop is off, also there (#719). */
+.key-editor .key-editor-status
+{
+	flex-shrink: 0;
+	display: none;
+	align-items: center;
+	height: 20dp;
+	padding: 0 6dp;
+}
+
+.key-editor .key-editor-status.shown
+{
+	display: flex;
+}
+
+/* In an editor too low for it, where the note display would lose its row of notes to it (KeyEditor::fitStatusLine). */
+.key-editor .key-editor-status.shown.off
+{
+	display: none;
+}
+
 /* The Lyric field (#1860): a syllable or several, as wide as a few while it is empty, so that it can be clicked. */
 .key-editor-info textdisplay[field=lyric]
 {
@@ -164,6 +189,13 @@
 	right: 0;
 	height: 50%;
 	pointer-events: none;
+}
+
+/* The independent track loop takes the ruler's upper half where the locators lie: it hides them and shows its own bar
+   there (p. 1142, midieditor.rcss). */
+.ruler-locators.track-loop
+{
+	display: none;
 }
 
 .ruler-locator-range, .ruler-locator
@@ -669,11 +701,17 @@
 	pointer-events: none; /* the note or the expression editor's area takes the mouse */
 }
 
+/* A selected point (p. 1311): a thicker line, visible without a theme color of its own yet. */
+.key-expression-step.selected
+{
+	height: 3dp;
+}
+
 .key-expression-editor
 {
 	position: absolute;
 	height: 96dp;
-	min-width: 72dp; /* wider than Parameter Selection on a short note */
+	min-width: 160dp; /* wider than Parameter Selection, One-Shot Mode and Horizontal Snap on a short note */
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
@@ -682,6 +720,15 @@
 .key-expression-editor.off
 {
 	display: none;
+}
+
+/* The editor's top row: Parameter Selection, One-Shot Mode and Horizontal Snap (p. 1309). */
+.key-expression-controls
+{
+	display: flex;
+	flex-direction: row;
+	flex-shrink: 0;
+	align-items: flex-start;
 }
 
 .key-expression-type

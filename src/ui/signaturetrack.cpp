@@ -2,6 +2,8 @@
 // The time signature events on the signature track's lane and in the tempo track editor (ui/signaturetrack.h).
 #include "ui/signaturetrack.h"
 
+#include "ui/localization.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -69,7 +71,8 @@ namespace gnubase::ui
 
 	// The row.
 
-	SignatureRow::SignatureRow(EngineBinding& binding, Rml::Element& parent) : m_binding(binding)
+	SignatureRow::SignatureRow(EngineBinding& binding, const StringTable& strings, Rml::Element& parent)
+		: m_binding(binding), m_strings(strings)
 	{
 		Rml::ElementPtr element = parent.GetOwnerDocument()->CreateElement("div");
 		element->SetClassNames("signature-row");
@@ -208,8 +211,8 @@ namespace gnubase::ui
 				signatureText(change.signature);
 			if (m_clickPattern)
 			{
-				rml +=
-					R"(<span class="click-pattern-open" title="Click Pattern Editor">+</span><div class="click-pattern">)";
+				rml += R"(<span class="click-pattern-open" title="Click Pattern Editor" )"
+					   R"(data-i18n-title="clickPattern.title">+</span><div class="click-pattern">)";
 				for (const uint8_t accent : m_clickPattern(change))
 					rml += R"(<div class="click accent-)" + std::to_string(accent) + R"("/>)";
 				rml += "</div>";
@@ -220,6 +223,7 @@ namespace gnubase::ui
 		{
 			m_events->SetAttribute("events", rml);
 			m_events->SetInnerRML(rml);
+			localize(*m_events, m_strings);
 		}
 		m_field->SetClass("shown", m_editing.has_value());
 		for (int i = 0; i < m_events->GetNumChildren(); ++i)
@@ -392,7 +396,7 @@ namespace gnubase::ui
 	// The lane.
 
 	SignatureLane::SignatureLane(EventDisplay& display, EngineBinding& binding, const StringTable& strings)
-		: m_display(display), m_binding(binding), m_strings(strings), m_row(binding, display.eventArea())
+		: m_display(display), m_binding(binding), m_strings(strings), m_row(binding, strings, display.eventArea())
 	{
 		m_row.onRefusal([this](const std::string& error) { m_display.showRefusal(error); });
 		m_row.onSelect(
@@ -555,7 +559,7 @@ namespace gnubase::ui
 							: change.clickPattern);
 					return;
 				}
-			m_display.showRefusal("Select the time signature event whose click pattern to copy");
+			m_display.showRefusal(m_strings.text("clickPattern.selectSignature"));
 			return;
 		}
 		Json events = Json::array();
@@ -563,7 +567,7 @@ namespace gnubase::ui
 		{
 			if (!m_copiedPattern)
 			{
-				m_display.showRefusal("Copy a click pattern to the clipboard first");
+				m_display.showRefusal(m_strings.text("clickPattern.copyFirst"));
 				return;
 			}
 			const auto [copied, accents] = *m_copiedPattern;
@@ -575,8 +579,8 @@ namespace gnubase::ui
 				// Only into equal signatures (p. 163): a pattern fits the bars it was made for.
 				if (!(change.signature == copied))
 				{
-					m_display.showRefusal("The click pattern copied is for " + signatureText(copied) +
-						": select time signature events of " + signatureText(copied) + " only");
+					m_display.showRefusal(
+						m_strings.text("clickPattern.copiedFor", {{"signature", signatureText(copied)}}));
 					return;
 				}
 				events.push_back({{"bar", change.bar}, {"clickPattern", accents}});

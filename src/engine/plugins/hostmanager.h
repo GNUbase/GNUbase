@@ -139,6 +139,12 @@ namespace gnubase::engine::plugins
 		// where no monitor shows them. A floating editor is the plugin's own window: it shows where the plugin puts it.
 		void setVisibleEditors(bool visible) { m_visibleEditors = visible; }
 
+		// [any] The window of GNUbase's that the plugins' editors stay in front of, by its xdg-foreign handle, while
+		// GNUbase runs natively on Wayland; empty: none. The open editors on Wayland follow it on the job thread.
+		// Elsewhere the host processes find GNUbase's windows themselves.
+		void setEditorOwner(std::string window);
+		std::string editorOwner() const;
+
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
 		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
 		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
@@ -284,6 +290,7 @@ namespace gnubase::engine::plugins
 			std::vector<PluginFailure> failures;
 			std::vector<PluginRecovery> recoveries;
 			std::vector<std::vector<std::string>> moves;
+			std::string editorOwner;
 			std::map<std::string, FailureCount> failureCounts; // by plugin id
 			HostingMode mode = g_defaultHostingMode;
 			std::map<std::string, HostingMode> overrides;
@@ -306,7 +313,8 @@ namespace gnubase::engine::plugins
 		bool awayFromGroup(const Instance& instance) const;             // with Shared::mutex locked
 		static void post(Shared& shared, std::function<void()> job);
 		static std::vector<std::shared_ptr<plugin::remote::HostConnection>> dropUnused(Shared& shared);
-		static void refresh(Shared& shared, uint64_t id);
+		// [job thread] Runs work on the instance's plugin, which isn't destroyed meanwhile, if it still exists.
+		static void use(Shared& shared, uint64_t id, const std::function<void(plugin::remote::RemotePlugin&)>& work);
 		std::unique_ptr<plugin::remote::RemotePlugin> make(
 			const PluginRef& plugin, plugin::Host* engineHost, bool patient = false);
 		std::future<std::vector<std::string>> reload();

@@ -225,22 +225,6 @@
 	drag: drag;
 }
 
-/* The independent track loop in the ruler (docs/features/midi-editors.md): a bar along its upper edge, which code places
-   in percent of the ruler and shows while the loop is on and in sight. */
-.ruler-track-loop
-{
-	display: none;
-	position: absolute;
-	top: 0;
-	height: 5dp;
-	pointer-events: none;
-}
-
-.ruler-track-loop.shown
-{
-	display: block;
-}
-
 /* The arrow button at the ruler's right end, which with a right click in the ruler opens its time format menu
    (pp. 69, 1132). */
 .list-ruler-format
@@ -340,7 +324,8 @@
 .list-value-lane
 {
 	position: relative;
-	flex: 0 0 100dp;
+	flex: 0 1 100dp; /* the default window has less room (#3365) */
+	min-width: 60dp;
 }
 
 .list-value

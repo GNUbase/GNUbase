@@ -17,6 +17,11 @@
 // Anticipative processing in real time (#1866, docs/features/prefetch.md): threads of their own process the insert
 // chains that no live input reaches ahead of the device, in the device's own blocks, and the graph plays them back from
 // rings. Whatever isn't there in time is processed in the device's block, as without prefetching.
+namespace gnubase::engine
+{
+	struct MeterPublication;
+}
+
 namespace gnubase::engine::graph
 {
 	class CompiledGraph;
@@ -32,6 +37,24 @@ namespace gnubase::engine::graph
 		const int channels;
 		const uint32_t capacity;    // frames per channel
 		std::vector<float> samples; // channels rings, one after the other
+	};
+
+	// The meters of a channel or bus whose chain runs ahead (#3209): what a block measured ahead is published when
+	// the block plays, so meters show what is heard rather than what is rendered. The sink owns those measurements,
+	// as the audio engine does; the graph only knows their slots.
+	class MeterSink
+	{
+	public:
+		virtual ~MeterSink() = default;
+		// Prefetch thread: the publication that a block starting at frame measures into, in slot.
+		virtual MeterPublication* beginMeters(uint64_t frame, uint64_t& slot) noexcept = 0;
+		// Prefetch thread: the slot's publication is complete.
+		virtual void endMeters(uint64_t slot) noexcept = 0;
+		// Audio thread: publishes, in order, what measured ahead whose frames start before end.
+		virtual void publishMeters(uint64_t end) noexcept = 0;
+		// Audio thread, while nothing measures: the chain restarts, so what ran ahead is dropped and the meters'
+		// windows start over.
+		virtual void restartMeters() noexcept = 0;
 	};
 
 	// What one chain has processed ahead: its main output, its events and its state, by stream frame. The engine keeps
@@ -91,6 +114,8 @@ namespace gnubase::engine::graph
 		// Where the chain's nodes write their output for the live side or another chain. Empty: the chain's last node
 		// writes to the chain's main ring.
 		std::vector<PrefetchOutput> outputs;
+		// The channel's or bus's meters, which publish the measurements of blocks that ran ahead when they play.
+		std::shared_ptr<MeterSink> meters;
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from
@@ -102,6 +127,9 @@ namespace gnubase::engine::graph
 	class PrefetchStream
 	{
 	public:
+		// More prefetch threads than this work, but aren't measured.
+		static constexpr size_t g_maxMeasuredThreads = 64;
+
 		// Command thread: how many frames ahead of the device the chains run; 0 for none. Applies at once: a shorter
 		// lead lets the chains wait until the device has caught up.
 		void setLead(uint32_t frames) noexcept { m_lead.store(frames, std::memory_order_relaxed); }
@@ -156,11 +184,22 @@ namespace gnubase::engine::graph
 		// elsewhere.
 		int64_t readTo(const PrefetchChain& chain) const noexcept;
 
-		// A prefetch thread: processes a block of the chain that is furthest behind. False if there is nothing to do.
-		bool work() noexcept;
+		// A prefetch thread, by its number: processes a block of the chain that is furthest behind. False if there is
+		// nothing to do.
+		bool work(size_t thread = 0) noexcept;
 		// A prefetch thread: sleeps until the audio thread has played a block, or wakeAll.
 		void sleep() noexcept;
 		void wakeAll(int threads) noexcept { m_wake.release(threads); }
+
+		// PrefetchThreads, while none of them works: how many do for the stream. Any thread reads it.
+		void setThreads(size_t threads) noexcept;
+		size_t threads() const noexcept { return m_threads.load(std::memory_order_relaxed); }
+		// Audio thread: how long a thread has processed blocks since the last call, for the performance data (#3209). A
+		// block counts when it is done.
+		uint64_t takeBusyNanoseconds(size_t thread) noexcept
+		{
+			return thread < m_busy.size() ? m_busy[thread].exchange(0, std::memory_order_relaxed) : 0;
+		}
 
 	private:
 		// Playback without a jump: project position origin + frame at each stream frame below limit.
@@ -186,6 +225,8 @@ namespace gnubase::engine::graph
 		std::atomic<bool> m_paused{false};
 		std::atomic<int> m_working{0};
 		std::atomic<int> m_sleeping{0};
+		std::atomic<size_t> m_threads{0};
+		std::array<std::atomic<uint64_t>, g_maxMeasuredThreads> m_busy{};
 		rt::Semaphore m_wake;
 	};
 
@@ -201,7 +242,7 @@ namespace gnubase::engine::graph
 		PrefetchThreads& operator=(const PrefetchThreads&) = delete;
 
 	private:
-		void run(double periodSeconds) noexcept;
+		void run(size_t thread, double periodSeconds) noexcept;
 		void stop() noexcept;
 
 		PrefetchStream& m_stream;

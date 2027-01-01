@@ -119,13 +119,13 @@ namespace gnubase::engine
 		// Command thread: audition a draft in place of the normal click; nullopt restores the project settings.
 		void auditionClick(std::optional<metronome::MetronomeSettings> settings);
 		bool clickAuditioning() const { return m_clickAudition; }
-		// compileProject renders project, which the live snapshot needn't be (track.renderInPlace's complete signal
-		// path).
-		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
+		// project is project.get's, for names. compiled renders that project, whose JSON project then is, instead of
+		// the live snapshot (track.renderInPlace's complete signal path).
+		Jobs::Work mixdownWork(const Json& parameters, const Json& project, const Project* compiled = nullptr,
 			std::shared_ptr<MixdownFiles> batch = {});
 		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
-		// with the complete signal path per channel, one after the other. project is project.get's, and document the
-		// same parsed, which the first export that needs it makes for those after it.
+		// with the complete signal path per channel, one after the other. project is project.get's, and document a
+		// copy of the live one, which the first export that needs it makes for those after it.
 		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
 			const std::shared_ptr<MixdownFiles>& batch = {});
 
@@ -234,6 +234,9 @@ namespace gnubase::engine
 			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
 				(m_transport.playing() && settings.cycle && settings.punchIn);
 		}
+		// Command thread: the live project, which renders that play something else of it copy. Not the JSON of
+		// project.get, which lacks what isn't in the file.
+		void setProject(std::function<const Project&()> project) { m_project = std::move(project); }
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		void setWaitsForFaderWrites(std::function<bool()> waits) { m_waitsForFaderWrites = std::move(waits); }
@@ -270,6 +273,8 @@ namespace gnubase::engine
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
+		// The same: whether the transport plays, counts in to a recording or records (Transport::rolling).
+		bool transportRunning() const { return m_transport.rolling(); }
 
 		// Command thread: opens the device again at a new project sample rate if it supports it, and compiles a new
 		// graph if the project or the automatic monitoring mode changed since the last one.
@@ -277,12 +282,15 @@ namespace gnubase::engine
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
 		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
-		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play, or with an
-		// external effect on the way (requireHardware; project is the project's JSON). playPreview
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. previewWork
+		// is the work of a job that renders it in real time through the external effects and instruments on the way, or
+		// empty without any: it returns the path of its file, which goes with the work; project is the project's JSON.
+		// With waiting the command thread runs it, so the device has to play by its own clock. playPreview
 		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
 		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
 		// the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start, const Json& project);
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
+		Jobs::Work previewWork(double seconds, std::optional<time::Samples> start, const Json& project, bool waiting);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -326,7 +334,8 @@ namespace gnubase::engine
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, std::optional<double> scale);
+		plugins::SlotInstances::PendingEditor openSlotEditor(
+			ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
@@ -596,7 +605,7 @@ namespace gnubase::engine
 			ObjectId alone = 0;
 			bool masterFx = false;
 		};
-		// document is project parsed (parseFor in mixdown.cpp), or null for settings that don't need it.
+		// document is the live project's copy (copyFor in mixdown.cpp), or null for settings that don't need it.
 		std::vector<MixdownRender> mixdownRenders(
 			const Json& settings, const Json& project, const Project* document) const;
 		struct MixdownStart;
@@ -907,9 +916,20 @@ namespace gnubase::engine
 		// Command thread: the slots of the external effects and instruments that play in the snapshot (mixdown.cpp).
 		std::set<ObjectId> externalHardware(const RenderSnapshot& snapshot) const;
 		// Command thread: fails if rendering one of objects from point needs an external effect or instrument while the
-		// device can't play it, or with preview, at all. project, its JSON, names the slot (mixdown.cpp).
+		// device can't play it. project, its JSON, names the slot (mixdown.cpp).
 		void requireHardware(const RenderSnapshot& snapshot, const Json& project, const std::vector<ObjectId>& objects,
-			const std::string& point, bool preview = false) const;
+			const std::string& point) const;
+		// Command thread: the project, with what plays into the MIDI devices of the external instruments that a render
+		// of channels holds as the render plays it (playThroughInstruments), or null if nothing does (mixdown.cpp).
+		std::shared_ptr<const Project> throughInstruments(const std::vector<ObjectId>& channels) const;
+		// Command thread: what a preview renders; fails where renderPreview does.
+		struct PreviewRange
+		{
+			ObjectId bus = 0;
+			time::Samples from = 0;
+			time::Samples length = 0;
+		};
+		PreviewRange previewRange(double seconds, std::optional<time::Samples> start) const;
 		// Command thread: whether a render can play through external hardware now: the device runs, or it is the dummy
 		// device, which audio.render drives.
 		bool playsHardware() const { return m_device != nullptr && (m_device->running() || m_dummy != nullptr); }
@@ -969,6 +989,8 @@ namespace gnubase::engine
 			const audio::DeviceBlock& block, const Program& program, const graph::TransportBlock& transport) noexcept;
 		// Command thread: tells the recorder what the next recording records, if that changed.
 		void updateRecorder();
+		// What MIDI thru leaves out: midi.thruFilter's types, with midi.recordFilter's channels and controllers.
+		MidiFilter thruFilter() const;
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
@@ -986,6 +1008,8 @@ namespace gnubase::engine
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;     // the graph's meter.position
 		bool m_eqQuick = false;                                        // the graph's audio.eqTransition
 		bool m_treatMutedAudioLikeDeleted = true; // the playlists' editing.treatMutedAudioLikeDeleted
+		MidiFilter m_thruFilter;                  // the sequences' MidiSequence::thruFilter
+		bool m_recordEnableThru = true;           // and midi.recordEnableThru, for their thruOff
 		// The graph's latency constraining (the user settings audio.constrainLatency and
 		// audio.constrainLatencyThreshold, reference manual p. 994): while on, the insert slots of channels on a live
 		// path whose plugins report more latency than the threshold are turned off or switched to their low-latency
@@ -1236,7 +1260,9 @@ namespace gnubase::engine
 		{
 			std::shared_ptr<graph::PrefetchChain> chain;
 			std::map<RingKey, std::shared_ptr<graph::PrefetchRing>> rings;
-			bool ahead = false; // the newest graph lets it run ahead
+			std::shared_ptr<graph::MeterSink> meters; // what ran ahead measured, kept with the chain
+			std::shared_ptr<ChannelState> meterState; // whose meters they are
+			bool ahead = false;                       // the newest graph lets it run ahead
 		};
 		std::map<ObjectId, KeptChain> m_prefetchChains;
 		size_t m_prefetchedChannels = 0;
@@ -1361,6 +1387,7 @@ namespace gnubase::engine
 		std::atomic<bool> m_resetPerformance{false};
 		PerformanceHistory m_performanceHistory; // written like m_meter
 		uint64_t m_overloadsSeen = 0;            // like m_meter: the device's overloads() that m_performanceHistory has
+		uint64_t m_prefetchDropoutsSeen = 0;     // and m_prefetch's dropouts() that the two have
 		std::atomic<bool> m_midiReset{false};    // manual reset requested by the command thread
 		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
@@ -1423,8 +1450,9 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;           // setTransportHook
-		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		TransportHook m_transportHook;             // setTransportHook
+		std::function<const Project&()> m_project; // setProject
+		std::function<bool()> m_playsAutomation;   // setPlaysAutomation
 		std::function<bool()> m_waitsForFaderWrites;
 		struct FaderClock
 		{

@@ -256,8 +256,11 @@ TEST_CASE("a built-in effect's side-chain input is a port its plugin switches an
 	CHECK(extension<AudioPorts>(*gain)->audioPortCount(true) == 1);
 	CHECK(extension<AudioPortsActivation>(*gain) == nullptr);
 
-	// The compressor, the delay and the gate each have a side-chain input after their main input.
-	for (const char* id : {"builtin:compressor", "builtin:delay", "builtin:gate"})
+	// The compressor, the delay, the gate and the modulation effects with one (not the chopper) each have a
+	// side-chain input after their main input.
+	for (const char* id :
+		{"builtin:autoPan", "builtin:chorus", "builtin:compressor", "builtin:delay", "builtin:flanger", "builtin:gate",
+			"builtin:phaser", "builtin:tremolo", "builtin:twoStageChorus", "builtin:vibrato"})
 	{
 		const std::unique_ptr<Plugin> plugin = factory.create(id, host);
 		REQUIRE(plugin);

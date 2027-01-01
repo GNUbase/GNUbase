@@ -71,6 +71,35 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   its level. They apply only while the track is an object's source track; otherwise the saved values stay for the next
   time and the channel plays without them. They reach the fader as strip parameter events (ids 107 to 109), so changes
   apply while playing, and their gains glide over 5 ms. `channel.set` refuses an empty `objectZones` list.
+- **Format converter** (pp. 831-836, `src/engine/document/formatconverter.h`). Where a channel is wider than its
+  destination, the converter takes the place of its panner: `pannerFor` gives it `Panner::Converter`, so its node puts
+  out the destination's format and the channel's other speakers are silent, and the graph adds it without converting.
+  A stereo channel into a mono destination keeps its panner (p. 831), and sends keep the graph's conversion. A cue
+  send of a channel wider than its cue mix gets the converter of its own (p. 831): it plays after the cue send's gain,
+  from the channel's format into the cue mix's, with its own filters' states. `formatConverterGains` folds with
+  `conversionGains` and scales by the settings, so a project that changes none of them folds as the tables did, gain for
+  gain. What does change is that the channel's output is now as wide as its destination, where the graph converted at
+  the destination's own node before: so a 5.1 track on a stereo bus has a stereo PostPanner meter, gives its post-fader
+  plugins stereo where it gave them 5.1, sends post-fader side-chain sources stereo, and exports as stereo from its
+  `output` (p. 835). The settings are the channel's `converter` in `channel.set` (and its `cueSends`') and in the
+  project file; they stay where the channel has no converter, for the next destination that needs one.
+  | Key | Range | Default | |
+  |---|---|---|---|
+  | `centerLevel`, `lfeLevel`, `surroundLevel`, `sideLevel`, `topLevel` | -144 to 12 dB | 0 | Center Level, LFE Fader Level, Surround Level, Side Level and Top Level: the channels a downmix folds (p. 834) |
+  | `gain` | -144 to 12 dB | 0 | Global Gain Level: every output channel |
+  | `inputs`, `outputs` | `{solo: [...], mute: [...]}`, by speaker name | empty | the Input and Output sections' solo and mute; muted channels don't play, and while any is soloed, only the soloed ones |
+  | `soloFront`, `soloSurround`, `soloSide`, `soloTop`, `soloLfe` | false, true | false | the center section's Solo Channel buttons: they solo the channels of that kind at the input and the output, the front ones being L, R and C |
+  | `listenToCenter` | false, true | false | Listen to Solo Channels on Center Channel: what plays goes to C, or in equal parts to L and R where the destination has no C |
+  | `listenSurroundFront` | false, true | false | Listen to Surround Channels on Front Channels: the surround and side channels alone, each on the front speaker of its side at -6.02 dB, as the Control Room's listen folds them |
+  | `lfeLowPass`, `ltRt`, `ltRtPhaseShift` | false, true | false | the low-pass on the LFE channel, the Lt/Rt matrix encoding of a 5.1 mix into stereo and its 90-degree phase shift, which goes with the encoding and only from 5.1 into stereo, from `src/engine/audio/downmix.h`, as the Control Room's downmix presets have them (p. 834); switching `ltRt` on sets `surroundLevel` to -1.2 dB unless the change gives one |
+
+  Soloing and muting happen in the gains, so they cost nothing while the audio plays; a graph whose gains changed glides
+  from the last ones over 5 ms, which the channel's state keeps, so that dragging a level doesn't crackle. The low-pass
+  and the phase shift filter the LFE and the front and surround channels before the downmix, with states that stay while
+  their format and the sample rate stay, and their all-pass branches add no latency, so the delay compensation has none
+  to make up for.
+  The levels and the switches are not automatable yet, and the converter has no insert effect of its own yet: it is
+  the panner's stand-in.
 - **Automation.** The settings are parameters of the channel strip (`strip` targets with the ids 80 to 106,
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has the panner's on a channel with the surround panner and
@@ -214,8 +243,9 @@ the views (p. 822; overview mode shows positions outside the room that automatio
 at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
 channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
 panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns (pp.
-819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's
-panel and levels, its low-pass filter and Lt/Rt encoding, and its use as an insert effect (pp. 831-836). In Ambisonics:
+819-820, 828-829); panning surround and 3D channels; choosing the channel panner (pp. 831-833); the format converter's panel, its
+automation, its presets and its use as an insert effect with a format of its own per slot (pp. 831-836), and its
+settings in link groups. In Ambisonics:
 field size and distance in the panner (p. 857), binaural decoding from SOFA files and the decoder's other HRTF modes
 (pp. 860-861), the fourth order at 192 kHz, which needs more than one core with MSVC and Clang and which partitioned
 convolution would solve, tracking devices other than the OSC server and the Head Tracking window's Rescan Connected
@@ -249,6 +279,13 @@ the Object Mode's settings (the manual does not exclude it).
   for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
   reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
   limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
+- `tests/formatconverter_tests.cpp`: the converter's defaults are the downmix tables gain for gain, for every pair of
+  speaker formats, and it takes the place of the panner exactly where a wider channel reaches a narrower one; its
+  levels, its input and output solo and mute, its solo buttons, its listens and the Lt/Rt matrix shape the downmix; the
+  low-pass on the LFE channel and the phase shift of the surround channels; a 5.1 track's downmix on a stereo output
+  through the engine, the same on both sides bit for bit, with a lowered center level and a muted right side; and the
+  settings saved with the channel and a cue send, undone, refused out of range, and kept where the channel has no
+  converter.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
   `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer

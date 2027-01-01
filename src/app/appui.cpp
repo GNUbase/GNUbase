@@ -125,6 +125,46 @@ namespace gnubase::app
 			std::function<void()> m_reload;
 		};
 
+		// Listens to the menus a plugin editor's header opens (g_menuOpenEvent, #69): the header's window grows for the
+		// room a menu needs, as a floating strip's window does (#2443).
+		class HeaderMenu final : public Rml::EventListener
+		{
+		public:
+			explicit HeaderMenu(std::function<void(Rml::ElementDocument&, float)> opened) : m_opened(std::move(opened))
+			{
+			}
+			HeaderMenu(const HeaderMenu&) = delete;
+			HeaderMenu& operator=(const HeaderMenu&) = delete;
+			HeaderMenu(HeaderMenu&&) = delete;
+			HeaderMenu& operator=(HeaderMenu&&) = delete;
+			~HeaderMenu() override = default;
+
+			void ProcessEvent(Rml::Event& event) override
+			{
+				const Rml::Element* target = event.GetTargetElement();
+				Rml::ElementDocument* document = target != nullptr ? target->GetOwnerDocument() : nullptr;
+				if (document != nullptr && event.GetType() == ui::g_menuOpenEvent)
+					m_opened(*document, event.GetParameter("bottom", 0.0F));
+			}
+
+		private:
+			std::function<void(Rml::ElementDocument&, float)> m_opened;
+		};
+
+		// The frame window's outer rectangle of an editor event (plugin.editorOpened or plugin.editorFrame), if it has
+		// one.
+		std::optional<ui::Rect> editorFrameOf(const engine::Json& data)
+		{
+			const engine::Json frame = data.value("frame", engine::Json());
+			if (frame.is_object())
+				return ui::Rect{
+					frame.value("x", 0), frame.value("y", 0), frame.value("width", 0), frame.value("height", 0)};
+			if (data.contains("x") && data.contains("y") && data.contains("width") && data.contains("height"))
+				return ui::Rect{
+					data.value("x", 0), data.value("y", 0), data.value("width", 0), data.value("height", 0)};
+			return std::nullopt;
+		}
+
 		// GNUbase's fonts, which documents need, then the themes.
 		ui::Themes fontsAndThemes(const std::filesystem::path& resources)
 		{
@@ -156,8 +196,10 @@ namespace gnubase::app
 			addUiFunctions(lua, shell);
 		}
 
-		// The tracks that track.import or track.export left out (skipped) for the message that tells, or empty.
-		std::string leftOut(const engine::Json& result)
+		// The tracks that track.import or track.export left out (skipped) as the notice says them: the table's
+		// notices.exportTracksLeftOut, one form for a single track and another for several, with their names as user
+		// data in a span of their own. Empty if none stayed behind.
+		std::string leftOut(const ui::StringTable& strings, const engine::Json& result)
 		{
 			const engine::Json& skipped = result.at("skipped");
 			if (skipped.empty())
@@ -165,13 +207,13 @@ namespace gnubase::app
 			std::string names;
 			for (const engine::Json& track : skipped)
 				names += (names.empty() ? "" : ", ") + track.at("name").get<std::string>();
-			return std::string(skipped.size() == 1 ? "the track " : "the tracks ") + names +
-				", which can't be imported or exported yet";
+			return ui::localizedRml(strings, "notices.exportTracksLeftOut", skipped.size(), {{"tracks", names}});
 		}
 
 		// The key command assignments as an HTML table (reference manual p. 1560): every command with the keys that run
-		// it, by category. File > Export > Key Command Assignments writes it.
-		std::string keyAssignmentsHtml(const engine::Json& assignments)
+		// it, by category. File > Export > Key Command Assignments writes it, in the language the UI speaks: its title,
+		// heading and column heads are the table's, while command names and keys are the engine's and the platform's.
+		std::string keyAssignmentsHtml(const ui::StringTable& strings, const engine::Json& assignments)
 		{
 			const auto escape = [](const std::string& text)
 			{
@@ -211,15 +253,23 @@ namespace gnubase::app
 				}
 				return text + ")";
 			};
+			const std::string title = escape(strings.text("keyCommands.assignmentsTitle"));
 			std::ostringstream html;
 			html << "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-					"<title>Key Command Assignments</title>\n<style>\n"
+					"<title>"
+				 << title
+				 << "</title>\n<style>\n"
 					"body { font-family: sans-serif; margin: 2em; }\n"
 					"table { border-collapse: collapse; }\n"
 					"th, td { border: 1px solid #808080; padding: 0.3em 0.8em; text-align: left; vertical-align: top; "
 					"}\n"
-					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>Key Command Assignments</h1>\n"
-					"<table>\n<thead><tr><th>Category</th><th>Command</th><th>Key</th></tr></thead>\n<tbody>\n";
+					"th { background: #eeeeee; }\n</style>\n</head>\n<body>\n<h1>"
+				 << title
+				 << "</h1>\n"
+					"<table>\n<thead><tr><th>"
+				 << escape(strings.text("keyCommands.assignmentsCategory")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsCommand")) << "</th><th>"
+				 << escape(strings.text("keyCommands.assignmentsKey")) << "</th></tr></thead>\n<tbody>\n";
 			for (const engine::Json& entry : assignments)
 			{
 				const std::string command = entry.at("command").get<std::string>();
@@ -1094,6 +1144,174 @@ namespace gnubase::app
 			m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", true}}, [](const engine::Result&) {});
 	}
 
+	ui::Rect AppUi::pluginEditorHeaderBounds(const ui::Rect& frame) const
+	{
+		const std::vector<ui::Display> displays = m_shell.displays();
+		const ui::Display* display = ui::displayOf(frame, displays);
+		const float scale = (display != nullptr ? display->scale : 1.0F) * m_shell.uiScale();
+		const int height = std::max(1, static_cast<int>(std::lround(32.0F * scale)));
+		const int width = std::max(frame.width, 1);
+		const int x = frame.x;
+		int y = frame.y - height;
+		if (display != nullptr && y < display->bounds.y)
+			y = frame.y + frame.height; // no room above it: below the frame
+		return {x, y, width, height};
+	}
+
+	void AppUi::updateEditorOwner()
+	{
+		for (const ui::WindowId window : {m_windows.focusedWindow(), m_editorOwner.first, m_main.id()})
+		{
+			std::string handle = m_windows.exportedHandle(window);
+			if (handle.empty())
+				continue; // it has none (yet) or is gone, or no window has the focus
+			if (handle != m_editorOwner.second)
+			{
+				m_binding.send("plugin.setEditorOwner", {{"window", handle}}, [](const engine::Result&) {});
+				m_editorOwner = {window, std::move(handle)};
+			}
+			return;
+		}
+	}
+
+	void AppUi::updatePluginEditorHeader(uint64_t slot)
+	{
+		const auto found = m_pluginEditorHeaders.find(slot);
+		if (found == m_pluginEditorHeaders.end())
+			return;
+		PluginEditorHeader& header = found->second;
+		const bool wanted = m_openPluginEditors.count(slot) != 0 && header.shown && !header.floating &&
+			header.frame.has_value() && header.frame->width > 0 && header.frame->height > 0;
+		if (!wanted)
+		{
+			if (header.window != 0)
+			{
+				if (m_shell.find(header.window) != nullptr)
+					m_shell.close(header.window);
+				header.window = 0;
+			}
+			// No menu of a closed window is open any more: the next one opens at the header's own bounds, not at the
+			// bounds a menu grew the last one to.
+			header.normal.reset();
+			header.bottom = 0.0F;
+			return;
+		}
+		const ui::Rect bounds = pluginEditorHeaderBounds(*header.frame);
+		if (header.window != 0 && m_shell.find(header.window) == nullptr)
+		{
+			header.window = 0; // the user closed it, and the menu that was open with it
+			header.normal.reset();
+			header.bottom = 0.0F;
+		}
+		if (header.window == 0)
+		{
+			ui::WindowSpec spec;
+			spec.title = m_strings.text("pluginHeader.title");
+			spec.bounds = bounds;
+			spec.place = false;
+			spec.borderless = true;
+			spec.utility = true;
+			spec.focusable = false;
+			spec.frameLayer = true;
+			spec.hidden = m_hidden;
+			const ui::Window& window = m_shell.open(spec);
+			Rml::ElementDocument* document =
+				window.context().LoadDocument((m_resources / "ui" / "plugin-editor-header.rml").generic_u8string());
+			if (document == nullptr)
+			{
+				m_shell.close(window.id());
+				return;
+			}
+			document->SetAttribute("slot", std::to_string(slot));
+			document->SetAttribute("window", std::to_string(window.id()));
+			document->AddEventListener(m_menuOpenEvent, m_headerMenus.get());
+			document->Show();
+			header.window = window.id();
+			return;
+		}
+		// A menu that grew the window keeps it grown while it is open, and the frame may move meanwhile: the window
+		// follows it, with the room the menu asked for.
+		ui::Rect shown{bounds};
+		const ui::Window* window = m_shell.find(header.window);
+		if (header.normal && window != nullptr)
+		{
+			header.normal = bounds;
+			shown = pluginEditorHeaderMenuBounds(bounds, header.bottom, window->context().GetDimensions().y);
+		}
+		const ui::Rect current = m_shell.bounds(header.window);
+		if (!(current == shown))
+			m_shell.setBounds(header.window, shown, false);
+	}
+
+	// The bounds a header's window needs for a menu whose bottom is bottom dp high, from the header's bounds without
+	// it: it grows down, as far as its monitor's usable area goes, and up for the rest. The menu opens where it would
+	// have: the window's pixels keep their place in it.
+	ui::Rect AppUi::pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const
+	{
+		if (pixels <= 0 || normal.height <= 0 || bottom <= static_cast<float>(pixels))
+			return normal;
+		ui::Rect grown = normal;
+		grown.height =
+			static_cast<int>(std::ceil(bottom * static_cast<float>(normal.height) / static_cast<float>(pixels)));
+		const std::vector<ui::Display> displays = m_shell.displays();
+		if (const ui::Display* display = ui::displayOf(normal, displays))
+		{
+			const ui::Rect& usable = display->usable;
+			grown.height = std::min(grown.height, usable.height);
+			grown.y = std::max(usable.y, std::min(normal.y, usable.y + usable.height - grown.height));
+		}
+		return grown;
+	}
+
+	// A menu that opens in a header's window, 32 dp high, gets the room it needs (#69), as a menu in a floating strip's
+	// window does (#2443): the window grows, and gets its bounds back once no menu is open in it (the step's
+	// afterUpdate, which also takes the bounds back from a header the user has closed meanwhile).
+	void AppUi::growPluginEditorHeader(Rml::ElementDocument& document, float bottom)
+	{
+		const auto id = document.GetAttribute<uint64_t>("window", 0);
+		const ui::Window* window = m_shell.find(static_cast<ui::WindowId>(id));
+		if (window == nullptr)
+			return;
+		const auto found = std::find_if(m_pluginEditorHeaders.begin(), m_pluginEditorHeaders.end(),
+			[id](const std::pair<const uint64_t, PluginEditorHeader>& entry) { return entry.second.window == id; });
+		if (found == m_pluginEditorHeaders.end())
+			return;
+		PluginEditorHeader& header = found->second;
+		const ui::Rect bounds = m_shell.bounds(header.window);
+		const ui::Rect grown = pluginEditorHeaderMenuBounds(bounds, bottom, window->context().GetDimensions().y);
+		if (grown == bounds)
+			return;
+		header.bottom = bottom;
+		// The bounds without a menu, which a second menu that opens before the step's afterUpdate gave them back keeps:
+		// they are not the grown ones, which would leave the header that tall over the editor.
+		if (!header.normal)
+			header.normal = bounds;
+		m_shell.setBounds(header.window, grown, false);
+	}
+
+	// The header never has the keyboard focus, so a click into the editor or another window reaches none of its
+	// elements, where it would close an open menu as a click outside the menu does (#69): a press in another window of
+	// GNUbase's, whose id pressed names, or in the editor's frame of its host process, which leaves pressed 0, closes
+	// the menus a header has open, as if it had landed outside them.
+	void AppUi::closePluginEditorHeaderMenus(ui::WindowId pressed)
+	{
+		for (const auto& [slot, header] : m_pluginEditorHeaders)
+		{
+			ui::Window* shown = header.window != 0 && header.window != pressed ? m_shell.find(header.window) : nullptr;
+			if (shown == nullptr || shown->context().GetNumDocuments() == 0)
+				continue;
+			Rml::ElementDocument* document = shown->context().GetDocument(0);
+			Rml::ElementList open;
+			document->QuerySelectorAll(open, "menu.open");
+			if (open.empty())
+				continue;
+			document->DispatchEvent(Rml::EventId::Mousedown, Rml::Dictionary());
+			// The window gets its bounds back in the step's afterUpdate, which needs it to draw: no input reaches the
+			// header's own window, whose menu closing changes nothing the press draws.
+			shown->requestRender();
+		}
+	}
+
 	void AppUi::editorKey(const engine::Json& data)
 	{
 		const uint32_t modifiers = data.at("modifiers").get<uint32_t>();
@@ -1143,20 +1361,29 @@ namespace gnubase::app
 				  ++m_resets;
 				  m_pluginsTried = false;
 				  m_openPluginEditors.clear();
+				  std::vector<ui::WindowId> headers;
+				  for (const auto& [slot, header] :
+					  std::exchange(m_pluginEditorHeaders, std::map<uint64_t, PluginEditorHeader>{}))
+					  if (header.window != 0)
+						  headers.push_back(header.window);
 				  m_editorJobs.clear();
 				  m_pluginWindowsHidden = false;
 				  // The modulators' control panels go with their project. Later in the step: they listen to this event.
 				  m_shell.post(
-					  [this]
+					  [this, headers = std::move(headers)]
 					  {
 						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
 							  if (m_shell.find(panel.first) != nullptr)
 								  m_shell.close(panel.first);
-						  // So does the Remote Control Editor's window: ids start again in every project, so its slot
-						  // may hold another plug-in now, and Apply would save the layouts it shows for that one.
+						  // So does the Remote Control Editor's window: ids start again in every project, so its
+						  // slot may hold another plug-in now, and Apply would save the layouts it shows for
+						  // that one.
 						  if (m_shell.find(m_remoteControlEditorWindow) != nullptr)
 							  m_shell.close(m_remoteControlEditorWindow);
 						  m_remoteEditor.reset();
+						  for (const ui::WindowId header : headers)
+							  if (m_shell.find(header) != nullptr)
+								  m_shell.close(header);
 					  });
 				  showMissingFiles();
 				  showMissingPorts();
@@ -1169,10 +1396,66 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened", [this](const engine::Event& event)
-			  { m_openPluginEditors.insert(event.data.at("slot").get<uint64_t>()); })),
-		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed", [this](const engine::Event& event)
-			  { m_openPluginEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened",
+			  [this](const engine::Event& event)
+			  {
+				  const engine::Json& data = event.data;
+				  const uint64_t slot = data.at("slot").get<uint64_t>();
+				  m_openPluginEditors.insert(slot);
+				  PluginEditorHeader& header = m_pluginEditorHeaders[slot];
+				  header.floating = data.value("floating", false);
+				  header.shown = data.value("shown", true);
+				  header.frame = editorFrameOf(data);
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  m_openPluginEditors.erase(slot);
+				  ui::WindowId window = 0;
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+				  {
+					  window = found->second.window;
+					  m_pluginEditorHeaders.erase(found);
+				  }
+				  m_shell.post(
+					  [this, window]
+					  {
+						  if (window != 0 && m_shell.find(window) != nullptr)
+							  m_shell.close(window);
+					  });
+			  })),
+		  m_pluginEditorShown(m_binding.on("plugin.editorShown",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+					  found->second.shown = true;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorHidden(m_binding.on("plugin.editorHidden",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const auto found = m_pluginEditorHeaders.find(slot); found != m_pluginEditorHeaders.end())
+					  found->second.shown = false;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorFrame(m_binding.on("plugin.editorFrame",
+			  [this](const engine::Event& event)
+			  {
+				  const uint64_t slot = event.data.at("slot").get<uint64_t>();
+				  if (const std::optional<ui::Rect> frame = editorFrameOf(event.data))
+					  m_pluginEditorHeaders[slot].frame = frame;
+				  m_shell.post([this, slot] { updatePluginEditorHeader(slot); });
+			  })),
+		  m_pluginEditorPressed(m_binding.on("plugin.editorPressed",
+			  [this](const engine::Event&)
+			  {
+				  // Not under the input that reached the header, whose document a press in a menu closes.
+				  m_shell.post([this] { closePluginEditorHeaderMenus(0); });
+			  })),
 		  m_pluginEditorKey(
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
 		  m_editInstrumentJobFinished(m_binding.on(
@@ -1218,6 +1501,8 @@ namespace gnubase::app
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
+		m_headerMenus = std::make_unique<HeaderMenu>(
+			[this](Rml::ElementDocument& document, float bottom) { growPluginEditorHeader(document, bottom); });
 		initLua(m_lua, m_shell);
 		addLocalizationFunctions();
 		setupShellHooks();
@@ -1297,12 +1582,15 @@ namespace gnubase::app
 				if (m_eventDisplay && m_quantizePanel.expired())
 					m_eventDisplay->setCuttingPositions({});
 				updateMixerWindows();
+				updateEditorOwner();
 				if (m_keyboard && m_shell.find(m_keyboardWindow) == nullptr)
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
 				if (m_performanceMonitor && m_shell.find(m_performanceMonitorWindow) == nullptr)
 					m_performanceMonitor.reset(); // it asks the engine only while its window is open
+				if (m_mappingAssistant && m_shell.find(m_mappingAssistantWindow) == nullptr)
+					m_mappingAssistant.reset(); // so too
 				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
 				{
 					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
@@ -1323,8 +1611,7 @@ namespace gnubase::app
 					{
 						m_markerLines->deselect();
 						deselectTempoEvents();
-						if (m_arrangerLane)
-							m_arrangerLane->deselect();
+						deselectLanes();
 						if (m_signatureLane)
 							m_signatureLane->row().setSelection({});
 					}
@@ -1345,8 +1632,7 @@ namespace gnubase::app
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
-					if (m_arrangerLane)
-						m_arrangerLane->deselect();
+					deselectLanes();
 					if (m_signatureLane && !m_signatureLane->row().selection().empty())
 						m_signatureLane->row().setSelection({});
 				}
@@ -1366,14 +1652,15 @@ namespace gnubase::app
 						{
 							m_markerLines->deselect();
 							deselectTempoEvents();
-							if (m_arrangerLane)
-								m_arrangerLane->deselect();
+							deselectLanes();
 							if (m_signatureLane)
 								m_signatureLane->row().setSelection({});
 						}
 					}
 				}
 				updateInfoLines();
+				if (const std::shared_ptr<ui::ChordEditorPanel> editor = m_chordEditor.lock())
+					editor->update();
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
@@ -1725,6 +2012,17 @@ namespace gnubase::app
 							});
 					});
 			}});
+		// The chord track's chord editor and assistant (reference manual pp. 1321-1329, docs/features/chord-track.md).
+		// Its tab starts hidden: Project > Chord Track > Show/Hide Chord Editor shows it.
+		m_docking.add({"chordEditor", "panel.chordEditor", "project", "lower",
+			[this](Rml::Element& element)
+			{
+				auto editor = std::make_shared<ui::ChordEditorPanel>(
+					m_binding, m_strings, element, [this] { return m_chordLane.get(); });
+				m_chordEditor = editor;
+				return editor;
+			},
+			true});
 		// The editor of the selected event's extension (reference manual pp. 707-708, docs/features/extensions.md).
 		m_docking.add({"extension", "panel.extension", "project", "lower",
 			[this](Rml::Element& element) { return createExtensionPanel(element); }, true});
@@ -1821,7 +2119,9 @@ namespace gnubase::app
 							m_openExternally(std::filesystem::u8path(folder), false);
 					},
 					[this] { m_shell.post([this] { m_docking.setFloating("midiRemote", true); }); },
-					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); });
+					[this] { openOnce(m_main, "add-midi-controller-surface.rml", m_addMidiSurface); },
+					[this](const std::string& surface, const std::string& control)
+					{ m_shell.post([this, surface, control] { openMappingAssistant(surface, control); }); });
 				m_midiRemotePanel = panel;
 				return panel;
 			}});
@@ -1842,6 +2142,16 @@ namespace gnubase::app
 					m_docking.open("chordPads");
 			}});
 		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
+		m_keys.add({"window.chordEditor",
+			"Shows or hides the chord editor with the Chord Assistant, for the selected chord event, in the lower "
+			"zone.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_docking.showing("chordEditor") && m_docking.windowOf("chordEditor") == nullptr)
+					m_docking.setVisible("project", "lower", false);
+				else
+					m_docking.open("chordEditor");
+			}});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -2048,6 +2358,10 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_keys.add({"window.mappingAssistant",
+			"Opens the MIDI Remote Mapping Assistant, which maps the controls of a MIDI controller to functions.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { openMappingAssistant(); }); }});
 		m_lua.addFunction("ui.midiRemoteAddSurface",
 			[this](const engine::Json&)
 			{
@@ -2584,28 +2898,80 @@ namespace gnubase::app
 		// "cue-value.rml", mode = "sends", slot = "1", all = "false"} shows resources/ui/cue-value.rml in the window of
 		// the document that called it, with the table's other members as the document's attributes for its Lua, each a
 		// string, a number or a boolean. The name is a file in resources/ui, not a path.
+		const auto openNamedDialog = [this](const char* caller, ui::Window& window, const engine::Json& parameters)
+		{
+			if (!parameters.is_object() || !parameters.contains("name") || !parameters.at("name").is_string())
+				throw std::invalid_argument(std::string(caller) + " needs a table with a string name");
+			const std::string name = parameters.at("name").get<std::string>();
+			if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
+				throw std::invalid_argument(
+					std::string(caller) + "'s name is a file in resources/ui, not a path: " + name);
+			std::vector<std::pair<std::string, std::string>> attributes;
+			for (const auto& item : parameters.items())
+			{
+				if (item.key() == "name")
+					continue;
+				const engine::Json& value = item.value();
+				if (!value.is_string() && !value.is_number() && !value.is_boolean())
+					throw std::invalid_argument(std::string(caller) +
+						" takes a name and string, number or boolean attributes, not " + item.key() +
+						" of another type");
+				attributes.emplace_back(item.key(), value.is_string() ? value.get<std::string>() : value.dump());
+			}
+			openDialog(window, name.c_str(), attributes);
+		};
 		m_lua.addFunction("ui.openDialog",
+			[this, openNamedDialog](const engine::Json& parameters)
+			{
+				openNamedDialog("ui.openDialog", callingWindow(), parameters);
+				return engine::Json::object();
+			});
+		// The same in the project window, for a dialog that a small window such as the plugin editor's header opens.
+		m_lua.addFunction("ui.openMainDialog",
+			[this, openNamedDialog](const engine::Json& parameters)
+			{
+				openNamedDialog("ui.openMainDialog", m_main, parameters);
+				return engine::Json::object();
+			});
+		// Switch to Generic Editor (reference manual p. 565): closes the plugin's own editor and opens its generic
+		// control panel instead, the channel settings window's insert controller panel or the instrument panel.
+		m_lua.addFunction("ui.switchToGenericEditor",
 			[this](const engine::Json& parameters)
 			{
-				if (!parameters.is_object() || !parameters.contains("name") || !parameters.at("name").is_string())
-					throw std::invalid_argument("ui.openDialog needs a table with a string name");
-				const std::string name = parameters.at("name").get<std::string>();
-				if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
-					throw std::invalid_argument("ui.openDialog's name is a file in resources/ui, not a path: " + name);
-				std::vector<std::pair<std::string, std::string>> attributes;
-				for (const auto& item : parameters.items())
-				{
-					if (item.key() == "name")
-						continue;
-					const engine::Json& value = item.value();
-					if (!value.is_string() && !value.is_number() && !value.is_boolean())
-						throw std::invalid_argument(
-							"ui.openDialog takes a name and string, number or boolean attributes, "
-							"not " +
-							item.key() + " of another type");
-					attributes.emplace_back(item.key(), value.is_string() ? value.get<std::string>() : value.dump());
-				}
-				openDialog(callingWindow(), name.c_str(), attributes);
+				const uint64_t slot = parameters.at("slot").get<uint64_t>();
+				m_shell.post(
+					[this, slot]
+					{
+						if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+							return;
+						const engine::Json& project = m_eventDisplay->project();
+						bool instrument = false;
+						bool found = false;
+						uint64_t effectOf = 0;
+						for (const engine::Json& each : project.value("slots", engine::Json::array()))
+							if (each.value("id", uint64_t{0}) == slot)
+							{
+								const uint64_t channel = each.value("channel", uint64_t{0});
+								for (const engine::Json& track : project.value("tracks", engine::Json::array()))
+									if (track.value("channel", uint64_t{0}) == channel)
+										effectOf = track.value("id", uint64_t{0});
+								found = true;
+								break;
+							}
+						if (!found)
+							for (const engine::Json& each : project.value("channels", engine::Json::array()))
+								if (each.value("id", uint64_t{0}) == slot &&
+									!each.value("instrument", std::string()).empty())
+								{
+									instrument = true;
+									found = true;
+									break;
+								}
+						if (!found || (effectOf == 0 && !instrument))
+							return;
+						m_binding.send("plugin.closeEditor", {{"slot", slot}}, [](const engine::Result&) {});
+						openGenericPanel(slot, instrument ? 0 : effectOf);
+					});
 				return engine::Json::object();
 			});
 		// The ADM authoring window's Export ADM File (reference manual pp. 850, 1547, docs/features/object-audio.md):
@@ -2952,6 +3318,29 @@ namespace gnubase::app
 				m_contextHelp.watch(window);
 				return false;
 			});
+		// A header's window gets its bounds back once no menu is open in it, which had it grow (#69, as a floating
+		// strip's, #2443).
+		m_shell.afterUpdate(
+			[this](ui::Window& window)
+			{
+				bool changed = false;
+				for (auto& [slot, header] : m_pluginEditorHeaders)
+				{
+					if (!header.normal || header.window != window.id())
+						continue;
+					Rml::Context& context = window.context();
+					Rml::ElementDocument* document = context.GetNumDocuments() > 0 ? context.GetDocument(0) : nullptr;
+					if (document != nullptr && document->QuerySelector("menu.open") != nullptr)
+						continue;
+					m_shell.setBounds(header.window, *header.normal, false);
+					header.normal.reset();
+					changed = true;
+				}
+				return changed;
+			});
+		// A press in another window of GNUbase's, or in an editor's frame, which its host process reports: it closes
+		// the menus the headers have open, as a click outside them would (#69).
+		m_shell.onInput([this](ui::Window& window) { closePluginEditorHeaderMenus(window.id()); });
 		// The MIDI editors render before their layout and keep their width when their window or zone resizes: their
 		// expression lines follow the width the update of their own window gave them (#1671), not the box another
 		// window's update finds before theirs is laid out again (#1768). The in-place editors' setTimeRange does so as
@@ -3199,8 +3588,8 @@ namespace gnubase::app
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
-			floating->colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+			floating->colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		if (!floating->trackVisibility)
 			floating->trackVisibility = std::make_unique<ui::TrackVisibility>(m_binding, *document, m_strings);
 		m_eventDisplay->addToolbar(toolbar);
@@ -3217,6 +3606,7 @@ namespace gnubase::app
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		floating->line->followArranger(
 			[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+		floating->line->followChords([this] { return selectedChordEvents(); });
 		floating->line->followSignatures([this]
 			{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		floating->line->setExtension([this](const std::string& choice) { chooseEventExtension(choice); });
@@ -3290,12 +3680,12 @@ namespace gnubase::app
 							file += ".html";
 						try
 						{
-							files::writeAtomically(file, keyAssignmentsHtml(m_keys.assignments()));
+							files::writeAtomically(file, keyAssignmentsHtml(m_strings, m_keys.assignments()));
 						}
 						catch (const std::exception& error)
 						{
-							showKeyCommandsError(id, title, "notices.exportKeyAssignments",
-								std::string("Can't write the key command assignments: ") + error.what());
+							// The notice's title names the export; the message is the write's own error.
+							showKeyCommandsError(id, title, "notices.exportKeyAssignments", error.what());
 						}
 					});
 			}});
@@ -3894,6 +4284,21 @@ namespace gnubase::app
 			m_transportPanel.controls->edit(field);
 	}
 
+	void AppUi::deselectLanes(const ui::GlobalEventLane* except)
+	{
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && lane != except)
+				lane->deselect();
+	}
+
+	std::vector<uint64_t> AppUi::selectedChordEvents() const
+	{
+		for (const ui::GlobalEventLane* lane : {m_chordLane.get(), m_scaleLane.get()})
+			if (lane != nullptr && !lane->selection().empty())
+				return lane->selection();
+		return {};
+	}
+
 	void AppUi::deselectTempoEvents()
 	{
 		if (m_tempoLane && !m_tempoLane->curve().selection().empty())
@@ -4023,8 +4428,8 @@ namespace gnubase::app
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
 			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
-			m_colorMenu = std::make_unique<ui::ColorMenu>(
-				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
+			m_colorMenu = std::make_unique<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+				[this] { return m_trackList.get(); }, m_binding, m_strings, document);
 		// The color tool's color on its button and its Choose Event Color pane (reference manual pp. 114-115).
 		m_eventDisplay->onToolColor(
 			[this]
@@ -4075,6 +4480,7 @@ namespace gnubase::app
 				[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 			m_infoLine->followArranger(
 				[this] { return m_arrangerLane != nullptr ? m_arrangerLane->selection() : std::vector<uint64_t>(); });
+			m_infoLine->followChords([this] { return selectedChordEvents(); });
 			m_infoLine->followSignatures([this]
 				{ return m_signatureLane != nullptr ? m_signatureLane->row().selection() : std::vector<int64_t>(); });
 		}
@@ -4095,8 +4501,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 			});
 		// So do time signature events selected: the markers, the arranger events, the automation points and the
@@ -4107,8 +4512,7 @@ namespace gnubase::app
 				deselectTempoEvents();
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				deselectPoints();
 				if (m_eventDisplay && m_eventDisplay->range())
 					m_eventDisplay->setRange(std::nullopt);
@@ -4127,8 +4531,7 @@ namespace gnubase::app
 					return;
 				if (m_markerLines)
 					m_markerLines->deselect();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				deselectPoints();
@@ -4139,23 +4542,26 @@ namespace gnubase::app
 						m_eventDisplay->setRange(std::nullopt);
 				}
 			});
-		// And arranger events selected on their lane: the events and the time signature events too (#2076).
-		m_arrangerLane->onSelect(
-			[this, deselectPoints]
-			{
-				deselectTempoEvents();
-				if (m_markerLines)
-					m_markerLines->deselect();
-				if (m_signatureLane)
-					m_signatureLane->row().setSelection({});
-				if (m_eventDisplay)
+		// And arranger, chord and scale events selected on their lanes: the events and the time signature events too
+		// (#2076, #3372).
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			lane->onSelect(
+				[this, lane, deselectPoints]
 				{
-					m_eventDisplay->select({});
-					if (m_eventDisplay->range())
-						m_eventDisplay->setRange(std::nullopt);
-				}
-				deselectPoints();
-			});
+					deselectLanes(lane);
+					deselectTempoEvents();
+					if (m_markerLines)
+						m_markerLines->deselect();
+					if (m_signatureLane)
+						m_signatureLane->row().setSelection({});
+					if (m_eventDisplay)
+					{
+						m_eventDisplay->select({});
+						if (m_eventDisplay->range())
+							m_eventDisplay->setRange(std::nullopt);
+					}
+					deselectPoints();
+				});
 		if (m_trackList)
 		{
 			m_trackList->onSelected(
@@ -4249,8 +4655,7 @@ namespace gnubase::app
 				if (!m_eventDisplay->selection().empty())
 					m_eventDisplay->select({});
 				deselectTempoEvents();
-				if (m_arrangerLane)
-					m_arrangerLane->deselect();
+				deselectLanes();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
 				if (m_eventDisplay->automationSelected())
@@ -4260,6 +4665,26 @@ namespace gnubase::app
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
 		m_docking.saveWindows();
 		return m_markers.get();
+	}
+
+	ui::MappingAssistant& AppUi::openMappingAssistant(const std::string& surface, const std::string& control)
+	{
+		std::string shown = surface;
+		if (const std::shared_ptr<ui::MidiRemotePanel> panel = m_midiRemotePanel.lock(); panel && shown.empty())
+			shown = panel->selectedSurface();
+		if (m_mappingAssistant == nullptr || m_shell.find(m_mappingAssistantWindow) == nullptr)
+		{
+			m_mappingAssistant.reset();
+			Rml::ElementDocument& document = openWindow(m_mappingAssistantWindow, "mappingAssistant",
+				m_strings.text("mappingAssistant.title"), {1000, 640}, "mapping-assistant.rml");
+			document.Show();
+			m_mappingAssistant =
+				std::make_unique<ui::MappingAssistant>(m_binding, m_projectReads, m_strings, m_keys, document);
+			m_docking.saveWindows();
+		}
+		m_mappingAssistant->show(shown, control);
+		m_shell.raise(m_mappingAssistantWindow);
+		return *m_mappingAssistant;
 	}
 
 	void AppUi::openRemoteControlEditor(uint64_t slot)
@@ -5816,6 +6241,9 @@ namespace gnubase::app
 		for (const char* event : {"genericRemote.uiCommand", "controllerSurface.uiCommand"})
 			m_genericRemote.push_back(
 				m_binding.on(event, [this](const engine::Event& command) { runRemoteCommand(command); }));
+		// Pick for MIDI Remote Mapping in a parameter's context menu (reference manual p. 1022).
+		m_genericRemote.push_back(m_binding.on("controllerSurface.picked", [this](const engine::Event& event)
+			{ m_shell.post([this, target = event.data.at("target")] { openMappingAssistant().pick(target); }); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{
@@ -5952,12 +6380,13 @@ namespace gnubase::app
 								}
 								// The tracks left out and the media files missing, both if both (#1736).
 								std::string notice;
-								if (const std::string left = leftOut(result.value); !left.empty())
-									notice = "The tracks were exported without " + left + ".";
-								if (const std::string missing = ui::missingMedia(result.value); !missing.empty())
+								if (const std::string left = leftOut(m_strings, result.value); !left.empty())
+									notice = left;
+								if (const std::string missing = ui::missingMedia(m_strings, result.value);
+									!missing.empty())
 									notice += (notice.empty() ? "" : " ") + missing;
 								if (!notice.empty())
-									m_files.showNotice(id, "notices.exportTracks", notice);
+									m_files.showNotice(id, "notices.exportTracks", notice, true);
 							});
 					});
 			}});
@@ -6144,8 +6573,8 @@ namespace gnubase::app
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		if (document == nullptr || !document->HasAttribute("panel"))
 			return {inspector};
-		auto colors = std::make_shared<ui::ColorMenu>(
-			[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, *document);
+		auto colors = std::make_shared<ui::ColorMenu>([this] { return m_eventDisplay.get(); },
+			[this] { return m_trackList.get(); }, m_binding, m_strings, *document);
 		return {std::make_shared<std::pair<std::shared_ptr<ui::Inspector>, std::shared_ptr<ui::ColorMenu>>>(
 			std::move(inspector), std::move(colors))};
 	}
@@ -6635,16 +7064,17 @@ namespace gnubase::app
 				return;
 			}
 		}
-		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
-		// window selects instead of events.
+		// Delete removes the selected markers, tempo, time signature, arranger, chord or scale events, which the
+		// project window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
 			return;
 		if (id == "edit.delete" && m_tempoLane && m_tempoLane->curve().removeSelected())
 			return;
 		if (id == "edit.delete" && m_signatureLane && m_signatureLane->row().removeSelected())
 			return;
-		if (id == "edit.delete" && m_arrangerLane && m_arrangerLane->removeSelected())
-			return;
+		for (ui::GlobalEventLane* lane : {m_arrangerLane.get(), m_chordLane.get(), m_scaleLane.get()})
+			if (id == "edit.delete" && lane != nullptr && lane->removeSelected())
+				return;
 		// Cut, Copy, Paste, Mute and Unmute act on the selected notes of the focused key editor, drum editor or
 		// in-place editor (reference manual pp. 1133, 1139, 1156, 1189, 1243), and Cut, Copy and Paste on its focused
 		// controller lane (p. 1160, #2866), before the project window's selected events.
@@ -6753,9 +7183,9 @@ namespace gnubase::app
 		if (id == "edit.paste")
 			if (const ui::KeyEditor* keys = keyEditorOf(zone))
 				return keys->canPaste(zone);
-		if (ui::AudioPartEditor::nudgeAction(id))
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
-				return audio->canNudge();
+				return audio->canNudge(*action);
 		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomVerticalAction(id))
 			if (const ui::AudioPartEditor* audio = audioPartEditorOf(zone))
 				return audio->canZoom(*action);

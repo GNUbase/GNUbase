@@ -98,6 +98,53 @@ namespace
 		return run(client, "mackieControl.list");
 	}
 
+	// The main mix bus's id, as project.get lists the busses.
+	ObjectId mainMixBus(Client& client)
+	{
+		const Json busses = run(client, "project.get").at("busses");
+		for (const Json& bus : busses)
+			if (bus.at("mainMix") == true)
+				return bus.at("id").get<ObjectId>();
+		return 0;
+	}
+
+	// The lane of a track or of a bus with this target, as automationLane.list lists it, or null.
+	Json laneOf(Client& client, ObjectId owner, bool ofTheBus, const Json& target)
+	{
+		const Json lanes = ofTheBus ? run(client, "automationLane.list", {{"bus", owner}}).at("lanes")
+									: run(client, "automationLane.list", {{"track", owner}}).at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("target") == target)
+				return each;
+		return {nullptr};
+	}
+
+	// Whether a lane's write pass goes on, as automation.get's writingLanes says.
+	bool writingLane(Client& client, const Json& lane)
+	{
+		const Json ids = run(client, "automation.get").at("writingLanes");
+		return lane != Json(nullptr) && std::find(ids.begin(), ids.end(), lane.at("id")) != ids.end();
+	}
+
+	// A lane's point, in the order of the positions.
+	struct WrittenPoint
+	{
+		int64_t position = 0;
+		double value = 0.0;
+	};
+
+	std::vector<WrittenPoint> pointsOf(const Json& lane)
+	{
+		std::vector<WrittenPoint> points;
+		if (lane == Json(nullptr))
+			return points;
+		for (const Json& point : lane.at("points"))
+			points.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>()});
+		std::sort(points.begin(), points.end(),
+			[](const WrittenPoint& a, const WrittenPoint& b) { return a.position < b.position; });
+		return points;
+	}
+
 	int addDevice(Client& client, const std::string& input = "", const std::string& output = "")
 	{
 		return run(client, "mackieControl.add", {{"input", input}, {"output", output}})
@@ -875,6 +922,251 @@ TEST_CASE("a refused button on a Mackie Control strip loses none of the batch", 
 	CHECK(list(client).at("bank") == 3);
 }
 
+TEST_CASE("a refused route on a Mackie Control strip loses none of the batch", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	// Strip 0 is a group's channel, which has no input; strip 1 an audio track's, and strip 2 another group's.
+	run(client, "track.add", {{"type", "group"}});
+	const TestTrack track = addTrack(client);
+	run(client, "track.add", {{"type", "group"}});
+	addDevice(client);
+
+	// FIRST and twice CHANNEL RIGHT: the input bus page. A turn on the group's V-pot there, a fader move and the
+	// audio track's MUTE in one call: the turn changes nothing, and neither of the other two is lost.
+	input(client, Json::array({message(0x90, 0, 40, 127), message(0x90, 0, 49, 127), message(0x90, 0, 49, 127)}));
+	input(client, Json::array({message(0xE0, 1, 127, 127), message(0xB0, 0, 16, 8), message(0x90, 0, 17, 127)}));
+	CHECK(volumeOf(client, track) == Approx(volumeMax(client, track)));
+	CHECK(channelOf(client, 1).at("mute") == true);
+	CHECK(channelOf(client, 0).at("input") == 0);
+
+	// A channel that went away, and two routes that together make a loop, are skipped as the description says, and
+	// the MUTE after them still applies.
+	const ObjectId first = channelOf(client, 0).at("id").get<ObjectId>();
+	const ObjectId second = channelOf(client, 2).at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", first}, {"output", second}});
+	const Json applied = run(client, "mackieControl.setChannels",
+		{{"changes",
+			Json::array({{{"channel", 999999}, {"route", "output"}, {"destination", 0}},
+				{{"channel", second}, {"route", "output"}, {"destination", first}},
+				{{"channel", track.channel}, {"state", "mute"}, {"value", false}}})}});
+	CHECK(applied.at("applied") == 1);
+	CHECK(channelOf(client, 1).at("mute") == false);
+	CHECK(channelOf(client, 2).at("output") != first);
+}
+
+TEST_CASE("a linked send's pan on a Mackie Control strip loses none of the batch", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	addTrack(client);
+	const TestTrack second = addTrack(client);
+	addDevice(client);
+	// Its first send follows its channel's pan, as audio.linkSendPanners gives new tracks.
+	run(client, "channel.set",
+		{{"channel", second.channel}, {"sends", Json::array({{{"send", 1}, {"linkPan", true}}})}});
+	REQUIRE(channelOf(client, 1).at("sends").at(0).at("linkPan") == true);
+
+	// SHIFT and LAST, then three times CHANNEL RIGHT: the pan of a send of each channel. Its V-pot does nothing
+	// there, and the fader move and the other strip's MUTE of the same call still apply.
+	input(client,
+		Json::array({message(0x90, 0, g_shift, 127), message(0x90, 0, 41, 127), message(0x80, 0, g_shift, 0),
+			message(0x90, 0, 49, 127), message(0x90, 0, 49, 127), message(0x90, 0, 49, 127)}));
+	REQUIRE(list(client).at("page") == 3);
+	input(client, Json::array({message(0xE0, 1, 127, 127), message(0xB0, 1, 17, 8), message(0x90, 0, 16, 127)}));
+	CHECK(volumeOf(client, second) == Approx(volumeMax(client, second)));
+	CHECK(channelOf(client, 0).at("mute") == true);
+	CHECK(channelOf(client, 1).at("sends").at(0).at("pan") == 0.0);
+}
+
+TEST_CASE("a Mackie Control V-pot steps past a destination that a direct routing slot has", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const Json taken = run(client, "track.add", {{"type", "group"}});
+	const ObjectId takenChannel = taken.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", taken.at("track").at("id")}, {"name", "Taken"}});
+	const Json free = run(client, "track.add", {{"type", "group"}});
+	const ObjectId freeChannel = free.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", free.at("track").at("id")}, {"name", "Free"}});
+	// The second direct routing slot already plays into the first group, which channel.set refuses to repeat.
+	run(client, "channel.set",
+		{{"channel", track.channel},
+			{"directRouting", {{"routes", Json::array({{{"slot", 2}, {"destination", takenChannel}}})}}}});
+	addDevice(client);
+
+	// FIRST: the output busses. Three clicks to the right reach the second group: the one a slot has is no choice,
+	// so that the V-pot goes past it.
+	input(client,
+		Json::array(
+			{message(0x90, 0, 40, 127), message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1)}));
+	CHECK(channelOf(client, 0).at("output") == freeChannel);
+	// And the output it plays into now is one of the choices, which holds.
+	CHECK(channelOf(client, 0).at("directRouting").at("routes").at(1).at("destination") == takenChannel);
+	CHECK(list(client).at("page") == 0);
+}
+
+TEST_CASE("with FLIP, a Mackie Control fader stands at a send's pan and at its destination", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "cue.add", {{"name", "Cue A"}});
+	std::vector<ObjectId> groups;
+	for (const char* name : {"Group 01", "Group 02"})
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", name}});
+		groups.push_back(group.at("channel").at("id").get<ObjectId>());
+	}
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+	const auto send = [&](size_t track) { return channelOf(client, track).at("sends").at(0); };
+
+	// SHIFT and LAST, then three times CHANNEL RIGHT: the pan of a send of each channel. With FLIP the fader
+	// controls it, and stands where the pan is.
+	unit.press({g_shift, 41});
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	unit.press({50});
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 0)})); // the bottom: the pan to the left
+	CHECK(send(0).at("pan") == Approx(-1.0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 0, 0}});
+
+	// The bus destination is the next page: the middle of the fader is the first of the two groups, and the fader
+	// stands there, half way between none and the last group.
+	unit.press({49});
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 64)}));
+	CHECK(send(0).at("destination") == groups.at(0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 0, 0x40}});
+
+	// SHIFT and SENDS: a cue send of each channel, whose level and panning the fader controls with FLIP too.
+	unit.press({g_shift, 76});
+	CHECK(list(client).at("mode") == "cueSends");
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 64)}));
+	const double level = channelOf(client, 0).at("cueSends").at(0).at("level").get<double>();
+	constexpr int range = 16383; // the faders' 14-bit range
+	const int at = static_cast<int>(std::lround(volumePosition(level, maximum) * range));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, at & 0x7F, at >> 7}});
+	unit.press({49});
+	unit.press({49});
+	unit.press({49}); // the pan
+	unit.look();
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 127, 127)}));
+	CHECK(channelOf(client, 0).at("cueSends").at(0).at("pan") == Approx(1.0));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 127, 127}});
+}
+
+TEST_CASE("two V-pot clicks of a Mackie Control choice in one call move two places", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	std::vector<ObjectId> groups;
+	for (const char* name : {"Group 01", "Group 02"})
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", name}});
+		groups.push_back(group.at("channel").at("id").get<ObjectId>());
+	}
+
+	// FIRST: the output busses, of which the channel plays into the main mix. Two clicks to the right in one call
+	// pass both groups, so that the second counts from where the first left the choice.
+	unit.press({40});
+	const ObjectId before = channelOf(client, 0).at("output").get<ObjectId>();
+	REQUIRE(before != groups.at(0));
+	inputAt(client, 0.0, Json::array({message(0xB0, 0, 16, 1), message(0xB0, 0, 16, 1)}));
+	CHECK(channelOf(client, 0).at("output") == groups.at(1));
+	// And back the same way in one call.
+	inputAt(client, 0.0, Json::array({message(0xB0, 0, 16, 0x40 | 2), message(0xB0, 0, 16, 0x40 | 1)}));
+	CHECK(channelOf(client, 0).at("output") == before);
+}
+
+TEST_CASE("the Mackie Control's input bus page offers the output busses", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const Json busses = run(client, "project.get").at("busses");
+	const ObjectId input = busses[0].at("id").get<ObjectId>();
+	const ObjectId output = busses[1].at("id").get<ObjectId>();
+	const ObjectId channel = unit.channels[0].channel;
+	const auto recorded = [&] { return channelOf(client, 0).at("input").get<ObjectId>(); };
+
+	// A track that records what an output bus plays (reference manual pp. 472-473): its V-pot turns on from there,
+	// and its ring shows where it is.
+	run(client, "channel.set", {{"channel", channel}, {"output", 0}, {"input", output}});
+	unit.press({40});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().rings.at(0) != 0);
+	unit.turn(0, -1);
+	CHECK(recorded() == input);
+	unit.turn(0, 1);
+	CHECK(recorded() == output);
+	CHECK_THAT(unit.look().upperCell(0), ContainsSubstring("Stereo"));
+
+	// A destination that the choices don't have, such as a child bus, shows its name; a click to the right goes on
+	// to the first destination and one to the left back to none.
+	const ObjectId child = run(client, "bus.add",
+		{{"direction", "input"}, {"name", "Child 01"}, {"channels", 1}, {"parent", input},
+			{"parentChannels", Json::array({0})}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"input", child}});
+	CHECK(unit.look().upperCell(0) == "Child01");
+	CHECK(unit.look().rings.at(0) == 0);
+	unit.turn(0, 1);
+	CHECK(recorded() == input);
+	run(client, "channel.set", {{"channel", channel}, {"input", child}});
+	unit.turn(0, -1);
+	CHECK(recorded() == 0);
+}
+
+TEST_CASE("mackieControl.setChannels refuses a change without what its setting needs", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set",
+		{{"channel", track.channel}, {"sends", Json::array({{{"send", 1}, {"destination", groupChannel}}})}});
+
+	// A send's panning needs its mode and amount, and its destination the destination; a route needs its own, so
+	// that a forgotten one doesn't silently disconnect the channel.
+	const std::string refused = "a change has";
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(
+		reject(client, "mackieControl.setChannels",
+			{{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}, {"amount", 4}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "destination"}}})}}),
+		ContainsSubstring(refused));
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"route", "output"}}})}}),
+		ContainsSubstring(refused));
+	CHECK(channelOf(client, 0).at("sends").at(0).at("destination") == groupChannel);
+	// With what they need, they apply.
+	CHECK(run(client, "mackieControl.setChannels",
+			  {{"changes",
+				  Json::array({{{"channel", track.channel}, {"send", 1}, {"setting", "pan"}, {"mode", "absolute"},
+								   {"amount", 0.75}},
+					  {{"channel", track.channel}, {"route", "output"}, {"destination", 0}}})}})
+			  .at("applied") == 2);
+	CHECK(channelOf(client, 0).at("sends").at(0).at("pan") == Approx(0.5));
+	CHECK(channelOf(client, 0).at("output") == 0);
+}
+
 TEST_CASE("the Mackie Control's displays show the page, the channels and a moved V-pot's value", "[integration]")
 {
 	Unit unit(2);
@@ -929,12 +1221,13 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	Client& client = *unit.client;
 	run(client, "mackieControl.select", {{"track", unit.channels[1].track}});
 
-	// LAST: the selected channel's sends, their levels on page 1, their switches on page 2, pre-fader on page 3.
+	// LAST: the selected channel's sends, their levels on page 1, their switches on page 2, pre-fader on page 3 and
+	// where they go on page 4.
 	unit.press({41});
 	CHECK(list(client).at("mode") == "sends");
 	CHECK(unit.look().upper().substr(0, 14) == "Level 1Level 2");
 	CHECK(unit.look().lower().substr(0, 7) == "FX Send");
-	CHECK(unit.look().lower().substr(46) == "Page:01/06");
+	CHECK(unit.look().lower().substr(46) == "Page:01/08");
 	CHECK(unit.look().leds.at(41) == 127);
 	CHECK(unit.look().leds.at(42) == 0);
 	const double before = unit.value(1, sendOf("sendLevel", 2));
@@ -953,9 +1246,9 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	CHECK(unit.value(1, sendOf("sendPreFader", 1)) == 1.0);
 	// SHIFT and the CHANNEL buttons go to the last and the first page, which hold.
 	unit.press({g_shift, 49});
-	CHECK(list(client).at("page") == 5);
+	CHECK(list(client).at("page") == 7);
 	unit.press({49});
-	CHECK(list(client).at("page") == 5);
+	CHECK(list(client).at("page") == 7);
 	unit.press({g_shift, 48});
 	CHECK(list(client).at("page") == 0);
 
@@ -965,7 +1258,7 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	CHECK(unit.look().leds.at(41) == 1); // it blinks
 	unit.press({g_shift, 41});
 	CHECK(list(client).at("item") == 1);
-	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/04");
+	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/06");
 	unit.turn(2, -8);
 	CHECK(unit.value(2, sendOf("sendLevel", 2)) < before);
 	CHECK(unit.value(0, sendOf("sendLevel", 2)) == Approx(before));
@@ -1019,14 +1312,19 @@ TEST_CASE("the Mackie Control's V-pots set the equalizer, the strip and the rout
 	unit.turn(0, -8);
 	CHECK(unit.value(0, strip(61)) < threshold);
 
-	// FIRST: the channels' monitoring, input gain and phase.
+	// FIRST: the channels' output and input busses, their monitoring, input gain and phase.
 	unit.press({40});
-	CHECK(unit.look().upper() == "Routing          Monitor                      Page:01/03");
+	CHECK(unit.look().upper().substr(17, 10) == "Output Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:01/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 7) == "Monitor");
 	unit.turn(1, 1);
 	CHECK(channelOf(client, 1).at("monitor") == true);
 	unit.turn(1, -1);
 	CHECK(channelOf(client, 1).at("monitor") == false);
 	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 10) == "Input Gain");
 	unit.turn(1, 8);
 	CHECK(unit.value(1, strip(0)) > 0.0);
 }
@@ -1817,6 +2115,8 @@ TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integ
 	unit.press({49});
 	unit.press({49});
 	unit.press({49});
+	unit.press({49});
+	unit.press({49});
 	CHECK(unit.look().upper().substr(17, 9) == "All Sends");
 	unit.turn(0, -1);
 	CHECK(unit.value(0, sendOf("sendOn", 1)) == 0.0);
@@ -1826,6 +2126,138 @@ TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integ
 	CHECK(unit.value(0, sendOf("sendOn", 1)) == 1.0);
 	CHECK(unit.value(0, sendOf("sendOn", 16)) == 1.0);
 	CHECK(unit.value(1, sendOf("sendOn", 1)) == 0.0);
+}
+
+TEST_CASE("the Mackie Control's sends set their panning and their bus destination", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "mackieControl.select", {{"track", unit.channels[0].track}});
+	// A group channel that the sends can go to.
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", "Group 01"}});
+	const auto send = [&](const TestTrack& track, int number)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == track.channel)
+				return channel.at("sends").at(static_cast<size_t>(number - 1));
+		return Json();
+	};
+
+	// SHIFT and LAST: page 04 pans one send of each channel, page 05 says where it goes, page 06 switches all.
+	unit.press({g_shift, 41});
+	CHECK(list(client).at("mode") == "channelSends");
+	CHECK(unit.look().upper().substr(0, 8) == "FX Send1");
+	CHECK(unit.look().upper().substr(46) == "Page:01/06");
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 3) == "Pan");
+	CHECK(unit.look().upper().substr(46) == "Page:04/06");
+	unit.turn(0, 8);
+	CHECK(send(unit.channels[0], 1).at("pan").get<double>() > 0.0);
+	CHECK(send(unit.channels[1], 1).at("pan").get<double>() == 0.0);
+	CHECK((unit.look().rings.at(0) & 0x0F) > 6); // the ring's dot is right of the center
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 8) == "Bus Dest");
+	CHECK(unit.look().upper().substr(46) == "Page:05/06");
+	unit.turn(0, 1);
+	CHECK(send(unit.channels[0], 1).at("destination") == groupChannel);
+	CHECK(unit.look().upperCell(0) == "Group01");
+	unit.turn(0, -1);
+	CHECK(send(unit.channels[0], 1).at("destination") == 0);
+	CHECK(unit.look().upperCell(0) == "No Dest");
+	// The choices hold at their last and their first. SHIFT and the CHANNEL buttons go back to page 01.
+	unit.turn(0, 2);
+	CHECK(send(unit.channels[0], 1).at("destination") == groupChannel); // held at the last
+	unit.turn(0, -2);
+	CHECK(send(unit.channels[0], 1).at("destination") == 0); // and at the first
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 9) == "All Sends");
+	unit.turn(0, 1);
+	CHECK(send(unit.channels[0], 1).at("on") == true);
+
+	// LAST: the destination of each send of the selected channel, on page 04 of each group of eight.
+	unit.press({41});
+	CHECK(list(client).at("mode") == "sends");
+	CHECK(unit.look().lower().substr(46) == "Page:01/08");
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().lower().substr(46) == "Page:04/08");
+	CHECK(unit.look().upper().substr(0, 6) == "Dest 1");
+	CHECK(unit.look().upper().substr(7, 6) == "Dest 2");
+	unit.turn(1, 1);
+	CHECK(send(unit.channels[0], 2).at("destination") == groupChannel);
+	CHECK(unit.look().upperCell(1) == "Group01");
+	unit.turn(1, -1);
+	CHECK(send(unit.channels[0], 2).at("destination") == 0);
+}
+
+TEST_CASE("the Mackie Control's routing selects the output and input busses", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "mackieControl.select", {{"track", unit.channels[0].track}});
+	const ObjectId inputBus =
+		run(client, "bus.add", {{"direction", "input"}, {"name", "In 01"}}).at("bus").at("id").get<ObjectId>();
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	const ObjectId groupChannel = group.at("channel").at("id").get<ObjectId>();
+	run(client, "track.set", {{"track", group.at("track").at("id")}, {"name", "Group 01"}});
+	const auto route = [&](size_t position, const char* key)
+	{ return channelOf(client, position).at(key).get<ObjectId>(); };
+
+	// FIRST: the output busses of the channel set, the monitoring, the input busses, the input gain and the phase.
+	unit.press({40});
+	CHECK(list(client).at("mode") == "routing");
+	CHECK(unit.look().upper().substr(0, 7) == "Routing");
+	CHECK(unit.look().upper().substr(17, 10) == "Output Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:01/05");
+	run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"output", 0}});
+	unit.turn(0, 1);
+	const ObjectId outputBus = route(0, "output");
+	CHECK(outputBus != 0);
+	CHECK(outputBus != unit.channels[0].channel);
+	unit.turn(0, 1);
+	CHECK(route(0, "output") == groupChannel);
+	CHECK(unit.look().upperCell(0) == "Group01");
+	unit.turn(0, 2); // held at the last choice
+	CHECK(route(0, "output") == groupChannel);
+	unit.turn(0, -2);
+	unit.turn(0, -1);
+	CHECK(route(0, "output") == 0);
+	CHECK(unit.look().upperCell(0).substr(0, 6) == "No Bus");
+	CHECK(route(1, "output") != 0); // the other strip's channel keeps its output
+
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 7) == "Monitor");
+	CHECK(unit.look().upper().substr(46) == "Page:02/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 9) == "Input Bus");
+	CHECK(unit.look().upper().substr(46) == "Page:03/05");
+	// A new channel records from the first input bus, so the first choice after none is that one.
+	run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"input", 0}});
+	unit.turn(0, 1);
+	CHECK(route(0, "input") != 0);
+	const ObjectId firstInput = route(0, "input");
+	unit.turn(0, 1);
+	CHECK(route(0, "input") == inputBus);
+	CHECK(unit.look().upperCell(0).substr(1, 5) == "In 01");
+	unit.turn(0, -1);
+	CHECK(route(0, "input") == firstInput);
+	unit.turn(0, -1);
+	CHECK(route(0, "input") == 0);
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 10) == "Input Gain");
+	CHECK(unit.look().upper().substr(46) == "Page:04/05");
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 11) == "Input Phase");
+	CHECK(unit.look().upper().substr(46) == "Page:05/05");
+	unit.press({49}); // the last page holds
+	CHECK(unit.look().upper().substr(17, 11) == "Input Phase");
+	CHECK(unit.look().upper().substr(46) == "Page:05/05");
 }
 
 TEST_CASE("the Mackie Control's SHIFT and SENDS set the cue sends", "[integration]")
@@ -2067,4 +2499,324 @@ TEST_CASE("a Mackie Control display refresh waits at most one behind a busy engi
 	CHECK(digitsNow() == expected);
 	run(client, "audio.stop");
 	listener.reset();
+}
+
+TEST_CASE("the Mackie Control's faders write touch automation while they are touched", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId main = mainMixBus(client);
+	addDevice(client); // without ports, a message goes to the first device
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+
+	const auto lane = [&client, track, main](const char* type, bool ofTheBus)
+	{
+		const Json lanes = ofTheBus ? run(client, "automationLane.list", {{"bus", main}}).at("lanes")
+									: run(client, "automationLane.list", {{"track", track}}).at("lanes");
+		for (const Json& each : lanes)
+			if (each.at("target") == Json{{"type", type}})
+				return each;
+		return Json(nullptr);
+	};
+	const auto writing = [&client](const Json& of)
+	{
+		const Json ids = run(client, "automation.get").at("writingLanes");
+		return of != Json(nullptr) && std::find(ids.begin(), ids.end(), of.at("id")) != ids.end();
+	};
+
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// A fader that is held tells when it is let go: its change writes while the pass goes on after the movement, and
+	// the release punches it out, as touch mode asks (reference manual pp. 885, 894).
+	input(client, Json::array({message(0x90, 0, 104, 127)}));
+	input(client, Json::array({message(0xE0, 0, 96, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(lane("volume", false) != Json(nullptr));
+	CHECK(writing(lane("volume", false)));
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+	CHECK(run(client, "parameter.get", {{"channel", channel}, {"target", {{"type", "volume"}}}})
+			  .at("parameter")
+			  .at("value") == Approx(volumeAt(static_cast<double>(96 | (96 << 7)) / 16383.0, maximum)));
+	input(client, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writing(lane("volume", false)));
+
+	// A fader nobody held can't tell when it is let go, so its pass goes on after the movement.
+	input(client, Json::array({message(0xE0, 0, 64, 64)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	CHECK(writing(lane("volume", false)));
+
+	// The master fader's touch (note 112) does the same for the main mix bus's volume.
+	input(client, Json::array({message(0x90, 0, 112, 127)}));
+	input(client, Json::array({message(0xE0, 8, 100, 100)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(lane("volume", true) != Json(nullptr));
+	CHECK(writing(lane("volume", true)));
+	input(client, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writing(lane("volume", true)));
+
+	// With Enable Auto Select a touch still selects the strip's channel.
+	run(client, "mackieControl.set", {{"device", 1}, {"autoSelect", true}});
+	input(client, Json::array({message(0x90, 0, 104, 127)}));
+	CHECK(list(client).at("selected") == 0);
+	input(client, Json::array({message(0x80, 0, 104, 0)}));
+	run(client, "transport.stop");
+}
+
+TEST_CASE("a Mackie Control fader's release keeps what its punch out wrote in the lane", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId main = mainMixBus(client);
+	addDevice(client);
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	const ObjectId fader = run(client, "automationLane.add", {{"track", track}, {"target", volume}, {"write", true}})
+							   .at("lane")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId mix = run(client, "automationLane.add", {{"bus", main}, {"target", volume}, {"write", true}})
+							 .at("lane")
+							 .at("id")
+							 .get<ObjectId>();
+	// The curves before: the old value from the start, and another one well behind where the faders are let go,
+	// which the pass replaces while it writes. A track's lane is in its time base, a bus's in ticks.
+	const auto oldCurve = [](Client& client, ObjectId lane, int64_t behind)
+	{
+		run(client, "automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", -6.0}, {"shape", "step"}},
+						{{"position", behind}, {"value", -18.0}}}}});
+	};
+	const auto hasPoint = [](const std::vector<WrittenPoint>& points, int64_t position, double value)
+	{
+		return std::any_of(points.begin(), points.end(), [position, value](const WrittenPoint& point)
+			{ return point.position == position && point.value == Approx(value); });
+	};
+	oldCurve(client, fader, 96000);
+	oldCurve(client, mix, 10000000);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// A release on its own, as touch mode nearly always has it: the fader writes while it is held and then lets
+	// go, and what its punch out wrote stays, though nothing of that call set a value.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	const int64_t letGo = run(client, "transport.get").at("position").get<int64_t>();
+	REQUIRE(writingLane(client, laneOf(client, track, false, volume)));
+	const size_t step = run(client, "history.get").at("position").get<size_t>();
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, track, false, volume)));
+	// The point past the punch out comes back, and the curve returns to the old value from where the fader was let
+	// go, as touch mode asks (pp. 885, 894).
+	const std::vector<WrittenPoint> after = pointsOf(laneOf(client, track, false, volume));
+	CHECK(hasPoint(after, 96000, -18.0));
+	CHECK(std::any_of(after.begin(), after.end(),
+		[letGo](const WrittenPoint& point) { return point.position >= letGo && point.value == Approx(-6.0); }));
+	CHECK(std::none_of(after.begin(), after.end(),
+		[letGo](const WrittenPoint& point) { return point.position > letGo && point.value > -1.0; }));
+	// The fader stood still for longer than a movement's pause before it was let go: its release still joins the
+	// step of the drag, so that one Undo takes back both.
+	CHECK(run(client, "history.get").at("position").get<size_t>() == step);
+
+	// The same for the master fader, whose release is a bus's lane.
+	inputAt(client, 4000.0, Json::array({message(0x90, 0, 112, 127)}));
+	inputAt(client, 4000.0, Json::array({message(0xE0, 8, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(writingLane(client, laneOf(client, main, true, volume)));
+	inputAt(client, 5000.0, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writingLane(client, laneOf(client, main, true, volume)));
+	const std::vector<WrittenPoint> mixAfter = pointsOf(laneOf(client, main, true, volume));
+	CHECK(hasPoint(mixAfter, 10000000, -18.0));
+	CHECK(std::any_of(mixAfter.begin(), mixAfter.end(),
+		[](const WrittenPoint& point) { return point.position > 0 && point.value == Approx(-6.0); }));
+
+	// A release that ends no pass makes no undo step: neither a fader's, which wrote nothing, nor a change of a
+	// control that has no running pass.
+	run(client, "transport.stop");
+	const size_t idle = run(client, "history.get").at("position").get<size_t>();
+	inputAt(client, 6000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 6000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(run(client, "history.get").at("position").get<size_t>() == idle);
+	const Json release = {{"changes",
+		Json::array({{{"channel", added.at("channel").at("id")}, {"target", volume}, {"released", true}}})}};
+	CHECK(run(client, "mackieControl.setChannels", release).at("applied") == 0);
+	CHECK(run(client, "history.get").at("position").get<size_t>() == idle);
+}
+
+TEST_CASE("a Mackie Control release names the control that it lets go of", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	addDevice(client);
+	const std::string needed = "release with a channel and a target or a bus";
+	// A release needs its channel with the target, or its bus: the description says so, and the lane that it lets
+	// go of can't be found without them.
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"released", true}}})}}),
+		ContainsSubstring(needed));
+	// released false is no release, and a change with nothing else is refused too.
+	CHECK_THAT(reject(client, "mackieControl.setChannels",
+				   {{"changes", Json::array({{{"channel", track.channel}, {"released", false}}})}}),
+		ContainsSubstring(needed));
+	// A release of a control that no pass runs for applies nothing and changes nothing.
+	const Json release = {
+		{"changes", Json::array({{{"channel", track.channel}, {"target", {{"type", "volume"}}}, {"released", true}}})}};
+	CHECK(run(client, "mackieControl.setChannels", release).at("applied") == 0);
+}
+
+TEST_CASE("the Mackie Control's FLIP fader lets go of the send that it wrote", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	addDevice(client);
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	// The send has a curve before, which the pass replaces while the fader writes it.
+	const Json level = sendOf("sendLevel", 1);
+	const ObjectId send = run(client, "automationLane.add", {{"track", track}, {"target", level}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", send},
+			{"points",
+				{{{"position", 0}, {"value", -20.0}, {"shape", "step"}}, {{"position", 96000}, {"value", -40.0}}}}});
+	run(client, "mackieControl.select", {{"track", track}});
+	// LAST: the selected channel's sends; FLIP: they are on the faders.
+	inputAt(client, 0.0,
+		Json::array(
+			{message(0x90, 0, 41, 127), message(0x80, 0, 41, 0), message(0x90, 0, 50, 127), message(0x80, 0, 50, 0)}));
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+
+	// The fader writes the send's level while it is held, and its release lets go of that level: no pass of the
+	// strip's volume runs, and the send's pass is the one that punches out.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 96)}));
+	run(client, "audio.render", {{"frames", 2400}});
+	REQUIRE(writingLane(client, laneOf(client, track, false, level)));
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, track, false, level)));
+	const std::vector<WrittenPoint> sendPoints = pointsOf(laneOf(client, track, false, level));
+	CHECK(std::any_of(sendPoints.begin(), sendPoints.end(),
+		[](const WrittenPoint& point) { return point.position == 96000 && point.value == Approx(-40.0); }));
+	CHECK(std::any_of(sendPoints.begin(), sendPoints.end(),
+		[](const WrittenPoint& point) { return point.position > 0 && point.value == Approx(-20.0); }));
+}
+
+TEST_CASE("a Mackie Control fader keeps the other strip's pass when the bank shifts while it is held", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	std::vector<TestTrack> tracks;
+	tracks.reserve(16);
+	for (int index = 0; index < 16; ++index)
+		tracks.push_back(addTrack(client));
+	addDevice(client);
+	const TestTrack first = tracks[0];
+	const TestTrack other = tracks[8]; // what strip 0 shows after BANK RIGHT
+	const Json volume = {{"type", "volume"}};
+	for (const TestTrack& track : {first, other})
+	{
+		run(client, "track.set", {{"track", track.track}, {"writeAutomation", true}});
+		run(client, "automationLane.add", {{"track", track.track}, {"target", volume}, {"write", true}});
+	}
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	// The other channel's pass comes from the mouse, whose control is held.
+	run(client, "channel.set", {{"channel", other.channel}, {"volume", -6.0}});
+	REQUIRE(writingLane(client, laneOf(client, other.track, false, volume)));
+	// The fader of strip 0 writes its channel's volume while it is held.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 32)}));
+	run(client, "audio.render", {{"frames", 1024}});
+	REQUIRE(writingLane(client, laneOf(client, first.track, false, volume)));
+	// BANK RIGHT: strip 0 shows the other channel now, and the release lets go of the channel that the fader
+	// wrote, not of the one that the strip shows.
+	inputAt(client, 1500.0, Json::array({message(0x90, 0, 47, 127), message(0x80, 0, 47, 0)}));
+	CHECK(list(client).at("bank") == 8);
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 104, 0)}));
+	CHECK(!writingLane(client, laneOf(client, first.track, false, volume)));
+	CHECK(writingLane(client, laneOf(client, other.track, false, volume)));
+}
+
+TEST_CASE("a Mackie Control fader whose device went away writes unheld", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	addDevice(client, "dummy/in/Keys");
+	run(client, "track.set", {{"track", track}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	run(client, "transport.set", {{"left", 0}, {"right", 1920}, {"cycle", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+
+	// The fader is held, and its device gets no input any more: it counts as let go, so that its lane is not
+	// blocked when playback jumps.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 104, 127)}));
+	run(client, "mackieControl.set", {{"device", 1}, {"input", ""}});
+	inputAt(client, 1000.0, Json::array({message(0xE0, 0, 0, 32)}));
+	run(client, "audio.render", {{"frames", 1024}}); // the cycle jumped back
+	REQUIRE(run(client, "transport.get").at("position").get<int64_t>() < 1920);
+	inputAt(client, 1500.0, Json::array({message(0xE0, 0, 0, 64)}));
+	CHECK(writingLane(client, laneOf(client, track, false, volume)));
+	CHECK(!pointsOf(laneOf(client, track, false, volume)).empty());
+}
+
+TEST_CASE("only the first Mackie Control device's master fader has a touch", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId main = mainMixBus(client);
+	addTrack(client);
+	addDevice(client, "dummy/in/Keys");
+	addDevice(client, "dummy/in/Second");
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const Json volume = {{"type", "volume"}};
+	run(client, "automationLane.add", {{"bus", main}, {"target", volume}, {"write", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	// The main mix's pass comes from the mouse.
+	run(client, "bus.set", {{"bus", main}, {"volume", -6.0}});
+	REQUIRE(writingLane(client, laneOf(client, main, true, volume)));
+
+	// Note 112 of the second device is nothing: only the first device's fader 9 moves the main mix, so its touch
+	// and its release let go of nothing.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 112, 127, "dummy/in/Second")}));
+	inputAt(client, 1000.0, Json::array({message(0xE0, 8, 0, 96, "dummy/in/Second")}));
+	inputAt(client, 2000.0, Json::array({message(0x80, 0, 112, 0, "dummy/in/Second")}));
+	CHECK(writingLane(client, laneOf(client, main, true, volume)));
+
+	// The first device's master fader writes while it is held, and its release punches that pass out.
+	inputAt(client, 3000.0, Json::array({message(0x90, 0, 112, 127)}));
+	inputAt(client, 3000.0, Json::array({message(0xE0, 8, 0, 96)}));
+	run(client, "audio.render", {{"frames", 1024}});
+	inputAt(client, 4000.0, Json::array({message(0x80, 0, 112, 0)}));
+	CHECK(!writingLane(client, laneOf(client, main, true, volume)));
 }

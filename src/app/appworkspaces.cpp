@@ -44,6 +44,20 @@ namespace gnubase::app
 			"markers", [this] { return m_markersWindow; },
 			opener([this] { return markers() != nullptr; }, [this] { toggleMarkers(); }));
 		m_docking.addWindow(
+			"mappingAssistant", [this] { return m_mappingAssistantWindow; },
+			opener([this] { return m_shell.find(m_mappingAssistantWindow) != nullptr; },
+				[this]
+				{
+					if (m_shell.find(m_mappingAssistantWindow) == nullptr)
+					{
+						openMappingAssistant();
+						return;
+					}
+					m_mappingAssistant.reset();
+					m_shell.close(m_mappingAssistantWindow);
+					m_docking.saveWindows();
+				}));
+		m_docking.addWindow(
 			"onScreenKeyboard", [this] { return m_keyboardWindow; },
 			opener([this] { return keyboard() != nullptr; }, [this] { toggleKeyboard(); }));
 		m_docking.addWindow(

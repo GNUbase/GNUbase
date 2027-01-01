@@ -35,8 +35,19 @@ page is `resources/ui/mackie-control.lua`.
   - A **fader** is a pitch bend on the strip's channel (0 to 7), 14 bits from 0 to 16383, and sets its channel's volume
     absolutely at the fader's position on the mixer's fader scale (0 dB at three quarters,
     `engine/document/volumescale.h`, as the fader on the screen), not linear in dB; the first device's master fader
-    (channel 8) sets the main mix bus's volume the same way. A fader's touch (notes 104 to 111) selects its channel when
-    the device has Enable Auto Select (p. 8, 1081).
+    (channel 8) sets the main mix bus's volume the same way. A fader's touch and release (notes 104 to 111, and note 112
+    for the master fader) tell exactly how long it is held (pp. 8, 1081): a touch selects its channel when the device has
+    Enable Auto Select, and while the fader is held what it writes is held too (`held` of `mackieControl.setChannels`, as
+    `parameter.set` and `bus.set` take it), so that the release is the punch out of its pass in touch mode (pp. 885, 894).
+    Note 112 is the first device's master fader and nothing on the others, which have no master section.
+    A fader that nobody holds can't tell when it is let go, so its pass goes on until a jump ends it.
+    The release lets go of the control that the fader wrote, which the surface remembers per fader, not of the one that
+    its strip shows: a bank shift, a page or mode change or FLIP while the fader is held shows another channel or
+    parameter by then, and that lane's pass, perhaps from the mouse, goes on. A fader that wrote nothing lets nothing go,
+    a release that ends no pass is no undo step, and the release joins the step of the drag that it ends. A device that
+    goes away while its faders are held (`mackieControl.remove`, another input port) leaves them released, so that their
+    lanes still write after the next jump: removing a device lets go of what they wrote at once, and a device that only
+    lost its input port at the faders' next touch or release.
   - A **V-pot** is a control change 16 to 23: bit 6 of the value is the direction, the lower six bits the number of
     clicks. It changes what its mode assigns to it (below): each click is a step of a stepped parameter, else 1/64 of
     the parameter's range, which is the mixer's fader scale for volumes and send levels and logarithmic for frequencies.
@@ -81,7 +92,8 @@ page is `resources/ui/mackie-control.lua`.
     control, one movement one step, as the generic remote's are, #2936), each change a `parameter.set`, `channel.set` or
     `bus.set`, writing automation as the reference does (p. 1081), with `held` false (#2873). A change the channel
     doesn't have — record arm on a group or effect channel, listen on a MIDI channel — is skipped, so that the rest of
-    the batch still applies.
+    the batch still applies, and so is one that `channel.set` refuses: a route or a send whose channel or destination is
+    gone, or one that would close a loop, also when two turns of one call make it together.
 - **The V-pots' modes** (pp. 15–45). The ASSIGNMENT section's buttons and those of the master section choose the mode,
   whose button is lit, or blinks for the one with SHIFT. The CHANNEL buttons (48, 49) turn its pages, with SHIFT to the
   first and the last. The modes that belong to the selected channel or to one plugin use the V-pots of all devices, from
@@ -90,9 +102,9 @@ page is `resources/ui/mackie-control.lua`.
   | Button (note) | Mode | Pages |
   | --- | --- | --- |
   | PAN (42) | `pan` | left-right; front-rear of channels with a surround panner |
-  | FIRST (40) | `routing` | monitoring, input gain, input phase |
-  | LAST (41) | `sends`: the selected channel's | levels, on, pre-fader, then the same of the next sends |
-  | SHIFT + LAST | `channelSends`: one send of each channel, the next with each press | level, on, pre-fader, all |
+  | FIRST (40) | `routing` | the output bus, monitoring, the input bus, the input gain and the phase |
+  | LAST (41) | `sends`: the selected channel's | levels, on, pre-fader and destinations, then the next sends |
+  | SHIFT + LAST | `channelSends`: one send of each channel, the next with each press | level, on, pre-fader, pan, bus destination, all |
   | EQ (44) | `eq` | the bands' frequency and gain; a push switches a V-pot to the band's quality or switch |
   | SHIFT + EQ | `eqPages` | the same on two pages |
   | DYN/FX/AUX (45) | `strip` | V-pot 1 picks gate, compressor or limiter, V-pot 2 switches it; then parameters |
@@ -104,12 +116,29 @@ page is `resources/ui/mackie-control.lua`.
   | SHIFT + INSTRUMENT | `instruments` | V-pot 1 selects one of all instruments; then its parameters |
   | SHIFT + PLUG-INS or MASTER | `quickControls` | the selected track's quick controls |
 
-  FLIP (50) switches the faders' and the V-pots' functions: the faders then set the mode's parameters, the V-pots the
-  volumes.
+  A V-pot that picks a destination, such as a channel's output bus or the bus a send goes to, steps to the next or the
+  previous one and holds at the first and the last; a destination the channel's audio would come back from is no
+  choice at all, and neither is a place that `channel.set` refuses: an output that one of the channel's direct routing
+  slots already has (no slot may repeat another's destination, #108), and the panning of a send whose panner follows
+  its channel's, whose V-pot does nothing and shows the channel's pan. A track records from an input bus, and from an
+  output bus, a group or an effect channel whose audio it plays while it monitors (reference manual pp. 472-473): the
+  input busses come first, then the output ones, then the group, effect and folder channels. Only an audio track has an
+  input, so the other channels' input bus page has nothing to turn. A destination that the choices don't have, such as
+  a bus's child or a plugin's side-chain input, shows its own name in place of the page's, and a click goes on from
+  there to the first destination or, to the left, back to none. FLIP (50) switches the faders' and the V-pots'
+  functions: the faders then set the mode's parameters, the V-pots the volumes.
+
+  The choices are the shown page's own, and the sends of one channel share one list: the modes build only what the page
+  shows, once for a channel rather than once per V-pot, and one walk over the project's routing answers all of its
+  destinations (`RoutingReach`, `src/engine/document/document.h`), so that a feedback stays as cheap as a fader step
+  needs.
 - **Feedback.** After every command that announced something, each device with an output gets what changed since it last
   got it (and nothing runs when no device has an output):
   - The **motor faders** (pitch bends on the strips' channels, and the master on 8 of the first device) follow the
     channels' volumes and what the automation plays (`ProjectModel::controlledParameters`), on the mixer's fader scale.
+    With FLIP they stand where the V-pot's value is, also for a cell that has no parameter of its own: at a send's
+    panning ((value + 1) / 2), at a place among its destinations (the choice's index over the count less one), and at a
+    cue send's level on the fader scale or its panning.
     The master fader follows the main mix bus's volume lane when its automation plays and the static volume otherwise
     (#3214). They are a closed servo loop (the protocol's MIDI implementation): the host sends each fader message back,
     or the fader returns to its old place, so a fader that just moved is sent the position its channel really has, also
@@ -154,14 +183,14 @@ page is `resources/ui/mackie-control.lua`.
 - The connection handshake's SysEx messages, which only the oldest devices of the protocol ask for: the inputs hand on
   channel messages only.
 - Of the V-pots' modes: loading plugins, strip modules and instruments (V-pot 3 of their first page), switching
-  instruments off, the sends' pan and destination, the output and input busses of the routing, the surround panner's
-  other parameters (SHIFT and PAN), and an instrument's own quick controls.
+  instruments off, the surround panner's other parameters (SHIFT and PAN), and an instrument's own quick controls.
+- Of the destinations that a V-pot picks: a bus's separate speakers and its child busses, and the side-chain inputs of
+  plugins, which the displays can't tell apart. A channel that plays into one shows it, and its V-pot turns on from
+  there, but the list has no way back into it.
 - The navigation and zoom buttons in the active window (pp. 51–52): they always act on the project window, never on the
   mixer window or a focused editor.
 - The mixer's visibility configurations (1 to 8), the project window to the front (PROJECT), closing the active window
   (SHIFT and EDIT), and the I/O busses as channel set (SHIFT and 7).
-- The faders' touch and release messages (notes 104 to 111, on and off) say exactly how long a fader is held, so touch
-  automation could write with `held` (#2873); they are read, but not used yet.
 - Mackie HUI (Remote Control Devices pp. 53–63): its protocol differs in the faders' and buttons' messages and its
   displays.
 - The Remote Control Editor for plug-in parameter layouts (reference manual pp. 1083–1087).
@@ -175,18 +204,29 @@ MIDI output (changes from anywhere, undo, the channel set's shift, reset, a remo
 back (a strip, the master, and a fader whose strip has no channel going back to 0); SELECT announcing every press and
 following the project window's selection (`mackieControl.select`), with its LED following the channel when tracks around
 it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a MIDI track's strip at
-fader 0 and ring 0, whatever its volume and pan are; a refused button losing none of its batch; fader touch with Enable
-Auto Select; one movement as one undo step; the displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes;
-clicks and the display while automation plays another value than the static one; FLIP, also with a plugin parameter in
-Hz, and MOTORS; the transport section with the wheel, the locators, the markers, winding (which ends with the device)
-and the time display, also while the engine plays by itself, with at most one `mackieControl.refresh` waiting while the
-command thread is held (#3243); the master section; the user commands; the master fader following the main mix bus's
-volume lane and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter
-levels sent again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back
-after a meter mode change, a reset and a device that comes back, with no mode sent on a channel set shift; Relay Click
-setting the device's relay click; Smart Switch Delay for commands that switch something; the all-sends page of SHIFT and
-LAST; the cue sends page of SHIFT and SENDS; SCRUB's jog mode, counting from the wheel's last place while it moves and
-from the cursor otherwise, and stopping at the wheel's place; a device with only an input winding and ending its jog
-playback. All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports, name,
-Enable Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the mixer with
-the MIXER button and opens and closes the channel settings window with EDIT.
+fader 0 and ring 0, whatever its volume and pan are; a refused button losing none of its batch, and refused routes and
+sends losing none of it either, with the input bus page of a group's strip and a linked send's pan; fader touch with
+Enable Auto Select; the faders' touch and release writing touch automation, on a strip and on the master fader, with a
+fader that nobody held writing on, a release that is the whole call keeping what its punch out wrote (the point past
+it, the return to the old curve) and joining the drag's undo step, and a release that ends no pass recording none; a
+FLIP fader letting go of the send that it wrote, a fader keeping the pass of the strip that the bank shift shows, and
+one whose device lost its input port writing unheld after a cycle jump; note 112 of another device letting nothing go;
+a release without its target or bus refused; one movement as one undo step; the displays with a moved V-pot's value and
+NAME/VALUE; the V-pots' modes; the sends' panning and the bus each send goes to, in both sends modes, held at the first
+and the last choice, and two clicks of one call moving two choices; the routing's output and input busses, with the
+monitoring, the input gain and the phase on their own pages, the output busses that a track records from and a child bus
+that the list doesn't have, and a destination that a direct routing slot holds stepping past; clicks and the display
+while automation plays another value than the static one; FLIP, also with a plugin parameter in Hz, with a send's pan
+and destination and with a cue send's level and pan, and MOTORS;
+the transport section with the wheel, the locators, the markers, winding (which ends with the device) and the time
+display, also while the engine plays by itself, with at most one `mackieControl.refresh` waiting while the command
+thread is held (#3243); the master section; the user commands; the master fader following the main mix bus's volume lane
+and returning to its static value when the lane stops reading; the level meters and SIGNAL LEDs, the meter levels sent
+again on every refresh, and the meter mode switched by SHIFT and SMPTE/BEATS; the display text held back after a meter
+mode change, a reset and a device that comes back, with no mode sent on a channel set shift; Relay Click setting the
+device's relay click; Smart Switch Delay for commands that switch something; the all-sends page of SHIFT and LAST; the
+cue sends page of SHIFT and SENDS; SCRUB's jog mode, counting from the wheel's last place while it moves and from the
+cursor otherwise, and stopping at the wheel's place; a device with only an input winding and ending its jog playback.
+All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add, set ports, name, Enable
+Auto Select, Relay Click, Smart Switch Delay and user commands, apply, reset, remove and OK, opens the mixer with the
+MIXER button and opens and closes the channel settings window with EDIT.
