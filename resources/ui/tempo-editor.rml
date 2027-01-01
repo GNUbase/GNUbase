@@ -24,7 +24,9 @@
 		/* Onto more lines in a narrow window or with longer texts. */
 		#toolbar
 		{
+			height: auto;
 			min-height: 32dp;
+			flex-shrink: 0;
 			box-sizing: border-box;
 			padding: 4dp;
 			display: flex;
@@ -40,6 +42,7 @@
 		#tempo-recording
 		{
 			height: 28dp;
+			flex-shrink: 0;
 			box-sizing: border-box;
 			padding: 2dp 4dp;
 			display: flex;
