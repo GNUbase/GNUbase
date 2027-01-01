@@ -2747,7 +2747,7 @@ namespace gnubase::ui
 		setInner(root->QuerySelector("#se-scale-root"),
 			Rml::StringUtilities::EncodeRml(m_strings.text(g_noteIds[static_cast<size_t>(rootNote)])));
 		setInner(root->QuerySelector("#se-scale-type"),
-			Rml::StringUtilities::EncodeRml(m_strings.text(scaleTypeLabelId(type).c_str())));
+			Rml::StringUtilities::EncodeRml(m_strings.text(scaleTypeLabelId(type))));
 		setInner(root->QuerySelector("#se-scale-chord-mode"),
 			Rml::StringUtilities::EncodeRml(m_strings.text(chordTrackModeLabelId(chordTrackMode()))));
 		const auto checkItems = [root](const char* selector, const char* name, const std::string& value)
@@ -2767,7 +2767,7 @@ namespace gnubase::ui
 		checkItems("#se-scale-type-menu menuitem", "scale-type", type);
 		checkItems("#se-scale-chord-mode-menu menuitem", "chord-track-mode", chordTrackMode());
 		Rml::Element* suggestions = root->QuerySelector("#se-scale-suggestions");
-		const uint64_t count = static_cast<uint64_t>(m_scaleSuggestions.size());
+		const auto count = static_cast<uint64_t>(m_scaleSuggestions.size());
 		if (suggestions != nullptr)
 		{
 			setInner(suggestions,
@@ -2784,7 +2784,7 @@ namespace gnubase::ui
 			const int suggestionRoot = std::clamp(each.value("root", 0), 0, 11);
 			const std::string suggestionType = each.value("type", std::string("major"));
 			const std::string label = m_strings.text(g_noteIds[static_cast<size_t>(suggestionRoot)]) + " " +
-				m_strings.text(scaleTypeLabelId(suggestionType).c_str());
+				m_strings.text(scaleTypeLabelId(suggestionType));
 			rows += std::string(R"(<menuitem scale-suggestion-root=")") + std::to_string(suggestionRoot) +
 				R"(" scale-suggestion-type=")" + suggestionType + R"(">)" + Rml::StringUtilities::EncodeRml(label) +
 				"</menuitem>";

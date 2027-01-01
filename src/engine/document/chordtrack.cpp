@@ -516,18 +516,46 @@ namespace gnubase::engine
 				classes.insert((((chord->root + interval) % 12) + 12) % 12);
 		if (mode != "chords")
 		{
-			const std::optional<midi::Scale> eventScale =
-				scaleEvent != nullptr ? midi::parseScale(scaleEvent->text) : std::nullopt;
-			std::optional<midi::Scale> scale;
-			if (!track.automaticScales && eventScale)
-				scale = eventScale;
+			const auto addScale = [&classes](const midi::Scale& scale)
+			{
+				for (const int step : midi::scaleSteps(scale.type))
+					classes.insert((((scale.root + step) % 12) + 12) % 12);
+			};
+			if (!track.automaticScales && scaleEvent != nullptr)
+			{
+				if (const std::optional<midi::Scale> parsed = midi::parseScale(scaleEvent->text))
+				{
+					addScale(*parsed);
+				}
+				else if (chord)
+				{
+					if (const std::optional<midi::Scale> automatic = midi::automaticScale(*chord))
+					{
+						addScale(*automatic);
+					}
+				}
+			}
 			else if (chord)
-				scale = midi::automaticScale(*chord);
-			if (!scale)
-				scale = eventScale;
-			if (scale)
-				for (const int step : midi::scaleSteps(scale->type))
-					classes.insert((((scale->root + step) % 12) + 12) % 12);
+			{
+				if (const std::optional<midi::Scale> automatic = midi::automaticScale(*chord))
+				{
+					addScale(*automatic);
+				}
+				else if (scaleEvent != nullptr)
+				{
+					if (const std::optional<midi::Scale> parsed = midi::parseScale(scaleEvent->text))
+					{
+						addScale(*parsed);
+					}
+				}
+			}
+			else if (scaleEvent != nullptr)
+			{
+				if (const std::optional<midi::Scale> parsed = midi::parseScale(scaleEvent->text))
+				{
+					addScale(*parsed);
+				}
+			}
 		}
 		return {classes.begin(), classes.end()};
 	}

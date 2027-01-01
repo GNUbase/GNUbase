@@ -1405,8 +1405,10 @@ namespace gnubase::engine
 						nearest = snappedPitch(pitch, classes, relative);
 					}
 					else
+					{
 						nearest = relative ? nearestPitch(std::round(pitch), target.scale) + pitch - std::round(pitch)
 										   : nearestPitch(pitch, target.scale);
+					}
 					moveTo(*segment, pitch + (part * (nearest - pitch)));
 				}
 			});

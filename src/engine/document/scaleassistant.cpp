@@ -40,7 +40,7 @@ namespace gnubase::engine
 			return names;
 		}
 
-		const Json scaleSchema()
+		Json scaleSchema()
 		{
 			return objectSchema({{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}},
 									{"type", {{"type", "string"}, {"enum", midi::scaleTypeNames()}}}},
@@ -328,8 +328,10 @@ namespace gnubase::engine
 				require(!(hasEvent && hasNotes), "give event or notes, not both");
 				std::vector<double> pitches;
 				if (hasNotes)
+				{
 					for (const Json& note : parameters.at("notes"))
 						pitches.push_back(note.get<double>());
+				}
 				else
 				{
 					const AudioEvent* event = eventOf(project, parameters);
