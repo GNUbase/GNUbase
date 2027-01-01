@@ -241,10 +241,12 @@ namespace gnubase::engine
 		const Json text = {{"type", "string"}};
 		const Json ids = {{"type", "array"}, {"items", integer}};
 		const Json fraction = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+		const Json boolean = {{"type", "boolean"}};
 		const Json segmentSchema =
 			objectSchema({{"start", integer}, {"end", integer}, {"pitch", number}, {"curve", text}, {"shift", number},
 							 {"straighten", number}, {"tiltStart", number}, {"tiltEnd", number}, {"anchor", fraction},
-							 {"straightenFrom", fraction}, {"straightenTo", fraction}},
+							 {"straightenFrom", fraction}, {"straightenTo", fraction}, {"formant", number},
+							 {"volume", number}, {"muted", boolean}},
 				{"start", "end", "pitch"});
 		const Json voicesSchema = {{"type", "array"},
 			{"items",

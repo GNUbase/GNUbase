@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/stripparameters.h"
+#include "engine/schema.h"
 #include "platform/text.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
+
+#include <RmlUi/Core/Element.h>
 
 #include <array>
 #include <cstddef>
@@ -38,6 +42,88 @@ namespace gnubase::ui::channelstrip
 	inline constexpr Range g_compressorMakeup{0.0, 24.0, 0.0};
 	inline constexpr Range g_limiterThreshold{-30.0, 0.0, 0.0};
 	inline constexpr Range g_limiterRelease{1.0, 1000.0, 50.0};
+
+	// The controls of the settings in engine::g_stripFields but the modules' switches and types (reference manual pp.
+	// 485-488), slot after slot.
+	struct ModuleControl
+	{
+		engine::StripParameter::Id id;
+		const char* title;     // a text of the string table
+		const char* label;     // a switch's text, null for a number
+		const char* shownWith; // the slot, and the type of its module that has the control unless all have it
+	};
+
+	inline constexpr std::array<ModuleControl, 22> g_moduleControls = {{
+		{engine::StripParameter::DeEsserThreshold, "channelStrip.deEsserThreshold", nullptr, "tools.deEsser"},
+		{engine::StripParameter::DeEsserReduction, "channelStrip.deEsserReduction", nullptr, "tools.deEsser"},
+		{engine::StripParameter::DeEsserRelease, "channelStrip.deEsserRelease", nullptr, "tools.deEsser"},
+		{engine::StripParameter::DeEsserLow, "channelStrip.deEsserLow", nullptr, "tools.deEsser"},
+		{engine::StripParameter::DeEsserHigh, "channelStrip.deEsserHigh", nullptr, "tools.deEsser"},
+		{engine::StripParameter::DeEsserAuto, "channelStrip.deEsserAuto", "channelStrip.auto", "tools.deEsser"},
+		{engine::StripParameter::DeEsserSolo, "channelStrip.deEsserSolo", "channelStrip.solo", "tools.deEsser"},
+		{engine::StripParameter::DeEsserDiff, "channelStrip.deEsserDiff", "channelStrip.diff", "tools.deEsser"},
+		{engine::StripParameter::ShaperAttack, "channelStrip.shaperAttack", nullptr, "tools.envelopeShaper"},
+		{engine::StripParameter::ShaperLength, "channelStrip.shaperLength", nullptr, "tools.envelopeShaper"},
+		{engine::StripParameter::ShaperRelease, "channelStrip.shaperRelease", nullptr, "tools.envelopeShaper"},
+		{engine::StripParameter::ShaperOutput, "channelStrip.shaperOutput", nullptr, "tools.envelopeShaper"},
+		{engine::StripParameter::SaturationDrive, "channelStrip.saturationDrive", nullptr, "saturation"},
+		{engine::StripParameter::SaturationLow, "channelStrip.saturationLow", nullptr, "saturation"},
+		{engine::StripParameter::SaturationOutput, "channelStrip.saturationOutput", nullptr, "saturation"},
+		{engine::StripParameter::SaturationHigh, "channelStrip.saturationHigh", nullptr, "saturation"},
+		{engine::StripParameter::SaturationDual, "channelStrip.saturationDual", "channelStrip.dual", "saturation.tape"},
+		{engine::StripParameter::SaturationAutoGain, "channelStrip.saturationAutoGain", "channelStrip.autoGain",
+			"saturation.tape"},
+		{engine::StripParameter::MaximizerOptimize, "channelStrip.maximizerOptimize", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::MaximizerMix, "channelStrip.maximizerMix", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::MaximizerOutput, "channelStrip.maximizerOutput", nullptr, "limiter.maximizer"},
+		{engine::StripParameter::MaximizerSoftClip, "channelStrip.maximizerSoftClip", "channelStrip.softClip",
+			"limiter.maximizer"},
+	}};
+
+	// The RML of an element with the types of its slot's module that show it (ModuleControl::shownWith).
+	inline std::string shownWith(std::string rml, const std::string& with)
+	{
+		if (with.find('.') != std::string::npos)
+			rml.insert(rml.find(' '), " strip-module=\"" + with + "\"");
+		return rml;
+	}
+
+	// The RML of a slot's controls: number and toggle make one from its channel.set path, its title and its range and
+	// unit or its label.
+	template <typename Number, typename Toggle>
+	std::string moduleControls(const std::string& slot, const Number& number, const Toggle& toggle)
+	{
+		std::string rml;
+		for (const ModuleControl& control : g_moduleControls)
+		{
+			const std::string with = control.shownWith;
+			const engine::StripField* field = engine::findStripField(control.id);
+			const engine::processors::ParameterInfo* info = engine::findStripParameter(control.id);
+			if (with.substr(0, with.find('.')) != slot || field == nullptr || info == nullptr)
+				continue;
+			const std::string path = std::string("strip.") + field->module + "." + field->key;
+			rml += shownWith(control.label != nullptr
+					? toggle(path, control.title, control.label)
+					: number(path, control.title, Range{info->minimum, info->maximum, info->defaultValue}, info->unit),
+				with);
+		}
+		return rml;
+	}
+
+	// Sets hiddenClass on the elements in root whose slot has another type of module in strip, channel.set's object.
+	inline void showModules(Rml::Element& root, const engine::Json& strip, const char* hiddenClass)
+	{
+		Rml::ElementList elements;
+		root.QuerySelectorAll(elements, "[strip-module]");
+		for (Rml::Element* element : elements)
+		{
+			const auto with = element->GetAttribute<Rml::String>("strip-module", "");
+			const size_t dot = with.find('.');
+			const auto slot = strip.find(with.substr(0, dot));
+			if (slot != strip.end())
+				element->SetClass(hiddenClass, slot->value("type", std::string()) != with.substr(dot + 1));
+		}
+	}
 
 	inline Range eqFrequency(int band)
 	{
@@ -83,6 +169,14 @@ namespace gnubase::ui::channelstrip
 			return {{"bell", strings.text("channelStrip.parametric")},
 				{"highShelf", strings.text("channelStrip.highShelf")},
 				{"highCut", strings.text("channelStrip.highCut")}};
+		if (param == "strip.tools.type")
+			return {{"deEsser", strings.text("channelStrip.deEsser")},
+				{"envelopeShaper", strings.text("channelStrip.envelopeShaper")}};
+		if (param == "strip.saturation.type")
+			return {{"tape", strings.text("channelStrip.tape")}, {"tube", strings.text("channelStrip.tube")}};
+		if (param == "strip.limiter.type")
+			return {{"brickwall", strings.text("channelStrip.brickwall")},
+				{"maximizer", strings.text("channelStrip.maximizer")}};
 		return {};
 	}
 }
