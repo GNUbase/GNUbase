@@ -247,8 +247,9 @@ the one that changed to the document.
 - **The process panel** shows the settings of the process selected in the list. With **Auto Apply** (on at first, kept
   while GNUbase runs) a process added and every changed setting is rendered at once; a value that changes again while it
   renders starts over with the new one. Without it, Apply or Discard end what was changed. Processes without settings
-  are always applied at once. Reset takes the default values, Delete removes the selected processes. Time Stretch shows
-  the length and tempo of the audio it gets from the processes before it.
+  are always applied at once. Reset takes the default values, Delete removes the selected processes. The panel keeps
+  the form while a change of it waits or renders, so an open list and the field being edited stay until the settings
+  they show arrive. Time Stretch shows the length and tempo of the audio it gets from the processes before it.
 - **Curve editors** (reference manual pp. 589-590): Fade In and Fade Out show a fade display, a Curve Shape list and a
 Curve Type list (Spline, Damped Spline, Linear), and Envelope an envelope display with a curve point per point of its
 volume envelope and the same Curve Types, its volumes on the event volume line's scale (0 dB in the middle). A click on
@@ -347,9 +348,9 @@ of a clip and with two stretches, and favorites and batches with banks, unavaila
 them, and the refusal of a sample editor edit. It also drives the fade curve editor with points, Curve Type and presets,
 the Envelope process's curve display and its points, Curve Type, Reset and presets, an envelope added and changed on
 several events of different lengths and places, one without an interpolation staying linear, a point inside inserted
-silence keeping its place, one undo step for a drag in a display whose click on a point changes nothing, and Audition
-with loop, volume, stop, another clip's audition and closing the window. `tests/localizeddialogs_ui_tests.cpp` audits
-the text of the dialog and the window.
+silence keeping its place, a Curve Type list staying open while the point's change is applied, one undo step for a drag
+in a display whose click on a point changes nothing, and Audition with loop, volume, stop, another clip's audition and
+closing the window. `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
 events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections that

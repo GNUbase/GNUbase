@@ -450,8 +450,10 @@
 				window.panelShown = key
 			end
 			-- A setting changed and not applied yet stays when the process changes meanwhile, as when what was applied
-			-- before is done only now.
-			if window.dirty and window.panelShown and row and window.form.process == row.type and
+			-- before is done only now; a change waiting or running keeps the form as well, so that an open list and
+			-- the field being edited stay until the settings shown arrive.
+			local applying = window.running ~= nil or #window.queue > 0
+			if (window.dirty or applying) and window.panelShown and row and window.form and window.form.process == row.type and
 				(window.renamed[window.panelRow] or window.panelRow) == row.value then
 				window.panelShown, window.panelRow = key, row.value
 			end

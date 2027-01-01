@@ -907,6 +907,46 @@ TEST_CASE("fade curves are edited with points, curve types and presets in the of
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("clip.processPresets").at("presets").empty(); }));
 }
 
+TEST_CASE("the curve type list keeps its place while the point's change is applied", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("fadeIn");
+	REQUIRE(f.waitTypes(f.clip, {"fadeIn"}));
+	REQUIRE(f.waitSelected("Fade In"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-curve-display").empty(); }));
+
+	// A click adds a point, and the window starts applying it.
+	uint64_t applied = 0;
+	{
+		test::HeldJob held(f.app.engine(), "clip.process");
+		f.app.ui().click(f.window, f.pointIn("#offline-setting-curve-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
+		REQUIRE(held.waitUntilHeld());
+		applied = held.job();
+		REQUIRE(applied != 0);
+		REQUIRE(held.release());
+	}
+	engine::Client client(f.app.engine());
+	REQUIRE(test::waitForJob(client, applied).at("state") == "done");
+	REQUIRE(f.stack(f.clip).at(0).at("settings").at("points").size() == 1);
+
+	// The engine has the point, but the window hasn't heard yet: Curve Type is opened and stepped down before the
+	// shell steps, and the change it makes is held so that the window refreshes while the engine still has the old
+	// curve.
+	test::HeldJob next(f.app.engine(), "clip.process");
+	f.app.ui().click(f.window, {"#offline-setting-curve-interpolation", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().key(f.window, "Down");
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The list still has the selection it was given, so it is still open, and a second step reaches the clip.
+	REQUIRE(f.value("#offline-setting-curve-interpolation") == "dampedSpline");
+	REQUIRE(next.waitUntilHeld());
+	REQUIRE(next.release());
+	f.app.ui().key(f.window, "Down");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("interpolation") == "linear"; }));
+}
+
 TEST_CASE("the Envelope process draws its curve in the offline processing window", "[ui]")
 {
 	Fixture f;
