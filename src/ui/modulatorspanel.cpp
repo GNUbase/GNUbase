@@ -903,6 +903,10 @@ namespace gnubase::ui
 	// for both, Reverse and Shift Left and Shift Right for the steps, and the Shaper's Grid Resolution and curve types.
 	std::string ModulatorsPanel::graphToolsRml(const std::string& type) const
 	{
+		// Only the two editors' tools are these: an LFO, a Random, an Envelope Follower and a Sample & Hold have
+		// nothing for them to change (pp. 1053, 1055).
+		if (type != "step" && type != "shaper")
+			return {};
 		std::string rml = R"(<div class="modulator-graph-tools">)";
 		if (type == "step")
 		{
@@ -958,10 +962,8 @@ namespace gnubase::ui
 		const std::vector<double> levels = levelValues(modulator, count);
 		if (levels.empty())
 			return;
-		Json parameters = Json::object();
-		for (int step = 0; step < count; ++step)
-			parameters["step" + std::to_string(step + 1)] = levels.at(static_cast<size_t>(count - 1 - step));
-		send("modulator.set", {{"modulator", modulator}, {"parameters", std::move(parameters)}});
+		std::vector<double> turned(levels.rbegin(), levels.rend());
+		sendLevels(modulator, turned);
 	}
 
 	void ModulatorsPanel::shiftLevels(uint64_t modulator, int by)
@@ -971,10 +973,28 @@ namespace gnubase::ui
 		const std::vector<double> levels = levelValues(modulator, count);
 		if (levels.empty())
 			return;
-		Json parameters = Json::object();
+		std::vector<double> moved(levels.size(), 0.0);
 		for (int step = 0; step < count; ++step)
-			parameters["step" + std::to_string(step + 1)] =
+			moved.at(static_cast<size_t>(step)) =
 				levels.at(static_cast<size_t>((((step - by) % count) + count) % count));
+		sendLevels(modulator, moved);
+	}
+
+	// A Step Modulator's new levels, which the panel's own copy takes at once: modulator.list is only as new as the
+	// last one, so two clicks in a row would otherwise calculate from the same levels twice.
+	void ModulatorsPanel::sendLevels(uint64_t modulator, const std::vector<double>& levels)
+	{
+		Json parameters = Json::object();
+		for (size_t step = 0; step < levels.size(); ++step)
+			parameters["step" + std::to_string(step + 1)] = levels.at(step);
+		for (Json& shown : m_modulators)
+			if (shown.at("id").get<uint64_t>() == modulator)
+			{
+				Json& shownParameters = shown.at("parameters");
+				for (size_t step = 0; step < levels.size(); ++step)
+					shownParameters["step" + std::to_string(step + 1)] = levels.at(step);
+				break;
+			}
 		send("modulator.set", {{"modulator", modulator}, {"parameters", std::move(parameters)}});
 	}
 
@@ -1166,6 +1186,16 @@ namespace gnubase::ui
 	{
 		if (!m_slots)
 			return;
+		// Snap to Grid and Grid Resolution are the panel's, not a slot's: every editor shows the state that a click
+		// changed, so all of their buttons and fields follow it, not only the one clicked.
+		Rml::ElementList buttons;
+		m_slots->QuerySelectorAll(buttons, "button[action=graphSnap]");
+		for (Rml::Element* button : buttons)
+			setChecked(*button, m_snapToGrid);
+		Rml::ElementList fields;
+		m_slots->QuerySelectorAll(fields, "valuefield[action=gridResolution]");
+		for (Rml::Element* field : fields)
+			field->SetAttribute("value", std::to_string(m_gridLines));
 		Rml::ElementList graphs;
 		m_slots->QuerySelectorAll(graphs, "modulator-graph");
 		for (Rml::Element* element : graphs)

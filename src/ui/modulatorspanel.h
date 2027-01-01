@@ -91,6 +91,7 @@ namespace gnubase::ui
 		void applyEditorOptions();
 		void reverseLevels(uint64_t modulator);
 		void shiftLevels(uint64_t modulator, int by);
+		void sendLevels(uint64_t modulator, const std::vector<double>& levels);
 		void applyCurveType(uint64_t modulator, const std::string& curve);
 		std::vector<double> levelValues(uint64_t modulator, int& count) const;
 		void updateValues(const engine::Json& modulators);
@@ -189,7 +190,9 @@ namespace gnubase::ui
 		int m_dropSlot = -1;          // the slot that the drag would drop it on
 		bool m_presetDefault = false; // the menu's Save as Default Preset was chosen
 		bool m_snapToGrid = false;    // the editors' Snap to Grid (pp. 1053, 1055)
-		int m_gridLines = 0;          // a Shaper's Grid Resolution
+		// A Shaper's Grid Resolution. It starts at 3, so that a new Shaper's Snap to Grid puts its nodes on lines at
+		// once, rather than doing nothing until the field is found.
+		int m_gridLines = 3;
 		std::map<uint64_t, std::pair<uint64_t, std::string>> m_channelTypes; // their tracks and types, by channel
 		engine::Json m_modulatorParameters = engine::Json::array();          // modulatorDestinations of m_modulators
 		engine::Json m_offered = engine::Json::array();                      // what the destinations menu lists
