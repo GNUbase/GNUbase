@@ -388,8 +388,8 @@ namespace gnubase::engine
 							found = &slot;
 					});
 				for (const RenderChannel& channel : snapshot.channels)
-					if (found == nullptr && channel.instrumentSlot && external.count(channel.instrumentSlot->id) != 0 &&
-						upstream.count(channel.id) != 0)
+					if (found == nullptr && channel.instrumentSlot && !channel.instrumentSlot->bypass &&
+						external.count(channel.instrumentSlot->id) != 0 && upstream.count(channel.id) != 0)
 						found = &*channel.instrumentSlot;
 			}
 			return found;

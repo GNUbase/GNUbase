@@ -2868,6 +2868,76 @@ TEST_CASE("the rack's global quick controls are translated in pseudo mode", "[ui
 	audit("#instrument-global-settings-menu");
 }
 
+TEST_CASE("an external instrument's panel activates and bypasses it and sets its delay and return gain", "[ui]")
+{
+	test::UiApp app({1024, 640});
+	app.call("externalInstrument.add", {{"name", "Brass"}, {"delay", 2.0}});
+	const Json added =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Horns"}, {"instrument", "externalInstrument:Brass"}});
+	open(app);
+	const ui::WindowId window = edit(app, added);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-panel.external", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-title", window)[0].at("text") == "Horns — Brass");
+	// A plugin's presets, programs, banks and automation don't apply.
+	for (const char* control : {"#instrument-ab", "#instrument-read", "#instrument-write", "#instrument-preset-browser",
+			 "#instrument-functions", "#instrument-program"})
+	{
+		CAPTURE(control);
+		CHECK(elements(app, control, window)[0].at("visible") == false);
+	}
+
+	// Activate and Bypass, here and from another client.
+	const auto flag = [&](const char* name) { return app.call("project.get").at("channels")[0].at(name).get<bool>(); };
+	const auto isChecked = [&](const char* button)
+	{ return elements(app, button, window)[0].value("attributes", Json::object()).contains("checked"); };
+	click(app, "#instrument-bypass", window);
+	REQUIRE(app.waitUntil([&] { return flag("instrumentBypass") && isChecked("#instrument-bypass"); }));
+	CHECK(flag("instrumentActive"));
+	app.call("instrument.setBypass", {{"channel", added.at("channel").at("id")}, {"bypass", false}});
+	REQUIRE(app.waitUntil([&] { return !isChecked("#instrument-bypass"); }));
+	click(app, "#instrument-active", window);
+	REQUIRE(app.waitUntil([&] { return !flag("instrumentActive") && !isChecked("#instrument-active"); }));
+	click(app, "#instrument-active", window);
+	REQUIRE(app.waitUntil([&] { return flag("instrumentActive") && isChecked("#instrument-active"); }));
+
+	// Delay and Return Gain are the instrument's settings.
+	const auto setting = [&](const char* name)
+	{ return app.call("externalInstrument.list").at("instruments")[0].at(name).get<double>(); };
+	const auto shows = [&](const std::string& field, const std::string& text)
+	{ return elements(app, field + " .valuefield-text", window)[0].at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("#instrument-delay", "2.00 ms"); }));
+	app.ui().click(window, {"#instrument-delay", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "3.5");
+	app.ui().key(window, "Return");
+	REQUIRE(app.waitUntil([&] { return setting("delay") == 3.5 && shows("#instrument-delay", "3.50 ms"); }));
+	app.ui().drag(window, {"#instrument-returnGain", 0, std::nullopt}, {"#instrument-title", 0, std::nullopt});
+	const std::string dragged =
+		elements(app, "#instrument-returnGain .valuefield-text", window)[0].at("text").get<std::string>();
+	CHECK(std::stod(dragged) > 0.0);
+	REQUIRE(app.waitUntil([&] { return std::abs(setting("returnGain") - std::stod(dragged)) < 0.01; }));
+	app.call("externalInstrument.set", {{"name", "Brass"}, {"returnGain", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows("#instrument-returnGain", "-6.00 dB"); }));
+	CHECK(elements(app, "#instrument-message", window)[0].value("text", "").empty());
+
+	// One that isn't set up any more has nothing to set, until it is there again.
+	const auto disabled = [&](const char* field)
+	{ return elements(app, field, window)[0].at("attributes").contains("disabled"); };
+	CHECK(elements(app, "#instrument-not-set-up", window)[0].at("visible") == false);
+	app.call("externalInstrument.remove", {{"name", "Brass"}});
+	REQUIRE(app.waitUntil([&] { return disabled("#instrument-delay") && disabled("#instrument-returnGain"); }));
+	CHECK(elements(app, "#instrument-not-set-up", window)[0].at("visible") == true);
+	app.call("externalInstrument.add", {{"name", "Brass"}, {"delay", 1.0}});
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-delay") && shows("#instrument-delay", "1.00 ms"); }));
+
+	// Another instrument has its parameters back.
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"instrument", "testSynth"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "valuefield[parameter=0]", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-panel.external", window).empty());
+	CHECK(elements(app, "#instrument-bypass", window)[0].at("visible") == false);
+	CHECK(elements(app, "#instrument-functions", window)[0].at("visible") == true);
+}
+
 TEST_CASE("the instrument panel and its sound preset browser are translated in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

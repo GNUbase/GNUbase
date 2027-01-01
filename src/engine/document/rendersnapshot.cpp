@@ -2455,6 +2455,7 @@ namespace gnubase::engine
 				RenderSlot slot;
 				slot.id = channel.id;
 				slot.plugin = render.instrument;
+				slot.bypass = channel.instrumentBypass;
 				slot.parameters = channel.instrumentParameters;
 				slot.sideChainEnabled = sideChainEnabled(channel.instrumentSideChainEnabled,
 					!channel.instrumentSideChain.empty(), sideChainDestinations, slot.id);

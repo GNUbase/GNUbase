@@ -381,6 +381,7 @@ namespace gnubase::app
 		const ui::StringTable& strings() const { return m_strings; }
 
 		ui::Shell& shell() { return m_shell; }
+		ui::SdlWindowSystem& windows() { return m_windows; }
 		ui::Window& mainWindow() { return m_main; }
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
