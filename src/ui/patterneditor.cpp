@@ -9,6 +9,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
@@ -107,6 +108,19 @@ namespace gnubase::ui
 			return g_parameters.front();
 		}
 
+		size_t parameterIndexOf(const std::string& name)
+		{
+			for (size_t i = 0; i < g_parameters.size(); ++i)
+				if (name == g_parameters.at(i).name)
+					return i;
+			return 0;
+		}
+
+		int wrapIndex(int index, int length)
+		{
+			return length <= 0 ? 0 : ((index % length) + length) % length;
+		}
+
 		std::string encode(const std::string& text)
 		{
 			return Rml::StringUtilities::EncodeRml(text);
@@ -188,6 +202,8 @@ namespace gnubase::ui
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("pattern editor")),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view))
 	{
+		for (size_t i = 0; i < g_parameters.size(); ++i)
+			m_randomize.at(i) = {g_parameters.at(i).low, g_parameters.at(i).high};
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		std::string lengths;
@@ -205,7 +221,8 @@ namespace gnubase::ui
 		for (const std::string& rml :
 			{std::string(R"(<menu id="pattern-menu"/>)"), R"(<menu id="pattern-length-menu">)" + lengths + "</menu>",
 				R"(<menu id="pattern-resolution-menu">)" + resolutions + "</menu>",
-				R"(<menu id="pattern-direction-menu">)" + directions + "</menu>"})
+				R"(<menu id="pattern-direction-menu">)" + directions + "</menu>",
+				std::string(R"(<menu id="pattern-lane-menu"/>)"), std::string(R"(<menu id="pattern-step-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(rml);
@@ -215,6 +232,7 @@ namespace gnubase::ui
 		}
 		for (const Rml::EventId event : g_events)
 			root.AddEventListener(event, this);
+		root.AddEventListener(Rml::EventId::Blur, this, true); // blur doesn't bubble
 		// Modifier keys going down and up anywhere in the window change the pointer while the mouse rests (#1857).
 		document->AddEventListener(Rml::EventId::Keydown, this);
 		document->AddEventListener(Rml::EventId::Keyup, this);
@@ -225,8 +243,11 @@ namespace gnubase::ui
 	{
 		listen(false);
 		if (Rml::Element* root = m_root.get())
+		{
 			for (const Rml::EventId event : g_events)
 				root->RemoveEventListener(event, this);
+			root->RemoveEventListener(Rml::EventId::Blur, this, true);
+		}
 		if (Rml::Element* document = m_keys.get())
 		{
 			document->RemoveEventListener(Rml::EventId::Keydown, this);
@@ -246,6 +267,8 @@ namespace gnubase::ui
 		m_project = project;
 		m_read = read;
 		m_part = view.value("activePart", uint64_t{0});
+		m_stepInput = view.value("stepInput", false);
+		m_stepPosition = static_cast<int>(view.value("stepPosition", int64_t{0}));
 		// A gesture going on keeps its own copy of the pattern, which its release sends.
 		m_stale = m_gesture != Gesture::None;
 		if (!m_stale)
@@ -270,6 +293,8 @@ namespace gnubase::ui
 					m_pattern[key] = value;
 		if (m_pattern.is_object() && lane(m_lane) == nullptr)
 			m_lane = m_pattern.at("lanes").empty() ? -1 : m_pattern.at("lanes").at(0).at("pitch").get<int>();
+		if (m_renaming >= 0 && lane(m_renaming) == nullptr)
+			m_renaming = -1;
 		// The selection keeps only the steps the pattern shown has: a mode switch, a shorter Number of Steps, an undo
 		// or a script may have taken some (#1615). Another part or pattern shown starts without one (#1693), and so
 		// does another Step Resolution that doubleLength() or set() didn't send: an undo of Double Step Resolution
@@ -663,15 +688,36 @@ namespace gnubase::ui
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
-			if (event.GetParameter("button", 0) == 0)
+		{
+			const int button = event.GetParameter("button", 0);
+			if (button == 0)
 				press(event);
+			else if (button == 1)
+				contextPress(event);
 			break;
+		}
 		case Rml::EventId::Mousemove:
-			// Over the steps, the draw tool's pointer where a press draws: the draw tool's, or with Alt (p. 924).
-			if (Rml::Element* root = m_root.get())
-				setPointer(*root, m_tool == "draw" || heldModifiers(event).alt ? "draw" : "");
+		{
+			// The pointer over the steps: the draw tool's or with Alt, a tie's end or a tie's line to cut.
+			if (Rml::Element* root = m_root.get(); root != nullptr && m_gesture == Gesture::None)
+			{
+				const HeldModifiers keys = heldModifiers(event);
+				const float mouseX = event.GetParameter<float>("mouse_x", 0.0F);
+				std::string pointer;
+				if (within(target, "pattern-step", root) && (m_tool == "draw" || keys.alt))
+				{
+					if (tieHandleAt(target, mouseX).first >= 0)
+						pointer = "tie";
+					else if (tieBoundaryAt(target, mouseX).has_value())
+						pointer = "cut";
+					else
+						pointer = "draw";
+				}
+				setPointer(*root, pointer);
+			}
 			drag(event);
 			break;
+		}
 		case Rml::EventId::Mouseup:
 			release();
 			break;
@@ -682,9 +728,10 @@ namespace gnubase::ui
 				click(*target);
 			break;
 		case Rml::EventId::Dblclick:
-			// The step selection tool's double click adds a step or removes it (p. 924).
-			if (const std::optional<int> index = numberOf(target, "index", m_root.get());
-				m_tool == "select" && index && !waiting() && within(target, "pattern-step", m_root.get()))
+			// The step selection tool's double click adds a step or removes it (p. 924), not while a drag starts.
+			if (const std::optional<int> index = numberOf(target, "index", m_root.get()); m_gesture == Gesture::None &&
+				m_tool == "select" && !m_stepInput && index && !waiting() &&
+				within(target, "pattern-step", m_root.get()))
 			{
 				const int pitch = numberOf(target, "pitch", m_root.get()).value_or(-1);
 				if (step(pitch, *index, true) != nullptr)
@@ -700,11 +747,97 @@ namespace gnubase::ui
 		case Rml::EventId::Keyup:
 		{
 			// Alt going down or up while the mouse rests, which the document hears from anywhere in the window.
-			if (Rml::Element* root = m_root.get())
-				setPointer(*root, m_tool == "draw" || heldModifiers(event).alt ? "draw" : "");
-			if (event.GetId() == Rml::EventId::Keyup || event.GetCurrentElement() == m_keys.get())
+			const HeldModifiers keys = heldModifiers(event);
+			if (Rml::Element* root = m_root.get();
+				root != nullptr && target->GetTagName() != "input" && target->GetTagName() != "valuefield")
+				setPointer(*root, m_tool == "draw" || keys.alt ? "draw" : "");
+			if (event.GetId() == Rml::EventId::Keyup ||
+				(event.GetCurrentElement() == m_keys.get() && !(m_stepInput && m_pattern.is_object())))
 				break;
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
+			// The lane's name field: Enter keeps the name, Escape takes it back; it has the other keys itself.
+			if (m_renaming >= 0 && target->GetTagName() == "input")
+			{
+				if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER || key == Rml::Input::KI_ESCAPE)
+				{
+					finishRename(key != Rml::Input::KI_ESCAPE);
+					event.StopPropagation();
+				}
+				break;
+			}
+			if (target->GetTagName() == "input" || target->GetTagName() == "valuefield")
+				break;
+			if (m_stepInput && m_pattern.is_object())
+			{
+				if (key == Rml::Input::KI_RIGHT || key == Rml::Input::KI_LEFT)
+				{
+					const int direction = key == Rml::Input::KI_RIGHT ? 1 : -1;
+					if (keys.shift)
+					{
+						if (!waiting())
+						{
+							const int length = m_pattern.at("length").get<int>();
+							const int at = wrapIndex(m_stepPosition + direction, length);
+							stepInputClear(at);
+							moveStepInputCursor(at);
+						}
+					}
+					else
+					{
+						m_binding.send("editor.step", {{"editor", m_name}, {"steps", direction}});
+					}
+					event.StopPropagation();
+					break;
+				}
+				if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && !waiting())
+				{
+					stepInputClear(m_stepPosition);
+					event.StopPropagation();
+					break;
+				}
+			}
+			if (keys.ctrl && key == Rml::Input::KI_A)
+			{
+				if (m_pattern.is_object() && m_tool == "select" && !waiting())
+				{
+					m_selection.clear();
+					if (!keys.shift)
+						for (const Json& each : m_pattern.at("lanes"))
+							for (const Json& one : each.at("steps"))
+								m_selection.emplace(each.at("pitch").get<int>(), one.at("index").get<int>());
+					refresh();
+				}
+				event.StopPropagation();
+				break;
+			}
+			if (keys.ctrl && m_tool == "select" && m_pattern.is_object() && !waiting())
+			{
+				if (key == Rml::Input::KI_C && !m_selection.empty())
+				{
+					copySelection(false);
+					event.StopPropagation();
+					break;
+				}
+				if (key == Rml::Input::KI_X && !m_selection.empty())
+				{
+					copySelection(true);
+					event.StopPropagation();
+					break;
+				}
+				if (key == Rml::Input::KI_V && !m_clipboard.empty())
+				{
+					const std::pair<int, int> at = pasteAnchor();
+					pasteSteps(at.first, at.second);
+					event.StopPropagation();
+					break;
+				}
+				if (key == Rml::Input::KI_D && !m_selection.empty())
+				{
+					duplicateSelection();
+					event.StopPropagation();
+					break;
+				}
+			}
 			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && canRemove())
 			{
 				removeSelected();
@@ -714,6 +847,10 @@ namespace gnubase::ui
 		}
 		case Rml::EventId::Change:
 			change(event);
+			break;
+		case Rml::EventId::Blur:
+			if (m_renaming >= 0 && target->GetTagName() == "input")
+				finishRename(true);
 			break;
 		default:
 			break;
@@ -741,45 +878,97 @@ namespace gnubase::ui
 			return;
 		m_changed = false;
 		m_edited.clear();
+		m_gesture = Gesture::None;
+		m_pressPitch = -1;
+		m_pressIndex = -1;
+		const HeldModifiers keys = heldModifiers(event);
+		const bool alt = keys.alt;
 		if (within(target, "pattern-bars", root))
 		{
 			m_gesture = Gesture::Values;
 			drag(event);
 		}
+		else if (m_stepInput && pitch && within(target, "pattern-step", root))
+		{
+			// Step input: a click in the steps moves the step input cursor (p. 920).
+			moveStepInputCursor(*index);
+			return;
+		}
 		else if (pitch && within(target, "pattern-step", root))
 		{
-			m_lane = *pitch;
-			const Json* pressed = step(*pitch, *index, true);
-			const bool alt = event.GetParameter("alt_key", 0) != 0;
-			if (m_tool == "draw" || alt)
+			const float mouseX = event.GetParameter<float>("mouse_x", 0.0F);
+			const bool tieTool = (m_tool == "draw" || alt) && !m_stepInput;
+			if (tieTool)
 			{
-				// The draw tool adds a step, or removes the one clicked, and its drag to the right more (p. 923).
-				m_gesture = pressed != nullptr ? Gesture::Remove : Gesture::Add;
-				if (pressed != nullptr)
-					removeStep(*pitch, pressed->at("index").get<int>());
-				else
-					addStep(*pitch, *index);
+				const std::pair<int, int> handle = tieHandleAt(target, mouseX);
+				if (handle.first >= 0)
+				{
+					// A press at a step's end drags its tie (pp. 927-928).
+					m_lane = handle.first;
+					m_pressPitch = handle.first;
+					m_pressIndex = handle.second;
+					m_gesture = Gesture::Tie;
+					m_gestureLanes = m_pattern.at("lanes");
+				}
+				else if (const std::optional<int> boundary = tieBoundaryAt(target, mouseX); boundary.has_value())
+				{
+					// A click on a tie's grid line cuts it with the scissors pointer; with Alt the step selection tool
+					// cuts the ties of the selected steps at the line, or the one clicked (p. 928).
+					m_lane = *pitch;
+					cutTiesAt(*pitch, *boundary, m_tool == "select");
+					return;
+				}
 			}
-			else
+			if (m_gesture == Gesture::None)
 			{
-				// The step selection tool selects (p. 925): with Shift more, with Ctrl (Cmd) one on or off.
-				const bool shift = event.GetParameter("shift_key", 0) != 0;
-				const bool ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
-				const std::pair<int, int> key{*pitch, pressed != nullptr ? pressed->at("index").get<int>() : -1};
-				if (pressed == nullptr)
+				m_lane = *pitch;
+				const Json* pressed = step(*pitch, *index, true);
+				if (tieTool)
 				{
-					if (!shift && !ctrl)
-						m_selection.clear();
-				}
-				else if (ctrl && m_selection.count(key) != 0)
-				{
-					m_selection.erase(key);
+					// The draw tool adds a step, or removes the one clicked, and its drag to the right more (p. 923).
+					m_gesture = pressed != nullptr ? Gesture::Remove : Gesture::Add;
+					if (pressed != nullptr)
+						removeStep(*pitch, pressed->at("index").get<int>());
+					else
+						addStep(*pitch, *index);
 				}
 				else
 				{
-					if (!shift && !ctrl)
-						m_selection.clear();
-					m_selection.insert(key);
+					// The step selection tool selects (p. 925): with Shift more, with Ctrl (Cmd) one on or off; pressed
+					// on a step it drags the selected steps, copying them while Alt is held during the drag (p. 926).
+					const bool shift = keys.shift;
+					const bool ctrl = keys.ctrl;
+					const std::pair<int, int> cell{*pitch, pressed != nullptr ? pressed->at("index").get<int>() : -1};
+					if (pressed == nullptr)
+					{
+						if (!shift && !ctrl)
+							m_selection.clear();
+					}
+					else if (ctrl && m_selection.count(cell) != 0)
+					{
+						m_selection.erase(cell);
+					}
+					else
+					{
+						if (!shift && !ctrl && m_selection.count(cell) == 0)
+						{
+							m_selection.clear();
+							m_selection.insert(cell);
+						}
+						else if (shift || ctrl)
+						{
+							m_selection.insert(cell);
+						}
+						if (!ctrl)
+						{
+							m_pressPitch = *pitch;
+							m_pressIndex = *index;
+							m_pressSelection = m_selection;
+							m_gestureLanes = m_pattern.at("lanes");
+							m_gestureCopy = false;
+							m_gesture = Gesture::Move;
+						}
+					}
 				}
 			}
 		}
@@ -792,6 +981,16 @@ namespace gnubase::ui
 	{
 		if (m_gesture == Gesture::None)
 			return;
+		if (m_gesture == Gesture::Move)
+		{
+			dragMove(event);
+			return;
+		}
+		if (m_gesture == Gesture::Tie)
+		{
+			dragTie(event);
+			return;
+		}
 		Rml::Element* target = event.GetTargetElement();
 		const Rml::Element* root = m_root.get();
 		const std::optional<int> index = numberOf(target, "index", root);
@@ -822,6 +1021,180 @@ namespace gnubase::ui
 			refresh();
 	}
 
+	void PatternEditor::dragMove(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* root = m_root.get();
+		const std::optional<int> index = numberOf(target, "index", root);
+		const std::optional<int> pitch = numberOf(target, "pitch", root);
+		if (!index || !pitch)
+			return;
+		moveSelected(heldModifiers(event).alt, *pitch - m_pressPitch, *index - m_pressIndex);
+		refresh();
+	}
+
+	void PatternEditor::dragTie(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		const std::optional<int> index = numberOf(target, "index", m_root.get());
+		if (!index || m_pressPitch < 0 || m_pressIndex < 0)
+			return;
+		m_pattern["lanes"] = m_gestureLanes;
+		m_edited.clear();
+		Json* found = lane(m_pressPitch);
+		if (found == nullptr)
+			return;
+		const int laneLen = std::max(laneLength(m_pressPitch), 1);
+		const int start = m_pressIndex;
+		const int span = std::clamp(wrapIndex(*index - start, laneLen) + 1, 1, laneLen);
+		bool have = false;
+		Json dragged = Json::object();
+		for (const Json& one : found->at("steps"))
+			if (one.at("index") == start)
+			{
+				dragged = one;
+				have = true;
+				break;
+			}
+		if (!have)
+			return;
+		dragged["length"] = span;
+		Json steps = Json::array();
+		for (const Json& one : found->at("steps"))
+		{
+			const int at = one.at("index").get<int>();
+			if (at == start)
+				continue;
+			if (wrapIndex(at - start, laneLen) < span)
+				continue; // tied into the dragged step (p. 927)
+			steps.push_back(one);
+		}
+		steps.push_back(dragged);
+		std::sort(steps.begin(), steps.end(),
+			[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+		found->at("steps") = std::move(steps);
+		if (m_pattern.at("mode") == "mono")
+		{
+			// In mono mode no other lane may hold the cells the tie covers.
+			for (Json& each : m_pattern.at("lanes"))
+			{
+				if (each.at("pitch") == m_pressPitch)
+					continue;
+				Json kept = Json::array();
+				for (const Json& one : each.at("steps"))
+				{
+					const int at = one.at("index").get<int>();
+					const int otherSpan = one.value("length", 1);
+					bool overlaps = false;
+					for (int cell = 0; cell < otherSpan && !overlaps; ++cell)
+						overlaps = wrapIndex(at + cell - start, laneLen) < span;
+					if (!overlaps)
+						kept.push_back(one);
+				}
+				each["steps"] = std::move(kept);
+			}
+		}
+		m_edited.insert(m_pressPitch);
+		m_changed = m_pattern.at("lanes") != m_gestureLanes;
+		refresh();
+	}
+
+	void PatternEditor::moveSelected(bool copy, int pitchDelta, int indexDelta)
+	{
+		m_pattern["lanes"] = m_gestureLanes;
+		m_edited.clear();
+		const bool mono = m_pattern.at("mode") == "mono";
+		if (copy && mono)
+			pitchDelta = 0; // mono plays one step at a time, so a copy goes on the lane it is on (p. 926)
+		if (pitchDelta == 0 && indexDelta == 0)
+		{
+			m_selection = m_pressSelection;
+			m_changed = false;
+			return;
+		}
+		struct Moving
+		{
+			int fromPitch;
+			int fromIndex;
+			int toPitch;
+			int toIndex;
+			Json step;
+		};
+		std::vector<Moving> moving;
+		for (const auto& [pitch, index] : m_pressSelection)
+		{
+			const Json* from = step(pitch, index);
+			if (from == nullptr)
+				continue;
+			const int toPitch = pitch + pitchDelta;
+			if (toPitch < 0 || toPitch > 127)
+				continue;
+			const int length = laneLength(toPitch);
+			if (length <= 0)
+				continue;
+			Json moved = *from;
+			const int toIndex = wrapIndex(index + indexDelta, length);
+			moved["index"] = toIndex;
+			moving.push_back({pitch, index, toPitch, toIndex, std::move(moved)});
+		}
+		if (moving.empty())
+		{
+			m_selection = m_pressSelection;
+			m_changed = false;
+			return;
+		}
+		// The steps that move leave their places unless the drag copies them.
+		if (!copy)
+			for (const Moving& each : moving)
+				if (Json* source = lane(each.fromPitch))
+				{
+					Json& steps = source->at("steps");
+					steps.erase(std::remove_if(steps.begin(), steps.end(),
+									[&each](const Json& one) { return one.at("index") == each.fromIndex; }),
+						steps.end());
+				}
+		// The destinations replace what they overlap.
+		for (const Moving& each : moving)
+		{
+			const int span = each.step.value("length", 1);
+			for (Json& eachLane : m_pattern.at("lanes"))
+			{
+				const int onPitch = eachLane.at("pitch").get<int>();
+				if (!mono && onPitch != each.toPitch)
+					continue;
+				const int len = std::max(laneLength(onPitch), 1);
+				Json steps = Json::array();
+				for (const Json& one : eachLane.at("steps"))
+				{
+					const int at = one.at("index").get<int>();
+					const int otherSpan = one.value("length", 1);
+					bool overlaps = false;
+					for (int cell = 0; cell < span && !overlaps; ++cell)
+						overlaps = wrapIndex(each.toIndex + cell - at, len) < otherSpan;
+					if (!overlaps)
+						steps.push_back(one);
+				}
+				eachLane["steps"] = std::move(steps);
+			}
+		}
+		std::set<std::pair<int, int>> selection;
+		for (const Moving& each : moving)
+		{
+			if (lane(each.toPitch) == nullptr)
+				m_pattern.at("lanes").push_back({{"pitch", each.toPitch}, {"steps", Json::array()}});
+			lane(each.toPitch)->at("steps").push_back(each.step);
+			m_edited.insert(each.fromPitch);
+			m_edited.insert(each.toPitch);
+			selection.emplace(each.toPitch, each.toIndex);
+		}
+		for (Json& each : m_pattern.at("lanes"))
+			std::sort(each.at("steps").begin(), each.at("steps").end(),
+				[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+		m_selection = std::move(selection);
+		m_gestureCopy = copy;
+		m_changed = true;
+	}
+
 	void PatternEditor::release()
 	{
 		listen(false);
@@ -833,7 +1206,14 @@ namespace gnubase::ui
 		{
 			if (m_stale)
 				takeOtherLanes();
-			sendLanes(gesture == Gesture::Values ? "Change step parameters" : "Edit steps");
+			std::string description = "Edit steps";
+			if (gesture == Gesture::Values)
+				description = "Change step parameters";
+			else if (gesture == Gesture::Move)
+				description = m_gestureCopy ? "Copy steps" : "Move steps";
+			else if (gesture == Gesture::Tie)
+				description = "Tie steps";
+			sendLanes(description);
 		}
 		else if (m_stale)
 		{
@@ -842,6 +1222,612 @@ namespace gnubase::ui
 		m_changed = false;
 		m_stale = false;
 		m_edited.clear();
+		m_gestureCopy = false;
+		m_pressPitch = -1;
+		m_pressIndex = -1;
+	}
+
+	std::pair<int, int> PatternEditor::tieHandleAt(Rml::Element* target, float mouseX) const
+	{
+		const Rml::Element* root = m_root.get();
+		if (target == nullptr || root == nullptr || !within(target, "pattern-step", root))
+			return {-1, -1};
+		const std::optional<int> pitch = numberOf(target, "pitch", root);
+		const std::optional<int> index = numberOf(target, "index", root);
+		if (!pitch || !index)
+			return {-1, -1};
+		const Json* covering = step(*pitch, *index, true);
+		if (covering == nullptr)
+			return {-1, -1};
+		const int start = covering->at("index").get<int>();
+		const int laneLen = std::max(laneLength(*pitch), 1);
+		if (*index != wrapIndex(start + covering->value("length", 1) - 1, laneLen))
+			return {-1, -1};
+		const float ratio =
+			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+		const float origin = target->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+		const float width = target->GetBox().GetSize(Rml::BoxArea::Border).x;
+		const float edge = std::max(width * 0.25F, 6.0F * ratio);
+		if (width > 2.0F * edge && mouseX - origin < width - edge)
+			return {-1, -1};
+		return {*pitch, start};
+	}
+
+	std::optional<int> PatternEditor::tieBoundaryAt(Rml::Element* target, float mouseX) const
+	{
+		const Rml::Element* root = m_root.get();
+		if (target == nullptr || root == nullptr || !within(target, "pattern-step", root))
+			return std::nullopt;
+		const std::optional<int> pitch = numberOf(target, "pitch", root);
+		const std::optional<int> index = numberOf(target, "index", root);
+		if (!pitch || !index)
+			return std::nullopt;
+		const Json* covering = step(*pitch, *index, true);
+		if (covering == nullptr || covering->at("index") == *index)
+			return std::nullopt;
+		const float ratio =
+			root->GetContext() != nullptr ? root->GetContext()->GetDensityIndependentPixelRatio() : 1.0F;
+		const float origin = target->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+		const float width = target->GetBox().GetSize(Rml::BoxArea::Border).x;
+		const float edge = std::max(width * 0.25F, 6.0F * ratio);
+		if (mouseX - origin > edge)
+			return std::nullopt;
+		return *index;
+	}
+
+	void PatternEditor::cutTiesAt(int pitch, int boundary, bool selectionOnly)
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		const auto split = [this, boundary](int onPitch)
+		{
+			Json* found = lane(onPitch);
+			if (found == nullptr)
+				return false;
+			const int laneLen = std::max(laneLength(onPitch), 1);
+			Json& steps = found->at("steps");
+			for (size_t i = 0; i < steps.size(); ++i)
+			{
+				const Json one = steps.at(i);
+				const int start = one.at("index").get<int>();
+				const int span = one.value("length", 1);
+				const int into = wrapIndex(boundary - start, laneLen);
+				if (into <= 0 || into >= span)
+					continue;
+				Json first = one;
+				first["length"] = into;
+				Json second = one;
+				second["index"] = wrapIndex(start + into, laneLen);
+				second["length"] = span - into;
+				steps.at(i) = first;
+				steps.push_back(second);
+				std::sort(steps.begin(), steps.end(),
+					[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+				return true;
+			}
+			return false;
+		};
+		bool changed = false;
+		if (selectionOnly && !m_selection.empty())
+		{
+			std::set<int> pitches;
+			for (const auto& entry : m_selection)
+				pitches.insert(entry.first);
+			for (const int onPitch : pitches)
+				if (lane(onPitch) != nullptr)
+					changed = split(onPitch) || changed;
+		}
+		if (!changed)
+			changed = split(pitch);
+		if (!changed)
+			return;
+		m_edited.insert(pitch);
+		m_changed = false;
+		m_gesture = Gesture::None;
+		sendLanes("Cut ties");
+		refresh();
+	}
+
+	std::pair<int, int> PatternEditor::pasteAnchor() const
+	{
+		if (!m_selection.empty())
+			return *m_selection.begin();
+		return {m_lane >= 0 ? m_lane : 60, 0};
+	}
+
+	void PatternEditor::copySelection(bool cut)
+	{
+		if (!m_pattern.is_object() || m_selection.empty() || waiting())
+			return;
+		int anchorPitch = 128;
+		int anchorIndex = 1000000;
+		for (const auto& [pitch, index] : m_selection)
+			if (step(pitch, index) != nullptr)
+			{
+				anchorPitch = std::min(anchorPitch, pitch);
+				anchorIndex = std::min(anchorIndex, index);
+			}
+		if (anchorPitch > 127)
+			return;
+		m_clipboard.clear();
+		for (const auto& [pitch, index] : m_selection)
+		{
+			const Json* found = step(pitch, index);
+			if (found == nullptr)
+				continue;
+			CopiedStep copied;
+			copied.pitchOffset = pitch - anchorPitch;
+			copied.indexOffset = index - anchorIndex;
+			copied.step = *found;
+			m_clipboard.push_back(std::move(copied));
+		}
+		if (cut)
+		{
+			for (const auto& [pitch, index] : std::set<std::pair<int, int>>(m_selection))
+				removeStep(pitch, index);
+			m_changed = false;
+			sendLanes("Cut steps");
+		}
+		refresh();
+	}
+
+	void PatternEditor::pasteSteps(int pitch, int index)
+	{
+		if (!m_pattern.is_object() || m_clipboard.empty() || waiting())
+			return;
+		const bool mono = m_pattern.at("mode") == "mono";
+		std::set<std::pair<int, int>> placed;
+		for (const CopiedStep& each : m_clipboard)
+		{
+			const int toPitch = pitch + each.pitchOffset;
+			if (toPitch < 0 || toPitch > 127)
+				continue;
+			const int length = laneLength(toPitch);
+			if (length <= 0)
+				continue;
+			const int toIndex = wrapIndex(index + each.indexOffset, length);
+			if (lane(toPitch) == nullptr)
+				m_pattern.at("lanes").push_back({{"pitch", toPitch}, {"steps", Json::array()}});
+			Json moved = each.step;
+			moved["index"] = toIndex;
+			Json& steps = lane(toPitch)->at("steps");
+			steps.erase(std::remove_if(steps.begin(), steps.end(),
+							[toIndex](const Json& one) { return one.at("index") == toIndex; }),
+				steps.end());
+			steps.push_back(std::move(moved));
+			placed.emplace(toPitch, toIndex);
+			m_edited.insert(toPitch);
+		}
+		if (placed.empty())
+			return;
+		if (mono)
+		{
+			std::set<int> indexes;
+			for (const auto& entry : placed)
+				indexes.insert(entry.second);
+			for (Json& eachLane : m_pattern.at("lanes"))
+			{
+				const int onPitch = eachLane.at("pitch").get<int>();
+				Json steps = Json::array();
+				for (const Json& one : eachLane.at("steps"))
+				{
+					const int at = one.at("index").get<int>();
+					if (indexes.count(at) != 0 && placed.count({onPitch, at}) == 0)
+						continue;
+					steps.push_back(one);
+				}
+				eachLane["steps"] = std::move(steps);
+			}
+		}
+		for (Json& each : m_pattern.at("lanes"))
+			std::sort(each.at("steps").begin(), each.at("steps").end(),
+				[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+		m_selection = std::move(placed);
+		m_changed = false;
+		sendLanes("Paste steps");
+		refresh();
+	}
+
+	void PatternEditor::duplicateSelection()
+	{
+		if (!m_pattern.is_object() || m_selection.empty() || waiting())
+			return;
+		int first = 1000000;
+		int last = -1;
+		for (const auto& entry : m_selection)
+		{
+			first = std::min(first, entry.second);
+			last = std::max(last, entry.second);
+		}
+		const int span = std::max(last - first + 1, 1);
+		struct Copy
+		{
+			int pitch;
+			int index;
+			Json step;
+		};
+		std::vector<Copy> copies;
+		for (const auto& [pitch, index] : m_selection)
+		{
+			const Json* found = step(pitch, index);
+			if (found == nullptr)
+				continue;
+			const int length = std::max(laneLength(pitch), 1);
+			Json moved = *found;
+			const int toIndex = wrapIndex(index + span, length);
+			moved["index"] = toIndex;
+			copies.push_back({pitch, toIndex, std::move(moved)});
+		}
+		if (copies.empty())
+			return;
+		const bool mono = m_pattern.at("mode") == "mono";
+		std::set<std::pair<int, int>> placed;
+		for (const Copy& each : copies)
+		{
+			Json* target = lane(each.pitch);
+			if (target == nullptr)
+				continue;
+			Json& steps = target->at("steps");
+			steps.erase(std::remove_if(steps.begin(), steps.end(),
+							[&each](const Json& one) { return one.at("index") == each.index; }),
+				steps.end());
+			steps.push_back(each.step);
+			placed.emplace(each.pitch, each.index);
+			m_edited.insert(each.pitch);
+		}
+		if (mono)
+		{
+			std::set<int> indexes;
+			for (const auto& entry : placed)
+				indexes.insert(entry.second);
+			for (Json& eachLane : m_pattern.at("lanes"))
+			{
+				const int onPitch = eachLane.at("pitch").get<int>();
+				Json steps = Json::array();
+				for (const Json& one : eachLane.at("steps"))
+				{
+					const int at = one.at("index").get<int>();
+					if (indexes.count(at) != 0 && placed.count({onPitch, at}) == 0)
+						continue;
+					steps.push_back(one);
+				}
+				eachLane["steps"] = std::move(steps);
+			}
+		}
+		for (Json& each : m_pattern.at("lanes"))
+			std::sort(each.at("steps").begin(), each.at("steps").end(),
+				[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+		m_selection = std::move(placed);
+		m_changed = false;
+		sendLanes("Duplicate steps");
+		refresh();
+	}
+
+	void PatternEditor::applyLegato(bool remove)
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		const bool chosen = !m_selection.empty();
+		const std::set<std::pair<int, int>> selection = m_selection;
+		bool changed = false;
+		for (Json& each : m_pattern.at("lanes"))
+		{
+			const int pitch = each.at("pitch").get<int>();
+			const int length = std::max(laneLength(pitch), 1);
+			Json& steps = each.at("steps");
+			for (size_t i = 0; i < steps.size(); ++i)
+			{
+				Json& step = steps.at(i);
+				if (chosen && selection.count({pitch, step.at("index").get<int>()}) == 0)
+					continue;
+				const int oldLength = step.value("length", 1);
+				int newLength = 1;
+				if (!remove)
+				{
+					const int start = step.at("index").get<int>();
+					int distance = length;
+					for (const Json& other : steps)
+					{
+						if (other.at("index") == start)
+							continue;
+						const int d = wrapIndex(other.at("index").get<int>() - start, length);
+						if (d > 0 && d < distance)
+							distance = d;
+					}
+					newLength = distance >= length ? oldLength : distance;
+				}
+				if (newLength != oldLength)
+				{
+					step["length"] = newLength;
+					changed = true;
+				}
+			}
+		}
+		if (!changed)
+			return;
+		for (Json& each : m_pattern.at("lanes"))
+			m_edited.insert(each.at("pitch").get<int>());
+		m_changed = false;
+		sendLanes(remove ? "Remove legato" : "Apply legato");
+		refresh();
+	}
+
+	void PatternEditor::copyStepsToLane(int fromPitch, int toPitch)
+	{
+		if (!m_pattern.is_object() || waiting() || fromPitch == toPitch || lane(fromPitch) == nullptr)
+			return;
+		const bool chosen = !m_selection.empty();
+		std::vector<Json> copied;
+		for (const Json& one : lane(fromPitch)->at("steps"))
+			if (!chosen || m_selection.count({fromPitch, one.at("index").get<int>()}) != 0)
+				copied.push_back(one);
+		if (copied.empty())
+			return;
+		if (lane(toPitch) == nullptr)
+			m_pattern.at("lanes").push_back({{"pitch", toPitch}, {"steps", Json::array()}});
+		Json& steps = lane(toPitch)->at("steps");
+		for (const Json& one : copied)
+		{
+			steps.erase(std::remove_if(steps.begin(), steps.end(),
+							[&one](const Json& each) { return each.at("index") == one.at("index"); }),
+				steps.end());
+			steps.push_back(one);
+		}
+		std::sort(steps.begin(), steps.end(),
+			[](const Json& a, const Json& b) { return a.at("index").get<int>() < b.at("index").get<int>(); });
+		m_edited.insert(fromPitch);
+		m_edited.insert(toPitch);
+		m_changed = false;
+		sendLanes("Copy steps to lane");
+		refresh();
+	}
+
+	void PatternEditor::doubleLaneResolution(int pitch)
+	{
+		if (!m_pattern.is_object() || waiting() || m_pattern.at("mode") == "mono")
+			return;
+		Json* found = lane(pitch);
+		if (found == nullptr)
+			return;
+		const bool ownResolution = found->contains("resolution") && !found->at("resolution").is_null();
+		const std::string text =
+			ownResolution ? found->at("resolution").get<std::string>() : m_pattern.at("resolution").get<std::string>();
+		std::optional<engine::midi::NoteValue> value = engine::midi::noteValueFromString(text);
+		const int length = laneLength(pitch);
+		if (!value || value->denominator >= 64 || length * 2 > 128)
+			return;
+		value->denominator *= 2;
+		(*found)["resolution"] = engine::midi::toString(*value);
+		(*found)["length"] = length * 2;
+		Json& steps = found->at("steps");
+		for (Json& each : steps)
+		{
+			each["index"] = each.at("index").get<int>() * 2;
+			each["length"] = each.value("length", 1) * 2;
+		}
+		std::set<std::pair<int, int>> selection;
+		for (const auto& [onPitch, onIndex] : m_selection)
+			selection.emplace(onPitch, onPitch == pitch ? onIndex * 2 : onIndex);
+		m_selection = std::move(selection);
+		m_edited.insert(pitch);
+		m_changed = false;
+		sendLanes("Double step resolution of step lane");
+		refresh();
+	}
+
+	void PatternEditor::clearLane(int pitch)
+	{
+		if (!m_pattern.is_object() || waiting() || lane(pitch) == nullptr)
+			return;
+		lane(pitch)->at("steps") = Json::array();
+		for (auto it = m_selection.begin(); it != m_selection.end();)
+			it = it->first == pitch ? m_selection.erase(it) : std::next(it);
+		m_edited.insert(pitch);
+		m_changed = false;
+		sendLanes("Remove all steps from step lane");
+		refresh();
+	}
+
+	void PatternEditor::clearPattern()
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		for (Json& each : m_pattern.at("lanes"))
+		{
+			each.at("steps") = Json::array();
+			m_edited.insert(each.at("pitch").get<int>());
+		}
+		m_selection.clear();
+		m_changed = false;
+		sendLanes("Remove all steps from pattern");
+		refresh();
+	}
+
+	void PatternEditor::sortLanes()
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		std::stable_sort(m_pattern.at("lanes").begin(), m_pattern.at("lanes").end(),
+			[](const Json& a, const Json& b) { return a.at("pitch").get<int>() < b.at("pitch").get<int>(); });
+		m_changed = false;
+		sendLanes("Sort lanes by pitch");
+	}
+
+	void PatternEditor::startRename(int pitch)
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr || lane(pitch) == nullptr)
+			return;
+		finishRename(true);
+		m_renaming = pitch;
+		m_lane = pitch;
+		Rml::Element* element = root->QuerySelector(".pattern-lane[pitch=\"" + std::to_string(pitch) + "\"]");
+		Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
+		if (element == nullptr || field == nullptr)
+		{
+			m_renaming = -1;
+			return;
+		}
+		const Json* found = lane(pitch);
+		const std::string name = found != nullptr && !found->value("name", std::string()).empty()
+			? found->at("name").get<std::string>()
+			: engine::midi::pitchName(pitch);
+		element->SetClass("renaming", true);
+		field->SetAttribute("value", name);
+		field->Focus();
+		if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(field))
+			input->Select();
+		if (Rml::Context* context = field->GetContext())
+			context->RequestNextUpdate(0);
+	}
+
+	void PatternEditor::finishRename(bool keep)
+	{
+		if (m_renaming < 0)
+			return;
+		const int pitch = std::exchange(m_renaming, -1);
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::Element* element = root->QuerySelector(".pattern-lane[pitch=\"" + std::to_string(pitch) + "\"]");
+		if (element != nullptr)
+			element->SetClass("renaming", false);
+		Rml::Element* field = element != nullptr ? element->QuerySelector(".pattern-lane-name-field") : nullptr;
+		if (!keep || field == nullptr || !m_pattern.is_object())
+			return;
+		const std::string typed = field->GetAttribute<Rml::String>("value", "");
+		Json* found = lane(pitch);
+		if (found == nullptr)
+			return;
+		const std::string before = found->value("name", std::string());
+		if (typed == before || (typed.empty() && before.empty()))
+			return;
+		(*found)["name"] = typed;
+		m_edited.insert(pitch);
+		m_changed = false;
+		sendLanes("Rename step lane");
+		refresh();
+	}
+
+	void PatternEditor::randomizeParameter()
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		const size_t index = parameterIndexOf(m_parameter);
+		Json parameters = {{"pattern", m_pattern.at("id")}, {"parameter", m_parameter},
+			{"minimum", m_randomize.at(index).first}, {"maximum", m_randomize.at(index).second}};
+		if (!m_selection.empty())
+		{
+			parameters["selection"] = Json::array();
+			for (const auto& [pitch, stepIndex] : m_selection)
+				parameters["selection"].push_back({{"pitch", pitch}, {"index", stepIndex}});
+		}
+		else
+		{
+			if (lane(m_lane) == nullptr)
+				return;
+			parameters["lane"] = m_lane;
+		}
+		const Json sent = {{"pattern", m_pattern.at("id")}};
+		m_sent = sent;
+		m_answered = 0;
+		m_binding.send("pattern.randomizeParameter", std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive), sent](const engine::Result& result)
+			{
+				if (alive.expired() || m_sent != sent)
+					return;
+				m_answered = m_binding.handed();
+				m_sent = nullptr;
+				if (result.ok())
+				{
+					m_sent = result.value.at("pattern");
+					m_sent["pattern"] = m_sent.at("id");
+					m_sent.erase("id");
+					if (result.value.contains("selection"))
+					{
+						m_selection.clear();
+						for (const Json& each : result.value.at("selection"))
+							m_selection.emplace(each.at("pitch").get<int>(), each.at("index").get<int>());
+					}
+				}
+				if (m_gesture == Gesture::None)
+					load();
+				flushEuclidean();
+			});
+		refresh();
+	}
+
+	void PatternEditor::updateRandomize(Rml::Element& root) const
+	{
+		const Parameter& parameter = parameterOf(m_parameter);
+		const size_t index = parameterIndexOf(m_parameter);
+		const int decimals = parameter.whole ? 0 : 2;
+		const float step = parameter.whole ? 1.0F : 0.01F;
+		for (const auto& [key, value] :
+			{std::pair{"minimum", m_randomize.at(index).first}, std::pair{"maximum", m_randomize.at(index).second}})
+		{
+			Rml::Element* field = root.QuerySelector(std::string("valuefield[pattern-randomize=") + key + "]");
+			if (field == nullptr)
+				continue;
+			field->SetAttribute("min", widgets::format(static_cast<float>(parameter.low), decimals));
+			field->SetAttribute("max", widgets::format(static_cast<float>(parameter.high), decimals));
+			field->SetAttribute("step", widgets::format(step, 2));
+			field->SetAttribute("decimals", std::to_string(decimals));
+			field->SetAttribute("value", widgets::format(static_cast<float>(value), decimals));
+			field->SetAttribute("title",
+				m_strings.text(key == std::string("minimum") ? "pattern.randomizeMin" : "pattern.randomizeMax"));
+		}
+	}
+
+	void PatternEditor::showStepInputCursor()
+	{
+		Rml::Element* root = m_root.get();
+		if (root == nullptr)
+			return;
+		Rml::ElementList cells;
+		root->GetElementsByClassName(cells, "pattern-step");
+		for (Rml::Element* cell : cells)
+		{
+			const int index = std::stoi(attribute(*cell, "index"));
+			cell->SetClass("step-input", m_stepInput && index == m_stepPosition);
+		}
+	}
+
+	void PatternEditor::moveStepInputCursor(int index)
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		const int length = std::max(m_pattern.at("length").get<int>(), 1);
+		m_stepPosition = wrapIndex(index, length);
+		m_binding.send("editor.set", {{"editor", m_name}, {"stepPosition", m_stepPosition}});
+		showStepInputCursor();
+	}
+
+	void PatternEditor::stepInputClear(int index)
+	{
+		if (!m_pattern.is_object() || waiting())
+			return;
+		bool changed = false;
+		for (Json& each : m_pattern.at("lanes"))
+		{
+			const int pitch = each.at("pitch").get<int>();
+			Json& steps = each.at("steps");
+			const size_t before = steps.size();
+			steps.erase(std::remove_if(
+							steps.begin(), steps.end(), [index](const Json& one) { return one.at("index") == index; }),
+				steps.end());
+			if (steps.size() != before)
+			{
+				changed = true;
+				m_edited.insert(pitch);
+				m_selection.erase({pitch, index});
+			}
+		}
+		if (!changed)
+			return;
+		m_changed = false;
+		sendLanes("Delete steps");
+		refresh();
 	}
 
 	void PatternEditor::listen(bool document)
@@ -910,10 +1896,34 @@ namespace gnubase::ui
 			m_lane = *pitch;
 			refresh();
 		}
+		else if (id == "pattern-step-input")
+		{
+			m_binding.send("editor.set", {{"editor", m_name}, {"stepInput", !m_stepInput}});
+		}
 		else if (waiting())
 		{
 			// Until a mode switch's or a shorter Number of Steps' answer brings the lanes, nothing edits them: the
 			// copy would show, and send, what the engine won't have (#1532).
+		}
+		else if (id == "pattern-randomize-parameter")
+		{
+			randomizeParameter();
+		}
+		else if (target.HasAttribute("pattern-edit"))
+		{
+			const std::string edit = attribute(target, "pattern-edit");
+			if (edit == "tie")
+				tie(false);
+			else if (edit == "split")
+				tie(true);
+			else if (edit == "legato")
+				applyLegato(false);
+			else if (edit == "removeLegato")
+				applyLegato(true);
+			else if (edit == "doubleResolution")
+				doubleLength(true);
+			else if (edit == "doubleLength")
+				doubleLength(false);
 		}
 		else if (target.HasAttribute("pattern-generator"))
 		{
@@ -965,6 +1975,25 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (m_renaming >= 0 && target->GetTagName() == "input")
+		{
+			finishRename(true);
+			return;
+		}
+		if (target->HasAttribute("pattern-randomize"))
+		{
+			const size_t index = parameterIndexOf(m_parameter);
+			const Parameter& parameter = g_parameters.at(index);
+			auto& range = m_randomize.at(index);
+			const double value = std::clamp<double>(
+				event.GetParameter<float>("value", static_cast<float>(range.first)), parameter.low, parameter.high);
+			if (attribute(*target, "pattern-randomize") == "minimum")
+				range.first = std::min(value, range.second);
+			else
+				range.second = std::max(value, range.first);
+			refresh();
+			return;
+		}
 		const std::string setting = attribute(*target, "pattern-setting");
 		if (setting.empty())
 			return;
@@ -1347,6 +2376,22 @@ namespace gnubase::ui
 				"</div>";
 			rml += section("melodicRandomize", m_strings.text("pattern.randomization"), randomization);
 
+			// Edit section (pp. 903, 909): Tie, Split, Legato and the doubling functions, of the selected steps or all.
+			std::string edits = R"(<div class="inspector-buttons">)" +
+				button("", R"(pattern-edit="tie")", m_strings.text("pattern.tieTip"), m_strings.text("pattern.tie")) +
+				button("", R"(pattern-edit="split")", m_strings.text("pattern.splitTip"),
+					m_strings.text("pattern.split")) +
+				button("", R"(pattern-edit="legato")", m_strings.text("pattern.applyLegato"),
+					m_strings.text("pattern.applyLegato")) +
+				button("", R"(pattern-edit="removeLegato")", m_strings.text("pattern.removeLegato"),
+					m_strings.text("pattern.removeLegato")) +
+				button("", R"(pattern-edit="doubleResolution")", m_strings.text("pattern.doubleResolutionTip"),
+					m_strings.text("pattern.doubleResolution")) +
+				button("", R"(pattern-edit="doubleLength")", m_strings.text("pattern.doubleLengthTip"),
+					m_strings.text("pattern.doubleLength")) +
+				"</div>";
+			rml += section("edit", m_strings.text("pattern.edit"), edits);
+
 			// Voices (p. 912), poly mode only.
 			if (mode == "poly")
 			{
@@ -1385,7 +2430,11 @@ namespace gnubase::ui
 
 	void PatternEditor::choose(Rml::Element& item)
 	{
-		if (item.HasAttribute("pattern-id"))
+		if (item.HasAttribute("pattern-context"))
+		{
+			contextAction(attribute(item, "pattern-context"), item);
+		}
+		else if (item.HasAttribute("pattern-id"))
 		{
 			m_binding.send("midiPart.set", {{"part", m_part}, {"pattern", std::stoull(attribute(item, "pattern-id"))}});
 		}
@@ -1415,6 +2464,215 @@ namespace gnubase::ui
 		{
 			set({{"direction", attribute(item, "direction")}});
 		}
+	}
+
+	void PatternEditor::contextPress(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* root = m_root.get();
+		if (target == nullptr || root == nullptr || !m_pattern.is_object())
+			return;
+		const std::optional<int> pitch = numberOf(target, "pitch", root);
+		if (!pitch)
+			return;
+		m_contextPitch = *pitch;
+		m_contextIndex = -1;
+		if (within(target, "pattern-step", root))
+		{
+			if (const std::optional<int> index = numberOf(target, "index", root); index.has_value())
+			{
+				const Json* covering = step(*pitch, *index, true);
+				if (covering != nullptr)
+				{
+					const int start = covering->at("index").get<int>();
+					m_contextIndex = start;
+					m_lane = *pitch;
+					if (m_selection.count({*pitch, start}) == 0)
+					{
+						m_selection.clear();
+						m_selection.insert({*pitch, start});
+					}
+				}
+				else
+				{
+					m_lane = *pitch;
+					m_contextIndex = *index;
+				}
+			}
+		}
+		else
+		{
+			m_lane = *pitch;
+		}
+		refresh();
+		fillMenus();
+	}
+
+	void PatternEditor::contextAction(const std::string& action, const Rml::Element& item)
+	{
+		if (!m_pattern.is_object() || (waiting() && action != "select" && action != "draw"))
+			return;
+		const int pitch = m_contextPitch >= 0 ? m_contextPitch : m_lane;
+		if (action == "select" || action == "draw")
+		{
+			m_tool = action;
+			refresh();
+		}
+		else if (action == "copy")
+		{
+			copySelection(false);
+		}
+		else if (action == "cut")
+		{
+			copySelection(true);
+		}
+		else if (action == "paste")
+		{
+			const std::pair<int, int> at = pasteAnchor();
+			pasteSteps(at.first, at.second);
+		}
+		else if (action == "delete")
+		{
+			removeSelected();
+		}
+		else if (action == "duplicate")
+		{
+			duplicateSelection();
+		}
+		else if (action == "tie")
+		{
+			tie(false);
+		}
+		else if (action == "split")
+		{
+			tie(true);
+		}
+		else if (action == "legato")
+		{
+			applyLegato(false);
+		}
+		else if (action == "removeLegato")
+		{
+			applyLegato(true);
+		}
+		else if (action == "clearLane")
+		{
+			clearLane(pitch);
+		}
+		else if (action == "clearPattern")
+		{
+			clearPattern();
+		}
+		else if (action == "doubleLaneResolution")
+		{
+			doubleLaneResolution(pitch);
+		}
+		else if (action == "doubleResolution")
+		{
+			doubleLength(true);
+		}
+		else if (action == "doubleLength")
+		{
+			doubleLength(false);
+		}
+		else if (action == "removeLane")
+		{
+			if (m_pattern.is_object() && m_pattern.at("mode") == "drum" && lane(pitch) != nullptr)
+			{
+				m_lane = pitch;
+				Json& lanes = m_pattern.at("lanes");
+				lanes.erase(std::remove_if(lanes.begin(), lanes.end(),
+								[pitch](const Json& each) { return each.at("pitch") == pitch; }),
+					lanes.end());
+				sendLanes("Remove step lane");
+			}
+		}
+		else if (action == "copyToLane")
+		{
+			copyStepsToLane(pitch, std::stoi(attribute(item, "pitch")));
+		}
+		else if (action == "renameLane")
+		{
+			startRename(pitch);
+		}
+		else if (action == "sortLanes")
+		{
+			sortLanes();
+		}
+	}
+
+	std::string PatternEditor::contextMenuRml(bool stepMenu) const
+	{
+		if (!m_pattern.is_object())
+			return {};
+		const std::string mode = m_pattern.at("mode").get<std::string>();
+		const int pitch = m_contextPitch >= 0 ? m_contextPitch : m_lane;
+		const Json* found = lane(pitch);
+		const bool hasLane = found != nullptr;
+		const bool hasSelection = !m_selection.empty();
+		const auto item = [this](const std::string& action, const std::string& labelId, bool enabled = true)
+		{
+			return R"(<menuitem pattern-context=")" + action + R"(")" + (enabled ? "" : R"( disabled="")") + ">" +
+				encode(m_strings.text(labelId)) + "</menuitem>";
+		};
+		const auto toggle = [this](const std::string& action, const std::string& labelId, bool checked)
+		{
+			return R"(<menuitem type="toggle" pattern-context=")" + action + R"(")" +
+				(checked ? R"( checked="")" : "") + ">" + encode(m_strings.text(labelId)) + "</menuitem>";
+		};
+		std::string rml = toggle("select", "pattern.toolSelect", m_tool == "select") +
+			toggle("draw", "pattern.toolDraw", m_tool == "draw");
+		rml += "<menuseparator/>";
+		if (mode == "drum" || mode == "poly")
+		{
+			std::string lanes;
+			for (const Json& each : m_pattern.at("lanes"))
+			{
+				const int other = each.at("pitch").get<int>();
+				if (other == pitch)
+					continue;
+				const std::string name = !each.value("name", std::string()).empty() ? each.at("name").get<std::string>()
+																					: engine::midi::pitchName(other);
+				lanes += R"(<menuitem pattern-context="copyToLane" pitch=")" + std::to_string(other) +
+					R"(" data-i18n-user="">)" + encode(name) + "</menuitem>";
+			}
+			if (!lanes.empty())
+				rml += R"(<menuitem submenu="copyToLane"><span>)" + encode(m_strings.text("pattern.copyToLane")) +
+					R"(</span><menu>)" + lanes + "</menu></menuitem>";
+			else
+				rml += R"(<menuitem submenu="copyToLane" disabled=""><span>)" +
+					encode(m_strings.text("pattern.copyToLane")) + "</span><menu/></menuitem>";
+			rml += item("doubleLaneResolution", "pattern.doubleLaneResolution", hasLane);
+		}
+		if (mode == "drum")
+			rml += item("removeLane", "pattern.removeLaneTip", hasLane);
+		rml += item("clearLane", "pattern.clearLane", hasLane && found->at("steps").size() > 0);
+		rml += "<menuseparator/>" + item("doubleResolution", "pattern.doubleResolutionTip") +
+			item("doubleLength", "pattern.doubleLengthTip") + item("clearPattern", "pattern.clearPattern");
+		rml += "<menuseparator/>" + item("cut", "menu.edit.cut", hasSelection && m_tool == "select") +
+			item("copy", "menu.edit.copy", hasSelection && m_tool == "select") +
+			item("paste", "menu.edit.paste", !m_clipboard.empty() && m_tool == "select") +
+			item("delete", "menu.edit.delete", hasSelection && m_tool == "select") +
+			item("duplicate", "menu.edit.duplicate", hasSelection && m_tool == "select");
+		rml += "<menuseparator/>" + item("tie", "pattern.tieTip") + item("split", "pattern.splitTip") +
+			item("legato", "pattern.applyLegato") + item("removeLegato", "pattern.removeLegato");
+		if (!stepMenu && mode == "drum")
+			rml += "<menuseparator/>" + item("renameLane", "pattern.renameLane", hasLane) +
+				item("sortLanes", "pattern.sortLanes");
+		return rml;
+	}
+
+	void PatternEditor::fillMenus()
+	{
+		for (const Rml::ObserverPtr<Rml::Element>& observed : m_menus)
+			if (Rml::Element* menu = observed.get())
+			{
+				const Rml::String id = menu->GetId();
+				if (id == "pattern-lane-menu")
+					menu->SetInnerRML(contextMenuRml(false));
+				else if (id == "pattern-step-menu")
+					menu->SetInnerRML(contextMenuRml(true));
+			}
 	}
 
 	std::string PatternEditor::barsRml() const
@@ -1474,6 +2732,11 @@ namespace gnubase::ui
 				each->SetClass("checked", attribute(*each, "pattern-tool") == m_tool);
 			else if (each->HasAttribute("parameter"))
 				each->SetClass("checked", attribute(*each, "parameter") == m_parameter);
+		if (Rml::Element* stepInputButton = root->QuerySelector("#pattern-step-input"))
+			stepInputButton->SetClass("checked", m_stepInput);
+		showStepInputCursor();
+		updateRandomize(*root);
+		fillMenus();
 		if (Rml::Element* bars = root->QuerySelector(".pattern-bars .pattern-lane-steps"))
 		{
 			if (m_gesture != Gesture::Values)
@@ -1561,6 +2824,11 @@ namespace gnubase::ui
 			}
 			toolbar += button("", R"(id="pattern-inspector-toggle")", m_strings.text("pattern.inspectorTip"),
 				m_strings.text("pattern.inspector"), m_inspector);
+			if (mode != "drum")
+			{
+				const std::string label = m_strings.text("pattern.stepInput");
+				toolbar += button("", R"(id="pattern-step-input")", label, label, m_stepInput);
+			}
 			std::string direction;
 			for (const auto& [name, labelId] : g_directions)
 				if (m_pattern.at("direction") == name)
@@ -1593,15 +2861,17 @@ namespace gnubase::ui
 					? found->at("name").get<std::string>()
 					: engine::midi::pitchName(pitch);
 				body += R"(<div class="pattern-lane)" + std::string(pitch == m_lane ? " selected" : "") +
-					(engine::midi::pitchName(pitch).find('#') != std::string::npos ? " black" : "") + R"(" pitch=")" +
-					std::to_string(pitch) + R"("><div class="pattern-lane-controls">)";
+					(engine::midi::pitchName(pitch).find('#') != std::string::npos ? " black" : "") +
+					(pitch == m_renaming ? " renaming" : "") + R"(" pitch=")" + std::to_string(pitch) +
+					R"(" contextmenu="pattern-lane-menu"><div class="pattern-lane-controls">)";
 				if (found != nullptr)
 					body += button("pattern-lane-mute", "", m_strings.text("pattern.mute"),
 								m_strings.text("pattern.muteShort"), found->value("mute", false)) +
 						button("pattern-lane-solo", "", m_strings.text("pattern.solo"),
 							m_strings.text("pattern.soloShort"), found->value("solo", false));
 				body += R"(<span class="pattern-lane-name" data-i18n-user="">)" + encode(name) +
-					R"(</span></div><div class="pattern-lane-steps">)";
+					R"(</span><input type="text" class="pattern-lane-name-field" data-i18n-user="" value=")" +
+					encode(name) + R"("/></div><div class="pattern-lane-steps">)";
 				const int length = laneLength(pitch);
 				for (int index = 0; index < length; ++index)
 				{
@@ -1613,13 +2883,30 @@ namespace gnubase::ui
 						classes += " selected";
 					if (index % 4 == 0)
 						classes += " beat";
-					body += R"(<div class=")" + classes + R"(" index=")" + std::to_string(index) + R"("/>)";
+					if (m_stepInput && index == m_stepPosition)
+						classes += " step-input";
+					body += R"(<div class=")" + classes + R"(" index=")" + std::to_string(index) +
+						R"(" contextmenu="pattern-step-menu"/>)";
 				}
 				body += "</div></div>";
 			}
 			body += "</div>";
 
-			// The parameter lane (p. 928): the selected lane's steps' values of the parameter chosen.
+			// The parameter lane (p. 928): the selected lane's steps' values of the parameter chosen, and
+			// Randomize Parameter's range and button (p. 929).
+			const Parameter& parameter = parameterOf(m_parameter);
+			const size_t randomizeIndex = parameterIndexOf(m_parameter);
+			const int decimals = parameter.whole ? 0 : 2;
+			const float randomizeStep = parameter.whole ? 1.0F : 0.01F;
+			const auto randomizeField = [&](const char* key, double value, const char* titleId)
+			{
+				return R"(<valuefield pattern-randomize=")" + std::string(key) + R"(" min=")" +
+					widgets::format(static_cast<float>(parameter.low), decimals) + R"(" max=")" +
+					widgets::format(static_cast<float>(parameter.high), decimals) + R"(" step=")" +
+					widgets::format(randomizeStep, 2) + R"(" decimals=")" + std::to_string(decimals) + R"(" value=")" +
+					widgets::format(static_cast<float>(value), decimals) + R"(" title=")" +
+					encode(m_strings.text(titleId)) + R"("/>)";
+			};
 			std::string lane = R"(<div class="pattern-parameter-lane"><div class="toolbar pattern-parameters">)";
 			for (const Parameter& each : g_parameters)
 			{
@@ -1627,6 +2914,11 @@ namespace gnubase::ui
 				lane += button("pattern-parameter", std::string(R"(parameter=")") + each.name + "\"", label, label,
 					m_parameter == each.name);
 			}
+			lane += R"(<span class="separator"/>)" +
+				randomizeField("minimum", m_randomize.at(randomizeIndex).first, "pattern.randomizeMin") +
+				randomizeField("maximum", m_randomize.at(randomizeIndex).second, "pattern.randomizeMax") +
+				button("", R"(id="pattern-randomize-parameter")", m_strings.text("pattern.randomizeParameter"),
+					m_strings.text("pattern.randomizeParameter"));
 			lane += R"(</div><div class="pattern-bars"><div class="pattern-lane-controls"/>)"
 					R"(<div class="pattern-lane-steps">)";
 			lane += barsRml();
@@ -1685,6 +2977,8 @@ namespace gnubase::ui
 					if (Rml::Element* item = menu->GetChild(i); item->HasAttribute("pattern-id"))
 						setChecked(*item,
 							attribute(*item, "pattern-id") == std::to_string(m_pattern.at("id").get<uint64_t>()));
+		fillMenus();
+		updateRandomize(*root);
 		if (Rml::Context* context = root->GetContext())
 			context->RequestNextUpdate(0);
 	}

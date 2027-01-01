@@ -8,6 +8,7 @@
 #include "ui/eventdisplay.h"
 #include "ui/midieditor.h"
 #include "ui/patterneditor.h"
+#include "ui/rmlui.h"
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
@@ -142,6 +143,36 @@ namespace
 					static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() / 2))),
 					static_cast<int>(
 						std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * down)))}};
+		}
+
+		// A point inside the element, inset pixels from its right or left edge, vertically at down.
+		ui::Target edge(const std::string& selector, double inset, bool left, double down = 0.5)
+		{
+			const Json box = elements(selector).at(0).at("box");
+			return {"", 0,
+				ui::Point{static_cast<int>(std::lround(
+							  box.at("x").get<double>() + (left ? inset : box.at("width").get<double>() - inset))),
+					static_cast<int>(
+						std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * down)))}};
+		}
+
+		bool visible(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && found.at(0).value("visible", false);
+		}
+
+		void rightClick(const ui::Target& target, const std::vector<std::string>& modifiers = {})
+		{
+			app.ui().click(window, target, ui::MouseButton::Right, 1, modifiers);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Moves the UI's clock on a second, so that a click or press after the one before is no double click.
+		void advance()
+		{
+			if (auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface()))
+				clock->advance(1.0);
 		}
 
 		test::UiApp app;
@@ -1124,4 +1155,370 @@ TEST_CASE("the pattern editor, its menus and its parameter lane have no untransl
 		f.app.ui().key(f.window, "Escape");
 		f.app.shell().step(std::chrono::milliseconds(0));
 	}
+	// The step lane's and step's context menus, and the melodic mode's toolbar and inspector.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
+	audit("#pattern-lane-menu");
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.rightClick(of(cell(36, 0)));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-step-menu [pattern-context=duplicate]"); }));
+	audit("#pattern-step-menu");
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of(".pattern-mode[pattern-mode=poly]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-inspector [pattern-edit=legato]").size() == 1; }));
+	audit(".pattern-editor");
+}
+
+TEST_CASE("the step selection tool moves and copies steps by dragging, and edits them on the clipboard", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 0}, {"velocity", 90}}, {{"index", 4}, {"velocity", 80}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", {{{"index", 2}}}}});
+	lanes.push_back({{"pitch", 42}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 4), "on"); }));
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	// A drag of a selected step moves it to another lane and index (p. 926).
+	f.advance();
+	f.click(of(cell(36, 0)));
+	REQUIRE(f.has(cell(36, 0), "selected"));
+	f.advance();
+	f.app.ui().drag(f.window, f.center(cell(36, 0)), f.center(cell(38, 5)));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2, 5}; }));
+	CHECK(f.steps(36) == std::vector<int>{4});
+	CHECK(f.lane(38).at("steps").at(1).at("velocity") == 90);
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 5), "selected"); }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4}; }));
+	CHECK(f.steps(38) == std::vector<int>{2});
+	f.settle();
+	// With Alt held during the drag the step is copied and stays.
+	f.advance();
+	f.click(of(cell(36, 0)));
+	REQUIRE(f.has(cell(36, 0), "selected"));
+	f.advance();
+	f.app.ui().press(f.window, f.center(cell(36, 0)), ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(36, 2)), {"alt"});
+	f.app.ui().release(f.window, f.center(cell(36, 2)), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 2, 4}; }));
+	CHECK(f.lane(36).at("steps").at(1).at("velocity") == 90);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4}; }));
+	f.settle();
+	// Copy (Mod+C) and paste (Mod+V) at the selected step, cut (Mod+X) and duplicate (Mod+D).
+	f.advance();
+	f.click(of(cell(36, 0)));
+	f.click(of(cell(36, 4)), 1, {"shift"});
+	REQUIRE(f.has(cell(36, 4), "selected"));
+	f.app.ui().key(f.window, "Mod+C");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.advance();
+	f.click(of(cell(38, 2)));
+	REQUIRE(f.has(cell(38, 2), "selected"));
+	f.app.ui().key(f.window, "Mod+V");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2, 6}; }));
+	CHECK(f.lane(38).at("steps").at(1).at("velocity") == 80);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{2}; }));
+	f.settle();
+	f.advance();
+	f.click(of(cell(36, 0)));
+	f.click(of(cell(36, 4)), 1, {"shift"});
+	f.app.ui().key(f.window, "Mod+D");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4, 5, 9}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 5), "selected"); }));
+	f.app.ui().key(f.window, "Mod+X");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4}; }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 4, 5, 9}; }));
+}
+
+TEST_CASE("ties are drawn by dragging a step's end and cut with the scissors pointer", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 1}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", {{{"index", 15}}}}});
+	lanes.push_back({{"pitch", 42}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 1), "on"); }));
+	f.settle();
+	// At a step's end the pointer is the tie's double arrow; dragging right ties the cells it covers.
+	const ui::Target end = f.edge(cell(36, 1), 4.0, false);
+	f.app.ui().move(f.window, end);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor").get<std::string>() == "ew-resize");
+	f.app.ui().press(f.window, end, ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(36, 3)));
+	f.app.ui().release(f.window, f.center(cell(36, 3)), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(0).at("length") == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 3), "tied"); }));
+	CHECK(f.has(cell(36, 2), "tied"));
+	// Over a tie's grid line the pointer is the scissors; a click splits the tie there (p. 927).
+	const ui::Target line = f.edge(cell(36, 2), 3.0, true);
+	f.app.ui().move(f.window, line);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor").get<std::string>() == "tool-split");
+	f.app.ui().click(f.window, line, ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{1, 2}; }));
+	CHECK(f.lane(36).at("steps").at(0).at("length") == 1);
+	CHECK(f.lane(36).at("steps").at(1).at("length") == 2);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(0).at("length") == 3; }));
+	f.settle();
+	// A tie past the end of the pattern wraps to its start (p. 927).
+	const ui::Target end15 = f.edge(cell(38, 15), 4.0, false);
+	f.app.ui().press(f.window, end15, ui::MouseButton::Left);
+	f.app.ui().move(f.window, f.center(cell(38, 1)));
+	f.app.ui().release(f.window, f.center(cell(38, 1)), ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(38).at("steps").at(0).at("length") == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(38, 0), "tied") && f.has(cell(38, 1), "tied"); }));
+}
+
+TEST_CASE("Apply Legato extends steps to the next step and Remove Legato sets them back", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 60}, {"steps", {{{"index", 0}}, {{"index", 4}}}}});
+	lanes.push_back({{"pitch", 64}, {"steps", {{{"index", 0}}, {{"index", 8}}}}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "poly"}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 4), "on"); }));
+	f.settle();
+	f.click(of(".pattern-inspector [pattern-edit=legato]"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 4; }));
+	CHECK(f.lane(60).at("steps").at(1).at("length") == 12);
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 8);
+	CHECK(f.lane(64).at("steps").at(1).at("length") == 8);
+	f.settle();
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	f.click(of(cell(60, 4)));
+	REQUIRE(f.has(cell(60, 4), "selected"));
+	f.click(of(".pattern-inspector [pattern-edit=removeLegato]"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(1).at("length") == 1; }));
+	CHECK(f.lane(60).at("steps").at(0).at("length") == 4);
+	CHECK(f.lane(64).at("steps").at(1).at("length") == 8);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(1).at("length") == 12; }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(60).at("steps").at(0).at("length") == 1; }));
+	CHECK(f.lane(64).at("steps").at(0).at("length") == 1);
+}
+
+TEST_CASE("step input in the pattern editor inserts steps, moves the cursor and clears positions", "[ui]")
+{
+	Fixture f;
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"mode", "poly"}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-mode[pattern-mode=poly]", "checked"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-step").size() == 25 * 16; }));
+	REQUIRE(f.elements("#pattern-step-input").size() == 1);
+	CHECK_FALSE(f.has(cell(60, 0), "step-input"));
+	f.click(of("#pattern-step-input"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("editor.get", {{"editor", "window"}}).at("stepInput") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 0), "step-input"); }));
+	// Notes played through the engine go in at the cursor; the cursor moves on.
+	const Json added =
+		f.app.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}, {{"pitch", 64}}})}});
+	CHECK(added.at("steps").size() == 2);
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 0), "on") && f.has(cell(64, 0), "on"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 1), "step-input"); }));
+	// A click in the steps moves the step input cursor (p. 920).
+	f.click(of(cell(64, 4)));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 4), "step-input"); }));
+	CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 4);
+	// Right and Left Arrow move the cursor one cell.
+	f.app.ui().key(f.window, "Right");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 5), "step-input"); }));
+	f.app.ui().key(f.window, "Left");
+	f.app.ui().key(f.window, "Left");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 3), "step-input"); }));
+	// Delete clears the input position from all lanes; Shift+Right clears the next column and moves there.
+	f.app.call("editor.set", {{"editor", "window"}, {"stepPosition", 4}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 4), "step-input"); }));
+	f.app.call("editor.input", {{"editor", "window"}, {"notes", Json::array({{{"pitch", 60}}, {{"pitch", 64}}})}});
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0, 4}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0, 4}; }));
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"stepPosition", 4}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 4), "step-input"); }));
+	f.settle();
+	f.app.ui().key(f.window, "Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0}; }));
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0, 4}; }));
+	f.settle();
+	f.app.call("editor.set", {{"editor", "window"}, {"stepPosition", 3}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(60, 3), "step-input"); }));
+	f.app.ui().key(f.window, "Shift+Right");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(60) == std::vector<int>{0}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(64) == std::vector<int>{0}; }));
+	CHECK(f.app.call("editor.get", {{"editor", "window"}}).at("stepPosition") == 4);
+	// In drum mode the toolbar has no Step Input button.
+	f.click(of(".pattern-mode[pattern-mode=drum]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-mode[pattern-mode=drum]", "checked"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#pattern-step-input").empty(); }));
+}
+
+TEST_CASE("the context menus edit lanes, steps and patterns", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 0}}, {{"index", 4}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 42}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 4), "on"); }));
+	f.settle();
+	// Right-clicking a lane opens its menu; Copy Steps to Lane copies the steps to another lane.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
+	f.app.ui().move(f.window, of("#pattern-lane-menu menuitem[submenu=copyToLane]"));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=copyToLane][pitch=\"38\"]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38) == std::vector<int>{0, 4}; }));
+	// Rename Step Lane opens a field in place; Enter keeps the typed name.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=renameLane]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=renameLane]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".pattern-lane[pitch=\"36\"]", "renaming"); }));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Kick");
+	f.app.ui().key(f.window, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.text(".pattern-lane[pitch=\"36\"] .pattern-lane-name") == "Kick"; }));
+	CHECK(f.lane(36).at("name") == "Kick");
+	// Double Step Resolution of Step Lane doubles the lane's resolution, length and steps.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=doubleLaneResolution]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=doubleLaneResolution]"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("resolution") == "1/32"; }));
+	CHECK(f.lane(36).at("length") == 32);
+	CHECK(f.steps(36) == std::vector<int>{0, 8});
+	CHECK(f.patternJson().at("length") == 16);
+	// Remove all Steps from Step Lane and from the Pattern, and Remove Step Lane.
+	f.rightClick(of(".pattern-lane[pitch=\"36\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=clearLane]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=clearLane]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36).empty(); }));
+	f.rightClick(of(".pattern-lane[pitch=\"38\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=clearPattern]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=clearPattern]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(38).empty(); }));
+	f.settle();
+	f.app.call("history.undo");
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 8}; }));
+	f.settle();
+	f.rightClick(of(".pattern-lane[pitch=\"38\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=removeLane]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=removeLane]"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-lane").size() == 3; }));
+	CHECK(f.lane(38).is_null());
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-lane").size() == 4; }));
+	f.settle();
+	// Sort Lanes by Pitch orders the lanes by pitch.
+	Json sorted = Json::array();
+	sorted.push_back({{"pitch", 46}, {"steps", {{{"index", 0}}}}});
+	sorted.push_back({{"pitch", 36}, {"steps", {{{"index", 0}}}}});
+	sorted.push_back({{"pitch", 42}, {"steps", {{{"index", 0}}}}});
+	sorted.push_back({{"pitch", 38}, {"steps", {{{"index", 0}}}}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", sorted}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(46, 0), "on"); }));
+	f.settle();
+	f.rightClick(of(".pattern-lane[pitch=\"46\"] .pattern-lane-controls"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-lane-menu [pattern-context=sortLanes]"); }));
+	f.click(of("#pattern-lane-menu [pattern-context=sortLanes]"));
+	REQUIRE(f.app.waitUntil([&] { return f.patternJson().at("lanes").at(0).at("pitch") == 36; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".pattern-lane").at(0).at("box").size() > 0; }));
+	// Right-clicking a step opens the step menu, which selects it and has no lane control options.
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	f.advance();
+	f.rightClick(of(cell(36, 0)));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#pattern-step-menu [pattern-context=duplicate]"); }));
+	CHECK(f.elements("#pattern-step-menu [pattern-context=renameLane]").empty());
+	REQUIRE(f.has(cell(36, 0), "selected"));
+	f.click(of("#pattern-step-menu [pattern-context=duplicate]"));
+	REQUIRE(f.app.waitUntil([&] { return f.steps(36) == std::vector<int>{0, 1}; }));
+}
+
+TEST_CASE("Randomize Parameter randomizes the chosen parameter between its minimum and maximum", "[ui]")
+{
+	Fixture f;
+	Json lanes = Json::array();
+	lanes.push_back({{"pitch", 36}, {"steps", {{{"index", 0}, {"velocity", 100}}, {{"index", 4}, {"velocity", 80}}}}});
+	lanes.push_back({{"pitch", 38}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 42}, {"steps", Json::array()}});
+	lanes.push_back({{"pitch", 46}, {"steps", Json::array()}});
+	f.app.call("pattern.set", {{"pattern", f.pattern}, {"lanes", lanes}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(36, 4), "on"); }));
+	f.settle();
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		f.click(of(selector), 2);
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, text);
+		f.app.ui().key(f.window, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const std::string minField = ".pattern-parameters valuefield[pattern-randomize=minimum]";
+	const std::string maxField = ".pattern-parameters valuefield[pattern-randomize=maximum]";
+	// Minimum and maximum of 60 set the lane's velocities to 60.
+	type(minField, "60");
+	type(maxField, "60");
+	f.click(of("#pattern-randomize-parameter"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(0).at("velocity") == 60; }));
+	CHECK(f.lane(36).at("steps").at(1).at("velocity") == 60);
+	// The range is per parameter: probability has its own, and fractional values round to two decimals.
+	f.click(of(".pattern-parameter[parameter=probability]"));
+	REQUIRE(f.has(".pattern-parameter[parameter=probability]", "checked"));
+	type(minField, "0.25");
+	type(maxField, "0.25");
+	f.click(of("#pattern-randomize-parameter"));
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.lane(36).at("steps").at(0).at("probability").get<double>() - 0.25) < 1e-6; }));
+	// Selected steps only: selecting the step at 4 and setting velocity to 30 changes just it.
+	f.click(of(".pattern-parameter[parameter=velocity]"));
+	REQUIRE(f.has(".pattern-parameter[parameter=velocity]", "checked"));
+	type(minField, "30");
+	type(maxField, "30");
+	f.click(of(".pattern-tool[pattern-tool=select]"));
+	f.click(of(cell(36, 4)));
+	REQUIRE(f.has(cell(36, 4), "selected"));
+	f.click(of("#pattern-randomize-parameter"));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(1).at("velocity") == 30; }));
+	CHECK(f.lane(36).at("steps").at(0).at("velocity") == 60);
+	f.settle();
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.lane(36).at("steps").at(1).at("velocity") == 60; }));
 }

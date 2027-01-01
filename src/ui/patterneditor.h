@@ -8,6 +8,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -58,6 +59,15 @@ namespace gnubase::ui
 			Add,    // the draw tool's drag adds steps
 			Remove, // or removes them
 			Values, // a drag in the parameter lane
+			Move,   // a drag of selected steps moves them, or with Alt copies them
+			Tie,    // a drag of a step's end ties the steps it covers
+		};
+
+		struct CopiedStep
+		{
+			int pitchOffset = 0;
+			int indexOffset = 0;
+			engine::Json step = engine::Json::object();
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -68,6 +78,35 @@ namespace gnubase::ui
 		void change(Rml::Event& event);
 		void choose(Rml::Element& item);
 		void listen(bool document);
+		// The context menu of a step lane or a step (pp. 901-904): right click selects the lane or step under it.
+		void contextPress(Rml::Event& event);
+		void contextAction(const std::string& action, const Rml::Element& item);
+		void fillMenus();
+		std::string contextMenuRml(bool stepMenu) const;
+		// Whether the pointer is at a tie's end (to drag it) or over a tie's grid line (to cut it), by the mouse's x.
+		std::pair<int, int> tieHandleAt(Rml::Element* target, float mouseX) const;
+		std::optional<int> tieBoundaryAt(Rml::Element* target, float mouseX) const;
+		void cutTiesAt(int pitch, int boundary, bool selectionOnly);
+		void dragMove(Rml::Event& event);
+		void dragTie(Rml::Event& event);
+		void moveSelected(bool copy, int pitchDelta, int indexDelta);
+		void copySelection(bool cut);
+		std::pair<int, int> pasteAnchor() const;
+		void pasteSteps(int pitch, int index);
+		void duplicateSelection();
+		void applyLegato(bool remove);
+		void copyStepsToLane(int fromPitch, int toPitch);
+		void doubleLaneResolution(int pitch);
+		void clearLane(int pitch);
+		void clearPattern();
+		void sortLanes();
+		void startRename(int pitch);
+		void finishRename(bool keep);
+		void randomizeParameter();
+		void updateRandomize(Rml::Element& root) const;
+		void showStepInputCursor();
+		void moveStepInputCursor(int index);
+		void stepInputClear(int index);
 		// The inspector's generator controls (pp. 905-912) and the command they send.
 		std::string inspectorRml() const;
 		std::string laneGeneratorRml() const;
@@ -146,6 +185,19 @@ namespace gnubase::ui
 		int m_jumps = 4;
 		double m_variation = 0.5;
 		int m_densityAmount = 0;
+		std::array<std::pair<double, double>, 6> m_randomize =
+			{}; // Randomize Parameter's minimum and maximum per parameter, not saved (p. 929)
+		bool m_stepInput = false;
+		int m_stepPosition = 0; // the step input cursor's step index, in pattern content
+		std::vector<CopiedStep> m_clipboard;
+		int m_pressPitch = -1; // the cell a gesture started on
+		int m_pressIndex = -1;
+		std::set<std::pair<int, int>> m_pressSelection;      // the selected steps when a move or copy drag began
+		engine::Json m_gestureLanes = engine::Json::array(); // the lanes when the gesture began
+		bool m_gestureCopy = false;                          // the drag is copying the steps
+		int m_contextPitch = -1;                             // the lane a right click opened the context menu on
+		int m_contextIndex = -1;                             // and the step it clicked, or -1
+		int m_renaming = -1;                                 // the pitch of the lane whose name field is open
 		std::tuple<uint64_t, uint64_t, std::string> m_shown; // the part, pattern and Step Resolution load() showed last
 		Gesture m_gesture = Gesture::None;
 		bool m_changed = false;  // by the gesture going on

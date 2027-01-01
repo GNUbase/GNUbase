@@ -151,3 +151,36 @@
 	right: 0;
 	bottom: 0;
 }
+
+/* The draw tool's pointer at a step's end, to drag its tie, and over a tie's line, to cut it (reference manual
+   pp. 927-928). */
+.pattern-editor[pointer=tie] .pattern-step
+{
+	cursor: ew-resize;
+}
+
+.pattern-editor[pointer=cut] .pattern-step
+{
+	cursor: tool-split;
+}
+
+/* Rename Step Lane (p. 904): the lane's name field shows in place of its name while the lane has .renaming. */
+.pattern-lane .pattern-lane-name-field
+{
+	display: none;
+}
+
+.pattern-lane.renaming .pattern-lane-name
+{
+	display: none;
+}
+
+.pattern-lane.renaming .pattern-lane-name-field
+{
+	display: block;
+	flex: 1 1 0;
+	min-width: 0;
+	height: 18dp;
+	line-height: 18dp;
+	padding: 0 4dp;
+}

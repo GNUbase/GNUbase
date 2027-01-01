@@ -33,6 +33,7 @@ instrument track, whose pattern management lists it.
 | `pattern.add` | New Pattern of a track (drum mode with a kick, a snare and closed and open hi-hats, named after the track's drum map; on a drum track a lane per pad that plays, named after the pad, [drum-track.md](drum-track.md)), or Duplicate Pattern (`copy`); with `part` the part plays it | p. 899 |
 | `pattern.set` | Changes a pattern; `lanes` replaces the whole list. A shorter `length` without `lanes` drops the steps that no longer fit on the lanes that follow it and ends their ties at the end | pp. 897-929 |
 | `pattern.generate` | Generators and Nudge: `generator` `every`, `euclidean`, `nudge`, `randomize`, `shape`, `variation`, `density` or `voices`, on `lane` or the `selection` given, with `seed` for repeatable random ones; one undo step | pp. 905-912 |
+| `pattern.randomizeParameter` | Randomize Parameter: `parameter` (`velocity`, `repeats`, `offset`, `probability`, `velocityVariance` or `gate`) of the selected steps or the lane's steps, each random between `minimum` and `maximum`; `seed` repeats it; one undo step | p. 929 |
 | `pattern.remove` | Removes a pattern and its pattern events | p. 899 |
 | `pattern.convert` | Convert Pattern Event to MIDI Part | p. 937 |
 | `pattern.export` | Save Preset: the track's patterns as a pattern preset file (`.patternpreset`, JSON) | p. 932 |
@@ -69,6 +70,12 @@ MCP tools and the Lua API reference include these descriptions.
   of the selected steps. In melodic mode lanes without steps go. `seed` makes the random generators repeatable, and
   `dsp::Random` gives the same steps with a seed on every platform. `pattern.set` and the generators keep the pattern
   valid and refuse what it can't have.
+- **Step input** (p. 920): in the pattern editor's view (`editor.set` `stepInput`) `stepPosition` is the step input
+  cursor's step index on the pattern; `editor.input` adds the notes at it as steps (a lane per pitch in poly mode, only
+  the lowest note in mono mode), `steps` ties a step that many cells longer, and the cursor moves on by the step's
+  length, wrapping around the pattern; `editor.step` moves the cursor a cell left or right, wrapping. Its Delete and
+  Shift+Left/Right keys, which clear the position or the next or previous one from all lanes, are the editor's
+  (`pattern.set`).
 - **Pattern events** are MIDI parts with a `pattern`: they play it from their start over and over instead of their own
   notes, each lane looping on its own length and resolution. Every change of the pattern is in its events at once. They
   move, copy, split, resize and undo as parts do (#1040): their `patternOffset` (`project.get`) is how many ticks of the
@@ -119,6 +126,7 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
     button.pattern-mode[pattern-mode=drum|mono|poly]     .checked for the pattern's
     button.pattern-tool[pattern-tool=select|draw]        Step Selection and Draw, .checked
     #pattern-inspector-toggle       Show/Hide Step Lane Inspector, .checked while the inspector shows
+    #pattern-step-input              Step Input, melodic mode, .checked while it is on
     #pattern-length, #pattern-resolution, #pattern-direction   menus #pattern-length-menu, #pattern-resolution-menu,
                                     #pattern-direction-menu
     #pattern-double-length, #pattern-double-resolution, #pattern-tie, #pattern-split
@@ -129,19 +137,25 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
         button[pattern-generator=every|euclidean|nudge|randomize|shape|variation|density|voices]
         valuefield[pattern-setting], select[pattern-setting=instrument], slider[pattern-setting=variation]
         button[pattern-generator=shape][shape], button[pattern-generator=voices][action=add|remove]
+        button[pattern-edit=tie|split|legato|removeLegato|doubleResolution|doubleLength]   melodic mode
     .pattern-editor-content
       .pattern-editor-body
-        .pattern-lane[pitch]            a step lane; .selected for the parameter lane's
-          .pattern-lane-controls        button.pattern-lane-mute, button.pattern-lane-solo (.checked), .pattern-lane-name
+        .pattern-lane[pitch][contextmenu=pattern-lane-menu]   a step lane; .selected for the parameter lane's,
+                                        .renaming while its name field is open
+          .pattern-lane-controls        button.pattern-lane-mute, button.pattern-lane-solo (.checked),
+                                        .pattern-lane-name, input.pattern-lane-name-field
           .pattern-lane-steps           a .pattern-step[index] per step: .on where a step starts, .tied where its ties
-                                        are, .selected, .beat every fourth
+                                        are, .selected, .beat every fourth, .step-input at the step input cursor;
+                                        contextmenu="pattern-step-menu"
       .pattern-parameter-lane
         button.pattern-parameter[parameter=velocity|repeats|offset|probability|velocityVariance|gate]   .checked
+        valuefield[pattern-randomize=minimum|maximum], #pattern-randomize-parameter
         .pattern-bars                   a .pattern-bar-cell[index] per step of the selected lane, a .pattern-bar for
                                         each step, as high as its value
 .pattern-editor-empty               instead, for a part without a pattern: #pattern-new-drum, #pattern-new-melodic
 #pattern-menu                       menuitem[pattern-id] for the track's patterns, [checked] for the part's;
                                     menuitem[pattern-action=new|duplicate|remove|convert]
+#pattern-lane-menu, #pattern-step-menu   the step lane's and step's context menus: menuitem[pattern-context=...]
 ```
 
 - **Step display.** Drum mode shows the lanes in their order, named after their sound; melodic mode a row per pitch
@@ -151,10 +165,31 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
   In mono mode a step replaces the one at its position on another lane (p. 913); on a tie, the tied steps move to the
   new pitch from the position clicked, all of them at the tie's start.
 - **Step selection tool** (pp. 924-926): a click selects a step, with Shift more, with Ctrl (Cmd) one on or off; a
-  click on an empty cell deselects; a double click adds or removes a step; Delete, Backspace and Edit > Delete delete the
-  selected steps; Alt draws as the draw tool does. The selection loses the steps the pattern shown no longer has, after a mode
-  switch, a shorter Number of Steps, an undo or a script (#1615), and another part or pattern shown starts without one
-  (#1693).
+  click on an empty cell deselects; a double click adds or removes a step; Ctrl (Cmd)-A selects all steps and
+  Ctrl (Cmd)-Shift-A drops the selection; Delete, Backspace and Edit > Delete delete the selected steps; Alt draws as
+  the draw tool does. A drag of a selected step moves the selected steps by the cells dragged, with Alt held during the
+  drag it copies them instead (in mono mode horizontally only) (p. 926); Ctrl (Cmd)-C, -X, -V and -D copy, cut, paste
+  at the selected step and duplicate the selected steps right after their span (p. 926). The selection loses the steps
+  the pattern shown no longer has, after a mode switch, a shorter Number of Steps, an undo or a script (#1615), and
+  another part or pattern shown starts without one (#1693).
+- **Ties** (pp. 927-928): at a step's end with the draw tool, or with the step selection tool and Alt, the pointer is a
+  double arrow and a drag ties the cells it covers into the step, wrapping past the pattern's end and tying steps there
+  into it; over a tie's grid line the pointer is the scissors and a click cuts the tie into two steps, with the
+  selection tool and Alt of the selected steps at that line. Tie and Split remain on the toolbar and in the Inspector's
+  Edit section.
+- **Legato** (pp. 903, 909): Apply Legato makes every selected step, or every step, extend to the next step of its lane,
+  wrapping around the lane, and Remove Legato sets their lengths back to one.
+- **Step input** (p. 920): in melodic mode `#pattern-step-input` toggles the engine view's `stepInput`; the cursor's
+  cells have `.step-input`. `editor.input` and `editor.step` insert the steps at the cursor and move it; a click in the
+  steps moves the cursor there, Right and Left Arrow move it a cell (wrapping), Delete clears all steps at it and
+  Shift+Right/Left clears the next or previous column and moves there.
+- **Context menu** (pp. 901-904): right click on a step lane opens `#pattern-lane-menu`, on a step (or empty cell)
+  `#pattern-step-menu`, which has the same options except the lane control ones; a right click on a step selects it and
+  its lane. Tool options switch the tool; Step Lane Options copy the selected steps or else the lane's to another lane
+  (drum and poly mode), double the lane's resolution, length and steps (drum and poly mode), remove the lane (drum mode)
+  and remove its steps; Pattern Options double the pattern's resolution or length and remove all steps; Step Selection
+  Options cut, copy, paste, delete and duplicate; Edit Options tie, split, apply and remove legato; Lane Control Options
+  rename the lane in place (drum mode, Enter keeps, Escape cancels) and sort the lanes by pitch.
 - **Edit functions** (pp. 903, 910): Tie joins adjacent steps, Split cuts tied steps into single ones, of the selected
   steps or else of all; Double Length repeats the steps of the lanes that follow the pattern's length, Double
   Resolution doubles the steps' indexes and lengths of the lanes that follow its resolution, and the lengths of those
@@ -164,12 +199,15 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
   Resolution moves stay selected where they go (#1693); its undo, or any other Step Resolution than the toolbar's,
   clears the selection, since the steps move back without it (#1753).
 - **Parameter lane** (pp. 928-929): a click or drag in it sets the chosen parameter of the selected lane's steps, as
-  high as the mouse is.
+  high as the mouse is. Its Randomize Parameter fields hold the minimum and maximum of the chosen parameter (not saved,
+  reset at restart) and `#pattern-randomize-parameter` sends `pattern.randomizeParameter` for the selected steps or the
+  lane; a value outside the parameter's range or below the other bound clamps.
 - **Inspector** (pp. 905-912): the selected lane's generator controls in Generate Steps (drum and poly melodic mode)
   or Lane Controls (poly melodic mode): Add Every 2nd, 3rd and 4th Step, Nudge Left and Right, and Euclidean pulses and
   rotation. Drum mode adds Randomization with Density, Select Instrument and Randomize. Melodic mode adds Shapes with
   Step Amount, Pitch Spread and the eight shape buttons; Randomization with Ties, Tie Range, Repeats, Jumps and
-  Randomize; Voices in poly mode (Add Voice and Remove Highest Voice); Variation with its Amount slider and Vary; and
+  Randomize; Edit in melodic mode with Tie, Split, Apply Legato, Remove Legato, Double Step Resolution and Double
+  Length; Voices in poly mode (Add Voice and Remove Highest Voice); Variation with its Amount slider and Vary; and
   Density with its amount and Apply. The controls send `pattern.generate` with the selected lane, or the selected steps
   for the functions that apply to them (p. 923), and the engine's pattern shows when it answers; a gesture is not
   needed. Rotation sends `rotation` without `pulses`, by the change of its value, so it rotates a lane's steps when it
@@ -207,12 +245,11 @@ mode-switching rules and the drum lanes matched from top to bottom for pattern e
 events are in another mode (p. 937); the pattern events' menu in the event display and Drag Pattern to Project; the
 Inspector's Event Type (pp. 173-178); the Inspector's other sections (Select Pitch, Preview, the lane's own Number of
 Steps, Step Resolution, Play Direction, Swing and Offset); the scale, pitch range and chord lane sections of melodic
-mode and the chord lane's notes mode for the generators; step input and Acoustic Feedback; Legato; ties drawn by
-dragging a step's end and cut with scissors; moving and copying steps by dragging, cut, copy, paste and duplicate; the
-step lane context menu (Copy Steps to Lane, Rename, Sort Lanes by Pitch); Randomize Parameter and parameters beyond the
-six (automation, MIDI controllers); Auto-Scroll and the playback cursor; the colors menu; confirmation dialogs for mode
-switches that lose steps; the reference's own pattern bank files; the notes of pattern events in MIDI file export and
-in the DAWproject content that other applications read, which have the parts' own notes.
+mode and the chord lane's notes mode for the generators; Acoustic Feedback; Randomize Parameter's parameters beyond the
+six (automation, MIDI controllers) and Add Parameter; Auto-Scroll and the playback cursor; the colors menu;
+confirmation dialogs for mode switches that lose steps; the reference's own pattern bank files; the notes of pattern
+events in MIDI file export and in the DAWproject content that other applications read, which have the parts' own
+notes.
 
 ## Checks
 
@@ -231,7 +268,9 @@ in the DAWproject content that other applications read, which have the parts' ow
   rotation's direction and the pulse cap, Nudge with its wrap, drum Randomization with its instrument and density,
   Shapes in synthetic and selected ranges, melodic Randomization with ties and a seed, Variation, Voices adding and
   removing with its poly check, Density adding and removing with parameters kept, selections across lanes with
-  randomize, density, nudge, variation and their returned places, tie lengths capped, and one undo step each.
+  randomize, density, nudge, variation and their returned places, tie lengths capped, and one undo step each;
+  `pattern.randomizeParameter` with its range, selection and seed; step input into a pattern through `editor.input` and
+  `editor.step` at its cursor, with a tie, a chord, mono mode and wrapping.
 - `tests/eventediting_tests.cpp` double-clicks a pattern event onto a track whose Event Type is Pattern Event.
   - `tests/patterneditor_ui_tests.cpp` drives the app with `ui::Automation`: the lanes of a drum pattern, the draw
   tool's click and drag with undo, a drag that the project changes under, on its lane and another, and one that is
@@ -249,5 +288,10 @@ in the DAWproject content that other applications read, which have the parts' ow
   velocities and a wheel gesture as one undo step, the inspector's scroll across answers, selected steps on two lanes
   with Nudge twice, Randomize and Density, drum Randomization, melodic Shapes, Randomization, Voices adding and
   removing, Variation with undo, Density, a step drawn right after a generator and a field change while one is out,
-  each through `pattern.generate`. It also audits the editor, its inspector, its parameter lane and all four menus in
-  pseudo mode.
+  each through `pattern.generate`; moving and copying steps by dragging, the clipboard's cut, copy, paste and
+  duplicate, ties drawn at a step's end and cut with the scissors, wrapping ties, Apply and Remove Legato on a
+  selection, step input's toolbar button, click, arrows, Delete and Shift+Right, the step lane's and step's context
+  menus with Copy Steps to Lane, Rename, Sort Lanes by Pitch, Double Step Resolution of Step Lane, Remove Step Lane,
+  clearing lanes and patterns and Duplicate, and Randomize Parameter with its range per parameter and selected steps.
+  It also audits the editor, its inspector, its parameter lane, its context menus and all four other menus in pseudo
+  mode.
