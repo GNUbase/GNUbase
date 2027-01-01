@@ -2072,6 +2072,41 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderHeadphones") == true; }));
 }
 
+TEST_CASE("the decoder's side-chain list leaves out the channels that would close a loop", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	// The channel that decodes plays into Inner, so Inner's audio comes back from the decoder and it can't be the
+	// head-locked signal's source; Music plays nowhere of its own and can.
+	const uint64_t inner = app.call("track.add", {{"type", "group"}, {"format", "5.1"}, {"name", "Inner"}})
+							   .at("channel")
+							   .at("id")
+							   .get<uint64_t>();
+	const uint64_t group = app.call("track.add", {{"type", "group"}, {"format", "1OA"}, {"name", "Ambi"}})
+							   .at("channel")
+							   .at("id")
+							   .get<uint64_t>();
+	const uint64_t music =
+		app.call("track.add", {{"type", "audio"}, {"name", "Music"}}).at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", group}, {"output", inner}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(group)).size() == 1; }));
+	const std::string s = strip(group);
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, s), "decoder"); }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=decoder]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, s + " [section=decoder]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	const auto select = [&](const std::string& selector)
+	{ return dynamic_cast<Rml::ElementFormControlSelect*>(findElement(app, window, selector)); };
+	const std::string sources = s + " [param=\"decoderSideChain\"]";
+	REQUIRE(app.waitUntil([&] { return select(sources) != nullptr && select(sources)->GetNumOptions() == 2; }));
+	CHECK(select(sources)->GetOption(0)->GetInnerRML() == "None");
+	CHECK(select(sources)->GetOption(1)->GetInnerRML() == "Music");
+	select(sources)->SetValue(std::to_string(music));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("decoderSideChain") == music; }));
+}
+
 namespace
 {
 	// Whether the panner window shows that many speakers. They exist an update before the window shows its views and

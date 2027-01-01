@@ -2329,7 +2329,7 @@ namespace gnubase::engine
 				if (const auto source = channelIndex.find(channel.decoderSideChain); source != channelIndex.end())
 				{
 					render.decoderSideChain = source->second;
-					feeds[self].push_back(static_cast<size_t>(source->second));
+					feeds[static_cast<size_t>(source->second)].push_back(self);
 				}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;

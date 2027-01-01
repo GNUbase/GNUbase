@@ -372,6 +372,79 @@ TEST_CASE("a mixdown exports the locator range, and a file per channel", "[integ
 	CHECK(run(project.client, "transport.get").at("cycle") == true);
 }
 
+TEST_CASE("an export keeps the head-locked signal's channel when it leaves one out", "[integration]")
+{
+	// The decoder's side-chain source is a channel of the render's snapshot (pp. 861, 865), by its index: an export
+	// that leaves a channel out remaps the others, and the source's index has to follow -- or it names another
+	// channel, the decoding one itself or none at all.
+	Engine engine;
+	Client client{engine};
+	gnubase::test::TempDir media;
+	gnubase::test::TempDir folder;
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 8}, {"captureSeconds", 1}});
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	for (int frame = 0; frame < 6000; ++frame)
+		audio.samples.push_back(
+			static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 441.0 * frame / 48000.0)));
+	const fs::path file = media.path() / "music.wav";
+	gnubase::test::writeWav(file, audio);
+	const ObjectId clip =
+		run(client, "clip.add", {{"media", run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id")}})
+			.at("clip")
+			.at("id")
+			.get<ObjectId>();
+	const auto addTrack = [&client, clip](const std::string& name, const std::string& format, bool withClip)
+	{
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"format", format}});
+		run(client, "track.set", {{"track", added.at("track").at("id")}, {"name", name}});
+		if (withClip)
+			run(client, "audioEvent.add",
+				{{"track", added.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0},
+					{"length", 6000}});
+		return std::pair{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+	};
+	// A track the mix doesn't need, before the head-locked signal's: disabled, it plays nowhere into the exported
+	// bus, so the export leaves its channel out.
+	const auto [guitar, guitarChannel] = addTrack("Guitar", "mono", true);
+	run(client, "track.set", {{"track", guitar}, {"enabled", false}});
+	const auto [music, musicChannel] = addTrack("Music", "mono", true);
+	run(client, "channel.set", {{"channel", musicChannel}, {"output", 0}});
+	const ObjectId room = run(client, "bus.add", {{"direction", "output"}, {"format", "5.1"}, {"name", "Room"}})
+							  .at("bus")
+							  .at("id")
+							  .get<ObjectId>();
+	const auto [ambi, group] = addTrack("Ambi", "1OA", false);
+	run(client, "channel.set", {{"channel", group}, {"output", room}});
+	run(client, "channel.set", {{"channel", musicChannel}, {"mute", false}});
+	run(client, "channel.set",
+		{{"channel", group}, {"decoderSideChain", musicChannel}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	CHECK(guitarChannel != 0);
+
+	// The exported bus carries the head-locked signal on C, a mono source in the middle, and nothing else: the group
+	// plays nothing of its own.
+	const Json result = run(client, "mixdown.export",
+		{{"folder", folder.path().u8string()}, {"name", "room"}, {"channels", {room}}, {"channelMode", "interleaved"},
+			{"start", 0}, {"end", 4096}, {"sampleFormat", "float32"}});
+	REQUIRE(result.at("files").size() == 1);
+	const Read read = readFile(result.at("files").at(0).at("path").get<std::string>());
+	REQUIRE(read.info.channels == 6);
+	const auto peakOfChannel = [&read](size_t channel)
+	{
+		float peak = 0.0f;
+		for (size_t i = channel; i < read.samples.size(); i += 6)
+			peak = std::max(peak, std::abs(read.samples[i]));
+		return peak;
+	};
+	CHECK(peakOfChannel(2) > 0.2f);
+	for (const size_t c : {0, 1, 3, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(peakOfChannel(c) < 0.01f);
+	}
+}
+
 TEST_CASE("a mixdown is written as WAV, AIFF or FLAC in their sample formats", "[integration]")
 {
 	Session project;

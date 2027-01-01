@@ -453,7 +453,8 @@ namespace gnubase::engine::graph
 					addSideChain(modulator.sideChain, entry[d]);
 				// The head-locked signal (#190, pp. 861, 865): the source's post-fader audio into the decoder's
 				// side-chain input, past the instrument's and the modulators' ports, which the decoder adds to its
-				// output unturned.
+				// output unturned. It goes to the channel's own node, where the fader decodes, not to the source node
+				// that comes before the slots: only the fader node's output is the decoder's format.
 				if (destination.decoderSideChain == static_cast<int>(i) && out >= 0)
 				{
 					const int node = static_cast<int>(graph.nodes.size());
@@ -461,7 +462,8 @@ namespace gnubase::engine::graph
 						{NodeKind::Send, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr,
 							ChannelFormat::None, sideChainIdentity++});
 					graph.audio.push_back({out, node});
-					graph.audio.push_back({node, entry[d], static_cast<int>(g_decoderSideChainInput)});
+					graph.audio.push_back(
+						{node, firstChannel + static_cast<int>(d), static_cast<int>(g_decoderSideChainInput)});
 				}
 			}
 			for (const RenderBus& destination : snapshot.busses)

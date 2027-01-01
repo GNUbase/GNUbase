@@ -3737,7 +3737,7 @@ namespace gnubase::engine
 						++sendNode;
 					if (sendNode < desc.nodes.size())
 					{
-						const size_t index = ((g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources) + 0;
+						const size_t index = (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources;
 						const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
 						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
 						const bool fromSilence =

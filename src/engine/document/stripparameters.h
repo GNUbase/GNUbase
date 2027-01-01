@@ -142,7 +142,7 @@ namespace gnubase::engine
 	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
-		return id >= StripParameter::SurroundFront && id <= StripParameter::ObjectSize;
+		return id >= StripParameter::SurroundFront && id <= StripParameter::DecoderHeadLock;
 	}
 
 	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.

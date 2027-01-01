@@ -396,8 +396,10 @@ namespace gnubase::engine
 				channel.mute = false;
 				channel.solo = false;
 				channel.listen = false;
-				// The instrument's side-chain connections to the source project's channels stay there (#74).
+				// The instrument's side-chain connections to the source project's channels stay there (#74), and so
+				// does the head-locked signal's source (#190, pp. 861, 865).
 				channel.clearInstrumentSideChain();
+				channel.decoderSideChain = 0;
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)

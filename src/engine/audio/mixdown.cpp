@@ -354,6 +354,10 @@ namespace gnubase::engine
 					remapSideChain(instrumentSlot->sideChain);
 				if (channel.outputOf >= 0)
 					channel.outputOf = channels.at(static_cast<size_t>(channel.outputOf));
+				// The head-locked signal's source (pp. 861, 865) is another channel, and -1 when the render leaves it
+				// out, as a send's destination is.
+				if (channel.decoderSideChain >= 0)
+					channel.decoderSideChain = channels.at(static_cast<size_t>(channel.decoderSideChain));
 			}
 			for (RenderVca& vca : result.vcas)
 			{

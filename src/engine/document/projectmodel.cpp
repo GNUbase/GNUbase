@@ -2484,6 +2484,10 @@ namespace gnubase::engine
 						[&isGone](const SideChainSource& source) { return isGone(source.channel); }),
 					channel.instrumentSideChain.end());
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
+				// The head-locked signal's source goes too (#190, pp. 861, 865).
+				const bool locked = channel.decoderSideChain != 0 && isGone(channel.decoderSideChain);
+				if (locked)
+					channel.decoderSideChain = 0;
 				if (input)
 				{
 					channel.input = 0;
@@ -2501,7 +2505,7 @@ namespace gnubase::engine
 						context.emit("track.changed", {{"track", toJson(output->second)}});
 					}
 				}
-				if (input || routes || send || sideChain || instrument)
+				if (input || routes || send || sideChain || instrument || locked)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -3821,6 +3825,10 @@ namespace gnubase::engine
 					require(!isSplitDestination(project, channel.id) || changed.format == ChannelFormat::Mono,
 						"format would invalidate the split output routed to channel " + idText(channel.id));
 					changed.inputChannel = singleInputChannel(project, changed); // only a mono track's
+					// A channel that no longer decodes has no head-locked signal either (pp. 861, 865): a connection
+					// nobody sees must not count in the routing.
+					if (ambisonicsOrder(changed.format) == 0)
+						changed.decoderSideChain = 0;
 				}
 			}
 			require(type != TrackType::Vca ||
@@ -3859,6 +3867,8 @@ namespace gnubase::engine
 				const ObjectId source = parameters.at("decoderSideChain").get<ObjectId>();
 				require(source == 0 || (source != changed.id && project.channels.count(source) != 0),
 					"no channel " + idText(source) + " to send into the decoder's side-chain input");
+				require(source == 0 || project.channels.at(source).format != ChannelFormat::None,
+					"channel " + idText(source) + " has no audio to send into the decoder's side-chain input");
 				require(source == 0 || !routingLoops(project, source, changed.id, &changed),
 					"sending channel " + idText(source) + " into " + idText(changed.id) +
 						"'s decoder would make a loop");
@@ -10059,7 +10069,7 @@ namespace gnubase::engine
 				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). "
-				"released (default false) the command also says that the control "
+				"With released (default false) the command also says that the control "
 				"of the parameters it "
 				"sets was released (the mouse button up): a lane that a locate or a cycle jump punched out while its "
 				"control was held writes again from the next touch, and in touch mode the release is the punch out of "

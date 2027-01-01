@@ -150,7 +150,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Head-locked signals** (`decoderSideChain`, pp. 861, 865). An Ambisonics channel's `decoderSideChain` names the
   channel whose post-fader audio goes into the decoder's side-chain input, or 0 for none: typically a group channel
   the background music plays into, whose own output plays nowhere. The decoder adds that audio to its output after
-  the decode and the turn, at the `decoderHeadLock` gain, the sum going on through its output gain and the channel's
+  the decode, the turn and its output gain, at the `decoderHeadLock` gain, and the sum goes on through the channel's
   fader and mute, so it stays where it is however the listener's head turns, and exports carry it. The source's
   audio leaves its fader as an output does, in the format its own routing gives it, and is converted into the
   decoding channel's output format: a stereo group plays on L and R of a 5.1 destination and on both ears with
@@ -158,8 +158,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   there in its own format. `channel.set` takes it on an Ambisonics channel only, refuses a source whose audio comes
   back from the channel (a loop) and itself, and a source that plays nowhere of its own still plays there. Both are
   saved with the project, undone and automated as the decoder's other settings, and `decoderHeadLock` is one of the
-  channel strip's parameters (id 110), so quick controls and write automation have it too. A change of either glides
-  along its ramp.
+  channel strip's parameters (id 110), so quick controls and write automation have it too. A change of the gain
+  glides along its ramp; a new source fades in over the send's ramp, while the source that leaves stops at once.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -291,8 +291,10 @@ Mode's settings (the manual does not exclude it).
   decoding binaurally on a stereo destination, with left and right sources on their ears, Flip L/R swapping them, output
   gain, a centered front and fourth order, a yaw of 90 degrees turning the front to one ear, on wider destinations
   keeping the speakers' decode; the head-locked signal of its side-chain staying unturned while the field turns, its
-  gain, the source and Head-Lock saved and undone, a source refused that would make a loop, and a Head-Lock change
-  gliding while it plays; the Headphones switch gliding without a click or a gap, the channel's order switched
+  gain, the source and Head-Lock saved and undone, playing through an insert before the fader, heard when the channel
+  that decodes or the signal's own track is soloed either way, carried by an export that leaves a channel before it
+  out, taken away with its source or when the channel stops decoding, a source refused that would make a loop or has no
+  audio, and a Head-Lock change gliding while it plays; the Headphones switch gliding without a click or a gap, the channel's order switched
   while it plays on a device, delay lines for 1OA at 192 kHz not used for 3OA at 48 kHz, and the built-in HRTF filters
   for every order and sample rate with the same response at 44.1, 48 and 96 kHz up to 16 kHz; a `[benchmark]` test
   reporting the convolution's real-time cost; and 25-component fourth-order Ambisonics through the strip's low cut,
@@ -310,8 +312,8 @@ Mode's settings (the manual does not exclude it).
   snapshots, left alone by pasted channel settings, and kept by render in place where the file lacks the pan.
 
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
-  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip with its Side-Chain list and
-  Head-Lock gain; the panner's miniature on a `.surround`
+  and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip with its Side-Chain list, which leaves
+  out a channel the decoder's audio comes back from, and its Head-Lock gain; the panner's miniature on a `.surround`
   strip without speaker buttons, its room's size in a default strip on 7.1.4, a drag in it, a middle-button drag that
   leaves the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the
   source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the

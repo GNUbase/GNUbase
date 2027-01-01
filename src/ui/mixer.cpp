@@ -810,15 +810,20 @@ namespace gnubase::ui
 			const auto channels = project.find("channels");
 			if (channels == project.end())
 				return options;
+			// The tracks' names, looked up once for every channel offered. A channel whose audio comes back from the
+			// one that decodes would close a loop, so it isn't offered, as addSideChainChoices leaves those out.
+			std::map<uint64_t, std::string> names;
+			if (const auto tracks = project.find("tracks"); tracks != project.end())
+				for (const Json& track : *tracks)
+					names[track.at("channel").get<uint64_t>()] = track.at("name").get<std::string>();
 			for (const Json& each : *channels)
 			{
-				if (each.at("id") == channel || each.at("format") == engine::formatName(engine::ChannelFormat::None))
+				const uint64_t id = each.at("id").get<uint64_t>();
+				if (id == channel || each.at("format") == engine::formatName(engine::ChannelFormat::None) ||
+					routesTo(project, channel, id))
 					continue;
-				std::string name;
-				for (const Json& track : project.at("tracks"))
-					if (track.at("channel") == each.at("id"))
-						name = track.at("name").get<std::string>();
-				options.emplace_back(std::to_string(each.at("id").get<uint64_t>()), std::move(name));
+				const auto name = names.find(id);
+				options.emplace_back(std::to_string(id), name != names.end() ? name->second : std::string());
 			}
 			return options;
 		}
@@ -3977,7 +3982,9 @@ namespace gnubase::ui
 			}
 			else if (param == "decoderSideChain")
 			{
-				if (value.is_number())
+				// Only a strip whose channel decodes shows the list, and only it fills it: the tracks of the project's
+				// audio channels cost a walk each.
+				if (value.is_number() && panner == engine::Panner::Decoder)
 				{
 					widgets::fill(*control, sideChainSources(m_project, channel.id, m_strings),
 						std::to_string(value.get<uint64_t>()));

@@ -4669,6 +4669,17 @@ namespace gnubase::engine
 				source.level = levelFromJson(
 					source.level, project.maxVolume, "channel " + std::to_string(id) + " side-chain level", warnings);
 		}
+		// The same for the head-locked signal's source (#190, pp. 861, 865): a channel that isn't there, has no
+		// audio, or whose audio comes back from the decoding channel, is no source at all.
+		for (auto& [id, channel] : project.channels)
+		{
+			if (channel.decoderSideChain == 0)
+				continue;
+			const auto source = project.channels.find(channel.decoderSideChain);
+			if (ambisonicsOrder(channel.format) == 0 || source == project.channels.end() ||
+				source->second.format == ChannelFormat::None || routingLoops(project, channel.decoderSideChain, id))
+				channel.decoderSideChain = 0;
+		}
 		for (const Json& item : json.at("media"))
 		{
 			const auto id = item.at("id").get<ObjectId>();

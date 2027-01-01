@@ -1761,13 +1761,17 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	const std::vector<std::string> decoder = names(trackParameters);
 	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Rear-Front Pan")) == 1);
 	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Flip L/R")) == 0);
+	// The Head-Lock gain's id 110 is the decoder's, like the switch before it: a channel without a decoder has no
+	// such setting.
+	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Head-Lock")) == 0);
 
 	const ObjectId group = decodedGroup(room);
 	const Json groupParameters = run(room.client, "parameter.list", {{"channel", group}}).at("parameters");
 	const std::vector<std::string> ambisonics = names(groupParameters);
 	CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string("Rear-Front Pan")) == 0);
-	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
-			 "Size", "Follow Head", "Azimuth", "Elevation", "Head Tracking", "Yaw", "Pitch", "Roll", "Headphones"})
+	for (const char* expected :
+		{"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus", "Size", "Follow Head",
+			"Azimuth", "Elevation", "Head Tracking", "Yaw", "Pitch", "Roll", "Headphones", "Head-Lock"})
 		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
 	// The Headphones switch's id is 106, after Head Tracking's 102 to 105.
 	bool headphones = false;
@@ -2182,6 +2186,143 @@ TEST_CASE("the Head-Lock gain scales the decoder's head-locked signal", "[integr
 	}
 }
 
+TEST_CASE("the head-locked signal plays through an insert before the decoder's fader", "[integration]")
+{
+	// A slot before the fader gives the channel a source node of its own, while the decoder runs in the fader's part
+	// of the channel (pp. 861, 865): the head-locked signal must reach it there, in the decoder's output format.
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	const Json slot =
+		run(room.client, "plugin.insert", {{"channel", group}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(room.client, slot);
+	run(room.client, "channel.set", {{"channel", group}, {"preFaderSlots", 1}});
+
+	// The head-locked signal alone, a mono source in the middle: on C, as without the insert.
+	int64_t at = 0;
+	const std::vector<double> levels = onlyHeadLocked(room, locked, true, at);
+	REQUIRE(levels[2] > 0.6);
+	for (const size_t c : {0, 1, 3, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(levels[c] < 0.02);
+	}
+}
+
+TEST_CASE("a solo keeps the head-locked signal and its channel heard together", "[integration]")
+{
+	// The source plays into the channel that decodes, so a solo of either hears the other (rendersnapshot): the
+	// head-locked signal stays on C, while the room's source, hard left, decodes to the side.
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	room.set({{"pan", -1.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	int64_t at = 0;
+	const auto levels = [&room, &at]
+	{
+		run(room.client, "transport.locate", {{"position", 0}});
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 3000}});
+		run(room.client, "transport.stop");
+		const std::vector<double> result = room.levels(6, at + 500, g_frames);
+		at += 3000;
+		return result;
+	};
+
+	// The channel that decodes is soloed: the whole mix is heard, the music that plays into it and the head-locked
+	// signal of its side-chain.
+	run(room.client, "channel.set", {{"channel", group}, {"solo", true}});
+	const std::vector<double> music = levels();
+	CHECK(music[2] > 0.6);
+	CHECK(std::max(music[0], music[4]) > 0.3);
+
+	// A track that plays into it is soloed: the music is heard.
+	run(room.client, "channel.set", {{"channel", group}, {"solo", false}});
+	run(room.client, "channel.set", {{"channel", room.channel}, {"solo", true}});
+	const std::vector<double> track = levels();
+	CHECK(std::max(track[0], track[4]) > 0.3);
+
+	// The head-locked signal's source is soloed: the channel it plays into is heard with it, so the signal comes
+	// through, and no other track does.
+	run(room.client, "channel.set", {{"channel", room.channel}, {"solo", false}});
+	run(room.client, "channel.set", {{"channel", locked}, {"solo", true}});
+	const std::vector<double> soloed = levels();
+	CHECK(soloed[2] > 0.6);
+	for (const size_t c : {0, 1, 3, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(soloed[c] < 0.02);
+	}
+}
+
+TEST_CASE("removing the head-locked signal's source takes it away, undone", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+	const auto source = [&room, group]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == group)
+				return channel.at("decoderSideChain").get<ObjectId>();
+		return ObjectId{0};
+	};
+	REQUIRE(source() == locked);
+	ObjectId track = 0;
+	const Json project = run(room.client, "project.get");
+	for (const Json& each : project.at("tracks"))
+		if (each.at("channel") == locked)
+			track = each.at("id").get<ObjectId>();
+	REQUIRE(track != 0);
+
+	// The source's track goes: so does the channel's side-chain connection to it.
+	run(room.client, "track.remove", {{"track", track}});
+	CHECK(source() == 0);
+	run(room.client, "history.undo");
+	CHECK(source() == locked);
+}
+
+TEST_CASE("a channel that stops decoding keeps no head-locked source", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	const ObjectId locked = headLockedTrack(room);
+	run(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", locked}});
+
+	// A 5.1 channel decodes nothing, so its head-locked source goes: a connection nobody sees must not count in
+	// the routing, nor come back with the project.
+	run(room.client, "channel.set", {{"channel", group}, {"format", "5.1"}});
+	const Json changed = run(room.client, "project.get");
+	for (const Json& channel : changed.at("channels"))
+		if (channel.at("id") == group)
+			CHECK(channel.at("decoderSideChain") == 0);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "decoded.dawproject").u8string();
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == changed);
+}
+
+TEST_CASE("the Head-Lock gain is the decoder's own strip parameter", "[unit]")
+{
+	// Id 110 belongs to the decoder's settings, past the Object Mode's last one (ObjectSize): no channel has it
+	// without a decoder, and the strip's tools start past it.
+	CHECK(isSurroundPan(StripParameter::DecoderHeadLock));
+	CHECK(isSurroundDecoder(StripParameter::DecoderHeadLock));
+	CHECK(pannerHasParameter(Panner::Decoder, StripParameter::DecoderHeadLock));
+	CHECK_FALSE(pannerHasParameter(Panner::Surround, StripParameter::DecoderHeadLock));
+	CHECK_FALSE(pannerHasParameter(Panner::None, StripParameter::DecoderHeadLock));
+	CHECK_FALSE(isSurroundPan(StripParameter::ToolsOn));
+	CHECK(isObjectModeParameter(StripParameter::ObjectSize));
+	CHECK_FALSE(isObjectModeParameter(StripParameter::DecoderHeadLock));
+}
+
 TEST_CASE("a decoder side-chain source is a channel that doesn't make a loop", "[integration]")
 {
 	Room room("5.1");
@@ -2195,6 +2336,10 @@ TEST_CASE("a decoder side-chain source is a channel that doesn't make a loop", "
 		ContainsSubstring("no channel"));
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", group}}),
 		ContainsSubstring("no channel"));
+	// A MIDI channel has no audio to send, whichever channel decodes.
+	const ObjectId midi = run(room.client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(room.client, "channel.set", {{"channel", group}, {"decoderSideChain", midi}}),
+		ContainsSubstring("has no audio"));
 
 	// A source whose audio comes from the channel that decodes would make a loop.
 	const Json inner = run(room.client, "track.add", {{"type", "group"}, {"format", "1OA"}}).at("channel");

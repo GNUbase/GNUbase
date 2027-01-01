@@ -2523,7 +2523,7 @@ namespace gnubase::engine
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
 		ChannelFormat output, SpeakerStates speakers, std::shared_ptr<const ConverterMatrix> converter)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers, false, nullptr,
+		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}, {}, {}, speakers, false, -1, nullptr,
 			  nullptr, nullptr},
 		  m_pan(pan), m_surround(surround), m_converter(std::move(converter)),
 		  m_converterState(m_converter != nullptr ? m_state->cueSends[m_slot].converter : nullptr)
