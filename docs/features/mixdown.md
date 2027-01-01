@@ -113,8 +113,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   sounds. The solos are those of the live render snapshot when `mixdown.export`, `mixdown.quickExport` or
   `mixdown.queueExport` starts, the moment of the rest of the export's state, not when an entry was added to the queue;
   closing the editor later doesn't change them. The renders that compile a project of their own (arranger chains and
-  the complete signal path) get them from `RenderSnapshot::soloNotes` and `soloParts`, as `project.get` doesn't have
-  them. Render in place and freeze ignore them ([render-in-place.md](render-in-place.md)).
+  the complete signal path, and those with MIDI tracks that play into an external instrument's device,
+  [external-hardware.md](external-hardware.md)) get them from `RenderSnapshot::soloNotes` and `soloParts`, as
+  `project.get` doesn't have them. So do the editors' independent track loops, with the project's cycle that starts them
+  anew, from `trackLoops` and `cycle`. Render in place and freeze ignore them all
+  ([render-in-place.md](render-in-place.md)).
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the

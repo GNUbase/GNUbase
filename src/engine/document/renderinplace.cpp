@@ -66,13 +66,22 @@ namespace gnubase::engine
 			std::vector<ObjectId> events;
 		};
 
-		bool feedsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
+		// Whether all that the channel plays goes to the instrument, by its output or a MIDI send.
+		bool playsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
 		{
 			const bool output = channel.type == TrackType::Midi && channel.output.kind == RenderTarget::Kind::Channel &&
 				snapshot.channels.at(static_cast<size_t>(channel.output.index)).id == instrument;
 			return output ||
 				std::any_of(channel.midiSendOutputs.begin(), channel.midiSendOutputs.end(), [&](int target)
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
+		}
+
+		// The same, or some of its drum sounds.
+		bool feedsInstrument(const RenderSnapshot& snapshot, const RenderChannel& channel, ObjectId instrument)
+		{
+			return playsInstrument(snapshot, channel, instrument) ||
+				std::any_of(channel.soundOutputs.begin(), channel.soundOutputs.end(),
+					[instrument](const std::string& output) { return instrumentSoundOutput(output) == instrument; });
 		}
 
 		// Where the MIDI parts that play end, by id. A part whose notes a negative track delay (#2930) holds at the
@@ -277,7 +286,7 @@ namespace gnubase::engine
 			};
 			for (const RenderChannel& candidate : snapshot.channels)
 			{
-				// MIDI tracks play an instrument through their output or a MIDI send: their notes count.
+				// MIDI tracks play an instrument through their output, a MIDI send or drum sounds: their notes count.
 				const bool own = candidate.id == channel;
 				if (!own && !feedsInstrument(snapshot, candidate, channel))
 					continue;
@@ -290,8 +299,13 @@ namespace gnubase::engine
 							event.start +
 								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
 					}
+				// Of a track that only plays drum sounds here, the notes of those.
+				const bool all = own || playsInstrument(snapshot, candidate, channel);
 				for (const RenderNote& note : candidate.notes)
-					add(note.start, note.end);
+					if (all ||
+						(note.output > 0 &&
+							instrumentSoundOutput(candidate.soundOutputs.at(note.output - 1)) == channel))
+						add(note.start, note.end);
 				if (candidate.layerFeed) // a layer's notes that play through its source's inserts or mute lane
 					for (const RenderNote& note : candidate.layerFeed->notes)
 						add(note.start, note.end);
@@ -702,6 +716,7 @@ namespace gnubase::engine
 		};
 		// Instruments that share a device: one sends it the notes, which the returns of all of them bring back.
 		std::map<std::string, ObjectId> instruments; // by port
+		std::map<ObjectId, std::string> own;         // the port of each
 		for (const auto& [id, channel] : project.channels)
 		{
 			const std::optional<std::string> name = externalInstrumentName(channel.instrument);
@@ -714,7 +729,10 @@ namespace gnubase::engine
 				continue;
 			if (std::any_of(objects.begin(), objects.end(),
 					[&project, from = id](ObjectId object) { return routingLoops(project, object, from); }))
+			{
 				instruments.try_emplace(port->second, id);
+				own[id] = port->second;
+			}
 		}
 		if (instruments.empty())
 			return false;
@@ -728,12 +746,13 @@ namespace gnubase::engine
 		{
 			const auto track = project.trackById.find(channel.track);
 			const bool midiTrack = track != project.trackById.end() && track->second.type == TrackType::Midi;
-			// The port the channel plays to itself: what it sends there too doesn't play twice.
-			std::string own = channel.midiPort;
-			if (midiTrack && own.empty() && channel.output == 0)
+			if (quiet(id))
+				continue;
+			std::string port = channel.midiPort;
+			if (midiTrack && port.empty() && channel.output == 0)
 				if (const auto device = ports.devices.find(channel.device); device != ports.devices.end())
-					own = device->second;
-			if (const ObjectId instrument = midiTrack && !quiet(id) ? instrumentAt(own) : 0; instrument != 0)
+					port = device->second;
+			if (const ObjectId instrument = midiTrack ? instrumentAt(port) : 0; instrument != 0)
 			{
 				channel.midiPort.clear();
 				channel.output = instrument;
@@ -741,15 +760,23 @@ namespace gnubase::engine
 			}
 			for (midi::EffectSlot& send : channel.midiSends.slots)
 			{
-				const ObjectId instrument = instrumentAt(send.port);
+				ObjectId instrument = send.on && !channel.midiSends.bypass ? instrumentAt(send.port) : 0;
 				if (instrument == 0)
 					continue;
 				changed = true;
-				// An instrument whose audio reaches the sending track, such as the track's own, would close a loop:
-				// the compile leaves that send out.
-				send.on = send.on && send.port != own;
+				// A send to the port that the track plays to anyway merges with its output, as in playback: the compile
+				// takes one to the track's own instrument for that.
+				if (const auto played = own.find(id); played != own.end() && played->second == send.port)
+					instrument = id;
+				const bool merges = instrument == id || (midiTrack && instrument == channel.output);
 				send.port.clear();
+				// Where the instrument's audio reaches the sending track the send would close a loop, and the compile
+				// would play it on the track's own instrument.
+				send.on = merges || !midiEventLoops(project, id, instrument);
+				if (!send.on)
+					continue;
 				send.output = instrument;
+				send.followsMute = !midiTrack && !merges;
 			}
 		}
 		for (auto& [id, map] : project.drumMaps)
@@ -846,7 +873,7 @@ namespace gnubase::engine
 						ranges[id].insert(i);
 					}
 			}
-			// MIDI outputs and MIDI sends can feed a rendered instrument from another track.
+			// MIDI outputs, MIDI sends and drum sounds can feed a rendered instrument from another track.
 			for (const auto& channel : snapshot->channels)
 			{
 				if (feedsInstrument(*snapshot, channel, track->second.channel))
@@ -869,10 +896,16 @@ namespace gnubase::engine
 			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
 					 "inputChannel", "midiInput", "inputTransformer"})
 				channel.erase(key);
+			// What an instrument track sends to a port is silent while its mute is on.
+			const auto& sends = project.channels.at(track.channel).midiSends.slots;
+			const bool muteCounts =
+				std::any_of(sends.begin(), sends.end(), [](const midi::EffectSlot& send) { return send.followsMute; });
 			if (preFader && track.type != TrackType::Midi)
 			{
-				for (const char* key : {"volume", "sends", "mute"})
+				for (const char* key : {"volume", "sends"})
 					channel.erase(key);
+				if (!muteCounts)
+					channel.erase("mute");
 				if (!panned)
 					for (const char* key :
 						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates"})
@@ -898,8 +931,8 @@ namespace gnubase::engine
 					const bool pan = type == AutomationTargetType::Pan || type == AutomationTargetType::PanLeft ||
 						type == AutomationTargetType::PanRight ||
 						(type == AutomationTargetType::Strip && isSurroundPan(lane.target.parameter));
-					const bool fader =
-						type == AutomationTargetType::Volume || type == AutomationTargetType::Mute || (pan && !panned);
+					const bool fader = type == AutomationTargetType::Volume ||
+						(type == AutomationTargetType::Mute && !muteCounts) || (pan && !panned);
 					if (!preFader || track.type == TrackType::Midi || !fader)
 						input["automation"].push_back(toJson(lane));
 				}
@@ -1022,6 +1055,24 @@ namespace gnubase::engine
 		if (onTrack(change.audioEvents) || onTrack(change.audioParts) || onTrack(change.midiParts) ||
 			onTrack(change.automation))
 			return true;
+		// The same through the MIDI device of a rendered external instrument (playThroughInstruments). Any instrument's
+		// port counts, as the detailed comparison tells which ones the render plays.
+		const auto hardware = [&render](const std::string& port)
+		{
+			return !port.empty() &&
+				std::any_of(render.ports.instruments.begin(), render.ports.instruments.end(),
+					[&port](const auto& instrument) { return instrument.second == port; });
+		};
+		const auto onDevice = [&render, &hardware](const std::string& device)
+		{
+			const auto port = render.ports.devices.find(device);
+			return port != render.ports.devices.end() && hardware(port->second);
+		};
+		// A map's sounds and the map of a track can lead a track's notes there as well.
+		if (!change.drumMaps.empty() ||
+			std::any_of(change.tracks.begin(), change.tracks.end(), [](const auto& track)
+				{ return track.before && track.after && track.before->drumMap != track.after->drumMap; }))
+			return true;
 		for (const auto& slot : change.slots)
 			for (const auto* value : {&slot.before, &slot.after})
 				if (*value && render.inputObjects.count((*value)->channel) != 0)
@@ -1032,10 +1083,11 @@ namespace gnubase::engine
 				{
 					if (render.inputObjects.count((*value)->track) != 0 ||
 						render.inputObjects.count((*value)->output) != 0 ||
-						render.inputObjects.count((*value)->instrumentOutput.channel) != 0)
+						render.inputObjects.count((*value)->instrumentOutput.channel) != 0 ||
+						hardware((*value)->midiPort) || onDevice((*value)->device))
 						return true;
 					for (const auto& send : (*value)->midiSends.slots)
-						if (render.inputObjects.count(send.output) != 0)
+						if (render.inputObjects.count(send.output) != 0 || hardware(send.port))
 							return true;
 				}
 		return false;

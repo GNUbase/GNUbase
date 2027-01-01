@@ -2933,8 +2933,9 @@ namespace gnubase::engine
 				if (!tap)
 					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s, ++m_sendSerial);
 				instrument.sends[key] = tap;
-				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute.
-				if (channel.type != TrackType::Midi)
+				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute,
+				// unless a render plays the send in place of one to a MIDI port.
+				if (channel.type != TrackType::Midi && !channel.midiSends.slots[s].followsMute)
 				{
 					desc.nodes[sendNode++].processor = tap;
 					continue;

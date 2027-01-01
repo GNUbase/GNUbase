@@ -111,8 +111,11 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   them to the device as the instrument's track plays its own notes, and those of the MIDI sends and drum sounds that
   play to its port too. Render in place and freeze go to the end of their notes too, and lock them while they render.
   An export follows the solo state, and solo silences such a MIDI track when only the instrument's track is soloed, as
-  it does in playback; render in place and freeze don't follow it. Two external instruments on one MIDI device get
-  the notes once, and each has its return.
+  it does in playback; render in place and freeze don't follow it. What the MIDI sends of other tracks play to the port
+  is silent with their track's solo state, mute button and mute automation, as in playback, an instrument track's too,
+  and a send to the port that its track plays to anyway merges with the track's output. A send of a track that the
+  instrument's audio reaches, as a side-chain source, say, would close a loop and is left out. Two external instruments
+  on one MIDI device get the notes once, and each has its return.
 - **The project preview** (p. 133, [project-files.md](project-files.md)) plays in real time through the external effects
   and instruments on the way to the main mix, as an export does: `project.createPreview` then starts a job, which can
   be cancelled and whose progress the window shows, and the project gets the preview when it is done. Close Project
@@ -138,7 +141,8 @@ itself outputs the device's return inputs with its return gain, and reports the 
 `playThroughInstruments` (`src/engine/document/renderinplace.h`) makes a render's copy of the project in which a MIDI
 track, MIDI send or drum sound that plays to an external instrument's port plays to the instrument's track instead, whose
 events go to the same port. So the routing rules, ranges and locks of render in place hold for it without a case of its
-own.
+own. An instrument track's MIDI send to another instrument isn't silenced with its track, unlike one to a port, so such
+a send has `EffectSlot::followsMute` in the copy.
 
 `HardwareRender` (`src/engine/audio/hardwarerender.h`) connects a render's private engine to the live one. The render
 runs behind the device by up to a second, its buffer: once the device has brought a block's inputs, the job renders that
@@ -199,8 +203,11 @@ one with two instruments whose notes arrive in time order, a freeze, a cancelled
 one whose project was closed meanwhile, and the one that Close Project waits for; the notes that MIDI tracks play into
 the instrument's device by a port, a device and a MIDI send, each once, in exports of the mix, of the track and of its
 complete signal path, in render in place and in a freeze, which go to their end and lock them, and not with the
-instrument's track soloed; an instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and
-the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through,
+instrument's track soloed; MIDI sends to the port, compared with playback: to the track's own port, and of an instrument
+track, heard, muted by its button and by its automation and with another track soloed, and one left out as it would
+close a loop; drum sounds on the port in an export and a freeze, which ends with them; no track routed to the device
+while its instrument renders; exports with an independent track loop and a cycle beside such a MIDI track; an
+instrument's settings kept as a favorite, recalled over its settings and when it isn't set up, and the favorite in another engine; and an export's MIDI clock and MTC to a destination that the hardware plays through,
 across a tempo change, with the project playing elsewhere meanwhile and the live engine's clock off the port, and the
 Stop of a cancelled export and of one whose device stops. `tests/addtrack_tests.cpp`: the Instrument list offering the
 external instruments that are set up, tagged External, adding a track that plays one, and dropping the one that isn't

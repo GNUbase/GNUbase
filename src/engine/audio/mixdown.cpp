@@ -937,18 +937,22 @@ namespace gnubase::engine
 			return settings.value("processing", std::string()).rfind("completeSignalPath", 0) == 0;
 		}
 
-		// project.get's project, parsed for a render, with the editors' solos as live has them (#3073).
+		// project.get's project, parsed for a render, with the editors' solos (#3073) and track loops (#719) as live
+		// has them.
 		Project parsedProject(const Json& project, const RenderSnapshot& live)
 		{
 			Project parsed = projectFromJson(project);
 			parsed.soloNotes = live.soloNotes;
 			parsed.soloParts = live.soloParts;
+			parsed.trackLoops = live.trackLoops;
+			parsed.cycle = live.cycle;
 			return parsed;
 		}
 
 		// Parses project, project.get's, for an export with these settings if its renders play something else than the
-		// live project: an arranger chain or a channel's complete signal path. The editors' solos aren't in
-		// project.get; they come from the live snapshot, which the other exports play, so that all follow them (#3073).
+		// live project: an arranger chain or a channel's complete signal path. The editors' solos and track loops
+		// aren't in project.get; they come from the live snapshot, which the other exports play, so that all follow
+		// them.
 		void parseFor(const Json& settings, const Json& project, const RenderSnapshot& live,
 			std::shared_ptr<const Project>& document)
 		{

@@ -658,6 +658,8 @@ namespace gnubase::engine
 		// (#3073). Not read on the audio thread.
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes;
 		std::optional<std::vector<ObjectId>> soloParts;
+		std::vector<TrackLoop> trackLoops;
+		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 	};
 
 	// Moves audio events later by so many samples, or earlier if it is negative.
