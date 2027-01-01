@@ -337,18 +337,18 @@ TEST_CASE("fader caps follow the mouse, data-value binds faders, and the wheel t
 	test::UiApp app;
 	ValuesPage page(app);
 
-	// The cap travels 108 of the fader's 120 pixels; -60 to 6 dB is 66 dB, so 54 pixels are 33 dB.
+	// The cap travels 106 of the fader's 120 pixels; -60 to 6 dB is 66 dB, so 53 pixels are 33 dB.
 	const Json before = page.box("#volume .fader-cap");
-	page.drag("#volume .fader-cap", 0, 54);
+	page.drag("#volume .fader-cap", 0, 53);
 	CHECK(page.value("#volume") == Catch::Approx(-33.0F).margin(0.01));
 	CHECK(page.volume == Catch::Approx(-33.0F).margin(0.01));
-	CHECK(page.box("#volume .fader-cap").at("y").get<int>() - before.at("y").get<int>() == 54);
+	CHECK(page.box("#volume .fader-cap").at("y").get<int>() - before.at("y").get<int>() == 53);
 
 	// The fader follows its data, e.g. after an engine event.
 	page.volume = -60.0F;
 	page.model.changed("volume");
 	const Json fader = page.box("#volume");
-	const int bottom = fader.at("y").get<int>() + fader.at("height").get<int>() - 6;
+	const int bottom = fader.at("y").get<int>() + fader.at("height").get<int>() - 7;
 	CHECK(app.waitUntil(
 		[&page, bottom]
 		{

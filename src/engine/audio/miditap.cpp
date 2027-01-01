@@ -584,11 +584,14 @@ namespace gnubase::engine
 				"playback in cycle mode after a stop in cycle mode begins a lap too, where it starts, and the lap "
 				"before it ends where playback stopped. It needs input from at least two laps. allInputs: Insert from "
 				"All MIDI Inputs (p. 354): inserts into the track what came in at all MIDI inputs, which a buffer of "
-				"its own keeps in the same way, whatever the tracks' MIDI inputs, monitor and record enable. Returns "
+				"its own keeps in the same way, whatever the tracks' MIDI inputs, monitor and record enable. part: "
+				"Insert MIDI Retrospective Recording in Editor (p. 355): inserts into this MIDI part of the track, "
+				"which "
+				"grows to hold it and keeps what it has; refused with cycle and for a locked part. Returns "
 				"what recording.add returns. Refused for a locked track (track.set lock).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
 					"properties": {"track": {"type": "integer"}, "cycle": {"type": "boolean"},
-						"allInputs": {"type": "boolean"}}})"),
+						"allInputs": {"type": "boolean"}, "part": {"type": "integer"}}})"),
 				Json::parse(R"({"type": "object", "properties": {"parts": {"type": "array"}},
 					"required": ["parts"]})"),
 				false},
@@ -604,6 +607,8 @@ namespace gnubase::engine
 				const double ratio = m_snapshots.latest().sampleRate / m_device->format().sampleRate;
 				const time::Samples cursor = m_transport.position();
 				const bool cycle = context.parameters().value("cycle", false);
+				const bool edited = context.parameters().contains("part");
+				require(!cycle || !edited, "Insert as Cycle Recording makes parts of its own: leave part out");
 				std::vector<std::pair<time::Samples, time::Samples>> laps; // cycle: each lap's start and end
 				MidiTakeBuilder builder;
 				time::Samples start = -1;
@@ -667,7 +672,7 @@ namespace gnubase::engine
 					start = start < 0 ? at : std::min(start, at);
 					if (cycle)
 						laps.back().second = std::max(laps.back().second, at + 1);
-					builder.add(at, kept.event);
+					builder.add(at, kept.input());
 				}
 				require(!cycle || laps.size() > 1,
 					"Insert as Cycle Recording needs input from at least two cycle laps "
@@ -685,12 +690,20 @@ namespace gnubase::engine
 					builder.endNotes(builder.last() + 1);
 					takes.push_back({{"position", start}, {"length", builder.last() - start + 1}});
 				}
+				Json recorded = {{"track", track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
+					{"controllers", builder.controllers()}};
+				if (edited)
+				{
+					// recording.add would put it into a part of its own instead.
+					const Json& part = recorded["part"] = context.parameters().at("part");
+					const Json place = context.call("event.get", {{"events", Json::array({part})}}).at("events").at(0);
+					require(place.at("kind") == "midi" && place.at("track") == track && !place.at("lock").get<bool>(),
+						"part " + part.dump() + " isn't an unlocked MIDI part of track " + track.dump());
+				}
 				Json added = context.call("recording.add",
-					{{"midiMode", "newParts"}, {"snapToBars", m_settings.get(settings::g_midiSnapPartsToBars)},
-						{"chordEvents", false}, {"cycle", cycle}, {"cycleMode", "stacked"},
-						{"tracks",
-							Json::array({{{"track", track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
-								{"controllers", builder.controllers()}}})}});
+					{{"midiMode", edited ? "merge" : "newParts"},
+						{"snapToBars", m_settings.get(settings::g_midiSnapPartsToBars)}, {"chordEvents", false},
+						{"cycle", cycle}, {"cycleMode", "stacked"}, {"tracks", Json::array({std::move(recorded)})}});
 				m_recorder.inserted(buffer, events.back().deviceFrame); // only now: a failed insert keeps the buffer
 				return added;
 			});

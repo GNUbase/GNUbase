@@ -1125,6 +1125,17 @@ TEST_CASE("folders fold in the list and the event display; the menus duplicate, 
 	menu(full, "track.enableSelected");
 	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(full).at("enabled") == true; }));
 
+	// Set Record Folder (reference manual p. 343, #3373): in the OS's folder dialog, for the selected audio tracks.
+	const test::TempDir takes;
+	menu(full, "track.setRecordFolderSelected");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.shell().fileDialogs().size() == 1; }));
+	CHECK(tracks.app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+	CHECK(tracks.app.shell().answerFileDialog(tracks.app.shell().fileDialogs().begin()->first, {takes.path()}));
+	REQUIRE(tracks.app.waitUntil([&]
+		{ return std::filesystem::u8path(tracks.track(full).at("recordFolder").get<std::string>()) == takes.path(); }));
+	tracks.app.call("history.undo");
+	CHECK(tracks.track(full).at("recordFolder") == "");
+
 	// Remove Empty Tracks leaves the tracks with events, and removes the empty track and with it the folder it leaves
 	// empty; Remove Selected Tracks removes the selection, in one undo step.
 	menu(full, "track.removeEmpty");
@@ -2452,11 +2463,11 @@ TEST_CASE("the divider beside the track list sizes it, and the width comes back 
 	REQUIRE(app.waitUntil([&] { return width("#track-list") == 600; }));
 	const ui::Rect bounds = app.shell().bounds(app.main().id());
 	app.shell().setBounds(app.main().id(), {bounds.x, bounds.y, 500, bounds.height});
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 500 - (2 * 4); })); // 4 dp to either side
 	app.shell().step(std::chrono::milliseconds(0));
-	follows(500 - width("splitter[for=trackList]") - 72);
+	follows(500 - (2 * 4) - width("splitter[for=trackList]") - 72);
 	app.shell().setBounds(app.main().id(), bounds);
-	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000; }));
+	REQUIRE(app.waitUntil([&] { return width("#main-zone") == 1000 - (2 * 4); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	follows(600);
 
@@ -3231,15 +3242,14 @@ TEST_CASE("The render dialog's Tail Mode, File Path and Mix down to One Audio Fi
 	CHECK(elements(tracks.app, "#render-settings-dialog").empty());
 }
 
-TEST_CASE(
-	"the default theme draws the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
-	"tinted",
+TEST_CASE("the themes draw the rows in their tracks' colors: a strip, the selected row lit and outlined, folders "
+		  "tinted",
 	"[ui]")
 {
-	// #1314, the mockup's track list (art/mockups/main-window.webp): the color strip a bar at the row's left edge, the
+	// #1314, #3365: the color strip a short bar at the row's left, the
 	// selected row lit in its track's color with an outline in it, and folder rows tinted in the folder's color, all
 	// from the .track-color strip that code gives the track's color; a track without a color keeps the theme's
-	// selection. The other themes keep the 4 dp strip and their own selection.
+	// selection. Every theme draws them alike.
 	test::UiApp app({1000, 680});
 	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}}); // the colors, not Record
 	app.appUi().showProject();
@@ -3277,7 +3287,7 @@ TEST_CASE(
 	// The selected row and the folder's: the color over the whole row, under the name and the controls.
 	CHECK(std::abs(width(row(lead) + " .track-color") - width(row(lead))) <= 1.0);
 	CHECK(std::abs(width(row(folder) + " .track-color") - width(row(folder))) <= 1.0);
-	// The other rows: a bar at the left edge, a track without a color none.
+	// The other rows: a bar at the left, a track without a color none.
 	const double strip = width(row(drums) + " .track-color");
 	CHECK(strip >= 4.0);
 	CHECK(strip <= 8.0);
@@ -3476,8 +3486,7 @@ TEST_CASE(
 	select->CancelSelectBox();
 	settle();
 
-	// Every theme: the 4 dp strip on every row, also the selected one and the folder's; and back to the default
-	// theme's. The default theme's row buttons are compact, the others' as before.
+	// Every theme draws the rows alike (#3365).
 	std::vector<std::string> themes = test::themes(GNUBASE_RESOURCES_DIR);
 	themes.emplace_back(ui::g_defaultTheme);
 	for (const std::string& theme : themes)
@@ -3486,10 +3495,10 @@ TEST_CASE(
 		app.call("settings.set", {{"key", "ui.theme"}, {"value", theme}});
 		REQUIRE(app.waitUntil([&app, &theme] { return app.shell().theme() == theme; }));
 		settle();
-		const bool flat = theme == ui::g_defaultTheme;
-		CHECK(std::abs(width(row(lead) + " .track-color") - (flat ? width(row(lead)) : 4.0)) <= 1.0);
-		CHECK(std::abs(width(row(folder) + " .track-color") - (flat ? width(row(folder)) : 4.0)) <= 1.0);
-		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == (flat ? 20.0 : 22.0));
+		CHECK(std::abs(width(row(drums) + " .track-color") - strip) <= 1.0);
+		CHECK(std::abs(width(row(lead) + " .track-color") - width(row(lead))) <= 1.0);
+		CHECK(std::abs(width(row(folder) + " .track-color") - width(row(folder))) <= 1.0);
+		CHECK(box(row(drums) + " button.mute").at("width").get<double>() == 20.0);
 		CHECK(box(row(drums) + " button.mute").at("height").get<double>() == 18.0);
 	}
 
@@ -4713,12 +4722,16 @@ TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
 			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
 				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"})},
 		{"folder", Json::array({"mute", "solo", "read", "write", "timeBase", "lock", "volume", "pan", "groupEditing"})},
-		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
+		{"tempo",
+			Json::array(
+				{"tempoTrack", "tempoLock", "currentTempo", "tempoType", "tempoLowerLimit", "tempoUpperLimit"})},
 		{"marker",
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},
 		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})},
-		{"chord", Json::array({"chordRecord", "chordMute", "chordAudition", "showScales", "timeBase"})},
+		{"chord",
+			Json::array(
+				{"chordRecord", "chordMute", "chordAudition", "resolveDisplayConflicts", "showScales", "timeBase"})},
 		{"transpose", Json::array({"transposeMute", "keepInOctave", "transposeLock", "timeBase"})},
 		{"arranger",
 			Json::array(

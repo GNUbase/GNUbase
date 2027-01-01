@@ -441,6 +441,9 @@ namespace gnubase::engine
 		std::filesystem::path projectFolder() const;
 		std::filesystem::path mediaFolder() const;
 		std::filesystem::path writeFolder() const;
+		// The folder of its own that recordings of the audio track go into (Track::recordFolder), or empty for
+		// writeFolder: also if it isn't one on this system, as in a project from another one.
+		std::filesystem::path recordFolder(const Track& track) const;
 		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
 		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
 		void announceTitle(CommandContext& context);
@@ -681,15 +684,17 @@ namespace gnubase::engine
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
-		// plugin job thread.
+		// setSlotEditorScale, closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them;
+		// each runs on the plugin job thread.
 		struct SlotEditors
 		{
-			// without a scale at the user's UI scale; allowWindowResize is the slot plugin's Allow Window to be Resized
+			// scale is without the monitor's; allowWindowResize is the slot plugin's Allow Window to be Resized
 			// setting, from plugins.allowWindowResize
 			std::function<plugins::SlotInstances::PendingEditor(
-				ObjectId slot, bool floating, std::optional<double> scale, bool allowWindowResize)>
+				ObjectId slot, bool floating, double scale, bool allowWindowResize)>
 				open;
+			// The open editors of every slot with this plugin.
+			std::function<void(const std::string& plugin, double scale)> setScale;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;

@@ -68,6 +68,7 @@
 #include "engine/processors/builtin.h"
 #include "engine/processors/midieffects.h"
 #include "engine/settings/store.h"
+#include "platform/files.h"
 #include "platform/log.h"
 
 #include <algorithm>
@@ -2573,7 +2574,27 @@ namespace gnubase::engine
 			disconnect(project, {gone}, context);
 		}
 
-		Json setTrack(Project& project, CommandContext& context)
+		// Track::recordFolder for a folder that track.set gives (reference manual p. 343).
+		std::string recordFolderFrom(const std::string& given, const std::filesystem::path& projectFolder)
+		{
+			if (given.empty())
+				return given;
+			std::filesystem::path folder = std::filesystem::u8path(given);
+			if (!folder.is_absolute())
+			{
+				require(!projectFolder.empty() && !files::isForeignPath(folder),
+					"the record folder must be an absolute path, or relative to the project's folder if it has one");
+				folder = projectFolder / folder;
+			}
+			folder = folder.lexically_normal();
+			if (!projectFolder.empty())
+				if (const std::filesystem::path inside = folder.lexically_relative(projectFolder);
+					!inside.empty() && *inside.begin() != std::filesystem::path("..") && !files::isForeignPath(inside))
+					return inside.generic_u8string(); // it goes where the project's folder goes
+			return folder.u8string();
+		}
+
+		Json setTrack(Project& project, CommandContext& context, const std::filesystem::path& projectFolder)
 		{
 			const Json& parameters = context.parameters();
 			Track& track = find(project.trackById, parameters.at("track").get<ObjectId>(), "track");
@@ -2590,6 +2611,11 @@ namespace gnubase::engine
 				track.picture = picture.empty()
 					? picture
 					: std::filesystem::absolute(std::filesystem::u8path(picture)).lexically_normal().u8string();
+			}
+			if (parameters.contains("recordFolder"))
+			{
+				require(track.type == TrackType::Audio, "only audio tracks have a record folder");
+				track.recordFolder = recordFolderFrom(parameters.at("recordFolder").get<std::string>(), projectFolder);
 			}
 			if (parameters.contains("drumMap"))
 			{
@@ -9638,7 +9664,12 @@ namespace gnubase::engine
 				"inside it then selects those of its other tracks with the same start and end too. picture is an image "
 				"file (PNG, JPEG or SVG) that the mixer shows "
 				"on the track's channel, or empty for none; a relative path is taken from the working folder, and "
-				"project.save embeds the file (or, without embedMedia, refers to it), as it does media files. drumMap "
+				"project.save embeds the file (or, without embedMedia, refers to it), as it does media files. "
+				"recordFolder, for an audio track, is the folder that its recordings go into (Set Record Folder, "
+				"reference manual p. 343), made when a recording needs it, or empty for the project's media folder "
+				"Audio; a folder inside the project's folder is kept relative to it and goes with the project, and a "
+				"relative path is taken from there. If a recording can't be written there, recording.failed says so "
+				"and it goes into the project's. drumMap "
 				"is the drum map (drumMap.add) a MIDI or instrument "
 				"track's notes play through, or 0 for none; articulationMap its articulation map "
 				"(articulationMap.add), or 0 for none, whose remote triggers also select the sound slot of the notes "
@@ -9705,7 +9736,7 @@ namespace gnubase::engine
 						{"color", color}, {"timeBase", timeBases}, {"timeFormat", timeFormats},
 						{"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema}, {"enabled", booleanSchema},
 						{"groupChannel", booleanSchema}, {"groupEditing", booleanSchema}, {"picture", stringSchema},
-						{"drumMap", idSchema}, {"articulationMap", idSchema},
+						{"recordFolder", stringSchema}, {"drumMap", idSchema}, {"articulationMap", idSchema},
 						{"nameList", enumSchema({"none", "gm", "pads", "device"})},
 						{"pitchbendGrid",
 							objectSchema({{"show", booleanSchema}, {"snap", booleanSchema},
@@ -9731,7 +9762,7 @@ namespace gnubase::engine
 			{
 				const ObjectId id = context.parameters().at("track").get<ObjectId>();
 				const bool trimmed = project.trackById.count(id) != 0 && inTrimMode(project.trackById.at(id));
-				Json result = setTrack(project, context);
+				Json result = setTrack(project, context, projectFolder());
 				// Write turned off punches out the passes it wrote (reference manual p. 885).
 				const Track& track = project.trackById.at(id);
 				if (!track.writeAutomation)

@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "scripting/runtime.h"
+#include "ui/chordassistant.h"
 #include "ui/colormenu.h"
 #include "ui/docking.h"
 #include "ui/drummachinepanel.h"
@@ -478,6 +479,10 @@ namespace gnubase::app
 		// On native Wayland, tells the engine which window the plugins' editors stay in front of: the one the user was
 		// in last (plugin.setEditorOwner).
 		void updateEditorOwner();
+		// 'Edit Solo'/'Record in MIDI Editors' Follow Focus (reference manual p. 1595): suspends the MIDI editors' Solo
+		// Editor and Record in Editor (editor.suspend) while the project window has the keyboard focus outside its
+		// lower zone and the in-place editors.
+		void updateEditorSuspension();
 		ui::Rect pluginEditorHeaderBounds(const ui::Rect& frame) const;
 		// The bounds the header's window needs for a menu that reaches bottom dp, from its bounds without one.
 		ui::Rect pluginEditorHeaderMenuBounds(const ui::Rect& normal, float bottom, int pixels) const;
@@ -803,6 +808,7 @@ namespace gnubase::app
 		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
 		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
+		ui::TempoEditor* tempoEditorIn(const ui::Window& window); // the tempo track editor if the window is its
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
 		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.
@@ -1036,6 +1042,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
 		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
 		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::ChordEditorPanel> m_chordEditor;  // the chord track's chord editor
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
@@ -1110,7 +1117,10 @@ namespace gnubase::app
 		std::weak_ptr<ui::Mixer> m_lowerMixer;                    // the docking system owns it while it is there
 		bool m_syncSelection = true;                              // the user setting ui.syncSelection
 		bool m_trackSelectionFollowsEvents = false;               // ui.trackSelectionFollowsEvents
-		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
+		bool m_soloRecordFollowFocus = false;                     // editing.soloRecordFollowFocus
+		bool m_editorsSuspended = false;                          // what editor.suspend was told last
+		ui::WindowId m_focusedWindow = 0;                         // the app's window that has or had the focus last
+		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the three
 		// The track selection the mixers took last; nothing before the first, after the setting changed and after
 		// tracks were selected, also the same ones again: a mixer may show a bus instead.
 		std::optional<std::vector<uint64_t>> m_syncedTracks;
@@ -1253,6 +1263,10 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		// Deselects the arranger, chord and scale events on their lanes, but one lane's.
+		void deselectLanes(const ui::GlobalEventLane* except = nullptr);
+		// The chord or scale event selected on the chord track's lanes.
+		std::vector<uint64_t> selectedChordEvents() const;
 		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
