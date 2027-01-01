@@ -414,14 +414,18 @@ track's inspector visibility and Parameter Color settings apply as for the commo
 
 **Selection and edits** (pp. 1309-1313). With the object selection tool a rectangle selects points of the edited
 expression on the selected notes; pressing a point selects it and dragging moves the selected points in time and value,
-Ctrl (Cmd) restricting the drag to one direction. Horizontal Snap (`expressionHorizontalSnap`) makes horizontal edits
-stick to the grid, and One-Shot Mode (`expressionOneShot`, always on for a plugin expression marked one-shot only) makes
-a click with the draw tool set one fixed value at each reached note's start, replacing its points. Edit > Delete and
-Cut remove the selected points; Copy keeps them on the expression clipboard and Paste puts them on the selected notes,
-repeated in order across them, into the current expression with its range clamping the values (pp. 1311-1312). The
-smart controls on the editor's borders tilt and compress the corners' halves, scale and move the curve vertically on the
-upper border, scale it around the range's or its own center on the right border and stretch it on the lower border
-(p. 1310).
+Ctrl (Cmd) restricting the drag to one direction. A point at an area border comes before the smart controls there,
+which take a fixed few dp of the border. Horizontal Snap (`expressionHorizontalSnap`) makes horizontal edits stick to
+the grid, and One-Shot Mode (`expressionOneShot`, always on for a plugin expression marked one-shot only) makes a draw
+with the draw tool set one fixed value at each reached note's start, the mouse's last value, replacing its points.
+Edit > Delete and Cut remove the selected points; Copy keeps them on the expression clipboard and Paste puts them on
+the selected notes, repeated in order across them, replacing only the stretch from the first to the last pasted point,
+into the current expression with its range clamping the values (pp. 1311-1312). Copying or cutting notes or lane
+events empties the expression clipboard, and a selection drops points a project read no longer has. The smart controls
+on the editor's borders tilt and compress the corners' halves, scale and move the curve vertically on the upper border
+(scaling from the curve's lowest point), scale it around the range's or its own center on the right border and stretch
+it on the lower border from the curve's left edge (p. 1310). Selected points draw as a 3 dp line in the shared sheet,
+until the themes color them.
 
 The UI tests (`tests/keyeditor_ui_tests.cpp`) check the overlay's lines at their positions and values, volume's range
 and tuning beyond 48 semitones at the edge, the steps narrower than a pixel joined, opening the editor with a double
@@ -434,11 +438,13 @@ the editor centered on its note while the pitches zoom; on the top row the edito
 its button, and a draw released outside the window; on a short note right of the note display's middle the editor
 starting at the note; a dense note's lines a pixel each after the window's layout and a resize, a resize by less than a
 quarter keeping them, and lines that first show after the window narrowed by less than a quarter, also on the box of the
-layout before, built for the narrower width. They also check selecting points with a rectangle, deleting them with
-Delete, copying and pasting them onto another note and into another expression, moving selected points with Ctrl
-constraining the direction and Horizontal Snap, One-Shot Mode setting a fixed value at the note's start, all nine
-smart controls on the editor's borders, and Trim Note Expression to Note Length and Remove Note Expression in the MIDI
-menu. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the editor in an in-place editor, an erase
+layout before, built for the narrower width. They also check selecting points with a rectangle and the selected
+step's 3 dp line, deleting them with Delete, copying and pasting them onto another note and into another expression,
+pasting replacing only their stretch, copying notes emptying the expression clipboard, moving selected points with
+Ctrl constraining the direction and Horizontal Snap, One-Shot Mode setting a fixed value at the note's start and
+following a drag to the left, points at the top and bottom of the range pressed before the smart controls there, a
+selection dropping points the project no longer has, the controls fitting a short note, all nine smart controls on the
+editor's borders, and Trim Note Expression to Note Length and Remove Note Expression in the MIDI menu. `tests/inplaceeditor_ui_tests.cpp` checks the draw tool on a line of the editor in an in-place editor, an erase
 over nothing in two parts of its track leaving the project unmodified after a draw (the in-place editor hands its key
 editor the read it shows, #1831), and a dense note's lines a pixel each after its layout, kept as the project window
 zooms by a tenth once the window has laid them out (the app's update task fits the in-place editors' lines, #1782) and
@@ -493,8 +499,8 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   click on its curve, which needs the other expressions' curves in the editor and a hit test by position (p. 1311),
   the Left and Right Arrow and Tab keys to step through the notes, setting the release phase (Change Release Length)
   and a key command for Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and
-  Acoustic Feedback (p. 1303). The shared themes don't style selected expression steps (`.key-expression-step.selected`)
-  or the smart controls' cursors yet; the selection state and border hit zones are there.
+  Acoustic Feedback (p. 1303). The themes don't color selected expression steps (`.key-expression-step.selected`)
+  or draw the smart controls' cursors yet; the shared sheet draws a selected step as a 3 dp line.
 - What the inspector's Note Expression section doesn't have yet: [note-expression-setup.md](note-expression-setup.md).
 - The Note Expression Assignment's Preferred and Alternative rules (Expression Name Contains, Note Expression Number, As
   Recommended by Instrument, p. 1299), and renewing the assignments when the instrument or its preset changes (p. 1298,

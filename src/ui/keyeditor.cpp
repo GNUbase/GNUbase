@@ -55,6 +55,9 @@ namespace gnubase::ui
 		constexpr int g_pitches = 128;
 		constexpr double g_maxVelocity = 127.0;
 		constexpr float g_edge = 6.0F; // dp at a note's ends where the object selection tool resizes it
+		// dp on the expression editor's borders that grab a smart control, and at its corners and middle (p. 1310).
+		constexpr float g_expressionEdge = 6.0F;
+		constexpr float g_expressionCorner = 12.0F;
 		constexpr std::array<Rml::EventId, 10> g_rootEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
 			Rml::EventId::Mouseover, Rml::EventId::Mouseup, Rml::EventId::Mousescroll, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change};
@@ -1004,14 +1007,25 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("laneClipboard.changed",
 			[this](const engine::Event& event)
 			{
+				// Copying notes or lane events replaces what the expression editor's Paste takes.
+				m_expressionClipboard.clear();
 				m_clipboardNotes = event.data.value("notes", int64_t{0});
 				m_clipboardControllers = event.data.value("controllers", int64_t{0});
 				updateNoteMenu();
 			}));
-		m_subscriptions.push_back(
-			m_binding.on("rangeClipboard.changed", [this](const engine::Event&) { askClipboard(); }));
+		m_subscriptions.push_back(m_binding.on("rangeClipboard.changed",
+			[this](const engine::Event&)
+			{
+				m_expressionClipboard.clear();
+				askClipboard();
+			}));
 		// A new project empties the lane clipboard without laneClipboard.changed, and an editor outlives it.
-		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { askClipboard(); }));
+		m_subscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				m_expressionClipboard.clear();
+				askClipboard();
+			}));
 		askClipboard();
 	}
 
@@ -1239,6 +1253,29 @@ namespace gnubase::ui
 			m_expressionTarget.clear();
 		if (previousSelection != m_selection || previousType != m_view.value("expressionType", std::string("tuning")))
 			m_expressionSelected.clear();
+		// The selected points go when the project no longer has them, such as after an undo or another client's
+		// edit: the next Delete needs the notes' selection, not an empty point selection.
+		{
+			const std::string type = m_view.value("expressionType", std::string("tuning"));
+			for (auto each = m_expressionSelected.begin(); each != m_expressionSelected.end();)
+			{
+				const bool found = std::any_of(m_notes.begin(), m_notes.end(),
+					[&](const Note& note)
+					{
+						return note.part == std::get<0>(*each) && note.id == std::get<1>(*each) &&
+							std::any_of(note.expressions.begin(), note.expressions.end(),
+								[&](const Json& point)
+								{
+									return point.at("type") == type &&
+										point.at("position").get<int64_t>() == std::get<2>(*each);
+								});
+					});
+				if (found)
+					++each;
+				else
+					each = m_expressionSelected.erase(each);
+			}
+		}
 		if (m_rangesOut == 0)
 			m_selectionRange = viewRange();
 		m_baseFrom = 0;
@@ -2680,6 +2717,7 @@ namespace gnubase::ui
 			if (type == "tuning" && event.GetParameter("shift_key", 0) != 0)
 				value = std::round(value);
 			m_painted[ticks] = value;
+			m_paintedValue = value;
 		}
 		renderExpression();
 	}
@@ -2714,12 +2752,10 @@ namespace gnubase::ui
 		// One-Shot Mode (p. 1309): a click with the draw tool sets one fixed value at the note's start.
 		if (oneShotActive() && m_tool == KeyTool::Draw)
 		{
-			std::optional<double> value;
-			for (const auto& [ticks, painted] : m_painted)
-				if (ticks >= note.start && ticks < note.start + note.length)
-					value = painted;
-			if (value)
-				points.push_back({{"position", 0}, {"value", *value}});
+			const bool reached = std::any_of(m_painted.begin(), m_painted.end(),
+				[&](const auto& each) { return each.first >= note.start && each.first < note.start + note.length; });
+			if (reached)
+				points.push_back({{"position", 0}, {"value", m_paintedValue}});
 			return points;
 		}
 		std::optional<double> previous;
@@ -2790,24 +2826,31 @@ namespace gnubase::ui
 		return best;
 	}
 
-	KeyEditor::ExpressionSmart KeyEditor::expressionSmartAt(float x, float y, bool alt)
+	KeyEditor::ExpressionSmart KeyEditor::expressionSmartAt(
+		float mouseX, float mouseY, const ExpressionBox& box, bool alt)
 	{
-		if (x < 0.0F || x > 1.0F || y < 0.0F || y > 1.0F)
+		if (box.width <= 0.0F || box.height <= 0.0F || box.ratio <= 0.0F)
 			return ExpressionSmart::None;
-		if (y >= 0.85F)
-			return ExpressionSmart::Stretch;
-		if (x >= 0.85F && y > 0.25F && y < 0.75F)
-			return alt ? ExpressionSmart::ScaleAroundRelative : ExpressionSmart::ScaleAroundAbsolute;
-		if (y <= 0.15F)
+		const float edge = g_expressionEdge * box.ratio;
+		const float corner = g_expressionCorner * box.ratio;
+		const float right = box.x + box.width;
+		const float bottom = box.y + box.height;
+		if (mouseX < box.x || mouseX > right || mouseY < box.y || mouseY > bottom)
+			return ExpressionSmart::None;
+		if (mouseY - box.y <= edge)
 		{
-			if (x <= 0.25F)
-				return alt ? ExpressionSmart::CompressLeft : ExpressionSmart::TiltLeft;
-			if (x >= 0.75F)
-				return alt ? ExpressionSmart::CompressRight : ExpressionSmart::TiltRight;
-			if (x >= 0.35F && x <= 0.65F)
+			if (std::abs(mouseX - ((box.x + right) / 2.0F)) <= corner)
 				return ExpressionSmart::ScaleVertically;
+			if (mouseX - box.x <= corner)
+				return alt ? ExpressionSmart::CompressLeft : ExpressionSmart::TiltLeft;
+			if (right - mouseX <= corner)
+				return alt ? ExpressionSmart::CompressRight : ExpressionSmart::TiltRight;
 			return ExpressionSmart::MoveVertically;
 		}
+		if (bottom - mouseY <= edge)
+			return ExpressionSmart::Stretch;
+		if (right - mouseX <= edge && std::abs(mouseY - ((box.y + bottom) / 2.0F)) <= corner)
+			return alt ? ExpressionSmart::ScaleAroundRelative : ExpressionSmart::ScaleAroundAbsolute;
 		return ExpressionSmart::None;
 	}
 
@@ -2891,19 +2934,20 @@ namespace gnubase::ui
 		{
 			const Note* note = notes.at(i);
 			const std::vector<ExpressionClipPoint>& source = m_expressionClipboard.at(i % m_expressionClipboard.size());
-			int64_t to = 0;
-			for (const Json& point : note->expressions)
-				if (point.at("type") == type)
-					to = std::max(to, point.at("position").get<int64_t>());
 			Json points = Json::array();
+			int64_t from = std::numeric_limits<int64_t>::max();
+			int64_t to = std::numeric_limits<int64_t>::min();
 			for (const ExpressionClipPoint& point : source)
 			{
 				const int64_t position = std::max<int64_t>(point.position, 0);
 				points.push_back({{"position", position}, {"value", std::clamp(point.value, low, high)}});
+				from = std::min(from, position);
 				to = std::max(to, position);
 				selection.emplace(note->part, note->id, position);
 			}
-			changes[note->part].push_back({{"id", note->id}, {"from", 0}, {"to", to}, {"points", points}});
+			if (points.empty())
+				continue;
+			changes[note->part].push_back({{"id", note->id}, {"from", from}, {"to", to}, {"points", points}});
 		}
 		m_expressionSelected = std::move(selection);
 		renderExpression();
@@ -2971,6 +3015,8 @@ namespace gnubase::ui
 			return result;
 		}
 		const int64_t length = std::max<int64_t>(note.length, 1);
+		double first = 0.0;
+		double last = 0.0;
 		double minimum = high;
 		double maximumValue = low;
 		bool any = false;
@@ -2981,14 +3027,24 @@ namespace gnubase::ui
 			const int64_t position = point.at("position").get<int64_t>();
 			if (position < 0 || position >= length)
 				continue;
+			first = any ? std::min(first, static_cast<double>(position)) : static_cast<double>(position);
+			last = any ? std::max(last, static_cast<double>(position)) : static_cast<double>(position);
 			minimum = std::min(minimum, point.at("value").get<double>());
 			maximumValue = std::max(maximumValue, point.at("value").get<double>());
 			any = true;
 		}
 		const double delta = -dyNorm * (high - low);
-		const double scale = std::clamp(1.0 - dyNorm, 0.05, 10.0);
 		const double wide = std::clamp(1.0 + dxNorm, 0.05, 10.0);
 		const double narrow = std::clamp(1.0 - dxNorm, 0.05, 10.0);
+		const double dt = dxNorm * static_cast<double>(box.to - box.from);
+		// Vertical scaling around a value, as the volume curve editor's: the highest point moves by delta, so the
+		// curve's height changes by that much (p. 1310).
+		const auto scaled = [&](double around, double value)
+		{
+			if (maximumValue > minimum)
+				return around + ((value - around) * (maximumValue + delta - minimum) / (maximumValue - minimum));
+			return value + delta;
+		};
 		Json result = Json::array();
 		for (const Json& point : note.expressions)
 		{
@@ -3008,11 +3064,8 @@ namespace gnubase::ui
 				value += delta;
 				break;
 			case ExpressionSmart::ScaleVertically:
-			{
-				const double pivot = (low + high) / 2.0;
-				value = pivot + ((value - pivot) * scale);
+				value = scaled(minimum, value); // from the curve's lowest point
 				break;
-			}
 			case ExpressionSmart::TiltLeft:
 				if (u <= 0.5)
 					value += delta * (1.0 - (u / 0.5));
@@ -3030,19 +3083,15 @@ namespace gnubase::ui
 					newPosition = (0.5 + ((u - 0.5) * wide)) * static_cast<double>(length);
 				break;
 			case ExpressionSmart::ScaleAroundRelative:
-			{
-				const double pivot = any ? (minimum + maximumValue) / 2.0 : (low + high) / 2.0;
-				value = pivot + ((value - pivot) * scale);
+				value = scaled(any ? (minimum + maximumValue) / 2.0 : (low + high) / 2.0, value);
 				break;
-			}
 			case ExpressionSmart::ScaleAroundAbsolute:
-			{
-				const double pivot = (low + high) / 2.0;
-				value = pivot + ((value - pivot) * scale);
+				value = scaled((low + high) / 2.0, value);
 				break;
-			}
 			case ExpressionSmart::Stretch:
-				newPosition = (0.5 + ((u - 0.5) * wide)) * static_cast<double>(length);
+				// From the curve's left edge, as the volume curve editor stretches from its box's left.
+				if (any && last > first)
+					newPosition = first + ((position - first) * std::max(0.0, (last - first) + dt) / (last - first));
 				break;
 			case ExpressionSmart::None:
 				break;
@@ -3788,6 +3837,7 @@ namespace gnubase::ui
 	{
 		if (onControllerLane(zone))
 		{
+			m_expressionClipboard.clear();
 			m_lanes->copySelected();
 			return;
 		}
@@ -3799,6 +3849,7 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;
+		m_expressionClipboard.clear();
 		m_binding.send("note.copy", {{"copies", copyList(notes)}});
 	}
 
@@ -3808,6 +3859,7 @@ namespace gnubase::ui
 	{
 		if (onControllerLane(zone))
 		{
+			m_expressionClipboard.clear();
 			m_lanes->cutSelected();
 		}
 		else if (hasExpressionSelection())
@@ -3825,6 +3877,7 @@ namespace gnubase::ui
 	{
 		if (notes.empty())
 			return;
+		m_expressionClipboard.clear();
 		edit(m_strings.text("undo.cut"),
 			Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
 	}
@@ -4125,6 +4178,7 @@ namespace gnubase::ui
 		}
 		else if (action == "copy")
 		{
+			m_expressionClipboard.clear();
 			m_binding.send("note.copy", {{"copies", copyList(notes)}});
 		}
 		else if (action == "delete")
@@ -4746,16 +4800,7 @@ namespace gnubase::ui
 				}
 				else if (m_tool == KeyTool::ObjectSelection)
 				{
-					const ExpressionBox box = expressionBox();
-					const float x = box.width > 0.0F ? (mouseX - box.x) / box.width : 0.5F;
-					const float y = box.height > 0.0F ? (mouseY - box.y) / box.height : 0.5F;
-					const ExpressionSmart smart = expressionSmartAt(x, y, event.GetParameter("alt_key", 0) != 0);
-					if (smart != ExpressionSmart::None)
-					{
-						m_expressionSmart = smart;
-						m_gesture = Gesture::ExpressionSmart;
-						return;
-					}
+					// A point at the border of the range comes before the smart controls there (p. 1310).
 					if (const std::optional<ExpressionPointKey> point = expressionPointAt(mouseX, mouseY))
 					{
 						if (m_pressShift)
@@ -4778,6 +4823,15 @@ namespace gnubase::ui
 						m_expressionConstrain = false;
 						m_gesture = Gesture::ExpressionMove;
 						renderExpression();
+						return;
+					}
+					const ExpressionBox box = expressionBox();
+					const ExpressionSmart smart =
+						expressionSmartAt(mouseX, mouseY, box, event.GetParameter("alt_key", 0) != 0);
+					if (smart != ExpressionSmart::None)
+					{
+						m_expressionSmart = smart;
+						m_gesture = Gesture::ExpressionSmart;
 						return;
 					}
 					if (!m_pressShift && !m_pressCtrl)

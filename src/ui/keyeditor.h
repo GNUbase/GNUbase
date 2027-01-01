@@ -570,7 +570,7 @@ namespace gnubase::ui
 		bool expressionPointSelected(uint64_t part, uint64_t id, int64_t position) const;
 		std::optional<ExpressionPointKey> expressionPointAt(float mouseX, float mouseY) const;
 		// The smart control on the editor's border at a point of its area, or None inside it (p. 1310).
-		static ExpressionSmart expressionSmartAt(float x, float y, bool alt);
+		static ExpressionSmart expressionSmartAt(float mouseX, float mouseY, const ExpressionBox& box, bool alt);
 		// One-Shot Mode is on, or the edited expression is one-shot only in its plugin (#1516, p. 1309).
 		bool oneShotOnly() const;
 		bool oneShotActive() const;
@@ -826,6 +826,7 @@ namespace gnubase::ui
 		std::vector<std::pair<uint64_t, uint64_t>> m_expressionTarget; // the notes it edits, empty for the selection
 		float m_expressionWide = 0.0F;       // the grid's width placeExpression placed it for, which fitLines follows
 		std::map<int64_t, double> m_painted; // the draw tool's points in it, project ticks
+		double m_paintedValue = 0.0;         // its last value drawn, for One-Shot Mode
 		int64_t m_paintFrom = 0;             // the range it swept, project ticks
 		int64_t m_paintTo = -1;
 		std::set<ExpressionPointKey> m_expressionSelected;                   // the expression editor's selected points
