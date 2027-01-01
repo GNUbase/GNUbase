@@ -126,7 +126,9 @@ namespace gnubase::engine
 	{
 		GateModule,
 		CompressorModule,
-		LimiterModule,
+		LimiterModule, // or the maximizer
+		ToolsModule,   // the de-esser; the envelope shaper has no reading
+		SaturationModule,
 		StripModuleCount,
 	};
 
@@ -143,8 +145,8 @@ namespace gnubase::engine
 		// the block's own, g_off for a module that is off.
 		struct Publication
 		{
-			std::array<float, StripModuleCount> published{g_off, g_off, g_off};
-			std::array<float, StripModuleCount> reduction{g_off, g_off, g_off};
+			std::array<float, StripModuleCount> published{g_off, g_off, g_off, g_off, g_off};
+			std::array<float, StripModuleCount> reduction{g_off, g_off, g_off, g_off, g_off};
 		};
 
 		// As LevelMeter::startAfter.
@@ -170,8 +172,8 @@ namespace gnubase::engine
 		uint64_t m_startAfter = 0;                      // audio thread: the frames still to leave out
 		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
 		uint32_t m_windowFrames = 0;
-		std::array<float, StripModuleCount> m_publishedState{g_off, g_off, g_off};
-		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off};
+		std::array<float, StripModuleCount> m_publishedState{g_off, g_off, g_off, g_off, g_off};
+		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off, g_off, g_off};
 		std::array<std::atomic<float>, StripModuleCount> m_frame{}; // since the last readFrame
 	};
 

@@ -17,7 +17,7 @@ namespace gnubase::engine
 
 		// How long an equalizer goes on running after its last band went off: its glide to a pass-through and more.
 		constexpr double g_filterTailSeconds = 0.1;
-		// How long the gate and the compressor crossfade when they switch on or off, as long as channel.set's glides.
+		// How long the modules crossfade when they switch on or off, as long as channel.set's glides.
 		constexpr double g_switchSeconds = 0.005;
 
 		double slopeIndex(int slope)
@@ -87,8 +87,24 @@ namespace gnubase::engine
 
 		bool samePost(const ChannelSections& a, const ChannelSections& b)
 		{
-			return std::tie(a.eqBypass, a.eq, a.gate, a.compressor, a.limiter) ==
-				std::tie(b.eqBypass, b.eq, b.gate, b.compressor, b.limiter);
+			return std::tie(a.eqBypass, a.eq, a.gate, a.compressor, a.limiter, a.modules) ==
+				std::tie(b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.modules);
+		}
+
+		// Which of the tools plays, and whether the saturation does.
+		bool deEsserOn(const StripModules& modules)
+		{
+			return modules.toolsOn >= 0.5 && modules.toolsType < 0.5;
+		}
+
+		bool shaperOn(const StripModules& modules)
+		{
+			return modules.toolsOn >= 0.5 && modules.toolsType >= 0.5;
+		}
+
+		bool saturationOn(const StripModules& modules)
+		{
+			return modules.saturationOn >= 0.5;
 		}
 	}
 
@@ -161,6 +177,9 @@ namespace gnubase::engine
 			m_eq.core.glideChanges();
 		m_gate.prepare(sampleRate, maxFrames);
 		m_compressor.prepare(sampleRate, maxFrames);
+		m_deEsser.prepare(sampleRate, maxFrames);
+		m_shaper.prepare(sampleRate, maxFrames);
+		m_saturation.prepare(sampleRate, maxFrames);
 		m_limiter.prepare(sampleRate, maxFrames);
 		m_limiterRuns = false; // prepare cleared it
 	}
@@ -241,12 +260,64 @@ namespace gnubase::engine
 		m_compressor.setParameter(dsp::Compressor::Attack, compressor.attack);
 		m_compressor.setParameter(dsp::Compressor::Release, compressor.release);
 		m_compressor.setParameter(dsp::Compressor::Makeup, compressor.makeup);
-		m_limiter.setParameter(dsp::Limiter::Ceiling, settings.limiter.threshold);
-		m_limiter.setParameter(dsp::Limiter::Release, settings.limiter.release);
+		applyModules(all, fade);
 
 		m_appliedPost = settings;
 		m_freshPost = false;
 		m_eq.core.glideChanges();
+	}
+
+	void StripSections::applyModules(bool all, uint32_t fade) noexcept
+	{
+		const StripModules& modules = m_postValues.modules;
+		const StripModules& old = m_appliedPost.modules;
+		const StripLimiter& limiter = m_postValues.limiter;
+		const auto turn = [all, fade](auto& core, ParameterRamp& wet, bool on, bool was)
+		{
+			if (on && (all || !was))
+				core.reset();
+			if (all || on != was)
+				wet.set(on ? 1.0 : 0.0, fade);
+		};
+		if (all || !(modules == old))
+		{
+			using DeEsser = dsp::StripDeEsser;
+			turn(m_deEsser, m_deEsserWet, deEsserOn(modules), deEsserOn(old));
+			m_deEsser.setParameter(DeEsser::Threshold, modules.deEsserThreshold);
+			m_deEsser.setParameter(DeEsser::Reduction, modules.deEsserReduction);
+			m_deEsser.setParameter(DeEsser::AutoThreshold, modules.deEsserAuto);
+			m_deEsser.setParameter(DeEsser::Release, modules.deEsserRelease);
+			m_deEsser.setParameter(DeEsser::Low, modules.deEsserLow);
+			m_deEsser.setParameter(DeEsser::High, modules.deEsserHigh);
+			m_deEsser.setParameter(DeEsser::Solo, modules.deEsserSolo);
+			m_deEsser.setParameter(DeEsser::Diff, modules.deEsserDiff);
+
+			using Shaper = dsp::TransientShaper;
+			turn(m_shaper, m_shaperWet, shaperOn(modules), shaperOn(old));
+			m_shaper.setParameter(Shaper::Attack, modules.shaperAttack * 100.0 / Shaper::g_range);
+			m_shaper.setParameter(Shaper::Sustain, modules.shaperRelease * 100.0 / Shaper::g_range);
+			m_shaper.setParameter(Shaper::Length, modules.shaperLength);
+			m_shaper.setParameter(Shaper::Output, modules.shaperOutput);
+
+			using Saturation = dsp::StripSaturation;
+			turn(m_saturation, m_saturationWet, saturationOn(modules), saturationOn(old));
+			m_saturation.setParameter(Saturation::Tube, modules.saturationType);
+			m_saturation.setParameter(Saturation::Drive, modules.saturationDrive);
+			m_saturation.setParameter(Saturation::Low, modules.saturationLow);
+			m_saturation.setParameter(Saturation::High, modules.saturationHigh);
+			m_saturation.setParameter(Saturation::Dual, modules.saturationDual);
+			m_saturation.setParameter(Saturation::AutoGain, modules.saturationAutoGain);
+			m_saturation.setParameter(Saturation::Output, modules.saturationOutput);
+		}
+
+		// The brickwall limiter and the maximizer are one core, so that a change of the type needs no other look-ahead.
+		using Limiter = dsp::Limiter;
+		const bool maximizer = modules.limiterType >= 0.5;
+		m_limiter.setParameter(Limiter::Input, maximizer ? modules.maximizerOptimize : 0.0);
+		m_limiter.setParameter(Limiter::Ceiling, maximizer ? modules.maximizerOutput : limiter.threshold);
+		m_limiter.setParameter(Limiter::Release, maximizer ? StripLimiter{}.release : limiter.release);
+		m_limiter.setParameter(Limiter::Mix, maximizer ? modules.maximizerMix : 100.0);
+		m_limiter.setParameter(Limiter::SoftClip, maximizer ? modules.maximizerSoftClip : 0.0);
 	}
 
 	template <typename Core> void StripSections::crossfade(Core& core, ParameterRamp& wet, float* const* audio,
@@ -320,6 +391,13 @@ namespace gnubase::engine
 				if (settings.compressor.on)
 					reduced(CompressorModule, m_compressor.strongestReduction());
 				m_eq.process(audio, channels, begin, end, m_tailFrames);
+				crossfade(m_deEsser, m_deEsserWet, audio, channels, begin, end, measureFrom);
+				crossfade(m_shaper, m_shaperWet, audio, channels, begin, end, measureFrom);
+				crossfade(m_saturation, m_saturationWet, audio, channels, begin, end, measureFrom);
+				if (deEsserOn(settings.modules))
+					reduced(ToolsModule, m_deEsser.strongestReduction());
+				if (saturationOn(settings.modules))
+					reduced(SaturationModule, m_saturation.reduction());
 				// Only while its look-ahead counts in the channel's latency, so that it never delays a channel the
 				// graph doesn't compensate for; a limiter that starts running does so afresh, unless it ran bypassed
 				// to keep its look-ahead.
@@ -335,8 +413,8 @@ namespace gnubase::engine
 				m_limiterRuns = lookAhead;
 			});
 		// A module that is off at the block's end has no reading.
-		const std::array<bool, StripModuleCount> on = {
-			m_postValues.gate.on, m_postValues.compressor.on, m_postValues.limiter.on && lookAhead};
+		const std::array<bool, StripModuleCount> on = {m_postValues.gate.on, m_postValues.compressor.on,
+			m_postValues.limiter.on && lookAhead, deEsserOn(m_postValues.modules), saturationOn(m_postValues.modules)};
 		for (size_t i = 0; i < on.size(); ++i)
 			if (!on[i])
 				reductions[i] = -1.0f;

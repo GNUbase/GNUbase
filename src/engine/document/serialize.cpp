@@ -2903,6 +2903,37 @@ namespace gnubase::engine
 			value = checkedNumber(json.at(key), minimum, maximum, name + "." + key);
 		}
 
+		// One setting of a strip module's object (g_stripFields).
+		void read(const Json& json, const StripField& field, StripModules& modules)
+		{
+			const processors::ParameterInfo* info = findStripParameter(field.id);
+			if (info == nullptr || !json.contains(field.key))
+				return;
+			const std::string module = std::string("strip.") + field.module;
+			double& value = modules.*field.member;
+			if (field.choices.front() != nullptr)
+			{
+				const Json& given = json.at(field.key);
+				if (given == field.choices[0])
+					value = 0.0;
+				else if (given == field.choices[1])
+					value = 1.0;
+				else
+					throw std::invalid_argument(
+						module + "." + field.key + " must be " + field.choices[0] + " or " + field.choices[1]);
+			}
+			else if (info->stepped)
+			{
+				bool on = value >= 0.5;
+				read(json, field.key, on, module);
+				value = on ? 1.0 : 0.0;
+			}
+			else
+			{
+				read(json, field.key, value, info->minimum, info->maximum, module);
+			}
+		}
+
 		void read(const Json& json, const char* key, CutFilter& filter, double minimum, const std::string& name)
 		{
 			const std::string what = name + "." + key;
@@ -3118,6 +3149,18 @@ namespace gnubase::engine
 							{"makeup", compressor.makeup}}},
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
+		for (const StripField& field : g_stripFields)
+		{
+			const double value = sections.modules.*field.member;
+			const processors::ParameterInfo* info = findStripParameter(field.id);
+			Json& given = json["strip"][field.module][field.key];
+			if (field.choices.front() != nullptr)
+				given = field.choices.at(value >= 0.5 ? 1 : 0);
+			else if (info != nullptr && info->stepped)
+				given = value >= 0.5;
+			else
+				given = value;
+		}
 		if (!bus)
 		{
 			for (const SurroundField& field : g_surroundFields)
@@ -3409,6 +3452,8 @@ namespace gnubase::engine
 		read(limiter, "on", l.on, "strip.limiter");
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
+		for (const StripField& field : g_stripFields)
+			read(section(strip, field.module, std::string("strip.") + field.module), field, sections.modules);
 		const Json surround = section(json, "surround", "surround");
 		for (const SurroundField& field : g_surroundFields)
 			if (const processors::ParameterInfo* info = findStripParameter(static_cast<uint32_t>(field.id)))
