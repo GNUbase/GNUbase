@@ -1822,7 +1822,7 @@ namespace gnubase::engine
 				const uint16_t key = m_liveTuningDirtyKeys[k];
 				m_liveTuningDirty[key] = false;
 				const double offsetCents = std::isnan(m_liveHermode[key]) ? 0.0 : m_liveHermode[key];
-				const double total = m_liveHermodeOwn[key] + offsetCents / 100.0;
+				const double total = m_liveHermodeOwn[key] + (offsetCents / 100.0);
 				if (!std::isnan(m_liveHermodeLast[key]) && m_liveHermodeLast[key] == total)
 					continue;
 				m_liveHermodeLast[key] = total;
@@ -2379,7 +2379,7 @@ namespace gnubase::engine
 		return true;
 	}
 
-	bool MidiSequencer::liveHermodeActive(const MidiSequence& sequence) const noexcept
+	bool MidiSequencer::liveHermodeActive(const MidiSequence& sequence) noexcept
 	{
 		return sequence.hmtType != midi::HmtType::None && sequence.hmtDepth > 0 && !sequence.modifiers.bypass &&
 			sequence.modifiers.applyTuning && sequence.modifiers.useForAnalysis;
@@ -2400,7 +2400,7 @@ namespace gnubase::engine
 				if ((present & (1u << pitchClass)) != 0)
 					continue;
 				present = static_cast<uint16_t>(present | (1u << pitchClass));
-				classes[static_cast<size_t>(count)] = pitchClass;
+				classes[count] = pitchClass;
 				notes[count] = {60 + pitchClass, true, true};
 				++count;
 			}
@@ -2432,7 +2432,7 @@ namespace gnubase::engine
 			if (!fresh && m_liveHermode[index] == centsNow)
 				continue;
 			m_liveHermode[index] = centsNow;
-			const double total = m_liveHermodeOwn[index] + centsNow / 100.0;
+			const double total = m_liveHermodeOwn[index] + (centsNow / 100.0);
 			if (!std::isnan(m_liveHermodeLast[index]) && m_liveHermodeLast[index] == total)
 				continue;
 			m_liveHermodeLast[index] = total;

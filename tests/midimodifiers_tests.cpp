@@ -1705,7 +1705,7 @@ TEST_CASE("Hermode tuning adds its offsets to live notes' own tuning", "[integra
 		if (each.size() == 4 && each[0] == 130 && each[1] == 0xE0)
 			found.push_back(each);
 	const std::vector<std::vector<int64_t>> expected = {
-		bytesOf(12.0 + cents[0] / 100.0), bytesOf(12.0 + cents[1] / 100.0)};
+		bytesOf(12.0 + (cents[0] / 100.0)), bytesOf(12.0 + (cents[1] / 100.0))};
 	CHECK(found == expected);
 }
 

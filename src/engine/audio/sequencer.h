@@ -631,7 +631,7 @@ namespace gnubase::engine
 		bool modifyInput(const MidiSequence& sequence, int64_t position, graph::ProcessEvent& event, uint16_t& ends,
 			uint32_t& endOutput) noexcept;
 		// Whether Hermode tuning is on for the track's input notes.
-		bool liveHermodeActive(const MidiSequence& sequence) const noexcept;
+		static bool liveHermodeActive(const MidiSequence& sequence) noexcept;
 		// Hermode tuning of the notes the input holds (#3375): retunes them as their tuning expressions when a note
 		// starts, following the project's HMT type and depth, adding to the tuning they have of their own.
 		void liveHermode(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;

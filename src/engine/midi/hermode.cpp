@@ -49,7 +49,7 @@ namespace gnubase::engine::midi
 		// The interval from pitch class from to to, in cents as the offset of to relative to from.
 		Interval intervalBetween(HmtType type, int from, int to, uint16_t roots) noexcept
 		{
-			const int distance = ((to - from) % g_pitchClasses + g_pitchClasses) % g_pitchClasses;
+			const int distance = (((to - from) % g_pitchClasses) + g_pitchClasses) % g_pitchClasses;
 			if (distance == 0)
 				return {0.0, 1.0, true};
 			// In a dominant seventh, the fifth and the natural seventh don't also make a minor third: no pure seventh
@@ -281,7 +281,7 @@ namespace gnubase::engine::midi
 				continue;
 			const int pitch = std::clamp(notes[i].pitch, 0, 127);
 			const int tunedClass = pitchClassOf(pitch);
-			const uint16_t present = static_cast<uint16_t>(analysisMask | (1u << tunedClass));
+			const auto present = static_cast<uint16_t>(analysisMask | (1u << tunedClass));
 			const uint16_t tunedRoots = activeSevenths(type, present);
 			double previous = 0.0;
 			if (type == HmtType::Baroque && previousByPitch != nullptr)

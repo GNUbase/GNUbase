@@ -2031,7 +2031,7 @@ namespace gnubase::engine
 					}
 					const std::vector<Segment>& list = segments[v];
 					for (const OwnPoint& point : own)
-						channel.expressions[point.index].value = point.value + offsetAt(list, point.position) / 100.0;
+						channel.expressions[point.index].value = point.value + (offsetAt(list, point.position) / 100.0);
 					for (const Segment& segment : list)
 					{
 						if (segment.time < note.start || segment.time >= note.end)
@@ -2044,7 +2044,7 @@ namespace gnubase::engine
 							[](time::Samples time, const OwnPoint& point) { return time < point.position; });
 						const double ownValue = after == own.begin() ? 0.0 : std::prev(after)->value;
 						added.push_back({segment.time, note.pitch, note.channel, tuning,
-							ownValue + segment.cents / 100.0, note.output});
+							ownValue + (segment.cents / 100.0), note.output});
 						if (segment.time == note.start)
 							note.startsWith |= initialBit(tuning);
 					}
@@ -2135,6 +2135,18 @@ namespace gnubase::engine
 					render.layer = layer;
 				}
 			}
+		}
+
+		// A quiet MIDI channel's notes for Hermode tuning's analysis (#3375), which don't play.
+		void compileAnalysisNotes(const Project& project, ObjectId partId, const MidiPart& part,
+			const ChordFollower& follower, RenderChannel& channel)
+		{
+			RenderChannel analysis;
+			analysis.modifiers = channel.modifiers;
+			analysis.expressionBypass = channel.expressionBypass;
+			analysis.soundOutputs = channel.soundOutputs;
+			compilePart(project, partId, part, follower, analysis, channel.delay, nullptr);
+			channel.analysisNotes.insert(channel.analysisNotes.end(), analysis.notes.begin(), analysis.notes.end());
 		}
 	}
 
@@ -2737,15 +2749,7 @@ namespace gnubase::engine
 			{
 				if (channel.modifiers.useForAnalysis && !channel.modifiers.bypass && !channel.muted &&
 					project.trackById.at(part.track).enabled)
-				{
-					RenderChannel analysis;
-					analysis.modifiers = channel.modifiers;
-					analysis.expressionBypass = channel.expressionBypass;
-					analysis.soundOutputs = channel.soundOutputs;
-					compilePart(project, id, compiled, follower(part.track), analysis, channel.delay, nullptr);
-					channel.analysisNotes.insert(
-						channel.analysisNotes.end(), analysis.notes.begin(), analysis.notes.end());
-				}
+					compileAnalysisNotes(project, id, compiled, follower(part.track), channel);
 				continue;
 			}
 			compilePart(project, id, compiled, follower(part.track), channel, channel.delay, &slotNotes[part.track]);
