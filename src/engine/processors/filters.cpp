@@ -409,7 +409,7 @@ namespace gnubase::engine::processors::filters
 			const double weight = amount * amount * (3.0 - (2.0 * amount));
 			for (int c = 0; c < count; ++c)
 			{
-				const size_t channel = static_cast<size_t>(c);
+				const auto channel = static_cast<size_t>(c);
 				const double x = audio[c][i];
 				const double lowOut = m_lowState[channel].process(filters[0], x);
 				const double highOut = m_highState[channel].process(filters[1], x);
@@ -555,7 +555,7 @@ namespace gnubase::engine::processors::filters
 			const std::array<dsp::Biquad, 4> filters = m_design.coefficients();
 			for (int c = 0; c < count; ++c)
 			{
-				const size_t channel = static_cast<size_t>(c);
+				const auto channel = static_cast<size_t>(c);
 				const double x = audio[c][i];
 				double a = x;
 				double b = x;
@@ -743,7 +743,7 @@ namespace gnubase::engine::processors::filters
 			const std::array<dsp::Biquad, 2> filters = m_design.coefficients();
 			for (int c = 0; c < count; ++c)
 			{
-				const size_t channel = static_cast<size_t>(c);
+				const auto channel = static_cast<size_t>(c);
 				double value = audio[c][i];
 				value = m_state[channel][0].process(filters[0], value);
 				value = m_state[channel][1].process(filters[1], value);
