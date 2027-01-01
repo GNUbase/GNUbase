@@ -923,7 +923,8 @@ namespace gnubase::engine::settings
 				{"audio.externalInstruments",
 					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
 					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
-					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"port name per return channel or empty for none, furtherReturns, the ports of each of its other "
+					"returns, its delay in milliseconds on top of the device's "
 					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
 					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
 					"externalInstrument.remove change them.",

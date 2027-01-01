@@ -6814,6 +6814,19 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
+		// The same for an external instrument's panel (#1867), whose drags change a setting: one change for each frame.
+		m_lua.addFunction("ui.refreshInstrumentPanel",
+			[this](const engine::Json& parameters)
+			{
+				m_shell.post(
+					[this, window = parameters.at("window").get<ui::WindowId>()]
+					{
+						for (const auto& [id, document] : instrumentPanels())
+							if (id == window)
+								document->DispatchEvent("panelrefresh", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
 	}
 
 	void AppUi::addMetronomeSetup()

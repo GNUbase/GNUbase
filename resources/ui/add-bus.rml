@@ -146,8 +146,18 @@
 						sendPorts = unconnected(value("bus-format")),
 						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
 				else
+					-- The first return plays on the instrument's own channel (pp. 48, 74).
+					local returns = {}
+					for _ = 1, tonumber(value("bus-stereo-returns")) or 0 do returns[#returns + 1] = {"", ""} end
+					for _ = 1, tonumber(value("bus-mono-returns")) or 0 do returns[#returns + 1] = {""} end
+					if #returns == 0 then
+						document:GetElementById("add-bus-message").inner_rml =
+							escape(gnubase.ui.translate{id="bus.noReturns"})
+						return
+					end
+					local main = table.remove(returns, 1)
 					ok, result = pcall(gnubase.externalInstrument.add, {name = value("bus-name"),
-						returnPorts = unconnected(value("bus-return-format")), midiDevice = midiDevice})
+						returnPorts = main, furtherReturns = #returns > 0 and returns or nil, midiDevice = midiDevice})
 				end
 				if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
 				return
@@ -173,8 +183,14 @@
 		<div class="connections-row"><span class="bus-only" data-i18n="bus.configuration"/>
 			<span class="external-only" data-i18n="bus.sendConfiguration"/>
 			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
-		<div class="connections-row external-only instrument-only"><span data-i18n="bus.returnConfiguration"/>
+		<div class="connections-row external-only"><span data-i18n="bus.returnConfiguration"/>
 			<select id="bus-return-format"/></div>
+		<div class="connections-row instrument-only"><span data-i18n="bus.stereoReturns"/>
+			<valuefield id="bus-stereo-returns" value="1" default="1" min="0" max="8" step="1" decimals="0"
+				data-i18n-user="" data-i18n-title="bus.stereoReturns"/></div>
+		<div class="connections-row instrument-only"><span data-i18n="bus.monoReturns"/>
+			<valuefield id="bus-mono-returns" value="0" default="0" min="0" max="8" step="1" decimals="0"
+				data-i18n-user="" data-i18n-title="bus.monoReturns"/></div>
 		<div class="connections-row external-only instrument-only"><span data-i18n="bus.midiDevice"/>
 			<select id="bus-midi-device"/></div>
 		<div class="connections-row"><span data-i18n="common.name"/><input type="text" id="bus-name"/></div>
