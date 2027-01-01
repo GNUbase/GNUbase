@@ -30,7 +30,8 @@ mixers whose channel visibility follows the tracks'.
   those tracks. An unknown name is refused, and a file's unknown names, and one twice, are dropped.
 - `trackVisibility.showTracksWithData` (`range`: `all`, `cursor` or `locators`, p. 67) is the agent that hides the
   tracks without audio events, audio parts, MIDI parts, video events or markers in the range, and the folders around
-  the tracks that have them; a marker track counts with its markers, a video track with its video events. The tracks
+  the tracks that have them; a marker track counts with its markers, a video track with its video events. A position
+  marker counts as one sample long, so a track shows when the cursor or a locator sits exactly on its marker. The tracks
   that hold the project's own events — the chord, tempo, signature, transpose and arranger ones — hold none of a
   track's own: every track follows them, so they count as without data and hide with the other empty ones. It is a
   visibility change as `set` makes one.

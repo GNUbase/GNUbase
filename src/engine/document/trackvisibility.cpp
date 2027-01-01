@@ -223,8 +223,13 @@ namespace gnubase::engine
 					samples({part.position.base, part.position.value + part.length}));
 			for (const auto& [id, event] : project.videoEvents)
 				add(event.track, samples(event.position), samples(event.end));
+			// A position marker has the same position and end: it counts as one sample long, so that the cursor or a
+			// locator exactly on it finds it, as a jump to a marker leaves the cursor on it.
 			for (const auto& [id, marker] : project.markers)
-				add(marker.track, samples(marker.position), samples(marker.end));
+			{
+				const time::Samples start = samples(marker.position);
+				add(marker.track, start, std::max(samples(marker.end), start + 1));
+			}
 			std::set<ObjectId> all = found;
 			for (const ObjectId track : found)
 				for (auto up = project.trackById.find(track); up != project.trackById.end();

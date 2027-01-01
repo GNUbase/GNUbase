@@ -1063,6 +1063,19 @@ TEST_CASE(
 	const uint64_t video = f.track("video").first;
 	f.call("videoEvent.add", {{"media", film}, {"track", video}, {"position", 0}});
 	f.call("marker.add", {{"type", "cycle"}, {"track", marker}, {"position", 0}, {"end", bar}});
+	// A position marker has the same position and end: it counts as one sample long, so its track shows when the
+	// cursor sits exactly on it, where a jump to a marker leaves it, and when a locator does.
+	const auto rate = f.call("project.get").at("sampleRate").get<double>();
+	const int64_t left = static_cast<int64_t>(rate * 50);
+	const auto pointMarker = [&f](int64_t position)
+	{
+		const uint64_t track =
+			f.call("track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+		f.call("marker.add", {{"type", "position"}, {"track", track}, {"position", position}});
+		return track;
+	};
+	const uint64_t onCursor = pointMarker(0);
+	const uint64_t onLocator = pointMarker(left);
 	const auto hides = [](const Json& hidden, uint64_t track)
 	{ return std::find(hidden.begin(), hidden.end(), Json(track)) != hidden.end(); };
 
@@ -1090,10 +1103,10 @@ TEST_CASE(
 	CHECK(hides(hidden, lateAudio));
 	CHECK(!hides(hidden, video));
 	CHECK(!hides(hidden, marker));
+	CHECK(!hides(hidden, onCursor));
 
 	// Between the locators, well after the first bar and around bar 101 at any common tempo: the late part only.
-	const auto rate = f.call("project.get").at("sampleRate").get<double>();
-	f.call("transport.set", {{"left", static_cast<int64_t>(rate * 50)}, {"right", static_cast<int64_t>(rate * 1000)}});
+	f.call("transport.set", {{"left", left}, {"right", static_cast<int64_t>(rate * 1000)}});
 	hidden = f.call("trackVisibility.showTracksWithData", {{"range", "locators"}}).at("hidden");
 	CHECK(hides(hidden, early));
 	CHECK(!hides(hidden, late));
@@ -1101,6 +1114,7 @@ TEST_CASE(
 	CHECK(!hides(hidden, lateAudio));
 	CHECK(hides(hidden, video));
 	CHECK(hides(hidden, marker));
+	CHECK(!hides(hidden, onLocator));
 
 	// Each is a visibility change: Undo Visibility Change goes back to the cursor's range, then to every track.
 	hidden = f.call("trackVisibility.undoVisibility").at("hidden");
