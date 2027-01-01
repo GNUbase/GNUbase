@@ -22,15 +22,25 @@ function forms.enable(target, on)
 	end
 end
 
+local function copyTable(value)
+	if type(value) ~= "table" then return value end
+	local copied = {}
+	for key, item in pairs(value) do copied[key] = copyTable(item) end
+	return copied
+end
+
+local curveShapes = {{"linear", "autoFades.shapeLinear"}, {"exponential", "autoFades.shapeExponential"},
+	{"logarithmic", "autoFades.shapeLogarithmic"}, {"sCurve", "autoFades.shapeSCurve"},
+	{"equalPower", "autoFades.equalPower"}}
+local curveInterpolations = {{"spline", "fadeEditor.interpolationSpline"},
+	{"dampedSpline", "fadeEditor.interpolationDampedSpline"}, {"linear", "fadeEditor.interpolationLinear"}}
+
 -- The settings of each process that has some: a drop-down list with choices, a number with min and max, or a check
 -- box. key is the setting it gives, id without one; when = {field, value} is what another must show. A field with
 -- show isn't a setting: show(shown, source) is what it shows for the form's main field and the audio, and with min it
 -- can be edited too: main(value, shown, source) is what the main field is then. One with start isn't one either, but
--- a number of its own that starts there.
-local shape = {id = "shape", label = "audioProcess.curveShape", default = "linear",
-	choices = {{"linear", "autoFades.shapeLinear"}, {"exponential", "autoFades.shapeExponential"},
-		{"logarithmic", "autoFades.shapeLogarithmic"}, {"sCurve", "autoFades.shapeSCurve"},
-		{"equalPower", "autoFades.equalPower"}}}
+-- a number of its own that starts there. A field with curve is a curve editor: a fade's curve or an envelope's, with
+-- the Curve Type buttons and the Presets menu (reference manual pp. 589-590).
 local function preset(when)
 	return {id = "preset", when = when, label = "audioProcess.preset", default = "quality",
 		choices = {{"quality", "audioProcess.presetQuality"}, {"efficient", "audioProcess.presetEfficient"},
@@ -41,10 +51,13 @@ local function preset(when)
 end
 local lengths = 100000000000 -- as many sample frames as a length field takes
 local corrected = {"timeCorrection", true}
+local fadeCurve = {id = "curve", curve = "fade", label = "audioProcess.curveShape"}
+local envelopeCurve = {id = "curve", curve = "envelope", label = "audioProcess.envelopeCurve"}
 
 forms.fields = {
-	fadeIn = {shape},
-	fadeOut = {shape},
+	fadeIn = {fadeCurve},
+	fadeOut = {fadeCurve},
+	envelope = {envelopeCurve},
 	gain = {{id = "gain", label = "audioProcess.gainDb", default = 0, min = -50, max = 20, step = 0.5, decimals = 2}},
 	invertPhase = {{id = "channels", label = "audioProcess.channels", default = "all",
 		choices = {{"all", "audioProcess.channelsAll"}, {"left", "audioProcess.channelsLeft"},
@@ -134,13 +147,269 @@ local function control(id, field, value)
 	return '<input type="checkbox" ' .. id .. (value and " checked" or "") .. "/>"
 end
 
--- Shows the fields in target with last's values, by their ids, for the audio of source.
-function Form:show(target, last, source)
+local function normalizePoints(points, range)
+	local from = range and range.from or 0
+	local span = (range and range.to or 1) - from
+	if span <= 0 then span = 1 end
+	local normalized = {}
+	for index, point in ipairs(points or {}) do
+		local copy = copyTable(point)
+		copy.position = ((point.position or 0) - from) / span
+		copy.volume = point.volume or 0
+		copy.curve = point.curve or 0
+		normalized[index] = copy
+	end
+	return normalized
+end
+
+local function denormalizePoints(points, range)
+	local from = range and range.from or 0
+	local span = (range and range.to or 1) - from
+	if span <= 0 then span = 1 end
+	local absolute = {}
+	for index, point in ipairs(points or {}) do
+		local copy = copyTable(point)
+		local position = from + ((point.position or 0) * span)
+		local nearest = math.floor(position + 0.5)
+		if math.abs(position - nearest) < 1e-6 then position = nearest end
+		copy.position = position
+		copy.volume = point.volume or 0
+		copy.curve = point.curve or 0
+		absolute[index] = copy
+	end
+	return absolute
+end
+
+-- The settings with an envelope's normalized points placed across a section from from to to.
+function forms.placedSettings(settings, from, to)
+	if settings == nil or settings.points == nil then return settings end
+	local placed = {}
+	for key, value in pairs(settings) do placed[key] = value end
+	placed.points = denormalizePoints(settings.points, {from = from, to = to})
+	return placed
+end
+
+local function defaultPoints()
+	return {{position = 0, volume = 0, curve = 0}, {position = 1, volume = 0, curve = 0}}
+end
+
+local function fadePointsValue(curve)
+	local parts = {}
+	for _, point in ipairs(curve.points or {}) do
+		parts[#parts + 1] = string.format("%.17g:%.17g", point.position, point.gain)
+	end
+	return table.concat(parts, " ")
+end
+
+local function envelopePointsValue(curve)
+	local parts = {}
+	for _, point in ipairs(curve.points or {}) do
+		parts[#parts + 1] = string.format("%.17g:%.17g:%.17g", point.position, point.volume, point.curve or 0)
+	end
+	return table.concat(parts, " ")
+end
+
+local function parseFadePoints(text)
+	local points = {}
+	for position, gain in tostring(text or ""):gmatch("([^%s:]+):([^%s:]+)") do
+		points[#points + 1] = {position = tonumber(position), gain = tonumber(gain)}
+	end
+	return #points > 0 and points or nil
+end
+
+-- The display's normalized envelope points, with each point that stayed where it was keeping its positionSilence.
+local function parseEnvelopePoints(text, previous)
+	local points = {}
+	for position, volume, bend in tostring(text or ""):gmatch("([^%s:]+):([^%s:]+):([^%s:]+)") do
+		points[#points + 1] = {position = tonumber(position), volume = tonumber(volume),
+			curve = tonumber(bend) or 0}
+	end
+	local used = {}
+	for _, point in ipairs(points) do
+		for index, old in ipairs(previous or {}) do
+			if not used[index] and old.positionSilence ~= nil and
+				math.abs((old.position or 0) - (point.position or 0)) <= 1e-7 then
+				point.positionSilence = copyTable(old.positionSilence)
+				used[index] = true
+				break
+			end
+		end
+	end
+	return points
+end
+
+-- The curve shown for a field with last: its saved shape, or default; an envelope's points normalized from 0 to 1.
+local function curveShown(kind, last, range)
+	if kind == "fade" then
+		if last == nil then return {shape = "linear", interpolation = "spline"} end
+		local curve = copyTable(last)
+		curve.shape = curve.shape or "linear"
+		curve.interpolation = curve.interpolation or "spline"
+		return curve
+	end
+	if last == nil then return {interpolation = "spline", points = defaultPoints()} end
+	local curve = copyTable(last)
+	curve.interpolation = curve.interpolation or "linear"
+	if not curve.normalized then curve.points = normalizePoints(curve.points, range) end
+	if curve.points == nil or #curve.points == 0 then curve.points = defaultPoints() end
+	curve.normalized = nil
+	return curve
+end
+
+local function presetOptions(kind, chosen)
+	local options = {}
+	for _, entry in ipairs(forms.presets or {}) do
+		if entry.type == kind then
+			options[#options + 1] = '<option value="' .. forms.escape(entry.name) .. '"' ..
+				(entry.name == chosen and " selected" or "") .. ' data-i18n-user="">' ..
+				forms.escape(entry.name) .. "</option>"
+		end
+	end
+	return table.concat(options)
+end
+
+local function presetSelect(form, field, chosen)
+	local base = form.prefix .. field.id
+	return '<select id="' .. base .. '-preset" onchange="AudioProcessForms.curveChanged(\'' .. form.prefix ..
+		"', '" .. field.id .. "', event)\"><option value=\"\">" ..
+		forms.escape(forms.text("audioProcess.preset")) .. "</option>" ..
+		presetOptions(field.curve, chosen or "") .. "</select>"
+end
+
+local function curveControl(form, field)
+	local base = form.prefix .. field.id
+	local kind = field.curve
+	local curve = form.shown[field.id]
+	local handler = "AudioProcessForms.curveChanged('" .. form.prefix .. "', '" .. field.id .. "', event)"
+	local ended = "AudioProcessForms.curveEnded('" .. form.prefix .. "', '" .. field.id .. "', event)"
+	local parts = {'<div class="field curve-field"><span class="label">' ..
+		forms.escape(forms.text(field.label)) .. '</span><div class="curve-editor" id="' .. base .. '">'}
+	if kind == "fade" then
+		local options = {}
+		for _, choice in ipairs(curveShapes) do
+			options[#options + 1] = '<option value="' .. choice[1] .. '"' ..
+				(choice[1] == curve.shape and " selected" or "") .. ">" .. forms.escape(forms.text(choice[2])) ..
+				"</option>"
+		end
+		local interpolations = {}
+		for _, choice in ipairs(curveInterpolations) do
+			interpolations[#interpolations + 1] = '<option value="' .. choice[1] .. '"' ..
+				(choice[1] == curve.interpolation and " selected" or "") .. ">" ..
+				forms.escape(forms.text(choice[2])) .. "</option>"
+		end
+		parts[#parts + 1] = '<div class="curve-controls"><select id="' .. base .. '-shape" onchange="' .. handler ..
+			'">' .. table.concat(options) .. '</select><select id="' .. base .. '-interpolation" onchange="' ..
+			handler .. '">' .. table.concat(interpolations) .. "</select></div>"
+		parts[#parts + 1] = '<fadedisplay id="' .. base .. '-display" fade="' ..
+			(form.process == "fadeOut" and "out" or "in") .. '" shape="' .. forms.escape(curve.shape or "linear") ..
+			'" interpolation="' .. forms.escape(curve.interpolation or "spline") .. '" points="' ..
+			forms.escape(fadePointsValue(curve)) .. '" onchange="' .. handler .. '" ongestureend="' .. ended .. '"/>'
+	else
+		local interpolations = {}
+		for _, choice in ipairs(curveInterpolations) do
+			interpolations[#interpolations + 1] = '<option value="' .. choice[1] .. '"' ..
+				(choice[1] == curve.interpolation and " selected" or "") .. ">" ..
+				forms.escape(forms.text(choice[2])) .. "</option>"
+		end
+		parts[#parts + 1] = '<div class="curve-controls"><select id="' .. base .. '-interpolation" onchange="' ..
+			handler .. '">' .. table.concat(interpolations) .. "</select></div>"
+		parts[#parts + 1] = '<envelopedisplay id="' .. base .. '-display" interpolation="' ..
+			forms.escape(curve.interpolation or "linear") .. '" points="' ..
+			forms.escape(envelopePointsValue(curve)) .. '" onchange="' .. handler .. '" ongestureend="' .. ended .. '"/>'
+	end
+	parts[#parts + 1] = '<div class="curve-presets"><span id="' .. base ..
+		'-preset-field">' .. presetSelect(form, field, "") .. '</span><input type="text" id="' .. base ..
+		'-preset-name"/><button id="' .. base .. '-preset-save" onclick="AudioProcessForms.curveSavePreset(\'' ..
+		form.prefix .. "', '" .. field.id .. "')\">" .. forms.escape(forms.text("fadeEditor.savePreset")) ..
+		'</button><button id="' .. base .. '-preset-remove" onclick="AudioProcessForms.curveRemovePreset(\'' ..
+		form.prefix .. "', '" .. field.id .. "')\">" .. forms.escape(forms.text("fadeEditor.removePreset")) ..
+		'</button></div><div class="curve-error" id="' .. base .. '-error"></div></div></div>'
+	return table.concat(parts)
+end
+
+function forms.readPresets()
+	local ok, result = pcall(gnubase.clip.processPresets, {})
+	forms.presets = ok and result.presets or {}
+end
+
+local function fieldOf(form, fieldId)
+	for _, field in ipairs(form.list) do
+		if field.id == fieldId then return field end
+	end
+	return nil
+end
+
+function Form:showCurve(field)
+	local base = self.prefix .. field.id
+	local curve = self.shown[field.id]
+	local display = self.document:GetElementById(base .. "-display")
+	if display == nil then return end
+	if field.curve == "fade" then
+		display:SetAttribute("shape", curve.shape or "linear")
+		display:SetAttribute("interpolation", curve.interpolation or "spline")
+		display:SetAttribute("points", fadePointsValue(curve))
+	else
+		display:SetAttribute("interpolation", curve.interpolation or "linear")
+		display:SetAttribute("points", envelopePointsValue(curve))
+	end
+end
+
+-- Sets the controls to the curve shown; events that the controls send while they change aren't the user's.
+function Form:syncCurve(field)
+	local base = self.prefix .. field.id
+	local curve = self.shown[field.id]
+	local syncing = self.syncing
+	self.syncing = true
+	for _, entry in ipairs({{"-shape", curve.shape}, {"-interpolation", curve.interpolation}}) do
+		local element = self.document:GetElementById(base .. entry[1])
+		if element ~= nil and entry[2] ~= nil then element:SetAttribute("value", entry[2]) end
+	end
+	self:showCurve(field)
+	self.syncing = syncing
+end
+
+function Form:refreshPresets(field, chosen)
+	local element = self.document:GetElementById(self.prefix .. field.id .. "-preset-field")
+	if element ~= nil then element.inner_rml = presetSelect(self, field, chosen) end
+end
+
+function Form:clearPreset(field)
+	local select = self.document:GetElementById(self.prefix .. field.id .. "-preset")
+	if select ~= nil then
+		local syncing = self.syncing
+		self.syncing = true
+		select:SetAttribute("value", "")
+		self.syncing = syncing
+	end
+end
+
+function Form:setCurveError(field, message)
+	local element = self.document:GetElementById(self.prefix .. field.id .. "-error")
+	if element ~= nil then
+		element.inner_rml = message ~= "" and '<span data-i18n-user="">' .. forms.escape(message) .. "</span>" or ""
+	end
+end
+
+-- Shows the fields in target with last's values, by their ids, for the audio of source. range is the stretch of the
+-- audio, in frames, that an envelope's curve spans.
+function Form:show(target, last, source, range)
 	self.source = source
+	if range ~= nil then
+		self.range = {from = range.from, to = range.to}
+	elseif self.range == nil then
+		local from = source.offset or 0
+		self.range = {from = from, to = from + (source.length or 1)}
+	end
+	if self.range.to <= self.range.from then self.range.to = self.range.from + 1 end
 	self.shown = {}
 	self.filling = true -- filling the fields in sends changes that aren't the user's
 	for _, field in ipairs(self.list) do
-		if field.start then
+		if field.curve then forms.readPresets() end
+	end
+	for _, field in ipairs(self.list) do
+		if field.curve then
+			self.shown[field.id] = curveShown(field.curve, last[field.id], self.range)
+		elseif field.start then
 			self.shown[field.id] = field.start(source)
 		elseif not field.show then
 			self.shown[field.id] = last[field.id]
@@ -149,12 +418,19 @@ function Form:show(target, last, source)
 	end
 	local rows = {}
 	for _, field in ipairs(self.list) do
-		local value = field.show and field.show(self.shown, source) or self.shown[field.id]
-		rows[#rows + 1] = '<div class="field"><span class="label">' .. forms.escape(forms.text(field.label)) .. "</span>" ..
-			control(self.prefix .. field.id, field, value) .. "</div>"
+		if field.curve then
+			rows[#rows + 1] = curveControl(self, field)
+		else
+			local value = field.show and field.show(self.shown, source) or self.shown[field.id]
+			rows[#rows + 1] = '<div class="field"><span class="label">' ..
+				forms.escape(forms.text(field.label)) .. "</span>" ..
+				control(self.prefix .. field.id, field, value) .. "</div>"
+		end
 	end
 	target.inner_rml = table.concat(rows)
 	self.filling = false
+	forms.open = forms.open or {}
+	forms.open[self.prefix] = self
 	self:follow()
 end
 
@@ -171,13 +447,20 @@ function Form:setSource(source)
 			self:element(field.id).inner_rml = forms.escape(field.show(self.shown, source))
 		end
 	end
+	self.filling = false
 	self:follow()
 end
 
 -- Keeps the values shown as those the process was last used with: a copy, as the form goes on changing its own.
 function Form:remember()
 	local kept = {}
-	for id, value in pairs(self.shown) do kept[id] = value end
+	for _, field in ipairs(self.list) do
+		local value = copyTable(self.shown[field.id])
+		if field.curve == "envelope" and type(value) == "table" then
+			value.normalized = true
+		end
+		kept[field.id] = value
+	end
 	forms.last[self.process] = kept
 end
 
@@ -199,13 +482,20 @@ function Form:follow(except)
 	self.filling = false
 end
 
+local function presetBy(name, kind)
+	for _, entry in ipairs(forms.presets or {}) do
+		if entry.name == name and entry.type == kind then return entry end
+	end
+	return nil
+end
+
 -- Takes a field's change in; returns whether a setting changed. The main field is kept as exact as the length or
 -- tempo typed makes it, not as its own decimals show it.
 function Form:change(target)
 	if self.filling or self.shown == nil then return false end
 	local id = target and target.id:sub(#self.prefix + 1)
 	for _, field in ipairs(self.list) do
-		if field.id == id then
+		if field.id == id and not field.curve then
 			local value
 			if field.choices then
 				value = tostring(target:GetAttribute("value") or field.default)
@@ -246,7 +536,21 @@ function Form:settings()
 	local settings = {}
 	for _, field in ipairs(self.list) do
 		if not field.show and not field.start and self:applies(field) then
-			settings[field.key or field.id] = self.shown[field.id]
+			if field.curve then
+				local curve = self.shown[field.id]
+				if field.curve == "fade" then
+					settings.shape = curve.shape or "linear"
+					if curve.points and #curve.points > 0 then
+						settings.points = copyTable(curve.points)
+						settings.interpolation = curve.interpolation or "spline"
+					end
+				else
+					settings.points = copyTable(curve.points or {})
+					settings.interpolation = curve.interpolation or "linear"
+				end
+			else
+				settings[field.key or field.id] = self.shown[field.id]
+			end
 		end
 	end
 	return settings
@@ -254,9 +558,19 @@ end
 
 -- What the fields show for a process's settings, for Form:show.
 function forms.shown(process, settings)
+	settings = settings or {}
 	local shown = {}
 	for _, field in ipairs(forms.fields[process] or {}) do
-		if not field.show and not field.start then
+		if field.curve then
+			if field.curve == "fade" then
+				shown[field.id] = {shape = settings.shape or "linear",
+					interpolation = settings.interpolation or "spline",
+					points = settings.points and copyTable(settings.points) or nil}
+			else
+				shown[field.id] = {interpolation = settings.interpolation or "linear",
+					points = copyTable(settings.points or {})}
+			end
+		elseif not field.show and not field.start then
 			shown[field.id] = settings[field.key or field.id]
 		end
 	end
@@ -267,8 +581,125 @@ function forms.shown(process, settings)
 	return shown
 end
 
-forms.processes = {"fadeIn", "fadeOut", "gain", "invertPhase", "normalize", "pitchShift", "dcOffset", "resample",
-	"reverse", "silence", "stereoFlip", "timeStretch"}
+-- The curve editor's changes (reference manual pp. 589-590): points drawn, the shape or Curve Type chosen, or a preset.
+function forms.curveChanged(prefix, fieldId, event)
+	local form = forms.open and forms.open[prefix]
+	if form == nil or form.filling or form.syncing or form.shown == nil then return end
+	local field = fieldOf(form, fieldId)
+	if field == nil or field.curve == nil then return end
+	local target = event.target_element
+	local base = prefix .. fieldId
+	local id = target and target.id or ""
+	local curve = form.shown[fieldId]
+	local changed, dragging = false, false
+	if id == base .. "-display" then
+		local text = event.parameters and event.parameters.value or (target and target:GetAttribute("points")) or ""
+		if field.curve == "fade" then
+			curve.points = parseFadePoints(text)
+		else
+			curve.points = parseEnvelopePoints(text, curve.points)
+		end
+		changed, dragging = true, true
+		form:clearPreset(field)
+	elseif id == base .. "-shape" then
+		local shape = tostring(target:GetAttribute("value") or "linear")
+		if shape ~= curve.shape then
+			curve.shape = shape
+			curve.points = nil
+			changed = true
+			form:showCurve(field)
+			form:clearPreset(field)
+		end
+	elseif id == base .. "-interpolation" then
+		local interpolation = tostring(target:GetAttribute("value") or
+			(field.curve == "fade" and "spline" or "linear"))
+		if interpolation ~= curve.interpolation then
+			curve.interpolation = interpolation
+			changed = true
+			form:showCurve(field)
+			form:clearPreset(field)
+		end
+	elseif id == base .. "-preset" then
+		local name = tostring(target:GetAttribute("value") or "")
+		local entry = presetBy(name, field.curve)
+		if entry ~= nil then
+			local applied = copyTable(entry.settings or {})
+			if field.curve == "fade" then
+				applied.shape = applied.shape or "linear"
+				applied.interpolation = applied.interpolation or "spline"
+			else
+				applied.interpolation = applied.interpolation or "linear"
+				applied.points = normalizePoints(applied.points or {})
+			end
+			form.shown[fieldId] = applied
+			form:setCurveError(field, "")
+			form:syncCurve(field)
+			changed = true
+		end
+	end
+	if changed and form.onEdit then form.onEdit(dragging) end
+end
+
+-- The end of a drag in a curve display: the curve it drew is the one to take in now.
+function forms.curveEnded(prefix, fieldId, event)
+	local form = forms.open and forms.open[prefix]
+	if form == nil or form.filling or form.syncing or form.shown == nil then return end
+	local field = fieldOf(form, fieldId)
+	if field == nil or field.curve == nil then return end
+	local target = event.target_element
+	if target == nil or target.id ~= prefix .. fieldId .. "-display" then return end
+	if form.onEdit then form.onEdit(false) end
+end
+
+function forms.curveSavePreset(prefix, fieldId)
+	local form = forms.open and forms.open[prefix]
+	if form == nil or form.shown == nil then return end
+	local field = fieldOf(form, fieldId)
+	if field == nil or field.curve == nil then return end
+	local base = prefix .. fieldId
+	local nameElement = form.document:GetElementById(base .. "-preset-name")
+	local name = nameElement and tostring(nameElement:GetAttribute("value") or "") or ""
+	local curve = form.shown[fieldId]
+	local settings
+	if field.curve == "fade" then
+		settings = {shape = curve.shape or "linear"}
+		if curve.points and #curve.points > 0 then
+			settings.points = copyTable(curve.points)
+			settings.interpolation = curve.interpolation or "spline"
+		end
+	else
+		settings = {points = copyTable(curve.points or {}), interpolation = curve.interpolation or "linear"}
+	end
+	local ok, result = pcall(gnubase.clip.saveProcessPreset, {name = name, type = field.curve, settings = settings})
+	if not ok then
+		form:setCurveError(field, tostring(result))
+		return
+	end
+	form:setCurveError(field, "")
+	forms.readPresets()
+	form:refreshPresets(field, result.preset.name)
+end
+
+function forms.curveRemovePreset(prefix, fieldId)
+	local form = forms.open and forms.open[prefix]
+	if form == nil or form.shown == nil then return end
+	local field = fieldOf(form, fieldId)
+	if field == nil or field.curve == nil then return end
+	local select = form.document:GetElementById(prefix .. fieldId .. "-preset")
+	local name = select and tostring(select:GetAttribute("value") or "") or ""
+	if name == "" then return end
+	local ok, failure = pcall(gnubase.clip.removeProcessPreset, {name = name, type = field.curve})
+	if not ok then
+		form:setCurveError(field, tostring(failure))
+		return
+	end
+	form:setCurveError(field, "")
+	forms.readPresets()
+	form:refreshPresets(field, "")
+end
+
+forms.processes = {"fadeIn", "fadeOut", "envelope", "gain", "invertPhase", "normalize", "pitchShift", "dcOffset",
+	"resample", "reverse", "silence", "stereoFlip", "timeStretch"}
 
 -- On Processing Shared Clips (reference manual pp. 1597-1598): "newVersion", "all" or nil when the preference asks in
 -- the dialog.
