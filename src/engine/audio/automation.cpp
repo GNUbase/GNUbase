@@ -141,12 +141,20 @@ namespace gnubase::engine
 			const auto factor = static_cast<float>(gain);
 			states.settle(converter.from, converter.sampleRate, filters);
 			// The gains of the graph the channel played before glide to this one's over g_faderSmoothing, so that a
-			// level, a solo or a mute doesn't jump at a block's edge: the channel's state keeps the last block's, and
-			// prepareConverterGains sized it with the graph, so nothing here allocates.
+			// level, a solo or a mute doesn't jump at a block's edge: the channel's state keeps where the glide
+			// started, and prepareConverterGains sized it with the graph, so nothing here allocates.
 			const bool glides = glide.played.size() == cells && glide.to.size() == cells;
 			if (glides && !std::equal(glide.to.begin(), glide.to.end(), converter.gains.begin()))
 			{
 				const auto smoothing = static_cast<uint32_t>(std::llround(converter.sampleRate * g_faderSmoothing));
+				// A glide that is still on turns from where it is, not from where it started: the frames it went
+				// on by stay as even as they were.
+				if (glide.length > 0 && glide.done > 0)
+				{
+					const float reached = static_cast<float>(glide.done) / static_cast<float>(glide.length);
+					for (size_t g = 0; g < cells; ++g)
+						glide.played[g] += (glide.to[g] - glide.played[g]) * reached;
+				}
 				std::copy(converter.gains.begin(), converter.gains.begin() + static_cast<std::ptrdiff_t>(cells),
 					glide.to.begin());
 				glide.length = smoothing;
@@ -194,10 +202,6 @@ namespace gnubase::engine
 				for (int c = static_cast<int>(outputs); c < context.channels; ++c)
 					context.audio[c][frame] = 0.0f;
 			}
-			// A glide that a block's end cut short goes on from where it is, so that a second change of the settings
-			// glides from there instead of jumping back to where the first one started.
-			if (glide.length > 0 && end > begin)
-				std::copy_n(ramping.begin(), cells, glide.played.begin());
 		}
 
 		bool pannerRampsGliding(const PannerRamps& ramps) noexcept

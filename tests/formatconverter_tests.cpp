@@ -731,27 +731,45 @@ TEST_CASE("a channel that moves between destinations of other widths while it pl
 TEST_CASE("a changed level glides over 5 ms instead of jumping at a block's edge", "[integration]")
 {
 	// A level that changes builds a graph with other gains, which glide from the last block's over g_faderSmoothing
-	// (p. 834), as the Control Room's monitors glide theirs: the samples are between the two levels, not at the new
-	// one at once.
+	// (p. 834), as the Control Room's monitors glide theirs: every frame moves on by the same step, whatever the
+	// blocks' size, and a change in the middle of one turns the glide from where it is, not from where it started.
 	ConstantProject project;
 	const ObjectId channel = project.addTrack("5.1", {0.1f, 0.0f, 0.3f, 0.0f, 0.0f, 0.0f}, 8000);
+	const auto before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
+	const float after = 0.1f;
+	const auto centerAt12 = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3 * std::pow(10.0, -12.0 / 20.0)));
 	run(project.client, "transport.locate", {{"position", 0}});
 	run(project.client, "transport.play");
 	run(project.client, "audio.render", {{"frames", 1000}});
 	run(project.client, "channel.set", {{"channel", channel}, {"converter", {{"centerLevel", -144.0}}}});
-	run(project.client, "audio.render", {{"frames", 1000}});
+	run(project.client, "audio.render", {{"frames", 120}});
+	run(project.client, "channel.set", {{"channel", channel}, {"converter", {{"centerLevel", -12.0}}}});
+	run(project.client, "audio.render", {{"frames", 880}});
 	run(project.client, "transport.stop");
 	const std::vector<float> left =
 		run(project.client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 2000}})
 			.at("samples")
 			.get<std::vector<float>>();
-	const auto before = static_cast<float>(0.1 + (std::sqrt(0.5) * 0.3));
-	const float after = 0.1f;
-	CHECK(left[900] == Approx(before).margin(1e-5));
-	CHECK(left[1500] == Approx(after).margin(1e-5));
-	// 5 ms at the project's rate: the change starts between the two levels and arrives at the new one a few frames
-	// later, which is what the frames just after it show.
+	CHECK(left[999] == Approx(before).margin(1e-5));
 	CHECK(std::abs(left[1000] - before) < std::abs(left[1000] - after));
-	CHECK(left[1030] > after + 1e-5f);
-	CHECK(left[1500] == Approx(after).margin(1e-5));
+	// 5 ms at the project's rate, 240 frames: no two neighbouring samples move on by more than twice the even step.
+	// The blocks are 64 frames, so a glide that moved on at their ends would jump by a fifth of the whole change.
+	const float step = 2.0f * (before - after) / 240.0f;
+	size_t jumps = 0;
+	size_t moved = 0;
+	for (size_t frame = 999; frame < 1999; ++frame)
+	{
+		if (std::abs(left[frame + 1] - left[frame]) > step)
+			++jumps;
+		if (left[frame + 1] != left[frame])
+			++moved;
+	}
+	CHECK(jumps == 0);
+	// The first glide was under way when the second came, and the second arrived at its level 240 frames later: 120
+	// frames of the first and 240 of the second move on, and no frame in between stands still.
+	CHECK(left[1119] < before - 1e-3f);
+	CHECK(left[1119] > after + 1e-3f);
+	CHECK(left[1400] == Approx(centerAt12).margin(1e-4));
+	CHECK(left[1999] == Approx(centerAt12).margin(1e-4));
+	CHECK(moved == 360);
 }
