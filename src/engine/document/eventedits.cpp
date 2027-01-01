@@ -758,32 +758,36 @@ namespace gnubase::engine
 				const time::Samples oldEnd = samples(project, event.end);
 				time::Samples newEnd = std::max<time::Samples>(samples(project, end), start + 1);
 				const auto media = project.media.find(event.media);
-				if (media != project.media.end() && media->second.video.has_value() &&
-					media->second.video.value().framesPerSecond > 0.0)
+				if (media != project.media.end())
 				{
-					const VideoStream& video = media->second.video.value();
-					const auto duration = [&project, &video](int64_t frames)
+					const std::optional<VideoStream>& video = media->second.video;
+					if (video.has_value() && video->framesPerSecond > 0.0)
 					{
-						return static_cast<time::Samples>(
-							std::llround(static_cast<double>(frames) * project.sampleRate / video.framesPerSecond));
-					};
-					if (moveContents)
-					{
-						// The last frame stays at the end: the offset moves by as many frames as the end does, within
-						// the video.
-						const int64_t covered = std::max<int64_t>(1, videoFrames(project, event, oldEnd - start));
-						const int64_t last = std::min<int64_t>(video.frames - 1, event.offset + covered - 1);
-						const time::Samples limit = start + duration(std::max<int64_t>(0, last + 1));
-						newEnd = std::min(newEnd, std::max(oldEnd, limit));
-						event.offset = std::clamp<int64_t>(
-							event.offset - videoFrames(project, event, newEnd - oldEnd), 0, std::max<int64_t>(0, last));
-					}
-					else
-					{
-						// The end stops at the video's last frame, or stays where it is if it's already later.
-						const int64_t remaining = std::max<int64_t>(0, video.frames - event.offset);
-						const time::Samples limit = start + duration(remaining);
-						newEnd = std::min(newEnd, std::max(oldEnd, limit));
+						const double rate = video->framesPerSecond;
+						const auto duration = [&project, rate](int64_t frames)
+						{
+							return static_cast<time::Samples>(
+								std::llround(static_cast<double>(frames) * project.sampleRate / rate));
+						};
+						if (moveContents)
+						{
+							// The last frame stays at the end: the offset moves by as many frames as the end does,
+							// within the video.
+							const int64_t covered = std::max<int64_t>(1, videoFrames(project, event, oldEnd - start));
+							const int64_t last = std::min<int64_t>(video->frames - 1, event.offset + covered - 1);
+							const time::Samples limit = start + duration(std::max<int64_t>(0, last + 1));
+							newEnd = std::min(newEnd, std::max(oldEnd, limit));
+							event.offset =
+								std::clamp<int64_t>(event.offset - videoFrames(project, event, newEnd - oldEnd), 0,
+									std::max<int64_t>(0, last));
+						}
+						else
+						{
+							// The end stops at the video's last frame, or stays where it is if it's already later.
+							const int64_t remaining = std::max<int64_t>(0, video->frames - event.offset);
+							const time::Samples limit = start + duration(remaining);
+							newEnd = std::min(newEnd, std::max(oldEnd, limit));
+						}
 					}
 				}
 				event.end = rebased(project, {time::TimeBase::Linear, newEnd}, event.position.base);
